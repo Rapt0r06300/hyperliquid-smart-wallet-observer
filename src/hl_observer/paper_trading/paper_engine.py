@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from hashlib import sha256
 
 from hl_observer.config.settings import Settings
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.hyperliquid.schemas import RiskDecision, SignalDecision
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 from hl_observer.paper_trading.canonical_execution import (
@@ -28,7 +29,7 @@ from hl_observer.simulation.paper_ledger import PaperLedger
 
 @dataclass(frozen=True, slots=True)
 class PaperEngineConfig:
-    starting_cash_usdt: float = 350.0
+    starting_cash_usdt: float = PAPER_EQUITY_USD
     max_position_usdt: float = 40.0  # Margin per position.
     # Backward-compatible name: this setting has always capped margin, not
     # gross notional. New callers should prefer max_total_margin_usdt.

@@ -86,7 +86,7 @@ def metriques_candidat(*, segments: dict[str, dict[str, Any]], nets_episodes: li
                        courbe_equity: list[float], notional_traite: float, equity_finale: float,
                        fees: float, contributions_coin: dict[Any, float] | None = None,
                        capacite: Any = UNMEASURABLE, reconcilie: bool = False,
-                       placebo_net: Any = None) -> dict[str, Any]:
+                       placebo_net: Any = None, economic_evidence_complete: bool = False) -> dict[str, Any]:
     """Assemble toutes les métriques. `segments` = {IS/OOS/FORWARD/ADVERSE_P95/ADVERSE_P99: {net, roi}}.
     `placebo_net` (item 18) : PnL des signaux inversés — un vrai edge doit le laisser ≤ 0."""
     def _seg(nom: str, champ: str) -> Any:
@@ -103,6 +103,7 @@ def metriques_candidat(*, segments: dict[str, dict[str, Any]], nets_episodes: li
         "turnover": turnover(notional_traite, equity_finale),
         "concentration_hhi": hhi(contributions_coin or {}), "capacite": capacite,
         "n_episodes": len(nets_episodes), "reconcilie": bool(reconcilie),
+        "economic_evidence_complete": bool(economic_evidence_complete),
         "placebo_net": placebo_net,
     }
 
@@ -118,6 +119,8 @@ def verdict_promotion(m: dict[str, Any], *, min_episodes: int = 30,
     Sinon KILL / MORE_DATA / UNMEASURABLE."""
     if not m.get("reconcilie"):
         return "KILL"
+    if not m.get("economic_evidence_complete", False):
+        return UNMEASURABLE
     if m.get("capacite") in (None, UNMEASURABLE):
         return "UNMEASURABLE"
     if (m.get("n_episodes") or 0) < min_episodes:

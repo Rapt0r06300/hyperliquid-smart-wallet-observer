@@ -1,17 +1,16 @@
-"""[Bloc 38-39/44-45 / AUD-065,066,067,070,075] Les 3 familles ACTIVES -> PaperIntent, sur donnees
-canoniques. Copy-Vault (miroir de l'action leader), Lead-Lag (OFI + microprice depuis L1), Cross-Venue
-(divergence de mid -> 2 jambes au meme instant). Carry reste DISABLED_BY_SCOPE (absent ici).
-Chaque strategie retourne une liste de PaperIntent (vide si pas de signal). deterministe, 0 reseau."""
+"""Générateurs HyperLab soumis au périmètre économique canonique."""
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from collections.abc import Mapping
+
+from hl_observer.strategies.active_scope import active_strategy_families, require_active_strategy
 
 from .moteur_paper_unique import PaperIntent
 
-FAMILLES_ACTIVES = ("copy_vault", "lead_lag", "cross_venue")
+FAMILLES_ACTIVES = tuple(sorted(active_strategy_families()))
 
 
-def microprice(best_bid: float, bid_sz: float, best_ask: float, ask_sz: float) -> Optional[float]:
+def microprice(best_bid: float, bid_sz: float, best_ask: float, ask_sz: float) -> float | None:
     tot = (bid_sz or 0) + (ask_sz or 0)
     if tot <= 0:
         return None
@@ -39,6 +38,7 @@ def ofi(prev: Mapping, cur: Mapping) -> float:
 class CopyVault:
     def generer_intents(self, action: Mapping, *, notionnel_usd: float, ts: float) -> list:
         """action = {venue, symbole, side, prix_ref, poids?}. Miroir de l'action du leader (AUD-075)."""
+        require_active_strategy("copy_vault")
         if action.get("side") not in ("buy", "sell"):
             return []
         n = notionnel_usd * float(action.get("poids", 1.0))
@@ -49,6 +49,7 @@ class CopyVault:
 class LeadLag:
     def generer_intents(self, l1_prev: Mapping, l1_cur: Mapping, *, venue: str, symbole: str,
                         notionnel_usd: float, ts: float, seuil: float = 0.0) -> list:
+        require_active_strategy("lead_lag")
         of = ofi(l1_prev, l1_cur)
         mp = microprice(l1_cur["bid"], l1_cur["bid_sz"], l1_cur["ask"], l1_cur["ask_sz"])
         if mp is None or abs(of) <= seuil:
@@ -58,10 +59,11 @@ class LeadLag:
 
 
 class CrossVenue:
-    def generer_intents(self, mid_a: Optional[float], mid_b: Optional[float], *, venue_a: str,
+    def generer_intents(self, mid_a: float | None, mid_b: float | None, *, venue_a: str,
                         venue_b: str, symbole: str, notionnel_usd: float, ts: float,
                         seuil_bps: float = 5.0) -> list:
         """2 jambes au MEME instant : long la venue la moins chere, short la plus chere (AUD-070)."""
+        require_active_strategy("cross_venue_dislocation")
         if mid_a is None or mid_b is None:
             return []
         mid = (mid_a + mid_b) / 2.0

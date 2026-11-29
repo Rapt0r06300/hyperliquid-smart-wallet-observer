@@ -27,6 +27,23 @@ def test_donnees_maigres_INSUFFISANT_jamais_un_faux_zero():
     assert "INSUFFISANT" in R.pbo_cscv([])["verdict"]
 
 
+def test_cscv_refuse_les_booleens_et_les_chaines_convertibles_en_performance():
+    assert R.pbo_cscv([[True, 0, 0, 0], [0, 1, 0, 0]])["pbo"] is None
+    assert R.pbo_cscv([["1", 0, 0, 0], [0, 1, 0, 0]])["pbo"] is None
+
+
+def test_cscv_refuse_les_matrices_incompletes_au_lieu_de_supprimer_ou_tronquer():
+    matrices = (
+        [[1.0] * 8, [0.0] * 8, [float("nan")] + [0.0] * 7],
+        [[1.0] * 8, [0.0] * 8, [0.5] * 7],
+        [[1.0] * 5, [0.0] * 5, [0.5] * 5],
+    )
+    for matrix in matrices:
+        result = R.pbo_cscv(matrix)
+        assert result["pbo"] is None
+        assert "INSUFFISANT" in result["verdict"]
+
+
 def test_le_seuil_de_bruit_grandit_avec_le_nombre_d_essais():
     peu = R.seuil_bruit_multiple_testing(10, 1.0)
     beaucoup = R.seuil_bruit_multiple_testing(2000, 1.0)
@@ -59,6 +76,63 @@ def test_configurations_identiques_sont_insuffisantes_pas_robustes():
     result = R.pbo_cscv([[1.0] * 8, [1.0] * 8, [1.0] * 8])
     assert result["pbo"] is None
     assert result["verdict"] == "INSUFFISANT_CONFIGURATIONS_IDENTIQUES"
+
+
+def test_cscv_refuse_les_parametres_de_partition_et_de_graine_ambigus():
+    matrix = [[1.0] * 8, [0.0] * 8, [0.5] * 8]
+    for max_partitions in (True, 0, 1.5, float("nan"), "2", None):
+        result = R.pbo_cscv(matrix, max_partitions=max_partitions)
+        assert result["pbo"] is None
+        assert result["verdict"] == "INSUFFISANT_PARAMETRE_PARTITIONS"
+    for seed in (True, 1.5, "7", None):
+        result = R.pbo_cscv(matrix, graine=seed)
+        assert result["pbo"] is None
+        assert result["verdict"] == "INSUFFISANT_GRAINE_INVALIDE"
+
+
+def test_compte_essais_invalide_ne_peut_pas_produire_un_verdict_robuste():
+    matrix = [[1.0] * 8, [0.0] * 8, [0.5] * 8]
+    for n_trials in (True, 0, 1.5, float("nan"), "500", None):
+        result = R.verdict_robustesse(
+            matrix, n_trials, net_gagnant=100.0, sigma_null=0.1
+        )
+        assert result["robuste"] is False
+        assert result["verdict"] == "INSUFFISANT_NOMBRE_ESSAIS"
+        assert result["seuil_bruit"] is None
+
+
+def test_entrees_du_seuil_de_bruit_non_finies_ou_ambigues_echouent_ferme():
+    for n_trials, sigma in (
+        (True, 1.0), (2.5, 1.0), (10, True), (10, "1"),
+        (10, float("inf")), (10, 10**1_000),
+    ):
+        try:
+            R.seuil_bruit_multiple_testing(n_trials, sigma)
+        except ValueError:
+            continue
+        raise AssertionError("des paramètres invalides du seuil doivent être refusés")
+    result = R.verdict_robustesse(
+        [[1.0] * 8, [0.0] * 8, [0.5] * 8],
+        20,
+        net_gagnant=100.0,
+        sigma_null=float("nan"),
+    )
+    assert result["robuste"] is False
+    assert result["verdict"] == "INSUFFISANT_PARAMETRE_SEUIL"
+    assert result["seuil_bruit"] is None
+
+
+def test_statistiques_refusent_les_nombres_finis_en_theorie_mais_non_convertibles():
+    matrix = [[1.0] * 8, [0.0] * 8, [0.5] * 8]
+    result = R.verdict_robustesse(
+        matrix,
+        20,
+        net_gagnant=10**1_000,
+        sigma_null=1.0,
+    )
+    assert result["robuste"] is False
+    assert result["verdict"] == "INSUFFISANT_PARAMETRE_SEUIL"
+    assert result["seuil_bruit"] is None
 
 
 def test_registre_global_compte_les_essais_tues_et_renommes(tmp_path):

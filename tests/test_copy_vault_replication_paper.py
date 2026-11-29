@@ -7,6 +7,7 @@ Une grandeur, une seule valeur — sinon le test accuse le code à tort au proch
 """
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -54,16 +55,33 @@ CONFIG = R.ReplicationConfig()
 ECARTS = {"BTC": 1.0, "ETH": 2.0}
 
 
+def _replay(*args, **kwargs):
+    """Les tests de marché synthétique déclarent explicitement une précision de quantité."""
+    panel = args[1]
+    kwargs.setdefault("sz_decimals_by_coin", {coin: 6 for coin in panel.coins})
+    return R.run_replication(*args, **kwargs)
+
+
+def _decomposer(*args, **kwargs):
+    panel = args[1]
+    kwargs.setdefault("sz_decimals_by_coin", {coin: 6 for coin in panel.coins})
+    return R.decomposer_les_pertes(*args, **kwargs)
+
+
 def test_prix_immobiles_la_valeur_ne_baisse_que_des_couts_payes():
     """Invariant comptable : sans mouvement de prix, variation du compte = -(frais + écart), au centime."""
     panel = _panel({"BTC": [100.0] * _minutes(60)})
-    resultat = R.run_replication(_portefeuille({"BTC": 10.0}, 1_000.0, 60), panel, ECARTS, CONFIG,
+    resultat = _replay(_portefeuille({"BTC": 10.0}, 1_000.0, 60), panel, ECARTS, CONFIG,
                                  funding_rates=_funding_mesure_nul(panel))
     assert resultat["status"] == "OK" and resultat["orders"] == 1                 # une entrée, puis plus rien à faire
-    cout = PAPER_EQUITY_USD * (TAKER_PERP_BPS + 1.0) / 1e4
-    assert resultat["fees_usd"] == pytest.approx(PAPER_EQUITY_USD * TAKER_PERP_BPS / 1e4)
-    assert resultat["net_total_usd"] == pytest.approx(-cout, abs=1e-9)
+    notional_admissible = PAPER_EQUITY_USD / (1.0 + (TAKER_PERP_BPS + 1.0) / 1e4)
+    cout = PAPER_EQUITY_USD - notional_admissible
+    assert resultat["fees_usd"] == pytest.approx(notional_admissible * TAKER_PERP_BPS / 1e4)
+    assert resultat["spread_cost_usd"] == pytest.approx(notional_admissible / 1e4)
+    assert resultat["net_total_usd"] == pytest.approx(-cout, abs=2e-8)
     assert resultat["mean_gross_exposure"] == pytest.approx(1.0, abs=0.02)          # jamais de levier
+    assert resultat["max_gross_exposure_usd"] <= PAPER_EQUITY_USD
+    assert resultat["max_gross_exposure_ratio"] <= 1.0
     # la première journée commence après le délai de réaction : elle est incomplète, donc non comptée
     assert resultat["complete_days"] == 1 and resultat["daily_net_usd"][-1] == pytest.approx(0.0, abs=1e-9)
 
@@ -73,7 +91,7 @@ def test_le_gain_suit_le_leader_moins_les_couts_et_les_frictions_ne_rapportent_j
     panel = _panel({"BTC": hausse})
     portefeuille = _portefeuille({"BTC": 5.0}, 1_000.0, 50)                        # leader exposé à 50 % de son compte
     rates = _funding_mesure_nul(panel)
-    decomposition = R.decomposer_les_pertes(portefeuille, panel, ECARTS, CONFIG, funding_rates=rates)
+    decomposition = _decomposer(portefeuille, panel, ECARTS, CONFIG, funding_rates=rates)
     nets = decomposition["net_usd_per_day"]
     assert nets["sans_friction"] > 0
     ordre = ["sans_friction", "avec_delai", "avec_frais_et_ecart", "avec_funding", "complet_ordre_minimal_et_bande"]
@@ -81,7 +99,7 @@ def test_le_gain_suit_le_leader_moins_les_couts_et_les_frictions_ne_rapportent_j
     assert decomposition["cost_usd_per_day"]["avec_frais_et_ecart"] > 0
     assert decomposition["full"]["mean_gross_exposure"] < 0.6                       # même levier que le leader, pas plus
     # doubler les frais ne peut jamais augmenter le résultat
-    cher = R.run_replication(portefeuille, panel, ECARTS,
+    cher = _replay(portefeuille, panel, ECARTS,
                              replace(CONFIG, taker_fee_bps=2 * TAKER_PERP_BPS), funding_rates=rates)
     assert cher["net_total_usd"] < decomposition["full"]["net_total_usd"]
 
@@ -92,19 +110,26 @@ def test_un_portefeuille_trop_morcele_ne_peut_pas_etre_copie_avec_le_capital_du_
     panel = _panel(coins)
     portefeuille = _portefeuille({c: 2.0 for c in coins}, 1_000.0, 30)             # 50 x 20 USD sur 1 000
     rates = _funding_mesure_nul(panel)
-    resultat = R.run_replication(portefeuille, panel, {c: 1.0 for c in coins}, CONFIG, funding_rates=rates)
+    resultat = _replay(portefeuille, panel, {c: 1.0 for c in coins}, CONFIG, funding_rates=rates)
     assert MIN_ORDER_VALUE_USD == 10.0 and resultat["orders"] == 0
     assert resultat["orders_refused_by_venue_minimum"] > 0 and resultat["net_total_usd"] == 0.0
-    # le même portefeuille sans la contrainte de la plateforme aurait été copié : l'écart est mesuré, pas caché
-    sans = R.run_replication(portefeuille, panel, {c: 1.0 for c in coins},
+    # Sans minimum d'ordre, la simulation tente la copie, mais la hausse de marché finit par
+    # dépasser le plafond absolu de 100 USD. Ce résultat ne peut pas être publié comme PnL.
+    sans = _replay(portefeuille, panel, {c: 1.0 for c in coins},
                              replace(CONFIG, min_order_usd=0.0, band_fraction=0.0), funding_rates=rates)
-    assert sans["orders"] >= 50 and sans["net_total_usd"] > 0 and sans["mean_gross_exposure"] > 0.9
+    assert sans["orders"] >= 50 and sans["mean_gross_exposure"] > 0.8
+    assert sans["status"] == "UNMEASURABLE_EXPOSURE_CAP"
+    assert sans["net_total_usd"] is None
+    assert sans["observed_gross_at_first_exposure_cap_breach_usd"] > PAPER_EQUITY_USD
+    assert sans["exposure_cap_first_observed_at_ms"] is not None
+    assert sans["max_post_rebalance_gross_exposure_usd"] <= PAPER_EQUITY_USD + 1e-9
+    assert sans["max_marked_gross_exposure_before_rebalance_usd"] > PAPER_EQUITY_USD
 
 
 def test_ecart_inconnu_ou_prix_absent_pas_d_ordre():
     panel = _panel({"BTC": [100.0] * _minutes(30), "ETH": [50.0] * _minutes(30)})
     portefeuille = _portefeuille({"BTC": 5.0, "ETH": 10.0, "SOL": 3.0}, 1_000.0, 30)
-    resultat = R.run_replication(portefeuille, panel, {"BTC": 1.0}, CONFIG,
+    resultat = _replay(portefeuille, panel, {"BTC": 1.0}, CONFIG,
                                  funding_rates=_funding_mesure_nul(panel))  # ETH sans écart mesuré, SOL sans prix
     assert resultat["untradable_coins"] == {"ETH": "ECART_INCONNU", "SOL": "PRIX_INCONNU"}
     # BTC pese 500 sur 1 000 chez le leader : la jambe copiee vaut la MOITIE du capital.
@@ -116,20 +141,20 @@ def test_portefeuille_perime_cible_inconnue_on_ne_touche_a_rien():
     panel = _panel({"BTC": [100.0] * _minutes(40)})
     court = _portefeuille({"BTC": 10.0}, 1_000.0, 2)                                # le leader n'est plus observé après 2 h
     rates = _funding_mesure_nul(panel)
-    resultat = R.run_replication(court, panel, ECARTS, CONFIG, funding_rates=rates)
+    resultat = _replay(court, panel, ECARTS, CONFIG, funding_rates=rates)
     assert resultat["orders"] == 1 and resultat["steps"] <= 3                      # la simulation s'arrête avec la preuve
     # réapparaît à plat 28 h plus tard, puis reste observé : la fermeture suit le délai de réaction
     trou = court + [(T0 + 30 * HEURE - 300_000 + k * 300_000, 1_000.0, {}) for k in range(30)]
-    resultat = R.run_replication(trou, panel, ECARTS, CONFIG, funding_rates=rates)
+    resultat = _replay(trou, panel, ECARTS, CONFIG, funding_rates=rates)
     assert resultat["steps_target_unknown"] >= 25 and resultat["orders"] == 2      # entrée, attente, puis fermeture
     assert resultat["mean_gross_exposure"] > 0.8                                   # la position est TENUE pendant le trou
     # une journée passée à tenir un portefeuille périmé ne mesure pas la stratégie : elle n'est pas comptée
     long_trou = court + [(T0 + 60 * HEURE + k * 300_000, 1_000.0, {}) for k in range(30)]
     panel_long = _panel({"BTC": [100.0] * _minutes(64)})
     rates_long = _funding_mesure_nul(panel_long)
-    aveugle = R.run_replication(long_trou, panel_long, ECARTS, CONFIG, funding_rates=rates_long)
+    aveugle = _replay(long_trou, panel_long, ECARTS, CONFIG, funding_rates=rates_long)
     assert aveugle["complete_days"] == 0 and aveugle["days_excluded_leader_unobserved"] >= 1
-    assert R.run_replication(long_trou, panel_long, ECARTS,
+    assert _replay(long_trou, panel_long, ECARTS,
                              replace(CONFIG, min_target_known_fraction=0.0),
                              funding_rates=rates_long)["complete_days"] >= 1
 
@@ -140,29 +165,31 @@ def test_la_cible_n_utilise_jamais_un_portefeuille_posterieur():
     passe = _portefeuille({"BTC": 5.0}, 1_000.0, 26)
     futur = passe + [(T0 + 26 * HEURE + 1, 1_000.0, {"BTC": -50.0})]               # retournement APRÈS la fenêtre
     rates = _funding_mesure_nul(panel)
-    assert R.run_replication(passe, panel, ECARTS, CONFIG, funding_rates=rates) == R.run_replication(
+    assert _replay(passe, panel, ECARTS, CONFIG, funding_rates=rates) == _replay(
         futur, panel, ECARTS, CONFIG, funding_rates=rates)
     # délai de réaction : le leader sort 5 min avant l'heure ; un copieur qui réagit en 10 min ne voit
     # encore que l'ancien portefeuille à l'heure pile et ne sort qu'une heure plus tard
     change = [(T0 + k * 300_000, 1_000.0, {"BTC": 5.0}) for k in range(35)]         # long jusqu'à 2 h 50
     change += [(T0 + k * 300_000, 1_000.0, {}) for k in range(35, 150)]              # à plat à partir de 2 h 55
     communs = {"debut_grille_ms": T0 + HEURE, "funding_rates": _funding_mesure_nul(panel)}
-    lent = R.run_replication(change, panel, ECARTS, replace(CONFIG, reaction_ms=600_000), **communs)
-    vif = R.run_replication(change, panel, ECARTS, replace(CONFIG, reaction_ms=0), **communs)
+    lent = _replay(change, panel, ECARTS, replace(CONFIG, reaction_ms=600_000), **communs)
+    vif = _replay(change, panel, ECARTS, replace(CONFIG, reaction_ms=0), **communs)
     assert lent["steps"] == vif["steps"] and lent["mean_gross_exposure"] > vif["mean_gross_exposure"]
 
 
 def test_funding_paye_quand_il_est_connu_jamais_suppose_nul_sinon():
     panel = _panel({"BTC": [100.0] * _minutes(30)})
-    portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
+    portefeuille = _portefeuille({"BTC": 5.0}, 1_000.0, 30)  # 50 USD exposés, réserve suffisante pour le funding
     taux = {"BTC": np.full(len(panel.ts), 0.0001)}                                 # 1 bp par heure, payé par le long
-    connu = R.run_replication(portefeuille, panel, ECARTS, CONFIG, funding_rates=taux)
+    connu = _replay(portefeuille, panel, ECARTS, CONFIG, funding_rates=taux)
     assert connu["funding_coverage"] == pytest.approx(1.0) and connu["funding_usd"] > 0
-    assert connu["funding_usd"] == pytest.approx(PAPER_EQUITY_USD * 0.0001 * (connu["steps"] - 1), rel=0.02)
-    inconnu = R.run_replication(portefeuille, panel, ECARTS, CONFIG)
+    assert connu["funding_usd"] == pytest.approx((PAPER_EQUITY_USD / 2) * 0.0001 * (connu["steps"] - 1), rel=0.02)
+    inconnu = _replay(portefeuille, panel, ECARTS, CONFIG)
     assert inconnu["funding_usd"] == 0.0 and inconnu["funding_coverage"] == 0.0    # inconnu, signalé, pas compté comme nul
     assert inconnu["status"] == "UNMEASURABLE_FUNDING"
     assert inconnu["net_total_usd"] is None and inconnu["final_equity_usd"] is None
+    assert inconnu["net_usd_per_day"] is None
+    assert inconnu["daily_net_usd"] == [None] * len(inconnu["days_utc"])
     assert inconnu["partial_net_excluding_unmeasured_funding_usd"] is not None
     assert connu["net_total_usd"] < inconnu["partial_net_excluding_unmeasured_funding_usd"]
 
@@ -175,7 +202,7 @@ def test_funding_non_fini_ou_tronque_invalide_le_pnl_net(rates):
     panel = _panel({"BTC": [100.0] * _minutes(30)})
     portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
 
-    resultat = R.run_replication(portefeuille, panel, ECARTS, CONFIG, funding_rates=rates(panel))
+    resultat = _replay(portefeuille, panel, ECARTS, CONFIG, funding_rates=rates(panel))
 
     assert resultat["status"] == "UNMEASURABLE_FUNDING"
     assert "FUNDING_UNKNOWN" in resultat["reason_codes"]
@@ -190,12 +217,12 @@ def test_prix_perime_la_journee_n_est_pas_comptee_et_rien_n_est_traite():
     ts = panel.ts[(panel.ts < T0 + 30 * HEURE) | (panel.ts > T0 + 33 * HEURE)]      # trou de prix de 3 h le 2e jour
     troue = PricePanel(ts=ts, px=np.full((len(ts), 1), 100.0), coins=("BTC",), provenance="test", stale_ms=120_000)
     portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 74)
-    resultat = R.run_replication(portefeuille, troue, ECARTS, CONFIG,
+    resultat = _replay(portefeuille, troue, ECARTS, CONFIG,
                                  funding_rates=_funding_mesure_nul(troue))
     assert resultat["steps_valuation_unknown"] >= 2
     # 2e journée : valorisation inconnue pendant le trou, donc écartée ; seule la 3e (complète) est comptée
     assert resultat["complete_days"] == 1
-    assert R.run_replication(portefeuille, panel, ECARTS, CONFIG,
+    assert _replay(portefeuille, panel, ECARTS, CONFIG,
                              funding_rates=_funding_mesure_nul(panel))["complete_days"] == 2
 
 
@@ -203,8 +230,194 @@ def test_entrees_vides_non_mesurable_et_deterministe():
     panel = _panel({"BTC": [100.0] * _minutes(30)})
     assert R.run_replication([], panel, ECARTS)["status"] == "UNMEASURABLE"
     portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
-    assert R.run_replication(portefeuille, panel, ECARTS) == R.run_replication(portefeuille, panel, ECARTS)
+    assert _replay(portefeuille, panel, ECARTS) == _replay(portefeuille, panel, ECARTS)
     assert R.ReplicationConfig().capital_usd == PAPER_EQUITY_USD and R.ReplicationConfig().taker_fee_bps == TAKER_PERP_BPS
+
+
+def test_replication_refuse_frais_negatifs_et_levier_superieur_au_contrat():
+    panel = _panel({"BTC": [100.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
+    frais_invalides = _replay(
+        portefeuille, panel, ECARTS, replace(CONFIG, taker_fee_bps=-0.01),
+        funding_rates=_funding_mesure_nul(panel),
+    )
+    levier_interdit = _replay(
+        portefeuille, panel, ECARTS, replace(CONFIG, leverage_cap=1.01),
+        funding_rates=_funding_mesure_nul(panel),
+    )
+    assert frais_invalides["status"] == "UNMEASURABLE"
+    assert "frais invalide" in frais_invalides["reason"]
+    assert levier_interdit["status"] == "UNMEASURABLE"
+    assert "levier hors contrat x1" in levier_interdit["reason"]
+
+
+def test_replication_refuse_un_pnl_si_la_precision_de_taille_est_inconnue():
+    panel = _panel({"BTC": [30.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 5.0}, 1_000.0, 30)
+
+    resultat = R.run_replication(
+        portefeuille, panel, {"BTC": 0.0},
+        replace(CONFIG, min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+                apply_spread=False),
+        funding_rates=_funding_mesure_nul(panel),
+    )
+
+    assert resultat["status"] == "UNMEASURABLE_ORDER_SIZE"
+    assert "ORDER_SIZE_PRECISION_UNKNOWN" in resultat["reason_codes"]
+    assert resultat["orders"] == 0
+    assert resultat["net_usd_per_day"] is None
+    assert resultat["net_total_usd"] is None
+    assert resultat["daily_net_usd"] == [None] * len(resultat["days_utc"])
+
+
+@pytest.mark.parametrize("sz_decimals", [True, -1, 7, 1.5, "2"])
+def test_replication_refuse_les_metadonnees_de_precision_invalides(sz_decimals):
+    panel = _panel({"BTC": [100.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
+
+    resultat = R.run_replication(
+        portefeuille, panel, ECARTS, CONFIG,
+        funding_rates=_funding_mesure_nul(panel), sz_decimals_by_coin={"BTC": sz_decimals},
+    )
+
+    assert resultat["status"] == "UNMEASURABLE_ORDER_SIZE"
+    assert resultat["orders_with_unknown_size_precision"] > 0
+    assert resultat["net_total_usd"] is None
+
+
+def test_replication_arrondit_la_quantite_vers_le_bas_avant_comptabiliser():
+    panel = _panel({"BTC": [30.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 5.0}, 300.0, 30)  # cible brute 50 USD, soit 1,666... BTC
+
+    resultat = _replay(
+        portefeuille, panel, {"BTC": 0.0},
+        replace(CONFIG, min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+                apply_spread=False),
+        funding_rates=_funding_mesure_nul(panel), sz_decimals_by_coin={"BTC": 1},
+    )
+
+    assert resultat["status"] == "OK"
+    assert resultat["orders"] == 1
+    assert resultat["volume_usd_par_coin"]["BTC"] == pytest.approx(48.0)
+    assert resultat["max_post_rebalance_gross_exposure_usd"] == pytest.approx(48.0)
+
+
+def test_replication_refuse_ordre_dont_la_taille_devient_nulle_apres_arrondi():
+    panel = _panel({"BTC": [100.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 10.0}, 10_000.0, 30)  # taille cible 0,1 BTC
+
+    resultat = _replay(
+        portefeuille, panel, {"BTC": 0.0},
+        replace(CONFIG, min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+                apply_spread=False),
+        funding_rates=_funding_mesure_nul(panel), sz_decimals_by_coin={"BTC": 0},
+    )
+
+    assert resultat["status"] == "OK"
+    assert resultat["orders"] == 0
+    assert resultat["orders_refused_by_size_precision"] >= 1
+    assert resultat["orders_refused_by_size_precision_usd"] >= 10.0
+
+
+def test_synthese_ignore_une_replique_dont_le_funding_est_inconnu():
+    panel = _panel({"BTC": [100.0] * _minutes(30)})
+    portefeuille = _portefeuille({"BTC": 10.0}, 1_000.0, 30)
+    full = _replay(portefeuille, panel, ECARTS, CONFIG)
+
+    synthese = R.synthese_replication(
+        {"leader": {"full": full, "cost_usd_per_day": {}}}, CONFIG, min_days=1,
+    )
+
+    assert full["status"] == "UNMEASURABLE_FUNDING"
+    assert synthese["status"] == "MORE_DATA"
+    assert synthese["leaders_measured"] == 0
+    assert synthese["net_usd_per_day"] is None
+
+
+def test_une_derive_de_prix_au_dessus_du_cap_x1_invalide_la_mesure():
+    panel = _panel({"BTC": [100.0, 102.0]}, pas_ms=60_000, stale_ms=60_000)
+    portefeuille = [
+        (T0, 1_000.0, {"BTC": 10.0}),
+        (T0 + 60_000, 1_020.0, {"BTC": 10.0}),
+    ]
+    config = replace(
+        CONFIG, rebalance_ms=60_000, reaction_ms=0, max_snapshot_age_ms=60_000,
+        min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+        apply_spread=False, apply_funding=False,
+    )
+
+    resultat = _replay(portefeuille, panel, ECARTS, config)
+
+    assert resultat["max_marked_gross_exposure_before_rebalance_usd"] == pytest.approx(102.0)
+    assert resultat["max_post_rebalance_gross_exposure_usd"] <= PAPER_EQUITY_USD
+    assert resultat["status"] == "UNMEASURABLE_EXPOSURE_CAP"
+    assert "GROSS_EXPOSURE_CAP_BREACH" in resultat["reason_codes"]
+    assert resultat["observed_gross_at_first_exposure_cap_breach_usd"] == pytest.approx(102.0)
+    assert resultat["exposure_cap_first_observed_at_ms"] == T0 + 60_000
+    assert resultat["net_total_usd"] is None
+    assert resultat["net_usd_per_day"] is None
+
+
+def test_un_depassement_entre_reequilibrages_est_detecte_meme_si_le_prix_revient():
+    panel = _panel({"BTC": [100.0, 105.0, 100.0]}, pas_ms=60_000, stale_ms=120_000)
+    portefeuille = [
+        (T0, 1_000.0, {"BTC": 10.0}),
+        (T0 + 120_000, 1_000.0, {"BTC": 10.0}),
+    ]
+    config = replace(
+        CONFIG, rebalance_ms=120_000, reaction_ms=0, max_snapshot_age_ms=120_000,
+        min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+        apply_spread=False, apply_funding=False,
+    )
+
+    resultat = _replay(portefeuille, panel, ECARTS, config)
+
+    assert resultat["max_marked_gross_exposure_before_rebalance_usd"] == pytest.approx(105.0)
+    assert resultat["max_post_rebalance_gross_exposure_usd"] == pytest.approx(100.0)
+    assert resultat["status"] == "UNMEASURABLE_EXPOSURE_CAP"
+    assert "GROSS_EXPOSURE_CAP_BREACH" in resultat["reason_codes"]
+    assert resultat["exposure_cap_first_observed_at_ms"] == T0 + 60_000
+    assert resultat["observed_equity_at_first_exposure_cap_breach_usd"] == pytest.approx(105.0)
+    assert resultat["net_total_usd"] is None
+
+
+def test_equity_nulle_ne_produit_pas_de_ratio_infini_non_json():
+    panel = _panel({"BTC": [100.0, 200.0]}, pas_ms=60_000, stale_ms=60_000)
+    portefeuille = [
+        (T0, 1_000.0, {"BTC": -10.0}),
+        (T0 + 60_000, 1_000.0, {"BTC": -10.0}),
+    ]
+    config = replace(
+        CONFIG, rebalance_ms=60_000, reaction_ms=0, max_snapshot_age_ms=60_000,
+        min_order_usd=0.0, band_fraction=0.0, taker_fee_bps=0.0,
+        apply_spread=False, apply_funding=False,
+    )
+
+    resultat = _replay(portefeuille, panel, ECARTS, config)
+
+    assert resultat["status"] == "UNMEASURABLE_EXPOSURE_CAP"
+    assert "EQUITY_NON_POSITIVE" in resultat["reason_codes"]
+    assert resultat["max_gross_exposure_ratio"] is None
+    assert resultat["net_total_usd"] is None
+    json.dumps(resultat, allow_nan=False)
+
+
+def test_les_frais_du_dernier_ordre_sont_inclus_dans_equity_finale():
+    panel = _panel({"BTC": [100.0, 100.0, 100.0]}, pas_ms=60_000, stale_ms=60_000)
+    portefeuille = [
+        (T0, 1_000.0, {}),
+        (T0 + 120_000, 1_000.0, {"BTC": 5.0}),
+    ]
+    config = replace(
+        CONFIG, rebalance_ms=60_000, reaction_ms=0, max_snapshot_age_ms=60_000,
+        min_order_usd=0.0, band_fraction=0.0, apply_spread=False, apply_funding=False,
+    )
+
+    resultat = _replay(portefeuille, panel, ECARTS, config)
+
+    assert resultat["orders"] == 1
+    assert resultat["fees_usd"] > 0.0
+    assert resultat["final_equity_usd"] == pytest.approx(PAPER_EQUITY_USD - resultat["fees_usd"])
 
 
 # ------------------------------------------------------------------ portefeuille entier : un état par dex

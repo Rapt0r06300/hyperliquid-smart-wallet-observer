@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from hl_observer.strategies.active_scope import require_active_strategy
+
 
 def intent_hedge(*, coin: Any, notional_copie_signe: Any, edge_cross_venue_bps: Any,
                  venue_hedge: str = "BINANCE", module: str = "CROSS_VENUE",
                  seuil_edge_bps: float = 1.0) -> dict[str, Any]:
     """Retourne {hedge: intent|None, raison, edge_bps?}. Le hedge a un montant signé opposé à la copie (même
     |notional|) sur venue_hedge. Émis SEULEMENT si l'edge mesuré ≥ seuil (sinon None, honnête)."""
+    require_active_strategy("cross_venue_dislocation")
     if not coin:
         return {"hedge": None, "raison": "COIN_MANQUANT"}
     if not isinstance(edge_cross_venue_bps, (int, float)) or isinstance(edge_cross_venue_bps, bool) \

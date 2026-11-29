@@ -31,6 +31,8 @@ from typing import Any
 
 import numpy as np
 
+from hl_observer.strategies.active_scope import require_active_strategy
+
 SCHEMA = "hypersmart.portage_couvert.v1"
 HYPOTHESE = "funding_hedged_carry_majors"
 EVIDENCE_TIER = "LOCAL_PUBLISHED_FUNDING_HISTORY_EXPLORATORY"
@@ -96,6 +98,7 @@ def funding_journalier(observations: Iterable[tuple[Any, Any, Any]]) -> dict[str
 def simuler_portage(fj: dict[str, Any], config: PortageConfig, *, univers: frozenset[str] = UNIVERS_COUVRABLE,
                     k: int | None = None) -> list[dict[str, Any]]:
     """Une ligne par periode : coins choisis sur le PASSE, funding encaisse sur la periode SUIVANTE, net de frais."""
+    require_active_strategy("carry")
     k = config.k if k is None else int(k)
     coins, somme, heures = fj["coins"], fj["somme"], fj["heures"]
     n = somme.shape[1] if somme.size else 0
@@ -162,6 +165,31 @@ def _resume(periodes: list[dict[str, Any]], config: PortageConfig) -> dict[str, 
 
 def etudier(observations: Iterable[tuple[Any, Any, Any]], config: PortageConfig | None = None) -> dict[str, Any]:
     config = config or PortageConfig()
+    try:
+        require_active_strategy("carry")
+    except ValueError as exc:
+        reason = str(exc)
+        return {
+            "schema": SCHEMA,
+            "hypotheses_tested": [],
+            "config": config.as_dict(),
+            "inputs": {"coins": None, "coins_couvrables_vus": None, "jours": None,
+                       "premier_jour_utc": None, "heures_de_funding": None},
+            "primary": {"mois": None, "net_moyen_bps_mois_notionnel": None,
+                        "intervalle_bps_mois_notionnel": None, "net_par_an_pct_du_capital": None,
+                        "validation_moyenne_bps_mois": None, "mois_negatifs": None,
+                        "pire_mois_bps": None, "six_derniers_mois_bps": None,
+                        "jours": None, "jours_requis": None, "dernier_choix": None},
+            "par_k_informatif": {},
+            "periodes": [],
+            "verdicts": [{"hypothesis": HYPOTHESE, "status": "DISABLED_BY_SCOPE", "reason": reason}],
+            "hypotheses_declarees": [],
+            "status": "DISABLED_BY_SCOPE",
+            "reason": reason,
+            "economically_proven": False,
+            "paper_read_only": True,
+            "real_execution": False,
+        }
     fj = funding_journalier(observations)
     periodes = simuler_portage(fj, config)
     primary = _resume(periodes, config)

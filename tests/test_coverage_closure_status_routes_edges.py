@@ -128,7 +128,7 @@ def test_mark_age_flat_reason_and_diagnostics() -> None:
     assert status._mark_age_ms(marks, 1000, key="BTC") == 100
     assert status._mark_age_ms(marks, 1000, key="ETH") == 200
     assert status._mark_age_ms({}, 1000) is None
-    assert status._mark_age_ms({"latest_exchange_ts": 1100}, 1000) == 0
+    assert status._mark_age_ms({"latest_exchange_ts": 1100}, 1000) is None
     assert status._flat_graph_reason("OK", 1) == "NO_REAL_MARK_FOR_OPEN_POSITION"
     assert status._flat_graph_reason("NO_OPEN_POSITION", 0) == "NO_OPEN_PAPER_POSITION"
     assert status._flat_graph_reason("CUSTOM", 0) == "CUSTOM"
@@ -150,8 +150,8 @@ def test_mark_age_flat_reason_and_diagnostics() -> None:
         marks_missing=0,
         invalid_positions=[{"position_id": "bad"}],
     )
-    assert diagnostics["graph_should_move"] is True
-    assert diagnostics["flat_graph_reason"] is None
+    assert diagnostics["graph_should_move"] is False
+    assert diagnostics["flat_graph_reason"] == "INVALID_POSITION_FIELDS_SKIPPED"
     assert diagnostics["invalid_positions_skipped"] == 1
     assert diagnostics["positions"][0]["reason"] == "OK_REAL_MARK"
 
@@ -185,6 +185,39 @@ def test_mark_to_market_long_short_missing_and_invalid_positions() -> None:
     assert by_id["long"]["gross_unrealized_pnl_usdc"] == pytest.approx(10.0)
     assert by_id["short"]["gross_unrealized_pnl_usdc"] == pytest.approx(10.0)
     assert by_id["missing"]["market_mark_available"] is False
+    assert by_id["missing"]["unrealized_pnl_usdc"] is None
+    assert by_id["missing"]["pnl_accounting_status"] == "MARK_UNAVAILABLE"
+    assert result["equity_complete"] is False
+    assert result["unrealized_pnl_usdc"] is None
+    assert result["estimated_net_pnl_usdc"] is None
+    assert result["current_equity_usdt"] is None
+    assert result["open_exposure_usdt"] is None
+
+
+@pytest.mark.parametrize(
+    "timestamp_ms",
+    [1_000_000 - status.LIVE_MARKS_MAX_STALE_MS - 1, 1_000_001],
+    ids=["stale", "future"],
+)
+def test_mark_to_market_rejects_stale_and_future_prices(timestamp_ms: int) -> None:
+    result = status._mark_to_market_positions(
+        [{"position_id": "p1", "coin": "BTC", "direction": "LONG", "size": 1, "entry_price": 100}],
+        starting_equity_usdt=100.0,
+        realized_pnl_usdc=0.0,
+        market_marks={
+            "prices": {"BTC|LONG": 110.0},
+            "sources": {"BTC|LONG": "test"},
+            "timestamps": {"BTC|LONG": timestamp_ms},
+            "latest_exchange_ts": timestamp_ms,
+            "read_status": "OK",
+        },
+        current_ms=1_000_000,
+    )
+
+    assert result["marks_used"] == 0
+    assert result["marks_missing"] == 1
+    assert result["positions"][0]["market_mark_available"] is False
+    assert result["positions"][0]["mark_price"] is None
 
 
 def test_history_cleanup_dedup_and_fast_append() -> None:
@@ -210,6 +243,7 @@ def test_history_cleanup_dedup_and_fast_append() -> None:
         "positions": [{"coin": "BTC"}],
         "marks_used": 1,
         "marks_missing": 0,
+        "equity_complete": True,
     }
     status._append_fast_equity_point(None, state, marked, 1000)
     assert len(state.simulation_equity_history) == 1

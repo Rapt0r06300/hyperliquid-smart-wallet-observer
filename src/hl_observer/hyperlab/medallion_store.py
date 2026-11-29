@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import datetime as _dt
 from typing import Mapping, Optional, Sequence
 
 import pyarrow as pa
@@ -37,8 +38,7 @@ def _date_de_ts(ts) -> str:
         v = float(ts)
         if v > 1e12:      # millisecondes
             v = v / 1000.0
-        import datetime as _dt
-        return _dt.datetime.utcfromtimestamp(v).strftime("%Y-%m-%d")
+        return _dt.datetime.fromtimestamp(v, tz=_dt.timezone.utc).strftime("%Y-%m-%d")
     except (TypeError, ValueError, OSError, OverflowError):
         return "unknown"
 

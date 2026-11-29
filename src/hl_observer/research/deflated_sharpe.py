@@ -13,10 +13,20 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Mapping, Sequence
+from numbers import Integral, Real
 from typing import Any
 
 GAMMA_EM = 0.5772156649015329           # constante d'Euler–Mascheroni
 _E = math.e
+
+
+def _finite_real(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _phi(x: float) -> float:
@@ -50,7 +60,11 @@ def _phi_inv(p: float) -> float:
 def sharpe_max_attendu(n_trials: int, var_sr_trials: float) -> float:
     """E[max] du Sharpe sous l'hypothèse nulle pour `n_trials` essais de variance `var_sr_trials` (Sharpe des
     essais). Croît avec le nombre d'essais → c'est le biais de sélection qu'il faut battre. n_trials≤1 → 0."""
-    if n_trials <= 1 or var_sr_trials <= 0.0:
+    if isinstance(n_trials, bool) or not isinstance(n_trials, Integral) or n_trials < 1:
+        raise ValueError("n_trials doit etre un entier positif")
+    if not _finite_real(var_sr_trials) or var_sr_trials < 0.0:
+        raise ValueError("var_sr_trials doit etre finie et non negative")
+    if n_trials == 1 or var_sr_trials == 0.0:
         return 0.0
     sigma = math.sqrt(var_sr_trials)
     n = float(n_trials)
@@ -63,22 +77,45 @@ def deflated_sharpe(sr_observe: float, *, n_trials: int, var_sr_trials: float, n
 
     `sr_observe` et le résultat sont NON annualisés (par période, comme les votes). `kurt` = kurtosis brute
     (3 = normale). Promotion typique si dsr ≥ 0.95. Entrées insuffisantes → None (jamais fabriqué)."""
-    if n_trials < 1 or n_obs < 2 or var_sr_trials < 0.0:
+    if (isinstance(n_trials, bool) or not isinstance(n_trials, Integral) or n_trials < 1
+            or isinstance(n_obs, bool) or not isinstance(n_obs, Integral) or n_obs < 2
+            or not all(_finite_real(value) for value in (sr_observe, var_sr_trials, skew, kurt))
+            or var_sr_trials < 0.0):
         return None
-    sr_max = sharpe_max_attendu(n_trials, var_sr_trials)
-    denom = math.sqrt(max(1e-12, 1.0 - skew * sr_observe + ((kurt - 1.0) / 4.0) * sr_observe ** 2))
-    z = (sr_observe - sr_max) * math.sqrt(n_obs - 1.0) / denom
-    return {"dsr": round(_phi(z), 6), "sr_max_attendu": round(sr_max, 6), "z": round(z, 4)}
+    try:
+        sr_max = sharpe_max_attendu(n_trials, var_sr_trials)
+        variance_psr = 1.0 - skew * sr_observe + ((kurt - 1.0) / 4.0) * sr_observe ** 2
+        if not math.isfinite(variance_psr) or variance_psr <= 0.0 or not math.isfinite(sr_max):
+            return None
+        z = (sr_observe - sr_max) * math.sqrt(n_obs - 1.0) / math.sqrt(variance_psr)
+        probability = _phi(z)
+    except (OverflowError, ValueError):
+        return None
+    if not math.isfinite(z) or not math.isfinite(probability):
+        return None
+    return {"dsr": round(probability, 6), "sr_max_attendu": round(sr_max, 6), "z": round(z, 4)}
 
 
 def sharpe_depuis_votes(votes: Sequence[float]) -> float | None:
-    """Sharpe (moyenne / écart-type population) d'une distribution de votes nets indépendants. None si <2
-    votes ou dispersion nulle (Sharpe non défini — on ne fabrique pas l'infini)."""
-    xs = [float(v) for v in votes if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    if len(xs) < 2:
+    """Sharpe (moyenne / écart-type échantillonnal) d'observations nettes.
+
+    Le DSR utilise la longueur d'échantillon T dans sa correction. Utiliser ici
+    l'écart-type de population sous-estimait la dispersion observée et gonflait
+    le Sharpe, surtout pour les petits échantillons. None si <2 observations ou
+    dispersion nulle (Sharpe non défini — on ne fabrique pas l'infini).
+    """
+    if isinstance(votes, (str, bytes)) or not isinstance(votes, Sequence):
         return None
-    s = statistics.pstdev(xs)
-    return round(statistics.mean(xs) / s, 6) if s > 0 else None
+    if len(votes) < 2 or any(not _finite_real(value) for value in votes):
+        return None
+    try:
+        xs = [float(value) for value in votes]
+        deviation = statistics.stdev(xs)
+        average = statistics.mean(xs)
+        sharpe = average / deviation if deviation > 0.0 else None
+    except (ArithmeticError, statistics.StatisticsError, TypeError, ValueError):
+        return None
+    return round(sharpe, 6) if sharpe is not None and math.isfinite(sharpe) else None
 
 
 def deflated_sharpe_all_attempts(
@@ -122,16 +159,14 @@ def deflated_sharpe_all_attempts(
     if candidate_id is not None and (not isinstance(candidate_id, str) or not candidate_id.strip()):
         base["reason"] = "candidate_id_invalide"
         return base
-    if any(
-        isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))
-        for value in (skew, kurt)
-    ):
+    if any(not _finite_real(value) for value in (skew, kurt)):
         base["reason"] = "moments_non_finis"
         return base
 
     seen_ids: set[str] = set()
     sharpes: dict[str, float] = {}
     reference_observation_ids: tuple[Any, ...] | None = None
+    reference_ids_presence: bool | None = None
     observation_count: int | None = None
     invalid = False
     for row in rows:
@@ -147,9 +182,12 @@ def deflated_sharpe_all_attempts(
         if isinstance(returns, (str, bytes)) or not isinstance(returns, Sequence):
             invalid = True
             continue
+        if any(not _finite_real(value) for value in returns):
+            invalid = True
+            continue
         try:
             values = [float(value) for value in returns]
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             invalid = True
             continue
         if len(values) < 2 or not all(math.isfinite(value) for value in values):
@@ -161,6 +199,12 @@ def deflated_sharpe_all_attempts(
             invalid = True
             continue
         observation_ids = row.get("observation_ids")
+        has_observation_ids = observation_ids is not None
+        if reference_ids_presence is None:
+            reference_ids_presence = has_observation_ids
+        elif has_observation_ids != reference_ids_presence:
+            invalid = True
+            continue
         if observation_ids is not None:
             if isinstance(observation_ids, (str, bytes)) or not isinstance(observation_ids, Sequence):
                 invalid = True

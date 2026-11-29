@@ -13,16 +13,16 @@ from typing import Any
 
 from hl_observer.arbitrage.triangular_graph import TriangularEdge
 from hl_observer.config.settings import Settings
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote
+from hl_observer.funding.funding_opportunity import funding_rates_bps_for_coins
+from hl_observer.integration.opportunity_board_adapter import board_payload_from_fusion_result
 from hl_observer.realtime.multi_source_price_stream import PriceEvent
 from hl_observer.signals.distilled_opportunity_detector import DistilledSignalCandidate
 from hl_observer.strategies.fusion_runtime import FusionRuntimeInput, run_fusion_strategy_runtime
 from hl_observer.ui.simulation_log_export import logs_to_send_dir
 from hl_observer.ui.state import UiState
 from hl_observer.utils.time import now_ms
-from hl_observer.integration.opportunity_board_adapter import board_payload_from_fusion_result
-from hl_observer.funding.funding_opportunity import funding_rates_bps_for_coins
-
 
 FUSION_STATUS_LOG_FILENAME = "simulation_fusion_runtime_latest.json"
 
@@ -315,7 +315,7 @@ def _state_summary(state: UiState) -> dict[str, Any]:
     return {
         "open_positions": len(positions) if isinstance(positions, dict) else 0,
         "ledger_events": len(ledger) if isinstance(ledger, list) else 0,
-        "starting_equity_usdt": float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0),
+        "starting_equity_usdt": float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD),
         "realized_pnl_usdc": float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0),
         "entries_total": int(getattr(state, "simulation_reproduced_entries_total", 0) or 0),
         "exits_total": int(getattr(state, "simulation_reproduced_exits_total", 0) or 0),
@@ -407,7 +407,7 @@ def _state_current_equity(state: UiState) -> float:
         value = _safe_float(history[-1].get("current_equity_usdt"))
         if value is not None and value > 0:
             return value
-    return float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0) + float(
+    return float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD) + float(
         getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0
     )
 

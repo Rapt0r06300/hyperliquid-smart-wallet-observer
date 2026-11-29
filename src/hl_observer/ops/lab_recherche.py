@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD
 from hl_observer.mega_cablage.pipeline import MegaCablage
 from hl_observer.mega_cablage.replay_driver import separer_par_episodes
 from hl_observer.mega_cablage.runner import _EquityMap
@@ -21,7 +23,7 @@ from hl_observer.paper_trading import latency_truth as _LT
 from hl_observer.research import search_space as _espace_versionne  # AUD-088 : hachage VERSIONNÉ de l'espace
 
 ESPACE_DEFAUT = {
-    "notional_max": [100.0, 300.0, 500.0],
+    "notional_max": [25.0, 50.0, 100.0],
     "fee_bps": [2.5, 4.5],
     "min_fill_ratio": [0.5, 0.85],
 }
@@ -55,14 +57,47 @@ def _espace_copy_vault(espace: dict[str, list]) -> dict[str, list]:
     manquantes = _COPY_VAULT_SEARCH_KEYS - set(actif)
     if manquantes:
         raise ValueError(f"parametres de recherche CopyVault manquants: {sorted(manquantes)}")
+    for key, valeurs in actif.items():
+        if not valeurs:
+            raise ValueError(f"espace de recherche vide: {key}")
+        if any(isinstance(value, bool) for value in valeurs):
+            raise ValueError(f"booléen interdit dans l'espace {key}")
+        try:
+            numeriques = [float(value) for value in valeurs]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"valeur non numérique dans l'espace {key}") from exc
+        if any(not math.isfinite(value) for value in numeriques):
+            raise ValueError(f"valeur non finie dans l'espace {key}")
+        if key == "notional_max" and any(not 0 < value <= MAX_GROSS_EXPOSURE_USD for value in numeriques):
+            raise ValueError(f"notional_max doit rester dans ]0, {MAX_GROSS_EXPOSURE_USD:.2f}] USD")
+        if key == "fee_bps" and any(value < 0 for value in numeriques):
+            raise ValueError("fee_bps doit être non négatif")
+        if key == "min_fill_ratio" and any(not 0 < value <= 1 for value in numeriques):
+            raise ValueError("min_fill_ratio doit rester dans ]0, 1]")
     return actif
 
 
 def _config_copy_vault(config: dict[str, Any]) -> dict[str, Any]:
     try:
-        return {key: config[key] for key in sorted(_COPY_VAULT_SEARCH_KEYS)}
+        actif = {key: config[key] for key in sorted(_COPY_VAULT_SEARCH_KEYS)}
     except KeyError as exc:
         raise ValueError(f"parametre CopyVault manquant: {exc.args[0]}") from exc
+    for key, value in actif.items():
+        if isinstance(value, bool):
+            raise ValueError(f"booléen interdit dans le paramètre {key}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"parametre CopyVault non numérique: {key}") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"parametre CopyVault non fini: {key}")
+        if key == "notional_max" and not 0 < number <= MAX_GROSS_EXPOSURE_USD:
+            raise ValueError(f"notional_max doit rester dans ]0, {MAX_GROSS_EXPOSURE_USD:.2f}] USD")
+        if key == "fee_bps" and number < 0:
+            raise ValueError("fee_bps doit être non négatif")
+        if key == "min_fill_ratio" and not 0 < number <= 1:
+            raise ValueError("min_fill_ratio doit rester dans ]0, 1]")
+    return actif
 
 
 def cout_adverse_bps(config: dict[str, Any], *, niveau: str, spread_bps: float | None = None,
@@ -120,7 +155,7 @@ def _rejouer_riche(evenements: list[dict[str, Any]], *, config: dict[str, Any],
                    leader_equity_defaut: Any) -> dict[str, Any]:
     """Rejoue un segment via MegaCablage et extrait un résultat riche (net, courbe equity, nets par tick, notional,
     contributions par coin, fills/missed, réconciliation)."""
-    depart = 1000.0
+    depart = PAPER_EQUITY_USD
     active_config = _config_copy_vault(config)
     pipe = MegaCablage(
         notre_equity=depart,
@@ -141,9 +176,15 @@ def _rejouer_riche(evenements: list[dict[str, Any]], *, config: dict[str, Any],
         coin = str(f.get("cle", "")).split("/")[-1]
         contrib[coin] = contrib.get(coin, 0.0) + float(f.get("filled_notional") or 0.0)
     pnl = pipe.executeur.pnl()
-    return {"net": round(pnl["equity"] - depart, 8), "roi": round((pnl["equity"] - depart) / depart, 8),
-            "equity": pnl["equity"], "reconcilie": bool(pnl["reconcilie"]), "fees": pnl["fees"],
-            "fills": len(fills), "missed": missed, "courbe_equity": courbe, "nets": nets,
+    economic_ok = bool(pnl.get("economic_pnl_eligible"))
+    return {"net": round(pnl["equity"] - depart, 8) if economic_ok else M.UNMEASURABLE,
+            "roi": round((pnl["equity"] - depart) / depart, 8) if economic_ok else M.UNMEASURABLE,
+            "equity": pnl["equity"], "reconcilie": bool(pnl["reconcilie"]),
+            "economic_evidence_complete": economic_ok,
+            "economic_status": pnl.get("economic_status"),
+            "unmeasured_execution_costs": pnl.get("unmeasured_execution_costs", []),
+            "fees": pnl["fees"], "fills": len(fills), "missed": missed,
+            "courbe_equity": courbe if economic_ok else [depart], "nets": nets if economic_ok else [],
             "notional_traite": notional, "contributions": contrib,
             # Backward-compatible diagnostic field. This must stay exactly zero
             # because the paused family is disabled at pipeline construction.
@@ -195,14 +236,16 @@ def evaluer_config(evenements: list[dict[str, Any]], config: dict[str, Any], *,
     # placebo : signes inversés -> l'edge réel doit disparaître.
     placebo_evs = [{**ev, "signe": -(ev.get("signe") or 0)} for ev in segs_ev["IS"]]
     placebo = _rejouer_riche(placebo_evs, config=config, leader_equity_defaut=leader_equity_defaut)
-    capacite = round(riche_is["notional_traite"], 4) if riche_is["fills"] > 0 else M.UNMEASURABLE
+    capacite = (round(riche_is["notional_traite"], 4)
+                if riche_is["fills"] > 0 and riche_is["economic_evidence_complete"] else M.UNMEASURABLE)
     metriques = M.metriques_candidat(
         segments={k: {"net": v["net"], "roi": v.get("roi")} for k, v in segments.items()},
         nets_episodes=riche_is["nets"], courbe_equity=riche_is["courbe_equity"],
         notional_traite=riche_is["notional_traite"], equity_finale=riche_is["equity"],
         fees=riche_is["fees"], contributions_coin=riche_is["contributions"],
         capacite=capacite, reconcilie=all(segments[s]["reconcilie"] for s in ("IS", "OOS", "FORWARD")),
-        placebo_net=placebo["net"])
+        placebo_net=placebo["net"], economic_evidence_complete=all(
+            segments[s]["economic_evidence_complete"] for s in ("IS", "OOS", "FORWARD")))
     verdict = M.verdict_promotion(metriques, min_episodes=min_episodes)
     return {"config": config,
             "segments": {k: {"net": v["net"], "roi": v.get("roi"), "fills": v.get("fills"),
@@ -280,10 +323,12 @@ def rechercher(evenements: list[dict[str, Any]], *, espace: dict[str, list] | No
     for cfg in prometteuses:
         if evalues >= budget:
             break
-        nm = cfg.get("notional_max", 300.0)
-        total_prevu += 2
-        for voisin in ({**cfg, "notional_max": round(nm * 0.75, 2)},
-                       {**cfg, "notional_max": round(nm * 1.25, 2)}):
+        nm = float(cfg["notional_max"])
+        voisins = [{**cfg, "notional_max": round(nm * facteur, 2)}
+                   for facteur in (0.75, 1.25)
+                   if 0 < nm * facteur <= MAX_GROSS_EXPOSURE_USD]
+        total_prevu += len(voisins)
+        for voisin in voisins:
             if evalues >= budget:
                 break
             _pousser(_evaluer(voisin))

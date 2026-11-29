@@ -661,7 +661,9 @@ def test_partial_close_capital_tracker_failure_publishes_only_no_trade(monkeypat
 
 
 def test_exit_fee_overflow_is_refused_without_position_or_cash_mutation() -> None:
-    ledger = PaperLedger(starting_balance_usdc=1_000.0)
+    # This test isolates numeric overflow at exit; give the synthetic position
+    # enough paper capital so the ledger's admission guard remains meaningful.
+    ledger = PaperLedger(starting_balance_usdc=1e304)
     opened = ledger.open_position(
         coin="HYPE",
         side="LONG",

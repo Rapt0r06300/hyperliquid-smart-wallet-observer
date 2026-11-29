@@ -563,7 +563,13 @@ def test_local_campaign_resume_preserves_reserved_attempt_without_reusing_candid
     assert [row["new_train_pnl_high"] for row in trials] == [True, True, False]
     assert all(row["train_pnl_improved_vs_baseline"] is True for row in trials)
     assert all(row["frozen_record"]["economically_proven"] is False for row in trials)
-    assert [row["frozen_record"]["improvement_usd_per_day"] for row in trials] == [1.0, 1.5, 0.5]
+    assert [row["frozen_record"]["improvement_usd_per_day"] for row in trials] == [
+        None, None, None,
+    ]
+    assert all(
+        row["frozen_record"]["paired_comparison"]["status"] == "UNMEASURABLE"
+        for row in trials
+    )
     assert [row["daily_mean_exact_decimal"] for row in trials] == ["1.0", "1.5", "0.5"]
     assert [
         row["frozen_record"]["comparison"]["pnl_mean_improvement_over_baseline_exact_decimal"]
@@ -577,7 +583,7 @@ def test_local_campaign_resume_preserves_reserved_attempt_without_reusing_candid
         row["frozen_record"]["run_id"] for row in trials
     ]
     assert [row["candidate_daily_net_usd"] for row in persisted_improvements] == [
-        1.0, 1.5, 0.5,
+        None, None, None,
     ]
     assert all(row["economically_proven"] is False for row in persisted_improvements)
     assert not (
@@ -1572,6 +1578,52 @@ def test_current_policy_evaluation_rejects_unbound_safe_asset_inventory(
     assert result["economically_proven"] is False
 
 
+def test_current_policy_needs_direct_live_forward_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    freeze_path = tmp_path / "freeze.json"
+    freeze_path.write_text(json.dumps({"freeze": {"campaign_id": "frozen-1"}}), encoding="utf-8")
+    manifest = {
+        "data_complete": True,
+        "selection_digest": "a" * 64,
+        "source_asset_inventory_sha256": "b" * 64,
+        "source_asset_inventory_count": 1,
+        "source_index_sha256": "c" * 64,
+    }
+    (workspace / "SAFE_INPUT_MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(local_lab, "_source_asset_inventory_error", lambda _manifest: None)
+    monkeypatch.setattr(local_lab, "_verify_materialized_tapes", lambda *_args: None)
+
+    class _Pipeline:
+        @staticmethod
+        def charger_entrees_alpha_notional_fixe_avec_audit(_workspace, **_kwargs):
+            return [], {}
+
+    monkeypatch.setattr(local_lab, "_load_pipeline", lambda: _Pipeline())
+    monkeypatch.setattr(local_lab.cv, "cluster_metaorders", lambda _rows: ([], {}))
+    monkeypatch.setattr(local_lab.cv, "load_observed_books", lambda *_args, **_kwargs: ([], {}))
+    monkeypatch.setattr(local_lab, "evaluate_frozen_v21", lambda *_args, **_kwargs: {
+        "status": "PROVEN",
+        "economically_proven": True,
+        "heldout_evaluated": True,
+        "paper_read_only": True,
+        "real_execution": False,
+        "data_complete": True,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "validation": {"eligible": True, "heldout_evaluated": True, "retuned_on_heldout": False},
+        "oos": {"eligible": True, "heldout_evaluated": True, "retuned_on_heldout": False},
+        "forward": {"eligible": True, "heldout_evaluated": True, "retuned_on_heldout": False},
+    })
+
+    result = local_lab.evaluate_current_copy_vault(workspace, freeze_path)
+
+    assert result["status"] == "MORE_DATA"
+    assert result["reason"] == "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+    assert result["economically_proven"] is False
+
+
 @pytest.mark.parametrize(
     ("report_status", "gaps", "expected_status", "expected_complete"),
     [
@@ -1982,12 +2034,229 @@ def test_frozen_candidate_history_is_append_only_and_idempotent(tmp_path: Path) 
     assert first == second
     history = load_improvement_history(tmp_path)
     assert len(history) == 1
-    assert history[0]["candidate_daily_net_usd"] == 2.5
-    assert history[0]["baseline_daily_net_usd"] == 1.0
-    assert history[0]["improvement_usd_per_day"] == 1.5
-    assert history[0]["classification"] == "CANDIDATE_FROZEN_IMPROVEMENT_MEASURED"
+    assert history[0]["candidate_daily_net_usd"] is None
+    assert history[0]["baseline_daily_net_usd"] is None
+    assert history[0]["improvement_usd_per_day"] is None
+    assert history[0]["classification"] == "CANDIDATE_FROZEN_NOT_COMPARABLE"
     immutable = tmp_path / "runtime/codex_research/copy_vault_improvements/entries/run-1.json"
     assert immutable.is_file()
+
+
+def test_frozen_candidate_ne_fabrique_pas_un_ecart_depuis_deux_moyennes_non_appariees(
+    tmp_path: Path,
+) -> None:
+    candidate = {
+        "freeze_created": True,
+        "economically_proven": False,
+        "status": "PROMISING",
+        "selected_candidate": {"freeze": {"campaign_id": "candidate-unpaired"}},
+        "validation": {"daily_mean_net_pnl_usd": 8.0},
+    }
+    baseline = {"validation": {"daily_mean_net_pnl_usd": 1.0}}
+
+    saved = record_frozen_candidate(
+        tmp_path, "unpaired-run", candidate, baseline
+    )
+
+    assert saved is not None
+    assert saved["comparison_segment"] is None
+    assert saved["improvement_usd_per_day"] is None
+    assert saved["paired_comparison"]["status"] == "UNMEASURABLE"
+    assert saved["paired_comparison"]["reason"] == "MATCHED_COMPARISON_CONTRACT_MISSING"
+
+
+def test_frozen_candidate_enregistre_une_comparaison_train_exactement_appariee(
+    tmp_path: Path,
+) -> None:
+    day_ms = 86_400_000
+    days = [1_782_691_200_000 + offset * day_ms for offset in range(3)]
+    start_ms, end_ms = days[0], days[-1] + day_ms
+
+    def segment(values: list[str]) -> dict[str, object]:
+        return {
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "eligible": True,
+            "economic_valuation_status": "MEASURED_OR_NO_SETTLEMENT",
+            "paper_read_only": True,
+            "real_execution": False,
+            "funding_receipt": {"status": "MEASURED_ZERO_NO_SETTLEMENT_CROSSED"},
+            "calendar_day_statistics": {
+                "status": "MEASURABLE",
+                "calendar_day_count": len(days),
+                "calendar_day_starts_ms": days,
+                "calendar_day_net_pnl_usd_exact_decimal": values,
+            },
+        }
+
+    baseline_train = segment(["0", "0", "0"])
+    candidate_train = segment(["1", "2", "3"])
+    contract = local_lab._paired_train_comparison_contract(
+        baseline_train,
+        candidate_train,
+        source_catalog_sha256="a" * 64,
+        source_asset_inventory_sha256="b" * 64,
+        selection_digest="c" * 64,
+        engine_source_sha256="d" * 64,
+        trial_count=7,
+    )
+    assert contract is not None
+    baseline_parameters = {"probe_notional_usd": 1}
+    candidate_parameters = {"probe_notional_usd": 2}
+    baseline_parameters_sha256 = local_lab.parameter_hash(baseline_parameters)
+    candidate_parameters_sha256 = local_lab.parameter_hash(candidate_parameters)
+    baseline = {
+        "train": baseline_train,
+        "comparison_contracts": {"train": contract},
+        "comparison_strategy_parameters": baseline_parameters,
+        "comparison_strategy_parameters_sha256": baseline_parameters_sha256,
+    }
+    candidate = {
+        "freeze_created": True,
+        "economically_proven": False,
+        "status": "PROMISING",
+        "selected_candidate": {
+            "freeze": {
+                "campaign_id": "candidate-paired",
+                "parameters": candidate_parameters,
+                "parameters_sha256": candidate_parameters_sha256,
+            }
+        },
+        "train": candidate_train,
+        "comparison_contracts": {"train": contract},
+        "comparison_strategy_parameters": candidate_parameters,
+        "comparison_strategy_parameters_sha256": candidate_parameters_sha256,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "paper_read_only": True,
+        "real_execution": False,
+    }
+
+    saved = record_frozen_candidate(tmp_path, "paired-run", candidate, baseline)
+
+    assert saved is not None
+    assert saved["paired_comparison"]["status"] == "PAIRED_TRAIN_EXPLORATORY"
+    assert saved["paired_comparison"]["promotion_eligible"] is False
+    assert saved["comparison_segment"] == "train"
+    assert saved["improvement_usd_per_day_exact_decimal"] == "2"
+    assert saved["classification"] == "CANDIDATE_FROZEN_TRAIN_PAIRED_EXPLORATORY_UPLIFT"
+    altered_candidate = {
+        **candidate,
+        "comparison_strategy_parameters": {"probe_notional_usd": 3},
+    }
+    invalid_receipt = local_lab._paired_daily_comparison_receipt(
+        baseline, altered_candidate
+    )
+    assert invalid_receipt["status"] == "UNMEASURABLE"
+    assert invalid_receipt["reason"] == "MATCHED_COMPARISON_STRATEGY_IDENTITY_INVALID"
+
+
+def test_frozen_candidate_appairage_refuse_un_modele_de_couts_different(
+    tmp_path: Path,
+) -> None:
+    day_ms = 86_400_000
+    days = [1_782_691_200_000 + offset * day_ms for offset in range(2)]
+    start_ms, end_ms = days[0], days[-1] + day_ms
+    stats = {
+        "status": "MEASURABLE",
+        "calendar_day_count": len(days),
+        "calendar_day_starts_ms": days,
+        "calendar_day_net_pnl_usd_exact_decimal": ["0", "0"],
+    }
+
+    def segment() -> dict[str, object]:
+        return {
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "eligible": True,
+            "economic_valuation_status": "MEASURED_OR_NO_SETTLEMENT",
+            "paper_read_only": True,
+            "real_execution": False,
+            "funding_receipt": {"status": "MEASURED_ZERO_NO_SETTLEMENT_CROSSED"},
+            "calendar_day_statistics": dict(stats),
+        }
+
+    contract = local_lab._paired_train_comparison_contract(
+        segment(), segment(),
+        source_catalog_sha256="1" * 64,
+        source_asset_inventory_sha256="2" * 64,
+        selection_digest="3" * 64,
+        engine_source_sha256="4" * 64,
+        trial_count=3,
+    )
+    assert contract is not None
+    baseline_contract = dict(contract)
+    candidate_contract = {**contract, "cost_model_sha256": "5" * 64}
+    baseline = {
+        "train": segment(),
+        "comparison_contracts": {"train": baseline_contract},
+        "comparison_strategy_parameters_sha256": "6" * 64,
+    }
+    candidate = {
+        "freeze_created": True,
+        "economically_proven": False,
+        "status": "PROMISING",
+        "selected_candidate": {"freeze": {"campaign_id": "cost-mismatch"}},
+        "train": segment(),
+        "comparison_contracts": {"train": candidate_contract},
+        "comparison_strategy_parameters_sha256": "7" * 64,
+    }
+
+    saved = record_frozen_candidate(tmp_path, "cost-mismatch-run", candidate, baseline)
+
+    assert saved is not None
+    assert saved["comparison_segment"] is None
+    assert saved["improvement_usd_per_day"] is None
+    assert saved["paired_comparison"]["reason"] == "MATCHED_COMPARISON_CONTRACT_MISMATCH"
+
+
+def test_appairage_ne_fait_pas_confiance_a_un_digest_forward_autodeclare() -> None:
+    day_ms = 86_400_000
+    days = [1_782_691_200_000, 1_782_777_600_000]
+    contract = {
+        "schema_version": "hypersmart.copy_vault_paired_daily_contract.v1",
+        "segment": "forward",
+        "dataset_identity_sha256": "1" * 64,
+        "engine_source_sha256": "2" * 64,
+        "cost_model_sha256": "3" * 64,
+        "execution_model_sha256": "4" * 64,
+        "calendar_day_starts_ms_sha256": local_lab._canonical_json_sha256(days),
+        "window_start_ms": days[0],
+        "window_end_ms": days[-1] + day_ms,
+        "trial_count": 1,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "paper_leverage": 1,
+        "promotion_eligible": False,
+        "observation_mode": "DIRECT_LIVE_PAPER",
+        "observed_live": True,
+        "forward_receipt_sha256": "5" * 64,
+    }
+    segment = {
+        "start_ms": contract["window_start_ms"],
+        "end_ms": contract["window_end_ms"],
+        "eligible": True,
+        "heldout_evaluated": True,
+        "retuned_on_heldout": False,
+        "economic_valuation_status": "MEASURED_OR_NO_SETTLEMENT",
+        "paper_read_only": True,
+        "real_execution": False,
+        "funding_receipt": {"status": "MEASURED"},
+    }
+    baseline = {
+        "forward": segment,
+        "comparison_contracts": {"forward": contract},
+        "comparison_strategy_parameters_sha256": "6" * 64,
+    }
+    candidate = {
+        "forward": segment,
+        "comparison_contracts": {"forward": contract},
+        "comparison_strategy_parameters_sha256": "7" * 64,
+    }
+
+    receipt = local_lab._paired_daily_comparison_receipt(baseline, candidate)
+
+    assert receipt["status"] == "UNMEASURABLE"
+    assert receipt["reason"] == "MATCHED_COMPARISON_FORWARD_NOT_AUTHENTICATED"
+    assert receipt["promotion_eligible"] is False
 
 
 def test_restoration_snapshot_is_ready_only_with_complete_lineage() -> None:
@@ -2250,8 +2519,46 @@ def test_improvement_history_chains_new_receipts_and_preserves_legacy_prefix(tmp
         load_improvement_history(tmp_path)
 
 
-def test_champion_requires_full_proof_and_never_downgrades(tmp_path: Path) -> None:
+def test_champion_requires_full_proof_and_never_downgrades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     def candidate(run_id: str, daily_net: float, *, complete_proof: bool = True) -> dict:
+        frozen_at_ms = int(local_lab.datetime.now(local_lab.UTC).timestamp() * 1000) - 1_000
+        parameters = {"overshoot_seuil_bps": 100.0}
+        freeze = {
+            "campaign_id": run_id,
+            "frozen_at_ms": frozen_at_ms,
+            "parameters": parameters,
+            "parameters_sha256": local_lab.parameter_hash(parameters),
+        }
+        digests = {
+            "selection_digest": "a" * 64,
+            "source_asset_inventory_sha256": "b" * 64,
+            "source_catalog_sha256": "e" * 64,
+            "engine_source_sha256": local_lab._campaign_engine_source_sha256(
+                local_lab._load_pipeline()
+            ),
+            "campaign_config_sha256": "d" * 64,
+        }
+        receipt = {
+            "schema_version": "hypersmart.copy_vault_live_forward_receipt.v1",
+            "status": "PROVEN",
+            "source": "COLLECTOR_FORWARD_PAPER",
+            "observation_mode": "DIRECT_LIVE_PAPER",
+            "observed_live": True,
+            "paper_read_only": True,
+            "real_execution": False,
+            "candidate_id": run_id,
+            "parameters_sha256": freeze["parameters_sha256"],
+            "frozen_at_ms": frozen_at_ms,
+            "first_observed_at_ms": frozen_at_ms + 1,
+            "last_observed_at_ms": frozen_at_ms + 100,
+            "observation_count": 4,
+            "expires_at_ms": int(local_lab.datetime.now(local_lab.UTC).timestamp() * 1000)
+            + 86_400_000,
+            **digests,
+        }
+        receipt["receipt_sha256"] = local_lab._canonical_json_sha256(receipt)
         result = {
             "freeze_created": True,
             "economically_proven": True,
@@ -2263,10 +2570,17 @@ def test_champion_requires_full_proof_and_never_downgrades(tmp_path: Path) -> No
             # IMPORTE : le code compare au capital DU CONTRAT. Recopier 350 rendait l'instantane
         # incomplet (UNMEASURABLE) des que le contrat est passe a 100 -- et le code avait raison.
         "paper_capital_usd": PAPER_CAPITAL_USD,
-            "selected_candidate": {"freeze": {"campaign_id": run_id}},
+            "selected_candidate": {"freeze": freeze},
+            **digests,
+            "forward_observation_receipt": receipt,
             "validation": {"daily_mean_net_pnl_usd": daily_net},
             "oos": {"daily_mean_net_pnl_usd": daily_net},
-            "forward": {"daily_mean_net_pnl_usd": daily_net},
+            "forward": {
+                "daily_mean_net_pnl_usd": daily_net,
+                "observed_live": True,
+                "observation_mode": "DIRECT_LIVE_PAPER",
+                "receipt_sha256": receipt["receipt_sha256"],
+            },
         }
         for segment in ("validation", "oos", "forward"):
             result[segment].update({
@@ -2276,22 +2590,62 @@ def test_champion_requires_full_proof_and_never_downgrades(tmp_path: Path) -> No
             })
         return result
 
+    # A well-formed digest proves integrity of the supplied mapping, not who
+    # observed or emitted it. No trusted live-forward producer is connected yet.
+    self_attested = candidate("self-attested", 4.0)
+    assert local_lab._has_complete_economic_proof(self_attested) is False
+
     current = {"forward": {"daily_mean_net_pnl_usd": 1.0}}
     first = record_frozen_candidate(tmp_path, "proven-1", candidate("1", 3.0), current)
     champion_path = (
         tmp_path / "runtime/codex_research/copy_vault_improvements/CURRENT_CHAMPION.json"
     )
     assert first is not None
-    assert first["classification"] == "ECONOMICALLY_PROVEN_IMPROVEMENT"
-    assert json.loads(champion_path.read_text(encoding="utf-8"))["run_id"] == "proven-1"
+    assert first["economically_proven"] is False
+    assert first["candidate_status"] == "MORE_DATA"
+    assert first["proof_block_reason"] == "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+    assert first["lifecycle_status"] == "CANDIDATE_FROZEN"
+    assert not champion_path.exists()
+    assert not (tmp_path / "runtime" / "champion_deploye.json").exists()
+    assert local_lab.charger_champion_deploye(tmp_path) is None
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+    assert local_lab.charger_champion_deploye(tmp_path) is None
 
-    record_frozen_candidate(tmp_path, "proven-2", candidate("2", 2.0), current)
-    assert json.loads(champion_path.read_text(encoding="utf-8"))["run_id"] == "proven-1"
-
+    second = record_frozen_candidate(tmp_path, "candidate-2", candidate("2", 2.0), current)
+    assert second is not None
+    assert second["economically_proven"] is False
+    assert not champion_path.exists()
     forged = candidate("forged", 4.0, complete_proof=False)
     forged.pop("paper_read_only")
     record_frozen_candidate(tmp_path, "forged", forged, current)
-    assert json.loads(champion_path.read_text(encoding="utf-8"))["run_id"] == "proven-1"
+    assert not champion_path.exists()
+
+
+def test_historic_forward_segment_without_live_receipt_is_not_economic_proof() -> None:
+    result = {
+        "economically_proven": True,
+        "status": "PROVEN",
+        "heldout_evaluated": True,
+        "paper_read_only": True,
+        "real_execution": False,
+        "data_complete": True,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "validation": {
+            "eligible": True, "heldout_evaluated": True,
+            "retuned_on_heldout": False,
+        },
+        "oos": {
+            "eligible": True, "heldout_evaluated": True,
+            "retuned_on_heldout": False,
+        },
+        # Ce statut peut provenir d'un replay de données historiques post-gel.
+        "forward": {
+            "eligible": True, "heldout_evaluated": True,
+            "retuned_on_heldout": False,
+        },
+    }
+
+    assert local_lab._has_complete_economic_proof(result) is False
 
 
 def test_unproven_candidate_is_archived_without_creating_a_champion(tmp_path: Path) -> None:

@@ -110,6 +110,14 @@ def _ecrire(chemin: Path, texte: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from hl_observer.strategies.active_scope import require_active_strategy
+    try:
+        require_active_strategy("carry")
+        require_active_strategy("cross_venue_dislocation")
+    except ValueError as exc:
+        print("DISABLED_BY_SCOPE: aucun backtest Carry/Arbitrage exécuté; "
+              "les données et rapports historiques sont conservés. (%s)" % exc)
+        return 0
     root = Path((argv or sys.argv[1:] or ["."])[0])
     inv = resume(root)
     lignes = charger(root)

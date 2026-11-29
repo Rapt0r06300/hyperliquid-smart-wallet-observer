@@ -6,13 +6,19 @@ manque (ou timeout), on UNWIND la jambe filled et on expose le risque residuel. 
 laisse un residuel = portion non couverte. deterministe, 0 ordre reel."""
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from collections.abc import Mapping
+
+from hl_observer.strategies.active_scope import require_active_strategy
 
 
 def executer_paire(leg_a: Mapping, leg_b: Mapping, *, fill_a: float, fill_b: float,
                    timeout_a: bool = False, timeout_b: bool = False) -> dict:
-    """leg_x = {venue, symbole, side, notionnel}. fill_x = notionnel REELLEMENT execute (0..notionnel).
-    Retourne l'etat: paired (couvert), unwound (jambe soldee), residual_risk_usd, raison."""
+    """Périmètre legacy inactif; en cas de réactivation autorisée, décrit une paire simulée.
+
+    leg_x = {venue, symbole, side, notionnel}. fill_x = notionnel exécuté.
+    Retourne l'état paired/unwound et le risque résiduel après autorisation explicite.
+    """
+    require_active_strategy("cross_venue_dislocation")
     na, nb = float(leg_a["notionnel"]), float(leg_b["notionnel"])
     fa = 0.0 if timeout_a else max(0.0, min(float(fill_a), na))
     fb = 0.0 if timeout_b else max(0.0, min(float(fill_b), nb))

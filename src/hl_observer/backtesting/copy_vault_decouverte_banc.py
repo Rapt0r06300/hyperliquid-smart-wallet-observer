@@ -23,7 +23,7 @@ import pandas as pd
 
 from hl_observer.backtesting import copy_vault_decouverte as D
 
-SCHEMA = "hypersmart.copy_vault_decouverte_banc.v2"
+SCHEMA = "hypersmart.copy_vault_decouverte_banc.v4"
 DEFAUT_HORIZON = {"sd_jour": 40.0, "sd_jour_unite": 40.0, "sd_decision": 120.0}
 
 
@@ -37,9 +37,24 @@ def calibrer_banc(table: pd.DataFrame, config: D.DecouverteConfig) -> dict[str, 
     """Variances a trois niveaux du net « suivre » reel (selection), par horizon : jour, (jour, leader), decision."""
     sel, jour, unite = _codes(table)
     par_h: dict[str, dict[str, float]] = {}
+    signe = table["signe"].to_numpy(dtype=float) if "signe" in table.columns else np.zeros(len(table))
     for h in config.horizons_h:
         x = table[f"net_suivre_{h}h"].to_numpy(dtype=float)
         m = sel & np.isfinite(x)
+        # v3 : facteur de MARCHE signe -- le mouvement moyen des coins du jour (brut x sens = rendement du coin) profite
+        # aux achats et coute aux ventes ; sans lui, les mondes nuls n'ont aucun « regime » et une cellule desequilibree
+        # (surtout des achats, ou surtout des ventes) y parait plus sage qu'en vrai.
+        sd_marche, marche_du_jour = 0.0, None
+        if f"brut_{h}h" in table.columns and m.sum() >= 50:
+            rendement = table[f"brut_{h}h"].to_numpy(dtype=float) * signe
+            mm = m & np.isfinite(rendement)
+            jd, invd = np.unique(jour[mm], return_inverse=True)
+            if jd.size > 1:
+                moy = np.bincount(invd, weights=rendement[mm]) / np.bincount(invd)
+                sd_marche = float(np.std(moy, ddof=1))
+                marche_du_jour = dict(zip(jd.tolist(), moy.tolist()))
+        if marche_du_jour:
+            x = x - signe * np.array([marche_du_jour.get(int(j), 0.0) for j in jour])
         if m.sum() < 50:
             par_h[str(h)] = {**DEFAUT_HORIZON, "source": "defaut"}
             continue
@@ -60,6 +75,7 @@ def calibrer_banc(table: pd.DataFrame, config: D.DecouverteConfig) -> dict[str, 
         contrib = np.bincount(inv2, weights=var_du + var_e / n_du) / u_d / u_d
         var_d = max(0.0, float(np.var(m_d, ddof=1)) - float(contrib.mean())) if m_d.size > 1 else DEFAUT_HORIZON["sd_jour"] ** 2
         par_h[str(h)] = {"sd_jour": math.sqrt(var_d), "sd_jour_unite": math.sqrt(var_du), "sd_decision": math.sqrt(var_e),
+                         "sd_marche": sd_marche,
                          "sd_jour_reel_naif": float(np.std(m_d, ddof=1)) if m_d.size > 1 else None,
                          "source": "reel, selection"}
     calibrage = {"par_horizon": par_h}
@@ -80,17 +96,22 @@ def calibrer_banc(table: pd.DataFrame, config: D.DecouverteConfig) -> dict[str, 
 def monde_synthetique(table: pd.DataFrame, config: D.DecouverteConfig, *, graine: int, calibrage: Mapping[str, Any],
                       plantee: Mapping[str, Any] | None = None, delta_bps: float = 0.0) -> pd.DataFrame:
     rng = np.random.default_rng(graine)
-    monde = table.copy()
+    # copie LEGERE : les colonnes de predicats sont partagees (jamais modifiees), seuls les nets sont remplaces
+    monde = table.copy(deep=False)
     _, jour, unite = _codes(monde)
     uj, inv_j = np.unique(jour, return_inverse=True)
     base = int(unite.max()) + 1 if unite.size else 1
     udu, inv_du = np.unique(jour * base + unite, return_inverse=True)
     cache: dict = {}
+    signe = monde["signe"].to_numpy(dtype=float) if "signe" in monde.columns else np.zeros(len(monde))
     for h in config.horizons_h:
         p = calibrage.get("par_horizon", {}).get(str(h), DEFAUT_HORIZON)
+        # le MEME mouvement de marche pour les deux directions : il aide « suivre un achat » et « contrer une vente »
+        marche = (signe * rng.normal(0.0, p["sd_marche"], uj.size)[inv_j]) if p.get("sd_marche", 0.0) > 0 else 0.0
         for direction in D.DIRECTIONS:
             net = (rng.normal(0.0, p["sd_jour"], uj.size)[inv_j] + rng.normal(0.0, p["sd_jour_unite"], udu.size)[inv_du]
                    + rng.standard_t(3, len(monde)) * p["sd_decision"] / math.sqrt(3.0))
+            net = net + (marche if direction == "suivre" else -marche)
             if plantee is not None and int(plantee["horizon_h"]) == h and plantee["direction"] == direction:
                 net = net + np.where(D.masque_cellule(monde, plantee, cache), delta_bps, 0.0)
             monde[f"net_{direction}_{h}h"] = net
@@ -108,6 +129,12 @@ def verifier_calibrage(table: pd.DataFrame, config: D.DecouverteConfig, calibrag
         synth = D.serie_journaliere(monde[f"net_suivre_{h}h"].to_numpy(dtype=float), jour, unite, sel)[1]
         sortie[str(h)] = {"reel": float(np.std(reel, ddof=1)) if reel.size > 1 else None,
                           "synthetique": float(np.std(synth, ddof=1)) if synth.size > 1 else None}
+        if "signe" in table.columns:                  # exposition au marche : achats seuls, reel contre synthetique
+            achats = sel & (table["signe"].to_numpy() > 0)
+            ra = D.serie_journaliere(table[f"net_suivre_{h}h"].to_numpy(dtype=float), jour, unite, achats)[1]
+            sa = D.serie_journaliere(monde[f"net_suivre_{h}h"].to_numpy(dtype=float), jour, unite, achats)[1]
+            sortie[str(h)]["achats_reel"] = float(np.std(ra, ddof=1)) if ra.size > 1 else None
+            sortie[str(h)]["achats_synthetique"] = float(np.std(sa, ddof=1)) if sa.size > 1 else None
     return sortie
 
 
@@ -127,6 +154,21 @@ def tirer_plantees(reference: Sequence[Mapping[str, Any]], graines: Sequence[int
     return [reference[int(np.random.default_rng(10_000 + int(g)).integers(0, len(reference)))] for g in graines]
 
 
+def classer_gel(masque_gel: np.ndarray, masque_plantee: np.ndarray, meme_groupe: bool) -> str:
+    """TROUVE (Jaccard >= 0,5 avec la cellule plantee), FAUX (moins de la moitie des decisions de la cellule gelee
+    portent REELLEMENT l'avantage : elle n'a pas la moitie de l'avantage plante), sinon PARTIEL.
+
+    v4 (27/11) : la v3 comptait FAUX tout gel de Jaccard < 0,2 -- y compris un SOUS-ENSEMBLE de la cellule plantee,
+    dont toutes les decisions portent pourtant l'avantage. Une methode etait alors dite « peu sure » pour avoir
+    trouve un avantage reel. Le rappel, lui, reste strict. Dans un monde NUL, tout gel reste faux."""
+    if not meme_groupe:
+        return "FAUX"
+    if _jaccard(masque_gel, masque_plantee) >= 0.5:
+        return "TROUVE"
+    taille = int(masque_gel.sum())
+    return "PARTIEL" if taille and int((masque_gel & masque_plantee).sum()) / taille >= 0.5 else "FAUX"
+
+
 def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
     union = int((a | b).sum())
     return int((a & b).sum()) / union if union else 0.0
@@ -134,7 +176,8 @@ def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
 
 def evaluer_methode(table: pd.DataFrame, methode: D.Methode, config: D.DecouverteConfig, *, graines: Sequence[int],
                     plantees: Sequence[Mapping[str, Any]], calibrage: Mapping[str, Any],
-                    delta_bps: float = 40.0, juge: Any = None, generer: Any = None) -> dict[str, Any]:
+                    delta_bps: float = 40.0, juge: Any = None, generer: Any = None,
+                    nuls: dict | None = None) -> dict[str, Any]:
     """Rappel (cellule plantee gelee) et fausses decouvertes, sur des mondes FOURNIS (les memes pour toutes les methodes).
 
     ``juge`` / ``generer`` : par defaut ceux du moteur courant ; une AUTRE version du juge peut etre passee pour mesurer,
@@ -147,26 +190,30 @@ def evaluer_methode(table: pd.DataFrame, methode: D.Methode, config: D.Decouvert
     sel, _, _ = _codes(table)
     cellules = generer(methode, config, graine=0)
     touches, faux, geles_total, nuls_faux, par_monde = 0, 0, 0, 0, []
+    courant = juge is D.juger_campagne
+    masques: dict = {}                              # memes decisions dans tous les mondes : masques calcules une fois
+    options = {"cache_masques": masques} if courant else {}
+    nuls = nuls if nuls is not None else {}         # un monde nul ne depend pas de la taille plantee : juge une fois
     for g, plantee in zip(graines, plantees):
         mp = D.masque_cellule(table, plantee) & sel
         monde = monde_synthetique(table, config, graine=int(g), calibrage=calibrage, plantee=plantee, delta_bps=delta_bps)
-        r = juge(monde, cellules, methode, config, rapide=True)
+        r = juge(monde, cellules, methode, config, rapide=True, **options)
         geles_total += len(r["geles"])
         trouve = False
         for x in r["geles"]:
             meme = (x["direction"], x["horizon_h"]) == (plantee["direction"], plantee["horizon_h"])
-            j = _jaccard(D.masque_cellule(monde, x) & sel, mp) if meme else 0.0
-            if j >= 0.5:
-                trouve = True
-            elif j < 0.2:
-                faux += 1
+            classe = classer_gel(D.masque_cellule(monde, x) & sel, mp, meme)
+            trouve = trouve or classe == "TROUVE"
+            faux += classe == "FAUX"
         touches += trouve
         par_monde.append(bool(trouve))
-        nul = juge(monde_synthetique(table, config, graine=int(g) + 7_777, calibrage=calibrage), cellules,
-                   methode, config, rapide=True)
-        geles_total += len(nul["geles"])
-        faux += len(nul["geles"])
-        nuls_faux += bool(nul["geles"])
+        if int(g) not in nuls:
+            nul = juge(monde_synthetique(table, config, graine=int(g) + 7_777, calibrage=calibrage), cellules,
+                       methode, config, rapide=True, **options)
+            nuls[int(g)] = len(nul["geles"])
+        geles_total += nuls[int(g)]
+        faux += nuls[int(g)]
+        nuls_faux += bool(nuls[int(g)])
     return {"rappel": touches / len(graines), "fdr": faux / geles_total if geles_total else 0.0,
             "mondes_nuls_avec_faux": nuls_faux / len(graines), "mondes": len(graines), "delta_bps": delta_bps,
             "n_cellules": len(cellules), "touches_par_monde": par_monde}
@@ -187,10 +234,10 @@ def puissance(table: pd.DataFrame, methode: D.Methode, config: D.DecouverteConfi
     """Ce que le labo SAIT voir : rappel par taille d'avantage plante ; effet minimal detectable (rappel >= 80 %)."""
     calibrage = calibrage if calibrage is not None else calibrer_banc(table, config)
     plantees = tirer_plantees(cellules_reference(table, config), graines) if graines else []
-    courbe = {}
+    courbe, nuls = {}, {}
     for d in deltas:
         e = evaluer_methode(table, methode, config, graines=graines, plantees=plantees, calibrage=calibrage,
-                            delta_bps=float(d))
+                            delta_bps=float(d), nuls=nuls)
         courbe[str(int(d))] = {k: e[k] for k in ("rappel", "fdr", "mondes_nuls_avec_faux")}
     detectables = [float(d) for d in deltas if (courbe[str(int(d))]["rappel"] or 0) >= 0.8]
     return {"courbe": courbe, "effet_minimal_detectable_bps": min(detectables) if detectables else None,
@@ -200,7 +247,9 @@ def puissance(table: pd.DataFrame, methode: D.Methode, config: D.DecouverteConfi
 def voisines(m: D.Methode) -> list[D.Methode]:
     """Variantes a UN parametre pres, toutes dans les garde-fous (jamais plus laxistes que les seuils fixes)."""
     options = {"profondeur": (1, 2), "predicats_croises": (4, 6, 8), "explo_min_jours": (20, 30),
-               "dsr_seuil": (0.95, 0.975), "pbo_max": (0.5, 0.4), "essais_effectifs": (False, True)}
+               "dsr_seuil": (0.95, 0.975), "pbo_max": (0.5, 0.4), "essais_effectifs": (False, True),
+               "exiger_exces": (False, True), "selection_preuve": (False, True),
+               "juger_sur_exces": (False, True)}
     sortie = []
     for champ, valeurs in options.items():
         for v in valeurs:
@@ -216,8 +265,9 @@ def _evaluer_tailles(table: pd.DataFrame, methode: D.Methode, config: D.Decouver
                      deltas: Sequence[float]) -> dict[str, Any]:
     """Une methode doit trouver des avantages de plusieurs tailles : mondes de chaque taille mis bout a bout (le test
     apparie porte sur len(graines) x len(deltas) paires), rappel moyen, PIRE taux de fausses decouvertes."""
+    nuls: dict = {}
     parties = [evaluer_methode(table, methode, config, graines=graines, plantees=plantees, calibrage=calibrage,
-                               delta_bps=float(d)) for d in deltas]
+                               delta_bps=float(d), nuls=nuls) for d in deltas]
     if any(p["rappel"] is None for p in parties):
         return parties[0]
     return {"rappel": float(np.mean([p["rappel"] for p in parties])), "fdr": max(p["fdr"] for p in parties),
@@ -269,5 +319,6 @@ def ameliorer_methode(table: pd.DataFrame, courante: D.Methode, config: D.Decouv
             "cellules_plantees": [p["id"] for p in plantees], "juge_version": D.JUGE_VERSION}
 
 
-__all__ = ["SCHEMA", "ameliorer_methode", "calibrer_banc", "cellules_reference", "evaluer_methode", "monde_synthetique",
+__all__ = ["SCHEMA", "ameliorer_methode", "calibrer_banc", "cellules_reference", "classer_gel", "evaluer_methode",
+           "monde_synthetique",
            "p_apparie", "puissance", "tirer_plantees", "verifier_calibrage", "voisines"]

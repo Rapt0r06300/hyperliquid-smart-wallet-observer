@@ -33,6 +33,7 @@ import numpy as np
 
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 from hl_observer.fees.hyperliquid_fees import MIN_ORDER_VALUE_USD, TAKER_PERP_BPS
+from hl_observer.market.execution_constraints import MAX_DECIMALS_PERP, arrondir_taille
 
 DAY_MS = 86_400_000
 H_REPLICATION_PAPER = "copy_vault_slow_replication_paper"
@@ -105,6 +106,69 @@ def _cible(portfolio: Portefeuille, instants: np.ndarray, t: int, config: Replic
     return float(nav), positions
 
 
+def _cible_financable_apres_couts(
+    *,
+    cible_signee_usd: float,
+    actuel_signe_usd: float,
+    exposition_autres_usd: float,
+    equity_usd: float,
+    capital_usd: float,
+    levier: float,
+    cout_bps: float,
+) -> float:
+    """Borne un ajout ou un retournement pour que le notionnel reste couvert après ses coûts.
+
+    Le compte de marge ne débite pas le notionnel à l'entrée, mais les frais et l'écart diminuent
+    immédiatement son equity. Comparer seulement l'exposition à l'equity AVANT ces coûts autorise
+    donc un léger levier implicite. La recherche binaire résout le notionnel maximal admissible.
+    """
+    if cible_signee_usd == 0.0:
+        return 0.0
+    if (
+        not np.isfinite(cout_bps)
+        or cout_bps < 0.0
+        or not np.isfinite(equity_usd)
+        or not np.isfinite(capital_usd)
+        or not np.isfinite(levier)
+        or equity_usd <= 0.0
+        or capital_usd <= 0.0
+        or levier <= 0.0
+        or levier > 1.0
+    ):
+        return 0.0
+
+    signe = 1.0 if cible_signee_usd > 0.0 else -1.0
+    taux_cout = cout_bps / 10_000.0
+    borne_initiale = min(
+        abs(cible_signee_usd),
+        max(0.0, levier * min(capital_usd, equity_usd) - exposition_autres_usd),
+    )
+
+    def admissible(magnitude_usd: float) -> bool:
+        cout_usd = abs(signe * magnitude_usd - actuel_signe_usd) * taux_cout
+        equity_apres_couts = equity_usd - cout_usd
+        if equity_apres_couts <= 0.0:
+            return False
+        exposition_max = levier * min(capital_usd, equity_apres_couts)
+        exposition_cible = exposition_autres_usd + magnitude_usd
+        return exposition_cible <= exposition_max
+
+    if admissible(borne_initiale):
+        return signe * borne_initiale
+    if not admissible(0.0):
+        return 0.0
+
+    basse, haute = 0.0, borne_initiale
+    for _ in range(64):
+        milieu = (basse + haute) / 2.0
+        if admissible(milieu):
+            basse = milieu
+        else:
+            haute = milieu
+    # Une marge flottante minuscule garde l'invariant strict même après sérialisation/arrondi.
+    return signe * max(0.0, basse - max(1e-12, basse * 1e-12))
+
+
 #: Prix du pas lus a l'indice deja calcule pour la grille (voir ``run_replication``) ; False = ancienne voie.
 INDICES_DE_GRILLE = True
 
@@ -113,18 +177,27 @@ def run_replication(
     portfolio: Portefeuille, panel: Any, half_spread_bps: Mapping[str, float],
     config: ReplicationConfig | None = None, *, funding_rates: Mapping[str, np.ndarray] | None = None,
     debut_grille_ms: int | None = None,
+    sz_decimals_by_coin: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Rejoue la réplication d'UN leader avec tout le capital.
 
     ``portfolio`` : ``(ts_ms, valeur_du_compte, {coin: taille})`` triés, portefeuilles COMPLETS.
     ``panel`` : série de prix causale (``ts``, ``column(coin)``, ``at(t, colonne)`` -> NaN si périmé).
     ``funding_rates`` : taux horaire par coin, aligné sur ``panel.ts`` (NaN = inconnu).
+    ``sz_decimals_by_coin`` : précision de quantité certifiée par actif. Absente ou invalide,
+    toute opportunité d'ordre concernée invalide la mesure économique au lieu de simuler une taille.
     ``debut_grille_ms`` : début imposé de la grille, pour comparer plusieurs réglages sur EXACTEMENT
     les mêmes instants (sinon un délai différent décale la fenêtre et fausse la comparaison).
     """
     config = config or ReplicationConfig()
     funding_rates = funding_rates or {}
     vide = {"status": "UNMEASURABLE", "complete_days": 0, "net_usd_per_day": None, "config": config.as_dict()}
+    if not np.isfinite(config.taker_fee_bps) or config.taker_fee_bps < 0.0:
+        return {**vide, "reason": "hypothèse de frais invalide"}
+    if not np.isfinite(config.leverage_cap) or not 0.0 <= config.leverage_cap <= 1.0:
+        return {**vide, "reason": "levier hors contrat x1"}
+    if not np.isfinite(config.capital_usd) or config.capital_usd <= 0.0:
+        return {**vide, "reason": "capital invalide"}
     if not portfolio or len(getattr(panel, "ts", ())) < 2:
         return {**vide, "reason": "portefeuille ou prix absents"}
     instants = np.array([int(p[0]) for p in portfolio], dtype=np.int64)
@@ -140,6 +213,7 @@ def run_replication(
 
     colonnes_prix: dict[str, int | None] = {}
     at_one = getattr(panel, "at_one", None)
+    at = getattr(panel, "at", None)
     # 25/11/2026 -- L'INDICE DU PAS EST DEJA CONNU. Profil : 1,26 M appels a ``at_one`` = la moitie du temps de la
     # replication ; chacun refaisait ``searchsorted`` pour l'instant du pas, toujours ``grille[k]``, dont l'indice est
     # ``funding_indices[k]``. Meme indice, meme controle de fraicheur (``t - ts[i] > stale_ms`` -> NaN), meme
@@ -157,16 +231,34 @@ def run_replication(
         if colonne is None:
             return float("nan")
         if par_pas is not None and k is not None:
-            return float(panel.px[par_pas[0][k], colonne]) if par_pas[1][k] else float("nan")
+            if not par_pas[1][k]:
+                return float("nan")
+            px = float(panel.px[par_pas[0][k], colonne])
+            if np.isfinite(px) and px > 0.0:
+                return px
+            # Une ligne globale peut ne pas contenir de mark pour cet actif. Dans ce cas,
+            # demande au panel son dernier prix propre encore frais, comme la voie de référence.
+            if callable(at_one):
+                return float(at_one(t, colonne))
+            if callable(at):
+                return float(at(np.asarray([t], dtype=np.int64), colonne)[0])
+            return float("nan")
         if callable(at_one):
             return float(at_one(t, colonne))
-        return float(panel.at(np.asarray([t], dtype=np.int64), colonne)[0])
+        if callable(at):
+            return float(at(np.asarray([t], dtype=np.int64), colonne)[0])
+        return float("nan")
 
     compte = _Compte(float(config.capital_usd))
     prix: dict[str, float] = {}                     # dernier prix SÛR de chaque coin détenu
     cumul = {"frais": 0.0, "ecart": 0.0, "funding": 0.0, "volume": 0.0}
     n = {"ordres": 0, "refus_min": 0, "refus_min_usd": 0.0, "cible_inconnue": 0,
-         "funding_inconnu": 0.0, "funding_connu": 0.0}
+         "funding_inconnu": 0.0, "funding_connu": 0.0,
+         "refus_precision": 0, "refus_precision_usd": 0.0,
+         "precision_inconnue": 0, "precision_inconnue_usd": 0.0,
+         "exposition_cap_depassee": False, "exposition_mark_inconnue": False,
+         "equity_nonpositive": False, "exposition_cap_premier_ts_ms": None,
+         "exposition_cap_premier_gross_usd": None, "exposition_cap_premiere_equity_usd": None}
     non_negociables: dict[str, str] = {}
     # 17/11 : notionnel traité PAR COIN. Aucun calcul de PnL n'en dépend ; il sert à confronter la
     # réplication à la capacité mesurée du marché (une minute médiane n'échange que 1,51 fois
@@ -175,11 +267,72 @@ def run_replication(
     points: list[tuple[int, float, bool]] = []      # (instant, valeur du compte, valorisation sûre)
     cible_connue: dict[int, bool] = {}
     expositions: list[float] = []
+    exposition_max_usd = 0.0
+    exposition_max_ratio = 0.0
+    exposition_max_apres_cible_usd = 0.0
+    exposition_marquee_max_avant_reequilibrage = 0.0
+
+    def enregistrer_exposition(
+        prix_etat: Mapping[str, float] | None = None, *, apres_traitement_cible: bool = False,
+        instant_ms: int | None = None,
+    ) -> None:
+        nonlocal exposition_max_usd, exposition_max_ratio
+        nonlocal exposition_max_apres_cible_usd
+        prix_etat = prix if prix_etat is None else prix_etat
+        gross = compte.notionnel(prix_etat)
+        equity = compte.valeur(prix_etat)
+        if equity > 0.0:
+            ratio = gross / equity
+            exposition_max_ratio = max(exposition_max_ratio, ratio)
+        else:
+            n["equity_nonpositive"] = True
+        exposition_max_usd = max(exposition_max_usd, gross)
+        if apres_traitement_cible:
+            exposition_max_apres_cible_usd = max(exposition_max_apres_cible_usd, gross)
+        exposition_autorisee = max(0.0, min(config.capital_usd, equity)) * config.leverage_cap
+        tolerance = max(1e-9, config.capital_usd * 1e-10)
+        if gross > exposition_autorisee + tolerance:
+            if not n["exposition_cap_depassee"]:
+                n["exposition_cap_premier_ts_ms"] = int(instant_ms) if instant_ms is not None else None
+                n["exposition_cap_premier_gross_usd"] = gross
+                n["exposition_cap_premiere_equity_usd"] = equity
+            n["exposition_cap_depassee"] = True
+
+    def examiner_prix_entre_reequilibrages(debut_ms: int, fin_ms: int) -> None:
+        """Observe chaque timestamp de prix entre deux décisions, sans modifier le compte."""
+        if not compte.positions:
+            return
+        timestamps = np.asarray(panel.ts, dtype=np.int64)
+        debut = int(np.searchsorted(timestamps, debut_ms, side="right"))
+        fin = int(np.searchsorted(timestamps, fin_ms, side="left"))
+        for instant in timestamps[debut:fin]:
+            prix_evenement = dict(prix)
+            valide = True
+            for coin in compte.positions:
+                px = prix_a(coin, int(instant))
+                if not np.isfinite(px) or px <= 0.0:
+                    valide = False
+                    n["exposition_mark_inconnue"] = True
+                    break
+                prix_evenement[coin] = px
+            if not valide:
+                continue
+            exposition_marquee = compte.notionnel(prix_evenement)
+            enregistrer_exposition(prix_evenement, instant_ms=int(instant))
+            mettre_a_jour_exposition_marquee(exposition_marquee)
+
+    def mettre_a_jour_exposition_marquee(gross: float) -> None:
+        nonlocal exposition_marquee_max_avant_reequilibrage
+        exposition_marquee_max_avant_reequilibrage = max(
+            exposition_marquee_max_avant_reequilibrage, gross
+        )
     heures = config.rebalance_ms / 3_600_000.0
 
     # 25/11/2026 -- ``x != x`` au lieu de ``np.isnan(x)`` : x est ici toujours un ``float`` Python, et les deux ne
     # sont vrais QUE pour NaN (IEEE 754). Meme reponse, sans l'appel de ufunc (~2 M par etude de replication).
     for k, t in enumerate(grille):
+        if k > 0:
+            examiner_prix_entre_reequilibrages(int(grille[k - 1]), int(t))
         sur = True
         for coin, quantite in compte.positions.items():
             px = prix_a(coin, t, k)
@@ -210,7 +363,11 @@ def run_replication(
                 prix[coin] = px
         valeur = compte.valeur(prix)
         points.append((t, valeur, sur))
-        expositions.append(compte.notionnel(prix) / valeur if valeur > 0 else 0.0)
+        exposition_courante = compte.notionnel(prix)
+        ratio_courant = exposition_courante / valeur if valeur > 0 else float("inf")
+        expositions.append(ratio_courant if np.isfinite(ratio_courant) else 0.0)
+        mettre_a_jour_exposition_marquee(exposition_courante)
+        enregistrer_exposition(instant_ms=int(t))
         cible_index = int(cible_indices[k])
         cible = None
         if cible_index >= 0:
@@ -235,7 +392,12 @@ def run_replication(
                 poids[coin] = float(taille) * px / nav
                 prix[coin] = px
         brut = sum(abs(w) for w in poids.values())
-        echelle = min(1.0, config.leverage_cap / brut) if brut > 0 else 0.0
+        budget_exposition = min(config.capital_usd, valeur) * config.leverage_cap
+        echelle = (
+            min(1.0, config.leverage_cap / brut, budget_exposition / (brut * valeur))
+            if brut > 0 and valeur > 0
+            else 0.0
+        )
         bande = config.band_fraction * valeur
         for coin in sorted(set(poids) | set(compte.positions)):
             if coin not in poids and coin in tailles:
@@ -246,29 +408,88 @@ def run_replication(
             actuel = compte.positions.get(coin, 0.0) * px
             voulu = poids.get(coin, 0.0) * echelle * valeur
             ecart = voulu - actuel
+            changement_de_sens = actuel != 0.0 and voulu != 0.0 and (actuel > 0.0) != (voulu > 0.0)
+            augmente_exposition = abs(voulu) > abs(actuel)
+            if ecart != 0.0 and (changement_de_sens or augmente_exposition):
+                demi_ecart_bps = float(half_spread_bps.get(coin, 0.0)) if config.apply_spread else 0.0
+                if not np.isfinite(demi_ecart_bps) or demi_ecart_bps < 0.0:
+                    non_negociables[coin] = "ECART_INVALIDE"
+                    continue
+                gross_avant = compte.notionnel(prix)
+                equity_avant = compte.valeur(prix)
+                voulu = _cible_financable_apres_couts(
+                    cible_signee_usd=voulu,
+                    actuel_signe_usd=actuel,
+                    exposition_autres_usd=max(0.0, gross_avant - abs(actuel)),
+                    equity_usd=equity_avant,
+                    capital_usd=config.capital_usd,
+                    levier=config.leverage_cap,
+                    cout_bps=config.taker_fee_bps + demi_ecart_bps,
+                )
+                ecart = voulu - actuel
+            if ecart == 0.0:
+                continue
             fermeture_totale = voulu == 0.0 and actuel != 0.0            # toujours permise par la plateforme
+            sz_decimals = (sz_decimals_by_coin.get(coin)
+                           if isinstance(sz_decimals_by_coin, Mapping) else None)
+            if type(sz_decimals) is not int or not 0 <= sz_decimals <= MAX_DECIMALS_PERP:
+                non_negociables[coin] = "SZ_DECIMALS_INCONNU"
+                n["precision_inconnue"] += 1
+                n["precision_inconnue_usd"] += abs(ecart)
+                continue
+            ecart_demande = ecart
+            try:
+                # Arrondir la TAILLE CIBLE et recalculer l'ordre depuis la position courante.
+                # Arrondir seulement l'écart est incorrect lors d'une réduction : le résidu peut
+                # laisser une exposition supérieure à la cible (et au plafond x1).
+                taille_cible = arrondir_taille(abs(voulu / px), sz_decimals=sz_decimals)
+            except (ArithmeticError, TypeError, ValueError, OverflowError):
+                non_negociables[coin] = "SZ_DECIMALS_INVALIDE"
+                n["precision_inconnue"] += 1
+                n["precision_inconnue_usd"] += abs(ecart)
+                continue
+            taille_cible_signee = float(np.copysign(taille_cible, voulu)) if voulu != 0.0 else 0.0
+            quantite_signee = taille_cible_signee - compte.positions.get(coin, 0.0)
+            if quantite_signee == 0.0 and taille_cible == 0.0 and voulu != 0.0:
+                n["refus_precision"] += 1
+                n["refus_precision_usd"] += abs(ecart_demande)
+            if quantite_signee == 0.0:
+                continue
+            ecart = quantite_signee * px
+            fermeture_totale = taille_cible == 0.0 and compte.positions.get(coin, 0.0) != 0.0
             if not fermeture_totale and abs(ecart) < max(config.min_order_usd, bande):
-                if abs(ecart) >= bande and abs(ecart) > 0.0:
-                    n["refus_min"] += 1                                  # voulu par la stratégie, refusé par la plateforme
-                    n["refus_min_usd"] += abs(ecart)
+                if abs(ecart_demande) >= bande and abs(ecart_demande) > 0.0:
+                    n["refus_min"] += 1                                  # taille arrondie sous le minimum
+                    n["refus_min_usd"] += abs(ecart_demande)
                 continue
             demi_ecart = float(half_spread_bps.get(coin, 0.0)) if config.apply_spread else 0.0
             frais, cout_ecart = abs(ecart) * config.taker_fee_bps / 1e4, abs(ecart) * demi_ecart / 1e4
-            compte.traiter(coin, ecart / px, px)
+            compte.traiter(coin, quantite_signee, px)
             compte.liquidites -= frais + cout_ecart
             cumul["frais"] += frais
             cumul["ecart"] += cout_ecart
             cumul["volume"] += abs(ecart)
             volume_par_coin[coin] = volume_par_coin.get(coin, 0.0) + abs(ecart)
             n["ordres"] += 1
-    bilan = _bilan(points, expositions, cumul, n, non_negociables, config, cible_connue)
+        enregistrer_exposition(apres_traitement_cible=True, instant_ms=int(t))
+    # Les points de grille restent pré-ordre pour que les frontières journalières
+    # n'attribuent pas une entrée du lendemain à la veille. L'equity terminale vient,
+    # elle, du compte après le dernier ordre et ses coûts.
+    bilan = _bilan(
+        points, expositions, cumul, n, non_negociables, config, cible_connue,
+        equity_finale=compte.valeur(prix),
+    )
     bilan["volume_usd_par_coin"] = {c: round(v, 4) for c, v in sorted(volume_par_coin.items())}
+    bilan["max_gross_exposure_usd"] = exposition_max_usd
+    bilan["max_gross_exposure_ratio"] = None if n["equity_nonpositive"] else exposition_max_ratio
+    bilan["max_post_rebalance_gross_exposure_usd"] = exposition_max_apres_cible_usd
+    bilan["max_marked_gross_exposure_before_rebalance_usd"] = exposition_marquee_max_avant_reequilibrage
     return bilan
 
 
 def _bilan(points: list[tuple[int, float, bool]], expositions: list[float], cumul: Mapping[str, float],
            n: Mapping[str, Any], non_negociables: Mapping[str, str], config: ReplicationConfig,
-           cible_connue: Mapping[int, bool]) -> dict[str, Any]:
+           cible_connue: Mapping[int, bool], *, equity_finale: float | None = None) -> dict[str, Any]:
     par_instant = {t: (valeur, sur) for t, valeur, sur in points}
     pas_par_jour = DAY_MS // config.rebalance_ms
     quotidiens: list[float] = []
@@ -289,19 +510,53 @@ def _bilan(points: list[tuple[int, float, bool]], expositions: list[float], cumu
     duree_jours = max(1e-9, (points[-1][0] - points[0][0]) / DAY_MS)
     funding_total = n["funding_connu"] + n["funding_inconnu"]
     funding_inconnu = float(n["funding_inconnu"]) > 0.0
-    valeur_partielle = float(serie[-1])
+    precision_inconnue = int(n["precision_inconnue"]) > 0
+    exposition_cap_depassee = bool(n["exposition_cap_depassee"])
+    exposition_mark_inconnue = bool(n["exposition_mark_inconnue"])
+    equity_nonpositive = bool(n["equity_nonpositive"])
+    reasons = []
+    if precision_inconnue:
+        reasons.append("ORDER_SIZE_PRECISION_UNKNOWN")
+    if funding_inconnu:
+        reasons.append("FUNDING_UNKNOWN")
+    if exposition_cap_depassee:
+        reasons.append("GROSS_EXPOSURE_CAP_BREACH")
+    if exposition_mark_inconnue:
+        reasons.append("MARK_PRICE_UNKNOWN_BETWEEN_REBALANCES")
+    if equity_nonpositive:
+        reasons.append("EQUITY_NON_POSITIVE")
+    mesurable = not reasons
+    valeur_partielle = float(serie[-1] if equity_finale is None else equity_finale)
     net_partiel = valeur_partielle - config.capital_usd
     return {
-        "status": "UNMEASURABLE_FUNDING" if funding_inconnu else "OK",
-        "reason_codes": ["FUNDING_UNKNOWN"] if funding_inconnu else [],
+        "status": ("UNMEASURABLE_EXPOSURE_CAP" if exposition_cap_depassee
+                   else "UNMEASURABLE_EXPOSURE_MARK" if exposition_mark_inconnue
+                   else "UNMEASURABLE_EQUITY_NON_POSITIVE" if equity_nonpositive
+                   else "UNMEASURABLE_ORDER_SIZE" if precision_inconnue
+                   else "UNMEASURABLE_FUNDING" if funding_inconnu else "OK"),
+        "reason_codes": reasons,
         "config": config.as_dict(),
         "complete_days": len(quotidiens),
-        "daily_net_usd": [round(x, 6) for x in quotidiens], "days_utc": jours_comptes,
-        "net_usd_per_day": float(np.mean(quotidiens)) if quotidiens else None,
-        "final_equity_usd": None if funding_inconnu else valeur_partielle,
-        "net_total_usd": None if funding_inconnu else net_partiel,
-        "partial_equity_excluding_unmeasured_funding_usd": valeur_partielle if funding_inconnu else None,
-        "partial_net_excluding_unmeasured_funding_usd": net_partiel if funding_inconnu else None,
+        "daily_net_usd": [round(x, 6) for x in quotidiens] if mesurable else [None] * len(quotidiens),
+        "days_utc": jours_comptes,
+        "net_usd_per_day": float(np.mean(quotidiens)) if quotidiens and mesurable else None,
+        "final_equity_usd": valeur_partielle if mesurable else None,
+        "net_total_usd": net_partiel if mesurable else None,
+        "partial_equity_excluding_unmeasured_funding_usd": valeur_partielle if funding_inconnu and not precision_inconnue else None,
+        "partial_net_excluding_unmeasured_funding_usd": net_partiel if funding_inconnu and not precision_inconnue else None,
+        "simulated_equity_before_unknown_order_size_usd": valeur_partielle if precision_inconnue else None,
+        "simulated_net_before_unknown_order_size_usd": net_partiel if precision_inconnue else None,
+        "exposure_cap_first_observed_at_ms": n["exposition_cap_premier_ts_ms"],
+        "observed_gross_at_first_exposure_cap_breach_usd": n["exposition_cap_premier_gross_usd"],
+        "observed_equity_at_first_exposure_cap_breach_usd": n["exposition_cap_premiere_equity_usd"],
+        "simulated_net_at_first_exposure_cap_breach_usd": (
+            float(n["exposition_cap_premiere_equity_usd"]) - config.capital_usd
+            if exposition_cap_depassee and n["exposition_cap_premiere_equity_usd"] is not None else None
+        ),
+        "simulated_equity_before_unknown_exposure_mark_usd": valeur_partielle if exposition_mark_inconnue else None,
+        "simulated_net_before_unknown_exposure_mark_usd": net_partiel if exposition_mark_inconnue else None,
+        "simulated_equity_before_nonpositive_equity_usd": valeur_partielle if equity_nonpositive else None,
+        "simulated_net_before_nonpositive_equity_usd": net_partiel if equity_nonpositive else None,
         "max_drawdown_usd": float((np.maximum.accumulate(serie) - serie).max()),
         "fees_usd": float(cumul["frais"]), "spread_cost_usd": float(cumul["ecart"]),
         "funding_usd": float(cumul["funding"]),
@@ -309,6 +564,10 @@ def _bilan(points: list[tuple[int, float, bool]], expositions: list[float], cumu
         "orders": int(n["ordres"]),
         "orders_refused_by_venue_minimum": int(n["refus_min"]),
         "orders_refused_by_venue_minimum_usd": float(n["refus_min_usd"]),
+        "orders_refused_by_size_precision": int(n["refus_precision"]),
+        "orders_refused_by_size_precision_usd": float(n["refus_precision_usd"]),
+        "orders_with_unknown_size_precision": int(n["precision_inconnue"]),
+        "notional_with_unknown_size_precision_usd": float(n["precision_inconnue_usd"]),
         "days_excluded_leader_unobserved": jours_sans_cible,
         "steps": len(points), "steps_target_unknown": int(n["cible_inconnue"]),
         "steps_valuation_unknown": int(sum(1 for _, _, sur in points if not sur)),
@@ -321,6 +580,7 @@ def _bilan(points: list[tuple[int, float, bool]], expositions: list[float], cumu
 def decomposer_les_pertes(
     portfolio: Portefeuille, panel: Any, half_spread_bps: Mapping[str, float],
     config: ReplicationConfig | None = None, *, funding_rates: Mapping[str, np.ndarray] | None = None,
+    sz_decimals_by_coin: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Même trajectoire, frictions ajoutées une à une : ce que coûte chacune, en USD par jour."""
     config = config or ReplicationConfig()
@@ -334,7 +594,8 @@ def decomposer_les_pertes(
     # mêmes instants pour toutes les variantes : la grille part du réglage complet (délai compris)
     debut_commun = (int(portfolio[0][0]) + config.reaction_ms) if portfolio else None
     resultats = {nom: run_replication(portfolio, panel, half_spread_bps, cfg, funding_rates=funding_rates,
-                                      debut_grille_ms=debut_commun)
+                                      debut_grille_ms=debut_commun,
+                                      sz_decimals_by_coin=sz_decimals_by_coin)
                  for nom, cfg in etapes}
     nets = {nom: resultat.get("net_usd_per_day") for nom, resultat in resultats.items()}
     couts: dict[str, float | None] = {}
@@ -451,10 +712,13 @@ def synthese_replication(par_leader: Mapping[str, Mapping[str, Any]], config: Re
     par_jour: dict[int, list[float]] = {}
     for resultat in par_leader.values():
         complet = resultat["full"]
+        if complet.get("status") != "OK":
+            continue
         for jour, net in zip(complet.get("days_utc") or (), complet.get("daily_net_usd") or (), strict=True):
             par_jour.setdefault(int(jour), []).append(float(net))
     base = {"hypothesis": H_REPLICATION_PAPER, "economically_proven": False, "leaders": len(par_leader),
-            "leaders_measured": sum(1 for r in par_leader.values() if r["full"].get("complete_days")),
+            "leaders_measured": sum(1 for r in par_leader.values()
+                                    if r["full"].get("status") == "OK" and r["full"].get("complete_days")),
             "distinct_days": len(par_jour), "leader_days": sum(len(v) for v in par_jour.values())}
     if not par_jour:
         return {**base, "status": "MORE_DATA", "reason": "aucune journée complète mesurable",

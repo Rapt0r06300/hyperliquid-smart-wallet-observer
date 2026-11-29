@@ -11,6 +11,7 @@ garde une erreur qui a réellement eu lieu ou qui aurait fabriqué un faux résu
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -43,15 +44,23 @@ def test_l_oos_final_est_verrouille_par_defaut() -> None:
 
 def test_les_segments_ne_se_chevauchent_pas() -> None:
     ordre = ["exploration", "validation", "execution", "oos_final"]
-    for a, b in zip(ordre, ordre[1:]):
+    for a, b in zip(ordre, ordre[1:], strict=False):
         assert G.SEGMENTS[a][1] == G.SEGMENTS[b][0], (a, b)
 
 
 def test_une_marge_de_prix_ne_mord_jamais_sur_l_oos(tmp_path, monkeypatch) -> None:
     verrou = G.SEGMENTS["oos_final"][0]
     t = np.arange(verrou - 48 * H, verrou + 48 * H, H)
-    pd.DataFrame({"coin": "BTC", "t_ms": t, "o": 1.0, "c": 1.0}).to_parquet(tmp_path / "candles_1h.parquet")
+    parquet = tmp_path / "candles_1h.parquet"
+    pd.DataFrame({"coin": "BTC", "t_ms": t, "o": 1.0, "c": 1.0}).to_parquet(parquet)
+    index = tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"shards": []}), encoding="utf-8")
+    manifest = {**G.cache_manifest_header(tmp_path), "tables": {
+        "candles_1h": G.cache_table_entry(parquet, source_shards=[], parameters={})}}
+    G.write_cache_manifest(tmp_path, manifest)
     monkeypatch.setattr(G, "CACHE", tmp_path)
+    monkeypatch.setattr(G, "RACINE", tmp_path)
     lu = G.charger("candles_1h", "execution", marge_apres_ms=30 * G.JOUR_MS)
     assert len(lu) == 48 and lu["t_ms"].max() < verrou
 
@@ -83,7 +92,7 @@ def test_le_bootstrap_est_deterministe_et_tire_des_blocs() -> None:
 
 # ---------------------------------------------------------------- positions
 def _etats(lignes):
-    ts, px, sz, signe, sp = (np.array(c, dtype=float) for c in zip(*lignes))
+    ts, px, sz, signe, sp = (np.array(c, dtype=float) for c in zip(*lignes, strict=True))
     return L1.etats_du_groupe(ts, px, sz, signe, sp)
 
 

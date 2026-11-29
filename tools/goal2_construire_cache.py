@@ -23,14 +23,14 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import time
 
+import goal2_commun as G  # bornes des segments : une seule source
 import pyarrow as pa
 import pyarrow.parquet as pq
-
-import goal2_commun as G  # bornes des segments : une seule source
 
 RACINE = pathlib.Path(__file__).resolve().parents[1]
 COFFRE = pathlib.Path("runtime/coffre_certifie/local/shards")
@@ -107,17 +107,26 @@ def _ligne_funding(o: dict) -> dict | None:
 
 
 def convertir(racine: pathlib.Path, famille: str, motif: str, sortie: pathlib.Path,
-              schema: pa.Schema, lire_ligne, *, depuis_ms: int = 0, avant_ms: int = 0) -> dict:
-    """Un shard a la fois -> parquet. Rend le compte et l'empreinte de ce qui a ete lu."""
-    shards = sorted((racine / COFFRE / famille).glob(f"*{motif}*.jsonl.gz"))
+              schema: pa.Schema, lire_ligne, *, depuis_ms: int = 0, avant_ms: int = 0,
+              shards_verifies: list[dict] | None = None) -> dict:
+    """Convertit uniquement les shards explicitement référencés et hashés par LOCAL_INDEX."""
+    if shards_verifies is None:
+        from etude_copiabilite import select_shards
+
+        par_famille, exclus = select_shards(racine, {famille: motif})
+        if exclus:
+            raise ValueError(f"shards {famille} exclus par la validation LOCAL_INDEX: {exclus[:5]}")
+        shards_verifies = par_famille.get(famille, [])
+    if not shards_verifies:
+        raise ValueError(f"aucun shard vérifié pour {famille}/{motif}; conversion refusée")
     sortie.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = sortie.with_suffix(".parquet.partial")
+    provisoire = sortie.with_name(f".{sortie.name}.{os.getpid()}.partial")
     lues = gardees = illisibles = 0
-    empreinte = hashlib.sha256()
+    source_shards = []
     with pq.ParquetWriter(provisoire, schema, compression="zstd") as ecrivain:
-        for shard in shards:
-            empreinte.update(shard.name.encode("utf-8"))
-            empreinte.update(str(shard.stat().st_size).encode("ascii"))
+        for item in shards_verifies:
+            shard = pathlib.Path(item["path"])
+            source_shards.append({"shard": str(item["shard"]), "sha256": str(item["sha256"])})
             lot: list[dict] = []
             with gzip.open(shard, "rt", encoding="utf-8", errors="replace") as flux:
                 for brut in flux:
@@ -143,10 +152,16 @@ def convertir(racine: pathlib.Path, famille: str, motif: str, sortie: pathlib.Pa
                         lot = []
             _ecrire(lot, schema, ecrivain)
             gardees += len(lot)
+    with provisoire.open("rb+") as stream:
+        os.fsync(stream.fileno())
     provisoire.replace(sortie)
-    return {"famille": famille, "motif": motif, "shards": len(shards), "lignes_lues": lues,
+    empreinte = hashlib.sha256(json.dumps(
+        sorted(source_shards, key=lambda item: item["shard"]), sort_keys=True,
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"famille": famille, "motif": motif, "shards": len(source_shards), "lignes_lues": lues,
             "lignes_gardees": gardees, "illisibles_ou_refusees": illisibles,
-            "empreinte_des_shards": empreinte.hexdigest(), "sortie": sortie.as_posix()}
+            "empreinte_des_shards": empreinte, "source_shards": source_shards,
+            "sortie": sortie.name}
 
 
 def dedoublonner(chemin: pathlib.Path, clefs: list[str], tri: list[str]) -> dict:
@@ -156,7 +171,11 @@ def dedoublonner(chemin: pathlib.Path, clefs: list[str], tri: list[str]) -> dict
     df = pd.read_parquet(chemin)
     avant = len(df)
     df = df.drop_duplicates(subset=clefs, keep="first").sort_values(tri, kind="stable")
-    df.to_parquet(chemin, compression="zstd", index=False)
+    temporaire = chemin.with_name(f".{chemin.name}.{os.getpid()}.dedup.partial")
+    df.to_parquet(temporaire, compression="zstd", index=False)
+    with temporaire.open("rb+") as stream:
+        os.fsync(stream.fileno())
+    os.replace(temporaire, chemin)
     return {"avant": avant, "apres": len(df), "doublons_retires": avant - len(df)}
 
 
@@ -174,14 +193,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seulement", default="",
                    help="tables a (re)construire, separees par des virgules ; les autres sont gardees")
     args = p.parse_args(argv)
-    seulement = {s for s in args.seulement.split(",") if s}
+    seulement = {s.strip() for s in args.seulement.split(",") if s.strip()}
     racine = pathlib.Path(args.racine).resolve()
     cache = racine / CACHE
     debut = time.time()
-    manifeste: dict = {"genere_ms": int(debut * 1000), "source": COFFRE.as_posix(), "tables": {}}
-    if seulement and (cache / "MANIFESTE.json").is_file():       # reconstruction partielle : on garde le reste
-        manifeste["tables"] = json.loads((cache / "MANIFESTE.json").read_text(encoding="utf-8")).get("tables", {})
-
     plan = [
         ("fills", "fills_backfill", "leader_fills_backfill", SCHEMA_FILLS, _ligne_fill, 0, 0,
          ["vault", "tid", "ts_ms", "coin", "px", "sz", "signe"], ["ts_ms", "vault"]),
@@ -194,6 +209,23 @@ def main(argv: list[str] | None = None) -> int:
         ("funding_1h", "funding_history", "funding_1h", SCHEMA_FUNDING, _ligne_funding,
          args.funding_depuis_ms, 0, ["coin", "ts_ms"], ["coin", "ts_ms"]),
     ]
+    noms = {table[0] for table in plan}
+    inconnues = seulement - noms
+    if inconnues:
+        raise ValueError(f"tables Goal2 inconnues dans --seulement: {sorted(inconnues)}")
+    entete = G.cache_manifest_header(racine)
+    manifeste: dict = {**entete, "genere_ms": int(debut * 1000), "source": COFFRE.as_posix(),
+                       "tables": {}}
+    if seulement:
+        ancien_path = cache / "MANIFESTE.json"
+        if not ancien_path.is_file():
+            raise ValueError("reconstruction partielle refusée : manifeste Goal2 absent; reconstruire toutes les tables")
+        ancien = json.loads(ancien_path.read_text(encoding="utf-8"))
+        if any(ancien.get(key) != value for key, value in entete.items()):
+            raise ValueError("reconstruction partielle refusée : manifeste source/code périmé")
+        for nom in sorted(noms - seulement):
+            G.valider_cache_table(nom, cache_dir=cache, root=racine)
+            manifeste["tables"][nom] = ancien["tables"][nom]
     for nom, famille, motif, schema, lecteur, depuis, avant, clefs, tri in plan:
         if seulement and nom not in seulement:
             continue
@@ -201,14 +233,22 @@ def main(argv: list[str] | None = None) -> int:
         bilan = convertir(racine, famille, motif, cache / f"{nom}.parquet", schema, lecteur,
                           depuis_ms=depuis, avant_ms=avant)
         bilan["dedoublonnage"] = dedoublonner(cache / f"{nom}.parquet", clefs, tri)
+        bilan["parameters"] = {"depuis_ms": depuis, "avant_ms": avant,
+                                "dedup_keys": clefs, "sort": tri}
+        sources = bilan.pop("source_shards")
+        bilan.pop("sortie", None)
+        entry = G.cache_table_entry(cache / f"{nom}.parquet", source_shards=sources,
+                                    parameters=bilan["parameters"])
+        manifeste["tables"][nom] = {**entry, **bilan}
         bilan["secondes"] = round(time.time() - t0, 1)
-        manifeste["tables"][nom] = bilan
+        manifeste["tables"][nom]["secondes"] = bilan["secondes"]
         print(f"  {nom:<11} {bilan['shards']:>4} shards | lues {bilan['lignes_lues']:>10,}"
               f" | gardees {bilan['dedoublonnage']['apres']:>10,}"
               f" | doublons {bilan['dedoublonnage']['doublons_retires']:>9,}"
               f" | refusees {bilan['illisibles_ou_refusees']:>8,} | {bilan['secondes']} s")
-    (cache / "MANIFESTE.json").write_text(json.dumps(manifeste, ensure_ascii=False, indent=1),
-                                          encoding="utf-8")
+    if G.source_index_sha256(racine) != entete["source_index_sha256"]:
+        raise ValueError("LOCAL_INDEX a changé pendant la construction; manifeste Goal2 non publié")
+    G.write_cache_manifest(cache, manifeste)
     print(f"  cache : {(cache).as_posix()}  ({round(time.time() - debut)} s)")
     return 0
 

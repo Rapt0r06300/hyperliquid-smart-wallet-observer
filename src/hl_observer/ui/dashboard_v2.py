@@ -291,21 +291,21 @@ th{letter-spacing:1.2px}
    <div class="st"><div class="k">Winrate</div><div class="v" id="wr">…</div></div>
    <div class="st"><div class="k">Positions <span class="hint" id="pos-bd"></span></div><div class="v" id="pos">…</div></div>
    <div class="st"><div class="k">Trades clos</div><div class="v" id="trd">…</div></div>
-   <div class="st"><div class="k">Marge engagée (toutes stratégies)</div><div class="v" id="expo">…</div></div>
+   <div class="st"><div class="k">Marge engagée (Copy-Vault)</div><div class="v" id="expo">…</div></div>
    <div class="st"><div class="k">Profit factor</div><div class="v" id="pf">…</div></div>
  </div>
 
- <div class="card" style="margin-bottom:12px"><h3>MAIN_PAPER <span class="hint">— livre principal (copy · carry RETIRÉ · arbitrage) · le grand chiffre en haut = MAIN_PAPER · la voie EXPERIMENTAL_PAPER ci-dessous est SÉPARÉE (ledger/budget isolés, jamais mélangée) —</span></h3>
+ <div class="card" style="margin-bottom:12px"><h3>MAIN_PAPER <span class="hint">— livre principal — Copy-Vault uniquement · le grand chiffre en haut = MAIN_PAPER · la voie EXPERIMENTAL_PAPER ci-dessous est SÉPARÉE (ledger/budget isolés, jamais mélangée) —</span></h3>
    <table><thead><tr><th style="width:34%">stratégie</th><th style="width:16%">positions</th><th style="width:26%">réalisé paper</th><th style="width:24%;text-align:right">état</th></tr></thead><tbody id="strattb"></tbody></table></div>
 
- <div class="card" style="margin-bottom:12px"><h3>EXPERIMENTAL_PAPER <span class="hint">— vraies positions SIMULÉES, SANS attendre l'OOS · ledger/budget ISOLÉS du livre live (≠ MAIN_PAPER = copy+carry) · <span id="xp-sum">…</span></span></h3>
-   <table><thead><tr><th style="width:16%">coin · 2 jambes (venue sens @ prix exéc.)</th><th style="width:8%">hedge</th><th style="width:11%">frais RÉELS payés</th><th style="width:14%">funding settled / accru</th><th style="width:9%">basis</th><th style="width:13%">liquidable maintenant</th><th style="width:8%">liq.</th><th style="width:9%;text-align:right">âge min</th></tr></thead><tbody id="xptb"></tbody></table>
+ <div class="card" style="margin-bottom:12px"><h3>Copy-Vault exploratoire <span class="hint">— simulation PAPER séparée · non certifiée · OOS/forward non prouvés · <span id="xp-sum">…</span></span></h3>
+   <table><thead><tr><th style="width:18%">coin</th><th style="width:12%">sens</th><th style="width:18%">notionnel paper</th><th style="width:18%">prix d'entrée</th><th style="width:20%">variation paper indicative</th><th style="width:14%;text-align:right">âge min</th></tr></thead><tbody id="xptb"></tbody></table>
    <div class="hint" id="xp-refus" style="margin-top:8px"></div></div>
 
  <div class="card" style="margin-bottom:12px"><h3>JOURNAL PAPER CANONIQUE <span class="hint">PaperIntent → PaperOrder → PaperFill → position → ledger</span></h3>
    <table><thead><tr><th style="width:20%">événement</th><th style="width:16%">coin</th><th style="width:44%">identifiant</th><th style="width:20%;text-align:right">PnL</th></tr></thead><tbody id="ledger-tb"></tbody></table></div>
 
- <div class="card" style="margin-bottom:12px"><h3>TOP OPPORTUNITÉS <span class="hint" id="oppsum">— toutes stratégies · edge net après coûts —</span></h3>
+ <div class="card" style="margin-bottom:12px"><h3>TOP OPPORTUNITÉS <span class="hint" id="oppsum">— Copy-Vault uniquement · edge net après coûts —</span></h3>
    <table><thead><tr><th style="width:7%">#</th><th style="width:23%">coin</th><th style="width:28%">stratégie</th><th style="width:20%">edge net</th><th style="width:22%;text-align:right">power</th></tr></thead><tbody id="opptb"></tbody></table></div>
 
  <div class="g2">
@@ -315,7 +315,7 @@ th{letter-spacing:1.2px}
      <table><thead><tr><th style="width:26%">coin</th><th style="width:26%">mode</th><th style="width:22%">marge</th><th style="width:26%;text-align:right">pnl</th></tr></thead><tbody id="postb"></tbody></table></div>
  </div>
 
- <div class="card" style="margin-bottom:12px;display:none"><h3>CARRY DELTA-NEUTRE <span class="hint">paper · long spot + short perp · funding encaissé</span></h3>
+ <div class="card" style="margin-bottom:12px;display:none"><h3>ARCHIVE CARRY · DISABLED_BY_SCOPE <span class="hint">historique conservé · exclu du PnL Copy-Vault</span></h3>
    <div class="g3" style="margin:0 0 8px">
      <div class="kv"><span>positions ouvertes</span><b id="carry-pos">…</b></div>
      <div class="kv"><span>PnL réalisé cumulé</span><b id="carry-real">…</b></div>
@@ -542,8 +542,8 @@ function tick(){
     // modes
     var sniper=0,grinder=0;ps.forEach(function(p){if(modeOf(p)==='SNIPER')sniper++;else grinder++;});
     document.getElementById('modes').innerHTML='<span style="color:var(--amber)">'+sniper+' sniper</span> · <span style="color:var(--green)">'+grinder+' grinder</span>';
-    var fus=d.fusion_runtime||{},fa=fus.funding_arb||{};
-    document.getElementById('m_funding').textContent=(fa.open_pairs!=null?fa.open_pairs:0)+(fa.enabled?'':' · off');led('l-fund',fa.enabled?'ok':'warn');
+    var fus=d.fusion_runtime||{};
+    document.getElementById('m_funding').textContent='DISABLED_BY_SCOPE';led('l-fund','warn');
     document.getElementById('engine').innerHTML=d.engine_running?'<span style="color:var(--green)">● actif</span>':'<span style="color:var(--red)">○ arrêté</span>';
     led('l-eng',d.engine_running?'ok':'off');
     var pl=d.paper_ledger||{},rec=pl.reconciliation||{},gap=Math.abs(Number(rec.expected_equity_usdc||0)-Number(rec.actual_equity_usdc||0));
@@ -557,13 +557,18 @@ function tick(){
     document.getElementById('sc-trades').textContent=(sc.fresh_public_trade_events!=null?sc.fresh_public_trade_events:(sc.public_trade_events!=null?sc.public_trade_events:'—'));
     document.getElementById('sc-deltas').textContent=(sc.fresh_entry_deltas!=null?sc.fresh_entry_deltas:'—');
     document.getElementById('l-ws').className='led'+(sc.engine_running||d.engine_running?'':' off');
-    // TOP OPPORTUNITÉS (tableau unifié cross-stratégie, edge net)
-    var ob=(fus.opportunity_board)||{},obe=(ob.entries)||[],otb=document.getElementById('opptb');otb.innerHTML='';
-    var SC={COPY:'var(--amber)',DISTILLED:'var(--green)',FUNDING_ARB:'var(--cyan)',ARBITRAGE:'#c9a6ff'};
+    // TOP OPPORTUNITÉS — le tableau principal ne montre que la famille économique canonique.
+    var ob=(fus.opportunity_board)||{},allEntries=(ob.entries)||[],otb=document.getElementById('opptb');
+    var obe=allEntries.filter(function(e){var family=String(e.strategy||'').trim().toUpperCase();
+      return family==='COPY'||family==='COPY_VAULT';});otb.innerHTML='';
+    var SC={COPY:'var(--amber)',COPY_VAULT:'var(--amber)'};
     obe.slice(0,8).forEach(function(e,i){var tr=document.createElement('tr');
-      tr.innerHTML='<td style="color:var(--mut2)">'+(i+1)+'</td><td>'+e.coin+' <span style="color:var(--mut2)">'+(e.side||'')+'</span></td><td><span style="color:'+(SC[e.strategy]||'var(--mut)')+'">'+e.strategy+'</span></td><td class="num">'+n(e.net_edge_bps,1)+' bps</td><td style="text-align:right;color:var(--green)">'+n(e.power_score,1)+'</td>';otb.appendChild(tr);});
-    if(!obe.length)otb.innerHTML='<tr><td colspan="5" style="color:var(--mut2);border:0;padding-top:10px">— aucune opportunité au-dessus des planchers ce tick —</td></tr>';
-    var os=ob.summary||{};document.getElementById('oppsum').textContent=os.total?(os.total+' retenues · meilleur edge '+n(os.best_net_edge_bps,1)+' bps'):'— toutes stratégies · edge net —';
+      tr.innerHTML='<td style="color:var(--mut2)">'+(i+1)+'</td><td>'+e.coin+' <span style="color:var(--mut2)">'+(e.side||'')+'</span></td><td><span style="color:'+(SC[String(e.strategy||'').toUpperCase()]||'var(--amber)')+'">Copy-Vault</span></td><td class="num">'+n(e.net_edge_bps,1)+' bps</td><td style="text-align:right;color:var(--green)">'+n(e.power_score,1)+'</td>';otb.appendChild(tr);});
+    if(!obe.length)otb.innerHTML='<tr><td colspan="5" style="color:var(--mut2);border:0;padding-top:10px">— aucune opportunité Copy-Vault admissible pour ce tick —</td></tr>';
+    var bestEdge=obe.reduce(function(best,e){var x=Number(e.net_edge_bps);return isFinite(x)?Math.max(best,x):best;},-Infinity);
+    document.getElementById('oppsum').textContent=obe.length
+      ?('Copy-Vault · '+obe.length+' opportunité(s) · meilleur edge '+n(bestEdge,1)+' bps')
+      :'Copy-Vault uniquement · aucune opportunité mesurée';
     // coûts (somme positions + closed si dispo)
     var fees=0,fund=0;ps.forEach(function(p){fees+=Number(p.fee_cost_usdc||0);fund+=Number(p.funding_cost_usdc||0);});
     if(pl.total_fees_usdc!=null)fees=Number(pl.total_fees_usdc);if(pl.total_funding_usdc!=null)fund=Number(pl.total_funding_usdc);
@@ -685,6 +690,9 @@ function syncTop(){
 // ── Panneau CARRY (poll independant du ledger carry dedie) ──
 function loadCarry(){fetch('/v2/carry').then(function(r){return r.json()}).then(function(d){
   var tb=document.getElementById('carrytb');if(!tb)return;
+  if(d.status==='DISABLED_BY_SCOPE'){window._legacyCarryDisabled=true;window._carryPos=null;window._carryReal=null;window._carryRealSess=null;window._carryNet=null;window._carryRateUsdH=0;window._carryRows=[];
+    tb.innerHTML='<tr><td colspan="5" style="color:var(--mut)">Carry désactivé par le scope ; données historiques conservées hors PnL Copy-Vault.</td></tr>';
+    signalerOK('carry');return;}
   document.getElementById('carry-pos').textContent=(d.positions_ouvertes||0);
   // ── PnL PAR SESSION (demande de Flo, 20/07) : le GRAND chiffre repart a ZERO a chaque
   // redemarrage (realized_net_pnl_usdc_session, calcule du ledger etiquete par session_id).
@@ -802,34 +810,32 @@ function loadCarry(){fetch('/v2/carry').then(function(r){return r.json()}).then(
 setInterval(loadCarry,2000);setTimeout(loadCarry,600);
 // ── Panneau ARBITRAGE (21/07) : poll 10 s (les venues bougent aux 5 min) ──
 function loadArb(){fetch('/v2/arbitrage').then(function(r){return r.json()}).then(function(d){
-  window._arbPos=Number(d.positions_ouvertes||0);
-  window._arbReal=Number(d.realise_session_usd||0);
-  window._arbEtat=d.actif?(d.etat||'—'):'module éteint (flag off)';
+  window._arbPos=(d.positions_ouvertes==null?null:Number(d.positions_ouvertes));
+  window._arbReal=(d.realise_session_usd==null?null:Number(d.realise_session_usd));
+  window._arbEtat=(d.status==='DISABLED_BY_SCOPE'?(d.etat||d.status):(d.actif?(d.etat||'—'):'inactif')); 
   if(window.syncTop)syncTop();
   signalerOK('arbitrage');
 }).catch(function(e){signalerPanne('arbitrage',e);});}
 setInterval(loadArb,10000);setTimeout(loadArb,900);
 // ── VOIE EXPERIMENTAL_PAPER (23/07) : vraies positions SIMULEES, ISOLEES du livre live. ──
-function loadExperimental(){fetch('/v2/experimental').then(function(r){return r.json()}).then(function(d){
+function loadExperimental(){fetch('/v2/experimental').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(d){
   var tb=document.getElementById('xptb'); if(!tb)return;
-  var pos=d.positions||[];
+  var pos=Array.isArray(d.positions)?d.positions:[];
   var sm=document.getElementById('xp-sum');
-  if(sm){var pm=d.par_moteur||{};var parts=[];for(var k in pm){parts.push(k+' '+(pm[k].positions||0)+'p / '+(Number(pm[k].realise_usd||0)>=0?'+':'')+n(Number(pm[k].realise_usd||0),2)+'$');}
-    sm.textContent=(d.actif?'ACTIF':'éteint')+' · '+(d.positions_ouvertes||0)+' positions · réalisé '+(Number(d.realise_total_usd||0)>=0?'+':'')+n(Number(d.realise_total_usd||0),2)+'$ · '+parts.join(' · ');}
-  if(!pos.length){tb.innerHTML='<tr><td colspan="8" style="color:var(--mut)">— aucune position experimental_paper ouverte (cohorte gelée ou en attente d\'un signal admissible) —</td></tr>';}
-  else{tb.innerHTML=pos.map(function(p){var d=p.decomposition||{};var j=p.jambes||{};
-    var jtxt=(j.hl&&j.bin)?('<b>'+p.coin+'</b> · HL '+j.hl.sens_txt+'@'+j.hl.prix_exec+' · BIN '+j.bin.sens_txt+'@'+j.bin.prix_exec):('<b>'+p.coin+'</b> ('+p.moteur+')');
-    var liq=Number((d.pnl_liquidable_maintenant_usd!=null)?d.pnl_liquidable_maintenant_usd:p.mtm_usd||0);
-    var liqok=(p.liquidite_ok===false)?'<span style="color:var(--red)">INSUFF</span>':'OK';
-    return '<tr><td>'+jtxt+'</td><td>'+(p.hedge_ratio!=null?n(Number(p.hedge_ratio),2):'—')+'</td>'
-      +'<td style="color:var(--red)">-'+n(Number(d.frais_entree_payes_usd||0),4)+'$ <span style="color:var(--mut)">('+n(Number(d.frais_entree_reels_bps||0),1)+'bps)</span></td>'
-      +'<td>'+n(Number(d.funding_settled_usd||0),4)+'$ / <span style="color:var(--mut)">~'+n(Number(d.funding_accru_estime_usd||0),4)+'$</span></td>'
-      +'<td style="color:'+col(Number(d.pnl_basis_usd||0))+'">'+n(Number(d.pnl_basis_usd||0),4)+'$</td>'
-      +'<td style="color:'+col(liq)+'"><b>'+(liq>=0?'+':'')+n(liq,4)+'$</b></td>'
-      +'<td>'+liqok+'</td><td style="text-align:right;color:var(--mut)">'+n(Number(p.age_min||0),1)+'</td></tr>';}).join('');}
+  if(sm){var realized=d.realise_total_usd;
+    sm.textContent=(d.actif?'cycle récent':'cycle non récent')+' · '+pos.length+' position(s) Copy-Vault · réalisé paper '+(realized!=null&&Number.isFinite(Number(realized))?((Number(realized)>=0?'+':'')+n(Number(realized),2)+'$'):'non mesuré')+' · preuve économique : non';}
+  tb.textContent='';
+  if(!pos.length){var empty=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=6;cell.textContent=d.status==='UNMEASURABLE'?'— statut paper illisible ou provenance manquante —':'— aucune position Copy-Vault paper ouverte —';empty.appendChild(cell);tb.appendChild(empty);}
+  else{pos.forEach(function(p){var tr=document.createElement('tr');
+    var notional=p.notional_usd==null?'—':(Number.isFinite(Number(p.notional_usd))?n(Number(p.notional_usd),2)+'$':'—');
+    var entry=p.prix_entree==null?'—':(Number.isFinite(Number(p.prix_entree))?n(Number(p.prix_entree),6):'—');
+    var mtm=p.mtm_usd==null?'non mesuré':(Number.isFinite(Number(p.mtm_usd))?((Number(p.mtm_usd)>=0?'+':'')+n(Number(p.mtm_usd),4)+'$ · non réalisé'):'non mesuré');
+    var age=p.age_min==null?'—':(Number.isFinite(Number(p.age_min))?n(Number(p.age_min),1):'—');
+    [p.coin||'—',Number(p.sens)===1?'long':Number(p.sens)===-1?'short':'—',notional,entry,mtm,age].forEach(function(value,index){var td=document.createElement('td');td.textContent=String(value);if(index===5)td.style.textAlign='right';tr.appendChild(td);});
+    tb.appendChild(tr);});}
   var rf=document.getElementById('xp-refus');
   if(rf){var rm=d.refus_par_motif||{};var rp=[];for(var m in rm){rp.push(m+'×'+rm[m]);}
-    rf.textContent=rp.length?('refus dernier tick : '+rp.join(' · ')):'';}
+    rf.textContent=rp.length?('refus dernier tick : '+rp.join(' · ')):'scope Copy-Vault uniquement; autres familles désactivées';}
   signalerOK('experimental');
 }).catch(function(e){signalerPanne('experimental',e);});}
 setInterval(loadExperimental,5000);setTimeout(loadExperimental,800);
@@ -843,6 +849,7 @@ setInterval(loadExperimental,5000);setTimeout(loadExperimental,800);
 // visible bas/haut chaque seconde. Le corps du ticker devient une fonction, appelee AUSSI
 // juste apres chaque reconstruction du tableau : plus jamais une valeur brute a l'ecran.
 function majAccruLive(){
+  if(window._legacyCarryDisabled){window._carryNet=null;window._carryNetSess=null;return;}
   var rate=Number(window._carryRateUsdH||0),t0=window._carryPollTs;
   if(!t0)return;
   var extraH=(Date.now()-t0)/3.6e6, extra=rate*extraH;
@@ -987,71 +994,18 @@ def _resume_benchmark(positions: list) -> dict:
         return {"indisponible": str(exc), "positions": 0, "dominees": 0}
 
 
-def _pourquoi_rien_nouvre(root) -> dict:
-    """POURQUOI AUCUNE POSITION NE S'OUVRE — avec des nombres, jamais un silence.
-
-    Depuis le 21/07, deux portes dérivées refusent presque tout : le coût d'opportunité côté
-    carry (il faut battre le vault HLP) et le coût all-in côté arbitrage (16 bps sur 4
-    exécutions). C'est le bon comportement — mais un écran qui n'affiche RIEN se lit comme une
-    panne. Ce panneau dit, pour chaque moteur : combien de candidats, le meilleur, et **ce qui
-    lui manque exactement** pour passer.
-    """
-    out: dict = {"real_execution": False, "read_only": True}
-    # ── CARRY ──
-    try:
-        from hl_observer.backtesting.carry_scan_recorder import charger
-        from hl_observer.funding.carry_benchmark_gate import (evaluer,
-                                                              funding_requis_bps_h)
-        lignes = [x for x in charger(root) if x.get("funding_bps_h") is not None]
-        recents = lignes[-400:]
-        meilleur, best_f = None, None
-        for x in recents:
-            f = float(x["funding_bps_h"])
-            if best_f is None or f > best_f:
-                best_f, meilleur = f, x
-        requis = funding_requis_bps_h()
-        v = (evaluer(coin=str(meilleur.get("coin") or ""), funding_bps_h=best_f,
-                     cout_entree_bps=meilleur.get("cout_entree_bps")) if meilleur else None)
-        out["carry"] = {
-            "candidats": len(recents),
-            "meilleur_coin": (meilleur or {}).get("coin"),
-            "meilleur_funding_bps_h": best_f,
-            "funding_requis_bps_h": requis,
-            "manque_bps_h": (round(requis - best_f, 6)
-                             if (requis is not None and best_f is not None) else None),
-            "multiple_manquant": (round(requis / best_f, 2)
-                                  if (requis and best_f) else None),
-            "apr_net_pct": (v or {}).get("apr_net_pct"),
-            "motif": (v or {}).get("motif"),
-            "explication": (v or {}).get("explication"),
-        }
-    except Exception as exc:  # noqa: BLE001
-        out["carry"] = {"indisponible": str(exc)}
-    # ── ARBITRAGE ──
-    try:
-        from hl_observer.funding import arb_dislocation_paper as _arb
-        from hl_observer.funding.arb_cout_all_in import decomposer, verdict
-        mes = _arb.dernieres_mesures(root)
-        ecarts = [abs(float(m.get("ecart_prix_bps") or 0.0)) for m in mes.values()]
-        best = max(ecarts) if ecarts else None
-        coin = None
-        for c_, m in mes.items():
-            if best is not None and abs(float(m.get("ecart_prix_bps") or 0.0)) == best:
-                coin = c_
-                break
-        v = verdict(ecart_bps=best, mode=_arb.MODE_EXECUTION)
-        out["arbitrage"] = {
-            "candidats": len(mes),
-            "meilleur_coin": coin,
-            "meilleur_ecart_bps": (round(best, 4) if best is not None else None),
-            "seuil_bps": v["seuil_bps"],
-            "manque_bps": v.get("manque_bps"),
-            "cout": decomposer(mode=_arb.MODE_EXECUTION),
-            "motif": v.get("motif"),
-        }
-    except Exception as exc:  # noqa: BLE001
-        out["arbitrage"] = {"indisponible": str(exc)}
-    return out
+def _pourquoi_rien_nouvre(root=None) -> dict:
+    """Expose the canonical family and refuse retired-family diagnostics without reading them."""
+    return {
+        "copy_vault": {
+            "status": "MORE_DATA",
+            "reason": "Utiliser les preuves du replay Copy-Vault canonique; cette route legacy ne les calcule pas.",
+        },
+        "carry": {"status": "DISABLED_BY_SCOPE", "legacy_data_preserved": True},
+        "arbitrage": {"status": "DISABLED_BY_SCOPE", "legacy_data_preserved": True},
+        "read_only": True,
+        "real_execution": False,
+    }
 
 
 def create_dashboard_v2_router() -> APIRouter:
@@ -1061,7 +1015,7 @@ def create_dashboard_v2_router() -> APIRouter:
     def pourquoi() -> JSONResponse:
         """« Pas de trade » n'est jamais un silence : c'est une mesure. Lecture seule."""
         from pathlib import Path as _P
-        return JSONResponse(_pourquoi_rien_nouvre(_P(__file__).resolve().parents[3]))
+        return JSONResponse(_pourquoi_rien_nouvre())
 
     @router.get("/v2", response_class=HTMLResponse)
     def dashboard_v2() -> HTMLResponse:
@@ -1103,6 +1057,16 @@ def create_dashboard_v2_router() -> APIRouter:
         """État du module ARBITRAGE de dislocation (21/07). Dit TOUJOURS pourquoi il n'ouvre
         pas : le plus gros écart mesuré face au seuil — « pas de trade » n'est jamais un
         silence, c'est une mesure. Lecture seule."""
+        from hl_observer.strategies.active_scope import strategy_can_materialize
+        if not strategy_can_materialize("cross_venue_dislocation"):
+            return JSONResponse({
+                "status": "DISABLED_BY_SCOPE", "family": "cross_venue_dislocation",
+                "actif": False, "positions_ouvertes": None, "positions": None,
+                "realise_session_usd": None, "coins_mesures": None,
+                "meilleur_ecart_bps": None, "seuil_ouverture_bps": None,
+                "etat": "Désactivé par le scope Copy-Vault; données historiques conservées.",
+                "legacy_data_preserved": True, "read_only": True, "real_execution": False,
+            })
         import json as _json
         import os as _os
         from pathlib import Path as _P
@@ -1146,86 +1110,128 @@ def create_dashboard_v2_router() -> APIRouter:
 
     @router.get("/v2/experimental")
     def experimental_state() -> JSONResponse:
-        """Voie EXPERIMENTAL_PAPER (ISOLÉE du livre live) — lit DIRECTEMENT le statut écrit par le
-        collecteur (aucun import du package -> robuste même si l'engine a démarré avant la synchro).
-        `actif` = le collecteur a tourné récemment. 100% lecture seule, real_execution=False."""
+        """Expose uniquement la lane Copy-Vault PAPER, séparée et non certifiée."""
         try:
             import json as _json
             import time as _time
             from pathlib import Path as _P
             rd = _P(__file__).resolve().parents[3] / "runtime" / "data"
-            statut = {}
             try:
                 statut = _json.loads((rd / "experimental_paper_v2_status.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                import logging as _lg  # panne rendue VISIBLE (interdiction des except:pass muets)
-                _lg.getLogger(__name__).debug("exception ignoree volontairement ici", exc_info=True)
+                return JSONResponse({
+                    "status": "MORE_DATA", "reason": "EXPERIMENTAL_PAPER_STATUS_NOT_AVAILABLE",
+                    "strategy_scope": "COPY_VAULT_ONLY", "positions": [], "positions_ouvertes": None,
+                    "realise_total_usd": None, "mtm_total_usd": None, "par_moteur": {},
+                    "read_only": True, "real_execution": False,
+                })
+            if not isinstance(statut, dict):
+                raise ValueError("experimental status is not an object")
+            resume = statut.get("resume") if isinstance(statut.get("resume"), dict) else {}
+            raw_positions = statut.get("positions") if isinstance(statut.get("positions"), list) else []
+            positions = [
+                row for row in raw_positions
+                if isinstance(row, dict)
+                and row.get("moteur") == "copy_vault"
+                and row.get("type_pnl") == "directional"
+            ]
+            per_motor = resume.get("par_moteur") if isinstance(resume.get("par_moteur"), dict) else {}
+            copy_metrics = per_motor.get("copy_vault")
+            if not isinstance(copy_metrics, dict):
+                copy_metrics = None
+            realized = (copy_metrics.get("realise_session_usd", copy_metrics.get("realise_usd"))
+                        if copy_metrics is not None else None)
+            mark_values = [row.get("mtm_usd") for row in positions]
+            mtm = (round(sum(float(value) for value in mark_values), 6)
+                   if mark_values and all(isinstance(value, (int, float)) and math.isfinite(value)
+                                          for value in mark_values)
+                   else None)
             frais = bool(statut and (_time.time() - float(statut.get("ts") or 0)) < 180.0)
-            resume = statut.get("resume", {})
-            positions = statut.get("positions", [])
+            first_signal = statut.get("premier_signal")
+            if not (isinstance(first_signal, dict)
+                    and first_signal.get("moteur") == "copy_vault"
+                    and first_signal.get("type_pnl") == "directional"):
+                first_signal = None
             return JSONResponse({
+                "status": "COPY_VAULT_PAPER_EXPLORATORY" if frais else "MORE_DATA",
+                "strategy_scope": "COPY_VAULT_ONLY", "economic_authority": False,
                 "actif": frais, "positions": positions,
-                "positions_ouvertes": resume.get("positions_ouvertes", len(positions)),
-                "realise_total_usd": resume.get("realise_total_usd", 0.0),
-                "mtm_total_usd": statut.get("mtm_total_usd", 0.0),
-                "par_moteur": resume.get("par_moteur", {}),
+                "positions_ouvertes": len(positions),
+                "legacy_positions_excluded": max(0, len(raw_positions) - len(positions)),
+                "realise_total_usd": realized,
+                "mtm_total_usd": mtm,
+                "par_moteur": {"copy_vault": {**copy_metrics, "positions": len(positions)}}
+                if copy_metrics is not None else {},
                 "refus_par_motif": statut.get("refus_par_motif_ce_tick", {}),   # PAR TICK, pas cumulé
-                "metriques_cross_venue": statut.get("metriques_cross_venue", {}),
-                "premier_signal": statut.get("premier_signal"), "read_only": True, "real_execution": False})
+                "metriques_cross_venue": {"status": "DISABLED_BY_SCOPE"},
+                "premier_signal": first_signal, "read_only": True, "real_execution": False})
         except Exception as exc:  # noqa: BLE001 — un panneau ne casse jamais la page
-            return JSONResponse({"error": str(exc), "positions": [], "positions_ouvertes": 0,
-                                 "par_moteur": {}, "realise_total_usd": 0.0})
+            return JSONResponse({"status": "UNMEASURABLE", "error": str(exc), "positions": [],
+                                 "positions_ouvertes": None, "par_moteur": {},
+                                 "realise_total_usd": None, "mtm_total_usd": None,
+                                 "strategy_scope": "COPY_VAULT_ONLY", "read_only": True,
+                                 "real_execution": False})
 
     @router.get("/v2/equity_history")
     def equity_history(request: Request, max: int = 600) -> JSONResponse:
-        """La courbe d'equity, RECONSTRUITE DEPUIS LE LEDGER (21/07).
+        """Serve only persisted points carrying explicit Copy-Vault provenance.
 
-        🔴 CE QUI N'ALLAIT PAS. Le correctif du 19/07 ajoutait le net carry au dernier point
-        d'un historique qui, lui, ne connaissait que la pile copy. Mesure du jour : ces 600
-        points valent **tous 1 000,00 $ avec pnl = 0,0** — amplitude ZÉRO, la copy étant
-        éteinte depuis le 11/07. À l'écran : 599 points plats, puis une **falaise verticale**
-        de tout le PnL carry sur le dernier pixel. Le graphe ne se trompait pas ; il dessinait
-        fidèlement une série morte prolongée d'un saut.
-
-        CE QU'ON SERT MAINTENANT. La courbe vient du **ledger** — chaque CLOSE porte son
-        horodatage et son réalisé — plus le funding **réglé** (jamais l'estimation). La pile
-        copy y est fusionnée **si et seulement si elle bouge**, et la réponse énumère ses
-        propres sources. Le dernier point vaut alors exactement le `stable_net_pnl` du
-        bandeau : une seule vérité, deux affichages.
+        Legacy unscoped equity and Carry/Arbitrage ledgers remain on disk but are not
+        attributed to the canonical Copy-Vault paper book.
         """
+        import os as _os
         from pathlib import Path as _P
+        from hl_observer.runtime.equity_history_store import read_equity_points
 
-        from hl_observer.ui import courbe_equity as _ce
-        # la racine est INJECTABLE : sans ça, un test lirait le ledger du runtime réel et ne
-        # testerait rien — il constaterait. Le piège s'est déjà refermé deux fois sur ce
-        # fichier (cf. `_isolate_persisted_store`), on ne le laisse pas une troisième.
-        _st = getattr(request.app.state, "ui_state", None)
-        root = (getattr(request.app.state, "project_root", None)
-                or getattr(_st, "project_root", None) or _P(__file__).resolve().parents[3])
+        state = getattr(request.app.state, "ui_state", None)
+        root = (_P(getattr(request.app.state, "project_root", None))
+                if getattr(request.app.state, "project_root", None) is not None
+                else _P(getattr(state, "project_root", None) or _P(__file__).resolve().parents[3]))
+        external_data_dir = _os.environ.get("HYPERSMART_UI_STATE_DIR", "").strip()
+        runtime_data_dir = _P(external_data_dir) if external_data_dir else root / "runtime" / "data"
         try:
-            from hl_observer.funding.carry_positions_store import etat_carry as _etat
-            regle = float((_etat(root) or {}).get("net_funding_settled") or 0.0)
-        except Exception:  # noqa: BLE001
-            regle = 0.0
-        try:
-            courbe = _ce.construire(root, funding_regle_usd=regle, max_points=int(max or 600))
-        except Exception as exc:  # noqa: BLE001
-            # une courbe absente se DIT ; elle ne se remplace pas par une ligne inventée.
-            return JSONResponse({"count": 0, "points": [], "indisponible": str(exc),
-                                 "read_only": True})
-        try:
-            from hl_observer.runtime.equity_history_store import read_equity_points
-            courbe = _ce.fusionner_copy(courbe, read_equity_points(max=max))
-        except Exception:  # noqa: BLE001
-            _noter_echec("hl_observer/ui/dashboard_v2.py:fusion_copy_courbe")
-        courbe.update({"count": len(courbe.get("points") or []), "inclut_carry": True,
-                       "read_only": True, "real_execution": False})
-        return JSONResponse(courbe)
+            raw_points = read_equity_points(max=int(max or 600), runtime_data_dir=runtime_data_dir)
+        except (TypeError, ValueError, OSError) as exc:
+            return JSONResponse({
+                "status": "UNMEASURABLE", "reason": "EQUITY_HISTORY_READ_FAILED",
+                "detail": str(exc), "points": [], "count": 0,
+                "data_scope": "COPY_VAULT_ONLY", "legacy_sources_included": False,
+                "read_only": True, "real_execution": False,
+            })
+        points = [row for row in raw_points
+                  if isinstance(row, dict) and row.get("strategy_family") == "copy_vault"]
+        has_unscoped = any(
+            not isinstance(row, dict) or row.get("strategy_family") != "copy_vault"
+            for row in raw_points
+        )
+        status = "MEASURED_PAPER" if points else ("UNMEASURABLE" if has_unscoped else "MORE_DATA")
+        return JSONResponse({
+            "status": status,
+            "reason": ("UNSCOPED_EQUITY_HISTORY" if has_unscoped and not points else None),
+            "points": points,
+            "count": len(points),
+            "data_scope": "COPY_VAULT_ONLY",
+            "legacy_sources_included": False,
+            "economics_certified": False,
+            "read_only": True,
+            "real_execution": False,
+        })
 
     @router.get("/v2/carry")
     def carry_state() -> JSONResponse:
         """Etat du carry delta-neutre, lu depuis son ledger DEDIE (jamais melange au PnL canonique).
         100% lecture seule. Reutilise les fonctions testees du store carry."""
+        from hl_observer.strategies.active_scope import strategy_can_materialize
+        if not strategy_can_materialize("carry"):
+            return JSONResponse({
+                "status": "DISABLED_BY_SCOPE", "family": "carry", "actif": False,
+                "positions_ouvertes": None, "positions": None,
+                "realized_net_pnl_usdc": None, "realized_net_pnl_usdc_live": None,
+                "realise_par_strategie": None, "funding_accru_usdt": None,
+                "legacy_data_preserved": True,
+                "etat": "Carry désactivé par le scope Copy-Vault; historique conservé.",
+                "read_only": True, "paper_only": True, "real_execution": False,
+            })
         try:
             import json as _json
             import time as _time

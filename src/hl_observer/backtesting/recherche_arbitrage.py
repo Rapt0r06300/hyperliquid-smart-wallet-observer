@@ -95,6 +95,12 @@ def evaluer_arb(cands: list[dict], marks: dict, config: dict[str, Any]) -> dict[
 def chercher_arbitrage(root: str | Path, *, budget_s: float | None = None) -> dict[str, Any]:
     """Balaie la grille et retient les seuils au net MOYEN positif, sur assez de trades. Compatible
     RECAP. Coût EXÉCUTABLE (pas le mid) : c'est la vérité gênante du +0,54 $, mesurée au bon prix."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+    try:
+        require_active_strategy("triangular_arbitrage")
+    except ValueError as exc:
+        return {"statut": "DISABLED_BY_SCOPE", "strategie": "arbitrage", "essais": [],
+                "promus": [], "motif": str(exc), "paper_pnl": False, "fail_closed": True}
     cands, marks = charger_arb(root)
     if len(cands) < MIN_CANDIDATS:
         return {"statut": "INSUFFISANT", "strategie": "arbitrage", "essais": [],

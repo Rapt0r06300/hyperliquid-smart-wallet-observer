@@ -19,16 +19,24 @@ valeur prudente declaree). Les dates d'entree des vaults dans la liste suivie vi
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import gzip
 import hashlib
+import inspect
 import json
+import math
+import os
+import platform
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -36,13 +44,18 @@ for _chemin in (RACINE / "src", RACINE / "tools"):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
 
+import etude_copiabilite as E  # noqa: E402
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-import etude_copiabilite as E  # noqa: E402
 from hl_observer.backtesting import copy_vault_champion_challenger as CC  # noqa: E402
 from hl_observer.backtesting import copy_vault_decouverte as D  # noqa: E402
 from hl_observer.backtesting import copy_vault_decouverte_banc as B  # noqa: E402
-from hl_observer.backtesting.copy_vault_copiability_entrees import build_candle_panel  # noqa: E402
+from hl_observer.backtesting import copy_vault_decouverte_sources as S  # noqa: E402
+from hl_observer.backtesting.copy_vault_copiability_entrees import (  # noqa: E402
+    build_candle_panel,
+    detect_sybil_clusters,
+)
 from hl_observer.experimental import registre_essais as RE  # noqa: E402
 
 ETAT_DIR = Path("runtime/research_lab/decouverte")
@@ -58,7 +71,19 @@ HYPOTHESES_DECLAREES = (
                  "(+18,8 bps par decision en selection, +32,2 post-entree, 38 leaders) ; non prouve (PBO > 0,5)"},
 )
 COST_MODEL = "taker4.5+demi_ecart_mesure_ou_8+glissement1+funding_porte.v1"
-EXEC_MODEL = "backfill_obs+60s+60s_bougie_1h_suivante.v1"
+EXEC_MODEL = "aggregate_gap_plus_observation_delay_exploratory|explicit_aggregate_close_receipt_for_validation|reaction_60s|bougie_1h.v4"
+#: Sources de la table de decisions : un challenger gele sur d'autres sources est perime puis re-gele (garde).
+SOURCES_VERSION = "sources-v4:aggregate_gap_close_estimate|explicit_close_receipt_required|operateurs|direct_fill_observation"
+TABLE_CACHE_SCHEMA = "copy-vault-decision-table.v2"
+N_GROUPES = 4                                   # vaults traites par groupes : ~1 Go au lieu de 6 a 11
+
+
+def _sharpe_fini_ou_inconnu(valeur: Any) -> float | None:
+    """Le registre JSON accepte une mesure finie ou l'absence; NaN n'est jamais un résultat."""
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float, np.integer, np.floating)):
+        return None
+    valeur_float = float(valeur)
+    return valeur_float if math.isfinite(valeur_float) else None
 
 
 def _lire_json(chemin: Path, defaut: Any) -> Any:
@@ -73,6 +98,111 @@ def _ecrire_json(chemin: Path, valeur: Any) -> None:
     tmp = chemin.with_suffix(chemin.suffix + ".tmp")
     tmp.write_text(json.dumps(valeur, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     tmp.replace(chemin)
+
+
+def _modules_locaux_table() -> dict[str, str]:
+    """SHA des modules locaux atteignables depuis les producteurs de la table.
+
+    Les dépendances directes et les fonctions/classes importées depuis d'autres modules sont suivies récursivement.
+    Ainsi, une modification de parseur, de construction des décisions ou d'enrichissement invalide le cache sans
+    inclure les fichiers de données, tests ou modules externes dans cette identité.
+    """
+    racines = (E, D, S, sys.modules[build_candle_panel.__module__])
+    a_visiter = list(racines)
+    vus: set[str] = set()
+    fichiers: dict[str, str] = {}
+    while a_visiter:
+        module = a_visiter.pop()
+        nom_module = getattr(module, "__name__", "")
+        if nom_module in vus:
+            continue
+        vus.add(nom_module)
+        chemin_source = getattr(module, "__file__", None)
+        if not chemin_source:
+            continue
+        chemin = Path(chemin_source).resolve()
+        try:
+            relatif = chemin.relative_to(RACINE).as_posix()
+        except ValueError:
+            continue
+        if chemin.suffix != ".py" or not chemin.is_file():
+            continue
+        fichiers[relatif] = E._sha256_file(chemin)
+        for valeur in vars(module).values():
+            dependance = valeur if isinstance(valeur, ModuleType) else None
+            if dependance is None:
+                module_fonction = getattr(valeur, "__module__", None)
+                dependance = sys.modules.get(module_fonction) if module_fonction else None
+            if isinstance(dependance, ModuleType) and dependance.__name__ not in vus:
+                a_visiter.append(dependance)
+    chemin_outil = Path(__file__).resolve()
+    fichiers[chemin_outil.relative_to(RACINE).as_posix()] = E._sha256_file(chemin_outil)
+    return dict(sorted(fichiers.items()))
+
+
+def _identite_table_cache(materiel: dict[str, list[str]], entrees: dict[str, int],
+                          config: D.DecouverteConfig, ecarts_mesures: bool) -> dict[str, Any]:
+    """Dépendances scientifiques et runtime qui peuvent modifier les lignes de la table dérivée."""
+    return {
+        "schema": TABLE_CACHE_SCHEMA,
+        "shards_sha256": materiel,
+        "entrees_suivi": entrees,
+        "configuration": config.as_dict(),
+        "sources": SOURCES_VERSION,
+        "cost_model": COST_MODEL,
+        "execution_model": EXEC_MODEL,
+        "ecarts_mesures": ecarts_mesures,
+        "code_sha256": _modules_locaux_table(),
+        "runtime": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__},
+    }
+
+
+def _charger_table_cache(cache: Path, cle: str) -> tuple[pd.DataFrame | None, dict[str, Any], str | None]:
+    """Ne réutilise qu'un parquet dont le reçu, l'identité et le contenu sont vérifiés."""
+    recu = _lire_json(cache.with_suffix(".json"), None)
+    if not isinstance(recu, dict) or recu.get("schema") != TABLE_CACHE_SCHEMA or recu.get("cle") != cle:
+        return None, {}, "recu_absent_ou_incompatible"
+    extra = recu.get("extra")
+    sha_attendu = recu.get("parquet_sha256")
+    if not isinstance(extra, dict) or not isinstance(sha_attendu, str) or len(sha_attendu) != 64:
+        return None, {}, "recu_incomplet"
+    try:
+        sha_reel = E._sha256_file(cache)
+        if sha_reel != sha_attendu:
+            return None, {}, "parquet_sha256_invalide"
+        table = pd.read_parquet(cache)
+    except MemoryError:
+        raise
+    except Exception as erreur:  # cache dérivé seulement : il sera recalculé depuis les sources vérifiées.
+        return None, {}, f"parquet_illisible:{type(erreur).__name__}"
+    return table, extra, None
+
+
+def _ecrire_table_cache(cache: Path, cle: str, table: pd.DataFrame, extra: dict[str, Any]) -> None:
+    """Écrit parquet et reçu via fichiers temporaires uniques, puis remplacements atomiques."""
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    suffix = f"{os.getpid()}.{threading.get_ident()}"
+    tmp = cache.with_name(f".{cache.stem}.{suffix}.tmp.parquet")
+    try:
+        table.to_parquet(tmp, index=False)
+        with tmp.open("rb+") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
+        sha = E._sha256_file(tmp)
+        os.replace(tmp, cache)
+        recu = {"schema": TABLE_CACHE_SCHEMA, "cle": cle, "parquet_sha256": sha, "extra": extra}
+        meta = cache.with_suffix(".json")
+        tmp_meta = meta.with_name(f".{meta.name}.{suffix}.tmp")
+        try:
+            with tmp_meta.open("w", encoding="utf-8", newline="\n") as handle:
+                json.dump(recu, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_meta, meta)
+        finally:
+            tmp_meta.unlink(missing_ok=True)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def entrees_suivi(root: Path) -> dict[str, int]:
@@ -116,74 +246,302 @@ def bougies_1h(shards: list[dict[str, Any]]):
             yield str(r.get("coin") or ""), r.get("open_ts_ms"), r.get("close")
 
 
+#: Tenu pendant chaque ECRITURE (journal des methodes, campagne, suivi) : le chien de garde ne coupe jamais au milieu.
+_ECRITURE = threading.Lock()
+
+
+def _memoire_basse(seuil_go: float) -> float | None:
+    """Go libres si la machine est SOUS le seuil ; None sinon (et None si la mesure est impossible)."""
+    try:
+        import psutil
+
+        libre = psutil.virtual_memory().available / 1024 ** 3
+    except Exception:  # noqa: BLE001 -- sans mesure, on ne coupe pas
+        return None
+    return libre if libre < seuil_go else None
+
+
+def chien_de_garde(seuil_go: float = 0.7, periode_s: float = 5.0, sortir=os._exit) -> threading.Thread:
+    """27/11 : un passage dure jusqu'a 30 min (banc) et tourne SANS surveillance dans la boucle. Si la machine passe
+    sous ``seuil_go`` Go libres, le passage s'arrete tout de suite (code 0 : le labo continue ; verrou perime repris
+    au passage suivant) -- les collecteurs passent avant. Jamais pendant une ecriture : aucun fichier a moitie ecrit."""
+    def veiller() -> None:
+        while True:
+            time.sleep(periode_s)
+            libre = _memoire_basse(seuil_go)
+            if libre is not None:
+                with _ECRITURE:
+                    print(f"[MEMOIRE] {libre:.1f} Go libres < {seuil_go} Go : passage interrompu pour proteger les "
+                          "collecteurs ; rien d'autre n'est ecrit.", flush=True)
+                    sortir(0)
+                return
+
+    fil = threading.Thread(target=veiller, daemon=True, name="garde-ram")
+    fil.start()
+    return fil
+
+
+def _garde_ram(seuil_go: float = 1.0) -> None:
+    """Leve MemoryError si la machine manque de memoire : la construction s'arrete SANS rien ecrire (collecteurs d'abord)."""
+    try:
+        import psutil
+
+        libre = psutil.virtual_memory().available / 1024 ** 3
+    except Exception:  # noqa: BLE001 -- sans mesure, on ne bloque pas
+        return
+    if libre < seuil_go:
+        raise MemoryError(f"{libre:.1f} Go libres < {seuil_go} Go")
+
+
+@functools.lru_cache(maxsize=1)
+def _empreinte_compacteur() -> str:
+    """Versionne la conversion parquet pickle -> colonnes compactes réellement consommées par la table."""
+    parseur = E._fills_parser_fingerprint(E.PARSER_VERSION, np.__version__, pd.__version__, tuple(sys.version_info[:2]))
+    payload = {"compact_schema": S.VERSION_COMPACT, "compacteur_code": inspect.getsource(_compact_du_shard),
+               "compacteur_sha256": E._sha256_file(Path(S.__file__)),
+               "actions_sha256": E._sha256_file(Path(D.__file__)), "parseur": parseur}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _ecrire_recu_cache(chemin: Path, recu: dict[str, Any]) -> None:
+    tmp = chemin.with_name(f".{chemin.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(recu, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, chemin)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _compact_du_shard(root: Path, item: dict[str, Any]) -> Path:
+    """Colonnes compactes d'un shard; identité liée au parseur, au compacteur et au SHA source."""
+    empreinte = _empreinte_compacteur()
+    cle = hashlib.sha256(f"{empreinte}:{item['sha256']}".encode()).hexdigest()[:24]
+    chemin = root / CACHE_DIR / f"{S.VERSION_COMPACT}-{item['sha256']}-{cle}.npz"
+    recu_path = chemin.with_suffix(".json")
+    if chemin.is_file():
+        recu = _lire_json(recu_path, None)
+        if (isinstance(recu, dict) and recu.get("schema") == "copy-vault-compact-fills.v2"
+                and recu.get("cle") == cle and recu.get("sha256") == E._sha256_file(chemin)):
+            return chemin
+    _garde_ram()
+    pkl, _n, _rej = E._parse_fills_shard((item["path"], item["sha256"], str(root / E.CACHE_DIR), None))
+    compact = S.compacter_cadre(pd.read_pickle(pkl))
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = chemin.with_name(f".{chemin.stem}.{os.getpid()}.{threading.get_ident()}.tmp.npz")
+    try:
+        np.savez_compressed(tmp, **compact)
+        os.replace(tmp, chemin)
+        _ecrire_recu_cache(recu_path, {"schema": "copy-vault-compact-fills.v2", "cle": cle,
+                                      "sha256": E._sha256_file(chemin)})
+    finally:
+        tmp.unlink(missing_ok=True)
+    return chemin
+
+
+def _parties_du_groupe(chemins: list[Path], episodes: dict[str, Any], groupe: set[str]):
+    """Parties compactes utiles a UN groupe de vaults : les episodes, puis chaque shard qui contient un de ses vaults."""
+    yield episodes
+    for chemin in chemins:
+        with np.load(chemin, allow_pickle=False) as z:
+            if not groupe.intersection(z["vaults"].tolist()):
+                continue
+            yield {k: z[k] for k in (*S.COLONNES, "vaults", "coins")}
+
+
+def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], entrees: dict[str, int], *,
+                          config: D.DecouverteConfig) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Decisions de TOUS les leaders suivis : episodes de backfill + fills des collecteurs, par GROUPES de vaults."""
+    t = time.time()
+    plancher = (min(v for v in entrees.values() if v > 0) - 2 * D.JOUR_MS) if any(v > 0 for v in entrees.values()) else None
+    fin_shard = {s["shard"]: int(s.get("ts_max_ms") or 0) for s in json.loads(
+        (root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8")).get("shards", [])}
+    chemins: list[Path] = []
+    if plancher is not None:
+        for item in shards.get("fills_forward", []):
+            nom = item["shard"]
+            if ("vault_fills_poll" in nom or "vault_fills_live" in nom) and fin_shard.get(nom, 0) >= plancher:
+                chemins.append(_compact_du_shard(root, item))
+    t_compact = time.time() - t
+    episodes = S.compacter_episodes(_lire_gz(shards["fills_backfill"]))
+    vaults = sorted(entrees)
+    morceaux, rejets = [], {}
+    for g in range(N_GROUPES):
+        _garde_ram()
+        groupe = set(vaults[g::N_GROUPES])
+        dec, rej = S.decisions_depuis_parties(_parties_du_groupe(chemins, episodes, groupe), groupe,
+                                              entree_suivi_ms=entrees, depuis_ms=None, config=config)
+        morceaux.append(dec)
+        for k, v in rej.items():
+            rejets[k] = rejets.get(k, 0) + v
+    dec = pd.concat(morceaux, ignore_index=True) if morceaux else pd.DataFrame()
+    # operateurs : les clones d'un meme robot comptent pour UNE unite (regle du labo, appliquee aux decisions)
+    dec["vault"] = dec["unit"]
+    if len(dec):
+        clusters = detect_sybil_clusters(pd.DataFrame({"vault": dec["unit"], "coin": dec["coin"], "time": dec["t0"],
+                                                       "signe": dec["signe"]}))
+        dec["unit"] = dec["unit"].map(clusters).fillna(dec["unit"])
+    dec = dec.sort_values(["t0", "unit", "coin"], kind="stable", ignore_index=True)
+    infos = {"shards_de_fills": len(chemins), "vaults": int(dec["vault"].nunique()) if len(dec) else 0,
+             "operateurs": int(dec["unit"].nunique()) if len(dec) else 0,
+             "decisions": int(len(dec)), "secondes_compact": round(t_compact, 1), "secondes_decisions": round(time.time() - t, 1),
+             "rejets": rejets}
+    print(f"[decouverte] {len(dec):,} decisions de {infos['vaults']} vaults ({infos['operateurs']} operateurs) ; "
+          f"{int(dec['observe_en_direct'].sum()) if len(dec) else 0:,} observees en direct ; {len(chemins)} shards de fills ; "
+          f"{infos['secondes_decisions']:.0f} s", flush=True)
+    return dec, infos
+
+
 def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: bool = True) -> tuple[pd.DataFrame, dict[str, Any]]:
-    wanted = {"fills_backfill": "vault_episodes", "candle": "candles_1h", "funding_history": ""}
+    wanted = {"fills_backfill": "vault_episodes", "fills_forward": "vault_fills", "candle": "candles_1h",
+              "funding_history": ""}
     if ecarts_mesures:
         wanted.update({"book_l2": "", "bbo": "", "micro_bbo": ""})
     shards, exclus = E.select_shards(root, wanted)
     entrees = entrees_suivi(root)
     materiel = {fam: sorted(s["sha256"] for s in shards[fam]) for fam in sorted(shards)}
-    cle = hashlib.sha256(json.dumps({"m": materiel, "e": entrees, "c": config.as_dict(),
-                                     "code": E._sha256_file(Path(D.__file__)), "ecarts": ecarts_mesures},
-                                    sort_keys=True).encode()).hexdigest()[:24]
+    identite_cache = _identite_table_cache(materiel, entrees, config, ecarts_mesures)
+    cle = hashlib.sha256(json.dumps(identite_cache, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":")).encode("utf-8")).hexdigest()[:24]
     meta = {"cle": cle, "shards": {f: len(v) for f, v in shards.items()}, "exclus_integrite": len(exclus),
-            "vaults_dates": len(entrees), "shards_detail": shards}
+            "vaults_dates": len(entrees), "shards_detail": shards, "sources": SOURCES_VERSION}
     cache = root / CACHE_DIR / f"table_{cle}.parquet"
     if cache.is_file():
-        table = pd.read_parquet(cache)
-        meta["cache"] = "RELU"
-        meta.update(_lire_json(cache.with_suffix(".json"), {}))
-        return table, meta
-    if not shards["fills_backfill"]:
-        return pd.DataFrame(), {**meta, "raison": "aucun episode de leader au coffre"}
-    t = time.time()
-    dec, rejets = D.decisions_depuis_episodes(_lire_gz(shards["fills_backfill"]), entree_suivi_ms=entrees, config=config)
-    print(f"[decouverte] {len(dec):,} decisions de {dec['unit'].nunique() if len(dec) else 0} leaders "
-          f"({time.time() - t:.0f} s)", flush=True)
-    panel = build_candle_panel(bougies_1h(shards["candle"]), interval_ms=D.HEURE_MS)
-    coins = set(dec["coin"].unique()) if len(dec) else set()
-    debut_h = int(dec["t0"].min()) // D.HEURE_MS - 48 if len(dec) else 0
-    funding: dict[tuple[str, int], float] = {}
-    for coin, ts, taux in E.load_funding(shards["funding_history"], cache_dir=root / E.CACHE_DIR):
-        if coin in coins and isinstance(ts, int) and ts // D.HEURE_MS >= debut_h:
-            funding.setdefault((coin, ts // D.HEURE_MS), float(taux))
-    demi = {}
-    if ecarts_mesures:
-        try:
-            demi = E.load_half_spreads(E.spread_shards(shards), cache_dir=root / E.CACHE_DIR)
-        except MemoryError:
-            return pd.DataFrame(), {**meta, "raison": "memoire insuffisante pour lire les ecarts mesures : rien n'est "
-                                                     "ecrit (jamais de repli silencieux sur l'ecart par defaut)"}
-    table, rejets_e = D.enrichir(dec, panel, bar_ms=D.HEURE_MS, funding=funding, demi_ecarts=demi, config=config)
-    table = D.attribuer_populations(table, coupure_ms=None, config=config)
-    extra = {"rejets": {**rejets, **rejets_e}, "coupure_ms": table.attrs.get("coupure_ms"),
+        table, extra_cache, cache_rejete = _charger_table_cache(cache, cle)
+        if table is not None:
+            meta["cache"] = "RELU"
+            meta.update(extra_cache)
+            return table, meta
+        meta["cache_rejete"] = cache_rejete
+    if not shards["fills_backfill"] and not shards.get("fills_forward"):
+        return pd.DataFrame(), {**meta, "raison": "aucune decision de leader au coffre"}
+    etapes: dict[str, float] = {}
+    try:
+        dec, infos = decisions_des_sources(root, shards, entrees, config=config)
+        t = time.time()
+        panel = build_candle_panel(bougies_1h(shards["candle"]), interval_ms=D.HEURE_MS)
+        coins = set(dec["coin"].unique()) if len(dec) else set()
+        debut_h = int(dec["t0"].min()) // D.HEURE_MS - 48 if len(dec) else 0
+        funding: dict[tuple[str, int], float] = {}
+        for coin, ts, taux in E.load_funding(shards["funding_history"], cache_dir=root / E.CACHE_DIR):
+            if coin in coins and isinstance(ts, int) and ts // D.HEURE_MS >= debut_h:
+                funding.setdefault((coin, ts // D.HEURE_MS), float(taux))
+        demi = E.load_half_spreads(E.spread_shards(shards), cache_dir=root / E.CACHE_DIR) if ecarts_mesures else {}
+        etapes["prix_funding_ecarts_s"] = round(time.time() - t, 1)
+        _garde_ram()
+        t = time.time()
+        table, rejets_e = D.enrichir(dec, panel, bar_ms=D.HEURE_MS, funding=funding, demi_ecarts=demi, config=config)
+        del dec
+        table = D.attribuer_populations(table, coupure_ms=None, config=config)
+        etapes["enrichir_s"] = round(time.time() - t, 1)
+    except MemoryError as erreur:
+        return pd.DataFrame(), {**meta, "raison": f"memoire insuffisante ({erreur}) : rien n'est ecrit (jamais de repli "
+                                                  "silencieux ; les collecteurs passent avant)"}
+    coupure, seuil_vol = table.attrs.get("coupure_ms"), table.attrs.get("seuil_volatilite_bps")
+    # apres les predicats (consensus, taille, historique lisent TOUTES les decisions) : on ne garde que les mesurables
+    nets = np.column_stack([table[f"net_suivre_{h}h"].to_numpy(dtype=float) for h in config.horizons_h])
+    mesurable = np.isfinite(nets).any(axis=1)
+    fills_directs = table["observe_en_direct"].to_numpy(dtype=bool)
+    direct = D.masque_observation_directe(table, config)
+    suivi = table["entree_suivi"].to_numpy(dtype=np.int64)
+    t0 = table["t0"].to_numpy(dtype=np.int64)
+    t_disponible = D.temps_disponibilite_ms(table, config)
+    apres = ((t_disponible >= (coupure or 0) + config.embargo_ms) & (suivi > 0) & (t_disponible >= suivi)
+             if coupure else np.zeros(len(table), dtype=bool))
+    extra = {"rejets": {**infos["rejets"], **rejets_e}, "coupure_ms": coupure,
              "couts": "MESURES (carnets du coffre)" if ecarts_mesures else "PAR DEFAUT (8 bps) : aucune refutation",
-             "donnees_jusqu_a_ms": int(table["t0"].max()) if len(table) else None,
-             "seuil_volatilite_bps": table.attrs.get("seuil_volatilite_bps"), "coins_avec_ecart_mesure": len(demi),
-             "heures_de_funding": len(funding), "bougies_1h_heures": int(len(panel.ts))}
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    table.to_parquet(cache, index=False)
-    _ecrire_json(cache.with_suffix(".json"), extra)
+             "donnees_jusqu_a_ms": int(t0.max()) if len(table) else None,
+             "vaults": infos["vaults"], "operateurs": infos["operateurs"], "decisions_toutes": int(len(table)),
+             "decisions_sans_aucun_net": int((~mesurable).sum()),
+             "post_entree_non_observees_en_direct_exclues": int((apres & ~direct).sum()),
+             "post_entree_observees_en_direct": int((apres & direct).sum()),
+             "post_entree_agregats_sans_cloture_observee": int((apres & fills_directs & ~direct).sum()),
+             "seuil_volatilite_bps": seuil_vol, "coins_avec_ecart_mesure": len(demi),
+             "heures_de_funding": len(funding), "bougies_1h_heures": int(len(panel.ts)),
+             "shards_de_fills": infos["shards_de_fills"], "etapes": {**etapes, "decisions_s": infos["secondes_decisions"]}}
+    table = table.loc[mesurable].reset_index(drop=True)
+    extra["decisions_mesurables"] = int(len(table))
+    extra["populations"] = {k: int(v) for k, v in table["population"].value_counts().items()} if len(table) else {}
+    _ecrire_table_cache(cache, cle, table, extra)
     meta.update(extra)
     meta["cache"] = "CALCULE"
     return table, meta
 
 
-def _essais_anterieurs(root: Path, ids_courants: set[str]) -> tuple[int, list[float]]:
-    """N du DSR : les experiences des AUTRES etudes du registre + les cellules DISTINCTES deja jugees par ce moteur
-    et absentes de la campagne en cours (elles, comptees par ``juger_campagne``). Rejuger la meme cellule n'ajoute
-    pas d'essai ; l'inventer en ajoute un."""
+def _identite_essai(essai: dict[str, Any]) -> tuple[str, ...]:
+    """Identité scientifique commune aux événements de préinscription et de résultat."""
+    champs = (
+        "family", "variant", "parameter_hash", "data_cutoff", "universe", "horizon",
+        "cost_model_version", "execution_model_version",
+    )
+    return tuple(json.dumps(essai.get(champ), sort_keys=True, ensure_ascii=False, allow_nan=False) for champ in champs)
+
+
+def _parametres_essai(cellule: dict[str, Any], methode: D.Methode, config: D.DecouverteConfig,
+                      cle_donnees: str | None) -> dict[str, Any]:
+    """Fige les dimensions de recherche qui changent la signification d'un essai."""
+    return {
+        "direction": cellule["direction"],
+        "horizon_h": cellule["horizon_h"],
+        "predicats": cellule["predicats"],
+        "methode": methode.as_dict(),
+        "config": config.as_dict(),
+        "juge_version": D.JUGE_VERSION,
+        "sources_version": SOURCES_VERSION,
+        "cle_donnees": cle_donnees,
+    }
+
+
+def _essais_anterieurs(root: Path) -> tuple[int, list[float]]:
+    """Compte chaque essai Copy-Vault préenregistré ou terminé, sans confondre ses deux phases."""
     ledger = root / E.REPORT_DIR / "EXPERIENCES.ndjson"
     autres = 0
     if ledger.is_file():
-        for x in ledger.read_text(encoding="utf-8").splitlines():
-            if x.strip() and f'"{D.HYPOTHESE}"' not in x:
-                autres += 1
-    dernier: dict[str, dict] = {}
+        integrity = E.verify_ledger(ledger)
+        if integrity.get("status") != "VERIFIED":
+            raise ValueError(f"registre {ledger.name} non vérifiable : {integrity.get('status')}")
+        textes = ledger.read_text(encoding="utf-8").splitlines()
+        textes_non_vides = [texte for texte in textes if texte.strip()]
+        if (len(textes_non_vides) != integrity.get("records")
+                or (textes_non_vides and json.loads(textes_non_vides[-1]).get("record_sha256") != integrity.get("head"))):
+            raise ValueError(f"registre {ledger.name} modifié pendant sa lecture")
+        for ligne, texte in enumerate(textes, start=1):
+            if not texte.strip():
+                continue
+            try:
+                record = json.loads(texte)
+            except json.JSONDecodeError as erreur:
+                raise ValueError(f"registre {ledger.name} invalide à la ligne {ligne}") from erreur
+            hypotheses = record.get("hypotheses_tested")
+            if isinstance(hypotheses, list):
+                autres += sum(1 for hypothese in hypotheses if hypothese != D.HYPOTHESE)
+            elif isinstance(hypotheses, int) and not isinstance(hypotheses, bool) and hypotheses >= 0:
+                own_verdicts = sum(
+                    1 for verdict in record.get("verdicts", [])
+                    if isinstance(verdict, dict) and verdict.get("hypothesis") == D.HYPOTHESE
+                )
+                if record.get("hypothesis") != D.HYPOTHESE:
+                    autres += max(0, hypotheses - own_verdicts)
+            else:
+                raise ValueError(f"registre {ledger.name} sans comptage d'essais valide à la ligne {ligne}")
+
+    preinscriptions: dict[tuple[str, ...], int] = {}
+    resultats: dict[tuple[str, ...], int] = {}
+    sharpes: list[dict[str, Any]] = []
     for e in RE.charger(root):
-        if e.get("family") == D.FAMILLE and e.get("phase") == "resultat" and e.get("variant") not in ids_courants:
-            dernier[e["variant"]] = e
-    return autres + len(dernier), RE.sharpes_tous_essais(list(dernier.values()), family=D.FAMILLE)
+        if e.get("family") != D.FAMILLE:
+            continue
+        identite = _identite_essai(e)
+        if e.get("phase") == "preregistration":
+            preinscriptions[identite] = preinscriptions.get(identite, 0) + 1
+        elif e.get("phase") == "resultat":
+            resultats[identite] = resultats.get(identite, 0) + 1
+            sharpes.append(e)
+    identites = preinscriptions.keys() | resultats.keys()
+    essais_moteur = sum(max(preinscriptions.get(k, 0), resultats.get(k, 0)) for k in identites)
+    return autres + essais_moteur, RE.sharpes_tous_essais(sharpes, family=D.FAMILLE)
 
 
 def methode_courante(root: Path) -> D.Methode:
@@ -193,6 +551,19 @@ def methode_courante(root: Path) -> D.Methode:
     except TypeError:
         m = D.Methode()
     return m if m.respecte_les_garde_fous() else D.Methode()
+
+
+def banc_du(root: Path, *, maintenant: float | None = None) -> bool:
+    """Dans un passage COMPLET, le banc (la partie longue) ne tourne que s'il n'a pas tourne depuis 24 h sur ces
+    memes sources : la methode n'a pas besoin d'etre rejugee a chaque shard scelle ; campagne et suivi, si."""
+    try:
+        dernier = json.loads((root / ETAT_DIR / "METHODES.ndjson").read_text(encoding="utf-8").splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        return True
+    maintenant = time.time() if maintenant is None else maintenant
+    return (dernier.get("sources") != SOURCES_VERSION or dernier.get("schema") != B.SCHEMA
+            or dernier.get("juge_version") != D.JUGE_VERSION
+            or maintenant * 1000 - float(dernier.get("ts_ms") or 0) >= 24 * 3600 * 1000)
 
 
 def faire_banc(root: Path, table: pd.DataFrame, *, config: D.DecouverteConfig, write: bool, mondes: int,
@@ -211,6 +582,7 @@ def faire_banc(root: Path, table: pd.DataFrame, *, config: D.DecouverteConfig, w
         variantes = [replace(courante, **{champ: valeur if typ is bool else typ(valeur)}, version=courante.version + 1)]
     decision = B.ameliorer_methode(table, courante, config, version_banc=version_banc, mondes=mondes, variantes=variantes)
     decision["confirmation"] = confirmer
+    decision["sources"] = SOURCES_VERSION
     retenue = D.Methode(**decision["methode_retenue"])
     decision["puissance"] = B.puissance(table, retenue, config, graines=list(range(version_banc * 1000 + 500,
                                         version_banc * 1000 + 500 + max(4, mondes // 2))),
@@ -226,10 +598,11 @@ def faire_banc(root: Path, table: pd.DataFrame, *, config: D.DecouverteConfig, w
           f"{decision['puissance']['effet_minimal_detectable_bps']} bps/decision "
           f"(courbe {decision['puissance']['courbe']})", flush=True)
     if write:
-        journal.parent.mkdir(parents=True, exist_ok=True)
-        with journal.open("a", encoding="utf-8") as h:
-            h.write(json.dumps(decision, ensure_ascii=False, default=str) + "\n")
-        _ecrire_json(root / ETAT_DIR / "METHODE_COURANTE.json", decision["methode_retenue"])
+        with _ECRITURE:
+            journal.parent.mkdir(parents=True, exist_ok=True)
+            with journal.open("a", encoding="utf-8") as h:
+                h.write(json.dumps(decision, ensure_ascii=False, default=str) + "\n")
+            _ecrire_json(root / ETAT_DIR / "METHODE_COURANTE.json", decision["methode_retenue"])
     return decision
 
 
@@ -237,23 +610,45 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
                    write: bool) -> dict[str, Any]:
     methode = methode_courante(root)
     memoire = _lire_json(root / ETAT_DIR / "MEMOIRE_SCIENTIFIQUE.json", None)
-    signature = {"cle_donnees": meta.get("cle"), "methode": methode.as_dict(), "juge": D.JUGE_VERSION}
+    numero = len((memoire or {}).get("campagnes", [])) + 1
+    cellules = D.generer_cellules(methode, config, memoire=memoire, graine=numero)
+    signature = {
+        "cle_donnees": meta.get("cle"),
+        "methode": methode.as_dict(),
+        "juge": D.JUGE_VERSION,
+        "config": config.as_dict(),
+        "sources": SOURCES_VERSION,
+        "cost_model": COST_MODEL,
+        "execution_model": EXEC_MODEL,
+    }
+    # Les tuples de configuration sont sérialisés en tableaux dans le JSON durable.
+    # Normaliser avant comparaison évite de relancer la même campagne à chaque passage.
+    signature = json.loads(json.dumps(signature, sort_keys=True, allow_nan=False))
     derniere = _lire_json(root / ETAT_DIR / "DERNIERE_CAMPAGNE.json", {})
     if write and derniere.get("signature") == signature:
         print("[campagne] rien de neuf depuis la derniere (memes donnees, meme methode, meme juge) : aucun essai "
               "de plus, rien d'ecrit.", flush=True)
         return {"rien_de_neuf": True, "signature": signature}
-    numero = len((memoire or {}).get("campagnes", [])) + 1
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-decouverte"
-    cellules = D.generer_cellules(methode, config, memoire=memoire, graine=numero)
-    if write:                                          # PRE-enregistrement : avant toute mesure
-        for c in cellules:
-            RE.enregistrer(root, {"family": D.FAMILLE, "variant": c["id"], "params": {k: c[k] for k in ("direction", "horizon_h", "predicats")},
-                                  "data_cutoff": meta.get("donnees_jusqu_a_ms"),
-                                  "universe": f"vaults suivis (episodes backfill) | table {meta.get('cle')}",
-                                  "horizon": c["horizon_h"], "cost_model_version": COST_MODEL,
-                                  "execution_model_version": EXEC_MODEL, "phase": "preregistration"})
-    essais, sharpes = _essais_anterieurs(root, {c["id"] for c in cellules})
+    essais, sharpes = _essais_anterieurs(root)
+    if write:                                          # Pré-enregistrement durable avant toute mesure.
+        RE.enregistrer_plusieurs(
+            root,
+            [
+                {
+                    "family": D.FAMILLE,
+                    "variant": cellule["id"],
+                    "params": _parametres_essai(cellule, methode, config, meta.get("cle")),
+                    "data_cutoff": meta.get("donnees_jusqu_a_ms"),
+                    "universe": f"vaults suivis (episodes backfill) | table {meta.get('cle')}",
+                    "horizon": cellule["horizon_h"],
+                    "cost_model_version": COST_MODEL,
+                    "execution_model_version": EXEC_MODEL,
+                    "phase": "preregistration",
+                }
+                for cellule in cellules
+            ],
+        )
     rapport = D.juger_campagne(table, cellules, methode, config, essais_anterieurs=essais, sharpes_anterieurs=sharpes)
     verdict = D.verdict_campagne(rapport)
     prim = D.primaire(rapport)
@@ -265,25 +660,38 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
                 "verdict": verdict, "primary": prim, "paper_read_only": True, "real_execution": False}
     if not write:
         return resultat
-    for r in rapport["resultats"]:
-        RE.enregistrer(root, {"family": D.FAMILLE, "variant": r["id"], "params": {"direction": r["direction"],
-                              "horizon_h": r["horizon_h"], "predicats": r["predicats"]},
-                              "data_cutoff": meta.get("donnees_jusqu_a_ms"), "horizon": r["horizon_h"],
-                              "universe": f"vaults suivis (episodes backfill) | table {meta.get('cle')}",
-                              "cost_model_version": COST_MODEL, "execution_model_version": EXEC_MODEL,
-                              "result": r["statut"], "pass_kill": r["statut"] != "REFUTEE", "phase": "resultat",
-                              "sharpe": r["selection"].get("sharpe_jour")})
+    RE.enregistrer_plusieurs(
+        root,
+        [
+            {
+                "family": D.FAMILLE,
+                "variant": resultat_cellule["id"],
+                "params": _parametres_essai(resultat_cellule, methode, config, meta.get("cle")),
+                "data_cutoff": meta.get("donnees_jusqu_a_ms"),
+                "horizon": resultat_cellule["horizon_h"],
+                "universe": f"vaults suivis (episodes backfill) | table {meta.get('cle')}",
+                "cost_model_version": COST_MODEL,
+                "execution_model_version": EXEC_MODEL,
+                "result": resultat_cellule["statut"],
+                "pass_kill": resultat_cellule["statut"] != "REFUTEE",
+                "phase": "resultat",
+                "sharpe": _sharpe_fini_ou_inconnu(resultat_cellule["selection"].get("sharpe_jour")),
+            }
+            for resultat_cellule in rapport["resultats"]
+        ],
+    )
     _ecrire_json(root / ETAT_DIR / "MEMOIRE_SCIENTIFIQUE.json",
                  D.mettre_a_jour_memoire(memoire, rapport, campagne=run_id, cle_donnees=meta.get("cle")))
     _ecrire_json(root / ETAT_DIR / "DERNIERE_CAMPAGNE.json", {"run_id": run_id, "signature": signature})
     etat = _lire_json(root / ETAT_DIR / "CHAMPION_CHALLENGER.json", None) or CC.etat_initial()
     gel_ms = int(time.time() * 1000)
+    etat = CC.perimer_challengers(etat, sources=SOURCES_VERSION, ts_ms=gel_ms)
     etat = CC.enregistrer_geles(etat, rapport["geles"], gel_ms=gel_ms, campagne=run_id,
-                                methode_version=methode.version)
+                                methode_version=methode.version, sources=SOURCES_VERSION)
     actifs = sum(1 for c in etat["challengers"].values() if c["etat"] in ("GELE", "SUIVI", "CHAMPION"))
     place = max(0, 20 - actifs)                       # au plus 20 suivis actifs : la correction BH reste lisible
     etat = CC.enregistrer_geles(etat, rapport.get("surveillance", [])[:place], gel_ms=gel_ms, campagne=run_id,
-                                methode_version=methode.version, palier="SURVEILLANCE")
+                                methode_version=methode.version, palier="SURVEILLANCE", sources=SOURCES_VERSION)
     par_id = {r["id"]: r for r in rapport["resultats"]}
     declarees = []
     for h in HYPOTHESES_DECLAREES:
@@ -292,7 +700,7 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
         declarees.append({**c, "predicats": [list(p) for p in c["predicats"]], "selection": mesure.get("selection", {}),
                           "dsr": mesure.get("dsr")})
     etat = CC.enregistrer_geles(etat, declarees, gel_ms=gel_ms, campagne=run_id, methode_version=methode.version,
-                                palier="HYPOTHESE_DECLAREE")
+                                palier="HYPOTHESE_DECLAREE", sources=SOURCES_VERSION)
     _ecrire_json(root / ETAT_DIR / "CHAMPION_CHALLENGER.json", etat)
     out = root / RAPPORTS / run_id
     _ecrire_json(out / "resultat.json", E._jsonable(resultat))
@@ -314,9 +722,11 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
 
 def faire_suivi(root: Path, table: pd.DataFrame, *, config: D.DecouverteConfig, write: bool) -> dict[str, Any]:
     etat = _lire_json(root / ETAT_DIR / "CHAMPION_CHALLENGER.json", None) or CC.etat_initial()
+    etat = CC.perimer_challengers(etat, sources=SOURCES_VERSION, ts_ms=int(time.time() * 1000))
     nouvel, evenements = CC.evaluer(etat, table, now_ms=int(time.time() * 1000), config=config)
     actifs = [c for c in nouvel["challengers"].values() if c["etat"] in ("GELE", "SUIVI", "CHAMPION")]
-    print(f"[suivi] champion PAPER : {nouvel['champion']} ; {len(actifs)} challenger(s) actif(s) ; "
+    print(f"[suivi] champion économique : {nouvel['champion']} ; candidat de recherche : "
+          f"{nouvel.get('research_leader') or 'aucun'} ; {len(actifs)} challenger(s) actif(s) ; "
           f"{len(evenements)} evenement(s) : {[e['evenement'] for e in evenements]}", flush=True)
     if write:
         _ecrire_json(root / ETAT_DIR / "CHAMPION_CHALLENGER.json", nouvel)
@@ -333,8 +743,12 @@ def rendre_rapport(resultat: dict[str, Any]) -> str:
     lignes = [
         "# Moteur de decouverte CopyVault -- campagne", "",
         f"- Verdict `{v['hypothesis']}` : **{v['status']}** -- {v['reason']}.",
-        f"- Statut des preuves : **{resultat['evidence_tier']}** (episodes REST de backfill : instant d'observation "
-        "SUPPOSE a fill + 60 s ; entree a la cloture 1 h suivante).",
+        f"- Statut des preuves : **{resultat['evidence_tier']}** -- {t.get('vaults')} vaults ({t.get('operateurs')} "
+        "operateurs) : episodes REST de backfill (observation SUPPOSEE a fill + 60 s) et fills des collecteurs "
+        "(observation REELLE) ; entree a la cloture 1 h suivante.",
+        f"- Preuve = decisions OBSERVEES EN DIRECT (<= 5 min) apres l'entree du leader dans la liste : "
+        f"{t.get('post_entree_observees_en_direct')} ; {t.get('post_entree_non_observees_en_direct_exclues')} "
+        "vues trop tard sont EXCLUES.",
         f"- Selection sur {r['jours_selection']} jours : {r['jours_exploration']} d'EXPLORATION (avant la 1re entree d'un "
         "vault dans la liste suivie : biaisee en faveur de « suivre ») et "
         f"{r['jours_validation']} POST-ENTREE (leader deja suivi). La preuve viendra du SUIVI apres gel.",
@@ -375,11 +789,11 @@ def rendre_rapport(resultat: dict[str, Any]) -> str:
                f"exploration {_fmt(x['exploration'].get('moyenne_bps'))}, "
                f"valid {_fmt(x.get('validation', {}).get('moyenne_bps'))}" for x in naifs]
     lignes += ["", "## Hypotheses declarees", "",
-               "- instant d'observation des episodes de backfill SUPPOSE (fill + 60 s) ; entree a la cloture 1 h suivante "
-               "(jusqu'a 61 min apres : prudent pour un suivi lent, aveugle aux signaux rapides) ;",
+               "- instant d'observation REEL pour les fills des collecteurs, SUPPOSE (fill + 60 s) pour les episodes de "
+               "backfill ; entree a la cloture 1 h suivante (jusqu'a 61 min apres : prudent, aveugle aux signaux rapides) ;",
                "- demi-ecart mesure sur les carnets quand il existe, sinon 8 bps (prudent) ; glissement 1 bp par cote ;",
                "- pas de file d'attente ni de fill partiel (ordres taker de 20 USD sur 100 USD) ; funding porte inclus ;",
-               "- les clones d'un meme operateur ne sont pas regroupes en mode episodes (38 vaults) ;",
+               "- les clones d'un meme operateur sont regroupes (detect_sybil_clusters applique aux decisions) ;",
                "- SURVIVANT : l'historique de la liste suivie compte 317 adresses, le coffre n'a d'episodes que pour les "
                "vaults encore suivis ; les decisions post-entree des vaults retires depuis manquent (biais pro-survivants) ;",
                "- une position par (leader, coin, sens) : une decision prise pendant qu'une copie est tenue est ignoree.", ""]
@@ -393,6 +807,7 @@ def periodique(root: Path, *, maintenant: float | None = None, lancer=None, ram_
     (``alina_quant_lab_console``) et par ``--en-continu`` : un seul etat, ``BOUCLE_LABO.json``, et le verrou du passage."""
     import subprocess
 
+    maintenant_reel = maintenant is None
     maintenant = time.time() if maintenant is None else maintenant
     etat_path = root / ETAT_DIR / "BOUCLE_LABO.json"
     index = root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
@@ -420,7 +835,11 @@ def periodique(root: Path, *, maintenant: float | None = None, lancer=None, ram_
     except Exception as erreur:  # noqa: BLE001 -- le moteur ne doit jamais interrompre la boucle qui l'appelle
         code = f"{type(erreur).__name__}: {erreur}"
     try:
-        _ecrire_json(etat_path, {"dernier_lancement": maintenant, "empreinte_coffre": empreinte, "dernier_code": code})
+        # 27/11 : l'attente se compte depuis la FIN du passage (un banc dure 40 min : compte depuis le debut, le passage
+        # suivant partait aussitot). ``lancer`` injecte (tests) : horloge fournie, inchangee.
+        fin = time.time() if maintenant_reel else maintenant
+        _ecrire_json(etat_path, {"dernier_lancement": fin, "debut": maintenant, "empreinte_coffre": empreinte,
+                                 "dernier_code": code})
     except OSError:
         pass
     return {"lance": True, "code": code}
@@ -442,7 +861,7 @@ def en_continu(root: Path, *, pause_s: float = 60.0) -> int:
         return 130
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, garde: bool = False) -> int:
     """Une erreur inattendue est JOURNALISEE et l'etape rend 0 : les etapes suivantes du labo tournent quand meme."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=RACINE)
@@ -461,6 +880,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.en_continu:
         return en_continu(args.root.resolve())
+    if garde:                                       # un PASSAGE reel est garde ; la boucle, elle, ne s'arrete jamais
+        chien_de_garde()
     try:
         return _main(args)
     except Exception as erreur:  # noqa: BLE001 -- l'etape ne doit jamais interrompre le lanceur du labo
@@ -494,10 +915,8 @@ def _main(args: argparse.Namespace) -> int:
 
 
 def _passage(args: argparse.Namespace) -> int:
-    try:
+    with contextlib.suppress(AttributeError, ValueError):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
     root = args.root.resolve()
     tous = not (args.banc or args.campagne or args.suivi)
     if not (root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").is_file():
@@ -511,15 +930,17 @@ def _passage(args: argparse.Namespace) -> int:
     pops = table["population"].value_counts().to_dict()
     print(f"[decouverte] table {meta.get('cache')} : {len(table):,} decisions {pops}", flush=True)
     write = not args.sans_ecriture
-    if args.banc or tous:
+    if args.banc or (tous and banc_du(root)):
         faire_banc(root, table, config=config, write=write, mondes=args.mondes, confirmer=args.confirmer)
     if args.campagne or tous:
-        faire_campagne(root, table, meta, config=config, write=write)
+        with _ECRITURE:                                # quelques secondes : jamais coupee en plein milieu
+            faire_campagne(root, table, meta, config=config, write=write)
     if args.suivi or tous:
-        faire_suivi(root, table, config=config, write=write)
+        with _ECRITURE:
+            faire_suivi(root, table, config=config, write=write)
     print("[FIN] decouverte CopyVault (PAPER, exploratoire) : aucune rentabilite n'est prouvee par une campagne.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(garde=True))             # garde de memoire : en execution reelle, jamais dans les tests

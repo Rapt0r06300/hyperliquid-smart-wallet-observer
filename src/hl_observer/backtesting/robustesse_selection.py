@@ -30,9 +30,11 @@ import math
 import random
 import statistics
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from numbers import Real
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 #: au-dessus, la procédure de sélection sur-ajuste : le « meilleur » ne généralise pas.
 PBO_SEUIL = 0.5
@@ -49,6 +51,15 @@ HARD_PLACEBO_DIMENSIONS = (
 )
 
 
+def _finite_real(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class TrialRecord:
     trial_id: str
@@ -62,7 +73,7 @@ class TrialRecord:
     renamed_from: str | None = None
     recorded_at_ms: int = 0
 
-    def normalized(self) -> "TrialRecord":
+    def normalized(self) -> TrialRecord:
         return TrialRecord(
             trial_id=str(self.trial_id),
             hypothesis_id=str(self.hypothesis_id),
@@ -108,22 +119,37 @@ class GlobalTrialRegistry:
 
 
 def _matrice_propre(matrice: Sequence[Sequence[float]]) -> tuple[list[list[float]], int]:
-    """Nettoie la matrice [config][bloc] : lignes non vides, S bloc(s) PAIR commun. Rend (M, S)."""
-    lignes = []
-    for row in matrice or []:
+    """Valide strictement la matrice [config][bloc], sans supprimer ni tronquer d'observations."""
+    if isinstance(matrice, (str, bytes)) or matrice is None:
+        return [], 0
+    try:
+        rows = list(matrice)
+    except TypeError:
+        return [], 0
+    lignes: list[list[float]] = []
+    for row in rows:
+        if isinstance(row, (str, bytes)):
+            return [], 0
         try:
-            vals = [float(x) for x in row]
-        except (TypeError, ValueError):
-            continue
-        if vals and all(math.isfinite(value) for value in vals):
-            lignes.append(vals)
+            vals = []
+            for value in row:
+                if isinstance(value, (bool, str, bytes)):
+                    return [], 0
+                vals.append(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return [], 0
+        if not vals or not all(math.isfinite(value) for value in vals):
+            return [], 0
+        lignes.append(vals)
     if len(lignes) < 2:
         return [], 0
-    s = min(len(r) for r in lignes)
-    s -= s % 2                                   # S doit être pair pour partitionner en 2 moitiés
-    if s < 4:
+    longueurs = {len(row) for row in lignes}
+    if len(longueurs) != 1:
+        return [], 0
+    s = next(iter(longueurs))
+    if s < 4 or s % 2:
         return [], s
-    return [r[:s] for r in lignes], s
+    return lignes, s
 
 
 def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PARTITIONS,
@@ -131,8 +157,27 @@ def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PA
     """PBO par CSCV sur une matrice [config][bloc] de performance (plus haut = mieux).
 
     Rend {pbo, n_configs, n_blocs, n_partitions, lambda_median, verdict}. `pbo=None` si la
-    matrice est trop maigre (< 2 configs ou < 4 blocs pairs) — INSUFFISANT, jamais un faux 0.
+    matrice est incomplète, invalide ou trop maigre (< 2 configs ou < 4 blocs pairs) —
+    INSUFFISANT, jamais un faux 0 issu d'un sous-ensemble ou d'une troncature.
     """
+    if type(max_partitions) is not int or max_partitions < 1:
+        return {
+            "pbo": None,
+            "n_configs": 0,
+            "n_blocs": 0,
+            "n_partitions": 0,
+            "verdict": "INSUFFISANT_PARAMETRE_PARTITIONS",
+            "real_execution": False,
+        }
+    if type(graine) is not int or graine < 0:
+        return {
+            "pbo": None,
+            "n_configs": 0,
+            "n_blocs": 0,
+            "n_partitions": 0,
+            "verdict": "INSUFFISANT_GRAINE_INVALIDE",
+            "real_execution": False,
+        }
     M, S = _matrice_propre(matrice)
     if not M:
         return {"pbo": None, "n_configs": len(matrice or []), "n_blocs": S,
@@ -149,9 +194,6 @@ def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PA
         }
     blocs = list(range(S))
     partitions = list(itertools.combinations(blocs, S // 2))
-    if isinstance(max_partitions, bool) or int(max_partitions) < 1:
-        return {"pbo": None, "n_configs": N, "n_blocs": S,
-                "verdict": "INSUFFISANT_PARAMETRE_PARTITIONS", "real_execution": False}
     if len(partitions) > int(max_partitions):
         partitions = random.Random(graine).sample(partitions, max_partitions)
     n_surajuste = 0
@@ -183,10 +225,15 @@ def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PA
 def seuil_bruit_multiple_testing(n_essais: int, sigma: float) -> float:
     """La performance qu'atteint DÉJÀ le meilleur de `n_essais` tirages d'espérance nulle, par
     pur hasard : σ·√(2·ln N). Un gagnant qui ne la dépasse pas n'a rien prouvé."""
-    n = max(int(n_essais or 0), 2)
-    if isinstance(sigma, bool) or not math.isfinite(float(sigma)) or float(sigma) < 0.0:
+    if type(n_essais) is not int or n_essais < 1:
+        raise ValueError("n_essais must be an exact positive integer")
+    if not _finite_real(sigma) or float(sigma) < 0.0:
         raise ValueError("sigma must be finite and non-negative")
-    return float(sigma) * math.sqrt(2.0 * math.log(n))
+    n = max(n_essais, 2)
+    threshold = float(sigma) * math.sqrt(2.0 * math.log(n))
+    if not math.isfinite(threshold):
+        raise ValueError("multiple-testing threshold is not finite")
+    return threshold
 
 
 def verdict_robustesse(matrice: Sequence[Sequence[float]], n_essais: int, *,
@@ -195,6 +242,19 @@ def verdict_robustesse(matrice: Sequence[Sequence[float]], n_essais: int, *,
     """Le verdict combiné : ROBUSTE seulement si (PBO <= 0,5) ET (le gagnant bat le seuil de
     bruit du multiple-testing, quand on peut le calculer). DENY-BY-DEFAULT : un PBO incalculable
     n'est jamais 'robuste'."""
+    if type(n_essais) is not int or n_essais < 1:
+        return {
+            "pbo": None,
+            "n_configs": 0,
+            "n_blocs": 0,
+            "n_partitions": 0,
+            "n_essais": None,
+            "robuste": False,
+            "verdict": "INSUFFISANT_NOMBRE_ESSAIS",
+            "seuil_bruit": None,
+            "bat_le_bruit": False,
+            "real_execution": False,
+        }
     res = pbo_cscv(matrice, max_partitions=max_partitions)
     res["n_essais"] = int(n_essais or 0)
     robuste = (res.get("pbo") is not None) and (res["pbo"] < PBO_SEUIL)
@@ -203,13 +263,23 @@ def verdict_robustesse(matrice: Sequence[Sequence[float]], n_essais: int, *,
             res["seuil_bruit"] = None
             res["bat_le_bruit"] = False
             robuste = False
+        elif (
+            not _finite_real(net_gagnant)
+            or not _finite_real(sigma_null)
+        ):
+            res["seuil_bruit"] = None
+            res["bat_le_bruit"] = False
+            robuste = False
+            res["verdict"] = "INSUFFISANT_PARAMETRE_SEUIL"
         else:
-            if isinstance(net_gagnant, bool) or not math.isfinite(float(net_gagnant)):
+            try:
+                seuil = seuil_bruit_multiple_testing(n_essais, sigma_null)
+            except (TypeError, ValueError, OverflowError):
                 res["seuil_bruit"] = None
                 res["bat_le_bruit"] = False
                 robuste = False
+                res["verdict"] = "INSUFFISANT_PARAMETRE_SEUIL"
             else:
-                seuil = seuil_bruit_multiple_testing(n_essais, sigma_null)
                 res["seuil_bruit"] = round(seuil, 6)
                 res["bat_le_bruit"] = bool(float(net_gagnant) > seuil)
                 robuste = robuste and res["bat_le_bruit"]

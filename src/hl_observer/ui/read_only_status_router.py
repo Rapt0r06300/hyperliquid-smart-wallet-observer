@@ -11,15 +11,16 @@ from typing import Any
 
 from fastapi import APIRouter
 
+import hl_observer.ui.status_routes as status_helpers
 from hl_observer.config.settings import Settings
-from hl_observer.strategies.external_github_bridge import build_external_github_bridge_payload
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.strategies.active_scope import active_strategy_families
+from hl_observer.strategies.external_github_bridge import build_external_github_bridge_payload
 from hl_observer.ui.economic_writer import EconomicWriter, latest_local_market_marks
 from hl_observer.ui.fusion_status_provider import build_fusion_status_payload
 from hl_observer.ui.state import UiState
 from hl_observer.ui.v12_status_provider import build_v12_status_payload
 from hl_observer.utils.time import now_ms
-import hl_observer.ui.status_routes as status_helpers
 
 
 def create_read_only_status_router(
@@ -35,7 +36,7 @@ def create_read_only_status_router(
     def simulation_status_read_only() -> dict[str, Any]:
         current_ms = now_ms()
         with lock:
-            starting = float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0)
+            starting = float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD)
             realized = float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0)
             raw_positions = list((getattr(state, "simulation_virtual_positions", {}) or {}).values())
             engine_status = status_helpers._read_engine_status(settings)
@@ -52,16 +53,14 @@ def create_read_only_status_router(
                 market_marks=market_marks,
                 current_ms=current_ms,
             )
-            if int(marked.get("marks_used") or 0) > 0:
+            if marked.get("equity_complete") is True:
                 equity = float(marked["current_equity_usdt"])
                 net_pnl = float(marked["estimated_net_pnl_usdc"])
             else:
-                # Historical graph points are evidence of the past, not current accounting truth.
-                equity = round(starting + realized, 6)
-                net_pnl = round(realized, 6)
-                marked["current_equity_usdt"] = equity
-                marked["estimated_net_pnl_usdc"] = net_pnl
-                marked["realized_pnl_usdc"] = round(realized, 6)
+                # Realized PnL remains known, but an open position without a
+                # complete fresh mark makes total equity/PnL unavailable.
+                equity = None
+                net_pnl = None
 
             fusion_status = build_fusion_status_payload(
                 state=state,
@@ -110,10 +109,11 @@ def create_read_only_status_router(
             )
             latest_graph_point = {
                 "timestamp_ms": current_ms,
-                "current_equity_usdt": round(equity, 6),
-                "current_pnl_usdc": round(net_pnl, 6),
+                "current_equity_usdt": round(equity, 6) if equity is not None else None,
+                "current_pnl_usdc": round(net_pnl, 6) if net_pnl is not None else None,
                 "realized_pnl_usdc": round(realized, 6),
-                "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
+                "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+                "equity_valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
                 "source": "SIMULATION_STATUS_READ_ONLY_PROJECTION",
             }
             active_families = sorted(active_strategy_families())
@@ -136,8 +136,10 @@ def create_read_only_status_router(
                 "equity_usdt": equity,
                 "net_pnl_usdt": net_pnl,
                 "realized_pnl_usdt": round(realized, 6),
-                "unrealized_pnl_usdt": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-                "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+                "unrealized_pnl_usdt": marked.get("unrealized_pnl_usdc"),
+                "open_exposure_usdt": marked.get("open_exposure_usdt"),
+                "equity_valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
+                "equity_valuation_reason": marked.get("equity_unavailable_reason"),
                 "open_positions": len(marked["positions"]),
                 "total_trades": closed_trades,
                 "closed_trades": closed_trades,
@@ -172,10 +174,12 @@ def create_read_only_status_router(
                     "current_equity_usdt": equity,
                     "current_pnl_usdc": net_pnl,
                     "realized_pnl_usdc": round(realized, 6),
-                    "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-                    "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+                    "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+                    "open_exposure_usdt": marked.get("open_exposure_usdt"),
                     "market_marks_available": int(marked.get("marks_used") or 0),
                     "market_marks_missing": int(marked.get("marks_missing") or 0),
+                    "valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
+                    "valuation_reason": marked.get("equity_unavailable_reason"),
                 },
                 "bot_simulation": {
                     "active_strategy_families": active_families,
@@ -183,8 +187,8 @@ def create_read_only_status_router(
                     "current_equity_usdt": equity,
                     "estimated_net_pnl_usdc": net_pnl,
                     "realized_net_pnl_usdc": round(realized, 6),
-                    "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-                    "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+                    "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+                    "open_exposure_usdt": marked.get("open_exposure_usdt"),
                     "total_trades": closed_trades,
                     "closed_trades": closed_trades,
                     "winning_trades": winning_trades,

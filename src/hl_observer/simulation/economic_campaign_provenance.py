@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,43 @@ def _canonical_json(value: Any) -> str:
         separators=(",", ":"),
         allow_nan=False,
     )
+
+
+def freeze_payload_sha256(payload: Mapping[str, Any]) -> str:
+    """Hash every immutable freeze field, excluding only the hash itself."""
+    material = dict(payload)
+    material.pop("freeze_payload_sha256", None)
+    return hashlib.sha256(_canonical_json(material).encode("utf-8")).hexdigest()
+
+
+def verified_freeze_payload(payload: object, family: str | None = None) -> bool:
+    """Accept only a complete, intact PAPER freeze as an evidence boundary."""
+    if not isinstance(payload, Mapping):
+        return False
+    frozen_at_ms = payload.get("frozen_at_ms")
+    parameters = payload.get("parameters")
+    parameter_digest = payload.get("parameters_sha256")
+    try:
+        expected_family = canonical_family(family) if family is not None else None
+        actual_family = canonical_family(payload.get("family"))
+        parameters_digest = hashlib.sha256(_canonical_json(dict(parameters)).encode("utf-8")).hexdigest()
+        return bool(
+            payload.get("schema_version") == "hypersmart.economic_parameter_freeze.v1"
+            and (expected_family is None or actual_family == expected_family)
+            and payload.get("selected_before_final_evaluation") is True
+            and isinstance(parameters, Mapping)
+            and isinstance(parameter_digest, str)
+            and parameter_digest == parameters_digest
+            and isinstance(frozen_at_ms, int)
+            and not isinstance(frozen_at_ms, bool)
+            and frozen_at_ms > 0
+            and payload.get("paper_only") is True
+            and payload.get("real_execution") is False
+            and isinstance(payload.get("dataset_provenance"), Mapping)
+            and payload.get("freeze_payload_sha256") == freeze_payload_sha256(payload)
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _exact_non_negative_int(value: Any) -> int | None:
@@ -49,6 +88,38 @@ def _sha256(path: Path, *, full_limit_bytes: int = 128 * 1024 * 1024) -> tuple[s
         digest.update(handle.read(edge))
     digest.update(str(size).encode("ascii"))
     return digest.hexdigest(), "EDGE_SHA256_WITH_SIZE"
+
+
+def _write_immutable_json(target: Path, payload: Mapping[str, Any]) -> None:
+    """Fsync a same-directory temp file, then publish atomically without overwrite."""
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(
+                payload,
+                handle,
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+                allow_nan=False,
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            try:
+                existing = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, TypeError, ValueError) as exc:
+                raise RuntimeError(f"immutable freeze collision: {target}") from exc
+            if existing != payload:
+                raise RuntimeError(f"immutable freeze collision: {target}") from None
+    finally:
+        with suppress(FileNotFoundError):
+            temporary.unlink()
 
 
 def dataset_provenance(root: str | Path, paths: Iterable[str | Path]) -> dict[str, Any]:
@@ -234,8 +305,10 @@ def freeze_parameters(
         if frozen_at_ms is None
         else _exact_non_negative_int(frozen_at_ms)
     )
-    if timestamp is None:
-        raise ValueError("frozen_at_ms must be an exact non-negative integer")
+    if timestamp is None or timestamp <= 0:
+        raise ValueError(
+            "frozen_at_ms must be an exact non-negative integer greater than zero"
+        )
     parameter_hash = hashlib.sha256(
         _canonical_json(dict(parameters)).encode("utf-8")
     ).hexdigest()
@@ -253,25 +326,13 @@ def freeze_parameters(
         "parameters": dict(parameters),
         "parameters_sha256": parameter_hash,
         "dataset_provenance": dict(datasets),
+        "paper_only": True,
+        "real_execution": False,
         "path": relative.as_posix(),
     }
+    payload["freeze_payload_sha256"] = freeze_payload_sha256(payload)
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with target.open("x", encoding="utf-8", newline="\n") as handle:
-            json.dump(
-                payload,
-                handle,
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-                allow_nan=False,
-            )
-            handle.flush()
-            os.fsync(handle.fileno())
-    except FileExistsError:
-        existing = json.loads(target.read_text(encoding="utf-8"))
-        if existing != payload:
-            raise RuntimeError(f"immutable freeze collision: {target}") from None
+    _write_immutable_json(target, payload)
     return payload
 
 
@@ -315,11 +376,9 @@ def freeze_or_reuse_parameters(
             except (OSError, ValueError):
                 continue
             if (
-                _exact_non_negative_int(payload.get("frozen_at_ms")) is not None
-                and
-                payload.get("family") == normalized
+                verified_freeze_payload(payload, normalized)
                 and payload.get("parameters_sha256") == parameter_hash
-                and payload.get("selected_before_final_evaluation") is True
+                and dict(payload.get("parameters") or {}) == dict(parameters)
             ):
                 reusable.append(payload)
         if reusable:
@@ -348,9 +407,9 @@ def find_oldest_parameter_freeze(
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        parameters = payload.get("parameters")
-        if not isinstance(parameters, Mapping):
+        if not verified_freeze_payload(payload, normalized):
             continue
+        parameters = payload["parameters"]
         frozen_at_ms = _exact_non_negative_int(payload.get("frozen_at_ms"))
         if (
             frozen_at_ms is not None

@@ -7,16 +7,19 @@ to external venues: it consumes only local BBO/DB evidence and never calls /exch
 """
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
-import math
 from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import desc, select
 
+import hl_observer.ui.status_routes as status_helpers
 from hl_observer.config.settings import Settings
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
+from hl_observer.ops.echec_silencieux import noter as _noter_echec
 from hl_observer.storage.database import create_session_factory, create_sqlite_engine
 from hl_observer.storage.models import MarketSnapshot
 from hl_observer.ui.fusion_persistent_adapter import apply_fusion_paper_orders_to_state
@@ -24,8 +27,6 @@ from hl_observer.ui.fusion_status_provider import build_fusion_status_payload
 from hl_observer.ui.persistent_state import persist_simulation_state
 from hl_observer.ui.state import UiState
 from hl_observer.utils.time import now_ms
-from hl_observer.ops.echec_silencieux import noter as _noter_echec
-import hl_observer.ui.status_routes as status_helpers
 
 
 def latest_local_market_marks(
@@ -202,12 +203,26 @@ class EconomicWriter:
                 settings=self.settings,
                 current_ms=ts,
             )
-            fusion = apply_fusion_paper_orders_to_state(state, fusion_status, current_ms=ts)
+            starting = float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD)
+            realized = float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0)
+            equity_snapshot = status_helpers._mark_to_market_positions(
+                raw_positions,
+                starting_equity_usdt=starting,
+                realized_pnl_usdc=realized,
+                market_marks=market_marks,
+                current_ms=ts,
+            )
+            fusion = apply_fusion_paper_orders_to_state(
+                state,
+                fusion_status,
+                current_ms=ts,
+                equity_snapshot={"timestamp_ms": ts, **equity_snapshot},
+            )
             if int(fusion.get("applied_count") or 0):
                 raw_positions = list((getattr(state, "simulation_virtual_positions", {}) or {}).values())
                 market_marks = latest_local_market_marks(self.settings, raw_positions, current_ms=ts)
 
-            starting = float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0)
+            starting = float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD)
             realized = float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0)
             marked = status_helpers._mark_to_market_positions(
                 raw_positions,

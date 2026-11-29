@@ -186,6 +186,7 @@ def test_an_empty_book_accepts_a_first_position(monkeypatch):
 # ======================================================================================
 
 def _heartbeat(accepted: bool) -> dict:
+    source_delta_id = "fusion-paper-engine:BTC:SHORT:1"
     return {
         "status": "OK_LIVE_FUSION_RUNTIME",
         "paper_only": True,
@@ -195,11 +196,17 @@ def _heartbeat(accepted: bool) -> dict:
             "decisions": [{
                 "accepted": accepted,
                 "reason_codes": [] if accepted else ["EDGE_REMAINING_BELOW_MINIMUM"],
-                "trade": {"trade_id": "t1", "coin": "BTC", "side": "SHORT",
-                          "fill_price": 60000.0, "notional_usdt": 500.0, "fees_and_cost_bps": 6.0},
+                "trade": {"trade_id": "t1", "source_delta_id": source_delta_id,
+                          "coin": "BTC", "side": "SHORT", "fill_price": 60000.0,
+                          "notional_usdt": 25.0, "fees_and_cost_bps": 6.0},
                 "position": {"coin": "BTC", "side": "SHORT", "entry_price": 60000.0,
-                             "quantity": 0.00833, "notional_usdt": 500.0,
-                             "leader_wallet": "0xw", "source_delta_id": "d1"},
+                             "quantity": 25.0 / 60000.0, "notional_usdt": 25.0,
+                             "leader_wallet": "0xw", "source_delta_id": source_delta_id},
+                "decision_context": {
+                    "strategy_id": "leader_delta_copy_follow",
+                    "economic_family": "copy_vault",
+                    "strategy_scope_version": "COPY_VAULT_PAPER_V2",
+                },
             }],
         },
         "runtime": {"session": {"session_id": "s1"}, "paper_orders": []},
@@ -212,7 +219,7 @@ def test_a_refused_trade_never_becomes_a_position():
     from hl_observer.ui.state import UiState
 
     state = UiState()
-    state.simulation_starting_equity_usdt = 1000.0
+    state.simulation_starting_equity_usdt = 100.0
     report = apply_fusion_paper_orders_to_state(state, _heartbeat(False), current_ms=1_000_000)
     assert report["applied_count"] == 0
     assert not state.simulation_virtual_positions, (
@@ -226,7 +233,7 @@ def test_an_accepted_trade_does_become_a_position():
     from hl_observer.ui.state import UiState
 
     state = UiState()
-    state.simulation_starting_equity_usdt = 1000.0
+    state.simulation_starting_equity_usdt = 100.0
     report = apply_fusion_paper_orders_to_state(state, _heartbeat(True), current_ms=1_000_000)
     assert report["applied_count"] == 1
     assert len(state.simulation_virtual_positions) == 1
@@ -237,7 +244,9 @@ def test_the_directional_guard_is_wired_into_the_portfolio_gate(monkeypatch):
     from hl_observer.ui.fusion_persistent_adapter import apply_fusion_paper_orders_to_state
     from hl_observer.ui.state import UiState
 
-    monkeypatch.setenv("HYPERSMART_MAX_NET_DIRECTIONAL_PCT", "100")
+    monkeypatch.setenv("HYPERSMART_MAX_NET_DIRECTIONAL_PCT", "60")
+    monkeypatch.setenv("HYPERSMART_MAX_COIN_NOTIONAL_PCT", "100")
+    monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "100")
     # ---------------------------------------------------------------------------------
     # 2026-07-12 -- CE TEST NE TESTAIT PAS CE QU'IL CROYAIT.
     #
@@ -255,13 +264,33 @@ def test_the_directional_guard_is_wired_into_the_portfolio_gate(monkeypatch):
     # Isolate the directional guard: the gross-exposure guard must not fire first.
     monkeypatch.setenv("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", "1000")
     state = UiState()
-    state.simulation_starting_equity_usdt = 1000.0
-    # le book est deja short a 250 % du capital
+    state.simulation_starting_equity_usdt = 100.0
+    # 50 USD déjà engagés; avec l'entrée de 25 USD, le pari net dépasserait 60 %.
     state.simulation_virtual_positions = _book(
-        *[_pos(c, "SHORT", 500) for c in ("ETH", "SOL", "HYPE", "PUMP", "STBL")]
+        *[_pos(c, "SHORT", 10) for c in ("ETH", "SOL", "HYPE", "PUMP", "STBL")]
     )
-    report = apply_fusion_paper_orders_to_state(state, _heartbeat(True), current_ms=1_000_000)
-    assert report["applied_count"] == 0, "un 6e short a ete accepte malgre 250 % de pari net"
+    equity_snapshot = {
+        "timestamp_ms": 1_000_000,
+        "current_equity_usdt": 100.0,
+        "open_exposure_usdt": 50.0,
+        "marks_used": 5,
+        "marks_missing": 0,
+        "positions": [
+            {
+                "market_mark_available": True,
+                "pnl_accounting_status": "STRICT_ROUND_TRIP_COSTS_KNOWN",
+                "unrealized_pnl_usdc": 0.0,
+            }
+            for _ in range(5)
+        ],
+    }
+    report = apply_fusion_paper_orders_to_state(
+        state,
+        _heartbeat(True),
+        current_ms=1_000_000,
+        equity_snapshot=equity_snapshot,
+    )
+    assert report["applied_count"] == 0, "une 6e position a dépassé le budget directionnel"
     assert any("NET_DIRECTIONAL" in str(r) for r in report["reasons"]), (
         f"le garde-fou directionnel n'est pas cable dans le gate portefeuille : {report['reasons']}"
     )

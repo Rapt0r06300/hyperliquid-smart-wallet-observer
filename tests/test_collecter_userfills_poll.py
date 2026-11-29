@@ -52,6 +52,8 @@ def test_bootstrap_then_only_new_fills_are_causal(tmp_path: Path) -> None:
     assert row["observed_at_ms"] == 8_000                  # instant du poll
     assert row["tid"] == 9
     assert row["vault"] == "0xLEAD"
+    assert row["poll_pagination_complete"] is True
+    assert row["poll_window_start_ms"] <= row["time"] <= row["poll_window_end_ms"]
 
 
 def test_watermark_persists_across_restarts(tmp_path: Path) -> None:
@@ -108,12 +110,19 @@ def test_health_page_is_written_with_verdicts(tmp_path: Path) -> None:
     (tmp_path / "runtime" / "data").mkdir(parents=True)
     (tmp_path / "runtime" / "data" / "vault_fills_poll.jsonl").write_text("{}\n", encoding="utf-8")
     now = __import__("time").time() * 1000.0
-    _ecrire_page_sante(tmp_path, now, {"leaders": 5, "polles": 3, "fills_emis": 42, "en_backoff": 1})
+    _ecrire_page_sante(tmp_path, now, {
+        "leaders": 5, "polles": 3, "fills_emis": 42, "en_backoff": 1,
+        "poll_complets": 2, "poll_incomplets": 1, "poll_pages": 9,
+        "poll_limite_pages": 1, "poll_echecs": 0,
+    })
 
     page = (tmp_path / "runtime" / "data" / "collecteurs_sante.html").read_text(encoding="utf-8")
     assert "Santé des collecteurs" in page and "42" in page
     snap = _json.loads((tmp_path / "runtime" / "data" / "collecteurs_sante.json").read_text(encoding="utf-8"))
     assert snap["resume_poll"]["fills_emis"] == 42
+    assert snap["resume_poll"]["poll_incomplets"] == 1
+    assert "watermark conservé" in page
+    assert "9" in page and "polls incomplets" in page
     poll_stream = [f for f in snap["flux"] if "poll" in f["fichier"]][0]
     assert poll_stream["verdict"] == "FRESH"       # écrit à l'instant
 
@@ -141,3 +150,72 @@ def test_pagination_captures_all_forward_fills_beyond_the_response_cap(tmp_path:
     poll_once(tmp_path, ["0xV"], state, poster=poster, now_ms=100_000)  # forward paginé
     assert calls["n"] >= 3                       # amorçage + >=2 pages forward
     assert state["0xV"].high_water_ms == 90_000  # a vu le fill au-delà du cap
+
+
+def test_max_pages_does_not_advance_watermark_or_emit_partial_batch(tmp_path: Path) -> None:
+    from hl_observer.collection.forward_poll_fills import RESPONSE_PAGE_CAP, LeaderCooldown, LeaderWatermark
+
+    state = {"0xV": LeaderWatermark(initialised=True, high_water_ms=1_000)}
+    start_watermark = state["0xV"].to_state()
+    calls = {"n": 0}
+
+    def poster(_vault, cursor, _end):
+        calls["n"] += 1
+        return [_fill(cursor + i + 1, cursor + i + 1) for i in range(RESPONSE_PAGE_CAP)]
+
+    cooldown = LeaderCooldown(base_ms=100.0, max_ms=1_000.0)
+    audit: list[dict] = []
+    emitted = poll_once(
+        tmp_path, ["0xV"], state, poster=poster, now_ms=20_000,
+        cooldown=cooldown, poll_audit=audit,
+    )
+
+    assert calls["n"] == 8
+    assert emitted == 0
+    assert state["0xV"].to_state() == start_watermark
+    assert not (tmp_path / OUT_FILLS).exists()
+    assert audit == [{
+        "vault": "0xV", "status": "INCOMPLETE", "pages": 8,
+        "fills": 8 * RESPONSE_PAGE_CAP, "reason": "MAX_PAGES_REACHED", "invalid_rows": 0,
+    }]
+    assert cooldown.due("0xV", now_ms=20_000) is False
+
+
+def test_incomplete_bootstrap_seeds_only_the_time_boundary(tmp_path: Path) -> None:
+    from hl_observer.collection.forward_poll_fills import RESPONSE_PAGE_CAP
+
+    state: dict = {}
+    audit: list[dict] = []
+
+    def poster(_vault, cursor, _end):
+        return [_fill(cursor + i + 1, cursor + i + 1) for i in range(RESPONSE_PAGE_CAP)]
+
+    observed_at_ms = 20_000_000
+    emitted = poll_once(tmp_path, ["0xV"], state, poster=poster, now_ms=observed_at_ms, poll_audit=audit)
+
+    assert emitted == 0
+    assert state["0xV"].initialised is True
+    assert state["0xV"].high_water_ms > 0
+    assert state["0xV"].high_water_ms < observed_at_ms
+    assert audit[0]["status"] == "INCOMPLETE"
+    assert audit[0]["watermark_seeded"] is True
+    assert not (tmp_path / OUT_FILLS).exists()
+
+
+def test_pagination_reports_bad_rows_as_incomplete(tmp_path: Path) -> None:
+    from hl_observer.collection.forward_poll_fills import LeaderWatermark
+
+    state = {"0xV": LeaderWatermark(initialised=True, high_water_ms=1_000)}
+    audit: list[dict] = []
+    emitted = poll_once(
+        tmp_path, ["0xV"], state,
+        poster=lambda *_: [_fill(2_000, 2), {"time": 2_100, "coin": "BTC"}],
+        now_ms=3_000, poll_audit=audit,
+    )
+
+    assert emitted == 0
+    assert state["0xV"].high_water_ms == 1_000
+    assert not (tmp_path / OUT_FILLS).exists()
+    assert audit[0]["status"] == "INCOMPLETE"
+    assert audit[0]["reason"] == "INVALID_FILL_ROW"
+    assert audit[0]["invalid_rows"] == 1

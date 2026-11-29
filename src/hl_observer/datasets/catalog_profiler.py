@@ -3,9 +3,9 @@ from __future__ import annotations
 import gzip
 import json
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
 
 FAMILY_KEYWORDS = {
     "copy_vault": (
@@ -104,7 +104,7 @@ def profile_manifest(manifest_path: Path) -> dict[str, object]:
     max_mtime_ns: int | None = None
 
     with gzip.open(manifest_path, "rt", encoding="utf-8") as handle:
-        for line_number, line in enumerate(handle, 1):
+        for line in handle:
             if not line.strip():
                 continue
             raw = json.loads(line)

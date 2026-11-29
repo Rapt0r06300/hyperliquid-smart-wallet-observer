@@ -30,7 +30,7 @@ def _freeze():
         "freeze_hash": "f" * 64,
         "data_sha256": "d" * 64,
         "config_sha256": "c" * 64,
-        "parameters_sha256": "p" * 64,
+        "parameters_sha256": "e" * 64,
         "frozen_at_ms": 100,
         "paper_only": True,
         "real_execution": False,

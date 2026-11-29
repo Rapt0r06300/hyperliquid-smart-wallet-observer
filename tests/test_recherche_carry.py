@@ -44,39 +44,20 @@ def _ecrire_scans(tmp_path, funding, cout, n_coins=40, gap_h=50.0):
     (d / "carry_scan.jsonl").write_text("\n".join(lignes), encoding="utf-8")
 
 
-def test_chercher_carry_TROUVE_un_seuil_quand_il_existe(tmp_path):
-    """40 coins, funding 0.5 sur 50 h, coût 10 → net moyen = 0.5×50 − 10 = 15 bps > 0 (pour un hold
-    qui couvre les 50 h). Un vrai calibrage carry positif DOIT ressortir."""
-    _ecrire_scans(tmp_path, funding=0.5, cout=10.0)
-    from hl_observer.backtesting.recherche_carry import chercher_carry
-    r = chercher_carry(tmp_path)
-    assert r["statut"] == "PROMU" and r["gagnant"] is not None and r["promus"]
-    assert max(p["nets"]["stress"] for p in r["promus"]) > 0
-
-
-def test_chercher_carry_reste_HONNETE_au_plancher_de_funding(tmp_path):
-    """Funding au plancher (0.125) + coût élevé (80) → net moyen toujours < 0 → ESPACE_EPUISE.
-    PAS un faux positif, et surtout pas le faux 0.0 d'un filtre qui vide la population."""
-    _ecrire_scans(tmp_path, funding=0.125, cout=80.0)
-    from hl_observer.backtesting.recherche_carry import chercher_carry
-    r = chercher_carry(tmp_path)
-    assert r["statut"] == "ESPACE_EPUISE" and not r["promus"]
-
-
-def test_chercher_carry_INSUFFISANT_sans_donnees(tmp_path):
-    from hl_observer.backtesting.recherche_carry import chercher_carry
-    assert chercher_carry(tmp_path)["statut"] == "INSUFFISANT"
+def test_chercher_carry_est_bloque_par_le_scope_avant_lecture(tmp_path, monkeypatch):
+    from hl_observer.backtesting import recherche_carry as module
+    monkeypatch.setattr(module, "charger_scans_carry",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("lecture interdite")))
+    result = module.chercher_carry(tmp_path)
+    assert result["statut"] == "DISABLED_BY_SCOPE" and result["fail_closed"] is True
 
 
 def test_chercher_module_aiguille_carry_vers_sa_VRAIE_grille(tmp_path, monkeypatch):
     from hl_observer.backtesting import recherche_scenario as rs
-    appels = {"n": 0}
-    def _spy(root, **k):
-        appels["n"] += 1
-        return {"statut": "INSUFFISANT", "strategie": "carry", "essais": []}
-    monkeypatch.setattr(rs, "chercher_carry", _spy)
-    rs.chercher_module(tmp_path, "carry")
-    assert appels["n"] == 1
+    monkeypatch.setattr(rs, "chercher_carry",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("carry lancé")))
+    result = rs.chercher_module(tmp_path, "carry")
+    assert result["statut"] == "DISABLED_BY_SCOPE"
 
 
 def test_la_grille_carry_n_a_RIEN_de_directionnel():

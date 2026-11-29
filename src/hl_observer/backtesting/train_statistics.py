@@ -29,7 +29,7 @@ SCHEMA_VERSION = "hypersmart.train_selection_statistics.v3"
 UTC_DAY_MS = 86_400_000
 LCB_DECIMAL_PRECISION = 80
 NORMAL_TAIL_COEFFICIENT_UPPER_BOUND = Decimal("0.41")
-NORMAL_CRITICAL_Z_SEARCH_UPPER_BOUND = Decimal("8")
+NORMAL_CRITICAL_Z_SEARCH_UPPER_BOUND = Decimal("40")
 
 
 def _normal_tail_upper_bound(z: Decimal) -> Decimal | None:
@@ -342,6 +342,22 @@ def summarize_train_rows(
 ) -> dict[str, Any]:
     """Return robust metrics and a Bonferroni daily lower confidence bound."""
 
+    if type(trial_count) is not int or trial_count <= 0:
+        raise ValueError("trial_count must be an exact positive integer")
+    if isinstance(family_alpha, bool) or not isinstance(
+        family_alpha, (int, float, Decimal)
+    ):
+        raise ValueError("family_alpha must be a finite decimal in (0, 0.5)")
+    try:
+        family_alpha_exact = Decimal(str(family_alpha))
+    except (ArithmeticError, TypeError, ValueError):
+        raise ValueError("family_alpha must be a finite decimal in (0, 0.5)") from None
+    if (
+        not family_alpha_exact.is_finite()
+        or not Decimal(0) < family_alpha_exact < Decimal("0.5")
+    ):
+        raise ValueError("family_alpha must be a finite decimal in (0, 0.5)")
+
     clean: list[tuple[int, Decimal]] = []
     for row in rows:
         exact_value = row.get(f"{value_key}_exact_decimal")
@@ -386,8 +402,14 @@ def summarize_train_rows(
         if has_positive
         else "NO_NONZERO_PNL"
     )
-    trials = max(1, int(trial_count))
-    adjusted_alpha = min(0.499999, max(1e-12, float(family_alpha) / trials))
+    trials = trial_count
+    with localcontext() as context:
+        context.prec = LCB_DECIMAL_PRECISION
+        context.rounding = ROUND_FLOOR
+        adjusted_alpha_exact = family_alpha_exact / Decimal(trials)
+    adjusted_alpha = float_not_above(adjusted_alpha_exact)
+    if adjusted_alpha is None or adjusted_alpha <= 0.0:
+        raise ValueError("trial_count is too large for a positive representable alpha")
     z_upper = _certified_normal_critical_value_upper_bound(adjusted_alpha)
     profit_factor_value = profit_factor_exact(values)
     daily_lcb = total_lcb = None
@@ -460,8 +482,10 @@ def summarize_train_rows(
             format(value, "f") for value in daily_exact
         ],
         "bonferroni_trial_count": trials,
-        "family_alpha": float(family_alpha),
+        "family_alpha": float_not_above(family_alpha_exact),
+        "family_alpha_exact_decimal": format(family_alpha_exact, "f"),
         "adjusted_one_sided_alpha": adjusted_alpha,
+        "adjusted_one_sided_alpha_exact_decimal": format(adjusted_alpha_exact, "f"),
         "critical_z": float_not_below(z_upper),
         "critical_z_upper_bound_exact_decimal": format(z_upper, "f"),
         "daily_mean_lcb_usd": daily_lcb,

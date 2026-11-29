@@ -38,6 +38,18 @@ scoreboard rows. Lead-Lag, Cross-Venue/Dislocation, arbitrage, carry/funding,
 shadow/research-only families, aliases, and unattributed economic stages return
 `DISABLED_BY_SCOPE` or are omitted from executable plans.
 
+Every paper-entry materialization boundary rechecks this contract, including
+both direct local A/B orders and decisions already marked accepted by the
+canonical fusion PaperEngine. Direct orders must declare a family that matches
+their strategy-ID prefix; research acknowledgment and ledger-scope environment
+flags never widen the active family. New canonical Copy-Vault decisions carry
+the official scope version, strategy ID, and economic-family declaration, and
+the persistent adapter checks them again immediately before writing a paper
+position. A narrowly scoped legacy bridge accepts older decisions only when
+their source delta uses the canonical `fusion-paper-engine:` namespace; unknown
+or conflicting source/family metadata is refused and recorded as `NO_TRADE`.
+Existing positions may still be closed for cleanup.
+
 The official laboratory and historical-analysis launcher run a single
 CopyVault path. Family-neutral integrity and market-quality checks may remain,
 but they cannot create economic results. Historical reports and implementation
@@ -46,7 +58,29 @@ reactivation; stored evidence never makes a paused family active. Environment
 variables cannot broaden this scope. The contract remains PAPER / READ-ONLY /
 FAIL-CLOSED and does not stop collectors or restoration processes.
 
+Local legacy entrypoints are subject to the same boundary as the official campaign. The
+resumable scenario-search loader defaults to Copy-Vault only, rejects unlabeled or unknown
+candidate families, and filters in-memory inputs again before evaluation. Sequential and
+subprocess dispatchers may execute only that family; Carry, Arbitrage, and Cross-Venue produce
+explicit `DISABLED_BY_SCOPE` receipts without reading their economic inputs. Direct Carry and
+Cross-Venue paper ticks, the legacy Carry runtime, and its backtest CLI also check the central
+scope before reading data or writing paper ledgers. Legacy positions and reports are retained;
+they are not advanced, promoted, or counted as current Copy-Vault evidence. Search-level
+recommendations remain exploratory and cannot authorize PAPER execution.
+
 **Current economic research objective (superseding historical fixed targets):** Copy-Vault maximizes **reproducible causal net PnL on 100 USD paper capital**, with **no fixed target**, under constraints of risk, cost, drawdown, exposure, liquidity and capacity. No profit is guaranteed. There is no daily profit objective, no profit ceiling and no terminal profit threshold: a gain limit is none of the constraints named above, and a strategy that stops trading once it is ahead measures its own regularity, not its edge. Superseded on 2026-11-18, replacing the former reference of +5 USD net per complete UTC day on 350 USD paper capital; the paragraphs below keep that history unrewritten. Preserve every measured positive after-cost improvement, however small, as an immutable, reproducible `FREEZE_EXPLORATORY` record bound to exact code SHA, data identity, configuration, windows, seed, risk and complete execution costs. Such a freeze is research evidence, **not** proof of profitability. Promote to `CHAMPION_VERIFIED` only with independent frozen OOS and strictly post-freeze forward-paper evidence, adequate coverage, closed/liquidable positions, causal event timing, placebo/no-lookahead tests and all applicable safety/economic gates. Continue Discovery after every freeze or failure; preserve previous champions and negative trials without rewriting history. The legacy +4/+5 USD/day milestones and capital illustrations below are historical research references only, **not** automatic promotion thresholds. Existing hard-coded target-dependent tooling must be reconciled and tested before it can implement this updated policy. Use only the honest verdicts `PROVEN`, `PROMISING`, `MORE_DATA`, `UNMEASURABLE`, and `REJECTED`; do not lower requirements to force a pass.
+
+#### Champion deployment admission
+
+`runtime/champion_deploye.json` is a derived PAPER runtime artifact, never an authority of its own. A TRAIN winner, a complete SAFE replay, or `HL_APPLY_CHAMPION=1` alone must not create or activate it. Admission requires the exact current `CURRENT_CHAMPION.json` record to be present in the hash-chained append-only improvement history, its `CHAMPION_VERIFIED` lifecycle and all economic proof gates, and the matching frozen candidate parameters. The forward proof must be a non-expired `DIRECT_LIVE_PAPER` receipt emitted by the Copy-Vault forward PAPER flow, bound to the candidate ID, parameter hash, engine-source hash, campaign configuration, selected dataset/catalog identities, and freeze timestamp. Its first observation must be strictly later than the freeze; its last observation cannot be future-dated; the receipt digest must validate; and PAPER/read-only flags must be explicit. Reconstructed historical observations after the freeze do not satisfy this receipt. Legacy deployment schema v1 is rejected. Missing or stale live evidence yields `MORE_DATA` and leaves the runtime champion unavailable (`AUCUN_TRADE`); opt-in remains an additional gate, never a substitute for proof.
+
+**Implementation checkpoint (2026-11-27):** no authoritative producer for this exact, candidate-bound receipt is wired into the active forward PAPER path. The local laboratory therefore rejects every caller-supplied receipt for promotion, including a structurally valid receipt with a correct self-computed digest: that digest proves integrity of the mapping, not the identity of its issuer or the existence of live observations. It records `MORE_DATA` and keeps the runtime unavailable until a producer is integrated with the canonical PAPER event ledger and genuine post-freeze observations can be verified. A historical replay or self-attested report must not bypass this gap.
+
+#### Active live overshoot gate
+
+The optional live overshoot filter is active only after a verified champion is loaded and `HL_APPLY_CHAMPION=1` is explicitly set. For each new PAPER entry it may use only the latest valid `asset_ctx_tape.jsonl` observation for that coin with `ts_ms <= decision_ms`. The default freshness limit is 60 seconds (two 30-second asset-context collection intervals); a missing coin/snapshot, future-only snapshot, stale observation, malformed JSONL tail, invalid price/timestamp, or guard exception refuses that entry and is recorded as `NO_TRADE` with an explicit reason. It must never convert unknown context to zero overshoot. With no verified champion/opt-in, the guard remains inert and does not read the tape.
+
+The live reader reads at most the last 600 records, using bounded reverse chunk reads (64 KiB chunks, 16 MiB maximum) rather than scanning the append-only history on every cache refresh. The cache TTL is 20 seconds; it does not extend the observation freshness window. This gate is a PAPER risk filter only: it does not authenticate forward evidence, create a champion, or establish economic profitability.
 
 For archival compatibility only, the former terminal economic gate was **at least +5 USD net/day** on **200 USD paper**, after technical corrections and OOS/forward-paper evidence. That historical target is inactive and cannot override the current continuous-improvement policy or any fail-closed proof requirement.
 
@@ -799,6 +833,14 @@ The collector/control plane must preserve, where publicly obtainable or explicit
 - instrument listing, delisting, pre-market and trading-state transitions.
 
 A fee/rule value with no provenance or effective interval may not silently qualify an economic proof.
+
+When the account-specific fee tier or discount is not observed, a venue-published
+base-tier rate may be used only as an explicitly conservative assumption; it must
+not be described as the account's actual rate. External fee assumptions carry an
+observation timestamp and a revalidation deadline. A source hash proves which
+assumption was bound, not that the source is still fresh: expired assumptions
+must fail the independent source-freshness gate. Operator-configured rates remain
+identified as configuration and do not become observed account evidence.
 
 ### Quality-driven adaptive promotion
 
@@ -1777,6 +1819,20 @@ Copy-Vault must reconstruct and evaluate the full causal lifecycle:
 - direction flip;
 - inactivity/time-stop.
 
+For the first-fill replay policy, decision-time features are restricted to the first
+fill prefix. `received_at_ms` is authoritative when present; the legacy
+`observed_at_ms` field may supply the receipt only when the canonical field is absent.
+The signal timestamp uses that local receipt for live observations. Exchange event
+time without a receipt is replay-only and cannot establish forward evidence. Full
+metaorder notional, fill count, burst rate, size acceleration and summed movement are
+audit attributes until every included fill has a valid local receipt; none may be
+attached to the earlier first-fill decision. An aggregate-signal policy must instead
+place its decision at the latest valid receipt. A feature that is unavailable or
+constant at decision time is rejected by the discovery evaluator rather than ranked
+through a timestamp tie-break. The executable protocol is versioned as
+`copy_vault_executable_walk_forward_v9_received_at_first_fill_features` so prior
+freezes and caches cannot silently reuse the earlier feature semantics.
+
 Do not require multiple leader fills before every possible entry by default.
 
 VNext explicitly compares:
@@ -2639,6 +2695,8 @@ Research batches must retain enough information to compute or approximate, where
 Purging/embargo or equivalent chronological separation is required wherever label/holding-period overlap could leak information between folds.
 
 Every trial — including failed ones — remains in the registry so the effective search count is auditable.
+
+The active JSONL trial ledger is append-only and cross-process serialized. Each new record carries a deterministic event identity; exact retries of the same scientific event are idempotent, while a changed result is a distinct evaluation. New records are SHA-256 chained to the exact legacy byte prefix and preceding records. Writers fsync the canonical JSONL before reporting success; the atomically replaced head checkpoint is a rebuildable cache, never the source of truth. Preregistration and result batches are persisted before the next campaign boundary. Readers validate the complete chain, checkpoint, JSONL framing and event-ID consistency; malformed or truncated records fail closed. A fully written record batch with a stale checkpoint is verified and recovered from the log. A torn final write is not silently discarded or interpreted as an empty registry; it remains an explicit integrity failure pending preservation and repair.
 
 No candidate is promoted solely because it is the best of hundreds of trials.
 
@@ -5987,6 +6045,14 @@ For causal features, computing the same timestamp from:
 - a replay stream
 
 should produce the same value within documented numerical tolerance.
+
+Rows with the same decision timestamp are simultaneous: none may contribute to another
+row's prior consensus, rotation state, or prior-closed-leader outcome. A closed trade
+may enter a prior-performance feature only when both its own signal and its exit are
+strictly earlier than the current decision and temporally ordered. If one leader has
+conflicting instruments at one timestamp, the post-event rotation state is unknown
+until a later unambiguous observation; deterministic row ordering is not evidence of
+market ordering.
 
 #### Randomness / determinism
 
@@ -14440,7 +14506,21 @@ preuve séparés.
 - **Cash et equity** : le cash contient une seule fois les réalisés, frais et
   funding ; l'equity = cash + mark-to-market non réalisé. Ne pas réadditionner
   les PnL réalisés déjà reflétés dans le cash. Un mark exige son prix, sa source,
-  son timestamp source et une fraîcheur admissible.
+  son timestamp source et une fraîcheur admissible. Une vue live ou risque ne
+  peut reprendre une equity courante depuis un snapshot que si son statut de
+  valorisation est explicitement complet, les comptes de marks correspondent
+  exactement aux positions ouvertes, chaque mark est présent et frais, et les
+  montants equity/PnL se réconcilient avec le capital de départ et les composantes
+  réalisées/non réalisées. Pour une position ouverte, l'âge effectif du mark est
+  l'âge observé dans la position plus l'âge du snapshot; l'horodatage du fichier
+  seul ne prouve jamais la fraîcheur du marché. En cas de preuve manquante,
+  future, périmée ou incohérente, la valeur courante et l'exposition sont
+  `UNAVAILABLE`, jamais zéro; la dernière valeur connue reste explicitement
+  historique et n'alimente ni le PnL courant ni un nouveau point d'equity.
+  Un panneau de risque peut conserver des statistiques historiques calculables,
+  mais ne déclare pas l'évaluation complète ni le disjoncteur `OK` si les pertes
+  journalières/mensuelles, le drawdown ou l'état courant du kill switch ne sont
+  pas mesurés explicitement.
 - **Drawdown** : max(0, plus-haut exact d'equity − equity exacte), dans la même
   devise et unité que l'equity. Les coûts, expositions et mesures de risque sont
   exposés de manière conservatrice vers le haut si une conversion float est
@@ -14819,3 +14899,340 @@ Pour lever ce blocage, il faudra fournir et valider, pour chaque règlement, la 
 Copy-Vault immédiatement avant l'échéance, le prix oracle causal correspondant, le taux admissible,
 les timestamps/provenances, puis les joindre par identités et fenêtres sans lookahead. Aucun PnL
 n'est déclaré sur le proxy `ENTRY_NOTIONAL_RATE_PROXY`.
+
+### 2026-11-27 — Contrat x1/100 USD et comptabilité des coûts V9
+
+Le scoreur Copy-Vault, le replay V9 et l’adaptateur persistant refusent désormais toute
+configuration de levier différente de x1. Le scoreur et V9 exigent également un capital initial
+exactement égal au contrat `PAPER_EQUITY_USD`; une équité courante plus faible reste permise et
+réduit le montant finançable. Les sessions persistées dont l’équité initiale est historique ou
+incompatible restent intactes, mais ne peuvent pas ouvrir de nouvelles positions. Le chemin V9
+refuse les coûts négatifs/non finis, les seuils de risque incohérents et toute configuration qui
+ne reste pas `read_only=true`, `execution="forbidden"`.
+
+Le V9 applique maintenant un coût d’exécution configuré par côté (frais + demi-spread + slippage),
+les frais des deux côtés et le spread complet/slippage des deux côtés dans son filtre d’edge. Le PnL
+réalisé déduit les coûts d’entrée et de sortie; l’équité latente réserve le coût estimé de liquidation
+des positions ouvertes. Le sizing réserve les coûts d’entrée et de sortie, borne l’exposition brute à
+l’équité nette courante, et refuse tout reliquat inférieur au minimum d’entrée. Les décisions
+identifient explicitement `CONFIGURED_ESTIMATE`; ces valeurs ne sont pas des exécutions L2
+observées et ne prouvent donc pas la rentabilité. Funding absent ou non joint point-in-time conserve
+un verdict `UNMEASURABLE` selon le contrat précédent.
+
+Tests de non-régression: **243 réussis** dans 14 modules couvrant scoreur, V9, adaptateur persistant,
+moteur PAPER, configuration des lanceurs, replay Copy-Vault, labo local et champion/challenger.
+Ruff `F,I` et `git diff --check` ciblés passent. Deux tests ont reproduit avant correction le capital
+initial sous contrat et le PnL contaminé par `NaN`; les corrections ont été exercées dans la suite.
+Aucun collecteur, shard SAFE ou fichier du coffre n’a été touché; aucun commit ni push n’a été fait.
+
+Le HEAD local reste `15528214cd6e85fdf32d4c2eb9656114de385ac6`; `main` GitHub a été observée à
+`b4d75a10ef366677e5281fc24484499ef01f27d8`. La comparaison GitHub complète a échoué avec HTTP 422
+(diff trop volumineux). Les blobs distants du contrat papier, du V9 et du scoreur temps réel
+correspondent au HEAD local; la comparaison globale des données/catalogues reste à compléter.
+### 2026-11-28 — Disponibilité causale des décisions agrégées Copy-Vault
+
+Une décision agrégée conserve des instants distincts : `t0` (premier fill côté exchange), `t_last` (dernier fill),
+`obs` (réception la plus tardive uniquement si tous les fills du groupe ont une réception valide), `t_available`
+(instant de disponibilité de l'agrégat) et `entree` (premier prix publié après disponibilité et latence de réaction).
+La taille agrégée ne peut influencer aucune caractéristique avant `t_available`. Les lignes sans réception complète
+restent exploratoires : leur disponibilité de repli est calculée depuis `t_last`, avec le délai hypothétique configuré;
+elles ne peuvent jamais devenir une preuve directe.
+
+Le statut direct exige, pour chaque fill, une réception horodatée qui n'est pas antérieure à l'événement et qui arrive
+au plus cinq minutes après celui-ci. La décision est disponible à la dernière réception du groupe. Un booléen direct
+absent, textuel ou incohérent avec `obs`/`t_available` est refusé. Les prédicats de taille et de consensus, les
+populations de validation, les observations post-gel et le reçu forward se calent sur la disponibilité; les décisions
+ayant le même instant de disponibilité sont traitées comme simultanées.
+
+`JUGE_VERSION` passe à `2026-11-27.v7` et `SOURCES_VERSION` à `sources-v3` pour rendre obsolètes les caches,
+challengers et résultats qui reposaient sur l'ancienne datation. Vérification ciblée des moteurs de découverte,
+constructeur de table, suivi, labo et champion : **166 tests réussis**. Cette preuve logicielle ne valide aucun PnL,
+OOS ou forward économique; ces éléments restent dépendants des données et preuves réelles disponibles.
+### 2026-11-28 — Rollback champion fail-closed
+
+Quand un champion est invalidé, le moteur logique revient à `AUCUN_TRADE`. Les identifiants antérieurs restent dans
+l’historique, mais ne sont pas réactivés automatiquement: ils nécessitent une revalidation indépendante et courante.
+Si la série du champion en place manque, la comparaison appariée est impossible et le challenger n’est pas promu.
+
+Le contrôle runtime existant refuse les candidats TRAIN et exige un reçu du registre courant, les empreintes de
+paramètres, les preuves OOS/heldout et un reçu forward authentifié. Le producteur d’un reçu forward lié au ledger
+PAPER n’étant pas encore disponible, ce dernier garde-fou reste fermé (`_has_live_forward_observation_receipt`
+renvoie `False`) et aucun champion économiquement déployable n’est attesté. La suite ciblée intégrée après ces
+changements compte **168 tests réussis**; ce résultat technique ne constitue pas une preuve de rentabilité.
+
+### 2026-11-28 — Comptabilité temporelle du capital dans le replay exécutable
+
+Le replay de portefeuille traite les candidats dans l’ordre des entrées réellement simulées (`entry_ts_ms`),
+pas dans l’ordre des signaux leader. Il ne crédite/débite le PnL net réconcilié qu’à la sortie (`exit_ts_ms`)
+de la position, et ne préutilise donc pas le résultat d’une position encore ouverte. Le notional ouvert est
+réservé au plafond x1; l’exposition additionnelle est bornée par le plus petit du plafond contractuel et de
+l’équité réglée. Une ligne sans PnL USD complet, fini et réconciliable est refusée pour l’allocation du
+capital. Les reçus indiquent l’équité réglée et le capital libre pour le notional après positions ouvertes.
+
+Régressions reproduites avant correctif : une perte clôturée de 20 USD ne réduisait pas la capacité du trade
+suivant; un parcours par ordre de signaux pouvait aussi refuser/accepter des trades dans un ordre différent
+des fills. Après correction, `tests/test_copy_vault_executable.py` passe (129 tests), y compris ordre d’entrée
+inversé, perte réalisée, perte non encore réalisée, données PnL manquantes et comparaison Decimal exacte.
+Cette validation logicielle ne prouve pas un rendement réel. La réservation explicite des coûts avant entrée
+et l’intégration du funding au PnL net demeurent des points distincts à examiner.
+
+### 2026-11-28 — Finalisation du portefeuille et reçu de financeabilité
+
+Le ledger PAPER commun `PaperPortfolioLedger` finalise les sorties restantes dans l’ordre de règlement,
+y compris lorsqu’aucune nouvelle entrée ne suit. Si une perte réglée rend le notional d’une position encore
+ouverte supérieur à l’équité restante, le replay complet est invalide; les positions précédemment admises
+ne peuvent plus être présentées comme financeables. Le chemin V21 partage ce ledger et refuse également
+le segment si sa séquence d’entrée diffère de l’ordre de traitement nécessaire à ses budgets journaliers.
+
+Chaque ligne d’un portefeuille admis porte le même reçu d’équité finale exact. Le résumé vérifie que ce reçu
+est positif, fini, commun à toutes les lignes et réconcilié à l’équité initiale plus le PnL net réconcilié,
+dans la tolérance monétaire du contrat. Un reçu manquant ou divergent rend le résumé non financeable; le gate
+de sélection TRAIN exige `portfolio_financeability_ok=true`. Le contrat de marge et la version du gate TRAIN
+ont été modifiés dans `protocol_signature()` afin que les gels précédents ne soient pas réutilisés sous cette
+nouvelle règle.
+
+Pour V21, une position qui traverse une échéance de funding ne reçoit pas de reçu de financeabilité du
+portefeuille: le carry, même estimé ou calculé après le replay, n’est pas intégré au capital réglé par ce ledger.
+Le segment demeure bloqué pour toute preuve économique. Il reste également à pré-réserver explicitement les
+coûts futurs d’entrée/liquidation lorsque leur montant est connu et à intégrer un funding point-in-time complet.
+La vérification locale ciblée de `test_copy_vault_executable.py` et `test_copy_vault_v21_frozen.py` compte
+**196 tests réussis**. Ce résultat vérifie les invariants sur fixtures; aucun rendement de marché, OOS ou
+forward n’est établi. Le run d’intégration de sept modules (exécutable, V21, découverte, outil de découverte,
+labo par tranches, champion et labo local) compte **364 tests réussis en 85,76 s**.
+
+Pour l’admission x1, réserver uniquement les frais d’entrée observables avant l’ordre simulé :
+base = quantité effectivement achetée × prix d’entrée exécutable, taux = frais par fill du contrat
+actif, calcul Decimal arrondi vers le haut. Le reçu garde base, taux, formule, valeur exacte et
+cohérence avec le capital engagé. Les frais de sortie, le spread, le slippage et la latence restent
+dans le PnL net et sont réglés à la sortie; ils ne modifient jamais rétroactivement la sélection
+d’une entrée antérieure. Le coût futur demeure compté dans l’équité au règlement, et toute perte qui
+rend les positions ouvertes non finançables invalide le portefeuille. Les données ou reçus de coût
+manquants restent non mesurables.
+
+Le notional PAPER générique par défaut ne dépasse pas le maximum par position du moteur PAPER et
+reste sous le plafond brut contractuel. Ce choix de sizing n’est ni une preuve de rentabilité ni une
+autorisation d’exécution réelle. Tout financement traversant une échéance reste non financeable tant
+que le règlement exact n’est pas joint par données point-in-time et intégré au ledger sans fuite
+temporelle.
+
+### 2026-11-28 — identité et intégrité des caches du laboratoire Copy-Vault
+
+Une table scientifique dérivée ne peut être relue que si son identité lie les SHA-256 des shards source vérifiés, la configuration, l’entrée des leaders suivis, les versions des modèles de coûts et d’exécution, le code des producteurs et dépendances locales effectivement chargés, ainsi que les versions du runtime numérique. Les caches parquet, parseur de fills, compactage des fills, funding, demi-spreads, mids par shard et panneau mids portent un reçu versionné dont le SHA-256 couvre les octets du cache. Un reçu absent, ancien, illisible ou discordant invalide le cache; le consommateur le reconstruit uniquement à partir des sources dont l’intégrité a été vérifiée. Les écritures de cache et de reçu utilisent des fichiers temporaires et un remplacement atomique. Un cache dérivé n’est ni un reçu SAFE ni une preuve économique. Les shards et reçus source ne sont jamais modifiés par cette réparation.
+
+La reconstruction doit produire les mêmes valeurs que la lecture directe; les tests doivent injecter changements de modèles/producteurs et corruption des formats concernés. Toute famille de cache non couverte reste explicitement à auditer; aucune validité générale n’est déduite de ces seuls contrôles.
+
+### 2026-11-28 — intégrité des caches exploratoires Goal2
+
+Les caches `goal2_cache` et `vaults_28j.npz` sont des artefacts de recherche locale, jamais une preuve économique. Leur lecture est permise uniquement avec un reçu versionné qui lie le SHA-256 du fichier dérivé, le code producteur/lecteur, les versions numériques pertinentes et le SHA-256 courant de `LOCAL_INDEX.json`. La provenance de chaque table énumère les chemins de shards locaux et leurs SHA-256 déclarés et vérifiés au moment de la construction. Toute modification du code, du LOCAL_INDEX (dont les SHA des shards font partie) ou des octets du cache dérivé invalide le reçu. Les shards sont rehashés à la construction; les lectures répétées s’appuient sur l’identité SHA de l’index pour éviter de rehasher le coffre entier à chaque expérience. Une absence ou corruption du reçu/cache provoque un refus ou une reconstruction depuis les sources sélectionnées et hashées.
+
+Le constructeur de tables sélectionne les entrées via `etude_copiabilite.select_shards`; il ne découvre aucun shard par glob. Les remplacements de parquet, NPZ et manifestes sont atomiques. Une reconstruction partielle ne conserve que des tables existantes dont reçu, empreinte, index, code et niveau LOCAL exploratoire sont encore valides. Toute table sans provenance ne peut pas être chargée pour une expérience. Ce contrat ne certifie pas SAFE et n’autorise pas l’usage économique d’un cache LOCAL.
+
+### Intégrité statistique des essais et des blocs CSCV
+
+Le DSR applique l’équation de Bailey–López de Prado avec des entrées finies, un nombre entier positif d’essais et au moins deux observations. Si la variance d’approximation induite par les moments est nulle, négative ou non finie, le résultat est non mesurable (`None`); aucun plancher numérique ne doit transformer une distribution incohérente en preuve.
+
+Une estimation Li–Ji ne réduit que les essais dont les séries entrent effectivement dans sa matrice de corrélation. Les essais précédents sans séries disponibles restent comptés à leur nombre déclaré, par prudence; un effectif courant fractionnaire est arrondi vers le haut. Un compteur historique négatif, booléen ou non entier est refusé.
+
+Le DSR sur tentatives alignées exige que la présence de `observation_ids` soit uniforme pour toutes les tentatives. Si certains essais comportent ces identifiants et d'autres non, le résultat est `UNMEASURABLE`; lorsque fournis, les identifiants doivent correspondre exactement dans le même ordre.
+
+Le calcul Li–Ji exige également une suite identique, strictement croissante et complète d’identifiants de jours pour chaque série, sans valeur non finie ni série constante. Une série clairsemée ou non appariée rend l’effectif non mesurable (`None`); les jours absents ne sont imputés ni à la moyenne ni à zéro, et aucune cellule constante n’est omise. L’appelant retombe alors sur le nombre brut d’essais.
+
+Le PBO/CSCV exige une matrice complète : toutes les configurations doivent couvrir les mêmes blocs temporels dans le même ordre, avec des valeurs finies, le même nombre de blocs et un nombre pair d’au moins quatre blocs. Le validateur refuse le groupe entier si une ligne est vide, incomplète, non finie, de longueur différente ou impaire. Aucun candidat ni bloc n’est supprimé ou tronqué pour produire un PBO numérique. Les producteurs doivent conserver les lignes incomplètes afin que ce refus soit effectif de bout en bout.
+
+Les performances CSCV/PBO acceptent des valeurs numériques finies, pas des booléens ou des chaînes convertibles. `True` n'est jamais l'observation numérique `1`, et une valeur mal typée rend la tentative non mesurable au lieu d'être coercée.
+
+Le bootstrap stationnaire valide ses paramètres avant tout calcul : probabilité de redémarrage strictement supérieure à zéro et au plus égale à un, finie et non booléenne; nombre de rééchantillonnages entier positif; seed entière; et valeurs source finies et numériques. Un paramètre hors domaine lève une erreur explicite, jamais un échantillon qui simule silencieusement une autre loi.
+
+Les seuils d'alpha d'une validation séquentielle ou conforme sont finis et strictement dans `(0,1)`. Le nombre de regards est entier positif, et les résidus conformes sont des nombres finis non booléens. Des entrées mal typées ou hors domaine sont refusées avant tout verdict statistique.
+
+Ces contrôles protègent la comptabilité et l’intégrité des entrées statistiques. DSR, Li–Ji et PBO ne remplacent ni les validations indépendantes, ni le contrôle des évaluations répétées et séquentielles, ni une preuve OOS/forward causale; ils n’établissent pas la rentabilité d’une stratégie.
+
+### Comptabilité des essais adaptatifs Copy-Vault
+
+L'identité d'un essai de découverte lie la famille, la cellule, l'empreinte des paramètres, le cutoff et la clé du dataset, l'univers, l'horizon, la méthode de recherche, la configuration, la version du juge, les sources et les modèles de coûts/exécution. Une nouvelle donnée, méthode ou configuration constitue une nouvelle recherche même si l'identifiant de cellule est inchangé. Une répétition strictement identique reste idempotente. Les préinscriptions inachevées restent comptées; une préinscription et son résultat appariés ne comptent qu'une fois, tandis qu'une issue distincte conservée dans le registre ajoute un essai. Les résultats historiques finis alimentent les entrées Sharpe; une valeur absente, booléenne ou non finie n'est jamais convertie en zéro.
+
+Le registre inter-études doit être vérifié avant lecture et contribuer par le nombre déclaré d'hypothèses testées, non par le nombre de lignes. Un registre corrompu ou un compte d'essais absent/invalide arrête la campagne. Les campagnes déjà identiques sont reconnues après normalisation JSON afin d'éviter les recalculs dus, par exemple, à une liste relue sous forme de tuple.
+
+Le nombre brut de tentatives antérieures reste conservé tant que leurs séries de rendement quotidiennes appariées ne sont pas présentes. Li-Ji ne réduit que des séries complètes sur les mêmes jours dans la matrice calculée; le Sharpe scalaire historique ne suffit pas à estimer une covariance inter-campagnes. Cette limite ne règle pas les validations séquentielles et doit rester explicite.
+
+Le tournoi TRAIN peut rapporter une moyenne nette journalière lorsqu'elle est mesurable, mais il ne comporte aucun seuil minimal de dollars/jour pour éliminer ou promouvoir un candidat. Les références historiques +4/+5 USD/jour restent informatives et ne constituent ni une cible, ni une porte d'admission, ni une preuve; l'évaluation continue d'appliquer les exigences de données, d'échantillon, de multiplicité et de validation indépendante.
+
+Chaque filtre TRAIN de découverte doit ensuite rejouer son sous-ensemble retenu avec le même `PaperPortfolioLedger` que le replay canonique: capital initial, exposition x1, limite par position et nombre de positions, réserve exacte des frais d'entrée, règlement du PnL à la sortie, contrôles de solde et finalisation. Seuls les trades admis comptent dans le PnL, les métriques et la série d'échantillons; les refus de capital/capacité restent explicitement comptés. Le PnL réalisé est daté à `exit_ts_ms`, pas réattribué à la date du signal. Le reçu du sous-ensemble doit réconcilier son équité finale au capital initial plus le PnL net accepté. Ce replay de portefeuille rend l'expérience exécutable en PAPER; il ne confère aucun statut OOS, forward ni économique.
+
+Lorsque plusieurs candidats ont exactement le même instant d'entrée, l'admission au portefeuille respecte le classement déterministe de la politique évaluée après l'ordre causal des signaux; `trade_id` ne sert qu'au départage final stable. Le replay ne doit pas remplacer la préférence de la stratégie par un ordre alphabétique arbitraire lorsque le capital est contraint.
+
+Le chargeur du rapport de découverte exige le schéma `hypersmart.copy_vault_executable_campaign.v1`, `paper_read_only=true`, `real_execution=false`, une liste de trades bien formée et des identifiants uniques. L’identité de son cache mémoire lie l’horodatage, la taille et le SHA-256 du contenu effectivement lu; un remplacement de même taille/mtime ne réutilise pas un ancien résultat. Un changement du fichier pendant sa lecture est refusé. Ces contrôles établissent uniquement l’intégrité/compatibilité du rapport local, pas l’authenticité d’une preuve de marché.
+
+Un rapport valide contenant zéro trade, ou des trades sans aucun `metaorder_id` joignable, ne construit pas l’index des méta-ordres et ne lit pas le coffre de fills. Aucune caractéristique de fill n’est nécessaire sans ligne candidate portant une clé de jointure; les scans des données brutes doivent rester conditionnels aux expériences qui en ont réellement besoin.
+
+Le cache de lignes enrichies dépend aussi des sources de caractéristiques effectivement lues (fills historiques et live, ledger, épisodes, snapshots NAV et reçu de provenance). Sa signature légère inclut chemin, volume, dates de changement, identifiant de fichier et métadonnées de changement; une variation pendant la construction refuse le résultat et une variation entre deux appels invalide le cache. Cette signature sert à la fraîcheur opérationnelle, pas à l’intégrité cryptographique des octets. Elle ne remplace pas un reçu de contenu lié par le producteur aux fichiers finalisés; sans ce reçu, ne pas revendiquer une validation SHA du ruban source.
+
+### 2026-11-28 — Caractéristiques de capacité disponibles au signal
+
+Les filtres de recherche Copy-Vault doivent être calculés exclusivement depuis les observations disponibles à leur timestamp de décision. La capacité du carnet de référence est attachée au replay sous `signal_reference_capacity_usd`, avec la même provenance et l’horodatage pré-signal que le prix et le spread de référence. Le filtre de capacité utilise ce champ, rapporté au notional de politique fixé pour l’expérience; il ne peut pas utiliser `entry_capacity_usd`, qui décrit un carnet observé après latence, ni la profondeur de sortie. Si la profondeur du carnet de référence manque, la caractéristique est indisponible et le filtre échoue fermé.
+
+`observed_latency_ms` est une mesure réalisée après le signal: elle reste un résultat/diagnostic et ne peut pas classer rétroactivement le signal. `feature_execution_efficiency` reste donc inconnue tant qu’une estimation de latence causale, entraînée uniquement sur des observations achevées avant la décision courante, n’est pas implémentée et validée. L’interaction L2-capacité ne combine que la capacité de référence pré-signal avec le spread du même carnet. Les tests adversariaux changent fortement la capacité d’entrée et la latence observée tout en vérifiant l’invariance des caractéristiques de décision; ils confirment un invariant logiciel, pas un résultat économique.
+
+Cette profondeur n’est admise dans le tournoi que si la ligne porte la provenance `REFERENCE_BOOK_PRE_SIGNAL` et si `reference_ts_ms` et `regime_reference_ts_ms` sont des entiers positifs identiques, tous deux au plus égaux à `signal_ts_ms`. Une date future, un timestamp incohérent, une provenance absente ou une profondeur non positive rend la capacité et l’interaction L2 inconnues. Les tests couvrent séparément le cas d’un carnet futur et d’une provenance non reconnue.
+
+### Robustesse statistique — paramètres PBO exacts
+
+Le calcul CSCV/PBO refuse `max_partitions` qui n’est pas un entier positif exact, ainsi qu’une graine qui n’est pas un entier non négatif. Le compte d’essais utilisé par le seuil de multiplicité doit être lui aussi un entier positif exact. Dispersion et performance gagnante doivent être des nombres réels finis non booléens; tout dépassement de conversion ou résultat non fini rend le contrôle insuffisant. Aucun paramètre flottant tronqué, booléen ou texte convertible ne peut aboutir à un verdict `ROBUSTE`. Ces refus protègent le contrat numérique et la reproductibilité; ils ne valident ni les hypothèses de dépendance du PBO ni la qualité économique des observations.
+
+Le DSR exige que chaque vecteur de rendements d’essai contienne exclusivement des réels finis non booléens. Les chaînes et les booléens ne sont jamais coercés; aucun retour invalide n’est écarté pour calculer un Sharpe sur le sous-échantillon restant. Une entrée invalide rend la distribution complète `UNMEASURABLE`; les débordements numériques et les erreurs statistiques sont refusés sans transformer une donnée non définie en résultat.
+
+L’écriture du reçu `runtime/champion_deploye.json` refuse un dossier `runtime` qui est un lien symbolique et crée son fichier temporaire avec une création exclusive dans le même dossier. Le temporaire porte un nom unique, reçoit le `fsync` avant le remplacement atomique, et seul le temporaire créé par cette invocation peut être nettoyé à l’échec. Un fichier temporaire préexistant n’est jamais ouvert, suivi ni supprimé. Ce garde protège l’écriture locale; il ne remplace pas la validation du reçu courant, de l’identité de la stratégie et des preuves OOS/forward.
+
+### 2026-11-28 — Sharpe DSR et folds PBO non mesurables
+
+Le Sharpe dérivé d'une série d'observations utilise son écart-type échantillonnal (`ddof=1`); l'écart-type de population sous-estime la dispersion et peut gonfler le ratio, surtout sur un petit échantillon. L'utilitaire DSR générique refuse toujours une série de moins de deux observations ou de dispersion nulle. Le Sharpe journalier de la découverte Copy-Vault utilise déjà `ddof=1`; ce correctif aligne l'API DSR réutilisable et n'ajoute pas de porte économique.
+
+Une matrice de robustesse/PBO n'est exploitable que si chaque replay de chaque fold retourne explicitement un `arm_a.net_total_usd` numérique, réel, fini et non booléen. Une exception, un champ absent ou une valeur invalide rend le PBO entier non mesurable; le producteur ne remplace jamais un fold manquant par zéro. Un PnL exactement nul reste valide uniquement lorsqu'il est effectivement retourné par un fold exécuté avec succès. Cette règle de mesure n'active aucune famille économique désactivée et ne constitue pas une preuve de rentabilité.
+
+Quand une matrice PBO compare des configurations d'horizons différents, elle utilise des blocs communs purgés avec l'embargo du plus long horizon évalué. Utiliser l'horizon du premier candidat peut laisser une fuite temporelle aux candidats plus longs et invalider leur comparaison. Les folds restent les mêmes pour toutes les lignes de la matrice afin de conserver un appariement comparable.
+
+
+### 2026-11-28 — Budget PAPER experimental: source canonique
+
+Le moteur PAPER experimental lit son capital et son plafond notionnel Copy-Vault depuis `PAPER_EQUITY_USD`, contrat canonique des 100 USD x1. `BUDGET_TOTAL_USD` reste un alias de compatibilite pour les appelants historiques; il ne constitue pas une seconde source de configuration. Le budget effectivement disponible tient aussi compte du PnL realise, du notionnel ouvert et de la reserve des frais d’entree; si le registre ou une position ne peut pas etre reconcilie, l’admission est refusee. Le test `test_copy_vault_capital_limits_use_canonical_paper_contract` verifie le lien de constantes. Cette unification contractuelle ne constitue ni une preuve de PnL ni une validation economique.
+
+### 2026-11-28 — Ingestion stricte des épisodes de backfill
+
+Le compacteur actif des épisodes de backfill n’accepte un sens que s’il s’agit d’un entier signé exact 1 ou -1, et un montant que s’il s’agit d’un nombre réel fini positif après valeur absolue. Les booléens et chaînes numériques sont refusés avant conversion; un dépassement ou une valeur non finie est également exclu. Le test test_compacter_episodes_refuse_les_valeurs_non_numeriques_ambigues couvre ces entrées ambiguës, tandis que la suite de découverte conserve les fixtures numériques valides. Ce garde réduit les coercitions silencieuses; il n’ajoute aucun reçu de données ni preuve économique.
+
+
+### 2026-11-28 — Notionnel du harnais replay/forward
+
+Le harnais technique `ops.paper_pipeline_e2e.PipelineCanonique` prend son notionnel par défaut dans le protocole Copy-Vault canonique et refuse toute configuration non numérique, non finie, non positive ou supérieure à `MAX_GROSS_EXPOSURE_USD`. Ce harnais vérifie la causalité et la parité replay/forward; son score en points de base n’est pas un grand livre de portefeuille et son verdict économique reste `UNMEASURABLE`. Il ne peut ni représenter ni publier une preuve de rentabilité. Les tests `test_intention_du_harnais_paper_respecte_le_notionnel_canonique` et `test_harnais_paper_refuse_un_notionnel_hors_contrat` vérifient ces limites.
+
+
+### 2026-11-28 — Identité native obligatoire pour l’agrégation
+
+L’agrégation d’épisodes exige une identité stable par fill: `fill_id`, `stable_event_id`, ou la paire native hash/transaction avec types exacts. Une identité absente, mal typée ou inutilisable est rejetée avant la déduplication; elle ne peut pas être transformée en clé commune `(None, None)`, et ne doit pas interrompre le traitement. Les éléments qui ne sont pas des objets de type mapping sont refusés comme illisibles. Cette règle empêche à la fois la perte silencieuse de fills sans identité et les exceptions sur les identifiants JSON non hachables; elle ne certifie pas la provenance d’une donnée. Le test `test_decisions_depuis_episodes_exige_une_identite_native_hashable` vérifie ces refus.
+
+
+### 2026-11-28 — Entrées du replay causal
+
+Le harnais replay/forward exige des séquences entières exactes, des timestamps positifs entiers, des prix médians réels, finis et positifs, et des timestamps de carnet entiers non négatifs. Un carnet dont l’horodatage est postérieur au signal est rejeté avec `FUTURE_BOOK` avant l’émission d’un fill; un carnet trop ancien reste `STALE`. Les booléens, chaînes et valeurs non finies ne sont pas convertis implicitement et donnent `NO_TRADE/SCHEMA`, sans exception ni calcul économique. Ces règles préservent la causalité et la reproductibilité du harnais; elles ne certifient pas la qualité d’un flux de marché et le résultat économique reste `UNMEASURABLE`. Tests adversariaux: `test_harnais_paper_refuse_un_carnet_horodate_dans_le_futur` et `test_harnais_paper_refuse_horodatages_et_prix_mal_types`.
+
+
+### 2026-11-28 — Symbole instrument natif
+
+Le harnais replay/forward ne met pas les noms de marché en majuscules. Il appelle `canonical_copy_vault_coin`, qui enlève les espaces extérieurs tout en conservant la casse et l’espace de noms natifs du venue. Les noms `kPEPE` et `KPEPE` ne sont pas fusionnés par normalisation locale. Cette règle évite de réétiqueter un instrument avant l’intention PAPER; le test `test_harnais_paper_preserve_le_symbole_natif_case_sensitive` couvre la conservation.
+
+
+### 2026-11-28 — Parité technique et autorisation de clôture
+
+Le reçu `build_copy_vault_e2e_receipt` peut prouver que le replay et le passage forward du harnais produisent le même scoreboard (`replay_forward_parity=true`, verdict `PROVEN_TECHNICAL`). Cette égalité technique ne permet ni clôture économique, ni clôture de campagne, ni promotion: `economic_verdict` reste `UNMEASURABLE` et `closure_allowed` reste toujours `false`. Les tests vérifient aussi qu’une parité positive n’est pas perdue par cette interdiction.
+
+
+### 2026-11-28 — Validation stricte du prix dans le reçu E2E
+
+Le constructeur de reçu du pipeline Copy-Vault valide le prix médian avec le même parseur numérique strict que le moteur: réel ou Decimal fini, hors booléen et chaîne, strictement positif. Un prix ambigu ou non positif rend l’événement non mesurable et empêche l’exécution des deux passages; la parité de deux refus ne suffit pas à certifier un reçu technique complet. Le test `test_copy_vault_e2e_receipt_rejects_ambiguous_or_nonpositive_mid` couvre booléen, texte, zéro et prix négatif.
+
+
+### 2026-11-28 — Refus des événements mal formés dans le reçu E2E
+
+Le constructeur de reçu traite chaque élément d’entrée comme non fiable. Un élément qui n’est pas un objet mapping est comptabilisé comme `EVENT_n_INVALID`, ignoré, puis le reçu reste `UNMEASURABLE` si aucun événement exploitable ne subsiste; aucune exception ne doit transformer une entrée corrompue en panne silencieuse du harnais. Le test `test_copy_vault_e2e_receipt_rejects_non_mapping_event_without_exception` couvre ce refus.
+
+
+### 2026-11-28 — Portée du reçu technique isolé
+
+`ops.paper_pipeline_e2e.build_copy_vault_e2e_receipt` n’invoque pas le runtime PAPER actif. Le runtime en dépôt passe par `strategies.fusion_runtime` et `paper_trading.fusion_paper_engine_adapter`; le harnais `PipelineCanonique` vérifie uniquement sa propre parité replay/forward. Tout reçu de ce constructeur porte `evidence_scope=ISOLATED_TECHNICAL_HARNESS`, `production_runtime_executed=false`, `economic_verdict=UNMEASURABLE` et `closure_allowed=false`. Il ne doit pas servir de preuve d’intégration du runtime, de campagne, de forward économique ni de promotion.
+
+
+### 2026-11-28 — Plafonds PAPER face aux variables d’environnement
+
+Dans les adaptateurs Copy-Vault vers `PaperEngine`, `HYPERSMART_MAX_POSITION_USDT` et `HYPERSMART_MAX_TOTAL_EXPOSURE_USDT` peuvent resserrer les limites, mais ne les élargissent jamais. La capacité d’une admission est au plus le minimum entre l’exposition brute contractuelle, le cash PAPER actuellement disponible, le plafond individuel canonique et les valeurs configurées valides. Avec levier x1, marge et notionnel ont la même borne. Une limite d’environnement nulle, négative, non finie ou illisible produit le refus `PAPER_EXPOSURE_CONFIG_VIOLATION`; elle ne revient pas silencieusement au défaut. Les tests `test_copy_engine_cannot_expand_position_with_environment` et `test_copy_engine_fails_closed_on_invalid_environment_limit` couvrent les dépassements et refus.
+
+
+### 2026-11-28 — Disponibilité causale et clôture des agrégats Copy-Vault
+
+Une décision dérivée de plusieurs fills ne peut être disponible avant `max(t0, t_last, obs)`. Un `t_available` absent, non entier, incohérent ou antérieur à l’un de ces timestamps ne sert jamais de preuve; le calcul d’exploration retient une borne conservatrice qui inclut le reçu réellement observé lorsqu’il existe. L’entrée simulée attend également la fenêtre de regroupement `gap_ms` et le retard conservateur. Cette échéance estimée sert à l’exploration seulement.
+
+La réception du dernier fill présent dans un shard ne démontre pas que la somme finale de son groupe est connue : un fill supplémentaire peut encore rejoindre ce groupe avant la fermeture de `gap_ms`. La population de validation, le suivi forward et toute preuve de promotion exigent un champ `aggregation_closed_at_ms` produit à la clôture effective par un composant ayant observé le flux, un timestamp entier postérieur à tous les fills du groupe et `t_available` concordant. Un délai calculé ou une date de backfill ne remplace pas ce reçu.
+
+Le producteur actuel de la table de découverte ne fournit pas encore ce reçu; les fills dont la réception individuelle est connue restent donc des observations de recherche, sans preuve forward d’agrégat. Le verdict demeure `MORE_DATA`. Les données historiques ne sont pas réétiquetées comme clôturées et aucun shard n’est modifié. Le raccordement du reçu de clôture à un producteur de collecte existant reste un chantier ouvert.
+
+
+### 2026-11-28 — Complétude bornée du poll REST Copy-Vault
+
+Le poll REST distingue désormais la fin de pagination de la seule réception d'une page. Une réponse courte ou vide indique la fin de pagination pour la fenêtre demandée. Une réponse mal formée, une ligne sans timestamp/identité valide, un curseur sans progrès ou l'épuisement du plafond de pages marque le lot `INCOMPLETE`. Les lots incomplets n'émettent aucun fill et ne font pas avancer un watermark déjà initialisé; le collecteur applique son backoff par leader et expose les nombres de polls complets/incomplets, pages lues, erreurs et plafonds dans sa page de santé. Lors du tout premier bootstrap incomplet, seule une borne temporelle conservatrice est initialisée; les fills du snapshot ne sont pas émis.
+
+Chaque fill émis après une pagination complète conserve `poll_window_start_ms`, `poll_window_end_ms`, `poll_pages` et `poll_pagination_complete`. Ces champs attestent la réponse REST de cette requête seulement : ils ne prouvent pas à eux seuls que l'agrégat Copy-Vault est clos après `gap_ms`. Aucun reçu de poll sans nouveau fill ni champ `aggregation_closed_at_ms` n'est encore produit ou consommé; la preuve directe de clôture reste donc `MORE_DATA`. Si un leader reste au plafond ou sur un curseur bloqué, sa collecte est explicitement incomplète plutôt que présentée comme complète. Le correctif local ne redémarre aucun collecteur actif et ne modifie aucun shard.
+
+Validation technique au HEAD local `15528214cd6e85fdf32d4c2eb9656114de385ac6` : 134 tests ciblés réussis sur six modules (poll REST, cadence, watermark et découverte causale); Ruff passe sur les modules et tests modifiés. Ces tests ne constituent pas une validation économique ou une preuve de marché.
+
+
+### 2026-11-28 — Comparaison appariée des candidats gelés
+
+Le registre des candidats ne doit jamais déduire une amélioration économique de deux moyennes journalières dont le seul lien est le nom du segment. Une comparaison n'est mesurable que si les deux séries exactes portent le même reçu de comparaison, le même corpus/catalogue et inventaire SAFE, le même moteur et modèle économique, le même capital PAPER, la même fenêtre, le même nombre d'essais comptabilisés et le même index de journées UTC. Les PnL quotidiens doivent être présents en décimal exact pour chaque journée appariée; les coûts/funding doivent être mesurés des deux côtés. Les paramètres des deux politiques sont identifiés séparément par leur empreinte canonique, recalculée depuis les paramètres gelés.
+
+Une comparaison TRAIN appariée reste explicitement exploratoire et ne peut pas promouvoir. Les comparaisons validation/OOS peuvent documenter un challenger si les fenêtres indépendantes sont intactes et le calcul ajuste la multiplicité; elles ne constituent pas à elles seules un champion vérifié. Toute promotion exige en plus la preuve économique complète et un reçu forward PAPER direct, postérieur au gel et authentifié par une source réellement raccordée au collecteur et au ledger. Un digest fourni par l'appelant ne suffit pas à authentifier le reçu. Tant que ce producteur autoritatif n'existe pas, le forward reste non mesurable, le classement champion demeure fermé et l'absence de comparaison appariée est inscrite `UNMEASURABLE` sans réécrire les reçus historiques.
+
+Le fingerprint du chemin de replay doit inclure le modèle de funding actif. Ces gardes ne changent aucune hypothèse, ne réévaluent pas l'OOS après observation et ne constituent pas une preuve de marché ou de rentabilité.
+
+### 2026-11-28 — Frontières des épisodes, provenance d'ingestion et replay diagnostique
+
+Le driver historique MegaCablage doit découper TRAIN/OOS/segment historique récent par épisodes indivisibles, jamais par simple nombre de lignes. Les identifiants `episode_id`/`metaorder_id` explicites regroupent leurs événements même si d'autres flux s'intercalent. Sans ID explicite, les épisodes sont bornés par vault, instrument, sens, changement de sens et trou temporel; un événement explicitement identifié intercalé coupe le run implicite. Timestamps invalides ou identité de flux absente ne doivent pas être regroupés artificiellement. Si la granularité d'épisodes produit un segment vide ou trop court, le verdict reste insuffisant en données plutôt que de couper une position pour équilibrer les tailles.
+
+Le feed adapter Copy-Vault transmet les métadonnées de réception explicitement injectées par le collecteur (`received_at_ms`, temps monotone, connexion, séquence et identité stable/native) et les conserve dans l'événement pipeline. L'horodatage d'échange et celui de réception sont distincts; une métadonnée absente reste absente. La propagation ne prouve ni l'instant de décision ni la latence d'exécution. Tant que le producteur ne fournit pas un reçu de fermeture d'agrégat et que le replay ne modélise pas explicitement l'instant de décision puis celui d'exécution, un segment historique ne constitue ni un forward direct ni une preuve économique.
+
+Dans le chemin diagnostique MegaCablage, un mark ne modifie pas le ledger sans prix fini positif, timestamps d'échange/réception/décision cohérents, source, origine et fraîcheur dans la limite du contrat L2 PAPER. Les marks numériques dépourvus de preuve sont ignorés et motivés. Le runner restitue le statut économique et ses bloqueurs; funding absent, position non close, aucun fill ou mark inadmissible empêche l'admissibilité du PnL. Les defaults de capital et d'exposition proviennent du contrat central `PAPER_EQUITY_USD` / `MAX_GROSS_EXPOSURE_USD` (100 USD, x1). Cross-Venue reste désactivé. Les clés historiques `OOS` et `FORWARD` sont conservées pour compatibilité, mais le verdict indique `HISTORICAL_REPLAY_ONLY`, `forward_observed_live=false` et `promotion_allowed=false`; seul un reçu forward direct post-gel peut satisfaire le contrat de promotion.
+
+Validation locale ciblée du correctif : suites de sécurité PAPER, ledger, feed, runner, replay, segmentation d'épisodes et consommateurs diagnostiques; les résultats mesurent le logiciel seulement. Aucun résultat synthétique ou historique n'établit le PnL de Copy-Vault, aucune promotion n'est ouverte par ce driver, et aucun collecteur en cours n'est redémarré par cette modification.
+
+
+### 2026-11-28 — Calcul incrémental de l'historique causal des leaders
+
+Dans le tournoi Copy-Vault, la moyenne historique d'un leader ne contient que ses trades dont le signal est strictement antérieur au signal évalué et dont la clôture est strictement antérieure à ce dernier. Les signaux au même timestamp ne deviennent disponibles à l'historique qu'après le traitement du groupe. Les résultats précédents sont placés dans une file ordonnée par leur timestamp de sortie; une somme et un compte par leader sont avancés uniquement quand une clôture devient admissible. Cette optimisation évite de rescanner tout l'historique pour chaque signal. Elle ne change ni l'admission PAPER, ni les coûts, ni les règles de validation et ne constitue pas une preuve économique.
+
+
+### 2026-11-28 — Comptage explicite des essais dans le tournoi Copy-Vault
+
+L'évaluateur du tournoi Copy-Vault exige cost_model.family_trial_count sous forme d'entier Python strictement positif avant toute lecture du rapport de données. Une valeur absente, nulle, booléenne, flottante ou textuelle est refusée; elle ne devient jamais 1 par défaut. Le compte transmis doit inclure les essais pertinents préenregistrés, rejetés, échoués ou élagués des campagnes précédentes et courantes. L'évaluateur valide la forme du compte, pas son exhaustivité: tant que le producteur n'est pas lié à un registre exhaustif et authentifié, aucune correction de multiplicité calculée avec ce champ ne constitue une conclusion statistique finale.
+
+
+### 2026-11-28 — Verdict d'insuffisance de données du tournoi Copy-Vault
+
+Le verdict `REJECT` signifie qu'une hypothèse ou une politique admissible a été mesurée et réfutée, par exemple une caractéristique constante ou une sélection dont tous les trades sont réellement non finançables sous le contrat PAPER. Une absence de lignes TRAIN, de caractéristique causale, de comptabilité économique complète ou une erreur du ledger ne réfute pas l'hypothèse : l'expérience doit rester `BLOCKED`, avec métriques économiques nulles/non mesurées. Un mécanisme inconnu reste une erreur de spécification rejetée; il ne doit pas être confondu avec une source absente.
+
+Le raw report consommé actuellement par le tournoi local est un artefact PAPER valide de schéma, mais contient zéro trade; son audit intégré indique zéro fill historique/live, zéro méta-ordre causal et aucun carnet chargé. Une exécution de ce tournoi doit donc rester bloquée faute de TRAIN mesurable. Ce constat ne certifie ni l'inventaire global du dépôt ni d'autres rapports; il interdit uniquement de présenter ce rapport vide comme une réfutation ou une preuve économique. Aucun PnL n'est calculé depuis l'absence de lignes.
+
+Le registre append-only général vérifie actuellement 15 280 événements par son checkpoint/chaînage, dont 7 640 préinscriptions et 7 640 résultats sous la famille `copy_vault_decouverte`. Cette intégrité ne prouve pas que toutes les recherches Copy-Vault sont enregistrées ni que ce compte est exhaustif pour le tournoi `copy_vault_discovery_evaluator`. Ce dernier accepte encore le compte entier positif du contexte fourni et ne lit pas le registre; ce champ n'est donc qu'une validation de forme. Aucune statistique ajustée pour multiplicité provenant de ce chemin n'est une preuve valide tant qu'un producteur durable et son périmètre exhaustif ne sont pas raccordés.
+
+La recherche statique ne trouve pas d'appelant runtime de `copy_vault_discovery_evaluator` dans `src`, `tools` ou `.github`, et aucun `ExperimentSpec` JSON correspondant dans `config`, `tools` ou le laboratoire runtime. Le runner générique sait charger un évaluateur par nom de module, mais cette possibilité n'est pas une intégration en service. Ne pas lancer ni promouvoir ce tournoi en parallèle; le prochain travail d'architecture doit décider comment ses filtres rejoignent le moteur de découverte Copy-Vault existant, puis prouver la chaîne complète sur un dataset identifié et non vide.
+
+
+### 2026-11-28 — Identité du dataset pour le tournoi Copy-Vault
+
+Le rapport de campagne Copy-Vault porte désormais `dataset_provenance`, `dataset_fingerprint` et `data_cutoff_ms`; le manifeste des sources de caractéristiques inclut aussi `runtime/reports/datasets/SELECTION_PROVENANCE.json`. Le tournoi compare l'empreinte et la coupure UTC exacte du `ExperimentSpec` avant de reconstruire les features. Identité manquante, invalide ou différente donne `BLOCKED` sans PnL; une identité alignée ne rend pas à elle seule un jeu vide mesurable.
+
+Cette égalité lie le Spec à l'identifiant déclaré par le rapport; elle ne remplace pas la certification SAFE ni la vérification physique des SHA sources. Les manifestes `EDGE_SHA256_WITH_SIZE` demeurent des empreintes partielles et ne prouvent pas l'intégrité complète d'un shard. Le rapport local présent précède ces champs, ne porte aucun cutoff vérifiable et contient zéro trade: il ne peut pas alimenter ce tournoi. Le module reste en outre sans appelant runtime; l'intégration de recherche end-to-end est ouverte.
+
+
+### 2026-11-28 — Échantillons et mesures absentes dans le tournoi Copy-Vault
+
+Dans les sorties de `copy_vault_discovery_evaluator`, `sample_count` désigne le nombre de trades effectivement retenus par un replay PAPER achevé. Si l'identité des données, les caractéristiques, l'entrée économique ou la finalisation du ledger empêchent la mesure, `sample_count` vaut `null`; il ne vaut zéro que lorsqu'un replay réussi établit qu'aucun trade n'est finançable. Les nombres de lignes TRAIN et de lignes portant la caractéristique sont exposés séparément afin de distinguer couverture et échantillon économique. Une capacité d'entrée absente, non finie ou négative reste `null` dans le résumé; elle n'est pas imputée à zéro. Aucun de ces compteurs exploratoires ne vaut preuve OOS, forward ou de rentabilité.
+
+
+### 2026-11-28 — Phase gate for the TRAIN-only Copy-Vault discovery evaluator
+
+`tools.copy_vault_discovery_evaluator:evaluate` is a TRAIN-only pre-freeze filter tournament. It accepts only an experiment context whose phase is exactly `train_search`. Missing or different phase (`feasibility`, `walk_forward`, `oos`, `forward` or `certification`) returns `BLOCKED` before report/source reads; the generic experiment runner rejects the incompatible spec before changing compute policy or creating run artifacts. TRAIN-only output must never be relabelled as an OOS, forward or certification result.
+
+
+### 2026-11-28 — Validation des identités avant l’enrichissement causal
+
+Avant de calculer des caractéristiques entre trades, le tournoi valide chaque ligne brute : segment connu (`train`, `validation`, `oos` ou `forward`), timestamp signal entier positif, identité leader et actif non vides, direction entière strictement `-1` ou `1`. Une ligne invalide bloque l’évaluation avant enrichissement; les champs absents ne sont jamais remplacés par timestamp, actif, leader ou direction zéro. Le résultat est `BLOCKED` sans PnL. Cette validation empêche une ligne mal formée d’altérer le consensus, la rotation ou l’historique d’un autre trade.
+
+Toute ligne étiquetée `train` doit également se trouver dans les bornes inclusives `train_start_ms..train_end_ms` produites par le replay canonique dans `walk_forward.bounds`. Si les bornes manquent, sont invalides ou contredisent le timestamp d’une ligne TRAIN, le tournoi bloque avant l’enrichissement et ne rapporte aucun échantillon économique. Un simple libellé de segment ne constitue pas une preuve d’appartenance à TRAIN.
+
+Les résumés de sélection TRAIN exigent un nombre d’essais exact, entier et strictement positif, ainsi qu’un `family_alpha` fini strictement compris entre 0 et 0,5. Un compte absent, nul, négatif ou implicitement converti est une erreur de protocole et ne peut pas être ramené à un essai. L’alpha Bonferroni est calculé en décimal avec arrondi vers le bas avant conversion en flottant; aucun plancher numérique ne peut le relever. Si le seuil corrigé ne peut pas être représenté par un alpha flottant positif pris en charge, le calcul échoue fermé au lieu d’afficher une borne de confiance moins stricte. Le quantile normal certifié doit couvrir ce domaine et vérifier explicitement sa queue supérieure.
+
+
+### 2026-11-28 — Échéances ETA fixes et compte à rebours actualisé
+
+Une ETA d’étude dérivée d’un rapport conserve une échéance UTC fixe calculée depuis l’horodatage de ce rapport et le nombre de journées denses restant. À chaque rafraîchissement, le temps restant est `max(0, échéance - maintenant)`; la date cible ne doit pas être déplacée en recalculant `maintenant + journées_restantes × 24 h`. Les journées denses manquantes sont une borne conditionnelle, pas une durée déjà écoulée. Si l’horodatage de référence manque, afficher le nombre de journées denses restant et `ETA calendrier INCONNU`; si l’échéance est passée, demander une nouvelle étude au lieu d’afficher un compte à rebours nul comme prévision. Chaque ligne d’étude suit la même règle et se rafraîchit même lorsque le rapport source est conservé en cache.
+
+
+Les rapports d’étude d’une hypothèse explicitement listée dans `HORS_FAMILLE_COPYVAULT` sont rendus `DISABLED_BY_SCOPE` par ETA, sans échéance ni priorité d’action. Le verdict historique et son horodatage restent visibles, mais `PROMISING` ne constitue ni un statut actif, ni une approbation, ni une preuve économique. La liste ETA reste synchronisée avec le planificateur sans l’importer dans le chemin léger de l’écran.

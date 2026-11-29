@@ -9,8 +9,11 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.mega_cablage.replay_driver import (   # noqa: E402
-    episodes_indivisibles, separer_par_episodes, separer_temporel)
+from hl_observer.mega_cablage.replay_driver import (  # noqa: E402
+    episodes_indivisibles,
+    separer_par_episodes,
+    separer_temporel,
+)
 
 T = 1_700_000_000_000
 
@@ -29,6 +32,34 @@ def test_un_episode_explicite_reste_entier_dans_un_seul_segment():
         assert len(presence) == 1, (mo, presence)
     # rien n'est perdu ni dupliqué.
     assert sum(len(v) for v in segs.values()) == len(evs)
+
+
+def test_metaorder_explicite_reste_un_seul_episode_meme_si_des_fills_s_intercalent():
+    evs = [
+        {"metaorder_id": "MO-A", "coin": "BTC", "vault": "A", "signe": 1, "ts_ms": T},
+        {"metaorder_id": "MO-B", "coin": "ETH", "vault": "B", "signe": -1, "ts_ms": T + 1},
+        {"metaorder_id": "MO-A", "coin": "BTC", "vault": "A", "signe": 1, "ts_ms": T + 2},
+    ]
+
+    episodes = episodes_indivisibles(evs)
+    mo_a = [episode for episode in episodes if any(event.get("metaorder_id") == "MO-A" for event in episode)]
+
+    assert len(mo_a) == 1
+    assert sum(event.get("metaorder_id") == "MO-A" for event in mo_a[0]) == 2
+
+
+def test_episode_explicite_intercale_coupe_le_run_implicite_de_meme_coin():
+    evs = [
+        {"coin": "BTC", "vault": "A", "signe": 1, "ts_ms": T},
+        {"episode_id": "MO-CLOSE", "coin": "BTC", "vault": "A", "signe": -1, "ts_ms": T + 1},
+        {"coin": "BTC", "vault": "A", "signe": 1, "ts_ms": T + 2},
+    ]
+
+    episodes = episodes_indivisibles(evs)
+    implicit = [episode for episode in episodes if not any(event.get("episode_id") for event in episode)]
+
+    assert len(implicit) == 2
+    assert all(len(episode) == 1 for episode in implicit)
 
 
 def test_run_contigu_meme_direction_est_un_episode():

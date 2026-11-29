@@ -1,8 +1,8 @@
 """Scope des profils GitHub externes + double verrou de matérialisation.
 
 Objectif produit: le bus complet ("34 moteurs actifs") n'est plus le mode
-normal. Par défaut seuls les repos de la matrice de distillation sont évalués,
-et la matérialisation directe exige DEUX flags explicites.
+normal. Par défaut seuls les repos de la matrice de distillation sont évalués.
+La voie directe de recherche exige l'opt-in A/B et reste limitée à Copy-Vault.
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ def test_priority_matrix_repo_ids_exist_in_bridge_specs():
 def _direct_copy_order() -> dict:
     return {
         "order_id": "ord-lock-1",
-        "strategy_id": "ext_17_rezzecup_whale_wallet_mirror_copy_trader_profile",
+        "strategy_id": "copy_vault_rezzecup_whale_wallet_mirror_profile",
         "accepted": True,
         "paper_only": True,
         "real_execution": False,
@@ -143,6 +143,7 @@ def _direct_copy_order() -> dict:
         "metadata": {
             "source": "copy_conflict_resolver",
             "profile_family": "copy_trading",
+            "economic_family": "copy_vault",
             "edge_remaining_bps": 80.0,
             "signal_age_ms": 1_000.0,
             "leader_wallets_count": 4,
@@ -179,7 +180,7 @@ def test_single_flag_no_longer_materializes_direct_orders(monkeypatch):
     assert state.simulation_virtual_positions == {}
 
 
-def test_both_flags_allow_ab_research_materialization(monkeypatch):
+def test_both_flags_allow_ab_materialization_only_for_copy_vault(monkeypatch):
     monkeypatch.setenv("HYPERSMART_EXTERNAL_GITHUB_DIRECT_MATERIALIZATION", "1")
     monkeypatch.setenv("HYPERSMART_AB_RESEARCH_ACK", "1")
     monkeypatch.setenv("HYPERSMART_LEDGER_SCOPE", "EXPERIMENTAL")
@@ -194,3 +195,44 @@ def test_both_flags_allow_ab_research_materialization(monkeypatch):
     position = next(iter(state.simulation_virtual_positions.values()))
     assert position["paper_only"] is True
     assert position["external_action"] is False
+
+
+def test_explicit_ab_flags_cannot_materialize_a_disabled_economic_family(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_EXTERNAL_GITHUB_DIRECT_MATERIALIZATION", "1")
+    monkeypatch.setenv("HYPERSMART_AB_RESEARCH_ACK", "1")
+    monkeypatch.setenv("HYPERSMART_LEDGER_SCOPE", "EXPERIMENTAL")
+    order = _direct_copy_order()
+    order["strategy_id"] = "funding_delta_neutral_paper"
+    order["metadata"]["economic_family"] = "funding_carry"
+    runtime = _fusion_status_with_direct_order()
+    runtime["runtime"]["paper_orders"] = [order]
+    state = UiState()
+
+    report = apply_fusion_paper_orders_to_state(state, runtime, current_ms=1_000)
+
+    assert report["applied_count"] == 0
+    assert "STRATEGY_SCOPE_BLOCKED_FUNDING_CARRY" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
+    assert any(
+        row.get("reason") == "STRATEGY_SCOPE_BLOCKED_FUNDING_CARRY"
+        and row.get("paper_action_type") == "NO_TRADE"
+        for row in state.simulation_ledger_events
+    )
+
+
+def test_disabled_strategy_prefix_cannot_claim_copy_vault_family(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_EXTERNAL_GITHUB_DIRECT_MATERIALIZATION", "1")
+    monkeypatch.setenv("HYPERSMART_AB_RESEARCH_ACK", "1")
+    monkeypatch.setenv("HYPERSMART_LEDGER_SCOPE", "EXPERIMENTAL")
+    order = _direct_copy_order()
+    order["strategy_id"] = "funding_delta_neutral_paper"
+    order["metadata"]["economic_family"] = "copy_vault"
+    runtime = _fusion_status_with_direct_order()
+    runtime["runtime"]["paper_orders"] = [order]
+    state = UiState()
+
+    report = apply_fusion_paper_orders_to_state(state, runtime, current_ms=1_000)
+
+    assert report["applied_count"] == 0
+    assert "STRATEGY_SCOPE_BLOCKED_FAMILY_MISMATCH" in report["reasons"]
+    assert state.simulation_virtual_positions == {}

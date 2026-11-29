@@ -28,7 +28,8 @@ from typing import Any
 
 from hl_observer.backtesting.leader_quality_signal import SEUIL_LEADER_OFF_USD
 from hl_observer.backtesting.train_statistics import summarize_daily_values
-from hl_observer.economics.numeric import decimal_sum, decimal_value
+from hl_observer.contrat_paper import PAPER_EQUITY_USD, PAPER_LEVERAGE
+from hl_observer.economics.numeric import decimal_difference, decimal_sum, decimal_value
 from hl_observer.simulation.economic_freeze_registry import parameter_hash
 
 
@@ -207,3 +208,308 @@ def _segment_commun_le_plus_profond(
         if valeur_baseline is not None and valeur_candidat is not None:
             return segment, valeur_baseline, valeur_candidat
     return None, None, None
+
+
+def _paired_daily_comparison_receipt(
+    baseline: Mapping[str, Any], candidat: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compare exact UTC-day PnL only under one shared, explicit model contract.
+
+    Segment labels and aggregate means alone do not identify a paired experiment.
+    The caller must bind both results to the same dataset, source/cost/execution
+    code, paper contract, window, trial count, and complete UTC-day index.
+    TRAIN comparisons are explicitly exploratory and can never promote a champion.
+    """
+    missing = {
+        "schema_version": "hypersmart.copy_vault_paired_daily_comparison.v1",
+        "status": "UNMEASURABLE",
+        "reason": "MATCHED_COMPARISON_CONTRACT_MISSING",
+        "promotion_eligible": False,
+        "paper_read_only": True,
+        "real_execution": False,
+    }
+    if not isinstance(baseline, Mapping) or not isinstance(candidat, Mapping):
+        return {**missing, "reason": "COMPARISON_INPUT_INVALID"}
+    baseline_contracts = baseline.get("comparison_contracts")
+    candidate_contracts = candidat.get("comparison_contracts")
+    if not isinstance(baseline_contracts, Mapping) or not isinstance(
+        candidate_contracts, Mapping
+    ):
+        return missing
+
+    mismatch_reason = "MATCHED_COMPARISON_CONTRACT_MISSING"
+    for segment_name in ("forward", "oos", "validation", "train"):
+        baseline_contract = baseline_contracts.get(segment_name)
+        candidate_contract = candidate_contracts.get(segment_name)
+        if not isinstance(baseline_contract, Mapping) or not isinstance(
+            candidate_contract, Mapping
+        ):
+            continue
+        if dict(baseline_contract) != dict(candidate_contract):
+            mismatch_reason = "MATCHED_COMPARISON_CONTRACT_MISMATCH"
+            continue
+        contract = dict(candidate_contract)
+        if (
+            contract.get("schema_version")
+            != "hypersmart.copy_vault_paired_daily_contract.v1"
+            or contract.get("segment") != segment_name
+            or contract.get("promotion_eligible") is not False
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_CONTRACT_INVALID"
+            continue
+        hash_fields = (
+            "dataset_identity_sha256",
+            "engine_source_sha256",
+            "cost_model_sha256",
+            "execution_model_sha256",
+            "calendar_day_starts_ms_sha256",
+        )
+        if any(
+            not isinstance(contract.get(field), str)
+            or len(contract[field]) != 64
+            or any(char not in "0123456789abcdef" for char in contract[field])
+            for field in hash_fields
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_IDENTITY_INVALID"
+            continue
+        if (
+            decimal_value(contract.get("paper_capital_usd"))
+            != decimal_value(PAPER_EQUITY_USD)
+            or decimal_value(contract.get("paper_leverage"))
+            != decimal_value(PAPER_LEVERAGE)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_PAPER_CONTRACT_MISMATCH"
+            continue
+        trial_count = contract.get("trial_count")
+        start_ms = contract.get("window_start_ms")
+        end_ms = contract.get("window_end_ms")
+        if (
+            type(trial_count) is not int
+            or trial_count < 1
+            or type(start_ms) is not int
+            or type(end_ms) is not int
+            or start_ms < 0
+            or end_ms <= start_ms
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_WINDOW_INVALID"
+            continue
+
+        baseline_segment = baseline.get(segment_name)
+        candidate_segment = candidat.get(segment_name)
+        if not isinstance(baseline_segment, Mapping) or not isinstance(
+            candidate_segment, Mapping
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_SEGMENT_MISSING"
+            continue
+        if any(
+            row.get("start_ms") != start_ms or row.get("end_ms") != end_ms
+            for row in (baseline_segment, candidate_segment)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_WINDOW_MISMATCH"
+            continue
+        if any(
+            row.get("eligible") is not True
+            or row.get("economic_valuation_status") != "MEASURED_OR_NO_SETTLEMENT"
+            or row.get("paper_read_only") is not True
+            or row.get("real_execution") is not False
+            for row in (baseline_segment, candidate_segment)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_ECONOMIC_GATES_INVALID"
+            continue
+        if any(
+            not isinstance(row.get("funding_receipt"), Mapping)
+            or row["funding_receipt"].get("status")
+            not in {"MEASURED_ZERO_NO_SETTLEMENT_CROSSED", "MEASURED"}
+            for row in (baseline_segment, candidate_segment)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_FUNDING_UNMEASURABLE"
+            continue
+        if segment_name != "train" and any(
+            row.get("heldout_evaluated") is not True
+            or row.get("retuned_on_heldout") is not False
+            for row in (baseline_segment, candidate_segment)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_HELDOUT_INVALID"
+            continue
+        if segment_name == "forward":
+            # This comparison helper cannot authenticate the collector/PAPER-ledger
+            # authority. A caller-supplied receipt digest alone is not proof.
+            mismatch_reason = "MATCHED_COMPARISON_FORWARD_NOT_AUTHENTICATED"
+            continue
+        strategy_hashes = (
+            baseline.get("comparison_strategy_parameters_sha256"),
+            candidat.get("comparison_strategy_parameters_sha256"),
+        )
+        candidate_selection = candidat.get("selected_candidate")
+        candidate_freeze = (
+            candidate_selection.get("freeze")
+            if isinstance(candidate_selection, Mapping) else None
+        )
+        baseline_parameters = baseline.get("comparison_strategy_parameters")
+        candidate_parameters = candidat.get("comparison_strategy_parameters")
+        strategy_identity_valid = (
+            not any(
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)
+                for value in strategy_hashes
+            )
+            and isinstance(baseline_parameters, Mapping)
+            and isinstance(candidate_parameters, Mapping)
+            and isinstance(candidate_freeze, Mapping)
+            and isinstance(candidate_freeze.get("parameters"), Mapping)
+        )
+        if strategy_identity_valid:
+            try:
+                strategy_identity_valid = (
+                    dict(candidate_parameters) == dict(candidate_freeze["parameters"])
+                    and parameter_hash(dict(baseline_parameters)) == strategy_hashes[0]
+                    and parameter_hash(dict(candidate_parameters)) == strategy_hashes[1]
+                    and candidate_freeze.get("parameters_sha256") == strategy_hashes[1]
+                )
+            except (TypeError, ValueError, OverflowError):
+                strategy_identity_valid = False
+        if not strategy_identity_valid:
+            mismatch_reason = "MATCHED_COMPARISON_STRATEGY_IDENTITY_INVALID"
+            continue
+
+        baseline_stats = baseline_segment.get("calendar_day_statistics")
+        candidate_stats = candidate_segment.get("calendar_day_statistics")
+        if not isinstance(baseline_stats, Mapping) or not isinstance(
+            candidate_stats, Mapping
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_DAILY_STATISTICS_MISSING"
+            continue
+        if (
+            baseline_stats.get("status") != "MEASURABLE"
+            or candidate_stats.get("status") != "MEASURABLE"
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_DAILY_STATISTICS_UNMEASURABLE"
+            continue
+        baseline_days = baseline_stats.get("calendar_day_starts_ms")
+        candidate_days = candidate_stats.get("calendar_day_starts_ms")
+        baseline_values = baseline_stats.get("calendar_day_net_pnl_usd_exact_decimal")
+        candidate_values = candidate_stats.get("calendar_day_net_pnl_usd_exact_decimal")
+        if (
+            not isinstance(baseline_days, list)
+            or not baseline_days
+            or baseline_days != candidate_days
+            or contract.get("calendar_day_starts_ms_sha256")
+            != _canonical_json_sha256(baseline_days)
+            or type(baseline_stats.get("calendar_day_count")) is not int
+            or baseline_stats["calendar_day_count"] != len(baseline_days)
+            or type(candidate_stats.get("calendar_day_count")) is not int
+            or candidate_stats["calendar_day_count"] != len(candidate_days)
+            or not isinstance(baseline_values, list)
+            or not isinstance(candidate_values, list)
+            or len(baseline_values) != len(baseline_days)
+            or len(candidate_values) != len(candidate_days)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_DAY_INDEX_MISMATCH"
+            continue
+        day_ms = 86_400_000
+        if (
+            any(
+                type(day) is not int or day < 0 or day % day_ms != 0
+                for day in baseline_days
+            )
+            or baseline_days != sorted(set(baseline_days))
+            or any(
+                current - previous != day_ms
+                for previous, current in zip(
+                    baseline_days, baseline_days[1:], strict=False
+                )
+            )
+            or any(day < start_ms or day + day_ms > end_ms for day in baseline_days)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_DAY_COVERAGE_INVALID"
+            continue
+        if any(
+            not isinstance(value, str)
+            or decimal_value(value) is None
+            or not decimal_value(value).is_finite()
+            for value in (*baseline_values, *candidate_values)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_DAILY_VALUE_INVALID"
+            continue
+
+        baseline_decimals = [decimal_value(value) for value in baseline_values]
+        candidate_decimals = [decimal_value(value) for value in candidate_values]
+        differences = [
+            decimal_difference(candidate_value, baseline_value)
+            for baseline_value, candidate_value in zip(
+                baseline_decimals, candidate_decimals, strict=True
+            )
+        ]
+        baseline_total = decimal_sum(baseline_decimals)
+        candidate_total = decimal_sum(candidate_decimals)
+        difference_total = decimal_sum(differences)
+        if (
+            baseline_total is None
+            or candidate_total is None
+            or difference_total is None
+            or any(value is None for value in differences)
+        ):
+            mismatch_reason = "MATCHED_COMPARISON_AGGREGATE_INVALID"
+            continue
+        baseline_mean = baseline_total / Decimal(len(baseline_days))
+        candidate_mean = candidate_total / Decimal(len(candidate_days))
+        mean_difference = difference_total / Decimal(len(baseline_days))
+        try:
+            lcb_summary = summarize_daily_values(
+                [float(value) for value in differences], trial_count=trial_count
+            )
+        except (TypeError, ValueError, OverflowError):
+            mismatch_reason = "MATCHED_COMPARISON_STATISTICS_INVALID"
+            continue
+        lcb = decimal_value(lcb_summary.get("daily_mean_lcb_usd_exact_decimal"))
+        return {
+            "schema_version": "hypersmart.copy_vault_paired_daily_comparison.v1",
+            "status": (
+                "PAIRED_TRAIN_EXPLORATORY"
+                if segment_name == "train"
+                else "PAIRED_HELDOUT"
+            ),
+            "reason": None,
+            "segment": segment_name,
+            "paired_day_count": len(baseline_days),
+            "trial_count": trial_count,
+            "baseline_daily_mean_net_pnl_usd_exact_decimal": format(
+                baseline_mean, "f"
+            ),
+            "candidate_daily_mean_net_pnl_usd_exact_decimal": format(
+                candidate_mean, "f"
+            ),
+            "daily_mean_improvement_usd_exact_decimal": format(
+                mean_difference, "f"
+            ),
+            "daily_mean_improvement_lcb_usd_exact_decimal": (
+                format(lcb, "f") if lcb is not None else None
+            ),
+            "baseline_strategy_parameters_sha256": baseline.get(
+                "comparison_strategy_parameters_sha256"
+            ),
+            "candidate_strategy_parameters_sha256": candidat.get(
+                "comparison_strategy_parameters_sha256"
+            ),
+            "comparison_contract_sha256": _canonical_json_sha256(contract),
+            "same_dataset_costs_execution_and_window": True,
+            "paper_capital_usd": contract["paper_capital_usd"],
+            "paper_leverage": contract["paper_leverage"],
+            "promotion_eligible": False,
+            "promotion_block_reason": "AUTHENTICATED_FROZEN_FORWARD_RECEIPT_REQUIRED",
+            "paper_read_only": True,
+            "real_execution": False,
+        }
+    return {**missing, "reason": mismatch_reason}
+
+
+def _canonical_json_sha256(value: object) -> str:
+    import hashlib
+    import json
+
+    payload = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()

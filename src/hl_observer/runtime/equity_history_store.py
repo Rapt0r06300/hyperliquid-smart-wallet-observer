@@ -43,6 +43,7 @@ def append_equity_point(
     starting_equity_usdt: float | None = None,
     session_id: str | None = None,
     accounting_status: str | None = None,
+    strategy_family: str | None = None,
     runtime_data_dir: str | Path | None = None, max_points: int = DEFAULT_MAX_POINTS,
 ) -> None:
     """Ajoute un point d'equity sans inventer un PnL ou une baseline."""
@@ -51,6 +52,7 @@ def append_equity_point(
         equity = finite_number(equity_usdt)
         pnl = finite_number(pnl_usdc)
         starting = finite_number(starting_equity_usdt)
+        family = str(strategy_family).strip().lower() if strategy_family is not None else None
         if timestamp <= 0 or equity is None:
             return
         d = _dir(runtime_data_dir)
@@ -65,6 +67,7 @@ def append_equity_point(
                     round(starting, 6) if starting is not None and starting > 0 else None
                 ),
                 "session_id": str(session_id) if session_id else None,
+                "strategy_family": family or None,
                 "accounting_status": str(
                     accounting_status
                     or ("MEASURABLE" if pnl is not None else "BASELINE_UNMEASURABLE")
@@ -112,6 +115,11 @@ def read_equity_points(*, max: int = 600, runtime_data_dir: str | Path | None = 
                         "pnl": pnl,
                         "starting_equity_usdt": starting,
                         "session_id": o.get("session_id"),
+                        "strategy_family": (
+                            str(o.get("strategy_family")).strip().lower()
+                            if isinstance(o.get("strategy_family"), str) and o.get("strategy_family").strip()
+                            else None
+                        ),
                         "accounting_status": str(
                             o.get("accounting_status")
                             or ("MEASURABLE" if pnl is not None else "BASELINE_UNMEASURABLE")

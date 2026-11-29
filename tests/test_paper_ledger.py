@@ -95,6 +95,69 @@ def test_open_position_rejects_quantity_notional_mismatch_without_economic_mutat
     assert ledger.turnover_usdc == 0.0
 
 
+def test_paper_ledger_refuses_reopening_above_capital_remaining_after_realized_loss():
+    ledger = PaperLedger(starting_balance_usdc=100.0)
+    opened = ledger.open_position(
+        coin="BTC", side="LONG", notional_usdc=100.0, fill_price=100.0,
+        timestamp_ms=1, fee_bps=0.0,
+    )
+    closed = ledger.reduce_or_close(
+        coin="BTC", side="LONG", quantity=1.0, fill_price=50.0,
+        timestamp_ms=2, fee_bps=0.0,
+    )
+
+    assert opened.event_type == PaperEventType.POSITION_OPENED
+    assert closed.event_type == PaperEventType.POSITION_CLOSED
+    assert ledger.cash_balance_usdc == 50.0
+    rejected = ledger.open_position(
+        coin="ETH", side="LONG", notional_usdc=100.0, fill_price=100.0,
+        timestamp_ms=3, fee_bps=0.0,
+    )
+
+    assert rejected.event_type == PaperEventType.NO_TRADE
+    assert rejected.reason == "CAPITAL_AVAILABLE_EXCEEDED"
+    assert ledger.positions == {}
+    assert ledger.capital_snapshot().gross_exposure_usd == 0.0
+    assert ledger.capital_snapshot().free_cash_usd == 50.0
+
+
+def test_paper_ledger_refuses_simultaneous_positions_above_account_equity():
+    ledger = PaperLedger(starting_balance_usdc=100.0)
+    first = ledger.open_position(
+        coin="BTC", side="LONG", notional_usdc=60.0, fill_price=100.0,
+        timestamp_ms=1, fee_bps=0.0,
+    )
+    second = ledger.open_position(
+        coin="ETH", side="LONG", notional_usdc=50.0, fill_price=100.0,
+        timestamp_ms=2, fee_bps=0.0,
+    )
+
+    assert first.event_type == PaperEventType.POSITION_OPENED
+    assert second.event_type == PaperEventType.NO_TRADE
+    assert second.reason == "CAPITAL_AVAILABLE_EXCEEDED"
+    assert ledger.capital_snapshot().gross_exposure_usd == 60.0
+    assert ledger.capital_snapshot().free_cash_usd == 40.0
+
+
+def test_paper_ledger_refuses_new_risk_above_marked_equity_after_unrealized_loss():
+    ledger = PaperLedger(starting_balance_usdc=100.0)
+    ledger.open_position(
+        coin="BTC", side="LONG", notional_usdc=50.0, fill_price=100.0,
+        timestamp_ms=1, fee_bps=0.0,
+    )
+    ledger.mark_to_market({"BTC": 80.0}, timestamp_ms=2)
+
+    rejected = ledger.open_position(
+        coin="ETH", side="LONG", notional_usdc=50.0, fill_price=100.0,
+        timestamp_ms=3, fee_bps=0.0,
+    )
+
+    assert rejected.event_type == PaperEventType.NO_TRADE
+    assert rejected.reason == "CAPITAL_AVAILABLE_EXCEEDED"
+    assert ledger.capital_snapshot().gross_exposure_usd == 50.0
+    assert ledger.equity_usdc == 90.0
+
+
 def test_missing_current_mark_is_diagnostic_only_and_blocks_strict_pnl():
     ledger = PaperLedger(starting_balance_usdc=1000.0)
     ledger.open_position(

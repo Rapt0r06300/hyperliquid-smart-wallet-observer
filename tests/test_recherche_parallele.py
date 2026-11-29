@@ -10,15 +10,15 @@ from __future__ import annotations
 import inspect
 
 
-def test_remplir_en_parallele_lance_chaque_module_et_collecte(tmp_path):
-    """Chaque module part dans un VRAI sous-processus et son résultat est collecté. Sur données
-    vides : statut honnête (INSUFFISANT), jamais un faux vert."""
+def test_remplir_en_parallele_ne_lance_que_copy_et_refuse_le_scope_desactive(tmp_path):
+    """Les noms historiques désactivés reçoivent un refus sans créer de sous-processus."""
     from hl_observer.backtesting.recherche_parallele import remplir_en_parallele
     resultats: dict = {}
     remplir_en_parallele(tmp_path, 5.0, 1, ["carry", "copy"], resultats)
     assert set(resultats) == {"carry", "copy"}
-    for r in resultats.values():
-        assert isinstance(r, dict) and r.get("statut") in ("INSUFFISANT", "ERREUR")
+    assert resultats["carry"]["statut"] == "DISABLED_BY_SCOPE"
+    assert resultats["carry"]["fail_closed"] is True
+    assert resultats["copy"]["statut"] == "INSUFFISANT"
 
 
 def test_JAMAIS_de_ProcessPool_dans_la_recherche_parallele():

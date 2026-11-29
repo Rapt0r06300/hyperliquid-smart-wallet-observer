@@ -8,9 +8,10 @@ Plus les lanes de scope : selection_session, multi_session_aggrege, suite_histor
 """
 from __future__ import annotations
 
-from typing import Callable, Mapping, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 
-from . import calibration, cross_venue_exec, leakage, master, normalization, session
+from . import calibration, leakage, master, normalization, session
 from . import replay_parite as replay
 
 
@@ -21,9 +22,14 @@ def selection_session(sessions: Sequence[Mapping], *, min_events: int = 1) -> li
 
 def multi_session_aggrege(rapports: Sequence[Mapping]) -> dict:
     """Agrege PnL net / couts / fills sur plusieurs sessions (AUD-063 analyse cumulative)."""
+    pnl_values = [rapport.get("pnl_net_usd") for rapport in rapports]
+    pnl_known = all(isinstance(value, (int, float)) and math.isfinite(value) for value in pnl_values)
+    costs = [rapport.get("couts_usd") for rapport in rapports]
+    costs_known = all(isinstance(value, (int, float)) and math.isfinite(value) for value in costs)
     return {"n_sessions": len(rapports),
-            "pnl_net_usd": round(sum(r.get("pnl_net_usd", 0.0) for r in rapports), 6),
-            "couts_usd": round(sum(r.get("couts_usd", 0.0) for r in rapports), 6),
+            "status": "MEASURED" if pnl_known and costs_known else "UNMEASURABLE",
+            "pnl_net_usd": round(sum(pnl_values), 6) if pnl_known else None,
+            "couts_usd": round(sum(costs), 6) if costs_known else None,
             "positions": sum(len(r.get("positions", [])) for r in rapports)}
 
 
@@ -48,18 +54,24 @@ def run_session_validee(fixtures: Mapping, *, root: str, conn, ts: float = 1000.
     lignes = fixtures.get("records", [])
     par = replay.parite_live_replay(lignes, replay.rejouer(lambda x: x, lignes))
     coh = replay.coherence_fast_exact(replay.fast_screen(lignes), replay.exact_replay(lignes))
-    eq = rap["equity_usd"]
-    recon = replay.reconcilier_5_vues(eq, eq, eq, eq, eq)
+    vues = fixtures.get("equity_views")
+    required_views = {"moteur", "ledger", "store", "api", "ui"}
+    if isinstance(vues, Mapping) and set(vues) == required_views and all(
+            isinstance(value, (int, float)) and math.isfinite(value) for value in vues.values()):
+        recon = replay.reconcilier_5_vues(
+            vues["moteur"], vues["ledger"], vues["store"], vues["api"], vues["ui"])
+        recon["status"] = "CHECKED"
+    else:
+        recon = {"coherent": None, "ecarts": {}, "vues": None, "status": "UNMEASURABLE",
+                 "reason": "cinq vues indépendantes d'equity absentes ou invalides"}
 
     # 4) calibration a partir de mesures
     calib = calibration.parametres_calibres(fixtures.get("quotes", []), fixtures.get("fills", []),
                                             fixtures.get("latences", []))
 
-    # 5) cross-venue : une jambe manquee -> unwind + residuel expose
-    cv = cross_venue_exec.executer_paire(
-        {"venue": "bybit", "symbole": "BTCUSDT", "side": "buy", "notionnel": 100.0},
-        {"venue": "okx", "symbole": "BTCUSDT", "side": "sell", "notionnel": 100.0},
-        fill_a=100.0, fill_b=0.0, timeout_b=True)
+    # 5) famille historique conservée mais interdite par le scope économique canonique.
+    cv = {"status": "DISABLED_BY_SCOPE", "executed": False,
+          "reason": "cross_venue_dislocation n'est pas dans le périmètre Copy-Vault actif"}
 
     # 6) session COMPLETE + hash
     sess = session.Session(fixtures.get("session_id", "s1"), ts=ts)
@@ -71,8 +83,12 @@ def run_session_validee(fixtures: Mapping, *, root: str, conn, ts: float = 1000.
                                           fixtures.get("forward_idx", [4, 5]))
     gel = leakage.geler_finalistes(fixtures.get("finalistes", ["cfg_a"]))
 
+    technique_ok = (par["parite"] and coh["coherent"] and manifest["statut"] == "COMPLETE"
+                    and not fuite["fuite"] and cv["executed"] is False)
     return {"pipeline": {"intents": out["intents"], "fills": out["fills"], "refus": out["refus"]},
             "rapport": rap, "parite": par, "coherence_fast_exact": coh, "reconciliation_5_vues": recon,
             "calibration": calib, "cross_venue": cv, "session": manifest, "fuite": fuite, "gel": gel,
-            "verdict_chaine_ok": (par["parite"] and coh["coherent"] and recon["coherent"]
-                                  and manifest["statut"] == "COMPLETE" and not fuite["fuite"])}
+            "verdict_technique_ok": technique_ok,
+            # Alias historique : valide uniquement le chemin technique, jamais la rentabilité.
+            "verdict_chaine_ok": technique_ok,
+            "verdict_economique": "UNMEASURABLE"}

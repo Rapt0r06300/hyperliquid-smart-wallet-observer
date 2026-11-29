@@ -37,10 +37,26 @@ def remplir_en_parallele(root: str | Path, budget_s: float | None, max_essais: i
 
     Retourne `resultats` (mêmes clés que la recherche séquentielle). Un module dont le
     sous-processus n'écrit rien (crash, timeout) devient ERREUR — jamais un faux résultat."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+
     base = Path(root) / "runtime" / "replay"
     base.mkdir(parents=True, exist_ok=True)
     lances = []
-    for strat in modules:
+    modules_autorises: list[tuple[str, str]] = []
+    for requested in modules:
+        strat = str(requested).strip().lower()
+        if strat in {"copy", "copy_vault"}:
+            modules_autorises.append((strat, "copy_vault"))
+            continue
+        try:
+            require_active_strategy(strat)
+        except ValueError as exc:
+            resultats[strat or "unknown"] = {
+                "statut": "DISABLED_BY_SCOPE", "strategie": strat or "unknown",
+                "motif": str(exc), "essais": [], "promus": [],
+                "paper_pnl": False, "fail_closed": True,
+            }
+    for strat, famille in modules_autorises:
         out = base / ("_par_%s.json" % strat)
         log = base / ("_par_%s.log" % strat)
         try:
@@ -48,7 +64,8 @@ def remplir_en_parallele(root: str | Path, budget_s: float | None, max_essais: i
         except OSError:
             import logging as _lg  # panne rendue VISIBLE (interdiction des except:pass muets)
             _lg.getLogger(__name__).debug("exception ignoree volontairement ici", exc_info=True)
-        code = _GABARIT.format(root=str(root), strat=strat, me=max_essais, bs=budget_s, out=str(out))
+        code = _GABARIT.format(root=str(root), strat=famille, me=max_essais,
+                               bs=budget_s, out=str(out))
         fh = open(log, "w", encoding="utf-8")
         # MEME FAMILLE QUE rattrapage_complet.py, CORRIGEE LE MEME JOUR (20/11/2026), mais
         # ici MULTIPLIEE PAR LA BOUCLE : le journal etait ouvert AVANT `Popen`, et les

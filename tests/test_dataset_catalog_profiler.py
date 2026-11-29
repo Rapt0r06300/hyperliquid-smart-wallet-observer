@@ -54,3 +54,37 @@ def test_render_markdown_reste_lisible(tmp_path: Path) -> None:
     assert "Familles" in text
     assert "Extensions" in text
     assert "ne supprime et ne trie rien" in text
+
+
+def test_profile_manifest_garde_les_200_plus_gros_avec_un_ordre_stable(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "manifest.jsonl.gz"
+    rows = [
+        {
+            "relative_path": f"runtime/data/famille/shard_{index:04d}.jsonl",
+            "size": index % 11,
+            "mtime_ns": index,
+        }
+        for index in range(750)
+    ]
+    rows.extend(
+        {
+            "relative_path": "runtime/data/famille/duplicate.jsonl",
+            "size": 10,
+            "mtime_ns": 0,
+        }
+        for _ in range(3)
+    )
+    _write_manifest(manifest, rows)
+
+    largest = profile_manifest(manifest)["largest_files"]
+    expected = sorted(
+        ((int(row["size"]), str(row["relative_path"])) for row in rows),
+        reverse=True,
+    )[:200]
+
+    assert largest == [
+        {"relative_path": path, "bytes": size, "gib": round(size / (1024**3), 4)}
+        for size, path in expected
+    ]

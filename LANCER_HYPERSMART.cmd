@@ -462,12 +462,9 @@ REM CORRECTIF AUDIT 2026-11-06 : 20 positions x 40$ min = 800$ >> 100$ d'exposit
 REM Seules 2 positions de 50$ tiennent dans 100$ d'expo. On aligne a 2 (realiste).
 REM Pour augmenter les slots : relever MAX_TOTAL_EXPOSURE_USDT proportionnellement.
 set "HYPERSMART_MAX_OPEN_POSITIONS=2"
-REM LEVIER de simulation: 5x = realisme perp Hyperliquid (demande Flo 2026-07-08: "pas que des
-REM centimes, comme le marche reel"). notional = marge x levier -> $40 de marge = $200 d'expo.
-REM PnL = notional x variation. HONNETE: le stop catastrophe (180 bps) plafonne la perte a ~9%%
-REM Levier aligne sur 3x partout (backtest + runtime) conformement a la roadmap v10.
-REM 1x insuffisant pour couvrir les frais, 10x trop risque pour 350$. 3x = equilibre.
-set "HYPERSMART_SIMULATION_LEVERAGE=3"
+REM Contrat Copy-Vault : capital PAPER de 100 USD, levier x1, exposition brute max 100 USD.
+REM Un autre levier est refuse par les chemins economiques officiels.
+set "HYPERSMART_SIMULATION_LEVERAGE=1"
 REM LAISSER COURIR (demande Flo): on coupe le quality-guard qui fermait les positions a ~0.15%%
 REM (elles n'atteignaient jamais leur SL/TP 1.2-1.6%%). Desormais SL/TP + sortie du leader gouvernent
 REM -> on capture le VRAI mouvement du marche, pas du bruit. Reversible (=1 pour re-activer).

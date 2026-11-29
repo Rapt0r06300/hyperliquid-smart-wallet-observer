@@ -21,9 +21,7 @@ from hl_observer.simulation.cost_components import decompose_execution
 
 def test_profile_is_the_single_paper_contract() -> None:
     profile = paper_profile()
-    # Le montant n'est PAS ecrit ici : ce qui compte est qu'il n'en existe qu'UN.
-    # `== 350.0` aurait ete a reecrire a chaque changement de contrat, et c'est exactement
-    # ce qui avait fige l'ancien capital au passage precedent (200 -> 350).
+    # Les tests restent liés au contrat courant au lieu de figer un capital historique.
     assert profile.capital_usd == PAPER_EQUITY_USD
     assert profile.leverage == PAPER_LEVERAGE == 1.0
     assert profile.target_net_usd_per_day == PAPER_TARGET_NET_USD_PER_DAY == 5.0
@@ -34,7 +32,7 @@ def test_profile_is_the_single_paper_contract() -> None:
     assert profile.as_dict()["real_execution"] is False
 
     runtime = profile.as_dict()
-    assert RUNTIME_PAPER_LEVERAGE == 10.0
+    assert RUNTIME_PAPER_LEVERAGE == PAPER_LEVERAGE
     assert RUNTIME_PAPER_MAX_POSITION_USD == 50.0
     assert RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD == 100.0
     assert RUNTIME_PAPER_MAX_OPEN_POSITIONS == 20

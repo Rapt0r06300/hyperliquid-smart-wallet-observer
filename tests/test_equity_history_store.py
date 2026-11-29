@@ -46,3 +46,16 @@ def test_missing_baseline_preserves_unmeasurable_pnl(tmp_path):
     assert point["pnl"] is None
     assert point["starting_equity_usdt"] is None
     assert point["accounting_status"] == "BASELINE_UNMEASURABLE"
+
+
+def test_strategy_family_is_persisted_for_scope_filtering(tmp_path):
+    append_equity_point(
+        timestamp_ms=2_000,
+        equity_usdt=101.0,
+        pnl_usdc=1.0,
+        starting_equity_usdt=100.0,
+        strategy_family="copy_vault",
+        runtime_data_dir=tmp_path,
+    )
+    point = read_equity_points(runtime_data_dir=tmp_path)[0]
+    assert point["strategy_family"] == "copy_vault"

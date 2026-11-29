@@ -254,8 +254,16 @@ def run_experiment(
             returned["cache_hit"] = True
             return returned
 
-    compute_policy = _configure_cpu_first_local_compute()
     evaluator = resolve_evaluator(spec)
+    if (
+        evaluator.__module__ == "tools.copy_vault_discovery_evaluator"
+        and evaluator.__name__ == "evaluate"
+        and spec.phase != "train_search"
+    ):
+        raise SpecValidationError(
+            "Copy-Vault discovery evaluator is TRAIN-only; phase must be train_search"
+        )
+    compute_policy = _configure_cpu_first_local_compute()
     run_optimizer = optimizer or _default_optimizer()
     max_wall_seconds = spec.budget.get("max_wall_seconds")
     optimizer_kwargs: dict[str, Any] = {}

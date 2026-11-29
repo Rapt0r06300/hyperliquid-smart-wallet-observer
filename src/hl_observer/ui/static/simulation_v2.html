@@ -7,7 +7,7 @@
 <style>
   :root{
     --bg:#0b0f14; --panel:#121821; --panel2:#0f141c; --line:#1e2733;
-    --txt:#e8eef5; --muted:#8aa0b6; --green:#1fd18b; --red:#ff5a6a; --accent:#39c0ed;
+    --txt:#e8eef5; --muted:#8aa0b6; --green:#1fd18b; --red:#ff5a6a; --orange:#f0a43a; --accent:#39c0ed;
   }
   *{box-sizing:border-box;overflow-anchor:none}
   html{min-height:100%;overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:stable both-edges;overflow-anchor:none}
@@ -71,7 +71,7 @@
   <header>
     <div>
       <div class="title">Simulation copy-trading <span style="color:var(--accent)">Hyperliquid</span></div>
-      <div class="sub">Le solde démarre à 1000 $. Il bouge selon les décisions du bot, aux vrais prix du marché.</div>
+      <div class="sub">Capital paper de référence : 100 $. Le solde s’affiche seulement quand toutes les positions ont un cours frais.</div>
     </div>
     <div class="badges">
       <span class="badge ok" id="bStatus">Lecture seule</span>
@@ -82,8 +82,8 @@
   </header>
 
   <div class="cards">
-    <div class="card"><div class="lbl">Solde</div><div class="val" id="mSolde">1000 $</div></div>
-    <div class="card"><div class="lbl">Gain / perte</div><div class="val" id="mPnl">+0,00 $</div></div>
+    <div class="card"><div class="lbl">Solde paper</div><div class="val" id="mSolde">Indisponible</div></div>
+    <div class="card"><div class="lbl">Gain / perte</div><div class="val" id="mPnl">Indisponible</div></div>
     <div class="card"><div class="lbl">Trades gagnants</div><div class="val" id="mWins">0 / 0</div></div>
     <div class="card"><div class="lbl">Taux de réussite</div><div class="val" id="mWr">—</div></div>
   </div>
@@ -164,7 +164,10 @@ const TICK_MIN_MS=350;       // cadence cible du tick leger (PnL mark-to-market)
 const TICK_MAX_MS=900;       // backoff court si le serveur est occupe
 const GRAPH_VISIBLE_MS=120000; // fenetre live visible, l'historique reste conserve
 const GRAPH_MIN_USD_RANGE=8.0; // evite qu'un mouvement de quelques cents ressemble a un pic geant
+const PAPER_STARTING_EQUITY_USD=100;
 let equityHist=[];           // {t, equity}
+let activeStartingEquityUsd=PAPER_STARTING_EQUITY_USD;
+let equityValuationAvailable=false;
 let lastGood=null;
 let backendOfflineSince=0;
 let statusConsecutiveFailures=0;
@@ -172,16 +175,16 @@ let lastTick=null;
 let tickInFlight=false;
 let tickBackoffMs=TICK_MIN_MS;
 let lastServerTickAt=0;
-let lastServerEquity=1000;
-let targetEquity=1000;
+let lastServerEquity=PAPER_STARTING_EQUITY_USD;
+let targetEquity=PAPER_STARTING_EQUITY_USD;
 let targetPnl=0;
-let displayEquity=1000;
+let displayEquity=PAPER_STARTING_EQUITY_USD;
 let displayPnl=0;
 let lastEquityPointAt=0;
 let lastAnimAt=0;
 let mousePoint=null;
-let viewLo=998;
-let viewHi=1002;
+let viewLo=PAPER_STARTING_EQUITY_USD-2;
+let viewHi=PAPER_STARTING_EQUITY_USD+2;
 let lastVisualPointAt=0;
 let lastScanHtml="";
 let lastDetailsHtml="";
@@ -203,6 +206,38 @@ const SCAN_RENDER_MIN_MS=1500;
 
 function fmtUsd(v){const n=Number(v||0);const s=n>0?"+":"";return s+n.toFixed(2)+" $";}
 function fmtBal(v){return Number(v||0).toFixed(2)+" $";}
+function knownMoney(value){if(value===null||value===undefined||value===""||typeof value==="boolean")return null;const n=Number(value);return Number.isFinite(n)?n:null;}
+function fmtKnownUsd(value){const n=knownMoney(value);return n===null?"Indisponible":fmtUsd(n);}
+function fmtKnownBal(value){const n=knownMoney(value);return n===null?"Indisponible":fmtBal(n);}
+function equityValuesAvailable(status){
+  const s=status||{};
+  const nested=s.equity||{};
+  const valuation=s.equity_valuation_status||nested.valuation_status||"UNKNOWN";
+  const equity=knownMoney(s.equity_usdt!=null?s.equity_usdt:nested.current_equity_usdt);
+  const pnl=knownMoney(s.net_pnl_usdt!=null?s.net_pnl_usdt:nested.current_pnl_usdc);
+  return valuation!=="UNAVAILABLE"&&s.backend_offline!==true&&equity!==null&&pnl!==null?{available:true,equity,pnl}:{available:false,equity:null,pnl:null};
+}
+function rememberStartingEquity(status){
+  const nested=(status&&status.equity)||{};
+  const start=knownMoney(status&&status.starting_equity_usdt!=null?status.starting_equity_usdt:nested.starting_equity_usdt);
+  if(start!==null&&start>0)activeStartingEquityUsd=start;
+}
+function applyEquityStatus(status){
+  rememberStartingEquity(status);
+  const values=equityValuesAvailable(status);
+  if(status&&status.backend_offline!==true)lastServerTickAt=Date.now();
+  equityValuationAvailable=values.available;
+  if(!values.available){
+    updateLiveCards(null,null);
+    return false;
+  }
+  lastServerEquity=values.equity;
+  targetEquity=values.equity;
+  targetPnl=values.pnl;
+  if(!equityHist.length){displayEquity=values.equity;displayPnl=values.pnl;}
+  recordServerEquityPoint(values.equity,Date.now());
+  return true;
+}
 function shortAddr(a){a=String(a||"");return a.length>16?a.slice(0,10)+"…"+a.slice(-6):a;}
 function clock(){$("#bClock").textContent=new Date().toLocaleTimeString();}
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -366,6 +401,29 @@ function reasonsToObject(raw){
   return out;
 }
 
+function liveMarketFreshness(overview,scanner,nowMs=Date.now()){
+  const finiteMetric=value=>{
+    if(value==null||typeof value==="boolean"||(typeof value==="string"&&!value.trim()))return null;
+    const number=Number(value);
+    return Number.isFinite(number)?number:null;
+  };
+  const eventAgeRaw=overview.seconds_since_last_live_event;
+  const eventAgeSeconds=eventAgeRaw==null?null:finiteMetric(eventAgeRaw);
+  const eventFresh=eventAgeSeconds!==null&&eventAgeSeconds>=0&&eventAgeSeconds<=45;
+  const scanTimestamp=finiteMetric(scanner.latest_public_trade_scan_ms);
+  const scanAgeMs=scanTimestamp===null?null:nowMs-scanTimestamp;
+  const scanFresh=scanAgeMs!==null&&scanAgeMs>=0&&scanAgeMs<=25000;
+  const heartbeatRaw=scanner.heartbeat_age_ms;
+  const heartbeatAge=heartbeatRaw==null?null:finiteMetric(heartbeatRaw);
+  const collectorAlive=heartbeatAge!==null&&heartbeatAge>=0&&heartbeatAge<=15000;
+  const flowFresh=eventFresh||scanFresh;
+  let status="Aucune donnée récente · collecteur inactif ou inconnu";
+  if(eventFresh)status=`Flux d'événements récent (${Math.round(eventAgeSeconds)}s)`;
+  else if(scanFresh)status=`Sonde marché actualisée (${Math.round(scanAgeMs/1000)}s)`;
+  else if(collectorAlive)status="Collecteur actif · en attente de nouvelles données";
+  return {flow_fresh:flowFresh,collector_alive:collectorAlive,ws_status:status};
+}
+
 function normalizeHyperliquidOverview(overview){
   const o=overview||{};
   const equity=o.equity||{};
@@ -374,8 +432,12 @@ function normalizeHyperliquidOverview(overview){
   const scanner=o.scanner||{};
   const signal=o.signal_pipeline||{};
   const fresh=o.fresh_data_coverage||o.warehouse_coverage||{};
-  const pnl=Number(equity.current_pnl_usdc ?? bot.estimated_net_pnl_usdc ?? 0);
-  const eq=Number(equity.current_equity_usdt ?? bot.current_equity_usdt ?? (1000+pnl));
+  const marketFreshness=liveMarketFreshness(o,scanner);
+  const pnl=knownMoney(equity.current_pnl_usdc ?? bot.estimated_net_pnl_usdc);
+  const eq=knownMoney(equity.current_equity_usdt ?? bot.current_equity_usdt);
+  const valuation=o.equity_valuation_status||equity.valuation_status||"UNKNOWN";
+  const equityAvailable=valuation!=="UNAVAILABLE"&&pnl!==null&&eq!==null;
+  const starting=knownMoney(equity.starting_equity_usdt??bot.starting_equity_usdt);
   const openPositions=validPositionRows(Array.isArray(bot.open_positions)?bot.open_positions:[]);
   const leaders=Array.isArray(o.leaders)?o.leaders:[];
   const reasons=reasonsToObject(o.no_trade_reasons);
@@ -386,8 +448,11 @@ function normalizeHyperliquidOverview(overview){
     running:true,
     source:"hyperliquid_simulation_overview",
     mode:o.mode||"LOCAL_RESEARCH_SIMULATION_ONLY",
-    net_pnl_usdt:pnl,
-    equity_usdt:eq,
+    net_pnl_usdt:equityAvailable?pnl:null,
+    equity_usdt:equityAvailable?eq:null,
+    starting_equity_usdt:starting!==null?starting:PAPER_STARTING_EQUITY_USD,
+    equity_valuation_status:equityAvailable?"COMPLETE":"UNAVAILABLE",
+    equity_valuation_reason:o.equity_valuation_reason||equity.valuation_reason||null,
     total_trades:entries+exits,
     winning_trades:Number(bot.winning_trades ?? 0),
     closed_trades:Number(bot.closed_trades ?? 0),
@@ -406,11 +471,11 @@ function normalizeHyperliquidOverview(overview){
       consensus_detected:Number(counts.consensus_positions ?? signal.fresh_consensus_groups_4s ?? 0),
     },
     market_flow:{
-      // Badge HONNETE: pilote par la FRAICHEUR REELLE des donnees (dernier delta live + dernier
-      // scan de trades publics), pas par un drapeau fige. Le flux REST /info tourne en continu;
-      // la WS publique arrive par rafales. On affiche LIVE des que des donnees fraiches circulent.
-      ws_healthy:(function(){var hb=Number(scanner.heartbeat_age_ms);var hbFresh=isFinite(hb)&&hb>=0&&hb<=15000;var s=Number(o.seconds_since_last_live_event);var pt=Number(scanner.latest_public_trade_scan_ms||0);var ptFresh=pt>0&&(Date.now()-pt)<=25000;var flowing=(Number((o.public_trade_activity||[]).length)||Number(fresh.public_trade_events)||0)>0;return hbFresh||ptFresh||flowing||(isFinite(s)&&s>=0&&s<=45)||(o.live_data_stale===false);})(),
-      ws_status:(function(){var hb=Number(scanner.heartbeat_age_ms);var hbFresh=isFinite(hb)&&hb>=0&&hb<=15000;var s=Number(o.seconds_since_last_live_event);var pt=Number(scanner.latest_public_trade_scan_ms||0);var ptFresh=pt>0&&(Date.now()-pt)<=25000;var flowing=(Number((o.public_trade_activity||[]).length)||Number(fresh.public_trade_events)||0)>0;if(hbFresh||ptFresh||flowing)return"HYPERLIQUID WS (live)";if(isFinite(s)&&s>=0&&s<=45)return"LIVE · flux frais ("+Math.round(s)+"s)";if(o.live_data_stale===false)return"LIVE · REST";return"WS connecté · en veille";})(),
+      // Historical counts describe available records, not current data flow.
+      flow_fresh:marketFreshness.flow_fresh,
+      collector_alive:marketFreshness.collector_alive,
+      ws_healthy:marketFreshness.flow_fresh,
+      ws_status:marketFreshness.ws_status,
       subscriptions_requested:Array.isArray(scanner.public_trade_coins)?scanner.public_trade_coins.length:undefined,
       trades_seen:Number((o.public_trade_activity||[]).length || fresh.public_trade_events || 0),
       signals:Number(signal.fresh_opportunities_accepted ?? counts.fresh_opportunities_accepted ?? 0),
@@ -429,17 +494,20 @@ function normalizeHyperliquidOverview(overview){
 }
 
 function updateLiveCards(equity,pnl){
-  $("#mSolde").textContent=fmtBal(equity);
+  const knownEquity=equityValuationAvailable?knownMoney(equity):null;
+  const knownPnl=equityValuationAvailable?knownMoney(pnl):null;
+  $("#mSolde").textContent=fmtKnownBal(knownEquity);
   const mp=$("#mPnl");
-  mp.textContent=fmtUsd(pnl);
-  mp.className="val "+(pnl>=0?"green":"red");
+  mp.textContent=fmtKnownUsd(knownPnl);
+  mp.className=knownPnl===null?"val":"val "+(knownPnl>=0?"green":"red");
 }
 
 function recordServerEquityPoint(eq,now){
+  if(!equityValuationAvailable)return;
   const value=Number(eq);
   if(!Number.isFinite(value))return;
   if(!equityHist.length){
-    equityHist.push({t:now-1000,equity:1000,source:"session_start"});
+    equityHist.push({t:now-1000,equity:activeStartingEquityUsd,source:"session_start"});
     equityHist.push({t:now,equity:value,source:"server_tick"});
     lastEquityPointAt=now;
     lastVisualPointAt=now;
@@ -472,6 +540,7 @@ function recordVisualEquityPoint(now){
   // ne sont pas stockes dans equityHist. Sinon le navigateur accumule des points
   // d'interpolation locaux et peut afficher des pics qui n'existent pas dans le
   // ledger serveur.
+  if(!equityValuationAvailable)return;
   if(!equityHist.length)return;
   const value=Number(displayEquity);
   if(!Number.isFinite(value))return;
@@ -554,6 +623,8 @@ function mergeStatusWithFreshTick(status,positions){
   const merged={...status};
   merged.equity_usdt=lastTick.equity_usdt;
   merged.net_pnl_usdt=lastTick.net_pnl_usdt;
+  merged.equity_valuation_status=lastTick.equity_valuation_status;
+  merged.starting_equity_usdt=lastTick.starting_equity_usdt||merged.starting_equity_usdt;
   merged.realized_pnl_usdt=lastTick.realized_pnl_usdt;
   merged.unrealized_pnl_usdt=lastTick.unrealized_pnl_usdt;
   merged.open_exposure_usdt=lastTick.open_exposure_usdt;
@@ -601,8 +672,9 @@ function renderBotDetails(status,positions){
   const phase=scanner.phase||"scan";
   const engine=status.engine_running?"actif":"en attente";
   const phaseAge=scanner.heartbeat_age_ms==null?"--":ageText(scanner.heartbeat_age_ms);
-  const pnl=Number(status.net_pnl_usdt||0);
-  const equity=Number(status.equity_usdt!=null?status.equity_usdt:1000+pnl);
+  const equityValues=equityValuesAvailable(status);
+  const pnl=equityValues.pnl;
+  const equity=equityValues.equity;
   const firstPos=(positions||[])[0]||{};
   const fusion=status.fusion_runtime||{};
   const fusionStatus=fusion.status||"NO_LIVE_FUSION_INPUT";
@@ -661,7 +733,7 @@ function renderBotDetails(status,positions){
     `<div class="detail"><div class="k">Boucle decision/testnet</div><div class="v">${esc(loopInfo.title||fusionStatus)}</div><div class="s">${esc(loopInfo.subtitle)} ${loopInfo.ready?"":"· "}${loopInfo.ready?"":esc(fusionOrders+" ordre(s) paper local, "+fusionAccepted+" accepte(s) PaperEngine")}</div></div>`,
     `<div class="detail"><div class="k">Fraicheur deltas</div><div class="v">${esc(fusionFresh.state||"UNKNOWN")} - ${fusionAge}</div><div class="s">${Number(fusionFresh.recent_entry_deltas||0)} entree(s) fraiche(s), ${Number(fusionFresh.recent_deltas||0)} delta(s) recent(s). ${esc(fusionFresh.message||"")}</div></div>`,
     `<div class="detail"><div class="k">Moteur</div><div class="v">${esc(engine)} · ${esc(phase)}</div><div class="s">Heartbeat ${phaseAge}. ${esc(scanner.message||"")}</div></div>`,
-    `<div class="detail"><div class="k">Portefeuille paper</div><div class="v">${fmtBal(equity)} · ${fmtUsd(pnl)}</div><div class="s">PnL normal = solde depart + encaisse + latent. ${open} position(s), exposition ${fmtBal(status.open_exposure_usdt||0)}</div></div>`,
+    `<div class="detail"><div class="k">Portefeuille paper</div><div class="v">${fmtKnownBal(equity)} · ${fmtKnownUsd(pnl)}</div><div class="s">PnL normal = solde depart + encaisse + latent. ${open} position(s), exposition ${fmtKnownBal(status.open_exposure_usdt)}</div></div>`,
     `<div class="detail"><div class="k">Controle du PnL normal</div><div class="v">${esc(ledgerState)}</div><div class="s">${ledgerDetails}</div></div>`,
     `<div class="detail"><div class="k">Prix réel utilisé</div><div class="v">${marksUsed}/${Math.max(open,marksUsed+marksMissing)} mark(s)</div><div class="s">${esc(source)} · ${esc(readStatus)} · âge ${ageText(diag.latest_mark_age_ms)}</div></div>`,
     `<div class="detail"><div class="k">Position principale</div><div class="v">${esc(firstPos.market_id||firstPos.market||firstPos.coin||"aucune")} ${esc(firstPos.side||firstPos.direction||"")}</div><div class="s">entrée ${firstPos.entry_price!=null?Number(firstPos.entry_price).toFixed(4):"--"} · actuel ${firstPos.mark_price!=null?Number(firstPos.mark_price).toFixed(4):"--"} · latent ${fmtUsd(firstPos.unrealized_pnl_usdc||0)}</div></div>`,
@@ -803,8 +875,8 @@ function renderOverviewScanPanel(status,wallets){
     sh+=`<div class="dec"><span class="dot" style="background:var(--red)"></span><span><b>Serveur local indisponible</b> · relance LANCER_HYPERSMART.cmd et garde la fenetre du lanceur ouverte.</span></div>`;
   }
   sh+=`<div class="dec"><span class="dot" style="background:var(--accent)"></span><span><b>${wcount}</b> wallets suivis · <b>${analysed}</b> signaux analysés · <b>${refused}</b> refusés</span></div>`;
-  sh+=`<div class="dec"><span class="dot" style="background:${(mf.ws_healthy||((function(){try{var hb=Number((typeof scanner!=='undefined'&&scanner&&scanner.heartbeat_age_ms!=null)?scanner.heartbeat_age_ms:((status.scanner&&status.scanner.heartbeat_age_ms!=null)?status.scanner.heartbeat_age_ms:status.heartbeat_age_ms));return isFinite(hb)&&hb>=0&&hb<=15000;}catch(e){return false;}})()))?'var(--green)':'var(--muted)'}"></span><span>Etat WS marche : <b>${esc(mf.ws_status||((function(){try{var hb=Number((typeof scanner!=='undefined'&&scanner&&scanner.heartbeat_age_ms!=null)?scanner.heartbeat_age_ms:((status.scanner&&status.scanner.heartbeat_age_ms!=null)?status.scanner.heartbeat_age_ms:status.heartbeat_age_ms));return (isFinite(hb)&&hb>=0&&hb<=15000)?'WS connecté · en veille':'en attente flux frais';}catch(e){return 'en attente flux frais';}})()))}</b>${mf.subscriptions_requested!=null?(' · '+mf.subscriptions_requested+' marches'):""}</span></div>`;
-  sh+=`<div class="dec"><span class="dot" style="background:${(mf.trades_seen||0)>0?'var(--green)':'var(--muted)'}"></span><span>Flux marche : <b>${mf.trades_seen||0}</b> trades · <b>${mf.signals||0}</b> signaux</span></div>`;
+  sh+=`<div class="dec"><span class="dot" style="background:${mf.flow_fresh?'var(--green)':(mf.collector_alive?'var(--orange)':'var(--muted)')}"></span><span>Collecteur / flux marché : <b>${esc(mf.ws_status||"Etat inconnu")}</b>${mf.subscriptions_requested!=null?(' · '+mf.subscriptions_requested+' marches'):""}</span></div>`;
+  sh+=`<div class="dec"><span class="dot" style="background:${mf.flow_fresh?'var(--green)':(mf.collector_alive?'var(--orange)':'var(--muted)')}"></span><span>Activité marché : <b>${mf.trades_seen||0}</b> observations visibles (historique inclus) · <b>${mf.flow_fresh?"donnée récente":"aucune donnée récente"}</b> · <b>${mf.signals||0}</b> signaux</span></div>`;
   sh+=`<div class="dec"><span class="dot" style="background:${(stx.fills_seen||0)>0?'var(--green)':'var(--muted)'}"></span><span>Temps réel leaders : <b>${stx.fills_seen||0}</b> fills reçus · <b>${stx.consensus_detected||0}</b> consensus</span></div>`;
   sh+=`<div class="dec"><span class="dot" style="background:var(--muted)"></span><span>Marchés : tous (filtrés par liquidité + edge)</span></div>`;
   if(fs.harvested_addresses!=null){
@@ -825,22 +897,14 @@ function renderOverviewScanPanel(status,wallets){
 function applyRealtimeTick(tick){
   if(!tick||tick.error)return;
   lastTick=tick;
-  const equity=Number(tick.equity_usdt!=null?tick.equity_usdt:1000);
-  const pnl=Number(tick.net_pnl_usdt!=null?tick.net_pnl_usdt:(equity-1000));
-  lastServerTickAt=Date.now();
-  lastServerEquity=equity;
-  targetEquity=equity;
-  targetPnl=pnl;
-  if(!equityHist.length){
-    displayEquity=equity;
-    displayPnl=pnl;
-  }
-  recordServerEquityPoint(equity,Date.now());
+  const equityAvailable=applyEquityStatus(tick);
   const displayPositions=positionsForDisplay(tick.positions||[]);
   renderPositions(displayPositions);
   renderBotDetails(tick,displayPositions);
   renderOverviewScanPanel(tick,tick.wallets||[]);
-  $("#gState").textContent=(tick.open_positions||0)>0
+  $("#gState").textContent=!equityAvailable
+    ? "solde indisponible · cours frais manquant"
+    : (tick.open_positions||0)>0
     ? "mark-to-market temps reel"
     : "en attente d'un signal frais";
 }
@@ -848,21 +912,12 @@ function applyRealtimeTick(tick){
 function applyFastStatusTick(statusPayload){
   if(!statusPayload||statusPayload.error)return;
   lastTick=statusPayload;
-  const equity=Number(statusPayload.equity_usdt!=null?statusPayload.equity_usdt:1000);
-  const pnl=Number(statusPayload.net_pnl_usdt!=null?statusPayload.net_pnl_usdt:(equity-1000));
+  const equityAvailable=applyEquityStatus(statusPayload);
   const scanner=statusPayload.scanner||{};
-  lastServerTickAt=Date.now();
-  lastServerEquity=equity;
-  targetEquity=equity;
-  targetPnl=pnl;
-  if(!equityHist.length){
-    displayEquity=equity;
-    displayPnl=pnl;
-  }
-  recordServerEquityPoint(equity,Date.now());
   const displayPositions=positionsForDisplay(statusPayload.positions||[]);
   renderPositions(displayPositions);
   renderBotDetails(statusPayload,displayPositions);
+  if(!equityAvailable)$("#gState").textContent="solde indisponible · cours frais manquant";
   if(statusPayload.engine_running){
     $("#bStatus").textContent="Hyperliquid · moteur actif";
     $("#bStatus").className="badge ok";
@@ -901,7 +956,9 @@ async function refreshTick(){
     tickBackoffMs=TICK_MIN_MS;
   }catch(e){
     markBackendOffline();
-    $("#gState").textContent=lastTick?"connexion perdue - dernier tick conserve":"serveur local indisponible";
+    equityValuationAvailable=false;
+    updateLiveCards(null,null);
+    $("#gState").textContent=lastTick?"connexion perdue · dernière valeur connue":"serveur local indisponible";
     tickBackoffMs=Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, tickBackoffMs*1.35));
   }finally{
     tickInFlight=false;
@@ -1002,7 +1059,7 @@ async function refresh(){
     if(!lastGood){
       // Badge piloté par le poller léger /api/simulation/status (ne pas bloquer ici).
       // Show empty state instead of blocking
-      status={net_pnl_usdt:0,equity_usdt:1000,total_trades:0,winning_trades:0,
+      status={net_pnl_usdt:null,equity_usdt:null,equity_valuation_status:"UNAVAILABLE",total_trades:0,winning_trades:0,
         winrate:"—",wallets_in_shortlist:0,no_trade_reasons:{},leader_exits:0};
       status.running=false;
       status.backend_offline=true;
@@ -1024,8 +1081,9 @@ async function refresh(){
   positions=mergedLive.positions||positions;
   renderBotDetails(status,positions);
 
-  const pnl=Number(status.net_pnl_usdt||0);
-  const eq=Number(status.equity_usdt!=null?status.equity_usdt:(1000+pnl));
+  const equityValues=equityValuesAvailable(status);
+  const pnl=equityValues.pnl;
+  const eq=equityValues.equity;
   const trades=Number(status.total_trades||0);
   const wins=Number(status.winning_trades!=null?status.winning_trades:0);
   const closedTrades=Number(status.closed_trades!=null?status.closed_trades:trades);
@@ -1039,14 +1097,16 @@ async function refresh(){
   // spike-then-drop PnL graph. If no status tick exists, overview remains the
   // honest fallback.
   if(!lastTick||status.backend_offline||!liveStatusIsUsableForGraph()){
-    targetEquity=eq;
-    targetPnl=pnl;
+    applyEquityStatus(status);
   }
-  if(!equityHist.length){
+  if(!equityHist.length&&equityValues.available){
     displayEquity=eq;
     displayPnl=pnl;
     recordServerEquityPoint(eq,now);
     updateLiveCards(eq,pnl);
+  }else if(!equityValues.available&&(!lastTick||status.backend_offline||!liveStatusIsUsableForGraph())){
+    equityValuationAvailable=false;
+    updateLiveCards(null,null);
   }
   $("#mWins").textContent=closedTrades>0?(wins+" / "+closedTrades):"0 / 0";
   $("#mWr").textContent=(typeof wr==="string")?wr:(wr+"%");
@@ -1121,8 +1181,8 @@ async function refresh(){
   sh+=`<div class="dec"><span class="dot" style="background:var(--accent)"></span><span><b>${wcount}</b> wallets suivis · <b>${analysed}</b> signaux analysés · <b>${refused}</b> refusés</span></div>`;
   const stx=status.stream||{};
   const mf=status.market_flow||{};
-  sh+=`<div class="dec"><span class="dot" style="background:${(mf.ws_healthy||((function(){try{var hb=Number((typeof scanner!=='undefined'&&scanner&&scanner.heartbeat_age_ms!=null)?scanner.heartbeat_age_ms:((status.scanner&&status.scanner.heartbeat_age_ms!=null)?status.scanner.heartbeat_age_ms:status.heartbeat_age_ms));return isFinite(hb)&&hb>=0&&hb<=15000;}catch(e){return false;}})()))?'var(--green)':'var(--muted)'}"></span><span>Etat WS marche : <b>${mf.ws_status||((function(){try{var hb=Number((typeof scanner!=='undefined'&&scanner&&scanner.heartbeat_age_ms!=null)?scanner.heartbeat_age_ms:((status.scanner&&status.scanner.heartbeat_age_ms!=null)?status.scanner.heartbeat_age_ms:status.heartbeat_age_ms));return (isFinite(hb)&&hb>=0&&hb<=15000)?'WS connecté · en veille':'en attente flux frais';}catch(e){return 'en attente flux frais';}})())}</b>${mf.subscriptions_requested!=null?(' · '+mf.subscriptions_requested+' marches'):""}</span></div>`;
-  sh+=`<div class="dec"><span class="dot" style="background:${(mf.trades_seen||0)>0?'var(--green)':'var(--muted)'}"></span><span>Flux marche : <b>${mf.trades_seen||0}</b> trades · <b>${mf.signals||0}</b> signaux</span></div>`;
+  sh+=`<div class="dec"><span class="dot" style="background:${mf.flow_fresh?'var(--green)':(mf.collector_alive?'var(--orange)':'var(--muted)')}"></span><span>Collecteur / flux marché : <b>${mf.ws_status||"Etat inconnu"}</b>${mf.subscriptions_requested!=null?(' · '+mf.subscriptions_requested+' marches'):""}</span></div>`;
+  sh+=`<div class="dec"><span class="dot" style="background:${mf.flow_fresh?'var(--green)':(mf.collector_alive?'var(--orange)':'var(--muted)')}"></span><span>Activité marché : <b>${mf.trades_seen||0}</b> observations visibles (historique inclus) · <b>${mf.flow_fresh?"donnée récente":"aucune donnée récente"}</b> · <b>${mf.signals||0}</b> signaux</span></div>`;
   sh+=`<div class="dec"><span class="dot" style="background:${(stx.fills_seen||0)>0?'var(--green)':'var(--red)'}"></span><span>Temps réel WS : <b>${stx.fills_seen||0}</b> fills reçus · <b>${stx.consensus_detected||0}</b> consensus</span></div>`;
   sh+=`<div class="dec"><span class="dot" style="background:var(--muted)"></span><span>Marchés : tous (filtrés par liquidité + edge)</span></div>`;
   if(fs.harvested_addresses!=null){
@@ -1162,7 +1222,12 @@ function drawEquity(){
   const pad={l:54,r:16,t:14,b:24};
   const now=Date.now();
   normalizeGraphHistory();
-  let basePts=equityHist.length?compactGraphPoints(equityHist):[{t:now-1000,equity:1000,source:"empty"}];
+  if(!equityHist.length){
+    ctx.fillStyle="#a9b7c8";ctx.font="14px Segoe UI,sans-serif";
+    ctx.fillText("Solde indisponible — attente de cours frais pour toutes les positions.",pad.l,Math.round(H/2));
+    return;
+  }
+  let basePts=compactGraphPoints(equityHist);
   if(equityHist.length){
     const cutoff=now-GRAPH_VISIBLE_MS;
     const recent=equityHist.filter(p=>p.t>=cutoff);
@@ -1172,12 +1237,12 @@ function drawEquity(){
   }
   const lastBase=basePts[basePts.length-1];
   let pts=compactGraphPoints([...basePts]);
-  if(!lastBase || Math.abs(lastBase.equity-displayEquity)>0.0005 || now-lastBase.t>180){
+  if(equityValuationAvailable&&(!lastBase || Math.abs(lastBase.equity-displayEquity)>0.0005 || now-lastBase.t>180)){
     pts.push({t:now,equity:displayEquity,source:"visual_interpolation"});
   }
   pts=compactGraphPoints(pts);
   const vals=pts.map(p=>p.equity);
-  let lo=Math.min(1000,...vals),hi=Math.max(1000,...vals);
+  let lo=Math.min(activeStartingEquityUsd,...vals),hi=Math.max(activeStartingEquityUsd,...vals);
   const rawSpan=Math.max(hi-lo,GRAPH_MIN_USD_RANGE);
   const mid=(hi+lo)/2;
   lo=mid-rawSpan*0.62;
@@ -1196,12 +1261,12 @@ function drawEquity(){
   for(let g=0;g<=4;g++){const yy=pad.t+(H-pad.t-pad.b)*g/4;const vv=hi-(hi-lo)*g/4;
     ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(W-pad.r,yy);ctx.stroke();
     ctx.fillText(vv.toFixed(Math.abs(hi-lo)<10?2:0)+" $",6,yy+4);}
-  // ligne de référence 1000
-  const y0=y(1000);
+  // ligne de référence du capital initial réel de cette session
+  const y0=y(activeStartingEquityUsd);
   ctx.strokeStyle="rgba(255,255,255,.22)";ctx.setLineDash([5,5]);
   ctx.beginPath();ctx.moveTo(pad.l,y0);ctx.lineTo(W-pad.r,y0);ctx.stroke();ctx.setLineDash([]);
   // courbe + aire
-  const last=vals[vals.length-1];const col=last>=1000?"#1fd18b":"#ff5a6a";
+  const last=vals[vals.length-1];const col=last>=activeStartingEquityUsd?"#1fd18b":"#ff5a6a";
   function smoothPath(){
     ctx.beginPath();
     pts.forEach((p,i)=>{
@@ -1213,7 +1278,7 @@ function drawEquity(){
   }
   smoothPath();
   ctx.lineTo(xForTime(pts[pts.length-1].t),H-pad.b);ctx.lineTo(xForTime(pts[0].t),H-pad.b);ctx.closePath();
-  ctx.fillStyle=last>=1000?"rgba(31,209,139,.12)":"rgba(255,90,106,.12)";ctx.fill();
+  ctx.fillStyle=last>=activeStartingEquityUsd?"rgba(31,209,139,.12)":"rgba(255,90,106,.12)";ctx.fill();
   smoothPath();
   ctx.strokeStyle=col;ctx.lineWidth=2.4;ctx.shadowColor=col;ctx.shadowBlur=10;ctx.stroke();ctx.shadowBlur=0;
   // point final
@@ -1221,9 +1286,9 @@ function drawEquity(){
   // Indicateur honnete de fraicheur: le graphe est fluide, mais les valeurs
   // viennent du dernier tick serveur.
   const age=Date.now()-lastServerTickAt;
-  ctx.fillStyle=age<1800?"#1fd18b":(age<5000?"#f5a623":"#ff5a6a");
+  ctx.fillStyle=!equityValuationAvailable?"#f5a623":age<1800?"#1fd18b":(age<5000?"#f5a623":"#ff5a6a");
   ctx.font="11px Segoe UI,sans-serif";
-  ctx.fillText(age<1800?"tick reel":(age<5000?"tick recent":"tick ancien"),W-92,18);
+  ctx.fillText(!equityValuationAvailable?"dernière valeur connue":age<1800?"tick reel":(age<5000?"tick recent":"tick ancien"),W-172,18);
   if(mousePoint){
     const hoverT=minT+((mousePoint.x-pad.l)/Math.max(1,W-pad.l-pad.r))*timeSpan;
     let idx=0,best=Infinity;
@@ -1235,7 +1300,7 @@ function drawEquity(){
     ctx.fillStyle="rgba(18,24,33,.92)";ctx.fillRect(Math.min(W-170,xx+10),Math.max(24,yy-34),156,44);
     ctx.strokeStyle="rgba(57,192,237,.35)";ctx.strokeRect(Math.min(W-170,xx+10),Math.max(24,yy-34),156,44);
     ctx.fillStyle="#e8eef5";ctx.fillText("Solde "+fmtBal(p.equity),Math.min(W-160,xx+18),Math.max(42,yy-16));
-    ctx.fillStyle=p.equity>=1000?"#1fd18b":"#ff5a6a";ctx.fillText("P&L "+fmtUsd(p.equity-1000),Math.min(W-160,xx+18),Math.max(60,yy+2));
+    ctx.fillStyle=p.equity>=activeStartingEquityUsd?"#1fd18b":"#ff5a6a";ctx.fillText("P&L "+fmtUsd(p.equity-activeStartingEquityUsd),Math.min(W-160,xx+18),Math.max(60,yy+2));
   }
 }
 

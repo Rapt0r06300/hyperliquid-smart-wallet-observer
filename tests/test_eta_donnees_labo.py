@@ -18,11 +18,12 @@ debit nul -> `INFINI` ; debit non mesurable -> `INCONNU` ; jamais une duree inve
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -192,6 +193,71 @@ def test_tous_les_besoins_live_sont_visibles_et_ne_cachent_pas_l_inconnu():
     assert "ETA INCONNU" in texte
     assert "done [base]" in texte
     assert "PROVEN" in texte
+
+
+def test_eta_par_etude_decompte_depuis_la_date_fixe_et_non_depuis_maintenant():
+    cible = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    besoin = {
+        "statut": "MORE_DATA", "mesures": 8, "requis": 20,
+        "restants": 12, "hypothese": "copy_vault_demo", "etude": "base",
+        "date_estimee": cible,
+    }
+    avant = "\n".join(ETA.besoins_live(
+        [besoin], maintenant=datetime(2026, 11, 24, tzinfo=timezone.utc)
+    ))
+    apres = "\n".join(ETA.besoins_live(
+        [besoin], maintenant=datetime(2026, 11, 24, 0, 0, 2, tzinfo=timezone.utc)
+    ))
+    assert "reste >= 12 j 00 h 00 min 00 s" in avant
+    assert "reste >= 11 j 23 h 59 min 58 s" in apres
+    assert "vers le 06/12 00:00:00 UTC" in avant
+    assert "vers le 06/12 00:00:00 UTC" in apres
+
+
+def test_eta_sans_date_de_reference_ne_fabrique_pas_un_compte_a_rebours():
+    besoin = {
+        "statut": "MORE_DATA", "mesures": 8, "requis": 20,
+        "restants": 12, "hypothese": "copy_vault_demo", "etude": "base",
+    }
+    eta = ETA.progression_etude([besoin])
+    ligne = "\n".join(ETA.besoins_live(
+        [besoin], maintenant=datetime(2026, 11, 24, tzinfo=timezone.utc)
+    ))
+    assert eta["eta_live_secondes"] is None
+    assert "date de référence absente" in eta["eta_live"]
+    assert "ETA calendrier INCONNU (date de référence absente)" in ligne
+
+
+def test_verdict_promising_hors_scope_est_converti_en_historique_non_admissible(tmp_path):
+    _etude(tmp_path, "20261126T120000000000Z", [{
+        "hypothesis": "funding_hedged_carry_majors", "status": "PROMISING",
+        "reason": "effet historique positif",
+    }])
+    besoin, = ETA.besoins_du_labo(tmp_path)
+    assert besoin["statut"] == "DISABLED_BY_SCOPE"
+    assert besoin["statut_historique"] == "PROMISING"
+    assert besoin["restants"] is None and besoin["date_estimee"] is None
+    lignes = ETA.besoins_live([besoin], maintenant=datetime(2026, 11, 28, tzinfo=timezone.utc))
+    texte = "\n".join(lignes)
+    assert "DISABLED_BY_SCOPE" in texte
+    assert "PROMISING" in texte and "historique" in texte
+    assert "aucune approbation actuelle" in texte
+    assert "ETA non applicable" in texte
+
+
+def test_hypotheses_hors_scope_de_l_eta_sont_synchronisees_avec_le_planificateur():
+    planner = Path(__file__).resolve().parents[1] / "src" / "hl_observer" / "backtesting" / "copy_vault_research_planner.py"
+    tree = ast.parse(planner.read_text(encoding="utf-8"))
+    declaration = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "HORS_FAMILLE_COPYVAULT"
+                for target in node.targets)
+    )
+    assert isinstance(declaration, ast.Call) and isinstance(declaration.func, ast.Name)
+    assert declaration.func.id == "frozenset"
+    assert frozenset(ast.literal_eval(declaration.args[0])) == ETA.HYPOTHESES_HORS_FAMILLE_COPYVAULT
 
 
 def test_l_eta_lit_separement_alinasync_github_et_coffre(tmp_path):
@@ -735,8 +801,8 @@ def test_dashboard_court_affiche_separement_processus_et_croissance_fichiers():
 
     texte = "\n".join(lignes)
     ligne_etat = next(ligne for ligne in lignes if "| ÉTAT" in ligne)
-    assert "5/95 fichiers de flux ont grandi en 2.0 s" in ligne_etat
-    ligne_ecritures = next(ligne for ligne in lignes if "FICHIERS ÉCRIVANTS" in ligne)
+    assert "5/95 fichiers observés ont grandi en 2.0 s" in ligne_etat
+    ligne_ecritures = next(ligne for ligne in lignes if "FICHIERS EN CROISSANCE" in ligne)
     assert "copy_vault_l2_lane.jsonl" in ligne_ecritures
     assert "copy_vault_bbo_lane.jsonl" in ligne_ecritures
     assert "+3 autres" in ligne_ecritures
@@ -882,12 +948,13 @@ def test_le_dashboard_par_defaut_est_court_et_garde_les_sources_reelles(tmp_path
     assert len(lignes) <= 17  # ligne séparée : noms des fichiers qui écrivent
     assert "SUIVI ACTUALISÉ" in texte
     ligne_etat = next(ligne for ligne in lignes if "| ÉTAT" in ligne)
-    assert "2/7 fichiers de flux ont grandi en 2.0 s" in ligne_etat
+    assert "2/7 fichiers observés ont grandi en 2.0 s" in ligne_etat
     assert len(ligne_etat) <= 100
+    assert "fichiers locaux suivis, pas collecteurs" in texte
     assert "PÉRIMÉE — dernière mesure 3/6 jours, âge 30.0 h" in texte
     assert "ETA MOTEUR        : INCONNU — sonde périmée depuis 30.0 h" in texte
     assert "12.5 lignes/min" in texte
-    assert "collecter encore 12 j 00 h 00 min 00 s" in texte
+    assert "INCONNU (date de référence absente; reste >= 12 journées denses)" in texte
     assert "2 JSONL physiques selon le reçu" in texte
     assert "GITHUB" in texte and "3 fichiers dans le reçu" in texte
     assert "BESOINS LIVE" not in texte
@@ -1072,8 +1139,6 @@ def test_l_ecran_ne_dit_plus_ATTEINT_quand_les_etudes_attendent_des_jours(tmp_pa
     rapport = tmp_path / "runtime" / "reports" / "sonde_horloges_20261123.json"
     rapport.parent.mkdir(parents=True)
     rapport.write_text(json.dumps({"appariement": {"jours_DENSES": 7}}), encoding="utf-8")
-    from datetime import datetime, timedelta, timezone
-
     maintenant = datetime.now(timezone.utc).replace(microsecond=0)          # indépendant du jour où tourne le test
     _etude(tmp_path, maintenant.strftime("%Y%m%dT%H%M%S") + "000000Z", [
         {"hypothesis": "copy_vault_slow_inventory_replication", "status": "MORE_DATA",

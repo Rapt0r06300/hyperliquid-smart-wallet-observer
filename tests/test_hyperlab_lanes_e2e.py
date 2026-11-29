@@ -32,11 +32,17 @@ def test_run_session_validee_chaine_ok(tmp_path):
     conn = dm.ouvrir(os.path.join(str(tmp_path), "mesh.db"))
     dm.bootstrap(conn, ts=1000.0)
     out = lanes.run_session_validee(_fixtures(), root=str(tmp_path / "lake"), conn=conn, ts=1000.0)
-    assert out["verdict_chaine_ok"] is True
+    assert out["verdict_technique_ok"] is True
+    assert out["verdict_economique"] == "UNMEASURABLE"
     assert out["parite"]["parite"] and out["coherence_fast_exact"]["coherent"]
-    assert out["reconciliation_5_vues"]["coherent"] and out["session"]["statut"] == "COMPLETE"
+    assert out["reconciliation_5_vues"]["status"] == "UNMEASURABLE"
+    assert out["reconciliation_5_vues"]["coherent"] is None
+    assert out["rapport"]["status"] == "UNMEASURABLE"
+    assert out["rapport"]["pnl_net_usd"] is None
+    assert out["session"]["statut"] == "COMPLETE"
     assert out["fuite"]["fuite"] is False
-    assert out["cross_venue"]["residual_risk_usd"] == 100.0  # jambe manquee -> unwind expose
+    assert out["cross_venue"]["status"] == "DISABLED_BY_SCOPE"
+    assert out["cross_venue"]["executed"] is False
     assert out["calibration"]["frais_bps"] == 5.0
     # les blocages honnetes remontent dans le rapport
     assert any("REQUIRES_NETWORK" in b for b in out["rapport"]["blocages"])

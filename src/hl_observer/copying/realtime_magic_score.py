@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import math
+import os
 from dataclasses import dataclass, field
 
-from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD, PAPER_LEVERAGE
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 from hl_observer.simulation.live_filters import (
     DEFAULT_SIMULATION_MAX_COPY_DEGRADATION_BPS,
@@ -64,6 +66,7 @@ class RealtimeCopyScoreInput:
     current_open_exposure_usdt: float
     current_open_positions: int
     max_open_positions: int
+    available_equity_usdt: float | None = None
     directional_bias_bps: float = 0.0  # V9 multi-TF bias (bias_model), bounded; 0 = neutral
     coin: str = ""  # V26 L1: marché (optionnel). "" = inconnu -> vetos V26 inertes (jamais bloquants).
     # DENY-BY-DEFAULT : tant qu'un appelant ne PROUVE pas que son edge est mesure sur des prix
@@ -293,17 +296,24 @@ def score_realtime_copy_candidate(
 
     simulated_notional, sizing_warnings = capped_simulated_notional(inputs, cfg, edge_remaining_bps)
     warnings.extend(sizing_warnings)
+    if "PAPER_LEVERAGE_CONTRACT_VIOLATION" in sizing_warnings:
+        reasons.append("PAPER_LEVERAGE_CONTRACT_VIOLATION")
+    if "PAPER_CAPITAL_CONTRACT_VIOLATION" in sizing_warnings:
+        reasons.append("PAPER_CAPITAL_CONTRACT_VIOLATION")
     # V26 L6 — multiplicateur Kelly par leader (opt-in ; x1.0 si flag OFF ou wallet inconnu)
     try:
         from hl_observer.risk.kelly_leader_book import DEFAULT_KELLY_LEADER_BOOK as _klb
 
         _km = _klb.multiplier(getattr(inputs, "leader_wallet", "") or "")
         if _km != 1.0 and simulated_notional > 0:
-            # cap au max de position LEVERAGE (sinon Kelly annulait le levier -> retour aux centimes)
-            import os as _os_k
-            _lev_k = max(1.0, float(_os_k.environ.get("HYPERSMART_SIMULATION_LEVERAGE", "1") or 1.0))
-            simulated_notional = min(cfg.max_position_notional_usdt * _lev_k, max(0.0, simulated_notional * _km))
-            warnings.append("KELLY_LEADER_MULT_%.2f" % _km)
+            _, max_position, max_total, remaining_exposure = _copy_capital_limits(inputs, cfg)
+            simulated_notional = min(
+                max_position,
+                max_total,
+                remaining_exposure,
+                max(0.0, simulated_notional * _km),
+            )
+            warnings.append(f"KELLY_LEADER_MULT_{_km:.2f}")
     except Exception:
         _noter_echec("hl_observer/copying/realtime_magic_score.py:304")
     if simulated_notional <= 0:
@@ -394,22 +404,34 @@ def capped_simulated_notional(
     cfg: RealtimeCopyRiskConfig,
     edge_remaining_bps: float,
 ) -> tuple[float, list[str]]:
+    try:
+        starting_equity = float(cfg.starting_equity_usdt)
+    except (TypeError, ValueError, OverflowError):
+        starting_equity = math.nan
+    if not math.isfinite(starting_equity) or not math.isclose(
+        starting_equity, PAPER_EQUITY_USD, rel_tol=0.0, abs_tol=1e-9,
+    ):
+        return 0.0, ["PAPER_CAPITAL_CONTRACT_VIOLATION"]
+
+    raw_leverage = os.environ.get("HYPERSMART_SIMULATION_LEVERAGE")
+    if raw_leverage is not None:
+        try:
+            configured_leverage = float(raw_leverage)
+        except (TypeError, ValueError):
+            configured_leverage = math.nan
+        if not math.isfinite(configured_leverage) or configured_leverage != PAPER_LEVERAGE:
+            return 0.0, ["PAPER_LEVERAGE_CONTRACT_VIOLATION"]
+
     warnings: list[str] = []
     edge_fraction_boost = min(0.02, max(0.0, edge_remaining_bps) / 2_000.0)
     consensus_boost = 0.01 if inputs.consensus_wallets >= 2 else 0.0
     risk_fraction = min(cfg.max_risk_fraction, cfg.base_risk_fraction + edge_fraction_boost + consensus_boost)
-    # LEVIER (demande Flo "pas des centimes"): la copie sizait le NOTIONAL = marge (~$40) sans
-    # jamais appliquer le levier -> PnL en centimes. Un vrai copy-trader leverage copie la
-    # DIRECTION du leader mais dimensionne sur SON compte a SON levier: notional = marge x levier.
-    # On met TOUT a l'echelle du levier (position, leader, exposition) -> meme nb de positions,
-    # meme marge a risque, mais notional x levier => PnL x levier (honnete: notional x variation).
-    import os as _os
-    lev = max(1.0, float(_os.environ.get("HYPERSMART_SIMULATION_LEVERAGE", "1") or 1.0))
-    target = cfg.starting_equity_usdt * risk_fraction * lev
-    max_pos = cfg.max_position_notional_usdt * lev
+    equity, max_pos, max_total, remaining_exposure = _copy_capital_limits(inputs, cfg)
+    if equity <= 0.0:
+        return 0.0, ["PAPER_EQUITY_UNAVAILABLE"]
+    target = equity * risk_fraction
     leader_cap = inputs.leader_notional_usdt if inputs.leader_notional_usdt > 0 else max_pos
     notional = min(max_pos, max(cfg.min_position_notional_usdt, target), leader_cap)
-    remaining_exposure = max(0.0, cfg.max_total_exposure_usdt * lev - max(0.0, inputs.current_open_exposure_usdt))
     if remaining_exposure <= 0:
         return 0.0, ["MAX_TOTAL_EXPOSURE_CAP_ACTIVE"]
     if notional > remaining_exposure:
@@ -420,6 +442,39 @@ def capped_simulated_notional(
     if inputs.leader_notional_usdt > max_pos:
         warnings.append("POSITION_SIZE_CAPPED_VS_LEADER")
     return notional, warnings
+
+
+def _copy_capital_limits(
+    inputs: RealtimeCopyScoreInput,
+    cfg: RealtimeCopyRiskConfig,
+) -> tuple[float, float, float, float]:
+    """Return conservative unlevered capital, per-position, gross and free-exposure caps."""
+    try:
+        starting_equity = float(cfg.starting_equity_usdt)
+        available_equity = (
+            starting_equity
+            if inputs.available_equity_usdt is None
+            else float(inputs.available_equity_usdt)
+        )
+        current_exposure = float(inputs.current_open_exposure_usdt)
+        requested_position_cap = float(cfg.max_position_notional_usdt)
+        requested_total_cap = float(cfg.max_total_exposure_usdt)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0, 0.0, 0.0, 0.0
+    if not all(math.isfinite(value) for value in (
+        starting_equity, available_equity, current_exposure,
+        requested_position_cap, requested_total_cap,
+    )):
+        return 0.0, 0.0, 0.0, 0.0
+    equity = min(PAPER_EQUITY_USD, max(0.0, starting_equity), max(0.0, available_equity))
+    max_total = min(
+        MAX_GROSS_EXPOSURE_USD,
+        equity,
+        max(0.0, requested_total_cap),
+    )
+    max_position = min(max_total, max(0.0, requested_position_cap))
+    remaining = max(0.0, max_total - max(0.0, current_exposure))
+    return equity, max_position, max_total, remaining
 
 
 def freshness_factor(signal_age_ms: int, max_signal_age_ms: int) -> float:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hl_observer.contrat_paper import PAPER_EQUITY_USD, PAPER_LEVERAGE
 from hl_observer.paper_trading.execution_truth import ExecutionTruth
 from hl_observer.paper_trading.paper_engine import PaperEngine, PaperEngineConfig
 from hl_observer.position_lifecycle.reconstructor import LifecycleAction
@@ -11,9 +12,10 @@ from hl_observer.ui.status_routes import _paper_ledger_projection_from_status_st
 WALLET = "0x" + "d" * 40
 
 
-def test_default_paper_balance_is_350_usd_with_prudent_100_usd_margin_cap() -> None:
+def test_default_paper_balance_and_leverage_follow_the_economic_contract() -> None:
     config = PaperEngineConfig()
-    assert config.starting_cash_usdt == 350.0
+    assert config.starting_cash_usdt == PAPER_EQUITY_USD == 100.0
+    assert config.leverage == PAPER_LEVERAGE == 1.0
     assert config.max_total_exposure_usdt == 100.0
 
 

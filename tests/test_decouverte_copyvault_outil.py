@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 RACINE = Path(__file__).resolve().parents[1]
 for chemin in (RACINE / "src", RACINE / "tools"):
@@ -15,7 +16,9 @@ for chemin in (RACINE / "src", RACINE / "tools"):
         sys.path.insert(0, str(chemin))
 
 import decouverte_copyvault as T  # noqa: E402
+
 from hl_observer.backtesting import copy_vault_decouverte as D  # noqa: E402
+from hl_observer.experimental import registre_essais as RE  # noqa: E402
 
 H, J = D.HEURE_MS, D.JOUR_MS
 J0 = 20_000
@@ -64,12 +67,14 @@ def test_campagne_et_suivi_ecrivent_registre_memoire_et_recommandation(tmp_path,
     _faux_coffre(tmp_path)
     assert T.main(["--root", str(tmp_path), "--campagne", "--suivi", "--sans-ecarts-mesures"]) == 0
     sortie = capsys.readouterr().out
-    assert "[campagne 1]" in sortie and "champion PAPER : AUCUN_TRADE" in sortie
+    assert "[campagne 1]" in sortie and "champion économique : AUCUN_TRADE" in sortie
     essais = [json.loads(x) for x in (tmp_path / "runtime/data/registre_essais.jsonl").read_text(encoding="utf-8").splitlines()]
     prereg = [e for e in essais if e["phase"] == "preregistration"]
     resultats = [e for e in essais if e["phase"] == "resultat"]
     assert prereg and len(prereg) == len(resultats)                 # chaque cellule inscrite AVANT, jugee APRES
     assert essais.index(prereg[-1]) < essais.index(resultats[0])
+    resultats_par_variante = {e["variant"]: e for e in resultats}
+    assert all(e["parameter_hash"] == resultats_par_variante[e["variant"]]["parameter_hash"] for e in prereg)
     ledger = [json.loads(x) for x in (tmp_path / "runtime/reports/copy_vault_quant_lab/copiabilite/EXPERIENCES.ndjson")
               .read_text(encoding="utf-8").splitlines()]
     assert ledger[-1]["hypotheses_tested"] == [D.HYPOTHESE] and ledger[-1]["verdicts"][0]["status"] == "MORE_DATA"
@@ -84,9 +89,101 @@ def test_campagne_et_suivi_ecrivent_registre_memoire_et_recommandation(tmp_path,
     assert T.main(["--root", str(tmp_path), "--campagne", "--sans-ecarts-mesures"]) == 0
     assert "rien de neuf" in capsys.readouterr().out
     assert len((tmp_path / "runtime/data/registre_essais.jsonl").read_text(encoding="utf-8").splitlines()) == n_essais
-    # des donnees nouvelles : nouvelle campagne, mais les MEMES cellules ne gonflent pas le N du DSR
+    # Une tentative est identifiable par cellule, donnees et methode, pas seulement par l'ID de cellule.
     n1 = ledger[-1]["inputs"]["cellules"]
-    assert T._essais_anterieurs(tmp_path, set())[0] == n1          # cellules distinctes, pas 2 x les memes
+    assert T._essais_anterieurs(tmp_path)[0] == n1
+
+
+def test_multiplicite_compte_les_reevaluations_et_preregistrations_inachevees(tmp_path):
+    base = {
+        "family": D.FAMILLE,
+        "variant": "same-cell",
+        "universe": "dataset",
+        "horizon": 24,
+        "cost_model_version": T.COST_MODEL,
+        "execution_model_version": T.EXEC_MODEL,
+    }
+    for cutoff, method, sharpe in ((100, "v1", 0.1), (200, "v1", 0.2), (200, "v2", 0.3)):
+        params = {"threshold": 1, "method": method, "judge": D.JUGE_VERSION}
+        RE.enregistrer_plusieurs(
+            tmp_path,
+            [
+                {**base, "params": params, "data_cutoff": cutoff, "phase": "preregistration"},
+                {**base, "params": params, "data_cutoff": cutoff, "phase": "resultat", "result": "MORE_DATA",
+                 "pass_kill": False, "sharpe": sharpe},
+            ],
+        )
+    # Une campagne interrompue après préenregistrement reste un essai déclaré.
+    RE.enregistrer(tmp_path, {**base, "params": {"threshold": 2, "method": "v2"}, "data_cutoff": 300,
+                              "phase": "preregistration"})
+
+    count, sharpes = T._essais_anterieurs(tmp_path)
+    assert count == 4
+    assert sharpes == [0.1, 0.2, 0.3]
+    # Une réécriture identique est dédupliquée et ne compte pas comme une nouvelle recherche.
+    params = {"threshold": 1, "method": "v1", "judge": D.JUGE_VERSION}
+    RE.enregistrer_plusieurs(
+        tmp_path,
+        [
+            {**base, "params": params, "data_cutoff": 100, "phase": "preregistration"},
+            {**base, "params": params, "data_cutoff": 100, "phase": "resultat", "result": "MORE_DATA",
+             "pass_kill": False, "sharpe": 0.1},
+        ],
+    )
+    assert T._essais_anterieurs(tmp_path) == (4, [0.1, 0.2, 0.3])
+
+
+def test_identite_d_essai_inclut_methode_configuration_et_corpus():
+    cellule = {"direction": "suivre", "horizon_h": 24, "predicats": []}
+    methode = D.Methode()
+    config = D.DecouverteConfig()
+    base = T._parametres_essai(cellule, methode, config, "dataset-a")
+    assert base["methode"] == methode.as_dict()
+    assert base["config"] == config.as_dict()
+    assert base["juge_version"] == D.JUGE_VERSION
+    assert RE.parameter_hash(base) != RE.parameter_hash(T._parametres_essai(cellule, D.Methode(version=2), config, "dataset-a"))
+    assert RE.parameter_hash(base) != RE.parameter_hash(T._parametres_essai(cellule, methode, D.DecouverteConfig(gap_ms=1), "dataset-a"))
+    assert RE.parameter_hash(base) != RE.parameter_hash(T._parametres_essai(cellule, methode, config, "dataset-b"))
+
+
+def test_sharpes_historiques_non_finis_ou_booleens_ne_deviennent_pas_des_nombres():
+    assert RE.sharpes_tous_essais(
+        [
+            {"family": D.FAMILLE, "sharpe": 0.25},
+            {"family": D.FAMILLE, "sharpe": True},
+            {"family": D.FAMILLE, "sharpe": float("nan")},
+            {"family": D.FAMILLE, "sharpe": float("inf")},
+        ],
+        family=D.FAMILLE,
+    ) == [0.25]
+
+
+def test_sharpe_non_fini_est_enregistre_comme_absent_pas_comme_zero():
+    assert T._sharpe_fini_ou_inconnu(0.5) == 0.5
+    assert T._sharpe_fini_ou_inconnu(float("nan")) is None
+    assert T._sharpe_fini_ou_inconnu(float("inf")) is None
+    assert T._sharpe_fini_ou_inconnu(True) is None
+
+
+def test_multiplicite_compte_le_nombre_de_cellules_des_autres_etudes(tmp_path):
+    path = tmp_path / T.E.REPORT_DIR / "EXPERIENCES.ndjson"
+    T.E.append_ledger(path, {"hypotheses_tested": [D.HYPOTHESE]})
+    T.E.append_ledger(path, {"hypotheses_tested": ["hyp-a", "hyp-b"]})
+    T.E.append_ledger(path, {"hypotheses_tested": 3})
+
+    assert T._essais_anterieurs(tmp_path) == (5, [])
+
+
+def test_multiplicite_refuse_un_registre_externe_corrompu(tmp_path):
+    path = tmp_path / T.E.REPORT_DIR / "EXPERIENCES.ndjson"
+    T.E.append_ledger(path, {"hypotheses_tested": 1})
+    path.write_text(path.read_text(encoding="utf-8").replace('"hypotheses_tested": 1', '"hypotheses_tested": 8'),
+                    encoding="utf-8")
+
+    import pytest
+
+    with pytest.raises(ValueError, match="EXPERIENCES.ndjson"):
+        T._essais_anterieurs(tmp_path)
 
 
 def test_les_bougies_externes_ne_donnent_jamais_de_prix(tmp_path):
@@ -200,3 +297,141 @@ def test_pas_de_passage_si_la_memoire_manque(tmp_path, monkeypatch):
     r = T.periodique(tmp_path, maintenant=10_000.0)
     assert r["lance"] is False and "memoire basse" in r["raison"]
     assert not (tmp_path / T.ETAT_DIR / "BOUCLE_LABO.json").exists()       # rien d'ecrit : il reessaiera
+
+
+
+def _fills_en_direct(root: Path, *, jours: int = 70) -> None:
+    """Ajoute au faux coffre un shard de fills OBSERVES par les collecteurs (2 vaults, apres leur entree dans la liste)."""
+    rng = np.random.default_rng(5)
+    lignes, tid = [], 0
+    for d in range(42, jours):
+        for v in (0, 1):
+            for k in range(4):
+                tid += 1
+                t = (J0 + d) * J + (1 + 5 * k) * H + v * 120_000
+                lignes.append({"vault": f"0x{v:040x}", "coin": "BTC", "px": 100.0, "sz": 30.0, "side": "B" if k % 2 else "A",
+                               "time": t, "observed_at_ms": t + 1500 if k != 3 else t + 2 * H, "dir": "Open Long" if k % 2 else "Open Short",
+                               "startPosition": "0.0", "closedPnl": "0", "crossed": bool(rng.integers(0, 2)), "fee": "0.1",
+                               "tid": tid, "oid": tid, "isSnapshot": False})
+    index_path = root / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    entree = _shard(root, "fills_forward", "c__vault_fills_live.jsonl.gz", lignes)
+    entree["ts_max_ms"] = max(r["time"] for r in lignes)
+    index["shards"].append(entree)
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+
+
+def test_les_fills_directs_sans_cloture_agregee_ne_donnent_pas_de_preuve_forward(tmp_path):
+    _faux_coffre(tmp_path)
+    _fills_en_direct(tmp_path)
+    table, meta = T.construire_table(tmp_path, config=D.DecouverteConfig(), ecarts_mesures=False)
+    assert meta["cache"] == "CALCULE" and meta["shards_de_fills"] == 1 and meta["sources"] == T.SOURCES_VERSION
+    valid = table[table["population"] == "validation"]
+    assert valid.empty and meta["post_entree_observees_en_direct"] == 0
+    assert meta["post_entree_agregats_sans_cloture_observee"] > 0
+    assert meta["post_entree_non_observees_en_direct_exclues"] > 0            # reçus directs ≠ agrégat finalisé
+    assert (table[table["observe_en_direct"]]["entree"] >= table[table["observe_en_direct"]]["obs"]).all()
+    assert list((tmp_path / T.CACHE_DIR).glob(f"{T.S.VERSION_COMPACT}-*.npz"))   # cache compact par shard
+    relu, meta2 = T.construire_table(tmp_path, config=D.DecouverteConfig(), ecarts_mesures=False)
+    assert meta2["cache"] == "RELU" and len(relu) == len(table)
+
+
+def test_cache_table_est_invalide_si_modele_de_cout_change(tmp_path, monkeypatch):
+    _faux_coffre(tmp_path, jours=45)
+    config = D.DecouverteConfig()
+    _, initial = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+    monkeypatch.setattr(T, "COST_MODEL", f"{T.COST_MODEL}-revision-test")
+
+    _, apres_changement = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+
+    assert apres_changement["cache"] == "CALCULE"
+    assert apres_changement["cle"] != initial["cle"]
+
+
+def test_cache_table_corrompu_est_reconstruit_sans_modifier_les_sources(tmp_path):
+    _faux_coffre(tmp_path, jours=45)
+    config = D.DecouverteConfig()
+    attendu, initial = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+    cache = tmp_path / T.CACHE_DIR / f"table_{initial['cle']}.parquet"
+    cache.write_bytes(cache.read_bytes()[:32])
+
+    reconstruit, meta = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+
+    assert meta["cache"] == "CALCULE"
+    pd.testing.assert_frame_equal(reconstruit, attendu)
+
+
+def test_cache_compact_fills_corrompu_est_reconstruit(tmp_path):
+    _faux_coffre(tmp_path)
+    _fills_en_direct(tmp_path)
+    shards, exclus = T.E.select_shards(tmp_path, {"fills_forward": "vault_fills"})
+    assert not exclus and len(shards["fills_forward"]) == 1
+    item = shards["fills_forward"][0]
+    cache = T._compact_du_shard(tmp_path, item)
+    with np.load(cache, allow_pickle=False) as archive:
+        attendu = {name: archive[name].copy() for name in archive.files}
+    cache.write_bytes(b"npz corrompu")
+
+    reparsed = T._compact_du_shard(tmp_path, item)
+
+    with np.load(reparsed, allow_pickle=False) as archive:
+        for name, values in attendu.items():
+            actual = archive[name]
+            if np.issubdtype(values.dtype, np.inexact):
+                assert np.array_equal(actual, values, equal_nan=True)
+            else:
+                assert np.array_equal(actual, values)
+
+
+def test_memoire_basse_pendant_la_construction_rien_n_est_ecrit(tmp_path, capsys, monkeypatch):
+    _faux_coffre(tmp_path, jours=45)
+
+    def plein(*_a, **_k):
+        raise MemoryError("0.4 Go libres < 1.0 Go")
+
+    monkeypatch.setattr(T, "_garde_ram", plein)
+    assert T.main(["--root", str(tmp_path), "--campagne", "--sans-ecarts-mesures"]) == 0
+    assert "memoire insuffisante" in capsys.readouterr().out
+    assert not (tmp_path / "runtime/data/registre_essais.jsonl").exists()
+
+
+
+def test_le_banc_ne_tourne_qu_une_fois_par_24_h_dans_un_passage_complet(tmp_path):
+    _faux_coffre(tmp_path, jours=60)
+    assert T.banc_du(tmp_path) is True
+    assert T.main(["--root", str(tmp_path), "--banc", "--mondes", "1", "--sans-ecarts-mesures"]) == 0
+    journal = tmp_path / T.ETAT_DIR / "METHODES.ndjson"
+    assert len(journal.read_text(encoding="utf-8").splitlines()) == 1 and T.banc_du(tmp_path) is False
+    assert T.main(["--root", str(tmp_path), "--mondes", "1", "--sans-ecarts-mesures"]) == 0      # passage complet
+    assert len(journal.read_text(encoding="utf-8").splitlines()) == 1                             # pas de 2e banc
+    assert T.banc_du(tmp_path, maintenant=__import__("time").time() + 25 * 3600) is True
+
+
+
+def test_le_chien_de_garde_coupe_si_la_memoire_manque_mais_jamais_pendant_une_ecriture(monkeypatch):
+    import threading
+    import time
+    import types
+
+    libre = {"go": 8.0}
+    faux = types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(available=libre["go"] * 1024 ** 3))
+    monkeypatch.setitem(sys.modules, "psutil", faux)
+    assert T._memoire_basse(0.7) is None
+    libre["go"] = 0.4
+    assert abs(T._memoire_basse(0.7) - 0.4) < 1e-9
+    sorties: list[int] = []
+    fini = threading.Event()
+
+    def sortir(code: int) -> None:
+        sorties.append(code)
+        fini.set()
+
+    libre["go"] = 8.0
+    fil = T.chien_de_garde(seuil_go=0.7, periode_s=0.01, sortir=sortir)
+    time.sleep(0.1)
+    assert sorties == [] and fil.is_alive()                       # assez de memoire : il ne fait rien
+    with T._ECRITURE:                                             # une ecriture est en cours
+        libre["go"] = 0.4
+        time.sleep(0.15)
+        assert sorties == []                                      # il attend la fin de l'ecriture
+    assert fini.wait(2.0) and sorties == [0]                      # puis il coupe, code 0 (le labo continue)

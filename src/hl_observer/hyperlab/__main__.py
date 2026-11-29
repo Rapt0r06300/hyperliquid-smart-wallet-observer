@@ -49,15 +49,16 @@ def main(argv=None) -> int:
     conn = _conn(root)
     if mode == "smoke":
         out = lanes.run_session_validee(FIXTURE, root=root, conn=conn)
-        print(json.dumps({"mode": "smoke", "verdict_chaine_ok": out["verdict_chaine_ok"],
+        print(json.dumps({"mode": "smoke", "verdict_technique_ok": out["verdict_technique_ok"],
+                          "verdict_economique": out["verdict_economique"],
                           "rapport": out["rapport"]}, indent=2, ensure_ascii=False, default=str))
-        return 0 if out["verdict_chaine_ok"] else 1
+        return 0 if out["verdict_technique_ok"] else 1
     if mode in master.MODES:
         out = master.run(mode, root=root, conn=conn, fixtures=FIXTURE)
         print(json.dumps({"mode": mode, "intents": out["intents"], "fills": out["fills"],
                           "rapport": out["rapport"]}, indent=2, ensure_ascii=False, default=str))
         return 0
-    sys.stderr.write("mode inconnu: %s (smoke|quick|full|deep|maximum)\n" % mode)
+    sys.stderr.write(f"mode inconnu: {mode} (smoke|quick|full|deep|maximum)\n")
     return 2
 
 

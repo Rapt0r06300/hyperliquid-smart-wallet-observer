@@ -1,10 +1,11 @@
 """Cohorte EXPLORATORY_PAPER (décision Flo 23/07) : ouvre sur un VRAI mouvement live d'un vault retenu
-avec edge PRÉLIMINAIRE positif, L2<1s, VWAP, coûts, sortie définie. Isolée : budget $300, max 3,
+avec edge PRÉLIMINAIRE positif, L2<1s, VWAP, coûts, sortie définie. Isolée : budget $100, max 3,
 pertes plafonnées. Aucun signal synthétique, aucun trade forcé, aucune exécution réelle."""
 from __future__ import annotations
 
 import json
 
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.experimental import exploratoire as EX
 from hl_observer.experimental import moteur_paper as MP
 
@@ -28,6 +29,173 @@ def _setup(root, *, move_szi=200.0, prelim=True, retenu="0xAAA", now=1_000_000_0
             {"table": {"HYPE": {"edge_brut_bps": 35.0, "horizon_ms": 900_000.0, "net_bps": 23.0}}}))
 
 
+def _signal(*, motor="copy_vault", coin="HYPE", notional=60.0, entry_cost_bps=3.5, edge=25.0,
+            entry_price=20.0):
+    return MP.Signal(moteur=motor, coin=coin, sens=1, type_pnl="directional", notional_usd=notional,
+                     prix_entree=entry_price, cout_entree_bps=entry_cost_bps, edge_estime_bps=edge,
+                     ts_signal_ms=1_000_000_000_000.0, pnl_attendu_usd=0.5)
+
+
+def test_exploratory_uses_the_canonical_100_usd_capital():
+    assert PAPER_EQUITY_USD == 100.0
+    assert EX.BUDGET_TOTAL_USD == PAPER_EQUITY_USD
+
+
+def test_admission_reserves_entry_cost_within_available_cash(tmp_path):
+    store = EX.charger_store(tmp_path)
+    store["cash"] = 65.0
+    accepted, reason = EX.admettre(_signal(notional=60.0, entry_cost_bps=1_000.0), store)
+    assert accepted is False
+    assert reason == "BUDGET_EPUISE"
+
+
+def test_round_trip_charges_entry_and_exit_cost_once_each(tmp_path):
+    store = EX.charger_store(tmp_path)
+    signal = _signal(notional=60.0, entry_cost_bps=10.0)
+
+    position = EX.ouvrir(signal, store, tmp_path, now_ms=signal.ts_signal_ms)
+    closure = EX.sortir(
+        position,
+        store,
+        tmp_path,
+        prix_sortie=signal.prix_entree,
+        cout_sortie_bps=10.0,
+        raison="test_cost_reconciliation",
+        now_ms=signal.ts_signal_ms + 1_000.0,
+    )
+
+    assert closure["realized_usd"] == -0.12
+    assert store["cash"] == 99.88
+    assert store["realise_total_usd"] == -0.12
+
+
+def test_admission_rejects_non_finite_signal_values(tmp_path):
+    store = EX.charger_store(tmp_path)
+    accepted, reason = EX.admettre(_signal(notional=float("nan")), store)
+    assert accepted is False
+    assert reason == "SIGNAL_NON_MESURABLE"
+
+
+def test_admission_rejects_non_positive_entry_prices(tmp_path):
+    store = EX.charger_store(tmp_path)
+    for price in (0.0, -1.0):
+        accepted, reason = EX.admettre(_signal(entry_price=price), store)
+        assert accepted is False
+        assert reason == "SIGNAL_NON_MESURABLE"
+
+
+def test_admission_refuses_non_copy_vault_family(tmp_path):
+    store = EX.charger_store(tmp_path)
+    accepted, reason = EX.admettre(_signal(motor="lead_lag"), store)
+    assert accepted is False
+    assert reason == "DISABLED_BY_SCOPE:lead_lag"
+
+
+def test_corrupt_store_is_never_replaced_with_a_fresh_budget(tmp_path):
+    path = tmp_path / EX.POSITIONS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt = b'{"cash": 300'
+    path.write_bytes(corrupt)
+    result = EX.tick(tmp_path, now_ms=1_000_000_000_000.0)
+    assert result["statut"]["tick_status"] == "BLOCKED_STORE_CORRUPT"
+    assert result["ouvertures"] == []
+    assert path.read_bytes() == corrupt
+
+
+def test_legacy_capital_store_is_preserved_and_blocked(tmp_path):
+    path = tmp_path / EX.POSITIONS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    legacy = json.dumps({"cash": 300.0, "ouvertes": {}, "realise_total_usd": 0.0}).encode()
+    path.write_bytes(legacy)
+    result = EX.tick(tmp_path, now_ms=1_000_000_000_000.0)
+    assert result["statut"]["tick_status"] == "BLOCKED_CAPITAL_CONTRACT_UNVERIFIED"
+    assert result["ouvertures"] == []
+    assert path.read_bytes() == legacy
+
+
+def test_new_schema_with_over_cap_open_positions_is_preserved_and_blocked(tmp_path):
+    path = tmp_path / EX.POSITIONS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    store = EX.charger_store(tmp_path)
+    store["cash"] = 0.0
+    store["ouvertes"] = {
+        "HYPE": {
+            "coin": "HYPE", "moteur": "copy_vault_explo", "type_pnl": "directional",
+            "sens": 1, "notional_usd": 101.0, "prix_entree": 20.0,
+            "cout_entree_bps": 0.0, "ts_ouverture_ms": 1_000_000_000_000.0,
+            "hold_h": 1.0, "edge_estime_bps": 25.0, "meta": {},
+        }
+    }
+    EX._sauver(tmp_path, store)
+    before = path.read_bytes()
+    result = EX.tick(tmp_path, now_ms=1_000_000_000_000.0)
+    assert result["statut"]["tick_status"] == "BLOCKED_STORE_INVARIANT"
+    assert result["statut"]["refus_par_motif"]["GROSS_EXPOSURE_CAP_BREACH"] == 1
+    assert result["ouvertures"] == []
+    assert path.read_bytes() == before
+
+
+def test_open_position_loss_reduces_remaining_x1_capacity(tmp_path):
+    now = 1_000_000_000_000.0
+    store = EX.charger_store(tmp_path)
+    store["cash"] = 40.0
+    store["ouvertes"] = {
+        "HYPE": {
+            "coin": "HYPE", "moteur": "copy_vault_explo", "type_pnl": "directional",
+            "sens": 1, "notional_usd": 60.0, "prix_entree": 20.0,
+            "cout_entree_bps": 0.0, "ts_ouverture_ms": now - 1000.0,
+            "edge_estime_bps": 25.0, "meta": {},
+        }
+    }
+    marks = tmp_path / "runtime" / "data" / "hl_allmids.json"
+    marks.parent.mkdir(parents=True, exist_ok=True)
+    marks.write_text(json.dumps({"ts_ms": now, "mids": {"HYPE": 19.0}}), encoding="utf-8")
+    accepted, reason = EX.admettre(_signal(coin="BTC", notional=40.0, entry_cost_bps=0.0), store,
+                                   root=tmp_path, now_ms=now)
+    assert accepted is False
+    assert reason == "BUDGET_EPUISE"
+
+
+def test_missing_mark_blocks_new_exposure_while_position_is_open(tmp_path):
+    now = 1_000_000_000_000.0
+    store = EX.charger_store(tmp_path)
+    store["cash"] = 40.0
+    store["ouvertes"] = {
+        "HYPE": {
+            "coin": "HYPE", "moteur": "copy_vault_explo", "type_pnl": "directional",
+            "sens": 1, "notional_usd": 60.0, "prix_entree": 20.0,
+            "cout_entree_bps": 0.0, "ts_ouverture_ms": now - 1000.0,
+            "edge_estime_bps": 25.0, "meta": {},
+        }
+    }
+    accepted, reason = EX.admettre(_signal(coin="BTC", notional=20.0, entry_cost_bps=0.0), store,
+                                   root=tmp_path, now_ms=now)
+    assert accepted is False
+    assert reason == "POSITION_MARK_UNAVAILABLE"
+
+
+def test_expired_position_is_not_closed_at_a_fabricated_entry_price(tmp_path):
+    now = 1_000_000_000_000.0
+    store = EX.charger_store(tmp_path)
+    store["cash"] = 40.0
+    store["ouvertes"] = {
+        "HYPE": {
+            "coin": "HYPE", "moteur": "copy_vault_explo", "type_pnl": "directional",
+            "sens": 1, "notional_usd": 60.0, "prix_entree": 20.0,
+            "cout_entree_bps": 0.0, "ts_ouverture_ms": now - 7_200_000.0,
+            "hold_h": 1.0, "edge_estime_bps": 25.0,
+            "meta": {"vault": "0xUNOBSERVED"},
+        }
+    }
+    EX._sauver(tmp_path, store)
+    result = EX.tick(tmp_path, now_ms=now)
+    assert result["fermetures"] == []
+    assert result["statut"]["equity_usd"] is None
+    assert result["statut"]["refus_par_motif"]["SORTIE_PRIX_NON_OBSERVE"] == 1
+    persisted = json.loads((tmp_path / EX.POSITIONS_RELPATH).read_text(encoding="utf-8"))
+    assert "HYPE" in persisted["ouvertes"]
+
+
 def test_construire_table_prelim_garde_positifs_seulement():
     from hl_observer.experimental.copy_edge_oos import construire_table_prelim
     ev = [{"ts_ms": i, "coin": "WIN", "direction": 1, "move_frac": 0.1} for i in range(30)] \
@@ -49,7 +217,7 @@ def test_exploratoire_ouvre_sur_move_live_et_edge_prelim(tmp_path):
     assert pos["coin"] == "HYPE" and pos["vault"] == "0xAAA" and pos["prix_entree"] == 20.01   # ask L2 réel
     assert st["cash"] < EX.BUDGET_TOTAL_USD                          # budget isolé décrémenté
     # ledger ISOLÉ + estampillé EXPLORATORY, jamais réel
-    lignes = [json.loads(l) for l in (tmp_path / EX.LEDGER_RELPATH).read_text().splitlines()]
+    lignes = [json.loads(line) for line in (tmp_path / EX.LEDGER_RELPATH).read_text().splitlines()]
     assert lignes and all(x["mode"] == "EXPLORATORY_PAPER" and x["real_execution"] is False for x in lignes)
 
 

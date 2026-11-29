@@ -39,7 +39,28 @@ jamais. Plan classique en deux temps : REPERAGE des ``max_surveillance`` meilleu
 (moyenne > 0, >= 20 jours, >= 3 leaders, bat la copie naive, part post-entree non negative, PBO du groupe <= seuil),
 puis CONFIRMATION sur des jours NOUVEAUX avec les MEMES regles de promotion (30 jours, IC95 > 0, Benjamini-Hochberg
 sur tous les challengers actifs, mieux que le champion). Aucun garde-fou de promotion n'est touche.
+JUGE v4 (27/11 soir, declare) : SOURCES ELARGIES -- fills des collecteurs pour TOUS les leaders suivis (~190 vaults)
+en plus des episodes (``copy_vault_decouverte_sources``) ; entree apres l'instant d'observation REEL quand il existe ;
+VALIDATION et SUIVI = seulement les decisions OBSERVEES EN DIRECT (delai <= 5 min, regle de l'etude d'evenements) ;
+unite = operateur (clones regroupes par ``detect_sybil_clusters``) ; horizon 48 h et dimension ``agressif`` ajoutes.
+JUGE v5 (27/11 nuit, declare) : deux OPTIONS de methode, INACTIVES par defaut et adoptables seulement par le banc --
+``exiger_exces`` (faire mieux que les decisions de meme sens le meme jour : ecarte les gagnants de regime) et
+``selection_preuve`` (selectionner sur la seule population de preuve des 20 jours). Le rapport note l'exces.
+JUGE v6 (27/11, 23 h 30, declare) : option ``juger_sur_exces``, inactive par defaut et adoptable seulement par le banc.
+Le banc aux mondes realistes (facteur de marche signe : 71 a 486 bps par jour) a mesure qu'un avantage de 80 bps
+n'est trouve qu'une fois sur cinq : le bruit du marche noie le Sharpe du net. Avec l'option, Sharpe, DSR, PBO et
+essais effectifs lisent la serie d'EXCES sur les decisions de meme sens (regime retire), avec une dispersion ROBUSTE
+des essais (l'exces etant centre, une cellule forte et son complement gonflent la variance) ; les conditions ECONOMIQUES
+(net moyen > 0, mieux que la copie naive, part post-entree non negative) restent sur le NET, et la promotion aussi.
 Toute modification ulterieure du juge change ``JUGE_VERSION`` et se declare ici.
+JUGE v7 (27/11, causalite des agregats) : une decision multi-fills n'est disponible qu'a l'observation du dernier
+fill agrege. Les predicats, le split de validation et le suivi utilisent ``t_available``; le backfill sans timestamp
+de reception estime sa disponibilite depuis ``t_last`` et reste exclu de toute preuve directe. Un marqueur direct
+manquant ou non booleen est refuse.
+JUGE v8 (28/11, finalite et horodatages) : ``t_available`` ne peut preceder le dernier horodatage de reception.
+L'entree exploratoire d'un agregat attend la fenetre ``gap_ms`` et le retard conservateur. Un reçu de fills directs
+ne prouve pas que l'agregat est clos : la validation exige ``aggregation_closed_at_ms`` observe et concordant;
+sans ce marqueur, la decision reste exclue de toute population de preuve.
 """
 from __future__ import annotations
 
@@ -52,11 +73,22 @@ import math
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from decimal import Decimal
+from numbers import Integral, Real
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from hl_observer.backtesting.copy_vault_decouverte_stats import (
+    IndexJours,
+    benjamini_hochberg,
+    essais_effectifs_li_ji,
+    exces_meme_sens,
+    moyennes_bootstrap,
+    resumer,
+    serie_journaliere,
+)
 from hl_observer.backtesting.copy_vault_event_study import _sans_chevauchement
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 from hl_observer.backtesting.robustesse_selection import pbo_cscv
@@ -66,8 +98,8 @@ from hl_observer.research.deflated_sharpe import deflated_sharpe
 SCHEMA = "hypersmart.copy_vault_decouverte.v1"
 HYPOTHESE = "copy_vault_discovery_engine"
 FAMILLE = "copy_vault_decouverte"
-EVIDENCE_TIER = "LOCAL_REST_BACKFILL_EPISODES_EXPLORATORY"
-JUGE_VERSION = "2026-11-27.v3"
+EVIDENCE_TIER = "LOCAL_LEADER_FILLS_OBSERVED_LIVE_AND_BACKFILL_EXPLORATORY"
+JUGE_VERSION = "2026-11-28.v8"
 HEURE_MS, JOUR_MS = 3_600_000, 86_400_000
 ACTIONS = ("OPEN", "ADD", "REDUCE", "CLOSE")
 DIRECTIONS = ("suivre", "contrer")
@@ -87,6 +119,8 @@ DIMENSIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "funding": (("recoit", "paie"), "le sens de la decision encaisse ou paie le funding : portage sans info, foule"),
     "historique": (("gagnant", "perdant"), "net passe DENOUE de ce leader, ramene vers zero : persistance du talent"),
     "session": (("asie", "europe", "us"), "heure UTC de la decision : liquidite et participants differents"),
+    "agressif": (("oui", "non"), "le leader a paye l'ecart pour entrer tout de suite (fill « crossed ») : urgence, "
+                                 "information ; connu seulement pour les fills des collecteurs"),
 }
 
 
@@ -138,6 +172,19 @@ class Methode:
     # journalieres des cellules) au lieu du nombre brut ; les cellules imbriquees ne sont pas independantes.
     # Desactive par defaut : seul le banc a verite connue peut l'adopter (gain significatif, sans faux gagnant).
     essais_effectifs: bool = False
+    # 28/11 : n'accepter une cellule que si elle fait MIEUX que les decisions de meme sens le meme jour (exces > 0) :
+    # sur 18 jours de marche baissier, « contrer un leader acheteur » gagnait sans rien savoir. Plus STRICT ; seul le
+    # banc (mondes avec facteur de marche signe) peut l'adopter.
+    exiger_exces: bool = False
+    # 28/11 : SELECTIONNER sur la seule population de PREUVE (post-entree, observee en direct) des qu'elle compte au
+    # moins ``explo_min_jours`` jours. Mesure : un jour de preuve (285 leaders) est ~3 fois moins bruite qu'un jour
+    # d'exploration (38 vaults, biaisee) ; a poids egal par jour, le Sharpe est domine par les jours bruites. Le
+    # nombre effectif d'essais reste estime sur TOUS les jours (sur 20 jours la correlation est de rang <= 19 et
+    # sous-compterait les essais). Seul le banc peut l'adopter.
+    selection_preuve: bool = False
+    # 27/11 : la STATISTIQUE (Sharpe, DSR, PBO, essais effectifs) lit l'exces sur le meme sens au lieu du net ; les
+    # conditions economiques restent sur le net. Seul le banc peut l'adopter.
+    juger_sur_exces: bool = False
 
     def respecte_les_garde_fous(self) -> bool:
         return (self.dsr_seuil >= GARDE_FOUS["dsr_min"] and self.pbo_max <= GARDE_FOUS["pbo_max"]
@@ -150,7 +197,36 @@ class Methode:
 
 # =========================================================================== decisions
 
-COLONNES_DECISIONS = ["unit", "coin", "signe", "action", "t0", "notional", "n_fills", "entree_suivi"]
+def _signe_fill_exact(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        return None
+    signe = int(value)
+    return signe if signe in (-1, 1) else None
+
+
+def _notional_episode_usd(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        return None
+    try:
+        notional = abs(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return notional if math.isfinite(notional) and notional > 0 else None
+
+
+def _identite_fill_exact(row: Mapping[str, Any]) -> tuple[str, ...] | None:
+    for field in ("fill_id", "stable_event_id"):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            return field, value.strip()
+    tx_hash, tid = row.get("hash"), row.get("tid")
+    if isinstance(tx_hash, str) and tx_hash.strip() and type(tid) is int and tid >= 0:
+        return "hash_tid", tx_hash.strip(), str(tid)
+    return None
+
+
+COLONNES_DECISIONS = ["unit", "coin", "signe", "action", "t0", "t_last", "t_available", "notional",
+                      "n_fills", "entree_suivi"]
 
 
 def decisions_depuis_episodes(episodes: Iterable[Mapping[str, Any]], *, entree_suivi_ms: Mapping[str, int],
@@ -163,25 +239,25 @@ def decisions_depuis_episodes(episodes: Iterable[Mapping[str, Any]], *, entree_s
     vus: set[Any] = set()
     lignes = []
     for r in episodes:
-        cle = r.get("fill_id") or r.get("stable_event_id") or (r.get("hash"), r.get("tid"))
+        if not isinstance(r, Mapping):
+            rejets["illisible"] += 1
+            continue
+        cle = _identite_fill_exact(r)
+        if cle is None:
+            rejets["identite_absente"] += 1
+            continue
         if cle in vus:
             rejets["doublon"] += 1
             continue
         vus.add(cle)
         action, ts, vault, coin = r.get("action"), r.get("ts_ms"), r.get("vault"), r.get("coin")
-        signe = r.get("fill_sign", r.get("signe"))
-        if action not in ACTIONS or type(ts) is not int or ts <= 0 or signe not in (1, -1) or not vault or not coin:
+        signe = _signe_fill_exact(r.get("fill_sign", r.get("signe")))
+        usd = _notional_episode_usd(r.get("taille_usd"))
+        if (action not in ACTIONS or type(ts) is not int or ts <= 0 or signe is None
+                or not vault or not coin or usd is None):
             rejets["illisible"] += 1
             continue
-        try:
-            usd = abs(float(r.get("taille_usd")))
-        except (TypeError, ValueError):
-            rejets["illisible"] += 1
-            continue
-        if not math.isfinite(usd) or usd <= 0:
-            rejets["illisible"] += 1
-            continue
-        lignes.append((str(vault).lower(), str(coin), int(signe), action, ts, usd))
+        lignes.append((str(vault).lower(), str(coin), signe, action, ts, usd))
     if not lignes:
         return pd.DataFrame(columns=COLONNES_DECISIONS), dict(rejets)
     df = pd.DataFrame(lignes, columns=["unit", "coin", "signe", "action", "t", "usd"])
@@ -194,10 +270,13 @@ def decisions_depuis_episodes(episodes: Iterable[Mapping[str, Any]], *, entree_s
     nouveau[0] = True
     ident = np.cumsum(nouveau) - 1
     premier = np.flatnonzero(nouveau)
+    dernier = np.maximum.reduceat(t, premier)
     dec = pd.DataFrame({
         "unit": df["unit"].to_numpy()[premier], "coin": df["coin"].to_numpy()[premier],
         "signe": df["signe"].to_numpy()[premier].astype(int), "action": df["action"].to_numpy()[premier],
-        "t0": t[premier], "notional": np.bincount(ident, weights=df["usd"].to_numpy()),
+        "t0": t[premier], "t_last": dernier,
+        "t_available": dernier + config.gap_ms + max(0, int(config.retard_observation_ms)),
+        "notional": np.bincount(ident, weights=df["usd"].to_numpy()),
         "n_fills": np.bincount(ident),
     })
     petites = dec["notional"] < config.min_decision_usd
@@ -205,6 +284,73 @@ def decisions_depuis_episodes(episodes: Iterable[Mapping[str, Any]], *, entree_s
     dec = dec.loc[~petites].copy()
     dec["entree_suivi"] = dec["unit"].map(lambda v: int(entree_suivi_ms.get(v, -1))).astype(np.int64)
     return dec.sort_values(["t0", "unit", "coin"], kind="stable", ignore_index=True), dict(rejets)
+
+
+def temps_disponibilite_ms(out: pd.DataFrame, config: DecouverteConfig | None = None) -> np.ndarray:
+    """Borne basse causale de disponibilite; jamais avant le dernier fill ni sa reception connue."""
+    config = config or DecouverteConfig()
+    t0 = out["t0"].to_numpy(dtype=np.int64) if len(out) else np.array([], dtype=np.int64)
+    dernier = out["t_last"].to_numpy(dtype=np.int64) if "t_last" in out.columns else t0
+    base = np.maximum(t0, dernier)
+    limite_int64 = np.iinfo(np.int64).max
+    if "obs" in out.columns:
+        observation = pd.to_numeric(out["obs"], errors="coerce").to_numpy(dtype=float)
+        observation_valide = (np.isfinite(observation) & (observation > 0)
+                              & (observation >= base) & (observation == np.floor(observation))
+                              & (observation <= limite_int64))
+        observation_ms = np.where(observation_valide, observation, -1).astype(np.int64)
+    else:
+        observation_ms = np.full(base.shape, -1, dtype=np.int64)
+    minimum = np.maximum(base, observation_ms)
+    gap_ms = max(0, int(config.gap_ms))
+    delay_ms = max(0, int(config.retard_observation_ms))
+    deadline = base + gap_ms
+    if "aggregation_closed_at_ms" in out.columns:
+        cloture = pd.to_numeric(out["aggregation_closed_at_ms"], errors="coerce").to_numpy(dtype=float)
+        cloture_valide = (np.isfinite(cloture) & (cloture > 0) & (cloture >= minimum) & (cloture >= deadline)
+                          & (cloture == np.floor(cloture)) & (cloture <= limite_int64))
+        cloture_ms = np.where(cloture_valide, cloture, -1).astype(np.int64)
+        minimum = np.where(cloture_valide, np.maximum(minimum, cloture_ms),
+                           np.maximum(minimum, deadline + delay_ms))
+    else:
+        minimum = np.maximum(minimum, deadline + delay_ms)
+    fallback = minimum
+    if "t_available" in out.columns:
+        disponible = pd.to_numeric(out["t_available"], errors="coerce").to_numpy(dtype=float)
+        valide = (np.isfinite(disponible) & (disponible >= minimum)
+                  & (disponible == np.floor(disponible)) & (disponible <= limite_int64))
+        return np.where(valide, disponible, fallback).astype(np.int64)
+    return fallback
+
+
+def masque_observation_directe(out: pd.DataFrame, config: DecouverteConfig | None = None) -> np.ndarray:
+    """Preuve directe seulement si réception et clôture de l'agrégat sont observées."""
+    if (not len(out) or "observe_en_direct" not in out.columns or "obs" not in out.columns
+            or "t_available" not in out.columns or "aggregation_closed_at_ms" not in out.columns):
+        return np.zeros(len(out), dtype=bool)
+    declare = out["observe_en_direct"].map(
+        lambda value: isinstance(value, (bool, np.bool_)) and bool(value)
+    ).to_numpy(dtype=bool)
+    obs_raw = pd.to_numeric(out["obs"], errors="coerce").to_numpy(dtype=float)
+    available_raw = pd.to_numeric(out["t_available"], errors="coerce").to_numpy(dtype=float)
+    closure_raw = pd.to_numeric(out["aggregation_closed_at_ms"], errors="coerce").to_numpy(dtype=float)
+    limite_int64 = np.iinfo(np.int64).max
+    timestamps_valides = (np.isfinite(obs_raw) & (obs_raw > 0) & (obs_raw == np.floor(obs_raw))
+                          & (obs_raw <= limite_int64) & np.isfinite(available_raw)
+                          & (available_raw == np.floor(available_raw)) & (available_raw <= limite_int64)
+                          & np.isfinite(closure_raw) & (closure_raw > 0)
+                          & (closure_raw == np.floor(closure_raw)) & (closure_raw <= limite_int64))
+    obs = np.where(timestamps_valides, obs_raw, -1).astype(np.int64)
+    available_explicit = np.where(timestamps_valides, available_raw, -1).astype(np.int64)
+    closure = np.where(timestamps_valides, closure_raw, -1).astype(np.int64)
+    t0 = out["t0"].to_numpy(dtype=np.int64)
+    t_last = (pd.to_numeric(out["t_last"], errors="coerce").fillna(-1).to_numpy(dtype=np.int64)
+              if "t_last" in out.columns else t0)
+    disponible = temps_disponibilite_ms(out, config)
+    delai_groupe = max(0, int((config or DecouverteConfig()).gap_ms))
+    return (declare & timestamps_valides & (obs >= t_last) & (closure >= obs)
+            & (closure >= t_last + delai_groupe)
+            & (available_explicit == closure) & (disponible == closure))
 
 
 # =========================================================================== enrichissement causal
@@ -245,8 +391,8 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
              demi_ecarts: Mapping[str, float], config: DecouverteConfig | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """Prix d'entree et de sortie, couts, funding porte, et les predicats -- tous lus AVANT l'entree.
 
-    Entree au premier prix PUBLIE apres ``t0 + retard d'observation + reaction`` (cloture de bougie, jamais avant sa
-    fin). Cout = 2 x (frais taker + demi-ecart + glissement). Funding porte = taux des heures tenues, signe du sens."""
+    Entree au premier prix PUBLIE apres disponibilite de la decision agregee + reaction (jamais avant la cloture).
+    Pour le backfill sans observation reelle, le delai suppose part du dernier fill, pas du premier."""
     config = config or DecouverteConfig()
     rejets: Counter[str] = Counter()
     out = dec.copy()
@@ -258,9 +404,15 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
     colonne = colonne[colonne >= 0].astype(np.int64)
     if not len(out):
         return out, dict(rejets)
-    t0 = out["t0"].to_numpy(dtype=np.int64)
     signe = out["signe"].to_numpy(dtype=float)
-    entree = -(-(t0 + config.retard_observation_ms + config.reaction_ms) // bar_ms) * bar_ms
+    disponible = temps_disponibilite_ms(out, config)
+    out["t_available"] = disponible
+    if "observe_en_direct" not in out.columns:
+        out["observe_en_direct"] = False
+    out["observe_en_direct"] = out["observe_en_direct"].map(
+        lambda value: bool(value) if isinstance(value, (bool, np.bool_)) else False
+    )
+    entree = -(-(disponible + config.reaction_ms) // bar_ms) * bar_ms
     p0 = panel.at(entree, colonne)
     p_avant = panel.at(entree - 24 * HEURE_MS, colonne)
     out["entree"] = entree
@@ -284,7 +436,9 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
         taux_avant[m] = np.where(part > 0, s, np.nan)
     out["funding"] = np.where(np.isnan(taux_avant) | (taux_avant == 0), "inconnu",
                               np.where(signe * taux_avant < 0, "recoit", "paie"))
-    heure_utc = (t0 // HEURE_MS) % 24
+    croise = out["crossed"].to_numpy(dtype=float) if "crossed" in out.columns else np.full(len(out), np.nan)
+    out["agressif"] = np.where(np.isnan(croise), "inconnu", np.where(croise > 0.5, "oui", "non"))
+    heure_utc = (disponible // HEURE_MS) % 24
     out["session"] = np.where(heure_utc < 8, "asie", np.where(heure_utc < 14, "europe", "us"))
     for h in config.horizons_h:
         p1 = panel.at(entree + h * HEURE_MS, colonne)
@@ -321,36 +475,44 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
 def _predicats_causaux(out: pd.DataFrame, config: DecouverteConfig) -> None:
     """Taille, consensus, opposition, historique : chacun ne lit que des decisions ANTERIEURES (en place)."""
     n = len(out)
-    t0 = out["t0"].to_numpy(dtype=np.int64)
+    t_disponible = temps_disponibilite_ms(out, config)
     unit = out["unit"].to_numpy()
     coin = out["coin"].to_numpy()
     signe = out["signe"].to_numpy(dtype=np.int64)
     notional = out["notional"].to_numpy(dtype=float)
-    ordre = np.lexsort((np.arange(n), t0))
+    ordre = np.lexsort((np.arange(n), t_disponible))
     # taille : centile parmi les decisions PRECEDENTES du meme leader
     taille = np.full(n, "inconnue", dtype=object)
     vues: dict[str, list[float]] = {}
-    for i in ordre:
-        prec = vues.setdefault(unit[i], [])
-        if len(prec) >= config.taille_min_historique:
-            taille[i] = "grosse" if bisect.bisect_left(prec, notional[i]) / len(prec) >= 0.8 else "normale"
-        bisect.insort(prec, notional[i])
+    pos = 0
+    while pos < n:
+        fin = pos + 1
+        while fin < n and t_disponible[ordre[fin]] == t_disponible[ordre[pos]]:
+            fin += 1
+        groupe = ordre[pos:fin]
+        for i in groupe:
+            prec = vues.setdefault(unit[i], [])
+            if len(prec) >= config.taille_min_historique:
+                taille[i] = "grosse" if bisect.bisect_left(prec, notional[i]) / len(prec) >= 0.8 else "normale"
+        for i in groupe:
+            bisect.insort(vues[unit[i]], notional[i])
+        pos = fin
     out["taille"] = taille
-    # consensus / opposition : autres leaders, meme coin, dans [t0 - fenetre, t0) -- strictement avant
+    # Consensus/opposition : decision deja disponible, jamais horodatee au premier fill de l'agregat.
     consensus = np.full(n, "seul", dtype=object)
     opposition = np.full(n, "non", dtype=object)
     for c in np.unique(coin):
         idx = np.flatnonzero(coin == c)
-        idx = idx[np.lexsort((idx, t0[idx]))]
+        idx = idx[np.lexsort((idx, t_disponible[idx]))]
         fenetre: deque[int] = deque()
         compte = {1: Counter(), -1: Counter()}
         k = 0
         while k < idx.size:
             groupe = [idx[k]]
-            while k + len(groupe) < idx.size and t0[idx[k + len(groupe)]] == t0[idx[k]]:
+            while k + len(groupe) < idx.size and t_disponible[idx[k + len(groupe)]] == t_disponible[idx[k]]:
                 groupe.append(idx[k + len(groupe)])
-            debut = t0[idx[k]] - config.fenetre_consensus_ms
-            while fenetre and t0[fenetre[0]] < debut:
+            debut = t_disponible[idx[k]] - config.fenetre_consensus_ms
+            while fenetre and t_disponible[fenetre[0]] < debut:
                 j = fenetre.popleft()
                 compte[signe[j]][unit[j]] -= 1
                 if compte[signe[j]][unit[j]] <= 0:
@@ -400,14 +562,17 @@ def attribuer_populations(out: pd.DataFrame, *, coupure_ms: int | None, config: 
         dates = suivi[suivi > 0]
         coupure_ms = int(dates.min()) if dates.size else None
     hmax = max(config.horizons_h) * HEURE_MS
-    t0 = out["t0"].to_numpy(dtype=np.int64) if len(out) else np.array([], dtype=np.int64)
+    t_disponible = temps_disponibilite_ms(out, config)
     entree = out["entree"].to_numpy(dtype=np.int64) if len(out) else np.array([], dtype=np.int64)
     if coupure_ms is None:
         pop = np.full(len(out), "exploration", dtype=object)
     else:
         pop = np.full(len(out), "exclue", dtype=object)
         pop[entree + hmax <= coupure_ms] = "exploration"
-        pop[(t0 >= coupure_ms + config.embargo_ms) & (suivi > 0) & (t0 >= suivi)] = "validation"
+        # v4 : une decision n'est une preuve que si elle a ete OBSERVEE EN DIRECT (colonne absente = anciens tableaux)
+        direct = masque_observation_directe(out, config)
+        pop[(t_disponible >= coupure_ms + config.embargo_ms) & (suivi > 0)
+            & (t_disponible >= suivi) & direct] = "validation"
     out["population"] = pop
     mouvement = np.abs(out["mouvement_24h_bps"].to_numpy(dtype=float)) if len(out) else np.array([])
     ref = mouvement[(pop == "exploration") & np.isfinite(mouvement)]
@@ -480,84 +645,7 @@ def masque_cellule(table: pd.DataFrame, cellule: Mapping[str, Any], cache: dict 
     return m
 
 
-# =========================================================================== statistiques
-
-def serie_journaliere(valeurs: np.ndarray, jour: np.ndarray, unite: np.ndarray, masque: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Moyenne par (jour, leader), puis par jour : un leader hyperactif ne pese pas plus qu'un autre."""
-    m = masque & np.isfinite(valeurs)
-    if not m.any():
-        return np.array([], dtype=np.int64), np.array([])
-    j, u, v = jour[m].astype(np.int64), unite[m].astype(np.int64), valeurs[m]
-    base = int(unite.max()) + 1 if unite.size else 1
-    cles, inv = np.unique(j * base + u, return_inverse=True)
-    moy = np.bincount(inv, weights=v) / np.bincount(inv)
-    jours, inv2 = np.unique(cles // base, return_inverse=True)
-    return jours, np.bincount(inv2, weights=moy) / np.bincount(inv2)
-
-
-def moyennes_bootstrap(x: np.ndarray, *, bloc: int, tirages: int, graine: int) -> np.ndarray:
-    n = x.size
-    rng = np.random.default_rng(graine)
-    b = max(1, min(int(bloc), n))
-    nb = -(-n // b)
-    departs = rng.integers(0, n, size=(int(tirages), nb))
-    index = (departs[:, :, None] + np.arange(b)[None, None, :]) % n
-    return x[index.reshape(int(tirages), -1)[:, :n]].mean(axis=1)
-
-
-def resumer(x: np.ndarray, config: DecouverteConfig, *, avec_bootstrap: bool = True) -> dict[str, Any]:
-    n = int(x.size)
-    if n == 0:
-        return {"n_jours": 0}
-    moyenne = float(x.mean())
-    ecart = float(x.std(ddof=1)) if n > 1 else float("nan")
-    sortie = {"n_jours": n, "moyenne_bps": moyenne, "ecart_bps": ecart,
-              "sharpe_jour": moyenne / ecart if n > 1 and ecart > 0 else float("nan")}
-    if n > 3 and ecart > 0:
-        z = (x - moyenne) / x.std(ddof=0)
-        sortie["asymetrie"], sortie["kurtosis"] = float((z ** 3).mean()), float((z ** 4).mean())
-    else:
-        sortie["asymetrie"], sortie["kurtosis"] = 0.0, 3.0
-    if avec_bootstrap and n >= 4:
-        boot = moyennes_bootstrap(x, bloc=config.bloc_bootstrap_jours, tirages=config.tirages, graine=config.graine)
-        sortie["ic95"] = [float(np.quantile(boot, 0.025)), float(np.quantile(boot, 0.975))]
-        sortie["p_un_cote"] = float((boot <= 0).mean())
-    return sortie
-
-
-def benjamini_hochberg(p: Mapping[str, float], q: float) -> set[str]:
-    """Ids retenus au taux de fausses decouvertes ``q`` (Benjamini-Hochberg, une seule fois pour toute la famille)."""
-    tries = sorted(p.items(), key=lambda kv: (kv[1], kv[0]))
-    m, retenus = len(tries), 0
-    for k, (_, pv) in enumerate(tries, 1):
-        if pv <= q * k / m:
-            retenus = k
-    return {i for i, _ in tries[:retenus]}
-
-
 # =========================================================================== campagne
-
-def essais_effectifs_li_ji(series: Sequence[tuple[np.ndarray, np.ndarray]], jours: np.ndarray) -> float | None:
-    """Nombre effectif de tests independants (Li & Ji 2005) : somme de I(l >= 1) + (l - floor(l)) sur les valeurs
-    propres l de la matrice de correlation des series journalieres (jours absents = moyenne de la cellule)."""
-    if jours.size < 3 or len(series) < 2:
-        return None
-    index = {int(j): i for i, j in enumerate(jours.tolist())}
-    colonnes = []
-    for js, xs in series:
-        if xs.size < 3:
-            continue
-        col = np.full(jours.size, float(xs.mean()))
-        for j, x in zip(js.tolist(), xs.tolist()):
-            if int(j) in index:
-                col[index[int(j)]] = x
-        if np.std(col) > 0:
-            colonnes.append(col)
-    if len(colonnes) < 2:
-        return None
-    valeurs = np.abs(np.linalg.eigvalsh(np.corrcoef(np.vstack(colonnes))))
-    return float(np.sum((valeurs >= 1.0) + (valeurs - np.floor(valeurs))))
-
 
 def _part_couts_mesures(table: pd.DataFrame, masque: np.ndarray) -> float:
     if "ecart_mesure" not in table.columns or not masque.any():
@@ -567,7 +655,8 @@ def _part_couts_mesures(table: pd.DataFrame, masque: np.ndarray) -> float:
 
 def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], methode: Methode,
                    config: DecouverteConfig | None = None, *, essais_anterieurs: int = 0,
-                   sharpes_anterieurs: Sequence[float] = (), rapide: bool = False) -> dict[str, Any]:
+                   sharpes_anterieurs: Sequence[float] = (), rapide: bool = False,
+                   cache_masques: dict | None = None) -> dict[str, Any]:
     """Evalue chaque cellule pre-enregistree ; gele au plus ``max_geles`` candidats ; ne prouve jamais rien.
 
     SELECTION = toutes les decisions denouees avant la campagne (exploration + validation). ``rapide`` (banc) :
@@ -575,15 +664,29 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
     config = config or DecouverteConfig()
     if not methode.respecte_les_garde_fous():
         raise ValueError("methode refusee : elle affaiblit un garde-fou")
+    if (isinstance(essais_anterieurs, bool) or not isinstance(essais_anterieurs, (int, np.integer))
+            or essais_anterieurs < 0):
+        raise ValueError("essais_anterieurs doit etre un entier non negatif")
     n = len(table)
     pop = table["population"].to_numpy() if n else np.array([])
     explo, valid = pop == "exploration", pop == "validation"
-    sel = explo | valid
+    sel = large = explo | valid
     jour = table["jour"].to_numpy(dtype=np.int64) if n else np.array([], dtype=np.int64)
+    sur_preuve = bool(methode.selection_preuve and valid.any()
+                      and np.unique(jour[valid]).size >= methode.explo_min_jours)
+    if sur_preuve:
+        sel = valid
     unite = pd.factorize(table["unit"])[0] if n else np.array([], dtype=np.int64)
-    cache: dict = {}
+    # masques des predicats : partageables entre les mondes d'un banc (memes decisions, seuls les nets changent)
+    cache: dict = cache_masques if cache_masques is not None else {}
+    index = IndexJours(jour, unite)
     valeurs = ({f"{d}_{h}": table[f"net_{d}_{h}h"].to_numpy(dtype=float) for d in DIRECTIONS for h in config.horizons_h}
                if n else {})
+    exces: dict[str, np.ndarray] = {}
+    if n and (methode.exiger_exces or methode.juger_sur_exces or not rapide):
+        cote = table["signe"].to_numpy(dtype=np.int64)
+        exces = {cle: exces_meme_sens(v, jour, unite, cote if cle.startswith("suivre") else -cote, sel)
+                 for cle, v in valeurs.items()}
     jours_sel = np.unique(jour[sel]) if sel.any() else np.array([], dtype=np.int64)
     blocs = np.array_split(jours_sel, config.blocs_pbo) if jours_sel.size >= config.blocs_pbo else []
     resultats: list[dict[str, Any]] = []
@@ -593,40 +696,59 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
         m = masque_cellule(table, c, cache) if n else np.zeros(0, dtype=bool)
         v = valeurs.get(f"{c['direction']}_{c['horizon_h']}", np.zeros(0))
         connu = np.isfinite(v) if v.size else np.zeros(0, dtype=bool)
-        js, xs = serie_journaliere(v, jour, unite, m & sel)
+        js, xs = index.serie(v, m & sel) if n else serie_journaliere(v, jour, unite, m & sel)
+        cle = f"{c['direction']}_{c['horizon_h']}"
+        sur_exces = bool(methode.juger_sur_exces and exces)
+        sj, sx = index.serie(exces[cle], m & sel) if sur_exces else (js, xs)      # la serie que lit la STATISTIQUE
         if methode.essais_effectifs:
-            toutes_series.append((js, xs))
+            toutes_series.append(index.serie(exces[cle] if sur_exces else v, m & large) if sur_preuve else (sj, sx))
         r = {"id": c["id"], "direction": c["direction"], "horizon_h": c["horizon_h"],
              "predicats": [list(p) for p in c["predicats"]], "selection": resumer(xs, config, avec_bootstrap=not rapide),
              "n_decisions_selection": int((m & sel & connu).sum()),
              "n_unites_selection": int(np.unique(unite[m & sel & connu]).size)}
+        if exces:
+            xe = sx if sur_exces else index.serie(exces[cle], m & sel)[1]
+            r["exces_meme_sens_bps"] = float(xe.mean()) if xe.size else None
+        if sur_exces:
+            r["statistique"] = resumer(sx, config, avec_bootstrap=False)
         if not rapide:
-            r["exploration"] = resumer(serie_journaliere(v, jour, unite, m & explo)[1], config)
-            r["validation"] = resumer(serie_journaliere(v, jour, unite, m & valid)[1], config)
+            r["exploration"] = resumer(index.serie(v, m & explo)[1], config)
+            r["validation"] = resumer(index.serie(v, m & valid)[1], config)
             r["part_couts_mesures"] = _part_couts_mesures(table, m & sel & connu)
         if blocs:
-            par_jour = dict(zip(js.tolist(), xs.tolist()))
+            par_jour = dict(zip(sj.tolist(), sx.tolist(), strict=True))
             ligne = [float(np.mean([par_jour[d] for d in b if d in par_jour])) if any(d in par_jour for d in b)
                      else float("nan") for b in blocs]
-            if all(math.isfinite(x) for x in ligne):
-                matrices.setdefault((c["direction"], int(c["horizon_h"])), []).append(ligne)
+            # Garder aussi les lignes incomplètes : la CSCV refuse alors le groupe entier au lieu
+            # de supprimer silencieusement un candidat et de calculer le PBO sur un sous-ensemble.
+            matrices.setdefault((c["direction"], int(c["horizon_h"])), []).append(ligne)
         resultats.append(r)
     # DSR : N = TOUS les essais ; variance = essais COMPARABLES (meme direction, meme horizon), plancher 1/(T-1)
-    n_essais = int(essais_anterieurs) + len(cellules)
-    m_eff = essais_effectifs_li_ji(toutes_series, jours_sel) if methode.essais_effectifs else None
+    essais_actuels = len(cellules)
+    jours_larges = np.unique(jour[large]) if sur_preuve else jours_sel
+    m_eff = essais_effectifs_li_ji(toutes_series, jours_larges) if methode.essais_effectifs else None
     if m_eff is not None and cellules:
-        # meme proportion pour les essais anterieurs (leurs series ne sont pas relues) ; jamais moins d'un essai
-        n_essais = max(1, int(round((int(essais_anterieurs) + len(cellules)) * min(1.0, m_eff / len(cellules)))))
+        # Li-Ji ne voit que les séries de cette campagne. Les essais historiques restent donc
+        # comptés intégralement; l'arrondi supérieur évite de sous-compter l'effectif courant.
+        essais_actuels = max(1, min(len(cellules), math.ceil(m_eff)))
+    n_essais = int(essais_anterieurs) + essais_actuels
     par_groupe: dict[tuple[str, int], list[float]] = {}
     for r in resultats:
-        s = r["selection"].get("sharpe_jour", float("nan"))
+        s = r.get("statistique", r["selection"]).get("sharpe_jour", float("nan"))
         if math.isfinite(s):
             par_groupe.setdefault((r["direction"], int(r["horizon_h"])), []).append(float(s))
-    var_groupe = {g: float(np.var(v, ddof=1)) if len(v) >= 2 else 0.0 for g, v in par_groupe.items()}
-    anterieurs = [float(s) for s in sharpes_anterieurs if isinstance(s, (int, float)) and math.isfinite(s)]
+    if methode.juger_sur_exces:
+        # l'exces est centre : une cellule forte a un MIROIR negatif (son complement), et les deux gonflent la variance
+        # des essais. Dispersion ROBUSTE (1,4826 x ecart absolu median) : celle du gros des essais, pas des extremes.
+        var_groupe = {g: float((1.4826 * np.median(np.abs(np.asarray(v) - np.median(v)))) ** 2) if len(v) >= 2 else 0.0
+                      for g, v in par_groupe.items()}
+    else:
+        var_groupe = {g: float(np.var(v, ddof=1)) if len(v) >= 2 else 0.0 for g, v in par_groupe.items()}
+    anterieurs = [float(s) for s in sharpes_anterieurs
+                  if isinstance(s, (int, float)) and not isinstance(s, bool) and math.isfinite(s)]
     var_anterieurs = float(np.var(anterieurs, ddof=1)) if len(anterieurs) >= 2 else 0.0
     for r in resultats:
-        e, d = r["selection"], None
+        e, d = r.get("statistique", r["selection"]), None
         if e.get("n_jours", 0) >= 2 and math.isfinite(e.get("sharpe_jour", float("nan"))):
             var_sr = max(var_groupe.get((r["direction"], int(r["horizon_h"])), 0.0), 1.0 / (e["n_jours"] - 1.0))
             if var_anterieurs > var_sr:
@@ -645,6 +767,9 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
         p = pbo_groupes.get(f"{r['direction']}_{r['horizon_h']}h", {}).get("pbo")
         return p is not None and p <= methode.pbo_max
 
+    def exces_ok(r: Mapping[str, Any]) -> bool:
+        return (not methode.exiger_exces) or (r.get("exces_meme_sens_bps") or 0.0) > 1e-6     # > 0, hors arrondi
+
     naif = {(r["direction"], r["horizon_h"]): r for r in resultats if not r["predicats"]}
     candidats = []
     for r in resultats:
@@ -656,7 +781,8 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
         if (porte_pbo(r) and r["dsr"] is not None and r["dsr"] >= methode.dsr_seuil
                 and e.get("n_jours", 0) >= methode.explo_min_jours
                 and r["n_unites_selection"] >= GARDE_FOUS["min_unites"]
-                and e.get("moyenne_bps", -1.0) > 0 and (bat_naif or not methode.exiger_bat_naif) and post_entree_ok):
+                and e.get("moyenne_bps", -1.0) > 0 and (bat_naif or not methode.exiger_bat_naif) and post_entree_ok
+                and exces_ok(r)):
             candidats.append(r)
     candidats.sort(key=lambda r: (-r["dsr"], -r["selection"]["moyenne_bps"], r["id"]))
     geles = {r["id"] for r in candidats[: config.max_geles]}
@@ -669,7 +795,7 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
                 and e.get("n_jours", 0) >= methode.explo_min_jours and r["n_unites_selection"] >= GARDE_FOUS["min_unites"]
                 and e.get("moyenne_bps", -1.0) > 0 and ref is not None
                 and e["moyenne_bps"] > ref["selection"].get("moyenne_bps", math.inf)
-                and (v.get("n_jours", 0) < 10 or v.get("moyenne_bps", 0.0) >= 0.0)):
+                and (v.get("n_jours", 0) < 10 or v.get("moyenne_bps", 0.0) >= 0.0) and exces_ok(r)):
             saines.append(r)
     saines.sort(key=lambda r: (-r["dsr"], -r["selection"]["moyenne_bps"], r["id"]))
     surveillance = {r["id"] for r in saines[: config.max_surveillance]}
@@ -693,7 +819,8 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
             "pbo": {"pbo": max(pires) if pires else None, "lecture": "le PIRE des groupes (direction, horizon)"},
             "geles": [r for r in resultats if r["id"] in geles],
             "surveillance": [r for r in resultats if r["statut"] == "SURVEILLANCE"], "resultats": resultats,
-            "jours_selection": int(jours_sel.size),
+            "jours_selection": int(jours_sel.size), "selection_sur_la_preuve": sur_preuve,
+            "statistique_sur_l_exces": bool(methode.juger_sur_exces and exces),
             "jours_exploration": int(np.unique(jour[explo]).size) if explo.any() else 0,
             "jours_validation": int(np.unique(jour[valid]).size) if valid.any() else 0}
 
@@ -768,4 +895,5 @@ def mettre_a_jour_memoire(memoire: Mapping[str, Any] | None, rapport: Mapping[st
 __all__ = ["ACTIONS", "DIMENSIONS", "DIRECTIONS", "DecouverteConfig", "EVIDENCE_TIER", "FAMILLE", "GARDE_FOUS",
            "HYPOTHESE", "JUGE_VERSION", "Methode", "SCHEMA", "attribuer_populations", "benjamini_hochberg",
            "decisions_depuis_episodes", "enrichir", "generer_cellules", "id_cellule", "juger_campagne", "masque_cellule",
-           "mettre_a_jour_memoire", "primaire", "resumer", "serie_journaliere", "verdict_campagne"]
+           "masque_observation_directe", "mettre_a_jour_memoire", "moyennes_bootstrap", "primaire", "resumer",
+           "serie_journaliere", "temps_disponibilite_ms", "verdict_campagne"]

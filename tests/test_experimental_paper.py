@@ -1,6 +1,6 @@
 """Voie EXPERIMENTAL_PAPER (décision Flo 23/07). On prouve : admission SANS prouve_oos mais AVEC
 fraîcheur + exécutable + edge > 0 + limites ; ledger/budget ISOLÉS du live ; entrées/sorties aux
-bid/ask avec coûts ; PnL directionnel ET funding_carry ; aucune exécution réelle."""
+ bid/ask avec coûts ; seules les positions directionnelles Copy-Vault peuvent être matérialisées."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from hl_observer.experimental.runner import STATUS_RELPATH, tick
 
 
 def _sig(**kw):
-    d = dict(moteur="copy_vault", coin="ETH", sens=1, type_pnl="directional", notional_usd=100.0,
+    d = dict(moteur="copy_vault", coin="ETH", sens=1, type_pnl="directional", notional_usd=99.96,
              prix_entree=3000.0, cout_entree_bps=4.0, edge_estime_bps=18.0, ts_signal_ms=10_000.0,
              roi_annuel_pct=40.0, pnl_attendu_usd=1.0)
     d.update(kw)
@@ -30,27 +30,34 @@ def test_admission_sans_oos_mais_barème_exigeant(tmp_path):
 
 def test_limites_par_moteur_et_un_marche_une_position(tmp_path):
     store = MP.charger_store(tmp_path)
-    MP.ouvrir(_sig(coin="ETH"), store, tmp_path, now_ms=20_000)
+    MP.ouvrir(_sig(coin="ETH", notional_usd=24.9), store, tmp_path, now_ms=20_000)
     assert MP.admettre(_sig(coin="ETH"), store, now_ms=20_000)[1] == "DEJA_OUVERT"
     for c in ("SOL", "BTC", "AVAX"):
-        MP.ouvrir(_sig(coin=c), store, tmp_path, now_ms=20_000)
-    assert MP.admettre(_sig(coin="LINK"), store, now_ms=20_000)[1] == "LIMITE_POSITIONS_MOTEUR"
+        MP.ouvrir(_sig(coin=c, notional_usd=24.9), store, tmp_path, now_ms=20_000)
+    assert MP.admettre(_sig(coin="LINK", notional_usd=1.0), store, now_ms=20_000)[1] == "LIMITE_POSITIONS_MOTEUR"
 
 
-def test_pnl_directionnel_et_funding_carry(tmp_path):
+def test_pnl_directionnel_et_carry_reste_non_materialisable(tmp_path):
     store = MP.charger_store(tmp_path)
-    pos = MP.ouvrir(_sig(coin="ETH", sens=1, prix_entree=3000.0, cout_entree_bps=4.0), store, tmp_path, now_ms=0)
-    assert MP.pnl_courant_usd(pos, mark=3030.0) == 0.96
-    carry = MP.ouvrir(_sig(moteur="copy_vault", coin="DOT", type_pnl="funding_carry", d_bps_h=0.5,
-                           cout_entree_bps=6.0), store, tmp_path, now_ms=0)
-    assert MP.pnl_courant_usd(carry, now_ms=10 * 3_600_000) == -0.01
+    pos = MP.ouvrir(_sig(coin="ETH", sens=1, prix_entree=3000.0, cout_entree_bps=4.0), store, tmp_path, now_ms=10_000)
+    assert MP.pnl_courant_usd(pos, mark=3030.0) == 0.959616
+    carry_signal = _sig(moteur="copy_vault", coin="DOT", type_pnl="funding_carry", d_bps_h=0.5,
+                        cout_entree_bps=6.0)
+    assert MP.admettre(carry_signal, store, now_ms=20_000, root=tmp_path)[1] == (
+        "STRATEGY_SCOPE_BLOCKED_NON_DIRECTIONAL_COPY_VAULT"
+    )
+    carry = {
+        "type_pnl": "funding_carry", "notional_usd": 99.96, "cout_entree_bps": 6.0,
+        "ts_ouverture_ms": 0.0, "d_bps_h": 0.5, "base_entree_bps": 0.0,
+    }
+    assert MP.pnl_courant_usd(carry, now_ms=10 * 3_600_000) == -0.009996
 
 
 def test_sortie_au_bidask_avec_cout_et_ledger_ISOLE(tmp_path):
     store = MP.charger_store(tmp_path)
-    pos = MP.ouvrir(_sig(coin="ETH", sens=1, prix_entree=3000.0, cout_entree_bps=4.0), store, tmp_path, now_ms=0)
-    r = MP.sortir(pos, store, tmp_path, prix_sortie=3030.0, cout_sortie_bps=4.0, raison="TEST", now_ms=1000)
-    assert r["realized_usd"] == 0.92
+    pos = MP.ouvrir(_sig(coin="ETH", sens=1, prix_entree=3000.0, cout_entree_bps=4.0), store, tmp_path, now_ms=10_000)
+    r = MP.sortir(pos, store, tmp_path, prix_sortie=3030.0, cout_sortie_bps=4.0, raison="TEST", now_ms=11_000)
+    assert r["realized_usd"] == 0.919632
     assert MP.charger_store(tmp_path)["ouvertes"] == {}
     lignes = [json.loads(line) for line in (tmp_path / MP.LEDGER_RELPATH).read_text().splitlines()]
     assert all(x["mode"] == "EXPERIMENTAL_PAPER" and x["real_execution"] is False for x in lignes)

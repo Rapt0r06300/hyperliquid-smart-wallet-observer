@@ -417,13 +417,9 @@ Set-HyperSmartDefaultEnv "HYPERSMART_MAX_OPEN_POSITIONS" "12"
 # Set-HyperSmartDefaultEnv "HYPERSMART_MAX_POSITION_USDT" "25"
 Set-HyperSmartDefaultEnv "HYPERSMART_MAX_POSITION_USDT" "40"
 Set-HyperSmartDefaultEnv "HYPERSMART_MAX_TOTAL_EXPOSURE_USDT" "100"
-# 2026-07-08 (demande Flo "pas que des centimes"): levier perp realiste 5x. C'etait la
-# CAUSE du PnL en centimes -> ce defaut ps1 (1) ecrasait le 5 du .cmd (Set...DefaultEnv
-# ne pose que si non-defini, et le python etait lance par la ps1). notional = marge x 5.
-# FORCE (pas "default"): une valeur "1" restee collee dans l'environnement (run precedent)
-# faisait que Set-HyperSmartDefaultEnv sautait -> levier 1 au runtime -> notional 40 = centimes.
-# On fixe le levier de 3x du profil PAPER canonique, sans accepter de valeur Windows heritee.
-[Environment]::SetEnvironmentVariable("HYPERSMART_SIMULATION_LEVERAGE", "3", "Process")
+# Contrat Copy-Vault : 100 USD PAPER, x1, exposition brute maximale de 100 USD.
+# La configuration de processus est explicite; le moteur refuse tout levier superieur.
+[Environment]::SetEnvironmentVariable("HYPERSMART_SIMULATION_LEVERAGE", "1", "Process")
 # V27: firehose userFills MULTIPLEXE always-on -> jusqu'a 4x10=40 leaders suivis en
 # temps reel (sub-seconde) au lieu du seul top-10 -> un MAXIMUM de signaux frais.
 # Read-only / paper-only ; borne dure a 8 connexions (anti-ban) cote code.

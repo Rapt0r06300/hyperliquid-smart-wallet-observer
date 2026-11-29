@@ -9,10 +9,12 @@ Aucun ordre réel, aucune signature. Rejouable à chaque cycle du lanceur.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
 
+from hl_observer.alerts.durability import SingleWriterFileLock, WriterBusy
 from hl_observer.alerts.local_alerts import LocalAlerts
 from hl_observer.experimental import moteur_paper as MP
 from hl_observer.experimental.signaux import COLLECTEURS
@@ -22,6 +24,14 @@ from hl_observer.strategies.active_scope import strategy_scope_refusal
 
 STATUS_RELPATH = MP.STATUS_RELPATH  # versionné (v2) : la v1 reste en quarantaine
 LEAD_LAG_EXPERIMENTAL_LANE = "LEAD_LAG_EXP_CALIBRATION"
+
+
+def _ecrire_statut(root: Path, statut: dict[str, Any]) -> None:
+    path = root / STATUS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(statut, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _marks_cross_venue(root: Path) -> dict[str, dict]:
@@ -294,20 +304,26 @@ def _marquer_cross_venue_non_liquidable(pos: dict, *, raison: str, now_ms: float
 
 def _gerer_sorties(store: dict, root: Path, *, now_ms: float) -> list[dict]:
     """Sort les positions avec prix exécutables; Cross-Venue ne publie jamais un faux close mono-jambe."""
-    import os
-
     fermetures: list[dict] = []
-    cv = _marks_cross_venue(root)
-    from hl_observer.experimental.carry_deux_jambes import carnet_par_coin
-
-    carnet = carnet_par_coin(root)
-    gele_cv = os.environ.get("HYPERSMART_EXPERIMENTAL_CROSS_VENUE_GELE", "0") == "1"
-    dir_coins = {p["coin"] for p in store["ouvertes"].values() if p.get("type_pnl") == "directional"}
+    positions_actives = [
+        p for p in store["ouvertes"].values()
+        if isinstance(p, dict)
+        and p.get("moteur") == "copy_vault"
+        and p.get("type_pnl") == "directional"
+    ]
+    if not positions_actives:
+        return fermetures
+    # This runner's current scope is Copy-Vault directional only. Legacy families remain
+    # preserved in their isolated store and are neither marked nor advanced here.
+    cv: dict[str, dict] = {}
+    carnet: dict[str, dict] = {}
+    gele_cv = True
+    dir_coins = {p["coin"] for p in positions_actives if p.get("coin")}
     mids = _marks_hl_mid(root, dir_coins) if dir_coins else {}
     bidask = _marks_hl_bidask(root, dir_coins) if dir_coins else {}
     from hl_observer.experimental import invariants as INV
 
-    for pos in list(store["ouvertes"].values()):
+    for pos in positions_actives:
         age_h = (now_ms - float(pos.get("ts_ouverture_ms") or now_ms)) / 3.6e6
         if pos.get("type_pnl") == "dislocation":
             from hl_observer.experimental import execution_paper as EP
@@ -486,7 +502,7 @@ def _gerer_sorties(store: dict, root: Path, *, now_ms: float) -> list[dict]:
     return fermetures
 
 
-def tick(
+def _tick_under_single_writer_lock(
     root: str | Path = ".",
     *,
     now_ms: float | None = None,
@@ -497,6 +513,41 @@ def tick(
     root = Path(root)
     now = float(now_ms if now_ms is not None else time.time() * 1000)
     store = MP.charger_store(root)
+    resume_initial = MP.resume(root)
+    if resume_initial.get("capital_status") != "TRUSTED":
+        reason = str(resume_initial.get("capital_status") or "CAPITAL_LEDGER_UNTRUSTED")
+        motif = "CAPITAL_LEDGER_STATE_MISMATCH" if reason == "CAPITAL_LEDGER_STATE_MISMATCH" else reason
+        statut = {
+            "ts": time.time(),
+            "now_ms": int(now),
+            "tick_status": (
+                "BLOCKED_LEDGER_STATE_MISMATCH"
+                if reason == "CAPITAL_LEDGER_STATE_MISMATCH" else "BLOCKED_CAPITAL_LEDGER"
+            ),
+            "strategy_scope": "COPY_VAULT_ONLY",
+            "ouvertures": [],
+            "fermetures": [],
+            "n_refus_ce_tick": 1,
+            "top_no_trade": [{"reason": motif, "count": 1}],
+            "decision_funnel": {
+                key: 0 for key in (
+                    "events", "fresh", "candidates", "l2", "liquidity", "edge", "consensus",
+                    "PaperIntent", "PaperFill", "POSITION",
+                )
+            },
+            "all_signals_zero": {"status": "NOT_EVALUATED", "reason": "CAPITAL_LEDGER_UNTRUSTED"},
+            "zero_position_reason": "PAPER_STATE_RECONCILIATION_REQUIRED",
+            "decision_latency_ms": {"last": None, "max": None, "mean": None},
+            "refus_par_motif_ce_tick": {motif: 1},
+            "premier_signal": None,
+            "resume": resume_initial,
+            "positions": [],
+            "mtm_total_usd": None,
+            "metriques_cross_venue": {"status": "DISABLED_BY_SCOPE", "family": "cross_venue_dislocation"},
+            "real_execution": False,
+        }
+        _ecrire_statut(root, statut)
+        return statut
     fermetures = _gerer_sorties(store, root, now_ms=now)
     ouvertures: list[dict] = []
     refus: list[dict] = []
@@ -553,12 +604,26 @@ def tick(
         candidats.extend(sigs)
         sigs.sort(key=lambda s: -s.edge_estime_bps)
         for sig in sigs:
-            ok, motif = MP.admettre(sig, store, now_ms=now)
+            ok, motif = MP.admettre(sig, store, now_ms=now, root=root)
             if not ok:
                 refus.append({"moteur": m, "coin": sig.coin, "motif": motif})
                 sizing_outcomes.append({"coin": sig.coin, "notional_usd": 0.0, "motif": motif})
                 continue
-            pos = MP.ouvrir(sig, store, root, now_ms=now)
+            try:
+                # Recheck admission at the writer boundary: capital or ledger state
+                # may have changed since candidates were ranked.
+                pos = MP.ouvrir(sig, store, root, now_ms=now)
+            except ValueError as exc:
+                detail = str(exc)
+                reason = detail.partition(":")[2] or "WRITER_RECHECK_REFUSED"
+                refus.append({
+                    "moteur": m,
+                    "coin": sig.coin,
+                    "motif": "PAPER_WRITER_RECHECK_REFUSED",
+                    "detail": reason[:120],
+                })
+                sizing_outcomes.append({"coin": sig.coin, "notional_usd": 0.0, "motif": reason})
+                continue
             funnel["PaperIntent"] += 1
             funnel["PaperFill"] += 1 if pos.get("fill_id") else 0
             funnel["POSITION"] += 1 if pos.get("position_id") else 0
@@ -587,40 +652,33 @@ def tick(
                 premier_signal = info
     MP.sauver_store(root, store)
     resume = MP.resume(root)
-    from hl_observer.experimental.carry_deux_jambes import carnet_par_coin, decomposer
-
-    cv = _marks_cross_venue(root)
-    carnet = carnet_par_coin(root)
-    dir_coins = {p["coin"] for p in store["ouvertes"].values() if p.get("type_pnl") == "directional"}
+    active_positions = [
+        p for p in store["ouvertes"].values()
+        if isinstance(p, dict)
+        and p.get("moteur") == "copy_vault"
+        and p.get("type_pnl") == "directional"
+    ]
+    dir_coins = {p["coin"] for p in active_positions if p.get("coin")}
     mids = _marks_hl_mid(root, dir_coins) if dir_coins else {}
     bidask = _marks_hl_bidask(root, dir_coins) if dir_coins else {}
     from hl_observer.experimental import invariants as INV
 
     positions = []
     mtm_total = 0.0
-    for p in store["ouvertes"].values():
-        car = carnet.get(p["coin"])
-        typ = p.get("type_pnl")
-        if typ == "dislocation":
-            gap_ent = float((p.get("meta") or {}).get("gap_entree_bps") or 0.0)
-            gap_cur = _gap_courant_bps(car, int(p.get("sens") or 1)) if car else gap_ent
-            mtm = MP.pnl_courant_usd(p, base_courant_bps=gap_cur, now_ms=now)
-        else:
-            m = cv.get(p["coin"]) or {}
-            ba = bidask.get(p["coin"])
-            px_exec = (
-                INV.prix_sortie_executable(
-                    int(p.get("sens") or 1), bid=(ba or {}).get("bid"), ask=(ba or {}).get("ask")
-                )
-                if ba
-                else None
+    for p in active_positions:
+        ba = bidask.get(p["coin"])
+        px_exec = (
+            INV.prix_sortie_executable(
+                int(p.get("sens") or 1), bid=(ba or {}).get("bid"), ask=(ba or {}).get("ask")
             )
-            mtm = MP.pnl_courant_usd(
-                p,
-                mark=(px_exec if px_exec is not None else (mids.get(p["coin"]) or m.get("hl_px"))),
-                base_courant_bps=m.get("base_bps"),
-                now_ms=now,
-            )
+            if ba
+            else None
+        )
+        mtm = MP.pnl_courant_usd(
+            p,
+            mark=(px_exec if px_exec is not None else mids.get(p["coin"])),
+            now_ms=now,
+        )
         mtm_total += mtm
         e = {
             "coin": p["coin"],
@@ -629,62 +687,20 @@ def tick(
             "notional_usd": p["notional_usd"],
             "prix_entree": p["prix_entree"],
             "edge_estime_bps": p["edge_estime_bps"],
-            "type_pnl": typ,
+            "type_pnl": "directional",
             "mtm_usd": round(mtm, 6),
             "age_min": round((now - float(p["ts_ouverture_ms"])) / 60000.0, 1),
         }
         if p.get("liquidation_status"):
             e["liquidation_status"] = p["liquidation_status"]
             e["liquidation_reason"] = p.get("liquidation_reason")
-        if typ == "dislocation":
-            e["jambes"] = (p.get("meta") or {}).get("jambes")
-            e["hedge_ratio"] = (p.get("meta") or {}).get("hedge_ratio")
-            e["liquidite_ok"] = bool(
-                car and float(car.get("taille_min_usd") or 0.0) >= float(p["notional_usd"])
-            )
-            e["decomposition"] = {
-                "gap_entree_bps": round(gap_ent, 3),
-                "gap_courant_bps": round(gap_cur, 3),
-                "convergence_bps": round(gap_ent - gap_cur, 3),
-                "funding_settled_usd": 0.0,
-                "funding_accru_estime_usd": 0.0,
-                "pnl_basis_usd": round((gap_ent - gap_cur) / 1e4 * float(p["notional_usd"]), 6),
-                "frais_entree_payes_usd": round(
-                    MP._cout_usd(p.get("cout_entree_bps") or 0.0, p["notional_usd"]), 6
-                ),
-                "pnl_liquidable_maintenant_usd": round(mtm, 6),
-            }
-        elif typ == "funding_carry":
-            dec = decomposer(p, carnet_courant=car, d_courant=None, base_courant_bps=None, now_ms=now)
-            e["decomposition"] = dec
-            e["jambes"] = dec.get("jambes") or (p.get("meta") or {}).get("jambes")
-            e["hedge_ratio"] = dec.get("hedge_ratio") or (p.get("meta") or {}).get("hedge_ratio")
-            e["liquidite_ok"] = dec.get("liquidite_ok")
         positions.append(e)
     from collections import Counter
 
     motifs = Counter(str(r.get("motif") or "REFUS_SANS_MOTIF") for r in refus)
     refus_par_motif = dict(motifs)
     top_no_trade = [{"reason": motif, "count": count} for motif, count in motifs.most_common(10)]
-    statut_path = root / STATUS_RELPATH
-    statut_precedent: dict[str, Any] = {}
-    if statut_path.exists():
-        try:
-            statut_precedent = json.loads(statut_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            statut_precedent = {}
-    metriques_precedentes = statut_precedent.get("metriques_cross_venue") or {}
-    metriques_ts_ms = float(statut_precedent.get("metriques_cross_venue_ts_ms") or 0.0)
-    try:
-        from hl_observer.experimental.signaux import metriques_cross_venue
-
-        if now - metriques_ts_ms >= 30_000 or not metriques_precedentes:
-            metriques = metriques_cross_venue(root)
-            metriques_ts_ms = now
-        else:
-            metriques = metriques_precedentes
-    except Exception:  # noqa: BLE001
-        metriques = metriques_precedentes
+    metriques = {"status": "DISABLED_BY_SCOPE", "family": "cross_venue_dislocation"}
     all_zero = evaluer_signaux_tous_a_zero(
         sizing_outcomes,
         alerts=LocalAlerts(enabled=True),
@@ -711,6 +727,7 @@ def tick(
     statut = {
         "ts": time.time(),
         "now_ms": int(now),
+        "strategy_scope": "COPY_VAULT_ONLY",
         "ouvertures": ouvertures,
         "fermetures": fermetures,
         "n_refus_ce_tick": len(refus),
@@ -725,19 +742,46 @@ def tick(
         "positions": positions,
         "mtm_total_usd": round(mtm_total, 6),
         "metriques_cross_venue": metriques,
-        "metriques_cross_venue_ts_ms": int(metriques_ts_ms) if metriques_ts_ms else None,
-        "lead_lag_lane": LEAD_LAG_EXPERIMENTAL_LANE,
-        "lead_lag_lane_semantics": "calibration_only_separate_from_strict_event",
         "real_execution": False,
     }
-    p = statut_path
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(statut, ensure_ascii=False, indent=1), encoding="utf-8")
-    import os
-
-    os.replace(tmp, p)
+    _ecrire_statut(root, statut)
     return statut
+
+
+def tick(
+    root: str | Path = ".",
+    *,
+    now_ms: float | None = None,
+    moteurs: tuple[str, ...] | None = None,
+    lecteur_l2=None,
+) -> dict[str, Any]:
+    """Run at most one experimental PAPER tick per repository root.
+
+    The lock spans state loading, exits, admissions, ledger appends, and state
+    publication. A concurrent launcher is reported as skipped and cannot
+    overwrite another process's snapshot.
+    """
+    root_path = Path(root)
+    lock_path = root_path / "runtime" / "data" / "experimental_paper_tick.lock"
+    try:
+        with SingleWriterFileLock(lock_path):
+            return _tick_under_single_writer_lock(
+                root_path,
+                now_ms=now_ms,
+                moteurs=moteurs,
+                lecteur_l2=lecteur_l2,
+            )
+    except WriterBusy:
+        return {
+            "tick_status": "SKIPPED_WRITER_ACTIVE",
+            "skip_reason": "EXPERIMENTAL_PAPER_TICK_ALREADY_ACTIVE",
+            "strategy_scope": "COPY_VAULT_ONLY",
+            "ouvertures": [],
+            "fermetures": [],
+            "n_refus_ce_tick": 0,
+            "resume": {"positions_ouvertes": None, "realise_total_usd": None},
+            "real_execution": False,
+        }
 
 
 __all__ = [

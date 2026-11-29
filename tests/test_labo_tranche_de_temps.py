@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import inspect
 import pathlib
+
 import pytest
-import pathlib
 
 from hl_observer.backtesting import copy_vault_local_lab as local_lab
 
@@ -460,11 +460,12 @@ def test_une_tranche_REFUSE_d_ecrire_le_champion_deploye():
         "aucune écriture ne doit avoir lieu dans la branche de la tranche")
 
 
-def test_SANS_tranche_le_champion_est_toujours_ecrit():
-    """La non-régression : une campagne complète garde son cliquet."""
+def test_SANS_tranche_un_candidat_train_reste_non_deployable():
+    """Une campagne complète TRAIN ne constitue toujours pas une preuve économique."""
     source = inspect.getsource(local_lab.run_local_campaign)
     apres = source[source.index("elif best is not None:"):]
-    assert "_ecrire_champion_deploye(" in apres[:400]
+    assert 'champion_deploye_refuse = "TRAIN_ONLY_NOT_ECONOMICALLY_VERIFIED"' in apres[:700]
+    assert "_ecrire_champion_deploye(" not in apres[:700]
 
 
 def test_le_refus_est_PUBLIE_dans_le_rapport():

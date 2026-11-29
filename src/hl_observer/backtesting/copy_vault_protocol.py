@@ -24,12 +24,12 @@ from hl_observer.contrat_paper import (
 from hl_observer.economics.families import build_copy_vault_contract
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 
-PROTOCOL_NAME = "copy_vault_executable_walk_forward_v8_explicit_l2_gap_identity"
+PROTOCOL_NAME = "copy_vault_executable_walk_forward_v9_received_at_first_fill_features"
 UNBOUND_L2_SOURCE_PROTOCOL = "copy_vault_unbound_ws_l2_v1"
 INSTRUMENT_IDENTITY_SCHEMA = "hyperliquid_native_instrument_identity.v1"
 CHECKPOINT_WRITER_STATE_SCHEMA = "hypersmart.copy_vault_checkpoint_tail.v3"
 CHECKPOINT_INTEGRITY_SCHEMA = "hypersmart.copy_vault_checkpoint_integrity.v1"
-TRAIN_ECONOMIC_GATE_VERSION = "copy_vault_train_economic_gate_v2"
+TRAIN_ECONOMIC_GATE_VERSION = "copy_vault_train_economic_gate_v5"
 EXECUTION_PRICING_POLICY = "observed_side_specific_l2_vwap_full_size_v1"
 MIN_COMPLETE_PROOF_DAYS = 2
 POST_FREEZE_PROOF_POLICY = "FIRST_TWO_COMPLETE_UTC_DAYS_AFTER_FREEZE_V1"
@@ -58,14 +58,17 @@ MAX_OPEN_POSITIONS = 6
 PAPER_EXECUTION_STYLE = "maker"
 PAPER_FEE_POLICY = "EXPLICIT_VENUE_SNAPSHOT_REQUIRED"
 PAPER_L2_FRESHNESS_MS = 90_000
-# Runtime paper sizing is intentionally distinct from the replay contract's
-# unlevered diagnostic profile.  It is still bounded and never enables real execution.
-RUNTIME_PAPER_LEVERAGE = 10.0
+# The official Copy-Vault runtime follows the same x1 contract as replay.
+RUNTIME_PAPER_LEVERAGE = PAPER_LEVERAGE
 RUNTIME_PAPER_MAX_POSITION_USD = 50.0
 RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD = 100.0
 RUNTIME_PAPER_MAX_OPEN_POSITIONS = 20
 DIAGNOSTIC_NOTIONAL_USD = 150.0
-NOTIONAL_USD = min(DIAGNOSTIC_NOTIONAL_USD, MAX_GROSS_EXPOSURE_USD)
+NOTIONAL_USD = min(
+    DIAGNOSTIC_NOTIONAL_USD,
+    MAX_GROSS_EXPOSURE_USD,
+    RUNTIME_PAPER_MAX_POSITION_USD,
+)
 MIN_TRAIN_TRADES = 8
 TRAIN_FRACTION = 0.60
 VALIDATION_FRACTION = 0.20
@@ -211,7 +214,10 @@ def protocol_signature() -> dict[str, Any]:
             "paper_only": True,
             "real_execution": False,
         },
-        "capital_margin_policy": "gross_notional_leq_paper_equity_times_leverage_v1",
+        "capital_margin_policy": (
+            "entry_ordered_open_notional_leq_min_contract_cap_and_realized_equity_x1"
+            "_observable_entry_fee_reserved_remaining_costs_settled_at_exit_receipt_v4"
+        ),
         "fee_source": "hl_observer.economics.families:build_copy_vault_contract",
         "economic_contract": economic.receipt(),
         "assumption_snapshot_hash": economic.registry.snapshot_hash(),

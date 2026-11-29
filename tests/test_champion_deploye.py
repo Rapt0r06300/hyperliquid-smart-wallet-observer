@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
 
+import pytest
+
+from hl_observer.backtesting import copy_vault_champion_deploye as deploy_module
 from hl_observer.backtesting.copy_vault_local_lab import (
     CHEMIN_CHAMPION_DEPLOYE,
     _ecrire_champion_deploye,
@@ -27,18 +31,15 @@ def _best():
     }
 
 
-def test_ecrit_le_champion_avec_overshoot_et_garde_paper(tmp_path):
-    cible = _ecrire_champion_deploye(tmp_path, _best(), extra={"engine_source_sha256": "abc"})
-    assert cible == tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE)
-    data = json.loads(cible.read_text(encoding="utf-8"))
-    assert data["candidate_id"] == "cand-123"
-    assert data["overshoot_seuil_bps"] == 100.0
-    assert data["params"]["daily_profit_lock_usd"] == 500.0
-    # garde-fous paper : jamais d'exécution réelle, jamais appliqué sans opt-in
-    assert data["paper_read_only"] is True
-    assert data["real_execution"] is False
-    assert data["applique_par_defaut"] is False
-    assert data["engine_source_sha256"] == "abc"
+def test_candidat_train_ne_peut_pas_ecrire_un_champion_runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+    cible = _ecrire_champion_deploye(
+        tmp_path, _best(), extra={"engine_source_sha256": "abc"}
+    )
+    assert cible is None
+    assert not tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE).exists()
+    assert charger_champion_deploye(tmp_path) is None
+    assert seuil_overshoot_champion(tmp_path) is None
 
 
 def test_fail_soft_si_best_invalide(tmp_path):
@@ -49,23 +50,46 @@ def test_fail_soft_si_best_invalide(tmp_path):
 
 
 def test_loader_respecte_opt_in(tmp_path, monkeypatch):
-    _ecrire_champion_deploye(tmp_path, _best())
+    assert _ecrire_champion_deploye(tmp_path, _best()) is None
     # sans opt-in -> rien (garde-fou : pas d'application sans décision humaine)
     monkeypatch.delenv("HL_APPLY_CHAMPION", raising=False)
     assert charger_champion_deploye(tmp_path) is None
     assert seuil_overshoot_champion(tmp_path) is None
-    # avec opt-in -> champion lu, seuil overshoot renvoyé
+    # L'opt-in utilisateur ne remplace pas les preuves économiques manquantes.
     monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
-    assert charger_champion_deploye(tmp_path)["candidate_id"] == "cand-123"
-    assert seuil_overshoot_champion(tmp_path) == 100.0
+    assert charger_champion_deploye(tmp_path) is None
+    assert seuil_overshoot_champion(tmp_path) is None
+
+
+def test_loader_rejette_les_anciens_fichiers_v1_meme_avec_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+    cible = tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE)
+    cible.parent.mkdir(parents=True)
+    cible.write_text(json.dumps({
+        "schema_version": "hypersmart.copy_vault_champion_deploy.v1",
+        "candidate_id": "train-only",
+        "params": {"overshoot_seuil_bps": 10.0},
+        "overshoot_seuil_bps": 10.0,
+    }), encoding="utf-8")
+    assert charger_champion_deploye(tmp_path) is None
+    assert seuil_overshoot_champion(tmp_path) is None
 
 
 def test_seuil_off_quand_valeur_grande(tmp_path, monkeypatch):
     monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
     best = _best()
     best["candidate"]["overshoot_seuil_bps"] = 1_000_000.0  # valeur « off »
-    _ecrire_champion_deploye(tmp_path, best)
+    assert _ecrire_champion_deploye(tmp_path, best) is None
     assert seuil_overshoot_champion(tmp_path) is None
+
+
+@pytest.mark.parametrize("seuil", [math.nan, math.inf, -0.1, 1 << 10000])
+def test_seuil_invalide_garde_la_porte_fermee(tmp_path, monkeypatch, seuil):
+    monkeypatch.setattr(
+        "hl_observer.backtesting.copy_vault_local_lab.charger_champion_deploye",
+        lambda *_args, **_kwargs: {"overshoot_seuil_bps": seuil},
+    )
+    assert seuil_overshoot_champion(tmp_path, respecter_opt_in=False) is None
 
 
 def _delta_entree():
@@ -93,12 +117,41 @@ def test_porte_overshoot_bloque_la_copie():
     assert "MIRROR_OVERSHOOT_BLOCKED" not in sans.reason_codes
 
 
-def test_ecriture_atomique_remplace_ancien(tmp_path):
-    _ecrire_champion_deploye(tmp_path, _best())
-    best2 = _best()
-    best2["candidate_id"] = "cand-999"
-    _ecrire_champion_deploye(tmp_path, best2)
-    data = json.loads(tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE).read_text(encoding="utf-8"))
-    assert data["candidate_id"] == "cand-999"
-    # pas de .tmp résiduel
-    assert not any(p.suffix == ".tmp" for p in tmp_path.joinpath("runtime").iterdir())
+def test_candidat_train_ne_cree_aucun_fichier_runtime(tmp_path):
+    # Un candidat TRAIN ne crée ni fichier runtime ni temporaire à remplacer.
+    assert _ecrire_champion_deploye(tmp_path, _best()) is None
+    runtime = tmp_path / "runtime"
+    assert not runtime.exists()
+
+
+def test_ecriture_champion_ne_remplace_pas_un_temporaire_preexistant(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy_module, "_record_proves_current_champion", lambda *_args: True)
+    root = tmp_path / "repo"
+    runtime = root / "runtime"
+    runtime.mkdir(parents=True)
+    predictable_temp = runtime / "champion_deploye.json.tmp"
+    predictable_temp.write_text("pre-existing-temp-content", encoding="utf-8")
+
+    written = deploy_module._ecrire_champion_deploye(
+        root, _best(), verification={}
+    )
+
+    assert written == runtime / "champion_deploye.json"
+    assert written.is_file()
+    assert predictable_temp.read_text(encoding="utf-8") == "pre-existing-temp-content"
+
+
+def test_ecriture_champion_refuse_un_dossier_runtime_symlinke(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy_module, "_record_proves_current_champion", lambda *_args: True)
+    root = tmp_path / "repo"
+    runtime = root / "runtime"
+    runtime.mkdir(parents=True)
+    path_type = type(runtime)
+    monkeypatch.setattr(path_type, "is_symlink", lambda self: self == runtime)
+
+    written = deploy_module._ecrire_champion_deploye(
+        root, _best(), verification={}
+    )
+
+    assert written is None
+    assert not (runtime / "champion_deploye.json").exists()

@@ -64,7 +64,8 @@ def test_simulation_overview_uses_snapshot_when_runtime_db_is_huge(tmp_path: Pat
     payload = client.get("/api/simulation/overview?limit=1").json()
 
     assert payload["overview_fast_snapshot"] is True
-    assert payload["bot_simulation"]["current_equity_usdt"] == 1001.25
+    assert payload["bot_simulation"]["current_equity_usdt"] is None
+    assert payload["bot_simulation"]["equity_valuation_status"] == "UNAVAILABLE"
     assert len(payload["bot_simulation"]["events"]) == 1
     assert len(payload["leaders"]) == 1
 
@@ -123,12 +124,15 @@ def test_simulation_overview_huge_db_uses_live_state_when_snapshot_is_stale_or_e
 
     assert payload["overview_fast_state"] is True
     assert payload["overview_fast_snapshot"] is False
-    assert payload["equity"]["current_equity_usdt"] == 1003.0
-    assert payload["bot_simulation"]["current_equity_usdt"] == 1003.0
+    assert payload["equity"]["current_equity_usdt"] is None
+    assert payload["equity_valuation_status"] == "UNAVAILABLE"
+    assert payload["bot_simulation"]["current_equity_usdt"] is None
+    assert payload["bot_simulation"]["equity_valuation_status"] == "UNAVAILABLE"
     assert payload["paper_ledger"]["closed_trade_stats"]["winning_trades"] == 1
     assert payload["bot_simulation"]["closed_trades"] == 1
     exported = json.loads(stale_snapshot.read_text(encoding="utf-8"))
-    assert exported["bot_simulation"]["current_equity_usdt"] == 1003.0
+    assert exported["bot_simulation"]["current_equity_usdt"] is None
+    assert exported["bot_simulation"]["equity_valuation_status"] == "UNAVAILABLE"
     assert exported["paper_ledger"]["closed_trade_stats"]["winning_trades"] == 1
 
 

@@ -115,9 +115,10 @@ def _finalize(row: dict[str, Any]) -> dict[str, Any]:
     row["economic_evidence_bundle_hash"] = binding.get("bundle_hash")
     row["verdict"], row["verdict_reasons"] = promotion_verdict(row)
     objective = evaluate_objective(row)
-    if objective.get("objective_status") == "ATTEINT" and binding.get("ready") is not True:
+    if binding.get("ready") is not True:
         objective["objective_status"] = "NON_ATTEINT"
         objective["eligible_net_pnl_usd"] = None
+        objective["quality_gates_passed"] = False
         objective["objective_reasons"] = list(
             dict.fromkeys(
                 [

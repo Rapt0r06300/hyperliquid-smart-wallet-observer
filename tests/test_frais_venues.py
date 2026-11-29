@@ -66,6 +66,20 @@ def test_binance_default_is_bound_to_official_regular_user_rate():
     assert assumption.observed_at == "2026-09-09T00:00:00Z"
 
 
+def test_hyperliquid_default_uses_fresh_official_base_perps_rate():
+    assumption = F.hypothese_frais_taker("HYPERLIQUID")
+
+    assert assumption.value == 4.5  # 0.045%, base perps tier 0, taker.
+    assert assumption.source_ref == (
+        "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees.md"
+        "#perps-fee-tiers"
+    )
+    assert assumption.observed_at == "2026-11-28T00:31:22Z"
+    assert assumption.revalidate_after == "2027-02-26T00:31:22Z"
+    assert assumption.certification_eligible is True
+    assert "NO_ACCOUNT_SPECIFIC_DISCOUNT_ASSUMED" in assumption.fallback_reason
+
+
 def test_native_venue_fee_sources_are_versioned_and_certifiable():
     for venue in ("BYBIT", "OKX", "GATE", "BITGET"):
         taker = F.hypothese_frais_taker(venue)

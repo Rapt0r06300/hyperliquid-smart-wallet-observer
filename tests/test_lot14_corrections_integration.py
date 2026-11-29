@@ -141,10 +141,10 @@ def test_P0_cross_venue_signal_reel_admis(tmp_path):
 
 
 # ══════════════ P1 — REDUCE idempotent : même snapshot 2 fois ══════════════
-def _pos_copy(root: Path, *, entry_szi: float = 10.0, notional: float = 100.0, snap_id=None) -> dict:
+def _pos_copy(root: Path, *, entry_szi: float = 10.0, notional: float = 99.96, snap_id=None) -> dict:
     store = MP.charger_store(root)
     sig = MP.Signal(moteur="copy_vault", coin="SOL", sens=1, type_pnl="directional", notional_usd=notional,
-                    prix_entree=100.0, cout_entree_bps=4.0, edge_estime_bps=40.0, ts_signal_ms=NOW - 1000,
+                    prix_entree=100.0, cout_entree_bps=4.0, edge_estime_bps=40.0, ts_signal_ms=NOW - 10_000,
                     roi_annuel_pct=50.0, pnl_attendu_usd=1.0, hold_h=1.0, frais_bps=2.0, slippage_bps=1.0,
                     meta={"vault": "0xabc", "szi_apres": entry_szi})
     MP.ouvrir(sig, store, root, now_ms=NOW - 10_000)
@@ -172,25 +172,25 @@ def _bidask_sol(root: Path):
 
 
 def test_P1_meme_snapshot_deux_fois_ne_reduit_qu_une_fois(tmp_path):
-    store = _pos_copy(tmp_path, entry_szi=10.0, notional=100.0)
+    store = _pos_copy(tmp_path, entry_szi=10.0, notional=99.96)
     _bidask_sol(tmp_path)
-    _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, 4.0, snap_id="snapA")])  # cible = 100*4/10 = 40
+    _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, 4.0, snap_id="snapA")])  # cible = 99.96*4/10
     R._gerer_sorties(store, tmp_path, now_ms=NOW)
-    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 40.0) < 1e-6, "1er tick : 100 -> 40"
+    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 39.984) < 1e-6, "1er tick : 40 % du capital engagé"
     R._gerer_sorties(store, tmp_path, now_ms=NOW + 1000)                                          # MÊME snapshot
-    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 40.0) < 1e-6, "2e tick : reste 40, JAMAIS 16"
+    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 39.984) < 1e-6, "2e tick : même snapshot idempotent"
 
 
 # ══════════════ P2 — toutes les réductions + flips (taille signée) ══════════════
 def test_P2_reductions_successives_puis_flip(tmp_path):
-    store = _pos_copy(tmp_path, entry_szi=10.0, notional=100.0)
+    store = _pos_copy(tmp_path, entry_szi=10.0, notional=99.96)
     _bidask_sol(tmp_path)
     _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, 6.0, snap_id="s6")])   # 40% -> cible 60
     R._gerer_sorties(store, tmp_path, now_ms=NOW)
-    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 60.0) < 1e-6
+    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 59.976) < 1e-6
     _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, 3.0, ts=NOW + 1, snap_id="s3")])  # cible 30
     R._gerer_sorties(store, tmp_path, now_ms=NOW + 1000)
-    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 30.0) < 1e-6, "réduction successive depuis l'INITIAL"
+    assert abs(store["ouvertes"]["copy_vault:SOL"]["notional_usd"] - 29.988) < 1e-6, "réduction successive depuis l'INITIAL"
     _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, -5.0, ts=NOW + 2, snap_id="sflip")])  # FLIP
     R._gerer_sorties(store, tmp_path, now_ms=NOW + 2000)
     assert "copy_vault:SOL" not in store["ouvertes"], "un FLIP de signe FERME la position (jamais 'aucun changement')"
@@ -233,7 +233,7 @@ def test_P3_snapshot_frais_complet_coin_absent_ferme(tmp_path):
 
 # ══════════════ P4 — coût d'entrée réparti sur les REDUCE ══════════════
 def test_P4_reduce_impute_le_cout_entree_de_la_tranche(tmp_path):
-    store = _pos_copy(tmp_path, entry_szi=10.0, notional=100.0)
+    store = _pos_copy(tmp_path, entry_szi=10.0, notional=99.96)
     pos = store["ouvertes"]["copy_vault:SOL"]
     entry_cost0 = pos["entry_cost_remaining_usd"]
     assert entry_cost0 > 0
@@ -250,7 +250,7 @@ def test_P4_reduce_impute_le_cout_entree_de_la_tranche(tmp_path):
 
 # ══════════════ P5 — resume() = CLOSE + REDUCE, réconcilié ══════════════
 def test_P5_resume_compte_reduce_et_close_et_reconcilie(tmp_path):
-    store = _pos_copy(tmp_path, entry_szi=10.0, notional=100.0)
+    store = _pos_copy(tmp_path, entry_szi=10.0, notional=99.96)
     _bidask_sol(tmp_path)
     _ecrire(_data(tmp_path) / "vault_snapshots.jsonl", [_snap(tmp_path, 5.0, snap_id="r5")])       # REDUCE
     R._gerer_sorties(store, tmp_path, now_ms=NOW)

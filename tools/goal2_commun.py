@@ -25,6 +25,9 @@ et les effets de structure de marche s'y mesurent proprement.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
+import os
 import pathlib
 import sys
 import time
@@ -39,6 +42,123 @@ CACHE = RACINE / "runtime" / "research_lab" / "data" / "goal2_cache"
 REGISTRE = RACINE / "runtime" / "reports" / "copy_vault_quant_lab" / "goal2" / "ESSAIS.ndjson"
 HEURE_MS = 3_600_000
 JOUR_MS = 86_400_000
+CACHE_MANIFEST_SCHEMA = "alina.goal2.cache.v2"
+_CACHE_CODE_FILES = (
+    pathlib.Path(__file__),
+    pathlib.Path(__file__).with_name("goal2_construire_cache.py"),
+    RACINE / "src" / "hl_observer" / "research" / "cost_model.py",
+)
+
+
+def _sha256_file(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def cache_code_sha256() -> str:
+    """Identite du producteur, du lecteur et du modele de couts des tables Goal2."""
+    digest = hashlib.sha256()
+    for path in _CACHE_CODE_FILES:
+        digest.update(path.name.encode("utf-8"))
+        digest.update(_sha256_file(path).encode("ascii"))
+    return digest.hexdigest()
+
+
+def source_index_sha256(root: pathlib.Path = RACINE) -> str:
+    index = pathlib.Path(root) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+    return _sha256_file(index)
+
+
+def cache_manifest_header(root: pathlib.Path = RACINE) -> dict[str, Any]:
+    """Entete de provenance. Ces caches sont locaux/exploratoires, jamais une preuve SAFE."""
+    import pandas as pd
+    import pyarrow
+
+    return {
+        "schema": CACHE_MANIFEST_SCHEMA,
+        "data_tier": "LOCAL_CERTIFIED_EXPLORATORY",
+        "economic_proof_allowed": False,
+        "source_index_sha256": source_index_sha256(root),
+        "code_sha256": cache_code_sha256(),
+        "runtime": {"python": list(sys.version_info[:3]), "pandas": pd.__version__,
+                    "pyarrow": pyarrow.__version__},
+    }
+
+
+def cache_table_entry(path: pathlib.Path, *, source_shards: list[dict[str, str]],
+                      parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+    sources = sorted(source_shards, key=lambda item: item["shard"])
+    source_identity = hashlib.sha256(json.dumps(
+        sources, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {
+        "file": pathlib.Path(path).name,
+        "sha256": _sha256_file(path),
+        "source_shards": sources,
+        "source_shards_sha256": source_identity,
+        "parameters": parameters or {},
+    }
+
+
+def write_cache_manifest(cache_dir: pathlib.Path, manifest: dict[str, Any]) -> None:
+    """Ecrit le manifeste atomiquement, avec vidage disque avant publication."""
+    cache_dir = pathlib.Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / "MANIFESTE.json"
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(manifest, stream, ensure_ascii=False, sort_keys=True, indent=1)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, target)
+
+
+def valider_cache_table(table: str, *, cache_dir: pathlib.Path | None = None,
+                        root: pathlib.Path | None = None) -> pathlib.Path:
+    """Refuse les caches absents, périmés, altérés ou non reliés à l'index local courant."""
+    if not table or pathlib.Path(table).name != table or table in {".", ".."}:
+        raise ValueError(f"nom de table Goal2 invalide: {table!r}")
+    cache_dir = pathlib.Path(cache_dir or CACHE)
+    root = pathlib.Path(root or RACINE)
+    target = cache_dir / f"{table}.parquet"
+    manifest_path = cache_dir / "MANIFESTE.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entry = manifest["tables"][table]
+        expected_header = cache_manifest_header(root)
+        if any(manifest.get(key) != value for key, value in expected_header.items()):
+            raise ValueError("identité de provenance ou de code périmée")
+        if (manifest.get("data_tier") != "LOCAL_CERTIFIED_EXPLORATORY"
+                or manifest.get("economic_proof_allowed") is not False):
+            raise ValueError("niveau de preuve Goal2 non admissible")
+        if entry.get("file") != target.name or entry.get("sha256") != _sha256_file(target):
+            raise ValueError("empreinte du parquet absente ou différente")
+        sources = entry.get("source_shards")
+        if not isinstance(sources, list) or any(
+            not isinstance(item, dict) or not item.get("shard") or not item.get("sha256")
+            for item in sources
+        ):
+            raise ValueError("provenance des shards absente")
+        if not isinstance(entry.get("parameters"), dict):
+            raise ValueError("paramètres de construction absents")
+        index_path = root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+        index_bytes = index_path.read_bytes()
+        if hashlib.sha256(index_bytes).hexdigest() != expected_header["source_index_sha256"]:
+            raise ValueError("LOCAL_INDEX a changé pendant la validation du cache")
+        indexed = {str(item.get("shard")): str(item.get("sha256"))
+                   for item in json.loads(index_bytes).get("shards", [])}
+        if any(indexed.get(item["shard"]) != item["sha256"] for item in sources):
+            raise ValueError("un shard source n'est plus référencé par LOCAL_INDEX")
+        source_identity = hashlib.sha256(json.dumps(
+            sorted(sources, key=lambda item: item["shard"]), sort_keys=True,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
+        if entry.get("source_shards_sha256") != source_identity:
+            raise ValueError("empreinte des sources différente")
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"MANIFESTE Goal2 invalide pour {table}: {exc}") from exc
+    return target
 
 
 def _ms(annee: int, mois: int, jour: int) -> int:
@@ -91,7 +211,13 @@ def charger(table: str, segment: str, *, marge_avant_ms: int = 0, marge_apres_ms
     haut = fin + marge_apres_ms
     if not ouvrir_oos_final:
         haut = min(haut, SEGMENTS["oos_final"][0])
-    df = pd.read_parquet(CACHE / f"{table}.parquet")
+    cache_path = valider_cache_table(table)
+    try:
+        df = pd.read_parquet(cache_path)
+    except Exception as exc:
+        raise ValueError(f"cache Goal2 corrompu: {cache_path.name}: {exc}") from exc
+    if colonne not in df.columns:
+        raise ValueError(f"cache Goal2 {table!r} sans colonne temporelle {colonne!r}")
     return df[(df[colonne] >= debut - marge_avant_ms) & (df[colonne] < haut)].reset_index(drop=True)
 
 

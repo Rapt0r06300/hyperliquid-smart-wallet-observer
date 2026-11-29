@@ -16,15 +16,18 @@ Aucun accès réseau, aucune collecte, aucun ordre.
 from __future__ import annotations
 
 import argparse
+import functools
 import gzip
 import hashlib
+import inspect
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
 from collections.abc import Mapping
+from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,20 +39,21 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from hl_observer.backtesting import coffre_tranches as TRANCHES  # noqa: E402
 from hl_observer.backtesting import copy_vault_copiability as cop  # noqa: E402
 from hl_observer.backtesting import copy_vault_event_study as evenements  # noqa: E402
 from hl_observer.backtesting import copy_vault_leader_model as leader_model  # noqa: E402
-from hl_observer.backtesting import overfit_selection as OS  # noqa: E402
-from hl_observer.backtesting import copy_vault_roles_familles as ROLES  # noqa: E402
-from hl_observer.backtesting import coffre_tranches as TRANCHES  # noqa: E402
 from hl_observer.backtesting import copy_vault_order_intent as intentions  # noqa: E402
 from hl_observer.backtesting import copy_vault_persistence as persistence  # noqa: E402
-from hl_observer.backtesting import portage_couvert as portage  # noqa: E402
 from hl_observer.backtesting import copy_vault_replication_paper as replication  # noqa: E402
 from hl_observer.backtesting import copy_vault_research_planner as planificateur  # noqa: E402
+from hl_observer.backtesting import copy_vault_roles_familles as ROLES  # noqa: E402
+from hl_observer.backtesting import overfit_selection as OS  # noqa: E402
+from hl_observer.backtesting import portage_couvert as portage  # noqa: E402
 from hl_observer.collection.vault_portfolio_history import fusionner_points  # noqa: E402
 
 PARSER_VERSION = "fills-v1"
+PARSER_CACHE_SCHEMA = "copy-vault-fills-parser.v2"
 REPORT_DIR = Path("runtime/reports/copy_vault_quant_lab/copiabilite")
 NEEDS_PATH = Path("runtime/data/copy_vault_besoins_collecte.json")
 CACHE_DIR = Path("runtime/research_lab/data/copiabilite_cache")  # sous « data/ » : ignoré par Git
@@ -66,18 +70,63 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+@functools.lru_cache(maxsize=16)
+def _code_fingerprint(version: str, functions: tuple[Any, ...]) -> str:
+    """Version de cache dérivée des fonctions productrices et du runtime numérique."""
+    payload = {"version": version, "functions": [inspect.getsource(function) for function in functions],
+               "python": list(sys.version_info[:2]), "numpy": np.__version__}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _cache_numpy_valide(path: Path, schema: str, fingerprint: str) -> bool:
+    recu = _json_load(path.with_suffix(".json"), None)
+    if not isinstance(recu, dict) or recu.get("schema") != schema or recu.get("fingerprint") != fingerprint:
+        return False
+    try:
+        return recu.get("sha256") == _sha256_file(path)
+    except OSError:
+        return False
+
+
+def _json_load(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _ecrire_cache_numpy(path: Path, schema: str, fingerprint: str, *, compresse: bool = False,
+                        **arrays: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.npz")
+    try:
+        writer = np.savez_compressed if compresse else np.savez
+        writer(tmp, **arrays)
+        os.replace(tmp, path)
+        _atomic_write_json(path.with_suffix(".json"), {"schema": schema, "fingerprint": fingerprint,
+                                                        "sha256": _sha256_file(path)})
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _atomic_write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-    for attempt in range(5):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.2 * (attempt + 1))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.2 * (attempt + 1))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _jsonable(value: Any) -> Any:
@@ -184,11 +233,18 @@ def _parse_fills_shard(job: tuple[str, str, str]) -> tuple[str, int, dict[str, i
 
     path, sha, cache_dir, lag = job
     suffix = "" if lag is None else f"-lag{int(lag)}"
-    cache = Path(cache_dir) / f"{PARSER_VERSION}{suffix}-{sha}.pkl"
+    fingerprint = _fills_parser_fingerprint(PARSER_VERSION, np.__version__, pd.__version__,
+                                            tuple(sys.version_info[:2]))
+    cache = Path(cache_dir) / f"{PARSER_VERSION}-{fingerprint[:16]}{suffix}-{sha}.pkl"
     meta = cache.with_suffix(".json")
     if cache.is_file() and meta.is_file():
-        info = json.loads(meta.read_text(encoding="utf-8"))
-        return str(cache), int(info["rows"]), dict(info["rejects"])
+        try:
+            info = json.loads(meta.read_text(encoding="utf-8"))
+            if (info.get("schema") == PARSER_CACHE_SCHEMA and info.get("fingerprint") == fingerprint
+                    and info.get("sha256") == _sha256_file(cache)):
+                return str(cache), int(info["rows"]), dict(info["rejects"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass                                         # cache dérivé incomplet : reparsing depuis le shard vérifié
     rows: list[tuple[Any, ...]] = []
     rejects: dict[str, int] = {}
     interned: dict[str, str] = {}
@@ -209,8 +265,20 @@ def _parse_fills_shard(job: tuple[str, str, str]) -> tuple[str, int, dict[str, i
     tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp")
     frame.to_pickle(tmp)
     os.replace(tmp, cache)
-    meta.write_text(json.dumps({"rows": len(frame), "rejects": rejects}), encoding="utf-8")
+    _atomic_write_json(meta, {"schema": PARSER_CACHE_SCHEMA, "fingerprint": fingerprint,
+                              "sha256": _sha256_file(cache), "rows": len(frame), "rejects": rejects})
     return str(cache), len(frame), rejects
+
+
+@functools.lru_cache(maxsize=4)
+def _fills_parser_fingerprint(version: str, numpy_version: str, pandas_version: str,
+                              python_version: tuple[int, int]) -> str:
+    """Identité cache stable, incluant l'implémentation active du parseur de lignes."""
+    parse_module = sys.modules[cop.parse_fill_row.__module__]
+    payload = {"version": version, "schema": PARSER_CACHE_SCHEMA, "parser_source": inspect.getsource(_parse_fills_shard),
+               "row_parser_sha256": _sha256_file(Path(parse_module.__file__)), "fill_columns": list(cop.FILL_COLUMNS),
+               "python": python_version, "numpy": numpy_version, "pandas": pandas_version}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def load_fills(
@@ -259,7 +327,9 @@ def executeur_parallele(workers: int):
 
 
 PANEL_CACHE_VERSION = "panneau-mids-v1"
+PANEL_CACHE_SCHEMA = "copy-vault-mid-panel.v2"
 SPREAD_CACHE_VERSION = "demi-spreads-v1"
+SPREAD_CACHE_SCHEMA = "copy-vault-half-spreads.v2"
 
 
 def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path | None = None) -> cop.PricePanel:
@@ -267,11 +337,15 @@ def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path 
     est gardé sur disque ; les études lancées à la suite le relisent au lieu de le reconstruire (4 min 33 mesurées
     le 24/11/2026 pour 393 shards). Un seul panneau est gardé : le fichier est remplacé, jamais accumulé."""
     cache = cle = None
+    fingerprint = hashlib.sha256((_code_fingerprint(PANEL_CACHE_VERSION, (_construire_panneau, cop.build_mid_panel))
+                                   + _mids_cache_fingerprint()).encode("utf-8")).hexdigest()
     if cache_dir is not None and all(item.get("sha256") for item in shards):
         cle = hashlib.sha256(("|".join(item["sha256"] for item in shards)
-                              + f"|{stale_ms}|{PANEL_CACHE_VERSION}").encode("utf-8")).hexdigest()
+                              + f"|{stale_ms}|{PANEL_CACHE_VERSION}|{fingerprint}").encode("utf-8")).hexdigest()
         cache = Path(cache_dir) / "panneau_mids.npz"
         try:
+            if not _cache_numpy_valide(cache, PANEL_CACHE_SCHEMA, fingerprint):
+                raise ValueError("cache mids sans reçu intégral valide")
             with np.load(cache, allow_pickle=False) as z:
                 if str(z["cle"]) == cle:
                     return cop.PricePanel(ts=z["ts"], px=z["px"], coins=tuple(str(c) for c in z["coins"]),
@@ -285,11 +359,9 @@ def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path 
         panel = _construire_panneau(shards, stale_ms)
     if cache is not None:
         try:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp.npz")
-            np.savez(tmp, cle=np.array(cle), ts=panel.ts, px=panel.px, coins=np.array(panel.coins, dtype=str),
-                     provenance=np.array(panel.provenance), stale_ms=np.array(panel.stale_ms))
-            os.replace(tmp, cache)
+            _ecrire_cache_numpy(cache, PANEL_CACHE_SCHEMA, fingerprint, cle=np.array(cle), ts=panel.ts, px=panel.px,
+                                coins=np.array(panel.coins, dtype=str), provenance=np.array(panel.provenance),
+                                stale_ms=np.array(panel.stale_ms))
         except OSError:
             pass                                       # un cache qui ne s'écrit pas ne change aucun résultat
     return panel
@@ -313,8 +385,16 @@ def _construire_panneau(shards: list[dict[str, Any]], stale_ms: int) -> cop.Pric
 
 
 MIDS_CACHE_VERSION = "mids-par-shard-v1"
+MIDS_CACHE_SCHEMA = "copy-vault-mid-shard.v2"
 #: Processus qui lisent les shards ``allmids`` absents du cache (0 ou 1 = dans le processus courant).
 MIDS_OUVRIERS = 4
+
+
+@functools.lru_cache(maxsize=1)
+def _mids_cache_fingerprint() -> str:
+    module_build = sys.modules[cop.build_mid_panel.__module__]
+    return _code_fingerprint(MIDS_CACHE_VERSION, (_mids_d_un_shard, _construire_panneau_par_shard,
+                                                   cop.build_mid_panel)) + _sha256_file(Path(module_build.__file__))
 
 
 def _mids_d_un_shard(job: tuple[str, str, str]) -> str:
@@ -328,8 +408,9 @@ def _mids_d_un_shard(job: tuple[str, str, str]) -> str:
     from hl_observer.backtesting.copy_vault_copiability_entrees import _to_float
 
     path, sha, cache_dir = job
-    cache = Path(cache_dir) / "mids" / f"{MIDS_CACHE_VERSION}-{sha}.npz"
-    if cache.is_file():
+    fingerprint = _mids_cache_fingerprint()
+    cache = Path(cache_dir) / "mids" / f"{MIDS_CACHE_VERSION}-{fingerprint[:16]}-{sha}.npz"
+    if cache.is_file() and _cache_numpy_valide(cache, MIDS_CACHE_SCHEMA, fingerprint):
         return str(cache)
     vus: set[int] = set()
     instants: list[int] = []
@@ -367,15 +448,13 @@ def _mids_d_un_shard(job: tuple[str, str, str]) -> str:
                 n += 1
             instants.append(ts)
             longueurs.append(n)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp.npz")
     if exact:
-        np.savez(tmp, exact=np.array(True), ts=np.array(instants, dtype=np.int64),
-                 longueurs=np.array(longueurs, dtype=np.int64), cles=np.array(cles, dtype=np.int64),
-                 valeurs=np.array(valeurs, dtype=np.float64), vocab=np.array(list(vocab), dtype=str))
+        arrays = {"exact": np.array(True), "ts": np.array(instants, dtype=np.int64),
+                  "longueurs": np.array(longueurs, dtype=np.int64), "cles": np.array(cles, dtype=np.int64),
+                  "valeurs": np.array(valeurs, dtype=np.float64), "vocab": np.array(list(vocab), dtype=str)}
     else:
-        np.savez(tmp, exact=np.array(False))
-    os.replace(tmp, cache)
+        arrays = {"exact": np.array(False)}
+    _ecrire_cache_numpy(cache, MIDS_CACHE_SCHEMA, fingerprint, **arrays)
     return str(cache)
 
 
@@ -391,9 +470,11 @@ def _construire_panneau_par_shard(shards: list[dict[str, Any]], stale_ms: int, c
     if not shards or not all(item.get("sha256") and item.get("path") for item in shards):
         return None
     workers = MIDS_OUVRIERS if workers is None else int(workers)
+    fingerprint = _mids_cache_fingerprint()
     jobs = [(str(item["path"]), str(item["sha256"]), str(cache_dir)) for item in shards]
-    fichiers = [Path(cache_dir) / "mids" / f"{MIDS_CACHE_VERSION}-{job[1]}.npz" for job in jobs]
-    manquants = [job for job, f in zip(jobs, fichiers) if not f.is_file()]
+    fichiers = [Path(cache_dir) / "mids" / f"{MIDS_CACHE_VERSION}-{fingerprint[:16]}-{job[1]}.npz" for job in jobs]
+    manquants = [job for job, f in zip(jobs, fichiers)
+                 if not _cache_numpy_valide(f, MIDS_CACHE_SCHEMA, fingerprint)]
     if manquants:
         if workers > 1 and len(manquants) > 1:
             with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -471,17 +552,17 @@ def _spreads_observes(path: str, sample_every: int) -> dict[str, list[float]]:
 def _spreads_d_un_shard(job: tuple[str, str, str, int]) -> str:
     """Processus fils : écrit (une fois par SHA-256 de shard) les demi-spreads échantillonnés du shard."""
     path, sha, cache_dir, sample_every = job
-    cache = Path(cache_dir) / "demi_spreads" / f"{SPREAD_CACHE_VERSION}-s{sample_every}-{sha}.npz"
-    if cache.is_file():
+    fingerprint = _code_fingerprint(f"{SPREAD_CACHE_VERSION}:sample_every={sample_every}",
+                                    (_spreads_observes, _spreads_d_un_shard))
+    cache = Path(cache_dir) / "demi_spreads" / f"{SPREAD_CACHE_VERSION}-{fingerprint[:16]}-s{sample_every}-{sha}.npz"
+    if cache.is_file() and _cache_numpy_valide(cache, SPREAD_CACHE_SCHEMA, fingerprint):
         return str(cache)
     observed = _spreads_observes(path, sample_every)
     coins = sorted(observed)
     valeurs = [np.asarray(observed[c], dtype=np.float64) for c in coins]
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp.npz")
-    np.savez(tmp, coins=np.array(coins, dtype=str), longueurs=np.array([len(v) for v in valeurs], dtype=np.int64),
-             valeurs=np.concatenate(valeurs) if valeurs else np.zeros(0, dtype=np.float64))
-    os.replace(tmp, cache)
+    _ecrire_cache_numpy(cache, SPREAD_CACHE_SCHEMA, fingerprint, coins=np.array(coins, dtype=str),
+                        longueurs=np.array([len(v) for v in valeurs], dtype=np.int64),
+                        valeurs=np.concatenate(valeurs) if valeurs else np.zeros(0, dtype=np.float64))
     return str(cache)
 
 
@@ -501,8 +582,12 @@ def load_half_spreads(shards: list[dict[str, Any]], *, sample_every: int = 5, mi
     if cache_dir is not None and all(item.get("sha256") for item in shards):
         jobs = [(item["path"], item["sha256"], str(cache_dir), int(sample_every)) for item in shards]
         dossier = Path(cache_dir) / "demi_spreads"
-        fichiers = [str(dossier / f"{SPREAD_CACHE_VERSION}-s{int(sample_every)}-{job[1]}.npz") for job in jobs]
-        manquants = [job for job, f in zip(jobs, fichiers) if not Path(f).is_file()]
+        fingerprint = _code_fingerprint(f"{SPREAD_CACHE_VERSION}:sample_every={int(sample_every)}",
+                                        (_spreads_observes, _spreads_d_un_shard))
+        fichiers = [str(dossier / f"{SPREAD_CACHE_VERSION}-{fingerprint[:16]}-s{int(sample_every)}-{job[1]}.npz")
+                    for job in jobs]
+        manquants = [job for job, f in zip(jobs, fichiers)
+                     if not _cache_numpy_valide(Path(f), SPREAD_CACHE_SCHEMA, fingerprint)]
         if manquants:                                  # seuls les shards jamais lus coûtent une lecture
             if workers > 1 and len(manquants) > 1:
                 with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -535,6 +620,7 @@ def funding_shards(shards: dict[str, list[dict[str, Any]]]) -> list[dict[str, An
 
 
 FUNDING_CACHE_VERSION = "funding-v1"
+FUNDING_CACHE_SCHEMA = "copy-vault-funding-shard.v2"
 
 
 def _lire_funding(path: str):
@@ -553,22 +639,21 @@ def _funding_d_un_shard(job: tuple[str, str, str]) -> str:
     """Processus fils : met en cache (une fois par SHA-256) les observations de funding d'un shard. Un shard dont une
     ligne n'a pas exactement les types (``int`` pour l'instant, ``float`` pour le taux) est marqué « à relire »."""
     path, sha, cache_dir = job
-    cache = Path(cache_dir) / "funding" / f"{FUNDING_CACHE_VERSION}-{sha}.npz"
-    if cache.is_file():
+    fingerprint = _code_fingerprint(FUNDING_CACHE_VERSION, (_lire_funding, _funding_d_un_shard))
+    cache = Path(cache_dir) / "funding" / f"{FUNDING_CACHE_VERSION}-{fingerprint[:16]}-{sha}.npz"
+    if cache.is_file() and _cache_numpy_valide(cache, FUNDING_CACHE_SCHEMA, fingerprint):
         return str(cache)
     lignes = list(_lire_funding(path))
     # int64 tient l'instant ; numpy rogne les NUL finaux d'une chaine : ces cas rares restent en lecture directe.
     exact = all(type(t) is int and -(2 ** 63) <= t < 2 ** 63 and type(f) is float and not c.endswith("\x00")
                 for c, t, f in lignes)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp.npz")
     if exact:
-        np.savez(tmp, exact=np.array(True), coins=np.array([c for c, _t, _f in lignes], dtype=str),
-                 ts=np.array([t for _c, t, _f in lignes], dtype=np.int64),
-                 taux=np.array([f for _c, _t, f in lignes], dtype=np.float64))
+        arrays = {"exact": np.array(True), "coins": np.array([c for c, _t, _f in lignes], dtype=str),
+                  "ts": np.array([t for _c, t, _f in lignes], dtype=np.int64),
+                  "taux": np.array([f for _c, _t, f in lignes], dtype=np.float64)}
     else:
-        np.savez(tmp, exact=np.array(False))
-    os.replace(tmp, cache)
+        arrays = {"exact": np.array(False)}
+    _ecrire_cache_numpy(cache, FUNDING_CACHE_SCHEMA, fingerprint, **arrays)
     return str(cache)
 
 
@@ -584,8 +669,10 @@ def load_funding(shards: list[dict[str, Any]], cache_dir: Path | None = None, wo
         return
     jobs = [(item["path"], item["sha256"], str(cache_dir)) for item in shards]
     dossier = Path(cache_dir) / "funding"
-    fichiers = [str(dossier / f"{FUNDING_CACHE_VERSION}-{job[1]}.npz") for job in jobs]
-    manquants = [job for job, f in zip(jobs, fichiers) if not Path(f).is_file()]
+    fingerprint = _code_fingerprint(FUNDING_CACHE_VERSION, (_lire_funding, _funding_d_un_shard))
+    fichiers = [str(dossier / f"{FUNDING_CACHE_VERSION}-{fingerprint[:16]}-{job[1]}.npz") for job in jobs]
+    manquants = [job for job, f in zip(jobs, fichiers)
+                 if not _cache_numpy_valide(Path(f), FUNDING_CACHE_SCHEMA, fingerprint)]
     if manquants:
         if workers > 1 and len(manquants) > 1:
             with ProcessPoolExecutor(max_workers=workers) as pool:

@@ -15,7 +15,6 @@ import pandas as pd
 
 from hl_observer.fees.hyperliquid_fees import TAKER_PERP_BPS
 
-
 SCHEMA_VERSION = "hypersmart.copy_vault_copiability.v1"
 MECHANISM = "copy_vault_copiability_decay_attribution_v1"
 EVIDENCE_TIER_LOCAL = "LOCAL_TRAIN_EXPLORATORY"
@@ -198,6 +197,7 @@ class PricePanel:
     provenance: str
     stale_ms: int
     _index: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
+    _valid_rows_by_column: dict[int, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.ts.ndim != 1 or self.px.ndim != 2 or self.px.shape != (len(self.ts), len(self.coins)):
@@ -205,6 +205,15 @@ class PricePanel:
         if len(self.ts) > 1 and not bool(np.all(np.diff(self.ts) > 0)):
             raise ValueError("les horodatages du panel doivent être strictement croissants")
         object.__setattr__(self, "_index", {coin: i for i, coin in enumerate(self.coins)})
+        # Les panneaux d'allMids sont généralement denses. N'allouons des index supplémentaires
+        # que pour les colonnes majoritairement clairsemées (ex. clôtures de bougies asynchrones).
+        valid_rows_by_column = {}
+        for column in range(len(self.coins)):
+            values = self.px[:, column]
+            valid_rows = np.flatnonzero(np.isfinite(values) & (values > 0.0))
+            if len(valid_rows) * 2 <= len(self.ts):
+                valid_rows_by_column[column] = valid_rows
+        object.__setattr__(self, "_valid_rows_by_column", valid_rows_by_column)
 
     def column(self, coin: str) -> int | None:
         return self._index.get(coin)
@@ -217,9 +226,34 @@ class PricePanel:
             return np.full(t.shape, np.nan)
         idx = np.searchsorted(self.ts, t, side="right") - 1
         known = idx >= 0
-        idx = np.clip(idx, 0, len(self.ts) - 1)
-        out = np.array(self.px[idx, col], dtype=np.float64)
-        out[~known | ((t - self.ts[idx]) > self.stale_ms)] = np.nan
+        idx_safe, columns, query_ts = np.broadcast_arrays(
+            np.clip(idx, 0, len(self.ts) - 1), np.asarray(col, dtype=np.int64), t
+        )
+        known = np.broadcast_to(known, idx_safe.shape)
+        out = np.array(self.px[idx_safe, columns], dtype=np.float64, copy=True)
+        age_ok = (query_ts - self.ts[idx_safe]) <= self.stale_ms
+        current_valid = known & age_ok & np.isfinite(out) & (out > 0.0)
+        fallback = known & (~np.isfinite(out) | (out <= 0.0))
+        out[~current_valid] = np.nan
+
+        out_flat = out.reshape(-1)
+        idx_flat = idx_safe.reshape(-1)
+        col_flat = columns.reshape(-1)
+        ts_flat = query_ts.reshape(-1)
+        for offset in np.flatnonzero(fallback.reshape(-1)):
+            row = int(idx_flat[offset])
+            column = int(col_flat[offset])
+            valid_rows = self._valid_rows_by_column.get(column)
+            if valid_rows is not None:
+                position = int(np.searchsorted(valid_rows, row, side="right")) - 1
+                row = int(valid_rows[position]) if position >= 0 else -1
+            else:
+                while row >= 0 and not (
+                    np.isfinite(self.px[row, column]) and self.px[row, column] > 0.0
+                ):
+                    row -= 1
+            if row >= 0 and ts_flat[offset] - self.ts[row] <= self.stale_ms:
+                out_flat[offset] = self.px[row, column]
         return out
 
     def at_one(self, t: int, col: int) -> float:
@@ -228,6 +262,20 @@ class PricePanel:
         if len(self.ts) == 0:
             return float("nan")
         index = int(np.searchsorted(self.ts, instant, side="right")) - 1
+        if index < 0:
+            return float("nan")
+        price = float(self.px[index, col])
+        if np.isfinite(price) and price > 0.0:
+            return price if instant - int(self.ts[index]) <= self.stale_ms else float("nan")
+        valid_rows = self._valid_rows_by_column.get(col)
+        if valid_rows is not None:
+            position = int(np.searchsorted(valid_rows, index, side="right")) - 1
+            index = int(valid_rows[position]) if position >= 0 else -1
+        else:
+            while index >= 0 and not (
+                np.isfinite(self.px[index, col]) and self.px[index, col] > 0.0
+            ):
+                index -= 1
         if index < 0 or instant - int(self.ts[index]) > self.stale_ms:
             return float("nan")
         return float(self.px[index, col])

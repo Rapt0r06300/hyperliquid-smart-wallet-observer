@@ -5,6 +5,7 @@ import math
 from decimal import Decimal, localcontext
 from random import Random
 
+import pytest
 from scipy.special import ndtri
 
 from hl_observer.backtesting.train_statistics import (
@@ -42,7 +43,8 @@ def test_bonferroni_lcb_reste_strictement_train_et_positif_sur_jours_stables() -
     assert result["sample_count"] == 5
     assert result["distinct_days"] == 5
     assert result["bonferroni_trial_count"] == 10
-    assert result["adjusted_one_sided_alpha"] == 0.005
+    assert result["adjusted_one_sided_alpha"] < 0.005
+    assert result["adjusted_one_sided_alpha_exact_decimal"] == "0.005"
     assert result["net_pnl_usd"] == 5.0
     # The exposed LCB is deliberately rounded downward by its recorded
     # arithmetic error bound, so stable equal daily PnL stays just below the
@@ -155,7 +157,7 @@ def test_train_statistics_reject_invalid_rows_and_hash_payload_stably() -> None:
         ],
         value_key="net",
         timestamp_key="ts",
-        trial_count=0,
+        trial_count=1,
     )
 
     assert result["sample_count"] == 1
@@ -164,6 +166,48 @@ def test_train_statistics_reject_invalid_rows_and_hash_payload_stably() -> None:
     assert result["bonferroni_trial_count"] == 1
     assert result["daily_mean_lcb_usd"] is None
     assert result["total_lcb_usd"] is None
+
+
+@pytest.mark.parametrize("trial_count", [0, -1, True, 1.0, "24", None])
+def test_train_statistics_refuse_uncompte_ou_coerce_multiplicite(trial_count) -> None:
+    with pytest.raises(ValueError, match="trial_count"):
+        summarize_train_rows(
+            [], value_key="net", timestamp_key="ts", trial_count=trial_count
+        )
+
+
+@pytest.mark.parametrize(
+    "family_alpha", [0, -0.01, 0.5, 1, True, "0.05", float("nan"), float("inf")]
+)
+def test_train_statistics_refuse_un_alpha_invalide_ou_coerce(family_alpha) -> None:
+    with pytest.raises(ValueError, match="family_alpha"):
+        summarize_train_rows(
+            [],
+            value_key="net",
+            timestamp_key="ts",
+            trial_count=1,
+            family_alpha=family_alpha,
+        )
+
+
+@pytest.mark.parametrize("trial_count", [1, 2, 4, 7, 10**16])
+def test_alpha_bonferroni_est_conservateur_et_sans_plancher_anti_conservateur(
+    trial_count: int,
+) -> None:
+    requested_alpha = Decimal("0.05")
+    result = summarize_daily_values(
+        ["1", "2", "3"], trial_count=trial_count, family_alpha=0.05
+    )
+
+    adjusted = result["adjusted_one_sided_alpha"]
+    assert Decimal.from_float(adjusted) <= requested_alpha / Decimal(trial_count)
+    certified_tail = _normal_tail_upper_bound(
+        Decimal(result["critical_z_upper_bound_exact_decimal"])
+    )
+    assert certified_tail is not None
+    assert certified_tail <= Decimal.from_float(adjusted)
+    if trial_count == 10**16:
+        assert adjusted < 1e-12
 
 
 def test_independent_train_statistics_collapses_fragments_before_counting():

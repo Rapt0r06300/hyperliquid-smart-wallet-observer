@@ -14,6 +14,23 @@ from hl_observer.backtesting.copy_vault_protocol import (
 from hl_observer.simulation.economic_freeze_registry import parameter_hash
 
 
+def _pnl_receipt(net_pnl_usd: float) -> dict[str, float | str]:
+    return {
+        "gross_pnl_usd": net_pnl_usd,
+        "fees_usd": 0.0,
+        "spread_cost_usd": 0.0,
+        "slippage_cost_usd": 0.0,
+        "latency_cost_usd": 0.0,
+        "entry_fee_reserve_usd": 0.0,
+        "net_pnl_usd": net_pnl_usd,
+        "entry_fee_reserve_usd_exact_decimal": "0",
+        "entry_fee_reserve_basis_usd": 1.0,
+        "entry_fee_reserve_basis_usd_exact_decimal": "1",
+        "entry_fee_reserve_rate_bps": 0.0,
+        "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+    }
+
+
 def _freeze() -> dict:
     params = {
         "protocol": V21.PROTOCOL,
@@ -393,7 +410,24 @@ def test_short_executed_position_proves_zero_without_crossing_boundary(
     trade = {
         "entry_ts_ms": 1_000,
         "exit_ts_ms": 2_000,
+        "notional_usd": 50.0,
+        "paper_equity_usd": PAPER_EQUITY_USD,
+        "paper_cost_reserve_usd": 0.0,
+        "paper_cost_reserve_usd_exact_decimal": "0",
+        "entry_fee_reserve_usd": 0.0,
+        "entry_fee_reserve_usd_exact_decimal": "0",
+        "entry_fee_reserve_basis_usd": 1.0,
+        "entry_fee_reserve_basis_usd_exact_decimal": "1",
+        "entry_fee_reserve_rate_bps": 0.0,
+        "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        "active_notional_before_trade_usd_exact_decimal": "0",
+        "active_cost_reserve_before_trade_usd": 0.0,
+        "active_cost_reserve_before_trade_usd_exact_decimal": "0",
+        "paper_capital_committed_after_admission_usd_exact_decimal": "50",
         "net_pnl_usd": 1.0,
+        "financeable_under_paper_policy": True,
+        "paper_portfolio_final_equity_usd": PAPER_EQUITY_USD + 1.0,
+        "paper_portfolio_final_equity_usd_exact_decimal": str(PAPER_EQUITY_USD + 1.0),
     }
     monkeypatch.setattr(V21, "_segment_candidates", lambda *_args, **_kwargs: ([], {}))
     monkeypatch.setattr(V21, "_settle", lambda *_args, **_kwargs: ([trade], [], {}))
@@ -823,7 +857,7 @@ def test_settle_rejects_overlapping_positions_above_paper_gross_limit(
                 "quantity": 1.0,
                 "entry_price": 100.0,
                 "notional_usd": notional_usd,
-                "net_pnl_usd": -1.0,
+                **_pnl_receipt(-1.0),
             },
             "LIQUIDATABLE_NET",
         )
@@ -860,8 +894,243 @@ def test_settle_rejects_overlapping_positions_above_paper_gross_limit(
     assert len(trades) == 1
     # LE notionnel du gel, lu dans `params` : le recopier (200.0) le figeait au capital de 350.
     attendu = params["core_notional_usd"]
-    assert calls == [attendu, attendu]
+    # Les deux candidats sont exécutés en PAPER pour connaître leur vraie entrée,
+    # puis le second est refusé au contrôle de portefeuille à cette entrée.
+    assert calls == [attendu] * 4
     assert audit["PAPER_GROSS_EXPOSURE_REJECTED"] == 1
+
+
+def test_settle_reserves_entry_fee_before_admitting_full_capital_notional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        signal_ms = int(metaorder["signal_ts_ms"])
+        return (
+            {
+                "entry_ts_ms": signal_ms + 1,
+                "exit_ts_ms": signal_ms + 1_000,
+                "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0,
+                "entry_price": 100.0,
+                "notional_usd": notional_usd,
+                "gross_pnl_usd": 0.0,
+                "fees_usd": 0.1,
+                "spread_cost_usd": 0.0,
+                "slippage_cost_usd": 0.0,
+                "latency_cost_usd": 0.0,
+                "net_pnl_usd": -0.1,
+                "entry_fee_reserve_usd": 0.1,
+                "entry_fee_reserve_usd_exact_decimal": "0.1",
+                "entry_fee_reserve_basis_usd": 100.0,
+                "entry_fee_reserve_basis_usd_exact_decimal": "100",
+                "entry_fee_reserve_rate_bps": 10.0,
+                "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    params = {
+        "horizon_ms": 30_000,
+        "vault_daily_limit": 10,
+        "coin_daily_limit": 10,
+        "max_open_positions": 2,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD,
+        "core_notional_usd": 100.0,
+        "probe_notional_usd": 50.0,
+        "stop_loss_bps": 50.0,
+        "take_profit_bps": 100.0,
+    }
+    candidate = {
+        "signal_ts_ms": 1_000,
+        "metaorder_id": "fee-reserve-meta",
+        "vault": "fee-reserve-vault",
+        "coin": "BTC",
+        "direction": 1,
+        "signed_reference_depth_imbalance": 0.2,
+        "reference_two_sided_capacity_usd": 1_000.0,
+    }
+
+    trades, placebos, audit = V21._settle(
+        [candidate], {"BTC": []}, segment="validation", params=params
+    )
+
+    assert trades == []
+    assert placebos == []
+    assert audit["PAPER_COST_RESERVE_REJECTED"] == 1
+
+
+def test_settle_reduces_v21_exposure_after_a_realized_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        signal_ms = int(metaorder["signal_ts_ms"])
+        pnl = -20.0 if metaorder["id"] == "loss" and direction_multiplier == 1 else 0.0
+        return (
+            {
+                "id": metaorder["id"],
+                "entry_ts_ms": signal_ms + 1,
+                "exit_ts_ms": signal_ms + 1_000,
+                "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0,
+                "entry_price": 100.0,
+                "notional_usd": notional_usd,
+                **_pnl_receipt(pnl),
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    monkeypatch.setattr(V21, "_apply_risk_exit", lambda trade, *_a, **_k: (trade, None))
+    params = {
+        "horizon_ms": 300_000,
+        "vault_daily_limit": 10,
+        "coin_daily_limit": 10,
+        "max_open_positions": 10,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD,
+        "core_notional_usd": 90.0,
+        "probe_notional_usd": 75.0,
+        "stop_loss_bps": 50.0,
+        "take_profit_bps": 100.0,
+    }
+    candidates = [
+        {
+            "id": candidate_id,
+            "signal_ts_ms": signal_ms,
+            "metaorder_id": f"meta-{candidate_id}",
+            "vault": f"vault-{candidate_id}",
+            "coin": "BTC",
+            "direction": 1,
+            "signed_reference_depth_imbalance": 0.2,
+            "reference_two_sided_capacity_usd": 1_000.0,
+        }
+        for candidate_id, signal_ms in (("loss", 1_000), ("later", 3_000))
+    ]
+
+    trades, _placebos, audit = V21._settle(
+        candidates, {"BTC": []}, segment="validation", params=params
+    )
+
+    assert len(trades) == 1
+    assert trades[0]["id"] == "loss"
+    assert audit["PAPER_GROSS_EXPOSURE_REJECTED"] == 1
+
+
+def test_settle_rejects_open_v21_position_stranded_by_later_realized_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exits = {"early_loss": (11_030, -60.0), "longer_open": (15_000, 0.0)}
+
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        exit_ms, pnl = exits[metaorder["id"]]
+        return (
+            {
+                "id": metaorder["id"],
+                "entry_ts_ms": int(metaorder["signal_ts_ms"]) + 1,
+                "exit_ts_ms": exit_ms,
+                "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0,
+                "entry_price": 100.0,
+                "notional_usd": notional_usd,
+                **_pnl_receipt(pnl if direction_multiplier == 1 else 0.0),
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    monkeypatch.setattr(V21, "_apply_risk_exit", lambda trade, *_a, **_k: (trade, None))
+    params = {
+        "horizon_ms": 300_000,
+        "vault_daily_limit": 10,
+        "coin_daily_limit": 10,
+        "max_open_positions": 10,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD,
+        "core_notional_usd": 50.0,
+        "probe_notional_usd": 25.0,
+        "stop_loss_bps": 50.0,
+        "take_profit_bps": 100.0,
+    }
+    candidates = [
+        {
+            "id": candidate_id,
+            "signal_ts_ms": signal_ms,
+            "metaorder_id": f"meta-{candidate_id}",
+            "vault": f"vault-{candidate_id}",
+            "coin": "BTC",
+            "direction": 1,
+            "signed_reference_depth_imbalance": 0.2,
+            "reference_two_sided_capacity_usd": 1_000.0,
+        }
+        for candidate_id, signal_ms in (("early_loss", 10_000), ("longer_open", 11_000))
+    ]
+
+    trades, placebos, audit = V21._settle(
+        candidates, {"BTC": []}, segment="validation", params=params
+    )
+
+    assert trades == []
+    assert placebos == []
+    assert audit["PAPER_PORTFOLIO_FINALIZATION_REJECTED"] == 1
+    assert audit[
+        "PAPER_PORTFOLIO_FINALIZATION_OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
+    ] == 1
+
+
+def test_settle_refuses_non_monotonic_simulated_entry_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry_by_id = {"later": (5_000, 6_000), "earlier": (4_000, 4_500)}
+
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        entry_ms, exit_ms = entry_by_id[metaorder["id"]]
+        return (
+            {
+                "entry_ts_ms": entry_ms,
+                "exit_ts_ms": exit_ms,
+                "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0,
+                "entry_price": 100.0,
+                "notional_usd": notional_usd,
+                **_pnl_receipt(0.0),
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    monkeypatch.setattr(V21, "_apply_risk_exit", lambda trade, *_a, **_k: (trade, None))
+    params = {
+        "horizon_ms": 300_000,
+        "vault_daily_limit": 10,
+        "coin_daily_limit": 10,
+        "max_open_positions": 10,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD,
+        "core_notional_usd": 50.0,
+        "probe_notional_usd": 25.0,
+        "stop_loss_bps": 50.0,
+        "take_profit_bps": 100.0,
+    }
+    candidates = [
+        {
+            "id": candidate_id,
+            "signal_ts_ms": signal_ms,
+            "metaorder_id": f"meta-{candidate_id}",
+            "vault": f"vault-{candidate_id}",
+            "coin": coin,
+            "direction": 1,
+            "signed_reference_depth_imbalance": 0.2,
+            "reference_two_sided_capacity_usd": 1_000.0,
+        }
+        for candidate_id, signal_ms, coin in (
+            ("later", 1_000, "BTC"), ("earlier", 2_000, "ETH")
+        )
+    ]
+
+    trades, _placebos, audit = V21._settle(
+        candidates, {"BTC": [], "ETH": []}, segment="validation", params=params
+    )
+
+    assert trades == []
+    assert audit["PORTFOLIO_ENTRY_ORDER_UNMEASURABLE"] == 1
 
 
 def test_settle_neutralized_legacy_profit_ceiling_never_brakes_replay(
@@ -880,7 +1149,7 @@ def test_settle_neutralized_legacy_profit_ceiling_never_brakes_replay(
                 "quantity": notional_usd / 100.0,
                 "entry_price": 100.0,
                 "notional_usd": notional_usd,
-                "net_pnl_usd": 1_000_001.0,
+                **_pnl_receipt(1_000_001.0),
             },
             "LIQUIDATABLE_NET",
         )
@@ -942,7 +1211,7 @@ def test_capacity_scenario_scales_frozen_sizing_but_remains_diagnostic_only(
                 "quantity": 1.0,
                 "entry_price": 100.0,
                 "notional_usd": notional_usd,
-                "net_pnl_usd": -1.0,
+                **_pnl_receipt(-1.0),
             },
             "LIQUIDATABLE_NET",
         )

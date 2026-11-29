@@ -156,42 +156,21 @@ def test_les_valeurs_illisibles_sont_ignorees_pas_comptees_a_zero():
 
 
 def test_le_moteur_refuse_bien_un_coin_fige_bout_en_bout(tmp_path, monkeypatch):
-    """« mention ≠ porte ». Le coin figé doit être refusé PAR LE TICK, avant le seuil —
-    un écart figé est d'autant plus gros qu'il est faux, il passerait tous les seuils."""
-    import json
-    import time
-
+    """Le moteur entier est hors scope et refuse avant même de lire le flux venues."""
     from hl_observer.funding import arb_dislocation_paper as p
-    t = time.time()
-    d = tmp_path / p.VENUES_RELPATH
-    d.parent.mkdir(parents=True, exist_ok=True)
-    lignes = [json.dumps({"ts": t - i * 60, "coin": "MKR", "ecart_prix_bps": 71.4431,
-                          "hl_px": 1.0, "bin_px": 1.0}) for i in range(60)]
-    d.write_text("\n".join(lignes) + "\n", encoding="utf-8")
-    evts = p.tick(tmp_path, now=t, session_id="TEST")
-    assert not [e for e in evts if e["type"] == "OPEN"], (
-        "un ecart fige a 71 bps ne doit JAMAIS ouvrir, meme trois fois au-dessus du seuil")
+    monkeypatch.setenv("HYPERSMART_ARB_DISLOCATION_PAPER", "1")
+    monkeypatch.setattr(p, "dernieres_mesures",
+                        lambda *a, **k: pytest.fail("lecture du flux interdite"))
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+        p.tick(tmp_path, now=1_000.0, session_id="TEST")
+    assert not (tmp_path / "runtime").exists()
 
 
 def test_le_moteur_ouvre_bien_un_ecart_VIVANT_au_dessus_du_seuil(tmp_path):
-    """Le contraste : la porte de vivacité ne doit pas tout tuer."""
-    import json
-    import time
-
+    """Même un signal plausible n'autorise pas la famille Cross-Venue désactivée."""
     from hl_observer.funding import arb_dislocation_paper as p
-    t = time.time()
-    d = tmp_path / p.VENUES_RELPATH
-    d.parent.mkdir(parents=True, exist_ok=True)
-    serie = [30.0, 24.0, 33.0, 21.0, 35.0, 27.0]
-    lignes = [json.dumps({"ts": t - i * 60, "coin": "RUNE",
-                          "ecart_prix_bps": serie[i % len(serie)],
-                          "hl_px": 1.0, "bin_px": 1.0}) for i in range(60)]
-    # la mesure la PLUS RECENTE doit etre au-dessus du seuil
-    lignes[0] = json.dumps({"ts": t - 1, "coin": "RUNE", "ecart_prix_bps": 30.0,
-                            "hl_px": 1.0, "bin_px": 1.0})
-    d.write_text("\n".join(lignes) + "\n", encoding="utf-8")
-    evts = p.tick(tmp_path, now=t, session_id="TEST")
-    assert [e for e in evts if e["type"] == "OPEN"], "un ecart vivant a 30 bps doit ouvrir"
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+        p.tick(tmp_path, now=1_000.0, session_id="TEST")
 
 
 # ─────────────────── LE MOTEUR EST-IL BRANCHÉ DESSUS ? ───────────────────

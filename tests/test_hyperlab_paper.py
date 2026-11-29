@@ -1,24 +1,34 @@
-"""[Bloc 39-40/46/38-45] Moteur paper unique + enveloppe 1000 USD + les 3 familles -> PaperIntent."""
+"""HyperLab PAPER reste dans le contrat 100 USD et la famille Copy-Vault seule."""
+import pytest
+
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD
 from hl_observer.hyperlab.moteur_paper_unique import MoteurPaper, PaperIntent
 from hl_observer.hyperlab.strategies import CopyVault, CrossVenue, LeadLag
 
 
 def test_fill_frais_et_ledger():
-    m = MoteurPaper(1000.0)
-    r = m.soumettre(PaperIntent("copy_vault", "bybit", "BTCUSDT", "buy", 100.0, 60000.0, 1.0),
+    m = MoteurPaper()
+    r = m.soumettre(PaperIntent("copy_vault", "bybit", "BTCUSDT", "buy", 80.0, 60000.0, 1.0),
                     cout_bps=5.0, slippage_bps=2.0)
     assert r["accepte"] and len(m.fills) == 1
-    assert abs(m.frais_cumules - 100.0 * 5 / 1e4) < 1e-9
+    assert abs(m.frais_cumules - 80.0 * 5 / 1e4) < 1e-9
+    assert abs(m.slippage_cumule - 80.0 * 2 / 1e4) < 1e-9
     assert r["fill"]["prix_exec"] > 60000.0   # buy -> slippage positif
 
 
-def test_enveloppe_1000_partagee_refuse():
-    m = MoteurPaper(1000.0)
-    assert m.soumettre(PaperIntent("copy_vault", "v", "S", "buy", 400.0, 100.0, 1.0))["accepte"]
-    assert m.soumettre(PaperIntent("lead_lag", "v", "T", "buy", 400.0, 100.0, 1.0))["accepte"]
-    r = m.soumettre(PaperIntent("cross_venue", "v", "U", "buy", 400.0, 100.0, 1.0))
-    assert r["accepte"] is False and r["raison"] == "enveloppe_1000_depassee"
-    assert m.exposition_brute() <= 1000.0 + 1e-9
+def test_contrat_capital_et_exposition_100_usd():
+    assert MAX_GROSS_EXPOSURE_USD == 100.0
+    for capital in (50.0, 1000.0):
+        with pytest.raises(ValueError, match="100.00 USD"):
+            MoteurPaper(capital)
+    with pytest.raises(ValueError, match="notionnel PAPER"):
+        PaperIntent("copy_vault", "v", "S", "buy", 100.01, 100.0, 1.0)
+    m = MoteurPaper()
+    assert m.soumettre(PaperIntent("copy_vault", "v", "S", "buy", 40.0, 100.0, 1.0))["accepte"]
+    assert m.soumettre(PaperIntent("copy_vault", "v", "T", "buy", 40.0, 100.0, 1.0))["accepte"]
+    refused = m.soumettre(PaperIntent("copy_vault", "v", "U", "buy", 20.1, 100.0, 1.0))
+    assert refused["accepte"] is False and refused["raison"] == "CAPITAL_PAPER_INSUFFISANT"
+    assert m.exposition_brute() <= MAX_GROSS_EXPOSURE_USD
 
 
 def test_copyvault_miroir():
@@ -28,23 +38,36 @@ def test_copyvault_miroir():
     assert len(intents) == 1 and intents[0].side == "sell" and intents[0].notionnel_usd == 100.0
 
 
-def test_leadlag_ofi_signe():
+def test_leadlag_refuse_par_le_scope_canonique_avant_calcul():
     prev = {"bid": 100, "bid_sz": 5, "ask": 101, "ask_sz": 5}
     cur = {"bid": 100, "bid_sz": 9, "ask": 101, "ask_sz": 5}   # pression bid en hausse -> buy
-    intents = LeadLag().generer_intents(prev, cur, venue="bybit", symbole="BTCUSDT",
-                                        notionnel_usd=100.0, ts=1.0)
-    assert len(intents) == 1 and intents[0].side == "buy"
-    # pas de changement -> pas de signal
-    assert LeadLag().generer_intents(prev, prev, venue="b", symbole="s", notionnel_usd=100, ts=1) == []
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+        LeadLag().generer_intents(prev, cur, venue="bybit", symbole="BTCUSDT",
+                                  notionnel_usd=100.0, ts=1.0)
 
 
-def test_crossvenue_deux_jambes():
-    a = {"mid": 60000.0, "venue": "bybit"}
-    b = {"mid": 60100.0, "venue": "okx"}
-    intents = CrossVenue().generer_intents(a["mid"], b["mid"], venue_a="bybit", venue_b="okx",
-                                           symbole="BTCUSDT", notionnel_usd=100.0, ts=1.0, seuil_bps=5)
-    sides = {(i.venue, i.side) for i in intents}
-    assert len(intents) == 2 and ("bybit", "buy") in sides and ("okx", "sell") in sides
-    # ecart trop faible -> rien
-    assert CrossVenue().generer_intents(60000.0, 60000.5, venue_a="a", venue_b="b", symbole="s",
-                                        notionnel_usd=100, ts=1, seuil_bps=5) == []
+def test_crossvenue_refuse_par_le_scope_canonique_avant_calcul():
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+        CrossVenue().generer_intents(60000.0, 60100.0, venue_a="bybit", venue_b="okx",
+                                     symbole="BTCUSDT", notionnel_usd=100.0, ts=1.0)
+
+
+@pytest.mark.parametrize("family", ["lead_lag", "cross_venue", "carry"])
+def test_intent_refuse_familles_hors_scope(family):
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+        PaperIntent(family, "bybit", "BTCUSDT", "buy", 1.0, 100.0, 1.0)
+
+
+def test_mark_absent_ne_produit_pas_une_equity_faussement_mesuree():
+    m = MoteurPaper()
+    assert m.soumettre(PaperIntent("copy_vault", "bybit", "BTCUSDT", "buy", 10.0, 100.0, 1.0))["accepte"]
+    equity = m.equity({})
+    assert equity["status"] == "UNMEASURABLE"
+    assert equity["equity"] is None and equity["non_realise"] is None
+
+
+def test_position_opposee_refusee_car_les_clotures_ne_sont_pas_modelisees():
+    m = MoteurPaper()
+    assert m.soumettre(PaperIntent("copy_vault", "v", "S", "buy", 10.0, 100.0, 1.0))["accepte"]
+    r = m.soumettre(PaperIntent("copy_vault", "v", "S", "sell", 10.0, 101.0, 2.0))
+    assert r["accepte"] is False and r["raison"] == "CLOTURE_NON_MODELISEE"

@@ -56,7 +56,7 @@ def forward_freeze_receipt(
     parameter_frozen: bool = True,
     timestamp_field: str = "signal_ts_ms",
 ) -> dict[str, Any]:
-    """Reject any forward observation that precedes the immutable freeze."""
+    """Reject any forward observation that is not strictly after the immutable freeze."""
     if isinstance(freeze_ts_ms, bool) or not isinstance(freeze_ts_ms, int) or freeze_ts_ms < 0:
         return _base("UNMEASURABLE", reason="invalid_freeze")
     if parameter_frozen is not True:
@@ -65,7 +65,7 @@ def forward_freeze_receipt(
     for row in rows or ():
         if not isinstance(row, Mapping) or not isinstance(row.get(timestamp_field), int) or isinstance(row.get(timestamp_field), bool):
             return _base("UNMEASURABLE", reason="invalid_forward_row")
-        if row[timestamp_field] < freeze_ts_ms:
+        if row[timestamp_field] <= freeze_ts_ms:
             invalid.append(row.get(timestamp_field))
     return _base(
         "PROVEN" if not invalid and rows else ("MORE_DATA" if not rows else "REJECTED"),

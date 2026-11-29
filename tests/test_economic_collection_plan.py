@@ -661,3 +661,33 @@ def test_le_poll_REST_est_exige_car_il_capte_ce_que_le_WS_rate() -> None:
     assert "userfills-live" in requis, "le WS reste requis : il capte 2,18 % que le poll rate"
     copy = next(row for row in plan["families"] if row["family"] == "copy_vault")
     assert "runtime/data/vault_fills_poll.jsonl" in copy["required_artifacts"]
+
+
+def test_plan_does_not_require_historical_daily_reference_for_bound_positive_proof() -> None:
+    campaign = _campaign(
+        "copy_vault",
+        objective_status="POSITIF_SOUS_REPERE",
+        objective_reasons=["TARGET_NET_USD_NOT_REACHED"],
+        eligible_net_pnl_usd=3.1,
+        proof_economics={"net_pnl_usd": 3.1},
+        economic_binding={"ready": True},
+    )
+
+    plan = build_collection_plan([campaign], _raw_reports(), now_ms=123)
+
+    assert plan["goal_complete"] is True
+    assert plan["target_is_gate"] is False
+    assert "historical +5 USD/day reference only" in plan["promotion_rule"]
+
+
+def test_plan_does_not_complete_on_unbound_legacy_positive_status() -> None:
+    campaign = _campaign(
+        "copy_vault",
+        objective_status="POSITIF_SOUS_REPERE",
+        eligible_net_pnl_usd=3.1,
+        economic_binding={"ready": False},
+    )
+
+    plan = build_collection_plan([campaign], _raw_reports(), now_ms=123)
+
+    assert plan["goal_complete"] is False

@@ -69,7 +69,7 @@ def test_charger_plan_cadence_trace_et_reste_optionnel(tmp_path, monkeypatch):
     assert P.charger_plan_cadence(tmp_path, leaders)[0] == {}        # illisible : jamais bloquant
 
 
-def test_echantillon_d_archive_borne_la_fenetre_et_reste_causal(tmp_path):
+def test_echantillon_d_archive_borne_la_fenetre_et_refuse_les_pages_tronquees(tmp_path):
     now = 1_794_000_000_000
     state = {BOT: F.LeaderWatermark(), SLOW: F.LeaderWatermark()}
     appels: list[tuple[str, int]] = []
@@ -80,8 +80,9 @@ def test_echantillon_d_archive_borne_la_fenetre_et_reste_causal(tmp_path):
 
     P.poll_once(tmp_path, [BOT, SLOW], state, poster=poster, now_ms=now, echantillon_ms={BOT: 120_000})
     assert dict(appels) == {BOT: now - 120_000, SLOW: now - P.BOOTSTRAP_LOOKBACK_MS}
-    # relevé suivant, 30 min plus tard : le robot n'est relu que sur ses 2 dernières minutes,
-    # en 2 pages au plus, alors que le leader lent garde la pagination complète (aucun fill perdu).
+    # Relevé suivant : le robot reste borné aux 2 dernières minutes et 2 pages,
+    # le leader lent à 8 pages. Des pages encore pleines au plafond ne prouvent
+    # pas que la fenêtre est complète : aucun watermark ne doit alors avancer.
     state = {BOT: F.LeaderWatermark(high_water_ms=now, initialised=True),
              SLOW: F.LeaderWatermark(high_water_ms=now, initialised=True)}
     later = now + 1_800_000
@@ -93,13 +94,16 @@ def test_echantillon_d_archive_borne_la_fenetre_et_reste_causal(tmp_path):
         return [{"time": debut + i, "tid": pages[vault] * 10_000 + i, "coin": "BTC", "px": "1", "sz": "1",
                  "side": "B", "hash": "0x1", "oid": i} for i in range(F.RESPONSE_PAGE_CAP)]
 
+    avant = {vault: wm.to_state() for vault, wm in state.items()}
+    audit: list[dict] = []
     emis = P.poll_once(tmp_path, [BOT, SLOW], state, poster=poster_plein, now_ms=later,
-                       echantillon_ms={BOT: 120_000})
+                       echantillon_ms={BOT: 120_000}, poll_audit=audit)
     assert pages == {BOT: 2, SLOW: 8}
-    lignes = [json.loads(x) for x in (tmp_path / P.OUT_FILLS).read_text(encoding="utf-8").splitlines()]
-    assert emis == len(lignes) > 0
-    for ligne in lignes:  # tout fill émis a été observé dans sa fenêtre de fraîcheur
-        assert 0 <= ligne["observed_at_ms"] - ligne["time"] <= F.DEFAULT_MAX_OBSERVATION_LAG_MS
+    assert emis == 0
+    assert {vault: wm.to_state() for vault, wm in state.items()} == avant
+    assert not (tmp_path / P.OUT_FILLS).exists()
+    assert {row["vault"]: row["pages"] for row in audit} == {BOT: 2, SLOW: 8}
+    assert all(row["status"] == "INCOMPLETE" and row["reason"] == "MAX_PAGES_REACHED" for row in audit)
 
 
 def test_premier_releve_des_leaders_d_archive_etale_les_autres_immediats():

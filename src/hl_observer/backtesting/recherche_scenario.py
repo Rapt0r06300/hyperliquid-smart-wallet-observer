@@ -18,20 +18,27 @@ données enregistrées, aucun réseau, aucun ordre ; la session live n'est pas t
 """
 from __future__ import annotations
 
+import math
+import statistics as _stats
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from hl_observer.backtesting.ab_flag_replay import (
-    DEFAULT_COST_BPS, load_jsonl, marks_by_coin, net_baseline_seul, run_ab_replay,
-)
-from hl_observer.paper_trading.sl_tp import SLTPConfig
-from hl_observer.backtesting.boucle_objectif_replay import boucle_objectif
 from hl_observer.backtesting import robustesse_selection
-from hl_observer.backtesting.recherche_parallele import remplir_en_parallele
-from hl_observer.backtesting.recherche_carry import chercher_carry
+from hl_observer.backtesting.ab_flag_replay import (
+    DEFAULT_COST_BPS,
+    load_jsonl,
+    marks_by_coin,
+    net_baseline_seul,
+    run_ab_replay,
+)
+from hl_observer.backtesting.boucle_objectif_replay import boucle_objectif
 from hl_observer.backtesting.recherche_arbitrage import chercher_arbitrage
-import statistics as _stats
+from hl_observer.backtesting.recherche_carry import chercher_carry
+from hl_observer.backtesting.recherche_parallele import remplir_en_parallele
+from hl_observer.paper_trading.sl_tp import SLTPConfig
 
 # --- les barres de la porte, FIXÉES ICI (les déplacer se voit dans un diff) -------------
 MIN_TRADES_PAR_MOITIE = 30        # sous ça, une moitié ne prouve rien (bruit)
@@ -42,13 +49,50 @@ EMBARGO_FACTEUR = 1.0             # embargo = 1 horizon de part et d'autre de la
 
 ETAT_RECHERCHE_RELPATH = Path("runtime") / "replay" / "recherche_scenario_etat.json"
 
-#: seaux de strategies (21/07) : les '?' historiques sont des signaux COPY du firehose.
+#: Aliases historiques de données. Ils ne constituent jamais une autorisation de scope.
 ALIAS_STRATEGIES: dict[str, set] = {
-    "copy": {"copy", "?", "none"},
+    "copy": {"copy", "copy_vault"},
     "carry": {"carry"},
     "arbitrage": {"arbitrage", "funding_arb", "triangular"},
 }
-STRATEGIES_MODULES = ("carry", "copy", "arbitrage")
+STRATEGIES_MODULES = ("copy",)
+
+
+def _scope_family(strategie: str | None) -> str:
+    """Resolve the legacy Copy label against the single authoritative active family."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+
+    requested = str(strategie or "copy_vault").strip().lower()
+    family = "copy_vault" if requested in {"copy", "copy_vault"} else requested
+    return require_active_strategy(family)
+
+
+def _scope_refusal(strategie: str, reason: str | None = None) -> dict[str, Any]:
+    family = str(strategie or "unknown").strip().lower() or "unknown"
+    return {
+        "statut": "DISABLED_BY_SCOPE",
+        "strategie": family,
+        "motif": reason or "seule la famille économique Copy-Vault est autorisée",
+        "essais": [],
+        "promus": [],
+        "paper_pnl": False,
+        "fail_closed": True,
+    }
+
+
+def _copy_vault_donnees(donnees: "DonneesReplay") -> "DonneesReplay":
+    """Keep only positively classified Copy candidates; unknown rows are not Copy by default."""
+    from hl_observer.ops.strategie_candidat import strategie_effective
+
+    return DonneesReplay(
+        candidats=[
+            c for c in donnees.candidats
+            if isinstance(c, dict)
+            and str(c.get("strategie") or "").strip().lower() in {"", "?", "copy", "copy_vault"}
+            and strategie_effective(c) == "copy"
+        ],
+        marks=donnees.marks,
+    )
 
 
 def repertoire_replay_consolide(root: str | Path) -> Path:
@@ -71,18 +115,21 @@ class DonneesReplay:
 
     @classmethod
     def charger(cls, root: str | Path, *, strategie: str | None = None) -> "DonneesReplay":
-        """Chargement PAR STRATÉGIE — mélanger 262k signaux copy et les candidats carry dans
-        une même grille donnerait le scénario moyen de RIEN. `strategie=None` garde tout."""
+        """Load only positively classified Copy-Vault candidates; disabled scopes are rejected."""
+        family = _scope_family(strategie)
         base = repertoire_replay_consolide(root)
         if not (base / "candidates.jsonl").exists():
             return cls(candidats=[], marks=[])            # dossier vide = INSUFFISANT honnete
         cands = load_jsonl(str(base / "candidates.jsonl"))
-        if strategie is not None:
-            # 🔴 22/07 — bucketing par STRATEGIE EFFECTIVE (label OU inference de champs) : un
-            # candidat carry/arbitrage sans label est reconnu par SES champs, jamais rangé en copy.
+        if family == "copy_vault":
             from hl_observer.ops.strategie_candidat import strategie_effective
-            cible = ALIAS_STRATEGIES.get(strategie, {strategie})
-            cands = [c for c in cands if strategie_effective(c) in cible]
+            cands = [
+                c for c in cands
+                if isinstance(c, dict)
+                and str(c.get("strategie") or "").strip().lower()
+                in {"", "?", "copy", "copy_vault"}
+                and strategie_effective(c) == "copy"
+            ]
         return cls(candidats=cands, marks=load_jsonl(str(base / "marks.jsonl")))
 
     def moities_avec_embargo(self, horizon_min: float) -> tuple[list[dict], list[dict]]:
@@ -239,11 +286,16 @@ def chercher(root: str | Path, *, configs: Iterable[dict[str, Any]] | None = Non
     """Grille -> porte deux-moitiés+stress -> PLATEAU des voisins -> verdict. Le plateau vit DANS
     la porte : un candidat qui passe les moitiés mais dont les voisins meurent est REJETE_INSTABLE
     — un pic isolé n'est jamais promu."""
-    d = donnees if donnees is not None else DonneesReplay.charger(root, strategie=strategie)
+    try:
+        famille = _scope_family(strategie)
+    except ValueError as exc:
+        return _scope_refusal(strategie or "unknown", str(exc))
+    d = donnees if donnees is not None else DonneesReplay.charger(root, strategie=famille)
+    d = _copy_vault_donnees(d)
     if not d.candidats:
-        return {"statut": "INSUFFISANT", "strategie": strategie,
-                "motif": "aucun candidat consolide pour %r "
-                "(lancer la consolidation W2 d'abord)" % (strategie or "toutes"), "essais": []}
+        return {"statut": "INSUFFISANT", "strategie": famille,
+                "motif": "aucun candidat Copy-Vault classifiable dans le consolidé "
+                "(les familles désactivées et les lignes ambiguës sont exclues)", "essais": []}
 
     def evaluer(config: dict[str, Any]) -> dict[str, Any]:
         return evaluer_sur_moities(d, config, evaluer_ab=evaluer_ab)
@@ -377,6 +429,11 @@ def chercher_cross_venue(root: str | Path, *, series: list[dict] | None = None,
     """Recherche cross-venue, MÊMES portes (deux moitiés + stress ×1,5 + plateau). ⚠️ EXPLORATOIRE :
     ne touche pas au verdict 72 h (barres pré-écrites) — un seuil optimisé ici devra survivre au
     hors-échantillon APRÈS les 72 h avant d'exister en live."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+    try:
+        require_active_strategy("cross_venue_dislocation")
+    except ValueError as exc:
+        return _scope_refusal("cross_venue", str(exc))
     if series is None:
         p = Path(root) / "runtime" / "data" / "dispersion_venues.jsonl"
         series = load_jsonl(str(p)) if p.exists() else []
@@ -474,7 +531,9 @@ def _matrice_robustesse(d: DonneesReplay, configs: list[dict], *, k: int = 8,
     k folds (survivants rares = peu cher) ; matrice vide (< 4 folds) => PBO INSUFFISANT plus haut."""
     if not configs:
         return []
-    h_ref = float(configs[0].get("horizon_min") or 60.0)
+    # Les candidats partagent une même matrice de blocs pour rester comparables;
+    # l'embargo commun doit donc couvrir le plus long horizon, pas le premier candidat.
+    h_ref = max(float(config.get("horizon_min") or 60.0) for config in configs)
     folds = folds_purges(d, h_ref, k=k)
     if len(folds) < 4:
         return []
@@ -482,13 +541,27 @@ def _matrice_robustesse(d: DonneesReplay, configs: list[dict], *, k: int = 8,
     for cfg in configs:
         h = float(cfg.get("horizon_min") or 60.0)
         ligne: list[float] = []
-        for f in folds:
+        for fold_index, f in enumerate(folds):
             f2 = filtrer_candidats(f, cfg.get("filtres"))
             try:
                 r = evaluer_ab(f2, d.marks, base_config=_sltp(cfg), horizon_min=h, cost_bps=cost_bps)
-                ligne.append(float((r.get("arm_a") or {}).get("net_total_usd") or 0.0))
-            except Exception:  # noqa: BLE001 — un fold illisible = 0, jamais un plantage
-                ligne.append(0.0)
+            except Exception as exc:  # noqa: BLE001 — un fold illisible rend le PBO non mesurable
+                raise RuntimeError(
+                    f"PBO_FOLD_EVALUATION_FAILED:{fold_index}:{type(exc).__name__}"
+                ) from exc
+            arm_a = r.get("arm_a") if isinstance(r, Mapping) else None
+            if not isinstance(arm_a, Mapping) or "net_total_usd" not in arm_a:
+                raise RuntimeError(f"PBO_FOLD_NET_UNMEASURABLE:{fold_index}")
+            net_value = arm_a["net_total_usd"]
+            if isinstance(net_value, bool) or not isinstance(net_value, Real):
+                raise RuntimeError(f"PBO_FOLD_NET_UNMEASURABLE:{fold_index}")
+            try:
+                net = float(net_value)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise RuntimeError(f"PBO_FOLD_NET_UNMEASURABLE:{fold_index}") from exc
+            if not math.isfinite(net):
+                raise RuntimeError(f"PBO_FOLD_NET_UNMEASURABLE:{fold_index}")
+            ligne.append(net)
         M.append(ligne)
     return M
 
@@ -582,14 +655,12 @@ def _cribler_configs(d: DonneesReplay, configs: list[dict], *,
 
 def chercher_module(root: str | Path, strat: str, *, budget_s: float | None = None,
                     max_essais: int | None = None) -> dict[str, Any]:
-    """AIGUILLAGE : chaque module vers SA vraie grille (22/07). Carry → funding×durée
-    (`chercher_carry`) ; arbitrage → fade au coût exécutable (`chercher_arbitrage`) ; le SL/TP +
-    filtres copy (`chercher`) est l'outil de COPY seul."""
-    if strat == "carry":
-        return chercher_carry(root, budget_s=budget_s)
-    if strat == "arbitrage":
-        return chercher_arbitrage(root, budget_s=budget_s)
-    return chercher(root, strategie=strat, configs=grille_large(), max_essais=max_essais,
+    """Dispatch only the authorized Copy-Vault research family; legacy names fail closed."""
+    try:
+        famille = _scope_family(strat)
+    except ValueError as exc:
+        return _scope_refusal(strat, str(exc))
+    return chercher(root, strategie=famille, configs=grille_large(), max_essais=max_essais,
                     budget_s=budget_s, s_arreter_au_premier=False, raffiner=True)
 
 
@@ -605,7 +676,11 @@ def chercher_toutes(root: str | Path, *, max_essais_par_strategie: int | None = 
     Le séquentiel streame en direct et ne peut pas se bloquer. Le PARALLÉLISME est désormais OPT-IN
     (`parallele=True` ou env `TOUT_TESTER_RECHERCHE_PARALLELE=1`) et passe par des SOUS-PROCESSUS
     ISOLÉS (`recherche_parallele`, sortie en fichiers, tuables) — jamais le pool qui deadlockait."""
-    resultats: dict[str, Any] = {}
+    resultats: dict[str, Any] = {
+        "carry": _scope_refusal("carry"),
+        "arbitrage": _scope_refusal("arbitrage"),
+        "cross_venue": _scope_refusal("cross_venue"),
+    }
     import os as _os
     veut_par = parallele or _os.environ.get(
         "TOUT_TESTER_RECHERCHE_PARALLELE", "").strip().lower() in ("1", "true", "oui")
@@ -613,22 +688,16 @@ def chercher_toutes(root: str | Path, *, max_essais_par_strategie: int | None = 
         remplir_en_parallele(root, budget_s_par_module, max_essais_par_strategie,
                              STRATEGIES_MODULES, resultats)
     else:
-        total = len(STRATEGIES_MODULES) + 1                   # +1 pour cross_venue (progression run)
+        total = len(STRATEGIES_MODULES)
         for i, strat in enumerate(STRATEGIES_MODULES, 1):
             print("=== module %s (%d/%d) ===" % (strat, i, total), flush=True)
             try:
-                resultats[strat] = chercher_module(root, strat, budget_s=budget_s_par_module,
+                resultats[strat] = chercher_module(root, "copy_vault",
+                                                   budget_s=budget_s_par_module,
                                                    max_essais=max_essais_par_strategie)
             except Exception as exc:  # noqa: BLE001 — un module qui explose ne tue plus la nuit
                 print("  !! module %s en ERREUR : %s" % (strat, str(exc)[:200]), flush=True)
                 resultats[strat] = {"statut": "ERREUR", "strategie": strat,
-                                    "motif": str(exc)[:300], "essais": []}
-    print("=== module cross_venue ===", flush=True)
-    try:
-        resultats["cross_venue"] = chercher_cross_venue(root, max_essais=max_essais_par_strategie)
-    except Exception as exc:  # noqa: BLE001
-        print("  !! module cross_venue en ERREUR : %s" % str(exc)[:200], flush=True)
-        resultats["cross_venue"] = {"statut": "ERREUR", "strategie": "cross_venue",
                                     "motif": str(exc)[:300], "essais": []}
     try:
         _ecrire_pepites(root, resultats)
@@ -648,6 +717,11 @@ def recommandation(strat: str, r: dict[str, Any]) -> str:
     """La CONCLUSION en français, dérivée des résultats, jamais inventée. Quatre cas : pépite OR
     (à câbler en paper), ARGENT (à surveiller), espace épuisé (le réglage n'existe pas dans ces
     données), données insuffisantes."""
+    if str(strat).strip().lower() not in {"copy", "copy_vault"}:
+        return "BLOQUÉ PAR LE PÉRIMÈTRE : seule Copy-Vault est autorisée; cette famille ne peut " \
+            "pas être présentée comme une stratégie économique active."
+    if r.get("statut") == "DISABLED_BY_SCOPE":
+        return "BLOQUÉ PAR LE PÉRIMÈTRE : aucun résultat économique n'a été calculé."
     # 21/07 — LES LOIS MESUREES : une pépite qui retombe sur un mécanisme déjà RÉFUTÉ par nos
     # chiffres le dit ICI (le chiffre à battre, pas un interdit) — sinon on ré-implémente un perdant.
     rappel = ""
@@ -671,8 +745,9 @@ def recommandation(strat: str, r: dict[str, Any]) -> str:
                                    -float((p.get("nets") or {}).get("stress") or 0.0)))
     if promus:
         p = promus[0]
-        return ("FAIS ÇA : câble `%s` en paper (rang %s, nets %s%s) et juge-le au profit "
-                "factor sur une semaine avant d'y croire.%s"
+        return ("CANDIDAT EXPLORATOIRE Copy-Vault : `%s` (rang %s, nets %s%s). Ce résultat "
+                "de recherche ne suffit pas à autoriser une exécution PAPER; exiger le replay "
+                "canonique, OOS indépendant et forward post-gel.%s"
                 % (p["config"], p.get("rang", "?"), p.get("nets"),
                    ", folds %s" % p["folds_vivants"] if p.get("folds_vivants") else "", rappel))
     if r.get("statut") == "ERREUR":

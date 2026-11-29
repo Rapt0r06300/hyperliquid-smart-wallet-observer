@@ -6,8 +6,13 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.mega_cablage.feed_adapter import book_depuis_l2, book_depuis_bbo, construire_evenements   # noqa: E402
-from hl_observer.mega_cablage.pipeline import MegaCablage   # noqa: E402
+from hl_observer.mega_cablage.feed_adapter import (  # noqa: E402
+    book_depuis_bbo,
+    book_depuis_l2,
+    construire_evenements,
+    evenements_depuis_bundles,
+)
+from hl_observer.mega_cablage.pipeline import MegaCablage  # noqa: E402
 
 TS = 1_700_000_000_000
 L2 = {"coin": "BTC", "time": TS, "levels": [
@@ -48,6 +53,50 @@ def test_userfills_sans_marqueur_snapshot_ne_devient_pas_un_signal_live():
 
 def test_flux_reel_traverse_le_pipeline():
     out = construire_evenements(userfills_msg=UF, l2_par_coin={"BTC": L2}, vault="0xabc")
-    p = MegaCablage(notre_equity=1000.0, notional_max=500.0)
+    p = MegaCablage(notre_equity=100.0, notional_max=100.0)
     tick = p.traiter_tick(out["evenements"], leader_equity_par_vault={"0xabc": 100000.0})
     assert tick["fills"][0]["execute"] is True and tick["pnl"]["reconcilie"] is True
+
+
+def test_evenement_userfill_conserve_la_reception_et_l_identite_native():
+    out = construire_evenements(
+        userfills_msg=UF,
+        l2_par_coin={"BTC": L2},
+        vault="0xabc",
+        received_at_ms=TS + 25,
+        receive_mono_ns=4_200_000,
+        connection_id="ws-7",
+    )
+    [event] = out["evenements"]
+
+    assert event["ts_ms"] == TS
+    assert event["received_ts_ms"] == TS + 25
+    assert event["recv_mono_ns"] == 4_200_000
+    assert event["source"] == "LIVE_WS"
+    assert event["connection_id"] == "ws-7"
+    assert event["stable_event_id"]
+    assert event["hash"] == "0x1"
+
+
+def test_evenement_userfill_ne_fabrique_pas_une_reception_absente():
+    out = construire_evenements(userfills_msg=UF, l2_par_coin={"BTC": L2}, vault="0xabc")
+    [event] = out["evenements"]
+
+    assert event["exchange_ts_ms"] == TS
+    assert event["received_ts_ms"] is None
+
+
+def test_bundle_transmet_les_metadonnees_reelles_du_frame_userfill():
+    events = evenements_depuis_bundles([{
+        "userfills_msg": UF,
+        "l2_par_coin": {"BTC": L2},
+        "vault": "0xabc",
+        "received_at_ms": TS + 40,
+        "receive_mono_ns": 9_000_000,
+        "connection_id": "ws-8",
+    }])
+
+    [event] = events
+    assert event["received_ts_ms"] == TS + 40
+    assert event["recv_mono_ns"] == 9_000_000
+    assert event["connection_id"] == "ws-8"

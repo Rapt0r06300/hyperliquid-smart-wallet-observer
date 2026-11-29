@@ -12,13 +12,13 @@ REAL Hyperliquid signals upstream. If nothing has traded yet it honestly reports
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from collections import deque
 import json
 import math
 import os
 import re
 import threading
+from collections import deque
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -28,25 +28,27 @@ from sqlalchemy import desc, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from hl_observer.config.settings import Settings
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
+from hl_observer.ops.echec_silencieux import noter as _noter_echec
 from hl_observer.signals.entry_supply_diagnostics import (
     BOTTLENECK_GATES,
     BOTTLENECK_NO_DATA,
     BOTTLENECK_OK,
     BOTTLENECK_SUPPLY,
 )
-from hl_observer.simulation.pnl_reconciliation import reconcile_pnl
-from hl_observer.simulation.economic_family_scoreboard import (
-    build_scoreboards as build_economic_family_scoreboards,
-)
 from hl_observer.simulation.accounting_truth import (
     first_not_none,
     round_trip_net_pnl_usdc,
     separate_entry_cost_usdc,
 )
-from hl_observer.strategies.engine_pnl import rapport_par_moteur as _rapport_par_moteur
-from hl_observer.strategies.active_scope import active_strategy_families
+from hl_observer.simulation.economic_family_scoreboard import (
+    build_scoreboards as build_economic_family_scoreboards,
+)
+from hl_observer.simulation.pnl_reconciliation import reconcile_pnl
 from hl_observer.storage.database import create_session_factory, create_sqlite_engine
 from hl_observer.storage.models import MarketSnapshot
+from hl_observer.strategies.active_scope import active_strategy_families
+from hl_observer.strategies.engine_pnl import rapport_par_moteur as _rapport_par_moteur
 from hl_observer.strategies.external_github_bridge import build_external_github_bridge_payload
 from hl_observer.ui.fusion_persistent_adapter import apply_fusion_paper_orders_to_state
 from hl_observer.ui.fusion_status_provider import build_fusion_status_payload
@@ -55,8 +57,6 @@ from hl_observer.ui.simulation_log_export import export_simulation_diagnostics
 from hl_observer.ui.state import UiState
 from hl_observer.ui.v12_status_provider import build_v12_status_payload
 from hl_observer.utils.time import now_ms
-from hl_observer.ops.echec_silencieux import noter as _noter_echec
-
 
 ENGINE_STATUS_FILENAME = "hypersmart_engine_status.json"
 ENGINE_HEARTBEAT_STALE_MS = 45_000
@@ -135,7 +135,7 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
     @router.get("/api/simulation/status")
     def simulation_status() -> dict[str, Any]:
         current_ms = now_ms()
-        starting = float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0)
+        starting = float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD)
         realized = float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0)
         raw_positions = list((getattr(state, "simulation_virtual_positions", {}) or {}).values())
         engine_status = _read_engine_status(settings)
@@ -158,18 +158,17 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
             market_marks=market_marks,
             current_ms=current_ms,
         )
-        if marked["marks_used"] > 0:
+        if marked.get("equity_complete") is True:
             equity = float(marked["current_equity_usdt"])
             net_pnl = float(marked["estimated_net_pnl_usdc"])
-            _append_fast_equity_point(settings, state, marked, current_ms)
+            if marked["marks_used"] > 0:
+                _append_fast_equity_point(settings, state, marked, current_ms)
         else:
-            # Never resurrect a stale overview point when no executable mark is
-            # available. The only honest flat value is starting + realized.
-            equity = round(starting + realized, 6)
-            net_pnl = round(realized, 6)
-            marked["current_equity_usdt"] = equity
-            marked["estimated_net_pnl_usdc"] = net_pnl
-            marked["realized_pnl_usdc"] = round(realized, 6)
+            # Realized PnL remains known, but an unmarked open position makes
+            # total equity and total PnL unavailable. Never treat its unknown
+            # unrealized value as zero or resurrect a stale graph point.
+            equity = None
+            net_pnl = None
         fusion_status = build_fusion_status_payload(
             state=state,
             engine_status=engine_status,
@@ -177,7 +176,12 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
             settings=settings,
             current_ms=current_ms,
         )
-        fusion_apply_report = apply_fusion_paper_orders_to_state(state, fusion_status, current_ms=current_ms)
+        fusion_apply_report = apply_fusion_paper_orders_to_state(
+            state,
+            fusion_status,
+            current_ms=current_ms,
+            equity_snapshot={"timestamp_ms": current_ms, **marked},
+        )
         if fusion_apply_report["applied_count"]:
             raw_positions = list((getattr(state, "simulation_virtual_positions", {}) or {}).values())
             realized = float(getattr(state, "simulation_realized_pnl_usdc", 0.0) or 0.0)
@@ -189,16 +193,14 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
                 market_marks=market_marks,
                 current_ms=current_ms,
             )
-            if marked["marks_used"] > 0:
+            if marked.get("equity_complete") is True:
                 equity = float(marked["current_equity_usdt"])
                 net_pnl = float(marked["estimated_net_pnl_usdc"])
-                _append_fast_equity_point(settings, state, marked, current_ms)
+                if marked["marks_used"] > 0:
+                    _append_fast_equity_point(settings, state, marked, current_ms)
             else:
-                equity = round(starting + realized, 6)
-                net_pnl = round(equity - starting, 6)
-                marked["current_equity_usdt"] = equity
-                marked["estimated_net_pnl_usdc"] = net_pnl
-                marked["realized_pnl_usdc"] = round(realized, 6)
+                equity = None
+                net_pnl = None
             if settings is not None:
                 try:
                     persist_simulation_state(settings, state)
@@ -235,10 +237,11 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
         winrate_pct = float(closed_trade_stats.get("winrate_pct") or 0.0)
         latest_graph_point = {
             "timestamp_ms": current_ms,
-            "current_equity_usdt": round(equity, 6),
-            "current_pnl_usdc": round(net_pnl, 6),
+            "current_equity_usdt": round(equity, 6) if equity is not None else None,
+            "current_pnl_usdc": round(net_pnl, 6) if net_pnl is not None else None,
             "realized_pnl_usdc": round(realized, 6),
-            "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
+            "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+            "equity_valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
             "source": "SIMULATION_STATUS_CANONICAL",
         }
         experimental_status = _read_experimental_paper_status(settings)
@@ -258,8 +261,10 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
             "equity_usdt": equity,
             "net_pnl_usdt": net_pnl,
             "realized_pnl_usdt": round(realized, 6),
-            "unrealized_pnl_usdt": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-            "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+            "unrealized_pnl_usdt": marked.get("unrealized_pnl_usdc"),
+            "open_exposure_usdt": marked.get("open_exposure_usdt"),
+            "equity_valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
+            "equity_valuation_reason": marked.get("equity_unavailable_reason"),
             "open_positions": len(marked["positions"]),
             "total_trades": closed_trades,
             "closed_trades": closed_trades,
@@ -294,10 +299,12 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
                 "current_equity_usdt": equity,
                 "current_pnl_usdc": net_pnl,
                 "realized_pnl_usdc": round(realized, 6),
-                "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-                "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+                "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+                "open_exposure_usdt": marked.get("open_exposure_usdt"),
                 "market_marks_available": int(marked.get("marks_used") or 0),
                 "market_marks_missing": int(marked.get("marks_missing") or 0),
+                "valuation_status": "COMPLETE" if marked.get("equity_complete") is True else "UNAVAILABLE",
+                "valuation_reason": marked.get("equity_unavailable_reason"),
             },
             "bot_simulation": {
                 "active_strategy_families": active_families,
@@ -305,8 +312,8 @@ def create_status_router(state: UiState, settings: Settings | None = None) -> AP
                 "current_equity_usdt": equity,
                 "estimated_net_pnl_usdc": net_pnl,
                 "realized_net_pnl_usdc": round(realized, 6),
-                "unrealized_pnl_usdc": round(float(marked.get("unrealized_pnl_usdc") or 0.0), 6),
-                "open_exposure_usdt": round(float(marked.get("open_exposure_usdt") or 0.0), 6),
+                "unrealized_pnl_usdc": marked.get("unrealized_pnl_usdc"),
+                "open_exposure_usdt": marked.get("open_exposure_usdt"),
                 "total_trades": closed_trades,
                 "closed_trades": closed_trades,
                 "winning_trades": winning_trades,
@@ -451,7 +458,57 @@ def _read_experimental_paper_status(settings: Settings | None) -> dict[str, Any]
     if not isinstance(payload, dict):
         return {"available": False, "reason": "INVALID_STATUS", "path": str(path), "real_execution": False}
     result = dict(payload)
-    result.update({"available": True, "path": str(path), "lane": "EXPERIMENTAL", "real_execution": False})
+    raw_positions = result.get("positions") if isinstance(result.get("positions"), list) else []
+    copy_positions = [
+        row for row in raw_positions
+        if isinstance(row, dict)
+        and row.get("moteur") == "copy_vault"
+        and row.get("type_pnl") == "directional"
+    ]
+    resume = result.get("resume") if isinstance(result.get("resume"), dict) else {}
+    by_motor = resume.get("par_moteur") if isinstance(resume.get("par_moteur"), dict) else {}
+    copy_metrics = by_motor.get("copy_vault")
+    if not isinstance(copy_metrics, dict):
+        copy_metrics = None
+    realized = (copy_metrics.get("realise_session_usd", copy_metrics.get("realise_usd"))
+                if copy_metrics is not None else None)
+    result.update({
+        "available": True,
+        "path": str(path),
+        "lane": "EXPERIMENTAL_COPY_VAULT_ONLY",
+        "strategy_scope": "COPY_VAULT_ONLY",
+        "economic_authority": False,
+        "positions": copy_positions,
+        "resume": {
+            "strategy_scope": "COPY_VAULT_ONLY",
+            "positions_ouvertes": len(copy_positions),
+            "realise_total_usd": realized,
+            "realise_session_usd": realized,
+            "realise_lifetime_usd": (
+                copy_metrics.get("realise_lifetime_usd") if copy_metrics is not None else None
+            ),
+            "par_moteur": {"copy_vault": {**copy_metrics, "positions": len(copy_positions)}}
+            if copy_metrics is not None else {},
+            "real_execution": False,
+        },
+        "legacy_positions_excluded": max(0, len(raw_positions) - len(copy_positions)),
+        "metriques_cross_venue": {"status": "DISABLED_BY_SCOPE"},
+        "real_execution": False,
+    })
+    for key in ("ouvertures", "fermetures"):
+        rows = result.get(key)
+        if isinstance(rows, list):
+            result[key] = [
+                row for row in rows
+                if isinstance(row, dict)
+                and row.get("moteur") == "copy_vault"
+                and row.get("type_pnl") == "directional"
+            ]
+    first_signal = result.get("premier_signal")
+    if not (isinstance(first_signal, dict)
+            and first_signal.get("moteur") == "copy_vault"
+            and first_signal.get("type_pnl") == "directional"):
+        result["premier_signal"] = None
     return result
 
 
@@ -615,8 +672,11 @@ def _apply_fast_status_sltp(state: UiState, market_marks: dict[str, Any], *, cur
         return {"enabled": False, "closed_count": 0, "reason": "NO_POSITIONS_OR_MARKS"}
     try:
         from hl_observer.paper_trading.sltp_runtime import sltp_config_from_env
+
         # V26 L2 : wrapper barrieres ajustees a la volatilite (flag OFF = passthrough exact)
-        from hl_observer.paper_trading.vol_adjusted_barriers import apply_sltp_exits_vol_adjusted as apply_sltp_exits
+        from hl_observer.paper_trading.vol_adjusted_barriers import (
+            apply_sltp_exits_vol_adjusted as apply_sltp_exits,
+        )
 
         config = sltp_config_from_env()
         if config is None:
@@ -1062,17 +1122,24 @@ def _mark_to_market_positions(
             continue
         directional_mark_key = f"{coin}|{direction}"
         mark_key = directional_mark_key if directional_mark_key in prices else coin
-        mark_price = prices.get(mark_key)
+        mark_price = _safe_float(prices.get(mark_key))
         mark_source = sources.get(mark_key)
-        market_mark_available = mark_price is not None and mark_price > 0
+        mark_age_ms = _mark_age_ms(market_marks, current_ms, key=mark_key)
+        market_mark_available = (
+            mark_price is not None
+            and math.isfinite(mark_price)
+            and mark_price > 0
+            and mark_age_ms is not None
+            and mark_age_ms <= LIVE_MARKS_MAX_STALE_MS
+        )
         if market_mark_available:
             marks_used += 1
-            position_notional = size * float(mark_price)
+            position_notional = size * mark_price
             open_exposure += position_notional
             if direction == "SHORT":
-                gross_unrealized = (entry_price - float(mark_price)) * size
+                gross_unrealized = (entry_price - mark_price) * size
             else:
-                gross_unrealized = (float(mark_price) - entry_price) * size
+                gross_unrealized = (mark_price - entry_price) * size
             explicit_exit_fee_bps = _safe_float(normalized.get("exit_fee_bps"))
             explicit_slippage_bps = _safe_float(normalized.get("exit_slippage_bps"))
             if explicit_exit_fee_bps is None and explicit_slippage_bps is None:
@@ -1105,31 +1172,35 @@ def _mark_to_market_positions(
             mark_price = None
             mark_source = "MARK_MISSING_NO_FAST_MTM"
             position_notional = size * entry_price
-            gross_unrealized = 0.0
-            exit_cost_estimate = 0.0
-            net_unrealized = 0.0
+            gross_unrealized = None
+            exit_cost_estimate = None
+            net_unrealized = None
             entry_cost = separate_entry_cost_usdc(normalized)
         enriched = dict(normalized)
         enriched.update(
             {
-                "mark_price": round(float(mark_price), 8) if mark_price is not None else None,
+                "mark_price": round(mark_price, 8) if market_mark_available else None,
                 "mark_source": mark_source,
-                "mark_age_ms": _mark_age_ms(market_marks, current_ms, key=mark_key)
-                if market_mark_available
-                else None,
+                "mark_age_ms": mark_age_ms if market_mark_available else None,
                 "market_mark_available": bool(market_mark_available),
                 "notional_usdt": round(position_notional, 6),
-                "gross_unrealized_pnl_usdc": round(gross_unrealized, 6),
+                "gross_unrealized_pnl_usdc": round(gross_unrealized, 6)
+                if gross_unrealized is not None
+                else None,
                 "entry_cost_carried_usdc": round(entry_cost, 6) if entry_cost is not None else None,
-                "exit_cost_estimate_usdc": round(exit_cost_estimate, 6),
+                "exit_cost_estimate_usdc": round(exit_cost_estimate, 6)
+                if exit_cost_estimate is not None
+                else None,
                 "exit_cost_bps": round(exit_cost_bps, 6) if market_mark_available else None,
                 "unrealized_pnl_usdc": round(net_unrealized, 6) if net_unrealized is not None else None,
                 "pnl_accounting_status": (
-                    "STRICT_ROUND_TRIP_COSTS_KNOWN"
+                    "MARK_UNAVAILABLE"
+                    if not market_mark_available
+                    else "STRICT_ROUND_TRIP_COSTS_KNOWN"
                     if net_unrealized is not None
                     else "ENTRY_COST_UNMEASURABLE"
                 ),
-                "last_mark_at_ms": int(market_marks.get("latest_exchange_ts") or current_ms) if market_mark_available else None,
+                "last_mark_at_ms": current_ms - mark_age_ms if market_mark_available else None,
                 "mark_formula": (
                     "short: (entry-mark)*size-entry_cost-exit_cost"
                     if direction == "SHORT"
@@ -1139,14 +1210,28 @@ def _mark_to_market_positions(
             }
         )
         positions.append(enriched)
-    net_pnl = realized_pnl_usdc + unrealized_pnl
+    equity_complete = (
+        not invalid_positions
+        and marks_missing == 0
+        and marks_used == len(raw_positions)
+    )
+    net_pnl = realized_pnl_usdc + unrealized_pnl if equity_complete else None
+    unavailable_reason = None
+    if not equity_complete:
+        unavailable_reason = "INVALID_POSITION" if invalid_positions else "OPEN_POSITION_MARK_MISSING"
     return {
         "positions": positions,
         "realized_pnl_usdc": round(realized_pnl_usdc, 6),
-        "unrealized_pnl_usdc": round(unrealized_pnl, 6),
-        "estimated_net_pnl_usdc": round(net_pnl, 6),
-        "current_equity_usdt": round(starting_equity_usdt + net_pnl, 6),
-        "open_exposure_usdt": round(open_exposure, 6),
+        "unrealized_pnl_usdc": round(unrealized_pnl, 6) if equity_complete else None,
+        "known_marked_unrealized_pnl_usdc": round(unrealized_pnl, 6),
+        "estimated_net_pnl_usdc": round(net_pnl, 6) if net_pnl is not None else None,
+        "current_equity_usdt": round(starting_equity_usdt + net_pnl, 6)
+        if net_pnl is not None
+        else None,
+        "open_exposure_usdt": round(open_exposure, 6) if equity_complete else None,
+        "known_marked_open_exposure_usdt": round(open_exposure, 6),
+        "equity_complete": equity_complete,
+        "equity_unavailable_reason": unavailable_reason,
         "marks_used": marks_used,
         "marks_missing": marks_missing,
         "mark_diagnostics": _build_mark_diagnostics(
@@ -1192,11 +1277,22 @@ def _paper_ledger_projection_from_status_state(
     snapshot so PnL jumps can be traced from logs.
     """
 
-    realized = _safe_float(marked.get("realized_pnl_usdc")) or 0.0
-    unrealized = _safe_float(marked.get("unrealized_pnl_usdc")) or 0.0
-    equity = _safe_float(marked.get("current_equity_usdt"))
-    if equity is None:
-        equity = float(starting_equity_usdt) + realized + unrealized
+    realized = _safe_float(marked.get("realized_pnl_usdc"))
+    positions = marked.get("positions") if isinstance(marked.get("positions"), list) else []
+    raw_unrealized = _safe_float(marked.get("unrealized_pnl_usdc"))
+    raw_equity = _safe_float(marked.get("current_equity_usdt"))
+    flat_equity_reconciles = (
+        not positions
+        and realized is not None
+        and raw_unrealized == 0.0
+        and raw_equity is not None
+        and abs(raw_equity - (float(starting_equity_usdt) + realized)) <= 0.02
+    )
+    equity_complete = (
+        marked.get("equity_complete") is True and realized is not None
+    ) or flat_equity_reconciles
+    unrealized = raw_unrealized if equity_complete else None
+    equity = raw_equity if equity_complete else None
     ledger_events = getattr(state, "simulation_ledger_events", None)
     if not isinstance(ledger_events, list):
         ledger_events = []
@@ -1208,14 +1304,18 @@ def _paper_ledger_projection_from_status_state(
     # them twice in the reconciliation formula.
     entry_costs = _safe_float(getattr(state, "simulation_entry_costs_paid_usdc", 0.0)) or 0.0
     exit_costs = _safe_float(getattr(state, "simulation_exit_costs_paid_usdc", 0.0)) or 0.0
-    reconciliation = reconcile_pnl(
-        starting_balance_usdc=float(starting_equity_usdt),
-        realized_pnl_usdc=realized,
-        unrealized_pnl_usdc=unrealized,
-        fees_paid_usdc=0.0,
-        funding_net_usdc=0.0,
-        actual_equity_usdc=float(equity),
-        tolerance_usdc=0.02,
+    reconciliation = (
+        reconcile_pnl(
+            starting_balance_usdc=float(starting_equity_usdt),
+            realized_pnl_usdc=realized,
+            unrealized_pnl_usdc=unrealized,
+            fees_paid_usdc=0.0,
+            funding_net_usdc=0.0,
+            actual_equity_usdc=equity,
+            tolerance_usdc=0.02,
+        )
+        if unrealized is not None and equity is not None
+        else None
     )
     event_counts: dict[str, int] = {}
     for row in ledger_events:
@@ -1234,10 +1334,12 @@ def _paper_ledger_projection_from_status_state(
         "external_action": False,
         "current_time_ms": int(current_ms),
         "starting_balance_usdc": round(float(starting_equity_usdt), 6),
-        "realized_pnl_usdc": round(realized, 6),
-        "unrealized_pnl_usdc": round(unrealized, 6),
-        "equity_usdc": round(float(equity), 6),
-        "open_positions_count": len(marked.get("positions") or []),
+        "realized_pnl_usdc": round(realized, 6) if realized is not None else None,
+        "unrealized_pnl_usdc": round(unrealized, 6) if unrealized is not None else None,
+        "equity_usdc": round(equity, 6) if equity is not None else None,
+        "equity_available": equity_complete and equity is not None,
+        "equity_unavailable_reason": marked.get("equity_unavailable_reason"),
+        "open_positions_count": len(positions),
         "event_count": len(ledger_events),
         "event_counts": event_counts,
         "closed_trade_stats": closed_trade_stats,
@@ -1248,7 +1350,7 @@ def _paper_ledger_projection_from_status_state(
         "winrate_pct": closed_trade_stats["winrate_pct"],
         "legacy_costs_reported_usdc": round(entry_costs + exit_costs, 6),
         "cost_accounting": "legacy UI costs are already embedded in realized/mark values; not subtracted again here",
-        "reconciliation": asdict(reconciliation),
+        "reconciliation": asdict(reconciliation) if reconciliation is not None else None,
         # PISTE 12 -- DEUX MOTEURS, DEUX PnL. Un chiffre unique melange deux maladies
         # (le Grinder meurt des frais, le Sniper de la fraicheur) et laisse un moteur qui gagne
         # masquer un moteur qui saigne. `moteurs_inactifs` dit tout haut qu'un moteur ne trade
@@ -1313,10 +1415,7 @@ def _position_integrity_payload(
     valid_count = len(valid_positions)
     invalid_count = len(invalid_positions)
     recent_cleanup_count = len(cleanup_events)
-    if invalid_count or recent_cleanup_count:
-        status = "WARN"
-    else:
-        status = "OK"
+    status = "WARN" if invalid_count or recent_cleanup_count else "OK"
     if invalid_count:
         message = f"{invalid_count} position(s) locale(s) ignoree(s): champs incomplets ou coin inconnu."
     elif recent_cleanup_count:
@@ -1617,7 +1716,7 @@ def _ledger_spike_links_from_status_state(
     ]
     spikes: list[dict[str, Any]] = []
     largest = 0.0
-    for previous, current in zip(points, points[1:]):
+    for previous, current in zip(points, points[1:], strict=False):
         previous_equity = _safe_float(previous.get("current_equity_usdt"))
         current_equity = _safe_float(current.get("current_equity_usdt"))
         if previous_equity is None or current_equity is None:
@@ -1791,7 +1890,8 @@ def _mark_age_ms(
         latest = _safe_int(market_marks.get("latest_exchange_ts"))
     if latest is None:
         return None
-    return max(0, int(current_ms) - int(latest))
+    age_ms = int(current_ms) - int(latest)
+    return age_ms if age_ms >= 0 else None
 
 
 def _build_mark_diagnostics(
@@ -1840,8 +1940,16 @@ def _build_mark_diagnostics(
         "invalid_positions_skipped": len(invalid_positions or []),
         "invalid_positions": (invalid_positions or [])[:10],
         "positions": per_position,
-        "graph_should_move": marks_used > 0,
-        "flat_graph_reason": None if marks_used > 0 else _flat_graph_reason(read_status, marks_missing),
+        "graph_should_move": marks_used > 0 and marks_missing == 0 and not invalid_positions,
+        "flat_graph_reason": (
+            None
+            if marks_used > 0 and marks_missing == 0 and not invalid_positions
+            else "NO_REAL_MARK_FOR_OPEN_POSITION"
+            if marks_missing > 0
+            else "INVALID_POSITION_FIELDS_SKIPPED"
+            if invalid_positions
+            else _flat_graph_reason(read_status, marks_missing)
+        ),
     }
 
 
@@ -2048,16 +2156,42 @@ def _append_fast_equity_point(
     marked: dict[str, Any],
     current_ms: int,
 ) -> None:
+    if marked.get("equity_complete") is not True:
+        return
+    pnl = _safe_float(marked.get("estimated_net_pnl_usdc"))
+    equity = _safe_float(marked.get("current_equity_usdt"))
+    realized = _safe_float(marked.get("realized_pnl_usdc"))
+    unrealized = _safe_float(marked.get("unrealized_pnl_usdc"))
+    exposure = _safe_float(marked.get("open_exposure_usdt"))
+    marks_used = _safe_int(marked.get("marks_used"))
+    marks_missing = _safe_int(marked.get("marks_missing"))
+    positions = marked.get("positions") if isinstance(marked.get("positions"), list) else []
+    if (
+        any(value is None for value in (pnl, equity, realized, unrealized, exposure))
+        or equity <= 0.0
+        or exposure < 0.0
+        or marks_used is None
+        or marks_missing is None
+        or marks_missing != 0
+        or marks_used != len(positions)
+        or abs(pnl - (realized + unrealized)) > 0.02
+    ):
+        return
+    starting = _safe_float(getattr(state, "simulation_starting_equity_usdt", None))
+    if starting is not None and abs(equity - (starting + pnl)) > 0.02:
+        return
     point = {
         "timestamp_ms": current_ms,
-        "current_pnl_usdc": float(marked.get("estimated_net_pnl_usdc") or 0.0),
-        "current_equity_usdt": float(marked.get("current_equity_usdt") or 0.0),
-        "realized_pnl_usdc": float(marked.get("realized_pnl_usdc") or 0.0),
-        "unrealized_pnl_usdc": float(marked.get("unrealized_pnl_usdc") or 0.0),
-        "open_exposure_usdt": float(marked.get("open_exposure_usdt") or 0.0),
-        "open_positions": len(marked.get("positions") or []),
-        "market_marks_used": int(marked.get("marks_used") or 0),
-        "market_marks_missing": int(marked.get("marks_missing") or 0),
+        "current_pnl_usdc": pnl,
+        "current_equity_usdt": equity,
+        "realized_pnl_usdc": realized,
+        "unrealized_pnl_usdc": unrealized,
+        "open_exposure_usdt": exposure,
+        "open_positions": len(positions),
+        "market_marks_used": marks_used,
+        "market_marks_missing": marks_missing,
+        "equity_complete": True,
+        "equity_valuation_status": "COMPLETE",
         "source": "FAST_STATUS_MARK_TO_MARKET_HYPERLIQUID",
     }
     history = getattr(state, "simulation_equity_history", None)

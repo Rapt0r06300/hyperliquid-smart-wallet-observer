@@ -80,48 +80,64 @@ def _close(ts, pnl):
 
 # ------------------------------------------------------------- défaut 1 : une seule vérité
 
-def test_la_courbe_INCLUT_le_net_carry(tmp_path, monkeypatch):
-    """LE BUG : bandeau -5,00 / courbe 1 000,00 plate. La courbe DOIT refléter le carry —
-    désormais parce qu'elle EST le ledger carry, pas une greffe sur une série copy."""
-    monkeypatch.setattr("hl_observer.runtime.equity_history_store.read_equity_points",
-                        lambda max=600: [])
-    root = _ledger(tmp_path, [_close(1000, -5.0)])
-    d = _appel(_req_root(root))
-    assert d["inclut_carry"] is True
-    assert d["points"][-1]["equity"] == 95.0
-    assert d["points"][-1]["pnl"] == -5.0
-    assert d["amplitude_usd"] > 0, "la courbe doit BOUGER quand le carry perd 5$"
+def test_courbe_principale_ne_compte_pas_le_ledger_legacy(tmp_path, monkeypatch):
+    points = [{"t": 1234, "equity": 101.25, "pnl": 1.25,
+               "starting_equity_usdt": 100.0, "accounting_status": "MEASURABLE",
+               "strategy_family": "copy_vault"}]
+    observed = {}
+
+    def read_copy_history(*, max=600, runtime_data_dir=None):
+        observed["runtime_data_dir"] = runtime_data_dir
+        return points
+
+    monkeypatch.setattr("hl_observer.runtime.equity_history_store.read_equity_points", read_copy_history)
+    monkeypatch.setattr(
+        "hl_observer.funding.carry_positions_store.etat_carry",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("legacy PnL read by main curve")),
+    )
+    root = _ledger(tmp_path, [_close(1000, -50.0)])
+    payload = _appel(_req_root(root))
+    assert payload["data_scope"] == "COPY_VAULT_ONLY"
+    assert payload["points"] == points
+    assert payload["count"] == 1
+    assert payload["legacy_sources_included"] is False
+    assert payload["read_only"] is True and payload["real_execution"] is False
+    assert observed["runtime_data_dir"] == root / "runtime" / "data"
 
 
-def test_le_PASSE_n_est_PAS_reecrit(tmp_path, monkeypatch):
-    """Le funding réglé ne touche que le point COURANT. Rétro-projeter sur les points anciens
-    fabriquerait une courbe — on n'écrit pas l'histoire qu'on n'a pas mesurée."""
-    monkeypatch.setattr("hl_observer.runtime.equity_history_store.read_equity_points",
-                        lambda max=600: [])
-    monkeypatch.setattr("hl_observer.funding.carry_positions_store.etat_carry",
-                        lambda root=None: {"net_funding_settled": 5.0})
-    root = _ledger(tmp_path, [_close(1000, -3.0), _close(2000, -2.0)])
-    d = _appel(_req_root(root))
-    assert d["points"][1]["equity"] == 97.0, "un CLOSE passé garde sa valeur"
-    assert d["points"][2]["equity"] == 95.0, "le 2e CLOSE passé ne bouge pas non plus"
-    # le funding réglé (+5) n'entre QUE dans le point courant : -5 réalisé + 5 réglé = 0
-    assert d["points"][-1]["pnl"] == 0.0
-    assert d["points"][-1].get("inclut_funding_courant") is True
+def test_historique_copy_vide_reste_inconnu_sans_ligne_fabriquee(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "hl_observer.runtime.equity_history_store.read_equity_points",
+        lambda **kwargs: [],
+    )
+    root = _ledger(tmp_path, [_close(1000, -50.0)])
+    payload = _appel(_req_root(root))
+    assert payload["points"] == []
+    assert payload["count"] == 0
+    assert payload["status"] == "MORE_DATA"
+    assert payload["data_scope"] == "COPY_VAULT_ONLY"
 
 
-def test_un_carry_illisible_ne_CASSE_PAS_la_courbe(tmp_path, monkeypatch):
-    """Deny-by-default : un ledger absent/illisible -> ligne plate honnête, jamais une
-    exception qui viderait la page."""
-    monkeypatch.setattr("hl_observer.runtime.equity_history_store.read_equity_points",
-                        lambda max=600: [])
-    monkeypatch.setattr("hl_observer.funding.carry_positions_store.etat_carry",
-                        lambda root=None: (_ for _ in ()).throw(RuntimeError("ledger corrompu")))
-    try:
-        d = _appel(_req_root(tmp_path))          # aucun ledger sous tmp_path
-    except RuntimeError:
-        raise AssertionError("un carry illisible ne doit JAMAIS casser la courbe d'equity")
-    assert d["points"][-1]["equity"] == 100.0, "pas de données -> ligne plate au capital"
-    assert d["plate"] is True
+def test_erreur_ou_absence_de_donnees_ne_fabrique_pas_de_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "hl_observer.runtime.equity_history_store.read_equity_points",
+        lambda **kwargs: [],
+    )
+    payload = _appel(_req_root(tmp_path))
+    assert payload["points"] == []
+    assert payload["status"] == "MORE_DATA"
+    assert "capital_initial" not in payload
+
+
+def test_historique_sans_provenance_famille_est_non_mesurable(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "hl_observer.runtime.equity_history_store.read_equity_points",
+        lambda **kwargs: [{"t": 1, "equity": 200.0, "pnl": 100.0}],
+    )
+    payload = _appel(_req_root(tmp_path))
+    assert payload["status"] == "UNMEASURABLE"
+    assert payload["reason"] == "UNSCOPED_EQUITY_HISTORY"
+    assert payload["points"] == []
 
 
 def test_net_carry_courant_est_INJECTABLE():
@@ -408,20 +424,64 @@ def test_la_chaine_MID_est_cablee_feeder_entree_endpoint_et_poll():
 
 # ---------------- 21/07 : l'ARBITRAGE a sa ligne, avec son ETAT MESURE ----------------
 
-def test_l_endpoint_arbitrage_dit_POURQUOI_il_n_ouvre_pas(tmp_path, monkeypatch):
-    """« j'ai l'impression qu'il ne fonctionne pas » : un module qui attend doit DIRE ce
-    qu'il attend. Ici : le plus gros ecart mesure face au seuil — une mesure, pas un silence."""
-    ep = _endpoint("/v2/arbitrage")
-    d = json.loads(ep().body.decode("utf-8"))
-    for k in ("positions_ouvertes", "realise_session_usd", "etat", "seuil_ouverture_bps"):
-        assert k in d, k
-    assert "EN ATTENTE" in d["etat"] or "position" in d["etat"] or "indisponible" in d["etat"]
+def test_l_endpoint_arbitrage_refuse_le_scope_sans_lire_les_donnees(tmp_path, monkeypatch):
+    from hl_observer.funding import arb_dislocation_paper
+    monkeypatch.setenv("HYPERSMART_ARB_DISLOCATION_PAPER", "1")
+    monkeypatch.setattr(
+        arb_dislocation_paper,
+        "dernieres_mesures",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("legacy arb data was read")),
+    )
+    payload = json.loads(_endpoint("/v2/arbitrage")().body.decode("utf-8"))
+    assert payload["status"] == "DISABLED_BY_SCOPE"
+    assert payload["actif"] is False
+    assert payload["positions_ouvertes"] is None
+    assert payload["realise_session_usd"] is None
+    assert payload["legacy_data_preserved"] is True
+    assert payload["read_only"] is True and payload["real_execution"] is False
+
+
+def test_endpoint_carry_est_archive_et_ne_lit_pas_les_positions(monkeypatch):
+    from hl_observer.funding import carry_positions_store
+    monkeypatch.setattr(
+        carry_positions_store,
+        "etat_carry",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("legacy carry data was read")),
+    )
+    payload = json.loads(_endpoint("/v2/carry")().body.decode("utf-8"))
+    assert payload["status"] == "DISABLED_BY_SCOPE"
+    assert payload["actif"] is False
+    assert payload["positions_ouvertes"] is None
+    assert payload["realized_net_pnl_usdc"] is None
+    assert payload["legacy_data_preserved"] is True
+
+
+def test_endpoint_pourquoi_ne_mesure_pas_les_familles_desactivees(tmp_path, monkeypatch):
+    from hl_observer import funding
+    from hl_observer.backtesting import carry_scan_recorder
+    monkeypatch.setattr(
+        carry_scan_recorder,
+        "charger",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("carry data was read")),
+    )
+    monkeypatch.setattr(
+        funding.arb_dislocation_paper,
+        "dernieres_mesures",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("arb data was read")),
+    )
+    payload = dashboard_v2._pourquoi_rien_nouvre(tmp_path)
+    assert payload["carry"]["status"] == "DISABLED_BY_SCOPE"
+    assert payload["arbitrage"]["status"] == "DISABLED_BY_SCOPE"
 
 
 def test_le_tableau_principal_separe_main_et_experimental():
-    src = _src()
+    src = open(dashboard_v2.__file__, encoding="utf-8").read()
     assert "var d=window._statusPayload;if(!d)return" in src
     assert "var ex=(d.lanes||{}).EXPERIMENTAL||{}" in src
     assert "MAIN_PAPER canonique" in src
     assert "EXPERIMENTAL_PAPER isol" in src
-    assert "module éteint (flag off)" in src, "le flag off se DIT, il ne se devine pas"
+    assert "DISABLED_BY_SCOPE" in src
+    assert "Copy-Vault uniquement" in src
+    assert "toutes stratégies" not in src
+    assert "COPY_VAULT" in src
+

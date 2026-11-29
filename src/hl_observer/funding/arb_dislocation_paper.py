@@ -155,7 +155,9 @@ def _historique_ecarts(root: Path, coin: str, *, now: float,
 
 def tick(root: str | Path = ".", *, now: float | None = None,
          session_id: str | None = None) -> list[dict[str, Any]]:
-    """Une passe paper : ouvre/tient/ferme selon les portes. Retourne les événements."""
+    """Fail closed: this legacy Cross-Venue family is disabled by the canonical strategy scope."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+    require_active_strategy("cross_venue_dislocation")
     racine = Path(root)
     t = now if now is not None else time.time()
     mesures = dernieres_mesures(racine, now=t)

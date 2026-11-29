@@ -26,18 +26,96 @@ LECTURE SEULE.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import pathlib
 import sys
 
+import goal2_commun as G
 import numpy as np
 
-import goal2_commun as G
-
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 SEMAINE_MS = 28 * G.JOUR_MS          # la PERIODE de la grille (nom garde : une seule constante de pas)
 PERIME_MS = int(7.5 * G.JOUR_MS)
 SEUIL_CLOTURE = 0.01                 # valeur de fin < 1 % de la valeur de debut
 BORNE_MS = G.SEGMENTS["execution"][0]          # rien au-dela n'est charge
 CACHE = G.CACHE / "vaults_28j.npz"
+CACHE_SCHEMA = "alina.goal2.vault-matrix.v2"
+
+
+def _cache_manifest_path() -> pathlib.Path:
+    return pathlib.Path(CACHE).with_suffix(".json")
+
+
+def _cache_code_sha256() -> str:
+    """Empreinte des règles de lecture, de sélection et de construction de la matrice."""
+    fichiers = (
+        pathlib.Path(__file__),
+        pathlib.Path(G.__file__),
+        pathlib.Path(__file__).with_name("etude_copiabilite.py"),
+        ROOT / "src" / "hl_observer" / "collection" / "vault_portfolio_history.py",
+        ROOT / "src" / "hl_observer" / "backtesting" / "coffre_tranches.py",
+    )
+    digest = hashlib.sha256()
+    for path in fichiers:
+        digest.update(path.name.encode("utf-8"))
+        digest.update(G._sha256_file(path).encode("ascii"))
+    return digest.hexdigest()
+
+
+def _source_shards_sha256(shards: list[dict]) -> str:
+    payload = json.dumps(sorted(shards, key=lambda item: item["shard"]), sort_keys=True,
+                         separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _write_json_atomic(path: pathlib.Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(value, stream, ensure_ascii=False, sort_keys=True, indent=1)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def _load_valid_cache(source_index_sha256: str) -> dict | None:
+    cache = pathlib.Path(CACHE)
+    receipt_path = _cache_manifest_path()
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if (receipt.get("schema") != CACHE_SCHEMA or receipt.get("borne_ms") != BORNE_MS
+                or receipt.get("code_sha256") != _cache_code_sha256()
+                or receipt.get("source_index_sha256") != source_index_sha256
+                or receipt.get("source_shards_sha256") != _source_shards_sha256(
+                    receipt.get("source_shards", []))
+                or receipt.get("numpy") != np.__version__
+                or receipt.get("data_tier") != "LOCAL_CERTIFIED_EXPLORATORY"
+                or receipt.get("economic_proof_allowed") is not False
+                or receipt.get("npz_sha256") != G._sha256_file(cache)):
+            return None
+        shards = receipt.get("source_shards")
+        if not isinstance(shards, list) or any(
+            not isinstance(item, dict) or not item.get("shard") or not item.get("sha256")
+            for item in shards
+        ):
+            return None
+        index_path = pathlib.Path(G.RACINE) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+        index_bytes = index_path.read_bytes()
+        if hashlib.sha256(index_bytes).hexdigest() != source_index_sha256:
+            return None
+        index = json.loads(index_bytes)
+        indexed = {str(item.get("shard")): str(item.get("sha256"))
+                   for item in index.get("shards", [])}
+        if any(indexed.get(item["shard"]) != item["sha256"] for item in shards):
+            return None
+        with np.load(cache, allow_pickle=False) as archive:
+            if int(archive["borne_ms"]) != BORNE_MS:
+                return None
+            return {key: archive[key] for key in archive.files}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, json.JSONDecodeError):
+        return None
 
 
 def tronquer(courbe, borne_ms: int = BORNE_MS):
@@ -106,27 +184,63 @@ def construire(courbes: dict, *, borne_ms: int = BORNE_MS) -> dict:
 
 def charger_courbes(racine) -> tuple[dict, dict]:
     from etude_copiabilite import load_snapshots, select_shards
+
     from hl_observer.collection.vault_portfolio_history import fusionner_points
 
+    index_path = pathlib.Path(racine) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+    index_sha_before = G._sha256_file(index_path)
     shards, exclus = select_shards(racine, {"vault_portfolio": ""})
     lignes = list(load_snapshots(shards["vault_portfolio"]))
     fermes = {str(x.get("vault") or "").lower() for x in lignes if x.get("is_closed") is True}
-    return fusionner_points(lignes), {"shards": len(shards["vault_portfolio"]), "exclus": len(exclus),
-                                      "lignes": len(lignes), "vaults_fermes": len(fermes)}
+    if G._sha256_file(index_path) != index_sha_before:
+        raise ValueError("LOCAL_INDEX a changé pendant le chargement des courbes Goal2")
+    source_shards = [{"shard": str(item["shard"]), "sha256": str(item["sha256"])}
+                     for item in shards["vault_portfolio"]]
+    return fusionner_points(lignes), {
+        "shards": len(source_shards), "exclus": len(exclus), "lignes": len(lignes),
+        "vaults_fermes": len(fermes), "source_shards": source_shards,
+        "source_index_sha256": index_sha_before,
+    }
 
 
 def matrice(*, reconstruire: bool = False) -> dict:
-    """La matrice, depuis le cache s'il existe (il est tronque a la meme borne)."""
-    if CACHE.is_file() and not reconstruire:
-        z = np.load(CACHE, allow_pickle=False)
-        if int(z["borne_ms"]) == BORNE_MS:
-            return {k: z[k] for k in z.files}
+    """Charge seulement un cache lié au code, à l'index et aux shards de sa construction."""
+    index_path = pathlib.Path(G.RACINE) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+    try:
+        source_index_sha256 = G._sha256_file(index_path)
+    except OSError:
+        source_index_sha256 = ""
+    if source_index_sha256 and not reconstruire:
+        cached = _load_valid_cache(source_index_sha256)
+        if cached is not None:
+            return cached
     courbes, bilan = charger_courbes(G.RACINE)
     m = construire(courbes)
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(CACHE, borne_ms=np.int64(BORNE_MS), **m)
-    (CACHE.with_suffix(".json")).write_text(json.dumps({**bilan, "borne_ms": BORNE_MS,
-        "vaults": int(len(m["vaults"])), "semaines": int(len(m["semaines"]))}, indent=1), encoding="utf-8")
+    cache = pathlib.Path(CACHE)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache.with_name(f".{cache.name}.{os.getpid()}.partial.npz")
+    with temporary.open("wb") as stream:
+        np.savez_compressed(stream, borne_ms=np.int64(BORNE_MS), **m)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, cache)
+    receipt = {
+        "schema": CACHE_SCHEMA,
+        "borne_ms": BORNE_MS,
+        "code_sha256": _cache_code_sha256(),
+        "source_index_sha256": bilan["source_index_sha256"],
+        "source_shards": bilan["source_shards"],
+        "source_shards_sha256": _source_shards_sha256(bilan["source_shards"]),
+        "numpy": np.__version__,
+        "data_tier": "LOCAL_CERTIFIED_EXPLORATORY",
+        "economic_proof_allowed": False,
+        "npz_sha256": G._sha256_file(cache),
+        "vaults": int(len(m["vaults"])),
+        "semaines": int(len(m["semaines"])),
+        "diagnostics": {key: value for key, value in bilan.items()
+                        if key not in {"source_shards", "source_index_sha256"}},
+    }
+    _write_json_atomic(_cache_manifest_path(), receipt)
     return {**m, "borne_ms": np.int64(BORNE_MS)}
 
 

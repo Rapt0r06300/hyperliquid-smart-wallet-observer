@@ -43,10 +43,17 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         _ecrire_heartbeat(a.root, status="ERROR", error=str(exc))
         raise
+    if st.get("tick_status") == "SKIPPED_WRITER_ACTIVE":
+        _ecrire_heartbeat(a.root, status="SKIPPED_WRITER_ACTIVE", state=st)
+        print("[experimental] tick ignoré : un autre cycle PAPER est déjà actif", flush=True)
+        return 0
     _ecrire_heartbeat(a.root, status="OK", state=st)
-    print("[experimental] ouvertures=%d fermetures=%d positions=%d realise=%.4f$ refus=%d" % (
-        len(st["ouvertures"]), len(st["fermetures"]), st["resume"]["positions_ouvertes"],
-        st["resume"]["realise_total_usd"], st["n_refus_ce_tick"]), flush=True)
+    print(
+        f"[experimental] ouvertures={len(st['ouvertures'])} fermetures={len(st['fermetures'])} "
+        f"positions={st['resume']['positions_ouvertes']} realise={st['resume']['realise_total_usd']:.4f}$ "
+        f"refus={st['n_refus_ce_tick']}",
+        flush=True,
+    )
     if st.get("premier_signal"):
         print("[experimental] 1er signal admis:", json.dumps(st["premier_signal"], ensure_ascii=False), flush=True)
     return 0

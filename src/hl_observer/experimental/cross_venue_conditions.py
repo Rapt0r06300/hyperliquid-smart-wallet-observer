@@ -202,16 +202,21 @@ def plan_essais(*, familles: Sequence[str], conditions: Sequence[str] = CONDITIO
 
 def enregistrer_plan(root: Path | str, plan: Sequence[Mapping[str, Any]]) -> int:
     """Écrit la pré-registration de TOUS les essais avant d'en mesurer un seul."""
-    for essai in plan:
-        registre_essais.enregistrer(Path(root), {**essai, "phase": "preregistration", "result": None,
-                                                 "pass_kill": None})
+    registre_essais.enregistrer_plusieurs(
+        Path(root),
+        [
+            {**essai, "phase": "preregistration", "result": None, "pass_kill": None}
+            for essai in plan
+        ],
+    )
     return len(plan)
 
 
 def enregistrer_resultats(root: Path | str, resultats: Sequence[Mapping[str, Any]]) -> int:
     """Écrit le résultat de TOUS les essais, y compris les KILL — sinon le DSR ne dégonfle que les survivants."""
-    for essai in resultats:
-        registre_essais.enregistrer(Path(root), {**essai, "phase": "resultat"})
+    registre_essais.enregistrer_plusieurs(
+        Path(root), [{**essai, "phase": "resultat"} for essai in resultats]
+    )
     return len(resultats)
 
 

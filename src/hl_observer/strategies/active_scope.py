@@ -144,10 +144,38 @@ def build_official_scope_environment(env: dict[str, str] | None = None) -> dict[
     return values
 
 
-def paper_read_only_scope_receipt(env: dict[str, str] | None = None) -> dict[str, object]:
-    values = dict(env or {})
-    valid = values.get("PAPER_ONLY") is True and values.get("READ_ONLY") is True and values.get("LIVE_TRADING") is False
-    return {"status": "PROVEN" if valid else "REJECTED", "verdict": "PAPER_READ_ONLY_ENFORCED" if valid else "PAPER_READ_ONLY_GAP", "paper_read_only": True, "real_execution": False, "fail_closed": not valid}
+def _explicit_environment_bool(value: object) -> bool | None:
+    """Parse only unambiguous boolean environment values; unknown remains unknown."""
+    if isinstance(value, bool):
+        return value
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+def paper_read_only_scope_receipt(
+    env: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Prove PAPER/read-only only from explicit flags; missing or invalid input fails closed."""
+    values = dict(os.environ if env is None else env)
+    paper_only = _explicit_environment_bool(values.get("PAPER_ONLY"))
+    read_only = _explicit_environment_bool(values.get("READ_ONLY"))
+    live_trading = _explicit_environment_bool(values.get("LIVE_TRADING"))
+    valid = paper_only is True and read_only is True and live_trading is False
+    return {
+        "status": "PROVEN" if valid else "REJECTED",
+        "verdict": "PAPER_READ_ONLY_ENFORCED" if valid else "PAPER_READ_ONLY_GAP",
+        # None means this receipt could not establish the property. Never turn
+        # missing or malformed evidence into a positive safety assertion.
+        "paper_read_only": True if valid else None,
+        "real_execution": False if valid else None,
+        "fail_closed": not valid,
+    }
 
 
 def copy_vault_only_receipt(families: tuple[str, ...]) -> dict[str, object]:

@@ -46,6 +46,8 @@ def _monde(graine: int):
 
 
 def _deux_voies(monkeypatch, fonction, *args, **kwargs):
+    panel = args[1]
+    kwargs.setdefault("sz_decimals_by_coin", {coin: 6 for coin in panel.coins})
     monkeypatch.setattr(R, "INDICES_DE_GRILLE", True)
     neuf = fonction(*args, **kwargs)
     monkeypatch.setattr(R, "INDICES_DE_GRILLE", False)
@@ -79,5 +81,6 @@ def test_la_nouvelle_voie_est_bien_empruntee(monkeypatch):
     vrai = panel.at_one
     object.__setattr__(panel, "at_one", lambda t, c: (appels.append(1), vrai(t, c))[1])
     monkeypatch.setattr(R, "INDICES_DE_GRILLE", True)
-    R.run_replication(portefeuille, panel, spreads, R.ReplicationConfig(), funding_rates=funding)
+    R.run_replication(portefeuille, panel, spreads, R.ReplicationConfig(), funding_rates=funding,
+                      sz_decimals_by_coin={coin: 6 for coin in panel.coins})
     assert appels == []                                          # plus aucun searchsorted par coin et par pas

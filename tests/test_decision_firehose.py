@@ -49,11 +49,9 @@ def test_marks_ecrits_dans_le_flux_replay(tmp_path):
     assert coins == {"HYPE", "PURR"} and all(r["mid"] > 0 and r["ts"] == 1000.0 for r in rows)
 
 
-def test_le_runtime_carry_ECRIT_des_marks(tmp_path, monkeypatch):
-    """Bout-en-bout : un tick du runtime carry doit produire des MARKS (sinon replay mort)."""
+def test_le_runtime_carry_desactive_ne_produit_pas_de_marks_ou_signaux(tmp_path, monkeypatch):
+    """Un flag historique hors scope ne peut pas alimenter les replays économiques Copy-Vault."""
     import json, time
-    # 17/11/2026 : ce drapeau (une famille hors scope) etait pose par `os.environ[...] = "1"` et
-    # jamais retire. `monkeypatch.setenv` le defait a la fin du test.
     monkeypatch.setenv("HYPERSMART_CARRY_HYPE_PAPER", "1")
     from hl_observer.funding import carry_paper_runtime as C
     data = Path(str(tmp_path)) / "runtime" / "data"
@@ -65,6 +63,8 @@ def test_le_runtime_carry_ECRIT_des_marks(tmp_path, monkeypatch):
            "levier_utilise": 1.5}
     (data / "carry_spot_inputs.json").write_text(json.dumps(inp), encoding="utf-8")
     (data / "carry_spot_shortlist.json").write_text(json.dumps([inp]), encoding="utf-8")
-    C.evaluer_et_journaliser(str(tmp_path), now_ms=now)
+    result = C.evaluer_et_journaliser(str(tmp_path), now_ms=now)
     marks = read_replay_lines(Path(str(tmp_path)) / "runtime" / "replay", "marks.jsonl")
-    assert marks and marks[0]["coin"] == "HYPE" and marks[0]["mid"] == 40.0
+    assert result["statut"] == "DISABLED_BY_SCOPE"
+    assert marks == []
+    assert not (data / "carry_hype_paper_decisions.jsonl").exists()

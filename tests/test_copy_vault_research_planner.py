@@ -51,7 +51,14 @@ def test_un_effet_net_et_precis_passe_devant_un_effet_flou_et_un_rejet_ne_recoit
     assert net["usd_par_jour_sceptique"] > 0.85 * net["usd_par_jour"]
     assert net["p_positif_sceptique"] <= net["p_positif"] and flou["p_positif_sceptique"] <= flou["p_positif"]
     assert rejet["priorite"] == 0.0 and rejet["action"].startswith("abandonner")
-    assert plan["resume"] == {"PROVEN": 0, "PROMISING": 0, "MORE_DATA": 2, "UNMEASURABLE": 0, "REJECTED": 1}
+    assert plan["resume"] == {
+        "PROVEN": 0,
+        "PROMISING": 0,
+        "MORE_DATA": 2,
+        "UNMEASURABLE": 0,
+        "REJECTED": 1,
+        "DISABLED_BY_SCOPE": 0,
+    }
     assert plan["economically_proven"] is False
 
 
@@ -68,6 +75,32 @@ def test_jours_restants_le_plus_exigeant_de_l_etude_et_de_la_statistique():
     # plus de données rapproche la décision : la priorité monte quand l'attente baisse
     proche = _ligne(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 29, 0.4)]), "copy_vault_aggressive_open_drift")
     assert proche["jours_restants"] == 1 and proche["priorite"] > net["priorite"]
+
+
+def test_projection_de_jours_affiche_ses_hypotheses_et_ne_se_presente_pas_comme_un_eta_garanti() -> None:
+    plan = P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)])
+    ligne = _ligne(plan, "copy_vault_aggressive_open_drift")
+
+    assert ligne["jours_restants"] is not None
+    assert "jours d'observation dense" in ligne["note"]
+    assert "pas une durée calendaire" in ligne["note"]
+    assert "projection indicative" in ligne["note"]
+    assert "effet constant" in ligne["note"]
+    assert "observations indépendantes" in ligne["note"]
+    assert "autocorrélation" in ligne["note"]
+    assert "n'est pas un ETA garanti" in P.render_plan(plan)
+
+
+def test_scores_statistiques_sont_etiquetes_exploratoires_et_non_calibrés() -> None:
+    plan = P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)])
+    texte = P.render_plan(plan).lower()
+
+    assert "classement heuristique" in texte
+    assert "score normal non corrigé" in texte
+    assert "score rétréci heuristique" in texte
+    assert "pas des probabilités calibrées ou des preuves" in texte
+    assert "essais multiples" in texte and "autocorrélation" in texte
+    assert "probabilités calibrées" in _ligne(plan, "copy_vault_aggressive_open_drift")["note"].lower()
 
 
 def test_seul_le_dernier_enregistrement_compte_et_un_effet_negatif_n_a_aucune_priorite():
@@ -195,3 +228,105 @@ def test_un_montant_mesure_sur_un_autre_capital_n_est_ni_transpose_ni_priorise()
     assert a_100["usd_par_jour"] == 3.0 and a_100["priorite"] > 0          # au bon capital : il compte
     rendu = P.render_plan(P.build_plan([enregistrement(350.0)], capital_usd=100.0))
     assert "USD/jour (100 USD)" in rendu and "n/d (sur 350 USD : +3.000)" in rendu
+
+
+@pytest.mark.parametrize("effet", [float("nan"), float("inf"), float("-inf"), "invalide", True, 10**400])
+def test_plan_refuse_un_effet_non_fini_ou_mal_type(effet) -> None:
+    record = {
+        "run_id": "effet-invalide",
+        "config": {"min_days": 30},
+        "primary": {
+            "net": {"moyenne_bps": effet, "intervalle_bps": [2.0, 4.0], "jours": 10},
+            "niveau_intervalle": 0.95,
+        },
+        "compte_paper": {"capital_usd": 100.0, "net_usd_par_jour": 1.0},
+        "verdicts": [{"hypothesis": "copy_vault_aggressive_open_drift", "status": "MORE_DATA"}],
+    }
+
+    ligne = P.build_plan([record])["hypotheses"][0]
+
+    assert ligne["effet"] is None
+    assert ligne["p_positif"] is None
+    assert ligne["p_positif_sceptique"] is None
+    assert ligne["priorite"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "intervalle",
+    [None, [], [1.0], [3.0, 1.0], ["invalide", 2.0], [float("nan"), 2.0], [1.0, float("inf")]],
+)
+def test_plan_refuse_un_intervalle_invalide_sans_planter(intervalle) -> None:
+    record = {
+        "run_id": "intervalle-invalide",
+        "config": {"min_days": 30},
+        "primary": {
+            "net": {"moyenne_bps": 2.0, "intervalle_bps": intervalle, "jours": 10},
+            "niveau_intervalle": 0.95,
+        },
+        "compte_paper": {"capital_usd": 100.0, "net_usd_par_jour": 1.0},
+        "verdicts": [{"hypothesis": "copy_vault_aggressive_open_drift", "status": "MORE_DATA"}],
+    }
+
+    ligne = P.build_plan([record])["hypotheses"][0]
+
+    assert ligne["intervalle"] is None
+    assert ligne["p_positif"] is None
+    assert ligne["p_positif_sceptique"] is None
+    assert ligne["priorite"] == 0.0
+
+
+@pytest.mark.parametrize("niveau", [0.0, 1.0, float("nan"), "invalide"])
+def test_plan_ne_remplace_pas_un_niveau_de_confiance_invalide_par_95_pourcent(niveau) -> None:
+    record = _ouvertures("MORE_DATA", 2.0, [1.0, 3.0], 10, 1.0)
+    record["primary"]["niveau_intervalle"] = niveau
+
+    ligne = P.build_plan([record])["hypotheses"][0]
+
+    assert ligne["status"] == "UNMEASURABLE"
+    assert ligne["historical_status"] == "MORE_DATA"
+    assert ligne["p_positif"] is None
+    assert ligne["priorite"] == 0.0
+    assert "reçu statistique invalide" in ligne["action"]
+
+
+def test_effet_trop_petit_pour_un_eta_representable_ne_fait_pas_planter_le_planificateur() -> None:
+    record = _ouvertures("MORE_DATA", 1e-308, [-1e-150, 1e-150], 1, 1.0)
+
+    ligne = P.build_plan([record])["hypotheses"][0]
+
+    assert ligne["status"] == "UNMEASURABLE"
+    assert ligne["jours_pour_trancher"] is None
+    assert ligne["jours_restants"] is None
+    assert ligne["priorite"] == 0.0
+    assert "ETA statistique inconnu" in ligne["action"]
+
+
+@pytest.mark.parametrize("statut_historique", ["PROMISING", "PROVEN"])
+def test_un_vieux_verdict_carry_reste_explicitement_desactive_du_plan_copyvault(statut_historique: str) -> None:
+    historique = {
+        "run_id": "carry-historique",
+        "primary": {
+            "effet_bps_jour_capital": 10.0,
+            "intervalle_bps_jour_capital": [8.0, 12.0],
+            "jours": 60,
+            "jours_requis": 30,
+        },
+        "verdicts": [{
+            "hypothesis": "funding_hedged_carry_majors",
+            "status": statut_historique,
+            "reason": "verdict historique antérieur à la désactivation",
+        }],
+    }
+
+    plan = P.build_plan([historique])
+    ligne = _ligne(plan, "funding_hedged_carry_majors")
+
+    assert ligne["status"] == "DISABLED_BY_SCOPE"
+    assert ligne["historical_status"] == statut_historique
+    assert ligne["lecture"] == "HORS_PERIMETRE"
+    assert ligne["priorite"] == 0.0
+    assert plan["prochaine_action"] is None
+    assert plan["resume"]["PROMISING"] == 0
+    assert plan["resume"]["PROVEN"] == 0
+    assert plan["resume"]["DISABLED_BY_SCOPE"] == 1
+    assert "DISABLED_BY_SCOPE" in P.render_plan(plan)

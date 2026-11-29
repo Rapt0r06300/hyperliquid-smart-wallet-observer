@@ -13,11 +13,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
-from .economic_campaigns import REPORT_DIR
+from .economic_campaign_provenance import REPORT_DIR, verified_freeze_payload
 from .economic_objective import canonical_family
 
 SCHEMA = "hypersmart.economic_parameter_freeze.v1"
@@ -118,17 +118,7 @@ def build_immutable_freeze_revision(
 
 
 def _valid(payload: object, family: str) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    return bool(
-        payload.get("schema_version") == SCHEMA
-        and canonical_family(payload.get("family")) == canonical_family(family)
-        and payload.get("selected_before_final_evaluation") is True
-        and isinstance(payload.get("parameters"), dict)
-        and isinstance(payload.get("parameters_sha256"), str)
-        and len(str(payload.get("parameters_sha256"))) == 64
-        and int(payload.get("frozen_at_ms") or 0) > 0
-    )
+    return verified_freeze_payload(payload, family)
 
 
 def list_freezes(root: str | Path, family: str) -> list[dict[str, Any]]:
@@ -254,9 +244,27 @@ def _freeze_finite(value: Any) -> bool:
         return False
 
 
+def _is_sha256_digest(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in _SHA256_HEX for character in value.lower())
+    )
+
+
 def economic_freeze_safety_receipt(result: Any) -> dict[str, Any]:
-    required = ("schema_version", "family", "freeze_hash", "data_sha256", "config_sha256", "frozen_at_ms", "parameters_sha256")
-    valid = isinstance(result, Mapping) and result.get("schema_version") == SCHEMA and all(isinstance(result.get(key), str) and bool(result.get(key).strip()) for key in required if key != "frozen_at_ms") and _freeze_integer(result.get("frozen_at_ms")) and result.get("frozen_at_ms") > 0 and result.get("paper_only") is True and result.get("real_execution") is False
+    hash_fields = ("freeze_hash", "data_sha256", "config_sha256", "parameters_sha256")
+    valid = (
+        isinstance(result, Mapping)
+        and result.get("schema_version") == SCHEMA
+        and isinstance(result.get("family"), str)
+        and bool(result.get("family", "").strip())
+        and all(_is_sha256_digest(result.get(field)) for field in hash_fields)
+        and _freeze_integer(result.get("frozen_at_ms"))
+        and result.get("frozen_at_ms") > 0
+        and result.get("paper_only") is True
+        and result.get("real_execution") is False
+    )
     return _freeze_base("PROVEN" if valid else "REJECTED", verdict="ECONOMIC_FREEZE_SAFE" if valid else "ECONOMIC_FREEZE_UNSAFE", fail_closed=not valid)
 
 

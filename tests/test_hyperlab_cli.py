@@ -5,7 +5,8 @@ from hl_observer.hyperlab.__main__ import main
 def test_smoke_retourne_0(capsys):
     assert main(["smoke"]) == 0
     out = capsys.readouterr().out
-    assert "verdict_chaine_ok" in out and "REQUIRES_NETWORK" in out
+    assert '"verdict_technique_ok": true' in out
+    assert '"verdict_economique": "UNMEASURABLE"' in out and "REQUIRES_NETWORK" in out
 
 
 def test_mode_full_ok():

@@ -6,14 +6,14 @@ from hl_observer.backtesting.copy_vault_scientific_controls import (
     champion_drift_receipt,
     dataset_cutoff_receipt,
     extreme_trade_robustness_receipt,
+    falsified_hypothesis_receipt,
     forward_coverage_receipt,
     forward_freeze_receipt,
-    falsified_hypothesis_receipt,
     headroom_stagnation_pivot_receipt,
     hypothesis_state_receipt,
     incumbent_preservation_receipt,
-    information_gain_priority_receipt,
     independent_episode_receipt,
+    information_gain_priority_receipt,
     measured_improvement_freeze_receipt,
     observed_liquidation_receipt,
     oos_retuning_revocation_receipt,
@@ -44,6 +44,11 @@ def test_eco171_forward_requires_immutable_freeze() -> None:
     )
     assert result["status"] == "PROVEN"
     assert forward_freeze_receipt([{"signal_ts_ms": 99}], freeze_ts_ms=100)["status"] == "REJECTED"
+    freeze_timestamp_observation = forward_freeze_receipt(
+        [{"signal_ts_ms": 100}], freeze_ts_ms=100,
+    )
+    assert freeze_timestamp_observation["status"] == "REJECTED"
+    assert freeze_timestamp_observation["invalid_timestamps"] == [100]
 
 
 def test_eco172_revokes_oos_used_for_retuning() -> None:

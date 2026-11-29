@@ -6,6 +6,7 @@ serait plus interprétable). Cœur PUR (prend les lignes déjà lues). 0 réseau
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 TOLERANCE_USD = 0.01
@@ -17,7 +18,7 @@ def _cle(r: dict) -> str:
     pid = r.get("position_id")
     if pid:
         return str(pid)
-    return "%s:%s" % (r.get("strategie") or r.get("moteur") or "?", str(r.get("coin") or "?").upper())
+    return f"{r.get('strategie') or r.get('moteur') or '?'}:{str(r.get('coin') or '?').upper()}"
 
 
 def realized_par_position(ledger_lignes: list[dict]) -> dict:
@@ -77,4 +78,109 @@ def auditer_position(ledger_lignes: list[dict], position_id: str, *, notional_in
             "coherent": ecart <= max(tolerance_usd, 1e-6)}
 
 
-__all__ = ["realized_par_position", "auditer", "auditer_position", "TOLERANCE_USD"]
+def auditer_positions_ouvertes(
+    ledger_lignes: list[dict],
+    positions_store: list[dict],
+    *,
+    tolerance_usd: float = 1e-6,
+) -> dict:
+    """Reconcile current Copy-Vault positions against OPEN/REDUCE/CLOSE history.
+
+    A crash between ledger append and state replacement must not free capital or
+    repeat a close. Any missing, duplicated, malformed, or mismatched event fails
+    closed so the runner can stop before managing positions or admitting signals.
+    """
+    ledger_open: dict[str, dict[str, float]] = {}
+    seen: set[str] = set()
+
+    def amount(row: dict, key: str) -> float | None:
+        value = row.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        result = float(value)
+        return result if math.isfinite(result) else None
+
+    def failed(reason: str, **details: object) -> dict:
+        return {"coherent": False, "reason": reason, **details}
+
+    for row in ledger_lignes:
+        if not isinstance(row, dict):
+            return failed("LEDGER_ROW_INVALID")
+        kind = row.get("kind")
+        if kind not in {"OPEN", "REDUCE", "CLOSE"}:
+            continue
+        family = row.get("canonical_strategy", row.get("strategie"))
+        if family is None:
+            return failed("LEDGER_POSITION_FAMILY_MISSING")
+        if str(family).strip().lower() != "copy_vault":
+            continue
+        if row.get("type_pnl") != "directional":
+            return failed("LEDGER_POSITION_TYPE_INVALID")
+        position_id = row.get("position_id")
+        if not isinstance(position_id, str) or not position_id.strip():
+            return failed("LEDGER_POSITION_ID_MISSING")
+
+        if kind == "OPEN":
+            notional = amount(row, "notional_usd")
+            gross = amount(row, "gross_exposure_usd")
+            if position_id in seen or notional is None or notional <= 0:
+                return failed("LEDGER_OPEN_INVALID", position_id=position_id)
+            if gross is None:
+                gross = notional
+            if gross < notional or gross <= 0:
+                return failed("LEDGER_OPEN_GROSS_INVALID", position_id=position_id)
+            seen.add(position_id)
+            ledger_open[position_id] = {"notional_usd": notional, "gross_exposure_usd": gross}
+            continue
+
+        current = ledger_open.get(position_id)
+        if current is None:
+            return failed("LEDGER_EXIT_WITHOUT_OPEN", position_id=position_id, kind=kind)
+        closed = amount(row, "notional_ferme_usd")
+        if closed is None or closed <= 0:
+            return failed("LEDGER_EXIT_NOTIONAL_INVALID", position_id=position_id, kind=kind)
+        if kind == "REDUCE":
+            residual = amount(row, "notional_residuel_usd")
+            if residual is None or residual < 0 or abs(current["notional_usd"] - closed - residual) > tolerance_usd:
+                return failed("LEDGER_REDUCE_CONSERVATION_FAILED", position_id=position_id)
+            if residual == 0:
+                ledger_open.pop(position_id)
+            else:
+                gross_ratio = current["gross_exposure_usd"] / current["notional_usd"]
+                current["notional_usd"] = residual
+                current["gross_exposure_usd"] = residual * gross_ratio
+        else:
+            if abs(current["notional_usd"] - closed) > tolerance_usd:
+                return failed("LEDGER_CLOSE_NOTIONAL_MISMATCH", position_id=position_id)
+            ledger_open.pop(position_id)
+
+    store_open: dict[str, dict[str, float]] = {}
+    for position in positions_store:
+        if not isinstance(position, dict):
+            return failed("STORE_POSITION_INVALID")
+        position_id = position.get("position_id")
+        notional = amount(position, "notional_usd")
+        gross = amount(position, "gross_exposure_usd")
+        if not isinstance(position_id, str) or not position_id.strip() or notional is None or notional <= 0:
+            return failed("STORE_POSITION_ID_OR_NOTIONAL_INVALID")
+        if gross is None:
+            gross = notional
+        if position_id in store_open or gross < notional or gross <= 0:
+            return failed("STORE_POSITION_GROSS_OR_ID_INVALID", position_id=position_id)
+        store_open[position_id] = {"notional_usd": notional, "gross_exposure_usd": gross}
+
+    if set(ledger_open) != set(store_open):
+        return failed(
+            "LEDGER_STORE_OPEN_SET_MISMATCH",
+            ledger_position_ids=sorted(ledger_open),
+            store_position_ids=sorted(store_open),
+        )
+    for position_id, ledger_position in ledger_open.items():
+        store_position = store_open[position_id]
+        if any(abs(ledger_position[key] - store_position[key]) > tolerance_usd
+               for key in ("notional_usd", "gross_exposure_usd")):
+            return failed("LEDGER_STORE_POSITION_MISMATCH", position_id=position_id)
+    return {"coherent": True, "open_positions": len(ledger_open), "reason": None}
+
+
+__all__ = ["realized_par_position", "auditer", "auditer_position", "auditer_positions_ouvertes", "TOLERANCE_USD"]

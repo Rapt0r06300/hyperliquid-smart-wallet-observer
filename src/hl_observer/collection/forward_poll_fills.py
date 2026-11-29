@@ -73,7 +73,7 @@ class LeaderWatermark:
         self.high_water_ids = set(high_water_ids or ())
 
     @classmethod
-    def from_state(cls, state: Mapping[str, Any] | None) -> "LeaderWatermark":
+    def from_state(cls, state: Mapping[str, Any] | None) -> LeaderWatermark:
         if not isinstance(state, Mapping):
             return cls()
         ids = state.get("high_water_ids")
@@ -129,6 +129,7 @@ def partition_forward_fills(
     new_hw = watermark.high_water_ms
     new_ids = set(watermark.high_water_ids)
     causal: list[dict[str, Any]] = []
+    seen_in_poll: set[tuple[int, str]] = set()
 
     ordered = sorted(
         (f for f in polled_fills if isinstance(f, Mapping)),
@@ -144,6 +145,10 @@ def partition_forward_fills(
             continue
         if ts == watermark.high_water_ms and identity in watermark.high_water_ids:
             continue
+        event_key = (ts, identity)
+        if event_key in seen_in_poll:
+            continue
+        seen_in_poll.add(event_key)
         # Fill nouveau relativement au high-water -> met à jour le high-water.
         if ts > new_hw:
             new_hw = ts

@@ -10,8 +10,13 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.strategies.lead_lag_paper import (   # noqa: E402
-    SignalLeadLag, cout_components_bps, cout_total_bps, simuler_episode, rejouer_lead_lag)
+from hl_observer.strategies.lead_lag_paper import (  # noqa: E402
+    SignalLeadLag,
+    cout_components_bps,
+    cout_total_bps,
+    rejouer_lead_lag,
+    simuler_episode,
+)
 
 CFG = {"notional": 100.0, "fee_bps": 2.5, "demi_spread_bps": 2.5,
        "slippage_bps": 1.0, "min_fill_ratio": 0.5, "costs_measured": True}
@@ -74,15 +79,18 @@ def test_rejouer_is_oos_forward_et_placebo():
         assert seg[lab]["net"] > 0 and seg[lab]["fills"] > 0        # edge réel positif partout
     # placebo (signe inversé) -> l'edge disparaît / s'inverse : net placebo négatif.
     assert r["placebo_net"] < 0
-    # gate : tout positif + placebo rejeté + concentration OK (2 coins) -> PROMU.
-    assert r["verdict"] == "PROMU"
+    # Un replay historique synthétique sans preuve économique canonique reste non mesurable,
+    # même si ses métriques exploratoires sont positives.
+    assert r["verdict"] == "UNMEASURABLE"
+    assert r["metriques"]["economic_evidence_complete"] is False
     assert r["metriques"]["adverse_p95_net"] > 0 and r["real_execution"] is False
 
 
 def test_edge_absent_ne_promeut_pas():
-    # signaux non alignés (le leader se trompe) -> net négatif -> KILL, jamais un faux PROMU.
+    # Signaux non alignés : le net diagnostique est négatif; sans preuve économique, le verdict reste UNMEASURABLE.
     r = rejouer_lead_lag(_signaux(30, aligne=False), config=CFG, min_episodes=5)
-    assert r["segments"]["IS"]["net"] < 0 and r["verdict"] == "KILL"
+    assert r["segments"]["IS"]["net"] < 0 and r["verdict"] == "UNMEASURABLE"
+    assert r["metriques"]["economic_evidence_complete"] is False
 
 
 def test_couts_non_prouves_restent_non_liquidables():

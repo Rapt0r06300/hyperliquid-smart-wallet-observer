@@ -751,14 +751,21 @@ def test_economic_writer_reverses_existing_paper_position_when_fusion_consensus_
     }), encoding="utf-8")
 
     report = writer.tick(current_ms=event_ms + 1)
-    # A reversal is two explicit paper actions: open the accepted SHORT and
-    # close the prior LONG. Counting both keeps the ledger auditable.
-    assert report["fusion"]["applied_count"] == 2
+    # The old LONG is closed, but the accepted SHORT cannot reuse its gross
+    # exposure in the same tick. The close and new entry have no proven execution
+    # ordering, so this tick must not assume the close released capital in time.
+    assert report["fusion"]["applied_count"] == 1
+    assert "PORTFOLIO_MAX_TOTAL_EXPOSURE" in report["fusion"]["reasons"]
     assert state.simulation_reproduced_exits_total == 1
     assert any(row.get("bot_replay_action") == "FUSION_DIRECT_PAPER_CLOSE" for row in state.simulation_ledger_events)
-    assert len(state.simulation_virtual_positions) == 1
-    assert next(iter(state.simulation_virtual_positions.values()))["side"] == "SHORT"
+    assert state.simulation_virtual_positions == {}
+    assert state.simulation_reproduced_entries_total == 1
     assert state.simulation_realized_pnl_usdc > 0
+    assert any(
+        row.get("paper_action_type") == "NO_TRADE"
+        and row.get("reason") == "PORTFOLIO_MAX_TOTAL_EXPOSURE"
+        for row in state.simulation_ledger_events
+    )
 
     before = json.dumps(state.simulation_ledger_events, sort_keys=True, default=str)
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -1003,7 +1010,7 @@ def test_status_infers_legacy_position_coin_from_position_id(tmp_path, monkeypat
         session.add(MarketSnapshot(source="allMids", exchange_ts=now_ms(), raw_json={"BTC": "59900"}))
         session.commit()
 
-    payload = TestClient(create_ui_app(settings, state=state), raise_server_exceptions=False).get("/api/simulation/status").json()
+    payload = TestClient(create_ui_app(settings, state=state), raise_server_exceptions=True).get("/api/simulation/status").json()
 
     assert payload["open_positions"] == 1
     assert payload["positions"][0]["coin"] == "BTC"
@@ -1495,17 +1502,20 @@ def test_status_does_not_fake_market_movement_when_mark_is_missing(tmp_path, mon
         session.add(MarketSnapshot(source="allMids", exchange_ts=now_ms(), raw_json={"BTC": "65000"}))
         session.commit()
 
-    payload = TestClient(create_ui_app(settings, state=state), raise_server_exceptions=False).get("/api/simulation/status").json()
+    payload = TestClient(create_ui_app(settings, state=state), raise_server_exceptions=True).get("/api/simulation/status").json()
 
     assert payload["open_positions"] == 1
     assert payload["mark_to_market"]["marks_used"] == 0
     assert payload["mark_to_market"]["marks_missing"] == 1
     assert payload["positions"][0]["market_mark_available"] is False
-    assert payload["positions"][0]["unrealized_pnl_usdc"] == 0.0
+    assert payload["positions"][0]["unrealized_pnl_usdc"] is None
     assert payload["mark_diagnostics"]["graph_should_move"] is False
     assert payload["mark_diagnostics"]["flat_graph_reason"] == "NO_REAL_MARK_FOR_OPEN_POSITION"
     assert payload["mark_diagnostics"]["positions"][0]["reason"] == "MISSING_REAL_MARK"
-    assert payload["net_pnl_usdt"] == -0.03
+    assert payload["equity_valuation_status"] == "UNAVAILABLE"
+    assert payload["equity_usdt"] is None
+    assert payload["net_pnl_usdt"] is None
+    assert payload["realized_pnl_usdt"] == -0.03
 
 
 def test_simulation_page_uses_stable_single_writer_panels():
@@ -1520,6 +1530,28 @@ def test_simulation_page_uses_stable_single_writer_panels():
     assert "grid-template-columns:repeat(3,minmax(0,1fr))" in page
     assert "min-height:238px" in page
     assert "function setStablePanelHtml" in page
+
+
+def test_overview_dashboard_does_not_replace_unavailable_equity_with_zero_or_legacy_capital():
+    script = (
+        __import__("pathlib").Path("src/hl_observer/ui/static/app.js")
+        .read_text(encoding="utf-8", errors="replace")
+    )
+
+    assert "function optionalMoney(value)" in script
+    assert "equity_valuation_status" in script
+    assert "current_pnl_usdc: null" in script
+    assert "current_equity_usdt: null" in script
+    assert "current_equity_usdt ?? 1000" not in script
+    assert "current_pnl_usdc ?? 0" not in script
+
+
+def test_simulation_page_keeps_live_status_rendering_stable():
+    page = (
+        __import__("pathlib").Path("src/hl_observer/ui/static/simulation_v2.html")
+        .read_text(encoding="utf-8", errors="replace")
+    )
+
     assert "function stableReasonEntries" in page
     assert "function writeHtmlStableViewport" in page
     assert "function restorePageScroll" in page
@@ -1556,6 +1588,22 @@ def test_simulation_page_uses_stable_single_writer_panels():
     assert "SCAN_RENDER_MIN_MS=1500" in page
     assert "now-lastDetailsRenderAt>=DETAIL_RENDER_MIN_MS" in page
     assert "now-lastScanRenderAt<SCAN_RENDER_MIN_MS" in page
+
+
+def test_simulation_page_does_not_call_historical_event_counts_live_flow():
+    page = (
+        __import__("pathlib").Path("src/hl_observer/ui/static/simulation_v2.html")
+        .read_text(encoding="utf-8", errors="replace")
+    )
+
+    assert "flow_fresh:" in page
+    assert "collector_alive:" in page
+    assert "Collecteur actif · en attente de nouvelles données" in page
+    assert "function liveMarketFreshness" in page
+    assert "eventAgeRaw==null" in page
+    assert "heartbeatRaw==null" in page
+    assert "var flowing=(Number((o.public_trade_activity||[]).length)" not in page
+    assert "o.live_data_stale===false" not in page
 
 
 def test_simulation_page_keeps_below_graph_layout_stable():

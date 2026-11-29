@@ -13,16 +13,19 @@ from hl_observer.economics.hardcode_scanner import (
 from hl_observer.economics.hardcode_scanner import (
     SCHEMA_VERSION as HARDCODE_SCAN_SCHEMA,
 )
-from hl_observer.simulation.economic_objective import evaluate_daily_net, evaluate_objective
+from hl_observer.simulation.economic_objective import (
+    STARTING_CAPITAL_USD,
+    evaluate_daily_net,
+    evaluate_objective,
+)
 from hl_observer.simulation.economic_proof_audit import (
     INDEPENDENT_AUDIT_SCHEMA,
     audit_family,
     audit_reports,
     write_audit,
 )
-from hl_observer.simulation.economic_objective import STARTING_CAPITAL_USD
 
-AUDIT_AS_OF_MS = int(datetime(2026, 8, 31, tzinfo=UTC).timestamp() * 1000)
+AUDIT_AS_OF_MS = int(datetime(2026, 11, 28, 0, 31, 23, tzinfo=UTC).timestamp() * 1000)
 
 
 def _hardcode_scan(*, parse_errors: int = 0) -> dict:

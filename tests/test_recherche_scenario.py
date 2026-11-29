@@ -9,14 +9,20 @@ horizon de la coupe, DES DEUX côtés.
 """
 from __future__ import annotations
 
+import pytest
+
 from hl_observer.backtesting.recherche_scenario import (
-    DonneesReplay, chercher, grille_configs, porte_robuste, voisins,
     MIN_TRADES_PAR_MOITIE,
+    DonneesReplay,
+    chercher,
+    grille_configs,
+    porte_robuste,
+    voisins,
 )
 
 
 def _cand(ts: float) -> dict:
-    return {"recorded_at": ts, "coin": "HYPE", "strategie": "carry"}
+    return {"recorded_at": ts, "coin": "HYPE", "strategie": "copy"}
 
 
 DONNEES = DonneesReplay(
@@ -113,7 +119,7 @@ def test_le_PIC_ISOLE_est_rejete_par_le_plateau(tmp_path):
 
 def test_zero_candidat_est_un_INSUFFISANT_honnete(tmp_path):
     r = chercher(tmp_path, donnees=DonneesReplay(), evaluer_ab=_fake_ab({}))
-    assert r["statut"] == "INSUFFISANT" and "W2" in r["motif"]
+    assert r["statut"] == "INSUFFISANT" and "classifiable" in r["motif"]
 
 
 def test_le_resolveur_prefere_les_consolides_de_MERGED(tmp_path):
@@ -129,23 +135,64 @@ def test_le_resolveur_prefere_les_consolides_de_MERGED(tmp_path):
 
 # ---------------- 21/07 : PEPITES — tous les modules, populations JAMAIS melangees ----------------
 
-def test_charger_filtre_par_strategie_les_seaux_d_alias(tmp_path):
-    """262k signaux copy + candidats carry dans une meme grille = le scenario moyen de RIEN.
-    Les '?' historiques sont du COPY (firehose) ; carry et arbitrage ont leurs seaux."""
+def test_charger_admet_uniquement_copy_vault_et_refuse_les_lignes_ambigues(tmp_path):
+    """Le loader du moteur Copy-Vault ne doit jamais élargir le scope aux labels historiques."""
     import json as _j
     base = tmp_path / "runtime" / "replay" / "_merged"; base.mkdir(parents=True)
     (base / "candidates.jsonl").write_text("\n".join([
         _j.dumps({"recorded_at": 1, "strategie": "carry"}),
-        _j.dumps({"recorded_at": 2, "strategie": "?"}),
-        _j.dumps({"recorded_at": 3}),                       # sans etiquette -> copy
+        _j.dumps({"recorded_at": 2, "strategie": "copy"}),
+        _j.dumps({"recorded_at": 3, "leader_wallet": "0xabc"}),  # inférence explicite copy
         _j.dumps({"recorded_at": 4, "strategie": "arbitrage"}),
+        _j.dumps({"recorded_at": 5, "strategie": "?"}),
+        _j.dumps({"recorded_at": 6}),                       # aucune preuve de famille
+        _j.dumps({"recorded_at": 7, "strategie": "future_family", "leader_wallet": "0xdef"}),
     ]) + "\n", encoding="utf-8")
     (base / "marks.jsonl").write_text("", encoding="utf-8")
     from hl_observer.backtesting.recherche_scenario import DonneesReplay
-    assert len(DonneesReplay.charger(tmp_path, strategie="carry").candidats) == 1
-    assert len(DonneesReplay.charger(tmp_path, strategie="copy").candidats) == 2
-    assert len(DonneesReplay.charger(tmp_path, strategie="arbitrage").candidats) == 1
-    assert len(DonneesReplay.charger(tmp_path).candidats) == 4      # compat : tout
+    assert [x["recorded_at"] for x in DonneesReplay.charger(tmp_path).candidats] == [2, 3]
+    assert [x["recorded_at"] for x in
+            DonneesReplay.charger(tmp_path, strategie="copy_vault").candidats] == [2, 3]
+    import pytest
+    with pytest.raises(ValueError, match="DISABLED_BY_SCOPE:carry"):
+        DonneesReplay.charger(tmp_path, strategie="carry")
+
+
+def test_chercher_refuse_les_familles_desactivees_avant_toute_evaluation(tmp_path):
+    from hl_observer.backtesting.recherche_scenario import chercher
+
+    result = chercher(tmp_path, strategie="carry",
+                      evaluer_ab=lambda *a, **k: pytest.fail("évaluation interdite"))
+    assert result["statut"] == "DISABLED_BY_SCOPE" and result["fail_closed"] is True
+
+
+def test_chercher_toutes_ne_lance_que_copy_et_marque_les_autres_familles_desactivees(
+        tmp_path, monkeypatch):
+    from hl_observer.backtesting import recherche_scenario as rs
+
+    appels = []
+    monkeypatch.setattr(rs, "chercher", lambda root, **kwargs: (
+        appels.append(kwargs.get("strategie")) or {"statut": "INSUFFISANT", "essais": []}
+    ))
+    monkeypatch.setattr(rs, "chercher_carry", lambda *a, **k: pytest.fail("carry exécuté"))
+    monkeypatch.setattr(rs, "chercher_arbitrage", lambda *a, **k: pytest.fail("arbitrage exécuté"))
+    monkeypatch.setattr(rs, "chercher_cross_venue", lambda *a, **k: pytest.fail("cross venue exécuté"))
+
+    resultats = rs.chercher_toutes(tmp_path, max_essais_par_strategie=1)
+    assert appels == ["copy_vault"]
+    assert resultats["copy"]["statut"] == "INSUFFISANT"
+    for family in ("carry", "arbitrage", "cross_venue"):
+        assert resultats[family]["statut"] == "DISABLED_BY_SCOPE"
+
+
+def test_chercher_cross_venue_refuse_avant_de_consommer_les_donnees(tmp_path):
+    from hl_observer.backtesting.recherche_scenario import chercher_cross_venue
+
+    result = chercher_cross_venue(
+        tmp_path, series=[{"coin": "BTC", "ts": i, "dispersion_bps_h": 1.0}
+                          for i in range(600)],
+    )
+    assert result["statut"] == "DISABLED_BY_SCOPE"
 
 
 def test_cross_venue_episode_paye_quand_la_dispersion_couvre_les_4_jambes():
@@ -165,16 +212,18 @@ def test_cross_venue_episode_paye_quand_la_dispersion_couvre_les_4_jambes():
 def test_cross_venue_INSUFFISANT_sous_500_observations(tmp_path):
     from hl_observer.backtesting.recherche_scenario import chercher_cross_venue
     r = chercher_cross_venue(tmp_path, series=[{"coin": "BTC", "ts": 1, "dispersion_bps_h": 1.0}])
-    assert r["statut"] == "INSUFFISANT" and "cross_venue" == r["strategie"]
+    assert r["statut"] == "DISABLED_BY_SCOPE" and "cross_venue" == r["strategie"]
 
 
-def test_chercher_toutes_ecrit_le_rapport_PEPITES_meme_sans_donnees(tmp_path):
-    """4 modules balayes, verdicts honnetes (INSUFFISANT partout sur un dossier vide), et le
+def test_chercher_toutes_ecrit_le_rapport_PEPITES_sans_lancer_les_familles_desactivees(tmp_path):
+    """Le seul module exécuté manque de données; les autres portent un refus explicite, et le
     rapport PEPITES.md existe avec l'avertissement anti-promesse."""
     from hl_observer.backtesting.recherche_scenario import chercher_toutes
     r = chercher_toutes(tmp_path, max_essais_par_strategie=2)
     assert set(r) == {"carry", "copy", "arbitrage", "cross_venue"}
-    assert all(x["statut"] == "INSUFFISANT" for x in r.values())
+    assert r["copy"]["statut"] == "INSUFFISANT"
+    assert all(r[family]["statut"] == "DISABLED_BY_SCOPE"
+               for family in ("carry", "arbitrage", "cross_venue"))
     t = (tmp_path / "runtime" / "replay" / "PEPITES.md").read_text(encoding="utf-8")
     assert "PAS une promesse" in t and "cross_venue" in t
 
@@ -301,9 +350,9 @@ def test_la_recommandation_dit_quoi_faire_dans_les_quatre_cas():
     # 1. pepite OR -> cable-la en paper
     r_or = {"promus": [{"config": {"sl": 40}, "rang": "OR",
                         "nets": {"stress": 2.0}, "folds_vivants": "3/4"}]}
-    assert "FAIS ÇA" in recommandation("carry", r_or) and "paper" in recommandation("carry", r_or)
+    assert "BLOQUÉ PAR LE PÉRIMÈTRE" in recommandation("carry", r_or)
     # 2. donnees insuffisantes -> patience
-    assert "PATIENCE" in recommandation("arbitrage", {"statut": "INSUFFISANT", "motif": "0 candidat"})
+    assert "BLOQUÉ PAR LE PÉRIMÈTRE" in recommandation("arbitrage", {"statut": "INSUFFISANT", "motif": "0 candidat"})
     # 3. tout negatif -> arreter de chercher ICI (le verrou est la bonne decision)
     r_neg = {"statut": "ESPACE_EPUISE", "essais": [
         {"verdict": "REJETE", "nets": {"moitie_1": -132.4, "moitie_2": -191.4}}]}
@@ -311,7 +360,7 @@ def test_la_recommandation_dit_quoi_faire_dans_les_quatre_cas():
     # 4. des configs frolent les portes -> presque
     r_presque = {"statut": "ESPACE_EPUISE", "essais": [
         {"verdict": "REJETE", "nets": {"moitie_1": 2.0, "moitie_2": -0.1}}]}
-    assert "PRESQUE" in recommandation("carry", r_presque)
+    assert "BLOQUÉ PAR LE PÉRIMÈTRE" in recommandation("carry", r_presque)
 
 
 def test_le_rapport_contient_les_recommandations_et_la_synthese_par_module(tmp_path):
@@ -327,7 +376,7 @@ def test_un_module_qui_EXPLOSE_ne_tue_plus_la_nuit_les_rapports_existent_quand_m
     import hl_observer.backtesting.recherche_scenario as rs
     vrai_chercher = rs.chercher
     def chercher_qui_explose(root, **kw):
-        if kw.get("strategie") == "copy":
+        if kw.get("strategie") == "copy_vault":
             raise MemoryError("boum copy")
         return vrai_chercher(root, **kw)
     monkeypatch.setattr(rs, "chercher", chercher_qui_explose)
@@ -347,7 +396,7 @@ def test_le_crible_est_borne_et_bavard():
 
 # ---- 22/07 : le refuge MAKER de l'arbitrage est BRANCHÉ dans la recherche (plus un test qui dort)
 
-def test_le_refuge_maker_de_l_arbitrage_est_MESURE_et_ne_FABRIQUE_rien():
+def test_le_refuge_maker_reste_un_diagnostic_pur_et_ne_cree_pas_de_promotion():
     """`arb_maker_study` n'est plus import-inatteignable : la recherche cross-venue le branche,
     sa réponse voyage AVEC le rapport. Une série de dispersion qui converge -> le refuge est
     mesuré ; jamais un ordre. Une série vide -> rien d'inventé."""
@@ -365,14 +414,15 @@ def test_le_refuge_maker_de_l_arbitrage_est_MESURE_et_ne_FABRIQUE_rien():
 
 def test_la_recommandation_REFUSE_de_promouvoir_si_la_recherche_SUR_AJUSTE():
     """🔴 22/07 — extreme ET robuste. Un promu au PBO > 50% ne generalise pas : la recommandation
-    doit dire NE FAIS RIEN, jamais FAIS CA. Sans sur-ajustement, le meme promu repasse en FAIS CA."""
+    doit dire NE FAIS RIEN, jamais FAIS CA. Sans sur-ajustement, le resultat reste exploratoire."""
     from hl_observer.backtesting.recherche_scenario import recommandation
     r = {"promus": [{"config": {"sl": 30}, "rang": "OR", "nets": {"stress": 5.0}}],
          "robustesse": {"pbo": 0.83, "verdict": "SUR_AJUSTE", "n_essais": 1420}}
-    msg = recommandation("carry", r)
+    msg = recommandation("copy_vault", r)
     assert "NE FAIS RIEN" in msg and "SUR-AJUSTE" in msg
     r["robustesse"] = {"pbo": 0.10, "verdict": "ROBUSTE", "n_essais": 1420}
-    assert "FAIS ÇA" in recommandation("carry", r)
+    msg = recommandation("copy_vault", r)
+    assert "CANDIDAT EXPLORATOIRE" in msg and "ne suffit pas à autoriser" in msg
 
 
 def test_annoter_robustesse_attache_un_verdict_sans_jamais_planter(tmp_path):
@@ -385,16 +435,76 @@ def test_annoter_robustesse_attache_un_verdict_sans_jamais_planter(tmp_path):
         out["robustesse"].get("pbo"), float)
 
 
+def test_un_fold_pbo_en_echec_reste_non_mesurable_au_lieu_de_devenir_zero(monkeypatch):
+    from hl_observer.backtesting import recherche_scenario as rs
+
+    folds = [[{"recorded_at": i}] for i in range(4)]
+    monkeypatch.setattr(rs, "folds_purges", lambda d, h, k=8: folds)
+    monkeypatch.setattr(rs, "filtrer_candidats", lambda rows, filtres: rows)
+    calls = 0
+
+    def evaluer_ab(candidats, marks, *, base_config, horizon_min, cost_bps):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("fold incomplet")
+        return {"arm_a": {"net_total_usd": float(candidats[0]["recorded_at"] + 1)}}
+
+    result = {"promus": [
+        {"config": {"sl": 10, "tp": 20, "horizon_min": 60}},
+        {"config": {"sl": 15, "tp": 25, "horizon_min": 60}},
+    ], "essais": [{}]}
+    out = rs.annoter_robustesse(DONNEES, result, evaluer_ab=evaluer_ab)
+
+    assert out["robustesse"]["pbo"] is None
+    assert out["robustesse"]["verdict"] == "non mesurable"
+    assert calls == 1
+
+    def evaluer_sans_net(candidats, marks, *, base_config, horizon_min, cost_bps):
+        return {"arm_a": {}}
+
+    missing = rs.annoter_robustesse(
+        DONNEES,
+        {"promus": result["promus"], "essais": [{}]},
+        evaluer_ab=evaluer_sans_net,
+    )
+    assert missing["robustesse"]["pbo"] is None
+    assert missing["robustesse"]["verdict"] == "non mesurable"
+
+
+def test_folds_pbo_utilisent_le_plus_long_horizon_des_candidats(monkeypatch):
+    from hl_observer.backtesting import recherche_scenario as rs
+
+    seen_horizons = []
+    folds = [[{"recorded_at": i}] for i in range(4)]
+
+    def folds_with_capture(d, horizon_min, k=8):
+        seen_horizons.append(horizon_min)
+        return folds
+
+    monkeypatch.setattr(rs, "folds_purges", folds_with_capture)
+    monkeypatch.setattr(rs, "filtrer_candidats", lambda rows, filtres: rows)
+
+    def evaluer_ab(candidats, marks, *, base_config, horizon_min, cost_bps):
+        return {"arm_a": {"net_total_usd": float(candidats[0]["recorded_at"])}}
+
+    result = {"promus": [
+        {"config": {"sl": 10, "tp": 20, "horizon_min": 15}},
+        {"config": {"sl": 15, "tp": 25, "horizon_min": 240}},
+    ], "essais": [{}]}
+    rs.annoter_robustesse(DONNEES, result, evaluer_ab=evaluer_ab)
+
+    assert seen_horizons == [240.0]
+
+
 def test_chercher_cross_venue_ATTACHE_l_etude_maker(tmp_path):
-    """Le branchement est PROUVÉ bout en bout : sur une série assez longue, `chercher_cross_venue`
-    ATTACHE `etude_maker_refuge` — le module est APPELÉ, pas juste importé (mention ≠ porte)."""
+    """L'ancien point d'entrée ne doit plus étudier ni promouvoir Cross-Venue."""
     from hl_observer.backtesting.recherche_scenario import chercher_cross_venue
     # >= 500 observations pour dépasser la garde INSUFFISANT, avec quelques dislocations réelles.
     serie = [{"coin": "BTC", "ts_ms": float(i * 60_000),
               "dispersion_bps_h": (25.0 if 100 <= i <= 110 else 0.05)} for i in range(600)]
     r = chercher_cross_venue(tmp_path, series=serie, max_essais=2)
-    assert "etude_maker_refuge" in r, "le refuge maker doit voyager avec le rapport"
-    assert r["etude_maker_refuge"]["real_execution"] is False
+    assert r["statut"] == "DISABLED_BY_SCOPE" and r["fail_closed"] is True
 
 
 # ---- 22/07 : recherche SÉQUENTIELLE des modules (le pool parallèle a été RETIRÉ — il deadlockait
@@ -404,6 +514,7 @@ def test_chercher_toutes_est_SEQUENTIELLE_et_ne_peut_pas_deadlock(tmp_path):
     """Plus AUCUN ProcessPoolExecutor : la fonction ne doit importer ni pool ni worker. Le
     séquentiel streame en direct et ne peut pas se bloquer. C'est LA correction du blocage 22/07."""
     import inspect
+
     from hl_observer.backtesting import recherche_scenario as rs
     src = inspect.getsource(rs.chercher_toutes)
     # on cible l'USAGE réel (avec parenthèse), pas le mot cité dans le docstring qui explique le retrait
@@ -411,10 +522,11 @@ def test_chercher_toutes_est_SEQUENTIELLE_et_ne_peut_pas_deadlock(tmp_path):
     assert not hasattr(rs, "_chercher_un_module"), "le worker parallèle doit avoir disparu"
 
 
-def test_chercher_toutes_rend_les_4_modules_et_ignore_parallele(tmp_path):
-    """Les 4 modules (carry/copy/arbitrage/cross_venue) sont produits. `parallele=True` est accepté
-    mais IGNORÉ (compat d'appel) — même résultat, toujours séquentiel, jamais de deadlock."""
+def test_chercher_toutes_conserve_les_cles_historiques_sans_elargir_le_scope(tmp_path):
+    """L'API garde ses clés historiques; parallele=True ne lance que la famille Copy-Vault."""
     from hl_observer.backtesting.recherche_scenario import chercher_toutes
     seq = chercher_toutes(tmp_path, max_essais_par_strategie=1)
     compat = chercher_toutes(tmp_path, max_essais_par_strategie=1, parallele=True)
     assert set(compat.keys()) == set(seq.keys()) == {"carry", "copy", "arbitrage", "cross_venue"}
+    assert all(compat[k]["statut"] == "DISABLED_BY_SCOPE"
+               for k in ("carry", "arbitrage", "cross_venue"))

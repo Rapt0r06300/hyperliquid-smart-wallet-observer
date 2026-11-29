@@ -6,7 +6,7 @@ numériques restent donc exercés sur la seule famille active, Copy-Vault.
 """
 from __future__ import annotations
 
-import math
+import json
 
 from hl_observer.experimental import invariants as INV
 from hl_observer.experimental import moteur_paper as MP
@@ -62,13 +62,22 @@ def test_signal_valide_admis():
 
 
 # ── #2 budget global (multi-moteurs) ──
-def test_budget_global_depasse_multi_moteurs():
-    # La famille active reste sous son plafond propre, mais l'exposition brute
-    # agrégée dépasse le budget global.
+def test_budget_global_depasse_multi_moteurs(tmp_path):
+    # Le capital Copy-Vault déjà engagé, plus le coût d'entrée, dépasse le solde restant.
     store = {"mode": MP.MODE, "ouvertes": {
         "cross_venue:ETH": {"moteur": "cross_venue", "notional_usd": 30.0},
-        "copy_vault:SOL": {"moteur": "copy_vault", "notional_usd": 50.0}}}
-    ok, motif = MP.admettre(_sig(coin="XRP", notional_usd=50.0), store, now_ms=1_000_100.0)
+        "copy_vault:SOL": {"moteur": "copy_vault", "position_id": "cv-existing",
+                           "type_pnl": "directional", "notional_usd": 50.0,
+                           "gross_exposure_usd": 50.0, "entry_cost_remaining_usd": 0.0}}}
+    ledger = tmp_path / MP.LEDGER_RELPATH
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text(json.dumps({
+        "kind": "OPEN", "position_id": "cv-existing", "strategie": "copy_vault",
+        "canonical_strategy": "copy_vault", "type_pnl": "directional",
+        "notional_usd": 50.0, "gross_exposure_usd": 50.0,
+    }) + "\n", encoding="utf-8")
+    ok, motif = MP.admettre(_sig(coin="XRP", notional_usd=50.0), store,
+                            now_ms=1_000_100.0, root=tmp_path)
     assert ok is False and motif == "BUDGET_GLOBAL_DEPASSE"
 
 

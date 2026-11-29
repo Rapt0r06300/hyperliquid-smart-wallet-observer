@@ -26,6 +26,7 @@ from hl_observer.paper_trading.canonical_execution import (
 from hl_observer.paper_trading.exec_model import ExecModelConfig
 from hl_observer.paper_trading.liquidity_consumption import LiquidityConsumptionLedger
 from hl_observer.simulation.paper_ledger import PaperLedger
+from hl_observer.strategies.active_scope import require_active_strategy
 
 
 class CrossVenueExecutionState(str, Enum):
@@ -246,7 +247,8 @@ def execute_non_atomic_cross_venue(
     max_book_age_ms: int = 5_000,
     min_fill_ratio: float = 0.0,
 ) -> CrossVenueExecutionReport:
-    """Execute P50 and measure isolated P95/P99 non-atomic outcomes."""
+    """Historical diagnostic entry point; disabled economic families fail closed here."""
+    require_active_strategy("cross_venue_dislocation")
 
     _validate_scenario(
         request,

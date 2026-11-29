@@ -2,20 +2,19 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from statistics import median
 from typing import Any
 
 from hl_observer.copying.realtime_magic_score import (
     RealtimeCopyRiskConfig,
-    RealtimeCopyScore,
     RealtimeCopyScoreInput,
     score_realtime_copy_candidate,
 )
-from hl_observer.edge.edge_source import edge_brut          # Q1 : la porte unique de l'edge brut
-from hl_observer.storage.models import PositionDeltaModel, TopWallet
+from hl_observer.edge.edge_source import edge_brut  # Q1 : la porte unique de l'edge brut
 from hl_observer.simulation.live_filters import copy_candidate_signal_time_ms
+from hl_observer.storage.models import PositionDeltaModel, TopWallet
 from hl_observer.wallets.delta_utils import copy_delta_action, copy_delta_direction
-
 
 ENTRY_ACTIONS = {"OPEN_LONG", "OPEN_SHORT", "ADD", "INCREASE"}
 
@@ -87,6 +86,7 @@ def find_fresh_opportunities(
     current_open_exposure_usdt: float = 0.0,
     current_open_positions: int = 0,
     max_open_positions: int = 6,
+    available_equity_usdt: float | None = None,
     risk_config: RealtimeCopyRiskConfig | None = None,
 ) -> FreshOpportunityReport:
     """Find same-coin/same-direction fresh clusters suitable for local simulation.
@@ -175,7 +175,8 @@ def find_fresh_opportunities(
                 consensus_wallets=float(len(wallets)),
                 signal_ms=float(now_timestamp_ms),
                 strategie="COPY",
-                formule_de_secours=lambda: _expected_edge_bps(
+                formule_de_secours=partial(
+                    _expected_edge_bps,
                     average_leader_score=average_score,
                     wallet_count=len(wallets),
                     total_notional_usdc=total_notional,
@@ -206,6 +207,7 @@ def find_fresh_opportunities(
                     current_open_exposure_usdt=current_open_exposure_usdt,
                     current_open_positions=current_open_positions,
                     max_open_positions=max_open_positions,
+                    available_equity_usdt=available_equity_usdt,
                     # #594 : le scoreur interroge lui-meme la porte Q1 (une seule table). Sans cet
                     # horodatage, il ne peut pas verifier l'anti-lookahead. Meme valeur qu'ici.
                     signal_ms=float(now_timestamp_ms),

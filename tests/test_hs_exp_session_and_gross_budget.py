@@ -53,17 +53,27 @@ def test_resume_separates_current_session_from_lifetime(tmp_path: Path, monkeypa
         "\n".join([
             json.dumps({"kind": "CLOSE", "strategie": "lead_lag", "session_id": "run-old", "realized_net_pnl_usdc": 8.0}),
             json.dumps({"kind": "CLOSE", "strategie": "lead_lag", "session_id": "run-new", "realized_net_pnl_usdc": 2.0}),
-            json.dumps({"kind": "REDUCE", "strategie": "copy_vault", "session_id": "run-new", "realized_net_pnl_usdc": -0.5}),
+            json.dumps({
+                "kind": "OPEN", "position_id": "cv-episode", "strategie": "copy_vault",
+                "canonical_strategy": "copy_vault", "type_pnl": "directional",
+                "notional_usd": 10.0, "gross_exposure_usd": 10.0,
+            }),
+            json.dumps({
+                "kind": "CLOSE", "position_id": "cv-episode", "strategie": "copy_vault",
+                "canonical_strategy": "copy_vault", "type_pnl": "directional",
+                "session_id": "run-new", "notional_ferme_usd": 10.0,
+                "realized_net_pnl_usdc": -0.5,
+            }),
         ]) + "\n",
         encoding="utf-8",
     )
     summary = MP.resume(tmp_path)
     assert summary["session_id"] == "run-new"
-    assert summary["realise_total_usd"] == 1.5
-    assert summary["realise_session_usd"] == 1.5
-    assert summary["realise_lifetime_usd"] == 9.5
-    assert summary["par_moteur"]["lead_lag"]["realise_usd"] == 2.0
-    assert summary["par_moteur"]["lead_lag"]["realise_lifetime_usd"] == 10.0
+    assert summary["realise_total_usd"] == -0.5
+    assert summary["realise_session_usd"] == -0.5
+    assert summary["realise_lifetime_usd"] == -0.5
+    assert summary["par_moteur"]["copy_vault"]["realise_usd"] == -0.5
+    assert summary["par_moteur"]["copy_vault"]["realise_lifetime_usd"] == -0.5
 
 
 def test_new_ledger_rows_always_carry_scope(tmp_path: Path) -> None:

@@ -50,8 +50,8 @@ _ALIAS = {
 
 _SOURCE_REF = {
     "HYPERLIQUID": (
-        "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees"
-        "#perps-tier-0-read-2026-07-13"
+        "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees.md"
+        "#perps-fee-tiers"
     ),
     "BINANCE": (
         "https://www.binance.com/en-AU/support/faq/detail/360033544231"
@@ -102,14 +102,14 @@ _MAKER_SOURCE_REF = {
     ),
 }
 
-# The external fee page was read on the date already encoded in ``_SOURCE_REF``.
+# The external fee page was read on the date encoded in ``_SOURCE_TEMPORAL``.
 # A certifiable run must stop treating that observation as fresh after the
 # explicit review deadline. Internal project constants remain bound to their
 # source hash and therefore do not need a wall-clock expiry.
 _SOURCE_TEMPORAL = {
     "HYPERLIQUID": {
-        "observed_at": "2026-07-13T00:00:00Z",
-        "revalidate_after": "2026-10-13T00:00:00Z",
+        "observed_at": "2026-11-28T00:31:22Z",
+        "revalidate_after": "2027-02-26T00:31:22Z",
     },
     "BINANCE": {
         "observed_at": "2026-09-09T00:00:00Z",
@@ -246,10 +246,15 @@ def hypothese_frais_taker(
             certification_eligible=True,
         )
 
+    fallback_reason = (
+        "BASE_PERPS_TIER_ZERO_TAKER_RATE_NO_ACCOUNT_SPECIFIC_DISCOUNT_ASSUMED"
+        if v == "HYPERLIQUID"
+        else "NO_EXPLICIT_OVERRIDE_USE_PREDECLARED_DEFAULT"
+    )
     return _fallback_assumption(
         venue=v,
         value=DEFAUTS_TAKER_BPS[v],
-        reason="NO_EXPLICIT_OVERRIDE_USE_PREDECLARED_DEFAULT",
+        reason=fallback_reason,
         certification_eligible=True,
         source_ref=_SOURCE_REF[v],
     )

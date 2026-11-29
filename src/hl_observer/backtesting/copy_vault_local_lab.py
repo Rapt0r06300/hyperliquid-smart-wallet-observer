@@ -96,6 +96,7 @@ from .copy_vault_preuve_journaliere import (  # noqa: F401
     _daily_lcb,
     _daily_lcb_rank,
     _latest_daily,
+    _paired_daily_comparison_receipt,
     _pnl_uplift_freeze_count,
     _segment_commun_le_plus_profond,
     _train_active_day_mean,
@@ -327,6 +328,7 @@ def _campaign_engine_source_sha256(pipeline: object) -> str:
         "freeze_identity": Path(parameter_hash.__code__.co_filename),
         "safe_release_catalog": Path(load_release_history_audits.__code__.co_filename),
         "entry_reconstruction": Path(entry_loader.__code__.co_filename),
+        "funding_model": Path(__file__).with_name("copy_vault_funding_realise.py"),
     }
     components: list[dict[str, str]] = []
     for name, raw_path in sorted(source_paths.items()):
@@ -337,6 +339,111 @@ def _campaign_engine_source_sha256(pipeline: object) -> str:
             raise ValueError(f"COPY_VAULT_ENGINE_SOURCE_INVALID:{name}")
         components.append({"component": name, "sha256": _sha256(path)})
     return _canonical_json_sha256(components)
+
+
+def _paired_train_comparison_contract(
+    baseline: Mapping[str, Any] | None,
+    candidate: Mapping[str, Any],
+    *,
+    source_catalog_sha256: object,
+    source_asset_inventory_sha256: object,
+    selection_digest: object,
+    engine_source_sha256: object,
+    trial_count: int,
+) -> dict[str, Any] | None:
+    """Bind a TRAIN-only daily comparison to the same current replay inputs.
+
+    This receipt supports exploratory paired analysis only.  It never certifies a
+    challenger, OOS result, forward observation, or champion promotion.
+    """
+    if not isinstance(baseline, Mapping) or not isinstance(candidate, Mapping):
+        return None
+    identity_fields = {
+        "source_catalog_sha256": source_catalog_sha256,
+        "source_asset_inventory_sha256": source_asset_inventory_sha256,
+        "selection_digest": selection_digest,
+        "engine_source_sha256": engine_source_sha256,
+    }
+    if any(
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(char not in "0123456789abcdef" for char in value)
+        for value in identity_fields.values()
+    ) or type(trial_count) is not int or trial_count < 1:
+        return None
+    baseline_stats = baseline.get("calendar_day_statistics")
+    candidate_stats = candidate.get("calendar_day_statistics")
+    if not isinstance(baseline_stats, Mapping) or not isinstance(
+        candidate_stats, Mapping
+    ):
+        return None
+    days = baseline_stats.get("calendar_day_starts_ms")
+    values = baseline_stats.get("calendar_day_net_pnl_usd_exact_decimal")
+    if (
+        baseline_stats.get("status") != "MEASURABLE"
+        or candidate_stats.get("status") != "MEASURABLE"
+        or not isinstance(days, list)
+        or not days
+        or days != candidate_stats.get("calendar_day_starts_ms")
+        or not isinstance(values, list)
+        or len(values) != len(days)
+        or not isinstance(
+            candidate_stats.get("calendar_day_net_pnl_usd_exact_decimal"), list
+        )
+        or len(candidate_stats["calendar_day_net_pnl_usd_exact_decimal"]) != len(days)
+        or baseline.get("start_ms") != candidate.get("start_ms")
+        or baseline.get("end_ms") != candidate.get("end_ms")
+        or baseline.get("eligible") is not True
+        or candidate.get("eligible") is not True
+        or baseline.get("economic_valuation_status") != "MEASURED_OR_NO_SETTLEMENT"
+        or candidate.get("economic_valuation_status") != "MEASURED_OR_NO_SETTLEMENT"
+        or baseline.get("paper_read_only") is not True
+        or candidate.get("paper_read_only") is not True
+        or baseline.get("real_execution") is not False
+        or candidate.get("real_execution") is not False
+    ):
+        return None
+    for segment in (baseline, candidate):
+        funding = segment.get("funding_receipt")
+        if not isinstance(funding, Mapping) or funding.get("status") not in {
+            "MEASURED_ZERO_NO_SETTLEMENT_CROSSED", "MEASURED",
+        }:
+            return None
+    start_ms, end_ms = baseline.get("start_ms"), baseline.get("end_ms")
+    if type(start_ms) is not int or type(end_ms) is not int or end_ms <= start_ms:
+        return None
+    dataset_identity_sha256 = _canonical_json_sha256(identity_fields)
+    # The existing engine fingerprint is a closure over the active evaluation
+    # path. Role-scoped digests retain that complete identity without pretending
+    # that separate cost/execution source manifests already exist.
+    cost_model_sha256 = _canonical_json_sha256({
+        "engine_source_sha256": engine_source_sha256,
+        "identity_scope": "FULL_ACTIVE_ENGINE_SOURCE_CLOSURE",
+        "role": "COST_MODEL",
+    })
+    execution_model_sha256 = _canonical_json_sha256({
+        "engine_source_sha256": engine_source_sha256,
+        "identity_scope": "FULL_ACTIVE_ENGINE_SOURCE_CLOSURE",
+        "role": "EXECUTION_MODEL",
+    })
+    return {
+        "schema_version": "hypersmart.copy_vault_paired_daily_contract.v1",
+        "segment": "train",
+        "dataset_identity_sha256": dataset_identity_sha256,
+        "engine_source_sha256": engine_source_sha256,
+        "cost_model_sha256": cost_model_sha256,
+        "execution_model_sha256": execution_model_sha256,
+        "calendar_day_starts_ms_sha256": _canonical_json_sha256(days),
+        "window_start_ms": start_ms,
+        "window_end_ms": end_ms,
+        "trial_count": trial_count,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "paper_leverage": PAPER_LEVERAGE,
+        "observation_mode": "HISTORICAL_TRAIN_EXPLORATORY",
+        "promotion_eligible": False,
+        "paper_read_only": True,
+        "real_execution": False,
+    }
 
 
 def _number(value: object) -> float:
@@ -3102,6 +3209,10 @@ def run_local_campaign(
                 taux_funding_par_coin=taux_funding_scoring,
                 complete_utc_day_starts_ms=complete_utc_day_starts_ms,
             )
+            baseline_train["comparison_strategy_parameters_sha256"] = (
+                rebased["parameters_sha256"]
+            )
+            baseline_train["comparison_strategy_parameters"] = dict(params)
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             baseline_train = None
             baseline_comparison_basis = "CURRENT_COPY_VAULT_BASELINE_UNMEASURABLE"
@@ -3521,14 +3632,23 @@ def run_local_campaign(
                 ),
                 "exploratory_scoreable_only_family": "CETTE_CAMPAGNE_SEULEMENT_PAS_LE_VERDICT",
                 "data_complete": input_manifest.get("data_complete") is True,
-                "calendar_coverage_status": calendar_coverage_status,
-                "complete_utc_day_count": len(complete_utc_day_starts_ms or []),
-                "calendar_coverage": calendar_coverage,
                 "paper_read_only": True,
                 "real_execution": False,
             }
             frozen_record = None
             if improvement or pnl_uplift_vs_baseline:
+                paired_contract = _paired_train_comparison_contract(
+                    baseline_train,
+                    train,
+                    source_catalog_sha256=source_catalog_sha,
+                    source_asset_inventory_sha256=input_manifest.get(
+                        "source_asset_inventory_sha256"
+                    ),
+                    selection_digest=selection_digest,
+                    engine_source_sha256=engine_source_sha,
+                    trial_count=trial_count,
+                )
+                candidate_freeze = freeze.get("freeze", freeze)
                 frozen_result = {
                     "freeze_created": True,
                     "economically_proven": False,
@@ -3543,6 +3663,19 @@ def run_local_campaign(
                     ),
                     "selected_candidate": freeze,
                     "train": train,
+                    "comparison_contracts": (
+                        {"train": paired_contract} if paired_contract is not None else {}
+                    ),
+                    "comparison_strategy_parameters_sha256": (
+                        candidate_freeze.get("parameters_sha256")
+                        if isinstance(candidate_freeze, Mapping) else None
+                    ),
+                    "comparison_strategy_parameters": (
+                        dict(candidate_freeze.get("parameters") or {})
+                        if isinstance(candidate_freeze, Mapping)
+                        and isinstance(candidate_freeze.get("parameters"), Mapping)
+                        else None
+                    ),
                     "comparison": {
                         "metric": "BONFERRONI_LCB_USD_PER_ACTIVE_TRAIN_DAY",
                         "baseline_score": baseline_score_display,
@@ -3618,7 +3751,21 @@ def run_local_campaign(
                         freeze=freeze.get("freeze", freeze),
                     )
                 )
-                current_for_record = {"train": baseline_train or {}}
+                current_train_for_record = dict(baseline_train or {})
+                current_for_record: dict[str, Any] = {
+                    "train": current_train_for_record,
+                    "comparison_contracts": (
+                        {"train": paired_contract} if paired_contract is not None else {}
+                    ),
+                    "comparison_strategy_parameters_sha256": (
+                        current_train_for_record.get(
+                            "comparison_strategy_parameters_sha256"
+                        )
+                    ),
+                    "comparison_strategy_parameters": (
+                        current_train_for_record.get("comparison_strategy_parameters")
+                    ),
+                }
                 frozen_record = record_frozen_candidate(
                     repository_root, candidate_id, frozen_result, current_for_record
                 )
@@ -3712,13 +3859,10 @@ def run_local_campaign(
             champion_deploye_refuse = "PROVENANCE_EXPLORATOIRE_NON_SAFE"
             say("Champion deploye NON ecrit : provenance exploratoire (corpus local, hors SAFE)")
         elif best is not None:
-            champion_deploye_path = _ecrire_champion_deploye(
-                repository_root,
-                best,
-                extra={
-                    "campaign_config_sha256": campaign_config_sha,
-                    "engine_source_sha256": engine_source_sha,
-                },
+            champion_deploye_refuse = "TRAIN_ONLY_NOT_ECONOMICALLY_VERIFIED"
+            say(
+                "Candidat TRAIN conservé pour comparaison; aucun champion runtime : "
+                "validation indépendante et forward PAPER direct requis"
             )
         return {
             **base,
@@ -3821,7 +3965,6 @@ def run_local_campaign(
             "best_candidate": best,
             "status": "INTERRUPTED",
             "updated_at_utc": datetime.now(UTC).isoformat(),
-            "calendar_coverage": calendar_coverage,
             "paper_read_only": True,
             "real_execution": False,
         })
@@ -3922,13 +4065,52 @@ def evaluate_current_copy_vault(
             "approximation": approximation,
             "economically_proven": False, "paper_read_only": True, "real_execution": False,
         }
-    return {
-        "status": "PROVEN" if result.get("economically_proven") is True else "MEASURED_NOT_PROVEN",
-        "reason": result.get("objective_status"),
+    frozen_candidate = freeze.get("freeze", freeze) if isinstance(freeze, Mapping) else freeze
+    proof_context = {
         "economically_proven": result.get("economically_proven") is True,
+        "status": "PROVEN",
+        "heldout_evaluated": all(
+            isinstance(result.get(name), Mapping)
+            and result[name].get("heldout_evaluated") is True
+            for name in ("validation", "oos", "forward")
+        ),
+        "paper_read_only": True,
+        "real_execution": False,
+        "data_complete": input_manifest.get("data_complete") is True,
+        "paper_capital_usd": PAPER_CAPITAL_USD,
+        "selected_candidate": {"freeze": frozen_candidate},
+        "selection_digest": input_manifest.get("selection_digest"),
+        "source_asset_inventory_sha256": input_manifest.get(
+            "source_asset_inventory_sha256"
+        ),
+        "source_catalog_sha256": input_manifest.get("source_index_sha256"),
+        "engine_source_sha256": result.get("engine_source_sha256"),
+        "campaign_config_sha256": result.get("campaign_config_sha256"),
+        "forward": result.get("forward"),
+        "forward_observation_receipt": result.get("forward_observation_receipt"),
+        "validation": result.get("validation"),
+        "oos": result.get("oos"),
+    }
+    economically_proven = (
+        result.get("economically_proven") is True
+        and _has_complete_economic_proof(proof_context)
+    )
+    return {
+        "status": (
+            "PROVEN" if economically_proven
+            else "MORE_DATA" if result.get("economically_proven") is True
+            else "MEASURED_NOT_PROVEN"
+        ),
+        "reason": (
+            result.get("objective_status")
+            if economically_proven or result.get("economically_proven") is not True
+            else "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+        ),
+        "economically_proven": economically_proven,
         "validation": result.get("validation"),
         "oos": result.get("oos"),
         "forward": result.get("forward"),
+        "forward_observation_receipt": result.get("forward_observation_receipt"),
         "parameters_sha256": result.get("parameters_sha256"),
         "selection_digest": input_manifest.get("selection_digest"),
         "source_asset_inventory_sha256": input_manifest.get(
@@ -4376,6 +4558,19 @@ def _restoration_artifacts_from_train(
     return artifacts
 
 
+def _has_live_forward_observation_receipt(result: Mapping[str, Any]) -> bool:
+    """Reject caller-supplied forward claims until an authoritative producer is wired.
+
+    A self-computed digest detects accidental edits; it does not authenticate the
+    collector, the observation stream, or the PAPER engine. The active local lab
+    currently has no producer that binds those observations to the frozen
+    candidate and canonical PAPER ledger, so accepting any mapping here would
+    allow a fabricated report to promote a runtime champion.
+    """
+    del result
+    return False
+
+
 def _has_complete_economic_proof(result: Mapping[str, Any]) -> bool:
     if (
         result.get("economically_proven") is not True
@@ -4385,6 +4580,7 @@ def _has_complete_economic_proof(result: Mapping[str, Any]) -> bool:
         or result.get("real_execution") is not False
         or result.get("data_complete") is not True
         or decimal_value(result.get("paper_capital_usd")) != Decimal(str(PAPER_CAPITAL_USD))
+        or not _has_live_forward_observation_receipt(result)
     ):
         return False
     for segment_name in ("validation", "oos", "forward"):
@@ -4441,51 +4637,98 @@ def record_frozen_candidate(
     entries.mkdir(parents=True, exist_ok=True)
     if registry.is_symlink() or entries.is_symlink() or ledger.is_symlink() or lock_path.is_symlink():
         raise OSError("COPY_VAULT_IMPROVEMENT_HISTORY_SYMLINKED")
-    baseline_segment, baseline_daily = _latest_daily(current_copy_vault)
-    candidate_segment, candidate_daily = _latest_daily(economic_result)
-    # On compare sur le plus profond segment COMMUN aux deux cotes. Sans cela, deux
-    # profondeurs d evaluation differentes se refusaient mutuellement la comparaison.
-    segment_commun, commun_baseline, commun_candidat = (
-        _segment_commun_le_plus_profond(current_copy_vault, economic_result))
-    comparable = segment_commun is not None
-    if comparable:
-        candidate_segment = segment_commun
-        baseline_daily, candidate_daily = commun_baseline, commun_candidat
-    improvement = candidate_daily - baseline_daily if comparable else None
+    paired_comparison = _paired_daily_comparison_receipt(
+        current_copy_vault, economic_result
+    )
+    comparison_segment = paired_comparison.get("segment")
+    baseline_exact = decimal_value(
+        paired_comparison.get("baseline_daily_mean_net_pnl_usd_exact_decimal")
+    )
+    candidate_exact = decimal_value(
+        paired_comparison.get("candidate_daily_mean_net_pnl_usd_exact_decimal")
+    )
+    improvement_exact = decimal_value(
+        paired_comparison.get("daily_mean_improvement_usd_exact_decimal")
+    )
+    comparable = (
+        paired_comparison.get("status") != "UNMEASURABLE"
+        and isinstance(comparison_segment, str)
+        and baseline_exact is not None
+        and candidate_exact is not None
+        and improvement_exact is not None
+    )
+    if not comparable:
+        comparison_segment = None
+        baseline_daily = None
+        candidate_daily = None
+        improvement = None
+    else:
+        baseline_daily = float_not_above(baseline_exact)
+        candidate_daily = float_not_above(candidate_exact)
+        improvement = float_not_above(improvement_exact)
+        comparable = all(
+            value is not None and math.isfinite(value)
+            for value in (baseline_daily, candidate_daily, improvement)
+        )
+        if not comparable:
+            comparison_segment = None
+            baseline_daily = candidate_daily = improvement = None
+            improvement_exact = None
     comparison = (
         dict(economic_result.get("comparison"))
         if isinstance(economic_result.get("comparison"), Mapping) else {}
     )
-    score_improvement = comparison.get("improvement")
-    try:
-        score_improvement = float(score_improvement) if score_improvement is not None else None
-    except (TypeError, ValueError, OverflowError):
-        score_improvement = None
-    if score_improvement is not None and not math.isfinite(score_improvement):
-        score_improvement = None
-    economic_proven = _has_complete_economic_proof(economic_result)
+    complete_proof_claim = _has_complete_economic_proof(economic_result)
+    economic_proven = (
+        complete_proof_claim
+        and comparable
+        and paired_comparison.get("promotion_eligible") is True
+    )
     classification = (
         "ECONOMICALLY_PROVEN_IMPROVEMENT"
         if economic_proven and improvement is not None and improvement > 0
-        else "CANDIDATE_FROZEN_TRAIN_SCORE_IMPROVEMENT_INCOMPLETE_DATA"
-        if score_improvement is not None and score_improvement > 0 and economic_result.get("data_complete") is not True
-        else "CANDIDATE_FROZEN_TRAIN_SCORE_IMPROVEMENT"
-        if score_improvement is not None and score_improvement > 0
-        else "CANDIDATE_FROZEN_IMPROVEMENT_MEASURED"
-        if improvement is not None and improvement > 0
+        else "CANDIDATE_FROZEN_TRAIN_PAIRED_EXPLORATORY_UPLIFT"
+        if comparable and comparison_segment == "train" and improvement_exact > 0
+        else "CANDIDATE_FROZEN_TRAIN_PAIRED_EXPLORATORY_NO_UPLIFT"
+        if comparable and comparison_segment == "train"
+        else "CANDIDATE_FROZEN_HELDOUT_PAIRED_UPLIFT_NOT_FORWARD_VALIDATED"
+        if comparable and improvement_exact > 0
         else "CANDIDATE_FROZEN_NOT_COMPARABLE"
         if not comparable
         else "CANDIDATE_FROZEN_NO_IMPROVEMENT"
+    )
+    selected_candidate = economic_result.get("selected_candidate")
+    selected_freeze = (
+        selected_candidate.get("freeze")
+        if isinstance(selected_candidate, Mapping) else None
     )
     record: dict[str, Any] = {
         "schema_version": "hypersmart.copy_vault_local_improvement.v2",
         "run_id": str(run_id),
         "family": "copy_vault",
+        "candidate_id": (
+            selected_freeze.get("campaign_id")
+            if isinstance(selected_freeze, Mapping) else None
+        ),
         "classification": classification,
-        "comparison_segment": candidate_segment if comparable else None,
+        "lifecycle_status": (
+            "CHAMPION_VERIFIED" if economic_proven else "CANDIDATE_FROZEN"
+        ),
+        "comparison_segment": comparison_segment,
         "baseline_daily_net_usd": baseline_daily,
         "candidate_daily_net_usd": candidate_daily,
         "improvement_usd_per_day": improvement,
+        "baseline_daily_net_usd_exact_decimal": (
+            format(baseline_exact, "f") if comparable and baseline_exact is not None else None
+        ),
+        "candidate_daily_net_usd_exact_decimal": (
+            format(candidate_exact, "f") if comparable and candidate_exact is not None else None
+        ),
+        "improvement_usd_per_day_exact_decimal": (
+            format(improvement_exact, "f")
+            if comparable and improvement_exact is not None else None
+        ),
+        "paired_comparison": paired_comparison,
         "comparison": comparison,
         "selection_digest": economic_result.get("selection_digest"),
         "source_catalog_sha256": economic_result.get("source_catalog_sha256"),
@@ -4515,8 +4758,56 @@ def record_frozen_candidate(
         "heldout_evaluated": economic_result.get("heldout_evaluated") is True,
         "trial_number": comparison.get("trial_count"),
         "economically_proven": economic_proven,
-        "candidate_status": economic_result.get("status"),
+        "candidate_status": (
+            "MORE_DATA"
+            if economic_result.get("status") == "PROVEN" and not economic_proven
+            else economic_result.get("status")
+        ),
+        "proof_block_reason": (
+            None
+            if economic_proven
+            else "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+            if not _has_live_forward_observation_receipt(economic_result)
+            else "CHALLENGER_COMPARISON_NOT_PROMOTION_ELIGIBLE"
+            if paired_comparison.get("promotion_eligible") is not True
+            else "ECONOMIC_PROOF_GATES_NOT_SATISFIED"
+        ),
         "candidate": economic_result.get("selected_candidate"),
+        "parameters_sha256": (
+            economic_result.get("selected_candidate", {}).get("freeze", {}).get(
+                "parameters_sha256"
+            )
+            if isinstance(economic_result.get("selected_candidate"), Mapping)
+            and isinstance(
+                economic_result.get("selected_candidate", {}).get("freeze"), Mapping
+            ) else None
+        ),
+        "forward": {
+            key: economic_result.get("forward", {}).get(key)
+            for key in (
+                "eligible", "heldout_evaluated", "retuned_on_heldout",
+                "observed_live", "observation_mode", "receipt_sha256",
+            )
+            if isinstance(economic_result.get("forward"), Mapping)
+            and economic_result.get("forward", {}).get(key) is not None
+        },
+        "validation": {
+            key: economic_result.get("validation", {}).get(key)
+            for key in ("eligible", "heldout_evaluated", "retuned_on_heldout")
+            if isinstance(economic_result.get("validation"), Mapping)
+            and economic_result.get("validation", {}).get(key) is not None
+        },
+        "oos": {
+            key: economic_result.get("oos", {}).get(key)
+            for key in ("eligible", "heldout_evaluated", "retuned_on_heldout")
+            if isinstance(economic_result.get("oos"), Mapping)
+            and economic_result.get("oos", {}).get(key) is not None
+        },
+        "forward_observation_receipt": (
+            dict(economic_result["forward_observation_receipt"])
+            if isinstance(economic_result.get("forward_observation_receipt"), Mapping)
+            else None
+        ),
         "proof_gates": {
             segment: {
                 "eligible": (
@@ -4636,6 +4927,20 @@ def record_frozen_candidate(
                         handle.flush()
                         os.fsync(handle.fileno())
                     os.replace(temporary, champion)
+            if should_promote:
+                selected = record.get("candidate")
+                frozen = selected.get("freeze") if isinstance(selected, Mapping) else None
+                parameters = frozen.get("parameters") if isinstance(frozen, Mapping) else None
+                if isinstance(parameters, Mapping):
+                    _ecrire_champion_deploye(
+                        root,
+                        {
+                            "candidate_id": record.get("candidate_id"),
+                            "candidate": dict(parameters),
+                            "parameters_sha256": record.get("parameters_sha256"),
+                        },
+                        verification=record,
+                    )
         except WriterBusy as exc:
             raise RuntimeError("COPY_VAULT_CURRENT_CHAMPION_LOCK_BUSY") from exc
     return record

@@ -6,7 +6,17 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+
+def _validated_alpha(alpha: float) -> float:
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)):
+        raise ValueError("alpha must be finite and in (0, 1)")
+    value = float(alpha)
+    if not math.isfinite(value) or not 0.0 < value < 1.0:
+        raise ValueError("alpha must be finite and in (0, 1)")
+    return value
 
 
 def purge_train_oos_overlap(
@@ -167,11 +177,18 @@ def pbo_all_attempts(
             valid = False
         else:
             try:
-                numeric = [float(value) for value in values]
-            except (TypeError, ValueError):
+                numeric = []
+                for value in values:
+                    if isinstance(value, (bool, str, bytes)):
+                        valid = False
+                        break
+                    numeric.append(float(value))
+            except (TypeError, ValueError, OverflowError):
                 valid = False
             else:
-                if not numeric or not all(math.isfinite(value) for value in numeric):
+                if not valid:
+                    pass
+                elif not numeric or not all(math.isfinite(value) for value in numeric):
                     valid = False
                 elif expected_blocks is None:
                     expected_blocks = len(numeric)
@@ -216,7 +233,32 @@ def calculer_pbo_toutes_les_tentatives(
 def stationary_bootstrap(x: Sequence[float], *, p: float = 0.1, n: int = 1000, seed: int = 7) -> list[list[float]]:
     """Bootstrap STATIONNAIRE : blocs de longueur geometrique (moyenne 1/p), depart aleatoire,
     indices circulaires -> conserve la dependance serielle (contrairement au bootstrap IID)."""
-    m = len(x)
+    if isinstance(p, bool) or not isinstance(p, (int, float)):
+        raise ValueError("p must be finite and in (0, 1]")
+    try:
+        block_restart_probability = float(p)
+    except OverflowError as exc:
+        raise ValueError("p must be finite and in (0, 1]") from exc
+    if not math.isfinite(block_restart_probability) or not 0.0 < block_restart_probability <= 1.0:
+        raise ValueError("p must be finite and in (0, 1]")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError("n must be a positive integer")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("seed must be an integer")
+    if isinstance(x, (str, bytes)):
+        raise ValueError("x must be a finite numeric sequence")
+    values: list[float] = []
+    try:
+        for value in x:
+            if isinstance(value, (bool, str, bytes)):
+                raise ValueError("x must contain only finite numeric values")
+            numeric = float(value)
+            if not math.isfinite(numeric):
+                raise ValueError("x must contain only finite numeric values")
+            values.append(numeric)
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("x must contain only finite numeric values") from exc
+    m = len(values)
     if m == 0:
         return []
     rng = random.Random(seed)
@@ -226,8 +268,8 @@ def stationary_bootstrap(x: Sequence[float], *, p: float = 0.1, n: int = 1000, s
         while len(ech) < m:
             i = rng.randrange(m)
             while True:
-                ech.append(x[i])
-                if len(ech) >= m or rng.random() < p:
+                ech.append(values[i])
+                if len(ech) >= m or rng.random() < block_restart_probability:
                     break
                 i = (i + 1) % m
         out.append(ech[:m])
@@ -259,21 +301,34 @@ def model_confidence_set(pertes_par_modele: Mapping[str, Sequence[float]], *, al
 def alpha_spending(n_looks: int, *, alpha: float = 0.05, methode: str = "pocock") -> list[float]:
     """Bornes d'ARRET OPTIONNEL : depense le budget d'erreur alpha sur n_looks regards (la somme
     des seuils vaut alpha) -> empeche 'regarder N fois et s'arreter quand c'est significatif'."""
-    if n_looks < 1:
-        return []
+    if isinstance(n_looks, bool) or not isinstance(n_looks, int) or n_looks < 1:
+        raise ValueError("n_looks must be a positive integer")
+    alpha = _validated_alpha(alpha)
     if methode in ("bonferroni", "pocock"):
         return [alpha / n_looks] * n_looks
     if methode == "obrien":
         poids = [1.0 / ((k / n_looks) ** 0.5) for k in range(1, n_looks + 1)]
         s = sum(poids)
         return [alpha * w / s for w in poids]
-    raise ValueError("methode inconnue: %s" % methode)
+    raise ValueError(f"methode inconnue: {methode}")
 
 
 def intervalle_conforme(residus_calibration: Sequence[float], *, alpha: float = 0.1) -> dict:
     """Prediction CONFORME split : le quantile (1-alpha) des |residus| de calibration donne une
     demi-largeur a couverture marginale >= 1-alpha, SANS hypothese de distribution."""
-    r = sorted(abs(e) for e in residus_calibration)
+    alpha = _validated_alpha(alpha)
+    residual_values: list[float] = []
+    try:
+        for residual in residus_calibration:
+            if isinstance(residual, (bool, str, bytes)):
+                raise ValueError("calibration residuals must be finite numeric values")
+            value = float(residual)
+            if not math.isfinite(value):
+                raise ValueError("calibration residuals must be finite numeric values")
+            residual_values.append(abs(value))
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("calibration residuals must be finite numeric values") from exc
+    r = sorted(residual_values)
     if not r:
         return {"demi_largeur": None, "couverture_cible": 1 - alpha, "n_calibration": 0}
     n = len(r)

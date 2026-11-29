@@ -70,6 +70,17 @@ def test_same_ms_new_identity_is_causal_but_seen_identity_is_not() -> None:
     assert new_wm.high_water_ids == {"tid:2", "tid:7"}
 
 
+def test_duplicate_identity_inside_one_poll_is_emitted_only_once() -> None:
+    _, wm = partition_forward_fills(LeaderWatermark(), [_fill(1_000, 1)], observed_at_ms=5_000)
+    duplicated = [_fill(2_000, 9), _fill(2_000, 9), _fill(3_000, 10)]
+
+    causal, new_wm = partition_forward_fills(wm, duplicated, observed_at_ms=6_000)
+
+    assert [fill["tid"] for fill in causal] == [9, 10]
+    assert new_wm.high_water_ms == 3_000
+    assert new_wm.high_water_ids == {"tid:10"}
+
+
 def test_fills_older_than_high_water_are_never_causal() -> None:
     _, wm = partition_forward_fills(LeaderWatermark(), [_fill(5_000, 5)], observed_at_ms=10_000)
     causal, _ = partition_forward_fills(wm, [_fill(3_000, 3), _fill(4_000, 4)], observed_at_ms=11_000)
@@ -181,7 +192,8 @@ def test_token_bucket_global_pause_on_429_penalize() -> None:
     tb.penalize()                     # 429 -> pause globale 10 s
     waited = tb.take()
     assert waited >= 10.0             # a bien attendu la pause globale
-    tb.reward(); tb.reward()          # succès -> la pause se résorbe
+    tb.reward()
+    tb.reward()                       # succès -> la pause se résorbe
     assert tb._cooldown_s < 10.0
 
 

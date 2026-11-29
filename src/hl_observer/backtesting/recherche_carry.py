@@ -101,6 +101,12 @@ def chercher_carry(root: str | Path, *, budget_s: float | None = None) -> dict[s
     """Balaie la grille carry et retient les seuils dont le NET MOYEN PAR POSITION est positif, sur
     assez de positions pour ne pas être du bruit. Le net moyen (pas la somme) est la vraie métrique :
     il ne récompense NI le nombre de snapshots NI le hold-le-plus-long. Compatible RECAP."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+    try:
+        require_active_strategy("carry")
+    except ValueError as exc:
+        return {"statut": "DISABLED_BY_SCOPE", "strategie": "carry", "essais": [],
+                "promus": [], "motif": str(exc), "paper_pnl": False, "fail_closed": True}
     scans = charger_scans_carry(root)
     if len(scans) < MIN_SCANS:
         return {"statut": "INSUFFISANT", "strategie": "carry", "essais": [],

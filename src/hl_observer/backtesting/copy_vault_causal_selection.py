@@ -239,13 +239,15 @@ def cluster_metaorders(
             duplicate_events += 1
             continue
         seen.add(event_id)
-        observed_at_ms: int | None = None
-        candidate = _strict_positive_int(raw.get("observed_at_ms"))
         received_at_ms = _strict_positive_int(raw.get("received_at_ms"))
-        if candidate is not None and candidate >= ts_ms:
-            observed_at_ms = candidate
-        elif received_at_ms is not None and received_at_ms >= ts_ms:
-            observed_at_ms = received_at_ms
+        local_receipt_at_ms = _local_receipt_timestamp_ms(raw)
+        if local_receipt_at_ms is not None and local_receipt_at_ms < ts_ms:
+            local_receipt_at_ms = None
+        reported_observed_at_ms = raw.get("observed_at_ms")
+        # `observed_at_ms` is a legacy spelling for local receipt time. When the
+        # canonical receipt exists, it is authoritative and cannot be replaced by
+        # a conflicting timestamp supplied by another field.
+        observed_at_ms = local_receipt_at_ms
         causal_live = (
             causal_live_observation({**raw, "ts_ms": ts_ms})
             and observed_at_ms is not None
@@ -256,6 +258,8 @@ def cluster_metaorders(
             "ts_ms": ts_ms,
             "observed_at_ms": observed_at_ms,
             "received_at_ms": received_at_ms,
+            "local_receipt_at_ms": local_receipt_at_ms,
+            "reported_observed_at_ms": reported_observed_at_ms,
             "causal_forward_eligible": causal_live,
             "direction": direction,
             "action": action,
@@ -286,15 +290,25 @@ def cluster_metaorders(
                 "action": row["action"],
                 "first_fill_ts_ms": row["ts_ms"],
                 "signal_ts_ms": (
-                    row["observed_at_ms"]
+                    row["local_receipt_at_ms"]
                     if row["causal_forward_eligible"]
                     else row["ts_ms"]
                 ),
+                "signal_time_basis": (
+                    "LOCAL_RECEIPT"
+                    if row["causal_forward_eligible"]
+                    else "EXCHANGE_EVENT_TIME_REPLAY_ONLY"
+                ),
+                "leader_notional_semantics": "FULL_METAORDER_AUDIT_ONLY",
                 "signal_source": row.get("source") or "REST_BACKFILL",
                 "causal_forward_eligible": row["causal_forward_eligible"],
                 "last_fill_ts_ms": row["ts_ms"],
+                "first_fill_received_at_ms": row["local_receipt_at_ms"],
+                "last_fill_received_at_ms": row["local_receipt_at_ms"],
                 "fill_count": 0,
                 "leader_notional_usd": 0.0,
+                "leader_notional_usd_at_signal": float(row["taille_usd"]),
+                "move_frac_at_signal": float(row["move_frac"]),
                 "move_frac_audit_sum": 0.0,
                 "member_event_ids": [],
                 "member_events": [],
@@ -312,6 +326,7 @@ def cluster_metaorders(
             )
             active[key] = cluster
         cluster["last_fill_ts_ms"] = row["ts_ms"]
+        cluster["last_fill_received_at_ms"] = row["local_receipt_at_ms"]
         cluster["fill_count"] += 1
         cluster["leader_notional_usd"] += float(row["taille_usd"])
         cluster["move_frac_audit_sum"] += float(row["move_frac"])
@@ -330,6 +345,8 @@ def cluster_metaorders(
             "ts_ms": row["ts_ms"],
             "observed_at_ms": row["observed_at_ms"],
             "received_at_ms": row.get("received_at_ms"),
+            "local_receipt_at_ms": row.get("local_receipt_at_ms"),
+            "reported_observed_at_ms": row.get("reported_observed_at_ms"),
             "source": row.get("source") or "REST_BACKFILL",
             "causal_forward_eligible": row["causal_forward_eligible"],
             "action": row["action"],
@@ -341,12 +358,26 @@ def cluster_metaorders(
             "source_manifest_verified": row.get("source_manifest_verified") is True,
             "source_replay_compatible": row.get("source_replay_compatible") is True,
             "taille_usd": float(row["taille_usd"]),
+            "move_frac": float(row["move_frac"]),
             "cumulative_leader_notional_usd": cluster["leader_notional_usd"],
         })
     completed.extend(active.values())
 
     for cluster in completed:
         cluster["leader_notional_usd"] = round(cluster["leader_notional_usd"], 8)
+        cluster["metaorder_total_notional_usd"] = cluster["leader_notional_usd"]
+        receipt_times = [
+            _strict_positive_int(member.get("local_receipt_at_ms"))
+            for member in cluster["member_events"]
+        ]
+        cluster["aggregate_available_at_ms"] = (
+            max(value for value in receipt_times if value is not None)
+            if receipt_times and all(value is not None for value in receipt_times)
+            else None
+        )
+        cluster["leader_notional_usd_at_signal"] = round(
+            float(cluster["leader_notional_usd_at_signal"]), 8
+        )
         cluster["move_frac_audit_sum"] = round(cluster["move_frac_audit_sum"], 10)
         cluster["source_evidence_refs"].sort(
             key=lambda item: (item["event_ts_ms"], item["dataset_id"], item["event_id"])

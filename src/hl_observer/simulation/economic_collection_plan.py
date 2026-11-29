@@ -156,6 +156,24 @@ def _temporal_progress(temporal: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _campaign_proof_complete(campaign: Mapping[str, Any]) -> bool:
+    """A proof is complete on strict positive net, independent of the old daily reference."""
+
+    status = campaign.get("objective_status")
+    binding = _mapping(campaign.get("economic_binding"))
+    eligible_net = _number(campaign.get("eligible_net_pnl_usd"))
+    proof = _mapping(campaign.get("proof_economics"))
+    proof_net = _number(proof.get("net_pnl_usd"))
+    return bool(
+        status in {"ATTEINT", "POSITIF_SOUS_REPERE"}
+        and eligible_net is not None
+        and eligible_net > 0.0
+        and proof_net is not None
+        and proof_net > 0.0
+        and binding.get("ready") is True
+    )
+
+
 def _copy_state(
     campaign: Mapping[str, Any],
     raw: Mapping[str, Any],
@@ -218,7 +236,7 @@ def _copy_state(
     causal_metaorders = _integer(causal.get("causal_protocol_metaorders"))
     closed = _integer(campaign.get("closed_positions"))
     schema_ready = raw.get("schema_version") == "hypersmart.copy_vault_executable_campaign.v1"
-    objective_met = campaign.get("objective_status") == "ATTEINT"
+    objective_met = _campaign_proof_complete(campaign)
     measured_negative = bool(
         closed > 0
         and temporal_progress["oos_valid"]
@@ -303,6 +321,7 @@ def _copy_state(
             (data_only or v5_data_only) and collector_protocol_ready is not False
         ),
         "objective_status": campaign.get("objective_status"),
+        "proof_complete": objective_met,
         "objective_reasons": list(campaign.get("objective_reasons") or []),
         "freeze": _freeze(campaign),
         "progress": {
@@ -684,13 +703,13 @@ def build_collection_plan(
         {
             collector
             for row in families
-            if row["objective_status"] != "ATTEINT"
+            if row.get("proof_complete") is not True
             and row.get("collection_actionable") is True
             for collector in row["required_collectors"]
         }
     )
-    goal_complete = all(row["objective_status"] == "ATTEINT" for row in families)
-    unmet = [row for row in families if row["objective_status"] != "ATTEINT"]
+    goal_complete = all(row.get("proof_complete") is True for row in families)
+    unmet = [row for row in families if row.get("proof_complete") is not True]
     collection_surface = _collection_surface(collector_state)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -701,8 +720,11 @@ def build_collection_plan(
         "paper_observer_active": True,
         "cloud_revenue_simulation": False,
         "starting_capital_usd_per_family": STARTING_CAPITAL_USD,
-        "target_net_usd_per_family": TARGET_NET_USD_PER_DAY,
-        "goal_complete": goal_complete,
+        "target_net_usd_per_family": TARGET_NET_USD_PER_DAY,  # legacy display field
+        "reference_target_net_usd_per_family": TARGET_NET_USD_PER_DAY,
+        "target_is_gate": False,
+        "current_campaign_proof_complete": goal_complete,
+        "goal_complete": goal_complete,  # backwards-compatible alias; not a terminal research stop
         "all_software_pipelines_ready": all(
             row["software_pipeline_ready"] for row in families
         ),
@@ -717,8 +739,9 @@ def build_collection_plan(
             "tools\\run_economic_objective_campaigns.py"
         ),
         "promotion_rule": (
-            f"every active family must independently have >= +{TARGET_NET_USD_PER_DAY:g} USD reconciled net, positive "
-            "purged OOS, positive true post-freeze forward, liquidatable evidence and placebo beaten"
+            "positive causal net after all required costs, positive purged OOS, positive true "
+            "post-freeze forward, liquidatable evidence and placebo beaten; historical +5 USD/day "
+            "reference only, never a gate"
         ),
     }
 
@@ -727,7 +750,7 @@ def render_collection_plan(plan: Mapping[str, Any]) -> str:
     lines = [
         "# Reprise des campagnes economiques",
         "",
-        f"- Objectif global termine : **{plan.get('goal_complete')}**",
+        f"- Preuve economique de la campagne courante complete : **{plan.get('current_campaign_proof_complete')}**",
         f"- Logiciels de preuve prets : **{plan.get('all_software_pipelines_ready')}**",
         "- Seules des donnees futures manquent : "
         f"**{plan.get('safe_to_claim_future_data_required_only')}**",

@@ -1,27 +1,48 @@
-"""ALPHA N — REPLAY = FORWARD : UN SEUL pipeline canonique end-to-end, utilisé À L'IDENTIQUE en replay
-(batch rejoué) et en forward (streaming live). Le résultat ne dépend PAS du mode.
+"""Harnais technique isolé de parité replay/forward pour le pipeline PAPER Copy-Vault.
 
-Chaîne : CanonicalEvent → state → signal → gate → PaperIntent → CausalExec → Fill → Ledger → Scoreboard.
+Ce module exerce son propre `PipelineCanonique` et ne lance pas le runtime de production.
+Le runtime en dépôt passe par `strategies.fusion_runtime` et
+`paper_trading.fusion_paper_engine_adapter`; une parité ici n'est ni un replay de marché,
+ni une preuve économique, ni la validation de cette chaîne active.
 
-Ne DUPLIQUE rien : réutilise `ops.paper_canonique` (PaperIntent = contrat d'intention unique, strategie_autorisee
-= gate de scope, remplir_partiellement = fill causal sans look-ahead) et applique la MÊME politique de filtrage
-causal que `research.replay_consistency` (dédup / hors-ordre / carnet périmé), mais en streaming. Les vérificateurs
-`replay_consistency.deterministe / prefix_stable` prouvent l'invariant replay=forward.
+Le harnais réutilise `ops.paper_canonique` (`PaperIntent`, le gate de scope et
+`remplir_partiellement`) et teste sa parité interne replay/forward. Le reçu marque
+explicitement la portée `ISOLATED_TECHNICAL_HARNESS` et `production_runtime_executed=false`.
 
 Sécurité : `PaperIntent` et `remplir_partiellement` sont paper_only (real_execution=False). 0 réseau, 0 ordre réel.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
 import math
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from numbers import Real
+from typing import Any
 
+from hl_observer.backtesting.copy_vault_protocol import (
+    MAX_GROSS_EXPOSURE_USD,
+    NOTIONAL_USD,
+    canonical_copy_vault_coin,
+)
 from hl_observer.ops.paper_canonique import (
-    PaperIntent, ScopeViolation, remplir_partiellement, strategie_autorisee,
+    PaperIntent,
+    ScopeViolation,
+    remplir_partiellement,
+    strategie_autorisee,
 )
 
 _REQUIS = ("seq", "ts_ms", "coin", "mid")
 _E2E_STAGES = ("SAFE", "WALLET", "SIGNAL", "RISK", "PAPER", "LEDGER", "OOS")
+
+
+def _nombre_reel_fini(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        return None
+    try:
+        converted = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return converted if math.isfinite(converted) else None
 
 
 def paper_pipeline_safety_receipt(result: object) -> dict[str, object]:
@@ -85,11 +106,12 @@ def build_copy_vault_e2e_receipt(
     oos_manifest_sha256: str,
     source_release: str,
 ) -> dict[str, Any]:
-    """Audit the real Copy-Vault paper chain without certifying economics.
+    """Exercise the isolated technical harness without claiming production or economics.
 
     Every event must carry non-empty lineage references for SAFE, wallet,
-    signal, risk, PAPER, ledger and OOS.  The function then executes the same
-    canonical pipeline in replay and forward mode.  Missing provenance,
+    signal, risk, PAPER, ledger and OOS. The function executes this module's
+    harness in replay and forward mode; it does not invoke the production runtime.
+    Missing provenance,
     non-finite values, a real-execution flag or a parity mismatch returns an
     honest non-closure verdict; no fill, PnL or order is fabricated.
     """
@@ -103,6 +125,9 @@ def build_copy_vault_e2e_receipt(
         errors.append("SOURCE_RELEASE_MISSING")
     prepared: list[dict[str, Any]] = []
     for index, raw in enumerate(events):
+        if not isinstance(raw, Mapping):
+            errors.append(f"EVENT_{index}_INVALID")
+            continue
         refs = raw.get("stage_refs")
         if not isinstance(refs, Mapping):
             errors.append(f"EVENT_{index}_STAGE_REFS_MISSING")
@@ -114,10 +139,8 @@ def build_copy_vault_e2e_receipt(
             errors.append(f"EVENT_{index}_SOURCE_NOT_SAFE")
         if raw.get("real_execution") is True:
             errors.append(f"EVENT_{index}_REAL_EXECUTION_FORBIDDEN")
-        try:
-            valid_mid = raw.get("mid") is not None and math.isfinite(float(raw.get("mid")))
-        except (TypeError, ValueError, OverflowError):
-            valid_mid = False
+        mid = _nombre_reel_fini(raw.get("mid"))
+        valid_mid = mid is not None and mid > 0.0
         if not valid_mid:
             errors.append(f"EVENT_{index}_MID_INVALID")
         prepared.append(dict(raw))
@@ -133,6 +156,8 @@ def build_copy_vault_e2e_receipt(
             "errors": sorted(set(errors)),
             "paper_only": True,
             "real_execution": False,
+            "evidence_scope": "ISOLATED_TECHNICAL_HARNESS",
+            "production_runtime_executed": False,
         }
 
     forward = executer_forward(prepared)
@@ -142,7 +167,7 @@ def build_copy_vault_e2e_receipt(
         errors.append("REPLAY_FORWARD_PARITY_MISMATCH")
     return {
         "verdict": "PROVEN_TECHNICAL" if parity else "REJECTED",
-        "closure_allowed": parity,
+        "closure_allowed": False,
         "economic_verdict": "UNMEASURABLE",
         "stages": list(_E2E_STAGES),
         "event_count": len(prepared),
@@ -155,6 +180,8 @@ def build_copy_vault_e2e_receipt(
         "errors": sorted(set(errors)),
         "paper_only": True,
         "real_execution": False,
+        "evidence_scope": "ISOLATED_TECHNICAL_HARNESS",
+        "production_runtime_executed": False,
     }
 
 
@@ -162,9 +189,18 @@ class PipelineCanonique:
     """Exécuteur causal, incrémental. `consommer(event)` traite UN événement (forward) ; `rejouer` boucle
     exactement sur la même méthode (replay). Aucune décision ne dépend du futur (prefix-stable par construction)."""
 
-    def __init__(self, *, notional_usd: float = 500.0, seuil_net_bps: float = 0.0, fee_bps: float = 9.0,
+    def __init__(self, *, notional_usd: float = NOTIONAL_USD, seuil_net_bps: float = 0.0, fee_bps: float = 9.0,
                  book_max_age_ms: float = 5000.0) -> None:
-        self.notional_usd = float(notional_usd)
+        if isinstance(notional_usd, bool) or not isinstance(notional_usd, (Real, Decimal)):
+            raise ValueError("PAPER_NOTIONAL_OUTSIDE_CONTRACT")
+        try:
+            normalized_notional = float(notional_usd)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("PAPER_NOTIONAL_OUTSIDE_CONTRACT") from exc
+        if (not math.isfinite(normalized_notional) or normalized_notional <= 0.0
+                or normalized_notional > MAX_GROSS_EXPOSURE_USD):
+            raise ValueError("PAPER_NOTIONAL_OUTSIDE_CONTRACT")
+        self.notional_usd = normalized_notional
         self.seuil = float(seuil_net_bps)
         self.fee_bps = float(fee_bps)
         self.book_max_age_ms = float(book_max_age_ms)
@@ -178,14 +214,37 @@ class PipelineCanonique:
         self._n_fills = 0
         self._fill_ratios: list[float] = []
 
+    @staticmethod
+    def _nombre_reel_fini(value: object) -> float | None:
+        return _nombre_reel_fini(value)
+
     # ── CanonicalEvent : champs requis présents + seq numérique (sinon SCHEMA, jamais exploité en douce) ──
     def _canonical(self, e: Mapping[str, Any]) -> dict[str, Any] | None:
         seq = e.get("seq")
-        if any(e.get(c) is None for c in _REQUIS) or isinstance(seq, bool) or not isinstance(seq, (int, float)):
+        ts_ms, coin = e.get("ts_ms"), e.get("coin")
+        mid = self._nombre_reel_fini(e.get("mid"))
+        book_ts = e.get("book_ts_ms")
+        edge = e.get("edge_bps")
+        edge_value = self._nombre_reel_fini(edge) if edge is not None else None
+        side = e.get("side")
+        depth = e.get("depth")
+        depth_value = self._nombre_reel_fini(depth) if depth is not None else None
+        book = e.get("book")
+        if (
+            type(seq) is not int or seq < 0
+            or type(ts_ms) is not int or ts_ms <= 0
+            or not isinstance(coin, str) or not coin.strip()
+            or mid is None or mid <= 0
+            or (book_ts is not None and (type(book_ts) is not int or book_ts < 0))
+            or (edge is not None and edge_value is None)
+            or (side is not None and (type(side) is not int or side not in (1, -1)))
+            or (depth is not None and (depth_value is None or depth_value < 0))
+            or (book is not None and not isinstance(book, (list, tuple)))
+        ):
             return None
-        return {"seq": seq, "ts_ms": int(e["ts_ms"]), "coin": str(e["coin"]).upper(), "mid": float(e["mid"]),
-                "book_ts_ms": e.get("book_ts_ms"), "strategy": e.get("strategy"), "side": e.get("side"),
-                "edge_bps": e.get("edge_bps"), "book": e.get("book"), "depth": e.get("depth")}
+        return {"seq": seq, "ts_ms": ts_ms, "coin": canonical_copy_vault_coin(coin), "mid": mid,
+                "book_ts_ms": book_ts, "strategy": e.get("strategy"), "side": side,
+                "edge_bps": edge_value, "book": book, "depth": depth_value}
 
     # ── même politique causale que replay_consistency.filtre_evenements, en streaming ──
     def _causal(self, c: Mapping[str, Any]) -> tuple[str, bool]:
@@ -194,8 +253,12 @@ class PipelineCanonique:
             return ("DUPLICATE", False)
         if self._dernier_seq is not None and s < self._dernier_seq:
             return ("ORDERING", False)
-        if c["book_ts_ms"] is not None and (c["ts_ms"] - float(c["book_ts_ms"])) > self.book_max_age_ms:
-            return ("STALE", False)
+        book_ts = c["book_ts_ms"]
+        if book_ts is not None:
+            if book_ts > c["ts_ms"]:
+                return ("FUTURE_BOOK", False)
+            if (c["ts_ms"] - book_ts) > self.book_max_age_ms:
+                return ("STALE", False)
         return ("OK", True)
 
     def _log(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -229,7 +292,8 @@ class PipelineCanonique:
             intent = PaperIntent(strategy=c["strategy"], coin=c["coin"], side=int(c["side"]),
                                  notional_usd=self.notional_usd, signal_observable_at_ms=c["ts_ms"])
         except (ScopeViolation, ValueError) as exc:
-            return self._log({"seq": c["seq"], "decision": "NO_TRADE", "raison": "INTENT_REFUSE:%s" % type(exc).__name__})
+            return self._log({"seq": c["seq"], "decision": "NO_TRADE",
+                              "raison": f"INTENT_REFUSE:{type(exc).__name__}"})
         self._n_intents += 1
         # CausalExec / Fill : marche le carnet de l'événement (aucun look-ahead)
         niveaux = c["book"] or [(c["mid"], float(c["depth"]) if c["depth"] is not None else self.notional_usd)]

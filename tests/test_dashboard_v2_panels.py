@@ -24,7 +24,7 @@ def test_ui4_truth_every_field_comes_from_canonical_status():
     html = _page()
     # la page interroge le status canonique et lit ses champs (pas de valeur en dur)
     assert "/api/simulation/status" in html
-    for field in ("net_pnl_usdt", "equity_usdt", "positions", "fusion_runtime", "paper_ledger", "funding_arb"):
+    for field in ("net_pnl_usdt", "equity_usdt", "positions", "fusion_runtime", "paper_ledger", "DISABLED_BY_SCOPE"):
         assert field in html, f"champ canonique absent de l'UI: {field}"
     # le contrat de champs est exporté pour vérification croisée
     assert "positions" in CANONICAL_STATUS_FIELDS and "fusion_runtime" in CANONICAL_STATUS_FIELDS

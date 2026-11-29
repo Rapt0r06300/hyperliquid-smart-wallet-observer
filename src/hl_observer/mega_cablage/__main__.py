@@ -8,7 +8,8 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from hl_observer.mega_cablage.runner import run_mega_cablage, format_mega_cablage_run
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD
+from hl_observer.mega_cablage.runner import format_mega_cablage_run, run_mega_cablage
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -17,8 +18,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Runner paper du meta-cablage des pepites 201-300 (dry-run only, 0 ordre reel).")
     ap.add_argument("--from-logs", type=str, default=None,
                     help="Dossier ou fichier .jsonl d'evenements replay a rejouer.")
-    ap.add_argument("--equity", type=float, default=100.0, help="Notre equity de depart (USDC).")
-    ap.add_argument("--notional-max", type=float, default=500.0, help="Plafond notional par ordre (USDC).")
+    ap.add_argument("--equity", type=float, default=PAPER_EQUITY_USD,
+                    help="Notre equity de depart (USDC).")
+    ap.add_argument("--notional-max", type=float, default=MAX_GROSS_EXPOSURE_USD,
+                    help="Plafond contractuel de notionnel brut (USDC).")
     ap.add_argument("--fee-bps", type=float, default=4.5, help="Frais taker en bps.")
     ap.add_argument("--leader-equity", type=float, default=None,
                     help="Equity leader par defaut (modelisation) si absente des logs.")

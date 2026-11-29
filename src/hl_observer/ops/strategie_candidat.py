@@ -40,7 +40,7 @@ INCONNU = "?"
 
 #: normalisation des libellés vus dans les données (le firehose et l'historique varient).
 _ALIAS = {
-    "copy": "copy", "carry": "carry",
+    "copy": "copy", "copy_vault": "copy", "carry": "carry",
     "arbitrage": "arbitrage", "funding_arb": "arbitrage", "triangular": "arbitrage",
 }
 #: champs distinctifs de chaque stratégie (mesurés sur les vrais candidats).

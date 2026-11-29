@@ -16,9 +16,10 @@ Pure / read-only: no network here; the caller supplies measured timestamps.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from math import isfinite
 from statistics import median
-from typing import Sequence
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,14 +39,37 @@ class ClockOffsetEstimate:
     trusted: bool              # whether it is safe to use for age correction
 
 
+def _finite_nonnegative_ms(value: object) -> float | None:
+    """Parse a clock sample without allowing NaN, infinity, booleans, or negative time."""
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(parsed) or parsed < 0.0:
+        return None
+    return parsed
+
+
 def estimate_clock_offset(samples: Sequence[ClockSample]) -> ClockOffsetEstimate:
-    """NTP-style estimate. Picks the offset from the lowest-delay samples (most accurate)."""
+    """Estimate offset from valid NTP samples; malformed measurements are never trusted.
+
+    The local receive time must not precede the local send time. Non-finite inputs are
+    especially dangerous here: NaN otherwise survives sorting and can yield a trusted,
+    NaN-valued correction that bypasses ordinary skew comparisons.
+    """
     rows = []
     for s in samples:
-        delay = float(s.t1_local_recv_ms) - float(s.t0_local_send_ms)
-        if delay < 0:
+        t0 = _finite_nonnegative_ms(getattr(s, "t0_local_send_ms", None))
+        server = _finite_nonnegative_ms(getattr(s, "t_server_ms", None))
+        t1 = _finite_nonnegative_ms(getattr(s, "t1_local_recv_ms", None))
+        if t0 is None or server is None or t1 is None or t1 < t0:
             continue
-        theta = ((float(s.t_server_ms) - float(s.t0_local_send_ms)) + (float(s.t_server_ms) - float(s.t1_local_recv_ms))) / 2.0
+        delay = t1 - t0
+        theta = ((server - t0) + (server - t1)) / 2.0
+        if not isfinite(delay) or not isfinite(theta):
+            continue
         rows.append((delay, theta))
     if not rows:
         return ClockOffsetEstimate(0.0, 0.0, None, 0, "none", False)
@@ -72,11 +96,23 @@ def estimate_offset_one_way(pairs: Sequence[tuple[float, float]]) -> ClockOffset
     The minimum observed value approaches ``-offset`` only when transit -> 0, so it is a
     bound, not a point estimate. Reported as untrusted; do not use to inflate freshness.
     """
-    diffs = [float(local_recv) - float(server_send) for server_send, local_recv in pairs]
+    diffs: list[float] = []
+    for pair in pairs:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            continue
+        server_send = _finite_nonnegative_ms(pair[0])
+        local_recv = _finite_nonnegative_ms(pair[1])
+        if server_send is None or local_recv is None:
+            continue
+        difference = local_recv - server_send
+        if isfinite(difference):
+            diffs.append(difference)
     if not diffs:
         return ClockOffsetEstimate(0.0, 0.0, None, 0, "none", False)
     floor = min(diffs)
     spread = max(diffs) - floor
+    if not isfinite(spread):
+        return ClockOffsetEstimate(0.0, 0.0, None, 0, "none", False)
     # floor ~= -offset + min_transit  =>  offset ~= -floor (minus a positive transit term).
     return ClockOffsetEstimate(
         offset_ms=round(-floor, 3),

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from hl_observer.backtesting.copy_vault_executable import PROTOCOL_NAME
+from hl_observer.backtesting.copy_vault_executable import PROTOCOL_NAME, protocol_signature
 from hl_observer.economics.assumptions import EconomicRunMode
 from hl_observer.economics.families import (
     build_copy_vault_contract,
@@ -20,6 +20,7 @@ from hl_observer.simulation.economic_campaigns import (
     build_cross_campaign,
     build_lead_lag_campaign,
     dataset_provenance,
+    find_oldest_parameter_freeze,
     freeze_or_reuse_parameters,
     freeze_parameters,
     freeze_train_selected_parameters,
@@ -37,6 +38,29 @@ def test_dataset_provenance_names_partial_hash_honestly(tmp_path: Path) -> None:
     assert len(result["dataset_fingerprint"]) == 64
     assert result["files"][0]["fingerprint_method"] == "FULL_SHA256"
     assert result["files"][1] == {"path": "missing.jsonl", "exists": False}
+
+
+def test_protocole_copy_vault_v9_ne_reutilise_pas_un_gel_v8(tmp_path: Path) -> None:
+    freeze_parameters(
+        tmp_path,
+        "copy_vault",
+        {
+            "calibration_protocol": "copy_vault_executable_walk_forward_v8_explicit_l2_gap_identity",
+            "paper_read_only": True,
+            "real_execution": False,
+        },
+        {"dataset_fingerprint": "historical"},
+        campaign_id="old-v8-freeze",
+        frozen_at_ms=1_000,
+    )
+
+    reusable = find_oldest_parameter_freeze(
+        tmp_path,
+        "copy_vault",
+        required_parameters=protocol_signature(),
+    )
+
+    assert reusable is None
 
 
 def test_frozen_dataset_audit_allows_only_exact_full_hash_matches(tmp_path: Path) -> None:

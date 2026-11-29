@@ -42,3 +42,10 @@ def test_gold_notionnel_sans_faux_zero(tmp_path):
     notio = {r["symbole"]: r["notionnel"] for r in relu}
     assert notio["BTCUSDT"] == 30000.0 and notio["ETHUSDT"] == 6000.0
     assert notio["XRPUSDT"] is None   # entree manquante -> None, jamais 0
+
+
+def test_date_timestamp_utc_est_stable_en_secondes_et_millisecondes():
+    assert ms._date_de_ts(1720000000) == "2024-07-03"
+    assert ms._date_de_ts(1720000000000) == "2024-07-03"
+    assert ms._date_de_ts("2024-07-03T23:59:59Z") == "2024-07-03"
+    assert ms._date_de_ts("timestamp-invalide") == "unknown"

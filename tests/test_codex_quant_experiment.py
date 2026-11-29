@@ -18,7 +18,7 @@ from hl_observer.research.experiment_protocol import (
     write_summary_atomic,
 )
 from tools import outils_recherche
-from tools.codex_quant_experiment import run_experiment
+from tools.codex_quant_experiment import _suggested_verdict, run_experiment
 
 
 def spec_payload() -> dict:
@@ -50,6 +50,21 @@ def test_spec_validates_and_signature_is_deterministic() -> None:
     second = ExperimentSpec.from_mapping(deepcopy(spec_payload()))
     assert first.signature() == second.signature()
     assert len(first.signature()) == 64
+
+
+def test_experiment_runner_preserves_blocked_missing_data_verdict() -> None:
+    verdict, reasons = _suggested_verdict(
+        {"disponible": True, "lance": True, "trials_termines": 1},
+        {
+            "metrics": {
+                "candidate_verdict": "BLOCKED",
+                "candidate_reasons": ["TRAIN_DATA_UNAVAILABLE"],
+            }
+        },
+    )
+
+    assert verdict == "BLOCKED"
+    assert reasons == ["TRAIN_DATA_UNAVAILABLE"]
 
 
 def test_candidate_champion_requires_oos_paths():
@@ -100,6 +115,25 @@ def test_run_experiment_rejects_manually_constructed_disabled_spec_before_writin
         run_experiment(spec, runtime_root=tmp_path, current_sha="a" * 40)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_train_only_discovery_evaluator_rejects_forward_spec_before_compute_or_writes(
+    monkeypatch, tmp_path: Path
+) -> None:
+    spec = replace(
+        ExperimentSpec.from_mapping(spec_payload()),
+        evaluator="tools.copy_vault_discovery_evaluator:evaluate",
+        phase="forward",
+    )
+    monkeypatch.setattr(
+        "tools.codex_quant_experiment._configure_cpu_first_local_compute",
+        lambda: pytest.fail("phase mismatch must be rejected before changing compute policy"),
+    )
+
+    with pytest.raises(SpecValidationError, match="TRAIN-only.*train_search"):
+        run_experiment(spec, runtime_root=tmp_path / "experiments", current_sha="a" * 40)
+
+    assert not (tmp_path / "experiments").exists()
 
 
 @pytest.mark.parametrize(

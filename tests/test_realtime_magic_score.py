@@ -1,3 +1,4 @@
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.copying.realtime_magic_score import (
     RealtimeCopyRiskConfig,
     RealtimeCopyScoreInput,
@@ -30,13 +31,13 @@ def test_realtime_magic_score_accepts_fresh_measurable_edge_for_local_simulation
     # EDGE FABRIQUE (2026-07-11) : par DEFAUT le bot refuse un edge non empirique.
     # Ce test exerce l'ANCIEN chemin (edge invente) -> mode A/B EXPLICITE.
     monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
-    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "10")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
     score = score_realtime_copy_candidate(_input())
 
     assert score.accepted
     assert score.edge_remaining_bps is not None
     assert score.edge_remaining_bps >= 25.0
-    assert score.simulated_notional_usdt == RealtimeCopyRiskConfig().starting_equity_usdt * RealtimeCopyRiskConfig().max_risk_fraction * 10.0  # 350 USDT paper base, 10x stress
+    assert score.simulated_notional_usdt == 5.0
     assert score.decision == "ACCEPT_LOCAL_SIMULATION"
 
 
@@ -46,6 +47,45 @@ def test_realtime_magic_score_rejects_unmeasurable_edge():
     assert not score.accepted
     assert score.edge_remaining_bps is None
     assert "EDGE_UNMEASURABLE" in score.refusal_reasons
+
+
+def test_realtime_magic_score_fails_closed_on_leverage_override(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "3")
+
+    score = score_realtime_copy_candidate(_input())
+
+    assert not score.accepted
+    assert score.simulated_notional_usdt == 0.0
+    assert "PAPER_LEVERAGE_CONTRACT_VIOLATION" in score.refusal_reasons
+
+
+def test_realtime_magic_score_uses_remaining_equity_after_loss(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+
+    score = score_realtime_copy_candidate(
+        _input(available_equity_usdt=4.0),
+        config=RealtimeCopyRiskConfig(base_risk_fraction=0.20, max_risk_fraction=0.20),
+    )
+
+    assert not score.accepted
+    assert score.simulated_notional_usdt == 0.0
+    assert "MAX_EXPOSURE_REACHED" in score.refusal_reasons
+
+
+def test_realtime_magic_score_refuses_non_contract_starting_equity(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+
+    score = score_realtime_copy_candidate(
+        _input(),
+        config=RealtimeCopyRiskConfig(starting_equity_usdt=PAPER_EQUITY_USD - 1.0),
+    )
+
+    assert not score.accepted
+    assert score.simulated_notional_usdt == 0.0
+    assert "PAPER_CAPITAL_CONTRACT_VIOLATION" in score.refusal_reasons
 
 
 def test_realtime_magic_score_rejects_stale_signal():
@@ -154,8 +194,11 @@ def test_realtime_magic_score_caps_position_size_against_small_leader_trade(monk
     # EDGE FABRIQUE (2026-07-11) : par DEFAUT le bot refuse un edge non empirique.
     # Ce test exerce l'ANCIEN chemin (edge invente) -> mode A/B EXPLICITE.
     monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
-    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "10")
-    score = score_realtime_copy_candidate(_input(leader_notional_usdt=12.0))
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    score = score_realtime_copy_candidate(
+        _input(leader_notional_usdt=12.0),
+        config=RealtimeCopyRiskConfig(base_risk_fraction=0.20, max_risk_fraction=0.20),
+    )
 
     assert score.accepted
     assert score.simulated_notional_usdt == 12.0

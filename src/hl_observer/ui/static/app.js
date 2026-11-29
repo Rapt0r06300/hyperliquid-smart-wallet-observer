@@ -53,6 +53,22 @@ function formatBalance(value) {
   return `$${number.toFixed(2)}`;
 }
 
+function optionalMoney(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function formatOptionalUsd(value) {
+  const number = optionalMoney(value);
+  return number === null ? "Indisponible" : formatUsd(number);
+}
+
+function formatOptionalBalance(value) {
+  const number = optionalMoney(value);
+  return number === null ? "Indisponible" : formatBalance(number);
+}
+
 function formatClockMs(value) {
   const number = Number(value || 0);
   if (!number) return "-";
@@ -179,19 +195,22 @@ async function getSimulationOverviewPayload() {
       no_testnet_executor: true,
       counts: {},
       equity: {
-        current_pnl_usdc: 0,
-        current_equity_usdt: 1000,
-        unrealized_pnl_usdc: 0,
-        realized_pnl_usdc: 0,
+        valuation_status: "UNAVAILABLE",
+        current_pnl_usdc: null,
+        current_equity_usdt: null,
+        open_exposure_usdt: null,
+        free_equity_usdt: null,
+        unrealized_pnl_usdc: null,
+        realized_pnl_usdc: null,
         source: "waiting_for_local_api"
       },
       bot_simulation: { events: [], open_positions: [], reproduced_entries: 0, reproduced_exits: 0, refused: 0 },
       pnl_consistency: {
-        ok: true,
-        status: "OK",
-        recomputed_total_pnl_usdc: 0,
-        recomputed_equity_usdt: 1000,
-        display_note: "Solde en attente: 1000 USDT + 0 gain/perte."
+        ok: null,
+        status: "UNAVAILABLE",
+        recomputed_total_pnl_usdc: null,
+        recomputed_equity_usdt: null,
+        display_note: "En attente d’un cours frais; le solde total n’est pas calculable."
       },
       loss_diagnostics: {
         current_session_pnl_usdc: 0,
@@ -562,12 +581,25 @@ function renderSimulationOverview(payload) {
   const pnlConsistency = payload.pnl_consistency || {};
   const lossDiagnostics = payload.loss_diagnostics || {};
   const decisionLogPnl = payload.decision_log_pnl || {};
+  const valuationUnavailable = payload.equity_valuation_status === "UNAVAILABLE"
+    || equity.valuation_status === "UNAVAILABLE";
+  const sessionPnl = valuationUnavailable ? null : equity.current_pnl_usdc;
+  const currentEquity = valuationUnavailable ? null : equity.current_equity_usdt;
+  const unrealizedPnl = valuationUnavailable ? null : equity.unrealized_pnl_usdc;
+  const openExposure = valuationUnavailable ? null : equity.open_exposure_usdt;
+  const freeEquity = valuationUnavailable
+    ? null
+    : (equity.free_equity_usdt ?? (() => {
+      const balance = optionalMoney(currentEquity);
+      const exposure = optionalMoney(openExposure);
+      return balance !== null && exposure !== null ? balance - exposure : null;
+    })());
   const metrics = [
-    ["Gain/perte session", formatUsd(equity.current_pnl_usdc ?? 0)],
-    ["Solde fictif actuel", `${formatBalance(equity.current_equity_usdt ?? 1000)} USDT`],
-    ["Gain/perte encaisse", formatUsd(equity.realized_pnl_usdc ?? 0)],
-    ["Gain/perte en cours", formatUsd(equity.unrealized_pnl_usdc ?? 0)],
-    ["Capital utilise", `${formatBalance(equity.open_exposure_usdt ?? 0)} / libre ${formatBalance(equity.free_equity_usdt ?? 1000)}`],
+    ["Gain/perte session", formatOptionalUsd(sessionPnl)],
+    ["Solde fictif actuel", `${formatOptionalBalance(currentEquity)} USDT`],
+    ["Gain/perte encaisse", formatOptionalUsd(equity.realized_pnl_usdc)],
+    ["Gain/perte en cours", formatOptionalUsd(unrealizedPnl)],
+    ["Capital utilise", `${formatOptionalBalance(openExposure)} / libre ${formatOptionalBalance(freeEquity)}`],
     ["Journal (anciens runs, hors session)", `${formatUsd(decisionLogPnl.closed_log_event_pnl_usdc ?? 0)} / ${Number(decisionLogPnl.events || 0)} evts`]
   ];
   summary.innerHTML = metrics.map(([label, value]) => `
@@ -595,10 +627,12 @@ function renderSimulationOverview(payload) {
     const connectionWarning = payload.connection_warning
       ? `<div class="simulation-live-pill red"><span>Connexion</span><strong>${escapeHtml(payload.connection_warning)}</strong></div>`
       : "";
-    const pnlControlClass = pnlConsistency.ok === false ? "red" : "green";
-    const pnlControlText = pnlConsistency.ok === false
-      ? `a verifier :: ecart ${formatUsd(pnlConsistency.pnl_delta_usdc || 0)}`
-      : "OK :: solde = 1000 + gains/pertes";
+    const pnlControlClass = pnlConsistency.ok === false ? "red" : (valuationUnavailable ? "orange" : "green");
+    const pnlControlText = valuationUnavailable
+      ? "Indisponible :: aucun cours frais pour valoriser toutes les positions"
+      : pnlConsistency.ok === false
+        ? `a verifier :: ecart ${formatOptionalUsd(pnlConsistency.pnl_delta_usdc)}`
+        : "OK :: solde verifie avec le capital de depart et les PnL connus";
     liveStrip.innerHTML = `
       <div class="simulation-live-pill ${liveStale ? "red" : "green"}">
         <span>Etat simple</span>
@@ -781,10 +815,10 @@ function renderSimulationOverview(payload) {
     <div class="feed-line"><span class="cyan">[PIPELINE]</span> wallets vus ${escapeHtml(pipeline.wallets_seen_from_public_ws || 0)} -> promus ${escapeHtml(pipeline.wallets_promoted_for_info_followup || 0)} -> leaders uniques ${escapeHtml(pipeline.leaders_loaded_unique || 0)} -> deltas ${escapeHtml(pipeline.leader_deltas_analyzed || 0)} -> consensus 4s ${escapeHtml(pipeline.fresh_consensus_groups_4s || 0)} -> entrees acceptees ${escapeHtml(pipeline.local_entries_accepted || 0)}</div>
     <div class="feed-line"><span class="${freshCoverage.readiness === "SIMULATION_INPUT_READY" ? "green" : "orange"}">[DONNEES FRAICHES]</span> leaders actifs ${escapeHtml(freshCoverage.fresh_top_wallets || 0)} / ${escapeHtml(freshCoverage.selected_top_wallets || 0)} :: prix frais ${escapeHtml(freshCoverage.fresh_market_snapshots || 0)} :: deltas frais ${escapeHtml(freshCoverage.fresh_position_deltas || 0)} :: ouvertures fraiches ${escapeHtml(freshCoverage.fresh_entry_deltas || 0)}</div>
     <div class="feed-line"><span class="cyan">[AUTO]</span> ${escapeHtml(autopilot.job_a || "leaderboard")} -> ${escapeHtml(autopilot.job_b || "copy_loop")} -> ${escapeHtml(autopilot.job_c || "reports")} :: reproduction ${escapeHtml(autopilot.position_reproduction || "paper research only")}</div>
-    <div class="feed-line"><span class="cyan">[CAPITAL]</span> depart ${escapeHtml(formatBalance(equity.starting_equity_usdt || 200))} USDT :: actuel ${escapeHtml(formatBalance(equity.current_equity_usdt || 200))} USDT</div>
-    <div class="feed-line"><span class="cyan">[CAPITAL UTILISE]</span> positions ouvertes ${escapeHtml(formatBalance(equity.open_exposure_usdt || 0))} :: capital disponible ${escapeHtml(formatBalance(equity.free_equity_usdt ?? 1000))} :: part utilisee ${escapeHtml(Number(equity.open_exposure_pct || 0).toFixed(2))}%</div>
-    <div class="feed-line"><span class="cyan">[PNL]</span> source ${escapeHtml(equity.source || "local")} :: gain/perte realise ${escapeHtml(formatUsd(equity.realized_pnl_usdc || 0))} :: gain/perte ouvert ${escapeHtml(formatUsd(equity.unrealized_pnl_usdc || 0))} :: couts ${escapeHtml(formatUsd(equity.bot_costs_paid_usdc || 0))}</div>
-    <div class="feed-line"><span class="${pnlConsistency.ok === false ? "red" : "green"}">[CONTROLE SOLDE]</span> ${escapeHtml(pnlConsistency.display_note || "Solde controle localement.")} :: gain/perte recalcule ${escapeHtml(formatUsd(pnlConsistency.recomputed_total_pnl_usdc || 0))} :: solde recalcule ${escapeHtml(formatBalance(pnlConsistency.recomputed_equity_usdt || equity.current_equity_usdt || 1000))}</div>
+    <div class="feed-line"><span class="cyan">[CAPITAL]</span> depart ${escapeHtml(formatOptionalBalance(equity.starting_equity_usdt))} USDT :: actuel ${escapeHtml(formatOptionalBalance(currentEquity))} USDT</div>
+    <div class="feed-line"><span class="cyan">[CAPITAL UTILISE]</span> positions ouvertes ${escapeHtml(formatOptionalBalance(openExposure))} :: capital disponible ${escapeHtml(formatOptionalBalance(freeEquity))} :: part utilisee ${escapeHtml(optionalMoney(equity.open_exposure_pct)?.toFixed(2) ?? "Indisponible")}%</div>
+    <div class="feed-line"><span class="cyan">[PNL]</span> source ${escapeHtml(equity.source || "local")} :: gain/perte realise ${escapeHtml(formatOptionalUsd(equity.realized_pnl_usdc))} :: gain/perte ouvert ${escapeHtml(formatOptionalUsd(unrealizedPnl))} :: couts ${escapeHtml(formatOptionalUsd(equity.bot_costs_paid_usdc))}</div>
+    <div class="feed-line"><span class="${pnlConsistency.ok === false ? "red" : (valuationUnavailable ? "orange" : "green")}">[CONTROLE SOLDE]</span> ${escapeHtml(pnlConsistency.display_note || "Solde controle localement.")} :: gain/perte recalcule ${escapeHtml(formatOptionalUsd(valuationUnavailable ? null : pnlConsistency.recomputed_total_pnl_usdc))} :: solde recalcule ${escapeHtml(formatOptionalBalance(valuationUnavailable ? null : pnlConsistency.recomputed_equity_usdt))}</div>
     <div class="feed-line"><span class="${Number(decisionLogPnl.closed_log_event_pnl_usdc || 0) < 0 ? "red" : "green"}">[JOURNAL DECISIONS]</span> historique local ${escapeHtml(formatUsd(decisionLogPnl.closed_log_event_pnl_usdc || 0))} sur ${escapeHtml(decisionLogPnl.events || 0)} evenements :: scope separe de la session fraiche</div>
     <div class="feed-line"><span class="${Number((lossDiagnostics.current_session_pnl_usdc || 0)) < 0 ? "red" : "green"}">[DIAGNOSTIC PERTES]</span> negatifs ${escapeHtml(lossDiagnostics.negative_events || 0)} / positifs ${escapeHtml(lossDiagnostics.positive_events || 0)} :: retard ${escapeHtml(Number(lossDiagnostics.stale_ratio || 0).toFixed(2))} :: couts ${escapeHtml(formatUsd(lossDiagnostics.costs_paid_usdc || 0))}</div>
     <div class="feed-line"><span class="orange">[REGLAGE]</span> ${escapeHtml(((lossDiagnostics.recommendations || [])[0]) || "Continuer a collecter des deltas frais; ne jamais inventer de gain.")}</div>

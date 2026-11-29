@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.experimental import invariants as INV
 from hl_observer.ops.canonical_paper_intent_chain import (
     fill_vers_position_ledger_open,
@@ -22,7 +23,11 @@ from hl_observer.ops.canonical_paper_intent_chain import (
     ordre_vers_fill_ledger,
 )
 from hl_observer.ops.paper_canonique import STRATEGIES_ACTIVES
-from hl_observer.strategies.active_scope import strategy_scope_refusal
+from hl_observer.strategies.active_scope import (
+    authoritative_strategy_scope,
+    strategy_can_materialize,
+    strategy_scope_refusal,
+)
 
 MODE = "EXPERIMENTAL_PAPER"
 VERSION = "v2"
@@ -31,7 +36,8 @@ POSITIONS_RELPATH = Path("runtime") / "data" / f"experimental_paper_{VERSION}_po
 STATUS_RELPATH = Path("runtime") / "data" / f"experimental_paper_{VERSION}_status.json"
 SESSION_POINTER_RELPATH = Path("runtime") / "data" / "sessions" / "COURANTE.json"
 
-BUDGET_TOTAL_USD = 100.0
+# Compatibilité de l'API historique, alimentée par l'unique source contractuelle.
+BUDGET_TOTAL_USD = PAPER_EQUITY_USD
 AGE_MAX_SIGNAL_MS = 30_000.0
 MIN_EDGE_NET_BPS = 12.0
 MIN_ROI_ANNUEL_NET_PCT = 15.0
@@ -39,7 +45,7 @@ MIN_PNL_ATTENDU_USD = 0.25
 LIMITES: dict[str, dict[str, float]] = {
     "cross_venue": {"max_positions": 6, "max_notional_usd": 300.0, "notional_usd": 50.0},
     "lead_lag": {"max_positions": 4, "max_notional_usd": 200.0, "notional_usd": 50.0},
-    "copy_vault": {"max_positions": 4, "max_notional_usd": 100.0, "notional_usd": 50.0},
+    "copy_vault": {"max_positions": 4, "max_notional_usd": PAPER_EQUITY_USD, "notional_usd": 50.0},
 }
 MOTEURS = tuple(LIMITES)
 STRATEGIE_PAR_MOTEUR = {
@@ -47,6 +53,7 @@ STRATEGIE_PAR_MOTEUR = {
     "lead_lag": "lead_lag",
     "copy_vault": "copy_vault",
 }
+_KNOWN_STRATEGY_FAMILIES = frozenset(entry.family for entry in authoritative_strategy_scope())
 
 
 def moteurs_actifs() -> tuple[str, ...]:
@@ -117,6 +124,133 @@ def _gross_budget_used(store: dict[str, Any]) -> float:
     )
 
 
+def _lire_ledger_economique(root: str | Path) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Read the isolated paper ledger strictly before using it for capital decisions."""
+    path = _p(root, LEDGER_RELPATH)
+    try:
+        contenu = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], None
+    except OSError:
+        return None, "CAPITAL_LEDGER_UNTRUSTED"
+    rows: list[dict[str, Any]] = []
+    for line in contenu.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (TypeError, ValueError):
+            return None, "CAPITAL_LEDGER_UNTRUSTED"
+        if not isinstance(row, dict):
+            return None, "CAPITAL_LEDGER_UNTRUSTED"
+        rows.append(row)
+    return rows, None
+
+
+def _ledger_family(row: dict[str, Any]) -> str | None:
+    values = [row.get(key) for key in ("canonical_strategy", "strategie") if row.get(key) is not None]
+    if not values:
+        return None
+    normalized = []
+    for value in values:
+        token = str(value).strip().lower()
+        normalized.append(STRATEGIE_PAR_MOTEUR.get(token, token))
+    if len(set(normalized)) != 1 or normalized[0] not in _KNOWN_STRATEGY_FAMILIES:
+        return None
+    return normalized[0]
+
+
+def _realized_copy_vault(rows: list[dict[str, Any]]) -> tuple[float | None, str | None]:
+    realized = 0.0
+    for row in rows:
+        if row.get("kind") not in ("CLOSE", "REDUCE"):
+            continue
+        family = _ledger_family(row)
+        value = row.get("realized_net_pnl_usdc", row.get("realized_usd"))
+        if family is None or not INV.est_fini(value):
+            return None, "CAPITAL_LEDGER_UNTRUSTED"
+        if family == "copy_vault":
+            realized += float(value)
+    if not INV.est_fini(realized):
+        return None, "CAPITAL_LEDGER_UNTRUSTED"
+    return round(realized, 6), None
+
+
+def _copy_vault_positions(store: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        position for position in (store.get("ouvertes") or {}).values()
+        if isinstance(position, dict)
+        and STRATEGIE_PAR_MOTEUR.get(str(position.get("moteur") or "")) == "copy_vault"
+        and position.get("type_pnl") == "directional"
+    ]
+
+
+def _reconcilier_positions(rows: list[dict[str, Any]], store: dict[str, Any]) -> dict[str, Any]:
+    from hl_observer.experimental.reconciliation_paper import auditer_positions_ouvertes
+
+    return auditer_positions_ouvertes(rows, _copy_vault_positions(store))
+
+
+def _available_copy_vault_capital(
+    store: dict[str, Any], root: str | Path | None,
+) -> tuple[float | None, str | None]:
+    if root is None:
+        return None, "CAPITAL_CONTEXT_REQUIRED"
+    rows, error = _lire_ledger_economique(root)
+    if error or rows is None:
+        return None, error or "CAPITAL_LEDGER_UNTRUSTED"
+    reconciliation = _reconcilier_positions(rows, store)
+    if reconciliation.get("coherent") is not True:
+        return None, "CAPITAL_LEDGER_STATE_MISMATCH"
+    realized, error = _realized_copy_vault(rows)
+    if error or realized is None:
+        return None, error or "CAPITAL_LEDGER_UNTRUSTED"
+    try:
+        active_positions = [
+            position for position in (store.get("ouvertes") or {}).values()
+            if isinstance(position, dict)
+            and STRATEGIE_PAR_MOTEUR.get(str(position.get("moteur") or "")) == "copy_vault"
+            and position.get("type_pnl") == "directional"
+        ]
+        gross_open = sum(_gross_exposure_for_position(position) for position in active_positions)
+        entry_costs_open = 0.0
+        for position in active_positions:
+            remaining = position.get("entry_cost_remaining_usd")
+            if remaining is None:
+                remaining = position.get("cout_entree_usd")
+            if remaining is None or not INV.est_fini(remaining) or float(remaining) < 0:
+                return None, "CAPITAL_POSITION_UNTRUSTED"
+            entry_costs_open += float(remaining)
+    except (TypeError, ValueError, OverflowError):
+        return None, "CAPITAL_POSITION_UNTRUSTED"
+    if not INV.est_fini(gross_open) or gross_open < 0 or not INV.est_fini(entry_costs_open):
+        return None, "CAPITAL_POSITION_UNTRUSTED"
+    remaining_capital = BUDGET_TOTAL_USD + realized - gross_open - entry_costs_open
+    if not INV.est_fini(remaining_capital):
+        return None, "CAPITAL_POSITION_UNTRUSTED"
+    return max(0.0, round(remaining_capital, 6)), None
+
+
+def _materialization_scope_reason(sig: Signal) -> str | None:
+    if sig.moteur not in STRATEGIE_PAR_MOTEUR:
+        return "MOTEUR_INCONNU"
+    family = STRATEGIE_PAR_MOTEUR[sig.moteur]
+    if not strategy_can_materialize(family):
+        return strategy_scope_refusal(family)
+    if family != "copy_vault" or sig.type_pnl != "directional":
+        return "STRATEGY_SCOPE_BLOCKED_NON_DIRECTIONAL_COPY_VAULT"
+    return None
+
+
+def _require_copy_vault_position(pos: dict[str, Any]) -> None:
+    moteur = str(pos.get("moteur") or "")
+    family = STRATEGIE_PAR_MOTEUR.get(moteur)
+    if family is None or not strategy_can_materialize(family):
+        raise ValueError(f"DISABLED_BY_SCOPE:{strategy_scope_refusal(family or moteur)}")
+    if family != "copy_vault" or pos.get("type_pnl") != "directional":
+        raise ValueError("DISABLED_BY_SCOPE:STRATEGY_SCOPE_BLOCKED_NON_DIRECTIONAL_COPY_VAULT")
+
+
 def charger_store(root: str | Path = ".") -> dict[str, Any]:
     try:
         d = json.loads(_p(root, POSITIONS_RELPATH).read_text(encoding="utf-8"))
@@ -138,6 +272,9 @@ def sauver_store(root: str | Path, store: dict[str, Any]) -> None:
 
 def _ledger(root: str | Path, row: dict[str, Any]) -> None:
     """Append-only EXP avec identité de session/lane/cohorte obligatoire."""
+    if (row.get("kind") in {"OPEN", "CLOSE", "REDUCE"}
+            and (_ledger_family(row) != "copy_vault" or row.get("type_pnl") != "directional")):
+        raise ValueError("DISABLED_BY_SCOPE:EXPERIMENTAL_LEDGER_COPY_VAULT_ONLY")
     p = _p(root, LEDGER_RELPATH)
     p.parent.mkdir(parents=True, exist_ok=True)
     row = {
@@ -163,12 +300,17 @@ def _positions_moteur(store: dict, moteur: str) -> list[dict]:
 CLOCK_SKEW_TOL_MS = 2_000.0
 
 
-def admettre(sig: Signal, store: dict, *, now_ms: float, mode: str = "experimental_paper") -> tuple[bool, str | None]:
-    if sig.moteur not in LIMITES:
-        return False, "MOTEUR_INCONNU"
-    strategy = STRATEGIE_PAR_MOTEUR[sig.moteur]
-    if strategy not in STRATEGIES_ACTIVES:
-        return False, strategy_scope_refusal(strategy)
+def admettre(
+    sig: Signal,
+    store: dict,
+    *,
+    now_ms: float,
+    mode: str = "experimental_paper",
+    root: str | Path | None = ".",
+) -> tuple[bool, str | None]:
+    scope_reason = _materialization_scope_reason(sig)
+    if scope_reason is not None:
+        return False, scope_reason
     ok_num, motif_num = INV.valider_signal(sig)
     if not ok_num:
         return False, motif_num
@@ -201,8 +343,12 @@ def admettre(sig: Signal, store: dict, *, now_ms: float, mode: str = "experiment
         return False, "LIMITE_POSITIONS_MOTEUR"
     if sum(float(p.get("notional_usd") or 0.0) for p in ouvertes) + float(sig.notional_usd) > lim["max_notional_usd"]:
         return False, "LIMITE_NOTIONAL_MOTEUR"
+    available_capital, capital_error = _available_copy_vault_capital(store, root)
+    if capital_error is not None or available_capital is None:
+        return False, capital_error or "CAPITAL_LEDGER_UNTRUSTED"
     gross_incoming = _gross_exposure_for_signal(sig)
-    if _gross_budget_used(store) + gross_incoming > BUDGET_TOTAL_USD + 1e-9:
+    entry_cost_usd = _cout_usd(float(sig.cout_entree_bps), float(sig.notional_usd))
+    if gross_incoming + entry_cost_usd > available_capital + 1e-9:
         return False, "BUDGET_GLOBAL_DEPASSE"
     return True, None
 
@@ -213,6 +359,9 @@ def _nouveau_position_id(moteur: str, coin: str, now_ms: float) -> str:
 
 
 def ouvrir(sig: Signal, store: dict, root: str | Path, *, now_ms: float) -> dict:
+    accepted, refusal = admettre(sig, store, now_ms=now_ms, root=root)
+    if not accepted:
+        raise ValueError(f"PAPER_ADMISSION_REFUSED:{refusal or 'UNKNOWN'}")
     cle = f"{sig.moteur}:{sig.coin.upper()}"
     notional0 = float(sig.notional_usd)
     gross0 = _gross_exposure_for_signal(sig)
@@ -328,6 +477,7 @@ def pnl_courant_usd(pos: dict, *, mark: float | None = None, base_courant_bps: f
 def sortir(pos: dict, store: dict, root: str | Path, *, prix_sortie: float | None,
            cout_sortie_bps: float, raison: str, now_ms: float,
            base_courant_bps: float | None = None) -> dict:
+    _require_copy_vault_position(pos)
     courante = store.get("ouvertes", {}).get(pos.get("id"))
     if courante is None or courante.get("position_id") != pos.get("position_id"):
         return {"coin": pos.get("coin"), "moteur": pos.get("moteur"), "realized_usd": 0.0,
@@ -340,7 +490,8 @@ def sortir(pos: dict, store: dict, root: str | Path, *, prix_sortie: float | Non
     store["ouvertes"].pop(pos["id"], None)
     _ledger(root, {"kind": "CLOSE", "position_id": pos.get("position_id"),
                    "canonical_position_id": pos.get("canonical_position_id"), "strategie": pos["moteur"],
-                   "coin": pos["coin"], "realized_net_pnl_usdc": realized, "prix_sortie": prix_sortie,
+                   "coin": pos["coin"], "type_pnl": pos["type_pnl"],
+                   "realized_net_pnl_usdc": realized, "prix_sortie": prix_sortie,
                    "cout_sortie_bps": float(cout_sortie_bps), "raison": raison,
                    "notional_ferme_usd": round(notional_ferme, 6),
                    "gross_exposure_fermee_usd": round(_gross_exposure_for_position(pos), 6),
@@ -356,6 +507,7 @@ def reduire(pos: dict, store: dict, root: str | Path, *, notional_ferme_usd: flo
             cout_sortie_bps: float, raison: str, now_ms: float, entry_cost_allocated_usd: float = 0.0,
             exit_cost_usd: float = 0.0, leader_szi_applied: float | None = None,
             snapshot_ts: float | None = None, snapshot_id=None) -> dict:
+    _require_copy_vault_position(pos)
     old_notional = float(pos.get("notional_usd") or 0.0)
     # Calculer l'exposition AVANT de modifier le résidu : les anciennes positions sans champ
     # gross_exposure_usd doivent conserver leur multiplicateur historique (2x cross-venue, 1x directionnel).
@@ -378,6 +530,7 @@ def reduire(pos: dict, store: dict, root: str | Path, *, notional_ferme_usd: flo
         pos["last_vault_snapshot_id"] = snapshot_id
     _ledger(root, {"kind": "REDUCE", "position_id": pos.get("position_id"),
                    "canonical_position_id": pos.get("canonical_position_id"), "strategie": pos["moteur"],
+                   "type_pnl": pos["type_pnl"],
                    "coin": pos["coin"], "realized_net_pnl_usdc": round(float(realized_usd), 6),
                    "realized_usd": round(float(realized_usd), 6),
                    "notional_ferme_usd": round(float(notional_ferme_usd), 6),
@@ -393,6 +546,7 @@ def reduire(pos: dict, store: dict, root: str | Path, *, notional_ferme_usd: flo
 
 def sortir_deux_jambes(pos: dict, store: dict, root: str | Path, *, jambes: list[dict], raison: str,
                        now_ms: float) -> dict:
+    _require_copy_vault_position(pos)
     courante = store.get("ouvertes", {}).get(pos.get("id"))
     if courante is None or courante.get("position_id") != pos.get("position_id"):
         return {"coin": pos.get("coin"), "moteur": pos.get("moteur"), "realized_usd": 0.0,
@@ -418,55 +572,65 @@ def sortir_deux_jambes(pos: dict, store: dict, root: str | Path, *, jambes: list
 
 
 def resume(root: str | Path = ".") -> dict[str, Any]:
-    """Résumé séparant strictement PnL de session et PnL lifetime."""
+    """Résumé EXP isolé aux positions et résultats Copy-Vault traçables."""
     store = charger_store(root)
     current_session = _session_id(root)
-    par_moteur: dict[str, dict[str, float]] = {
-        m: {"positions": 0, "realise_usd": 0.0, "realise_session_usd": 0.0, "realise_lifetime_usd": 0.0}
-        for m in MOTEURS
-    }
-    for p in store["ouvertes"].values():
-        m = p.get("moteur")
-        if m in par_moteur:
-            par_moteur[m]["positions"] += 1
-    realized_lifetime = 0.0
-    realized_session = 0.0
-    try:
-        for line in _p(root, LEDGER_RELPATH).read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-            except ValueError:
+    copy_positions = [
+        p for p in store["ouvertes"].values()
+        if isinstance(p, dict) and p.get("moteur") == "copy_vault" and p.get("type_pnl") == "directional"
+    ]
+    rows, ledger_error = _lire_ledger_economique(root)
+    capital_reconciliation = None
+    realized_lifetime: float | None = None
+    realized_session: float | None = None
+    if rows is not None and ledger_error is None:
+        capital_reconciliation = _reconcilier_positions(rows, store)
+        if capital_reconciliation.get("coherent") is not True:
+            ledger_error = "CAPITAL_LEDGER_STATE_MISMATCH"
+    if rows is not None and ledger_error is None:
+        lifetime = 0.0
+        session = 0.0
+        for row in rows:
+            if row.get("kind") not in ("CLOSE", "REDUCE"):
                 continue
-            if r.get("kind") not in ("CLOSE", "REDUCE"):
+            family = _ledger_family(row)
+            value = row.get("realized_net_pnl_usdc", row.get("realized_usd"))
+            if family is None or not INV.est_fini(value):
+                ledger_error = "CAPITAL_LEDGER_UNTRUSTED"
+                break
+            if family != "copy_vault":
                 continue
-            v = float(r.get("realized_net_pnl_usdc") or 0.0)
-            realized_lifetime += v
-            strategy = r.get("strategie")
-            if strategy in par_moteur:
-                par_moteur[strategy]["realise_lifetime_usd"] += v
-            row_session = str(r.get("session_id") or "")
+            value = float(value)
+            lifetime += value
+            row_session = str(row.get("session_id") or "")
             belongs = row_session == current_session or (current_session == "UNSCOPED" and not row_session)
             if belongs:
-                realized_session += v
-                if strategy in par_moteur:
-                    par_moteur[strategy]["realise_session_usd"] += v
-    except OSError:
-        import logging as _lg
-        _lg.getLogger(__name__).debug("ledger experimental indisponible", exc_info=True)
-    for values in par_moteur.values():
-        values["realise_usd"] = round(values["realise_session_usd"], 6)
-        values["realise_session_usd"] = round(values["realise_session_usd"], 6)
-        values["realise_lifetime_usd"] = round(values["realise_lifetime_usd"], 6)
+                session += value
+        if ledger_error is None:
+            realized_lifetime = round(lifetime, 6)
+            realized_session = round(session, 6)
+    if ledger_error is not None:
+        realized_lifetime = None
+        realized_session = None
+    per_copy_vault = {
+        "positions": len(copy_positions),
+        "realise_usd": realized_session,
+        "realise_session_usd": realized_session,
+        "realise_lifetime_usd": realized_lifetime,
+    }
     return {
         "mode": MODE,
         "lane": "EXP",
         "session_id": current_session,
-        "positions_ouvertes": len(store["ouvertes"]),
-        "realise_total_usd": round(realized_session, 6),
-        "realise_session_usd": round(realized_session, 6),
-        "realise_lifetime_usd": round(realized_lifetime, 6),
-        "par_moteur": par_moteur,
-        "gross_exposure_open_usd": round(_gross_budget_used(store), 6),
+        "strategy_scope": "COPY_VAULT_ONLY",
+        "capital_status": "TRUSTED" if ledger_error is None else ledger_error,
+        "capital_reconciliation": capital_reconciliation,
+        "positions_ouvertes": len(copy_positions),
+        "realise_total_usd": realized_session,
+        "realise_session_usd": realized_session,
+        "realise_lifetime_usd": realized_lifetime,
+        "par_moteur": {"copy_vault": per_copy_vault},
+        "gross_exposure_open_usd": round(sum(_gross_exposure_for_position(p) for p in copy_positions), 6),
         "budget_total_usd": BUDGET_TOTAL_USD,
         "real_execution": False,
     }

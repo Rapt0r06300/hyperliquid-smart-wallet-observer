@@ -8,9 +8,12 @@ look-ahead) ; (3) un log rejoué AVEC artefacts (doublons / hors-ordre / carnet 
 import sys
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
+from hl_observer.backtesting.copy_vault_protocol import MAX_GROSS_EXPOSURE_USD, NOTIONAL_USD  # noqa: E402
 from hl_observer.ops import paper_pipeline_e2e as PP  # noqa: E402
 from hl_observer.research import replay_consistency as RC  # noqa: E402
 
@@ -66,7 +69,7 @@ def test_fix44_replay_avec_artefacts_donne_les_memes_fills():
 def test_fix44_gate_scope_et_edge_et_zero_ordre_reel():
     # famille hors scope actif -> NO_TRADE (SCOPE) ; edge sous le coût -> NO_TRADE (EDGE_TROP_FAIBLE)
     evs = [
-        {"seq": 1, "ts_ms": 0, "coin": "BTC", "mid": 100.0, "strategy": "carry", "side": 1, "edge_bps": 50.0},
+        {"seq": 1, "ts_ms": 1, "coin": "BTC", "mid": 100.0, "strategy": "carry", "side": 1, "edge_bps": 50.0},
         {"seq": 2, "ts_ms": 1, "coin": "BTC", "mid": 100.0, "strategy": "copy_vault", "side": 1, "edge_bps": 5.0},
         {"seq": 3, "ts_ms": 2, "coin": "BTC", "mid": 100.0, "strategy": "copy_vault", "side": 1, "edge_bps": 40.0},
     ]
@@ -77,3 +80,74 @@ def test_fix44_gate_scope_et_edge_et_zero_ordre_reel():
     assert raisons[3][0] == "FILL"
     fills = [d for d in p.decisions if d["decision"] == "FILL"]
     assert all(f["intent"]["paper_only"] and not f["intent"]["real_execution"] for f in fills)  # 0 ordre réel
+
+
+def test_intention_du_harnais_paper_respecte_le_notionnel_canonique():
+    pipeline = PP.PipelineCanonique()
+
+    assert pipeline.notional_usd == NOTIONAL_USD
+    assert pipeline.notional_usd <= MAX_GROSS_EXPOSURE_USD
+
+
+@pytest.mark.parametrize("notional", [100.01, 0.0, -1.0, float("nan"), float("inf"), True, "50"])
+def test_harnais_paper_refuse_un_notionnel_hors_contrat(notional):
+    with pytest.raises(ValueError, match="PAPER_NOTIONAL_OUTSIDE_CONTRACT"):
+        PP.PipelineCanonique(notional_usd=notional)
+
+
+def test_harnais_paper_refuse_un_carnet_horodate_dans_le_futur():
+    event = {
+        "seq": 1,
+        "ts_ms": 1_000,
+        "coin": "BTC",
+        "mid": 100.0,
+        "book_ts_ms": 1_001,
+        "book": [(100.0, 1_000.0)],
+        "strategy": "copy_vault",
+        "side": 1,
+        "edge_bps": 30.0,
+    }
+
+    result = PP.executer_forward([event])
+
+    assert result.decisions[0]["decision"] == "NO_TRADE"
+    assert result.decisions[0]["raison"] == "FUTURE_BOOK"
+
+
+def test_harnais_paper_preserve_le_symbole_natif_case_sensitive():
+    event = {
+        "seq": 1,
+        "ts_ms": 1_000,
+        "coin": "kPEPE",
+        "mid": 0.01,
+        "strategy": "copy_vault",
+        "side": 1,
+        "edge_bps": 30.0,
+    }
+
+    result = PP.executer_forward([event])
+
+    assert result.decisions[0]["decision"] == "FILL"
+    assert result.decisions[0]["intent"]["coin"] == "kPEPE"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("seq", 1.0), ("ts_ms", "1000"), ("ts_ms", True), ("mid", float("nan")), ("mid", True)],
+)
+def test_harnais_paper_refuse_horodatages_et_prix_mal_types(field, value):
+    event = {
+        "seq": 1,
+        "ts_ms": 1_000,
+        "coin": "BTC",
+        "mid": 100.0,
+        "strategy": "copy_vault",
+        "side": 1,
+        "edge_bps": 30.0,
+    }
+    event[field] = value
+
+    result = PP.executer_forward([event])
+
+    assert result.decisions[0]["decision"] == "NO_TRADE"
+    assert result.decisions[0]["raison"] == "SCHEMA"

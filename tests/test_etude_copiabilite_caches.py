@@ -47,6 +47,36 @@ def _shard(dossier: Path, nom: str, lignes: list[dict]) -> dict:
     return {"path": str(p), "sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "shard": nom}
 
 
+def _fill_parseable() -> dict:
+    return {"vault": "0x" + "1" * 40, "coin": "BTC", "time": 1_795_000_000_000,
+            "observed_at_ms": 1_795_000_000_010, "side": "B", "px": "100", "sz": "0.01",
+            "dir": "Open Long", "startPosition": "0", "tid": 7, "oid": 8, "fee": "0.001"}
+
+
+def test_cache_parseur_fills_invalide_apres_changement_de_version(tmp_path, monkeypatch):
+    shard = _shard(tmp_path / "fills", "fills", [_fill_parseable()])
+    job = (shard["path"], shard["sha256"], str(tmp_path / "cache"), None)
+    premier = E._parse_fills_shard(job)[0]
+    monkeypatch.setattr(E, "PARSER_VERSION", f"{E.PARSER_VERSION}-test-change")
+
+    second = E._parse_fills_shard(job)[0]
+
+    assert second != premier
+    assert pd.read_pickle(second).shape[0] == 1
+
+
+def test_cache_parseur_fills_corrompu_est_reconstruit(tmp_path):
+    shard = _shard(tmp_path / "fills", "fills", [_fill_parseable()])
+    job = (shard["path"], shard["sha256"], str(tmp_path / "cache"), None)
+    cache, n, rejets = E._parse_fills_shard(job)
+    Path(cache).write_bytes(b"pickle tronque")
+
+    reparsed, n2, rejets2 = E._parse_fills_shard(job)
+
+    assert reparsed == cache and n == n2 == 1 and rejets == rejets2 == {}
+    assert pd.read_pickle(reparsed).shape[0] == 1
+
+
 def _cotations(graine: int, n: int = 400) -> list[dict]:
     rng = np.random.default_rng(graine)
     lignes = []
@@ -69,16 +99,51 @@ def test_le_cache_des_demi_spreads_rend_exactement_la_lecture_directe(tmp_path):
     assert E.load_half_spreads(shards, cache_dir=tmp_path / "cache", workers=1) == direct   # relu du cache
 
 
+def test_cache_demi_spreads_change_si_le_producteur_change(tmp_path, monkeypatch):
+    shards = [_shard(tmp_path / "s", "bbo", _cotations(2))]
+    cache_dir = tmp_path / "cache"
+    attendu = E.load_half_spreads(shards, cache_dir=cache_dir, workers=1)
+    ancien = next((cache_dir / "demi_spreads").glob("*.npz"))
+    avant = set((cache_dir / "demi_spreads").glob("*.npz"))
+    producteur = E._spreads_observes
+
+    def producteur_revision(path, sample_every):
+        return producteur(path, sample_every)
+
+    monkeypatch.setattr(E, "_spreads_observes", producteur_revision)
+    recalcul = E.load_half_spreads(shards, cache_dir=cache_dir, workers=1)
+    nouveaux = set((cache_dir / "demi_spreads").glob("*.npz")) - avant
+
+    assert recalcul == attendu and len(nouveaux) == 1 and ancien not in nouveaux
+
+
 def test_un_shard_deja_lu_n_est_plus_relu_seul_le_nouveau_l_est(tmp_path, monkeypatch):
     shards = [_shard(tmp_path / "s", f"bbo_{k}", _cotations(k)) for k in range(3)]
     E.load_half_spreads(shards, cache_dir=tmp_path / "cache", workers=1)
-    lus: list[str] = []
-    vraie = E._spreads_observes
-    monkeypatch.setattr(E, "_spreads_observes", lambda path, s: (lus.append(Path(path).name), vraie(path, s))[1])
     nouveau = _shard(tmp_path / "s", "bbo_nouveau", _cotations(9))
+    lus: list[str] = []
+    vraie_ouverture = E.gzip.open
+
+    def ouvrir_trace(path, *args, **kwargs):
+        if str(path).endswith(".jsonl.gz"):
+            lus.append(Path(path).name)
+        return vraie_ouverture(path, *args, **kwargs)
+
+    monkeypatch.setattr(E.gzip, "open", ouvrir_trace)
     avec = E.load_half_spreads([*shards, nouveau], cache_dir=tmp_path / "cache", workers=1)
     assert lus == ["bbo_nouveau.jsonl.gz"]
     assert avec == E.load_half_spreads([*shards, nouveau])
+
+
+def test_cache_demi_spreads_corrompu_est_reconstruit(tmp_path):
+    shards = [_shard(tmp_path / "s", "bbo", _cotations(2))]
+    attendu = E.load_half_spreads(shards, cache_dir=tmp_path / "cache", workers=1)
+    cache = next((tmp_path / "cache" / "demi_spreads").glob("*.npz"))
+    cache.write_bytes(b"npz tronque")
+
+    reconstruit = E.load_half_spreads(shards, cache_dir=tmp_path / "cache", workers=1)
+
+    assert reconstruit == attendu
 
 
 def _mids(debut: int, n: int = 50) -> list[dict]:
@@ -136,13 +201,63 @@ def test_le_cache_du_funding_rend_exactement_les_memes_tuples(tmp_path):
         assert [tuple(map(type, x)) for x in relu] == [tuple(map(type, x)) for x in direct]
 
 
+def test_cache_panneau_mids_corrompu_est_reconstruit(tmp_path):
+    shards = [_shard(tmp_path / "m", "allmids_a", _mids(1_000)), _shard(tmp_path / "m", "allmids_b", _mids(90_000))]
+    cache_dir = tmp_path / "cache"
+    attendu = E.load_mid_panel(shards, 120_000, cache_dir=cache_dir)
+    (cache_dir / "panneau_mids.npz").write_bytes(b"panneau tronque")
+
+    reconstruit = E.load_mid_panel(shards, 120_000, cache_dir=cache_dir)
+
+    assert np.array_equal(reconstruit.ts, attendu.ts)
+    assert np.array_equal(reconstruit.px, attendu.px, equal_nan=True)
+    assert reconstruit.coins == attendu.coins
+
+
+def test_cache_shard_mids_corrompu_est_reconstruit(tmp_path):
+    shard = _shard(tmp_path / "m", "allmids_a", _mids(1_000))
+    cache_dir = tmp_path / "cache"
+    path = Path(E._mids_d_un_shard((shard["path"], shard["sha256"], str(cache_dir))))
+    with np.load(path, allow_pickle=False) as archive:
+        attendu = {name: archive[name].copy() for name in archive.files}
+    path.write_bytes(b"shard mids tronque")
+
+    reconstruit = Path(E._mids_d_un_shard((shard["path"], shard["sha256"], str(cache_dir))))
+
+    with np.load(reconstruit, allow_pickle=False) as archive:
+        for name, values in attendu.items():
+            actual = archive[name]
+            if np.issubdtype(values.dtype, np.inexact):
+                assert np.array_equal(actual, values, equal_nan=True)
+            else:
+                assert np.array_equal(actual, values)
+
+
 def test_le_funding_n_est_relu_que_pour_un_shard_marque_a_relire(tmp_path, monkeypatch):
     exact = [{"coin": "BTC", "ts_ms": 1_795_000_000_000 + i, "funding": 1e-5} for i in range(5)]
     melange = [{"coin": "SOL", "ts_ms": 1_795_000_000_000, "funding": 0}]
     shards = [_funding(tmp_path / "f", "a", exact), _funding(tmp_path / "f", "b", melange)]
     list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
     lus: list[str] = []
-    vraie = E._lire_funding
-    monkeypatch.setattr(E, "_lire_funding", lambda path: (lus.append(Path(path).name), vraie(path))[1])
+    vraie_ouverture = E.gzip.open
+
+    def ouvrir_trace(path, *args, **kwargs):
+        if str(path).endswith(".jsonl.gz"):
+            lus.append(Path(path).name)
+        return vraie_ouverture(path, *args, **kwargs)
+
+    monkeypatch.setattr(E.gzip, "open", ouvrir_trace)
     list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
     assert lus == ["b.jsonl.gz"]                                  # seul le shard non exact est relu
+
+
+def test_cache_funding_corrompu_est_reconstruit(tmp_path):
+    lignes = [{"coin": "BTC", "ts_ms": 1_795_000_000_000 + i, "funding": float(i) / 1e6} for i in range(5)]
+    shards = [_funding(tmp_path / "f", "a", lignes)]
+    attendu = list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
+    cache = next((tmp_path / "cache" / "funding").glob("*.npz"))
+    cache.write_bytes(b"npz tronque")
+
+    reconstruit = list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
+
+    assert reconstruit == attendu

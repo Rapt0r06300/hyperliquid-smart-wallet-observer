@@ -69,7 +69,7 @@ def _measured_config() -> dict:
     }
 
 
-def test_campaign_adapter_can_reconcile_closed_is_oos_forward(tmp_path: Path):
+def test_campaign_adapter_ne_traite_pas_le_segment_historique_comme_forward_direct(tmp_path: Path):
     replay = rejouer_lead_lag(_signals(30), config=_measured_config(), min_episodes=5)
     datasets = {"dataset_fingerprint": "d" * 64, "files": []}
     freeze = freeze_parameters(
@@ -91,7 +91,7 @@ def test_campaign_adapter_can_reconcile_closed_is_oos_forward(tmp_path: Path):
     assert campaign["liquidatable_net"] is True
     assert campaign["oos"]["net_pnl_usd"] > 0
     assert campaign["forward"]["net_pnl_usd"] > 0
-    assert campaign["forward"]["post_freeze"] is True
+    assert campaign["forward"]["post_freeze"] is False
     assert campaign["placebos"]["beaten"] is True
     assert campaign["net_pnl_usd"] >= 4.0
     assert campaign["objective_status"] == "NON_ATTEINT"

@@ -1,4 +1,7 @@
-from hl_observer.ui.fusion_persistent_adapter import apply_fusion_paper_orders_to_state
+from hl_observer.ui.fusion_persistent_adapter import (
+    _portfolio_open_refusal,
+    apply_fusion_paper_orders_to_state,
+)
 from hl_observer.ui.state import UiState
 
 
@@ -8,6 +11,24 @@ def _fusion_status_with_runtime(runtime):
         "paper_only": True,
         "real_execution": False,
         "runtime": runtime,
+    }
+
+
+def _fresh_equity_snapshot(current_ms, *, equity_usdt, exposure_usdt, position_count):
+    return {
+        "timestamp_ms": current_ms,
+        "current_equity_usdt": equity_usdt,
+        "open_exposure_usdt": exposure_usdt,
+        "marks_used": position_count,
+        "marks_missing": 0,
+        "positions": [
+            {
+                "market_mark_available": True,
+                "pnl_accounting_status": "STRICT_ROUND_TRIP_COSTS_KNOWN",
+                "unrealized_pnl_usdc": 0.0,
+            }
+            for _ in range(position_count)
+        ],
     }
 
 
@@ -115,15 +136,19 @@ def test_adapter_shadows_accepted_ext_profile_direct_order_by_default(monkeypatc
     report = apply_fusion_paper_orders_to_state(state, fusion_status, current_ms=125_000)
 
     assert report["applied_count"] == 0
-    assert report["external_direct_orders_shadowed"] == 1
-    assert "EXTERNAL_GITHUB_DIRECT_MATERIALIZATION_DISABLED" in report["reasons"]
+    assert report.get("external_direct_orders_shadowed", 0) == 0
+    assert "STRATEGY_SCOPE_BLOCKED_EXTERNAL_GITHUB_PROFILES" in report["reasons"]
     assert report["external_profile_events_recorded"] == 1
     assert state.simulation_virtual_positions == {}
     assert any(row["paper_action_type"] == "ENGINE_EVALUATION" for row in state.simulation_ledger_events)
-    assert not any(row.get("paper_action_type") == "OPEN" for row in state.simulation_ledger_events)
+    assert any(
+        row.get("paper_action_type") == "NO_TRADE"
+        and row.get("reason") == "STRATEGY_SCOPE_BLOCKED_EXTERNAL_GITHUB_PROFILES"
+        for row in state.simulation_ledger_events
+    )
 
 
-def test_adapter_can_materialize_ext_profile_direct_order_only_with_explicit_research_flag(monkeypatch):
+def test_adapter_refuses_unscoped_external_profile_even_with_research_flags(monkeypatch):
     monkeypatch.setenv("HYPERSMART_EXTERNAL_GITHUB_DIRECT_MATERIALIZATION", "1")
     monkeypatch.setenv("HYPERSMART_AB_RESEARCH_ACK", "1")
     monkeypatch.setenv("HYPERSMART_LEDGER_SCOPE", "EXPERIMENTAL")
@@ -176,22 +201,17 @@ def test_adapter_can_materialize_ext_profile_direct_order_only_with_explicit_res
 
     report = apply_fusion_paper_orders_to_state(state, fusion_status, current_ms=125_000)
 
-    assert report["applied_count"] == 1
+    assert report["applied_count"] == 0
     assert report["external_direct_orders_shadowed"] == 0
     assert report["external_profile_events_recorded"] == 1
-    assert len(state.simulation_virtual_positions) == 1
-    position = next(iter(state.simulation_virtual_positions.values()))
-    assert position["coin"] == "HYPE"
-    assert position["side"] == "SHORT"
-    assert position["position_mode"] == "EXTERNAL_GITHUB_DIRECT_PAPER"
-    assert position["strategy_id"] == "ext_tony_autonomous_sltp_priority"
-    assert position["edge_remaining_bps"] == 42.0
-    assert position["signal_age_ms"] == 1_000
-    assert position["leader_wallets_count"] == 3
-    assert position["liquidity_score"] == 0.80
-    assert position["copy_degradation_bps"] == 12.0
+    assert state.simulation_virtual_positions == {}
+    assert "STRATEGY_SCOPE_BLOCKED_EXTERNAL_GITHUB_PROFILES" in report["reasons"]
     assert any(row["paper_action_type"] == "ENGINE_EVALUATION" for row in state.simulation_ledger_events)
-    assert any(row.get("paper_action_type") == "OPEN" for row in state.simulation_ledger_events)
+    assert any(
+        row.get("paper_action_type") == "NO_TRADE"
+        and row.get("reason") == "STRATEGY_SCOPE_BLOCKED_EXTERNAL_GITHUB_PROFILES"
+        for row in state.simulation_ledger_events
+    )
 
 
 def test_adapter_shadows_copy_profile_direct_order_when_paper_engine_rejects_it(monkeypatch):
@@ -236,11 +256,12 @@ def test_adapter_shadows_copy_profile_direct_order_when_paper_engine_rejects_it(
                     "notional_usdt": 25.0,
                     "action": "OPEN",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_rezzecup_whale_mirror_primary",
+                    "strategy_id": "copy_rezzecup_whale_mirror_primary",
                     "reference_price": 75.0,
                     "metadata": {
                         "source": "copy_conflict_resolver",
                         "profile_family": "copy_follow",
+                        "economic_family": "copy_vault",
                         "fees_bps": 8.0,
                         "paper_only": True,
                         "leader_wallets_count": 3,
@@ -294,6 +315,11 @@ def test_adapter_does_not_double_open_copy_profile_when_paper_engine_already_acc
                             "opened_at_ms": 126_000,
                             "leader_wallet": "0x" + "1" * 40,
                         },
+                        "decision_context": {
+                            "strategy_id": "leader_delta_copy_follow",
+                            "economic_family": "copy_vault",
+                            "strategy_scope_version": "COPY_VAULT_PAPER_V2",
+                        },
                         "evidence_hash": "pevidence:accepted-copy",
                     }
                 ],
@@ -308,11 +334,12 @@ def test_adapter_does_not_double_open_copy_profile_when_paper_engine_already_acc
                     "side": "LONG",
                     "notional_usdt": 25.0,
                     "action": "OPEN",
-                    "strategy_id": "ext_rezzecup_whale_mirror_primary",
+                    "strategy_id": "copy_rezzecup_whale_mirror_primary",
                     "reference_price": 70.0,
                     "metadata": {
                         "source": "copy_conflict_resolver",
                         "profile_family": "copy_follow",
+                        "economic_family": "copy_vault",
                         "paper_only": True,
                     },
                 },
@@ -327,6 +354,97 @@ def test_adapter_does_not_double_open_copy_profile_when_paper_engine_already_acc
     position = next(iter(state.simulation_virtual_positions.values()))
     assert position["position_mode"] == "EXTERNAL_GITHUB_FUSION_PAPER"
     assert position["last_paper_ref"] == "papertrade:accepted-copy"
+
+
+def test_adapter_refuses_accepted_paper_engine_decision_from_disabled_family():
+    source_delta_id = "funding-paper-engine:BTC:LONG:100"
+    state = UiState()
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "disabled-family-engine-decision"},
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:funding-disabled",
+                    "source_delta_id": source_delta_id,
+                    "strategy_id": "funding_delta_neutral_paper",
+                    "fill_price": 65_000.0,
+                    "notional_usdt": 20.0,
+                    "coin": "BTC",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": source_delta_id,
+                    "coin": "BTC",
+                    "side": "LONG",
+                    "quantity": 20.0 / 65_000.0,
+                    "entry_price": 65_000.0,
+                    "notional_usdt": 20.0,
+                    "leader_wallet": "funding-candidate",
+                },
+                "decision_context": {
+                    "strategy_id": "funding_delta_neutral_paper",
+                    "economic_family": "funding_carry",
+                },
+                "evidence_hash": "funding-disabled-evidence",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(state, status, current_ms=130_000)
+
+    assert report["applied_count"] == 0
+    assert "STRATEGY_SCOPE_BLOCKED_FUNDING_CARRY" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
+    refusal = next(row for row in state.simulation_ledger_events if row.get("paper_action_type") == "NO_TRADE")
+    assert refusal["reason"] == "STRATEGY_SCOPE_BLOCKED_FUNDING_CARRY"
+
+
+def test_adapter_rejects_copy_family_metadata_on_disabled_engine_strategy():
+    source_delta_id = "fusion-paper-engine:BTC:LONG:spoofed-family"
+    state = UiState()
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "disabled-strategy-family-spoof"},
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:spoofed-family",
+                    "source_delta_id": source_delta_id,
+                    "strategy_id": "funding_delta_neutral_paper",
+                    "fill_price": 65_000.0,
+                    "notional_usdt": 20.0,
+                    "coin": "BTC",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": source_delta_id,
+                    "coin": "BTC",
+                    "side": "LONG",
+                    "quantity": 20.0 / 65_000.0,
+                    "entry_price": 65_000.0,
+                    "notional_usdt": 20.0,
+                    "leader_wallet": "spoofed-candidate",
+                },
+                "decision_context": {
+                    "strategy_id": "leader_delta_copy_follow",
+                    "economic_family": "copy_vault",
+                    "strategy_scope_version": "COPY_VAULT_PAPER_V2",
+                },
+                "evidence_hash": "spoofed-family-evidence",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(state, status, current_ms=130_000)
+
+    assert report["applied_count"] == 0
+    assert "STRATEGY_SCOPE_BLOCKED_FAMILY_MISMATCH" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
 
 
 def test_adapter_persists_paper_engine_entry_evidence_for_auditable_pnl():
@@ -390,6 +508,318 @@ def test_adapter_persists_paper_engine_entry_evidence_for_auditable_pnl():
     opened = next(row for row in state.simulation_ledger_events if row.get("paper_action_type") == "OPEN")
     assert opened["leader_wallets_count"] == 2
     assert opened["edge_source"] == "DISTILLED_MEASURED_CANDIDATE_EDGE"
+
+
+def test_adapter_refuses_paper_entry_when_active_overshoot_guard_has_no_measurement(monkeypatch):
+    from hl_observer.copy_mode import overshoot_live_guard
+
+    monkeypatch.setattr(
+        overshoot_live_guard,
+        "charger_garde",
+        lambda *_args, **_kwargs: overshoot_live_guard.GardeOvershootLive(seuil_bps=100.0),
+    )
+    state = UiState()
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "overshoot-data-unavailable"},
+        "external_profile_executions": [],
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:overshoot-missing",
+                    "source_delta_id": "fusion-paper-engine:BTC:LONG:overshoot-missing",
+                    "fill_price": 65_010.0,
+                    "notional_usdt": 20.0,
+                    "coin": "BTC",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": "fusion-paper-engine:BTC:LONG:overshoot-missing",
+                    "coin": "BTC",
+                    "side": "LONG",
+                    "quantity": 20.0 / 65_010.0,
+                    "entry_price": 65_010.0,
+                    "notional_usdt": 20.0,
+                    "leader_wallet": "0x" + "a" * 40,
+                },
+                "evidence_hash": "paper-evidence:overshoot-missing",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(state, status, current_ms=130_000)
+
+    assert report["applied_count"] == 0
+    assert "FUSION_OVERSHOOT_DATA_UNAVAILABLE" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
+    refusal = next(row for row in state.simulation_ledger_events if row.get("paper_action_type") == "NO_TRADE")
+    assert refusal["reason"] == "FUSION_OVERSHOOT_DATA_UNAVAILABLE"
+
+
+def test_adapter_refuses_opted_in_paper_entry_if_overshoot_guard_cannot_load(monkeypatch):
+    from hl_observer.copy_mode import overshoot_live_guard
+
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+
+    def _load_failure(*_args, **_kwargs):
+        raise OSError("guard unavailable")
+
+    monkeypatch.setattr(overshoot_live_guard, "charger_garde", _load_failure)
+    state = UiState()
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "overshoot-guard-load-failure"},
+        "external_profile_executions": [],
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:overshoot-load-failure",
+                    "source_delta_id": "fusion-paper-engine:BTC:LONG:overshoot-load-failure",
+                    "fill_price": 65_010.0,
+                    "notional_usdt": 20.0,
+                    "coin": "BTC",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": "fusion-paper-engine:BTC:LONG:overshoot-load-failure",
+                    "coin": "BTC",
+                    "side": "LONG",
+                    "quantity": 20.0 / 65_010.0,
+                    "entry_price": 65_010.0,
+                    "notional_usdt": 20.0,
+                    "leader_wallet": "0x" + "b" * 40,
+                },
+                "evidence_hash": "paper-evidence:overshoot-load-failure",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(state, status, current_ms=130_000)
+
+    assert report["applied_count"] == 0
+    assert "FUSION_OVERSHOOT_GUARD_UNAVAILABLE" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
+
+
+def test_adapter_caps_exposure_to_contract_even_when_environment_raises_it(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    monkeypatch.setenv("HYPERSMART_MAX_OPEN_POSITIONS", "10")
+    monkeypatch.setenv("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", "400")
+    monkeypatch.setenv("HYPERSMART_MAX_POSITION_USDT", "100")
+    state = UiState()
+    state.simulation_virtual_positions = {
+        "existing|BTC|LONG": {
+            "wallet_address": "existing",
+            "coin": "BTC",
+            "side": "SHORT",
+            "size": -0.0009,
+            "entry_price": 100_000.0,
+            "notional_usdt": 90.0,
+        }
+    }
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "contract-exposure-cap"},
+        "external_profile_executions": [],
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:contract-cap",
+                    "source_delta_id": "fusion-paper-engine:ETH:LONG:contract-cap",
+                    "fill_price": 100.0,
+                    "notional_usdt": 20.0,
+                    "fees_and_cost_bps": 8.0,
+                    "coin": "ETH",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": "fusion-paper-engine:ETH:LONG:contract-cap",
+                    "coin": "ETH",
+                    "side": "LONG",
+                    "quantity": 0.2,
+                    "entry_price": 100.0,
+                    "notional_usdt": 20.0,
+                    "opened_at_ms": 130_000,
+                    "leader_wallet": "0x" + "4" * 40,
+                },
+                "evidence_hash": "pevidence:contract-cap",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(
+        state,
+        status,
+        current_ms=130_000,
+        equity_snapshot=_fresh_equity_snapshot(
+            130_000, equity_usdt=100.0, exposure_usdt=90.0, position_count=1
+        ),
+    )
+
+    assert report["applied_count"] == 0
+    assert "PORTFOLIO_MAX_TOTAL_EXPOSURE" in report["reasons"]
+    assert len(state.simulation_virtual_positions) == 1
+
+
+def test_adapter_fails_closed_on_leverage_override_for_new_paper_entries(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "3")
+    state = UiState()
+    status = _fusion_status_with_runtime({
+        "session": {"session_id": "contract-leverage"},
+        "external_profile_executions": [],
+        "paper_orders": [],
+        "paper_engine": {
+            "accepted_count": 1,
+            "decisions": [{
+                "accepted": True,
+                "trade": {
+                    "trade_id": "papertrade:leverage",
+                    "source_delta_id": "fusion-paper-engine:ETH:LONG:leverage",
+                    "fill_price": 100.0,
+                    "notional_usdt": 20.0,
+                    "fees_and_cost_bps": 8.0,
+                    "coin": "ETH",
+                    "side": "LONG",
+                },
+                "position": {
+                    "source_delta_id": "fusion-paper-engine:ETH:LONG:leverage",
+                    "coin": "ETH",
+                    "side": "LONG",
+                    "quantity": 0.2,
+                    "entry_price": 100.0,
+                    "notional_usdt": 20.0,
+                    "opened_at_ms": 130_000,
+                    "leader_wallet": "0x" + "5" * 40,
+                },
+                "evidence_hash": "pevidence:contract-leverage",
+            }],
+        },
+    })
+
+    report = apply_fusion_paper_orders_to_state(state, status, current_ms=130_000)
+
+    assert report["applied_count"] == 0
+    assert "PAPER_LEVERAGE_CONTRACT_VIOLATION" in report["reasons"]
+    assert state.simulation_virtual_positions == {}
+
+
+def test_portfolio_gross_cap_decreases_after_realized_losses(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    monkeypatch.setenv("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", "400")
+    monkeypatch.setenv("HYPERSMART_MAX_NET_DIRECTIONAL_PCT", "200")
+    monkeypatch.setenv("HYPERSMART_MAX_COIN_NOTIONAL_PCT", "200")
+    monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "200")
+    state = UiState()
+    state.simulation_realized_pnl_usdc = -40.0
+
+    refusal = _portfolio_open_refusal(
+        state,
+        new_notional_usdt=61.0,
+        coin="ETH",
+        side="LONG",
+    )
+
+    assert refusal == "PORTFOLIO_MAX_TOTAL_EXPOSURE"
+
+
+def test_portfolio_refuses_when_only_marked_equity_is_stale_history(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    monkeypatch.setenv("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", "400")
+    monkeypatch.setenv("HYPERSMART_MAX_NET_DIRECTIONAL_PCT", "200")
+    monkeypatch.setenv("HYPERSMART_MAX_COIN_NOTIONAL_PCT", "200")
+    monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "200")
+    state = UiState()
+    state.simulation_virtual_positions = {
+        "leader|BTC|LONG": {
+            "coin": "BTC",
+            "side": "LONG",
+            "size": 0.5,
+            "entry_price": 100.0,
+            "notional_usdt": 50.0,
+        }
+    }
+    # A formerly profitable mark cannot be carried forward when the current
+    # market observation for this open position is unavailable.
+    state.simulation_equity_history = [{
+        "timestamp_ms": 1_000,
+        "current_pnl_usdc": 50.0,
+        "current_equity_usdt": 150.0,
+        "unrealized_pnl_usdc": 50.0,
+    }]
+
+    refusal = _portfolio_open_refusal(
+        state,
+        new_notional_usdt=50.0,
+        coin="ETH",
+        side="LONG",
+    )
+
+    assert refusal == "PAPER_EQUITY_UNAVAILABLE"
+
+
+def test_portfolio_refuses_equity_snapshot_from_another_tick(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    state = UiState()
+    state.simulation_starting_equity_usdt = 100.0
+    state.simulation_virtual_positions = {
+        "leader|BTC|LONG": {"coin": "BTC", "side": "LONG", "size": 0.5, "entry_price": 100.0}
+    }
+    snapshot = _fresh_equity_snapshot(1_000, equity_usdt=100.0, exposure_usdt=50.0, position_count=1)
+
+    refusal = _portfolio_open_refusal(
+        state,
+        new_notional_usdt=10.0,
+        coin="ETH",
+        side="LONG",
+        current_ms=1_001,
+        equity_snapshot=snapshot,
+    )
+
+    assert refusal == "PAPER_EQUITY_UNAVAILABLE"
+
+
+def test_portfolio_refuses_non_finite_marked_pnl(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    state = UiState()
+    state.simulation_starting_equity_usdt = 100.0
+    state.simulation_virtual_positions = {
+        "leader|BTC|LONG": {"coin": "BTC", "side": "LONG", "size": 0.5, "entry_price": 100.0}
+    }
+    snapshot = _fresh_equity_snapshot(1_000, equity_usdt=100.0, exposure_usdt=50.0, position_count=1)
+    snapshot["positions"][0]["unrealized_pnl_usdc"] = float("nan")
+
+    refusal = _portfolio_open_refusal(
+        state,
+        new_notional_usdt=10.0,
+        coin="ETH",
+        side="LONG",
+        current_ms=1_000,
+        equity_snapshot=snapshot,
+    )
+
+    assert refusal == "PAPER_EQUITY_UNAVAILABLE"
+
+
+def test_portfolio_blocks_new_entries_from_legacy_capital_session(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
+    state = UiState()
+    state.simulation_starting_equity_usdt = 350.0
+
+    refusal = _portfolio_open_refusal(
+        state,
+        new_notional_usdt=10.0,
+        coin="ETH",
+        side="LONG",
+    )
+
+    assert refusal == "PAPER_CAPITAL_CONTRACT_MISMATCH"
+    assert state.simulation_starting_equity_usdt == 350.0
 
 
 def test_adapter_refuses_paper_engine_entry_when_global_position_cap_reached(monkeypatch):
@@ -512,7 +942,14 @@ def test_adapter_refuses_paper_engine_entry_when_global_exposure_cap_reached(mon
         }
     )
 
-    report = apply_fusion_paper_orders_to_state(state, fusion_status, current_ms=127_000)
+    report = apply_fusion_paper_orders_to_state(
+        state,
+        fusion_status,
+        current_ms=127_000,
+        equity_snapshot=_fresh_equity_snapshot(
+            127_000, equity_usdt=100.0, exposure_usdt=60.0, position_count=1
+        ),
+    )
 
     assert report["applied_count"] == 0
     assert "PORTFOLIO_MAX_TOTAL_EXPOSURE" in report["reasons"]
@@ -547,11 +984,12 @@ def test_adapter_refuses_copy_profile_direct_order_without_measurable_edge(monke
                     "notional_usdt": 25.0,
                     "action": "OPEN",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_rezzecup_whale_mirror_primary",
+                    "strategy_id": "copy_rezzecup_whale_mirror_primary",
                     "reference_price": 75.0,
                     "metadata": {
                         "source": "copy_conflict_resolver",
                         "profile_family": "copy_follow",
+                        "economic_family": "copy_vault",
                         "fees_bps": 8.0,
                         "paper_only": True,
                         "leader_wallets_count": 3,
@@ -572,7 +1010,7 @@ def test_adapter_refuses_copy_profile_direct_order_without_measurable_edge(monke
     assert any(
         row.get("paper_action_type") == "NO_TRADE"
         and row.get("reason") == "DIRECT_COPY_EDGE_MISSING"
-        and row.get("strategy_id") == "ext_rezzecup_whale_mirror_primary"
+        and row.get("strategy_id") == "copy_rezzecup_whale_mirror_primary"
         for row in state.simulation_ledger_events
     )
 
@@ -597,11 +1035,18 @@ def test_closed_position_does_not_release_consumed_event_identity(monkeypatch):
                     "notional_usdt": 25.0,
                     "action": "OPEN",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_momentum_research_profile",
+                    "strategy_id": "copy_momentum_research_profile",
                     "reference_price": 70.0,
                     "metadata": {
                         "profile_family": "momentum_research",
+                        "economic_family": "copy_vault",
                         "fees_bps": 8.0,
+                        "edge_remaining_bps": 50.0,
+                        "signal_age_ms": 500,
+                        "leader_wallets_count": 3,
+                        "liquidity_score": 0.9,
+                        "copy_degradation_bps": 5.0,
+                        "all_in_cost_bps": 8.0,
                         "paper_only": True,
                     },
                 }
@@ -627,7 +1072,7 @@ def test_closed_position_does_not_release_consumed_event_identity(monkeypatch):
                     "notional_usdt": 25.0,
                     "action": "CLOSE",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_momentum_research_profile",
+                    "strategy_id": "copy_momentum_research_profile",
                     "reference_price": 70.5,
                     "metadata": {
                         "profile_family": "momentum_research",
@@ -766,15 +1211,24 @@ def test_direct_ab_entry_and_exit_costs_are_both_in_net_pnl(monkeypatch):
                     "notional_usdt": 100.0,
                     "action": "OPEN",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_cost_test",
+                    "strategy_id": "copy_cost_test",
                     "reference_price": 100.0,
-                    "metadata": {"all_in_cost_bps": 10.0, "paper_only": True},
+                    "metadata": {
+                        "all_in_cost_bps": 10.0,
+                        "paper_only": True,
+                        "economic_family": "copy_vault",
+                        "edge_remaining_bps": 50.0,
+                        "signal_age_ms": 500,
+                        "leader_wallets_count": 3,
+                        "liquidity_score": 0.9,
+                        "copy_degradation_bps": 5.0,
+                    },
                 }
             ],
         }
     )
     assert apply_fusion_paper_orders_to_state(state, open_status, current_ms=129_000)["applied_count"] == 1
-    position_key = "ext_cost_test|HYPE|LONG"
+    position_key = "copy_cost_test|HYPE|LONG"
     assert state.simulation_virtual_positions[position_key]["entry_costs"] == 0.1
 
     close_status = _fusion_status_with_runtime(
@@ -792,7 +1246,7 @@ def test_direct_ab_entry_and_exit_costs_are_both_in_net_pnl(monkeypatch):
                     "notional_usdt": 101.0,
                     "action": "CLOSE",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_cost_test",
+                    "strategy_id": "copy_cost_test",
                     "reference_price": 101.0,
                     "metadata": {
                         "all_in_cost_bps": 10.0,
@@ -838,9 +1292,17 @@ def test_direct_ab_missing_execution_cost_is_rejected(monkeypatch):
                     "notional_usdt": 100.0,
                     "action": "OPEN",
                     "order_type": "PAPER_MARKET",
-                    "strategy_id": "ext_missing_cost",
+                    "strategy_id": "copy_missing_cost",
                     "reference_price": 100.0,
-                    "metadata": {"paper_only": True},
+                    "metadata": {
+                        "paper_only": True,
+                        "economic_family": "copy_vault",
+                        "edge_remaining_bps": 50.0,
+                        "signal_age_ms": 500,
+                        "leader_wallets_count": 3,
+                        "liquidity_score": 0.9,
+                        "copy_degradation_bps": 5.0,
+                    },
                 }
             ],
         }

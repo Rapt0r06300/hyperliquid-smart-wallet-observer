@@ -106,12 +106,18 @@ def _capital_disponible(root: str | Path) -> float | None:
 
 
 def enabled() -> bool:
-    return os.environ.get(ENV_ENABLED, "0").strip() == "1"
+    from hl_observer.strategies.active_scope import strategy_can_materialize
+
+    return (strategy_can_materialize("carry")
+            and os.environ.get(ENV_ENABLED, "0").strip() == "1")
 
 
 def etape2_active() -> bool:
     """Ouvrir REELLEMENT les positions paper (etape 2). Opt-in : off par defaut."""
-    return os.environ.get(ENV_ETAPE2, "0").strip() == "1"
+    from hl_observer.strategies.active_scope import strategy_can_materialize
+
+    return (strategy_can_materialize("carry")
+            and os.environ.get(ENV_ETAPE2, "0").strip() == "1")
 
 
 def charger_inputs(root: str | Path = ".", *, now_ms: int | None = None,
@@ -171,7 +177,22 @@ def _journal_path(root: str | Path) -> Path:
 
 def evaluer_et_journaliser(root: str | Path = ".", *, now_ms: int | None = None,
                            max_age_s: float = MAX_AGE_S_DEFAUT) -> dict[str, Any]:
-    """Une évaluation = une ligne de journal. Jamais d'exception vers l'appelant."""
+    """Evaluate only if the authoritative strategy scope permits Carry (currently disabled)."""
+    from hl_observer.strategies.active_scope import require_active_strategy
+    try:
+        require_active_strategy("carry")
+    except ValueError as exc:
+        return {
+            "statut": "DISABLED_BY_SCOPE",
+            "strategie": "carry",
+            "motif": str(exc),
+            "decision": {"coin": "HYPE", "viable": False,
+                         "motif": "DISABLED_BY_SCOPE", "real_execution": False},
+            "etape2": None,
+            "paper_only": True,
+            "real_execution": False,
+            "fail_closed": True,
+        }
     now = int(now_ms or time.time() * 1000)
     inputs, motif = charger_inputs(root, now_ms=now, max_age_s=max_age_s)
     if inputs is None:

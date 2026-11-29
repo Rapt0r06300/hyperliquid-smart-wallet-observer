@@ -370,7 +370,7 @@ class PaperLedger:
         candidate_positions[key] = candidate_position
         candidate_tracker = copy(self.capital_tracker)
         try:
-            candidate_tracker.observe(
+            candidate_capital = candidate_tracker.observe(
                 collateral_cash_usd=cash_after_fee,
                 positions=tuple(
                     position.capital_input()
@@ -379,6 +379,29 @@ class PaperLedger:
                 realized_pnl_usd=cash_after_fee - self.starting_balance_usdc,
                 turnover_usd=turnover_after,
             )
+            available_equity = max(
+                0.0,
+                min(
+                    float(self.starting_balance_usdc),
+                    float(candidate_capital.mid_equity_usd),
+                ),
+            )
+            capital_tolerance = float(USD_RECONCILIATION_ABS_TOLERANCE)
+            if (
+                candidate_capital.gross_exposure_usd
+                > available_equity + capital_tolerance
+                or candidate_capital.free_cash_usd < -capital_tolerance
+            ):
+                return self.no_trade(
+                    coin=coin,
+                    reason="CAPITAL_AVAILABLE_EXCEEDED",
+                    timestamp_ms=timestamp_ms,
+                    refs={
+                        "gross_exposure_usd": candidate_capital.gross_exposure_usd,
+                        "available_equity_usd": available_equity,
+                        "free_cash_usd": candidate_capital.free_cash_usd,
+                    },
+                )
             fee_event_probe = PaperEvent.create(
                 PaperEventType.FEE_CHARGED,
                 timestamp_ms=timestamp_ms,

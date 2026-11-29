@@ -15,8 +15,8 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from hl_observer import __version__
-from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 from hl_observer.config.settings import ExecutionEnvironment, Settings
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD, PAPER_LEVERAGE
 from hl_observer.copying.realtime_magic_score import (
     RealtimeCopyRiskConfig,
     RealtimeCopyScoreInput,
@@ -139,7 +139,10 @@ from hl_observer.ui.schemas import (
 )
 from hl_observer.ui.simulation_log_export import export_simulation_diagnostics
 from hl_observer.ui.state import UiState
-from hl_observer.ui.status_routes import _paper_ledger_projection_from_status_state
+from hl_observer.ui.status_routes import (
+    LIVE_MARKS_MAX_STALE_MS,
+    _paper_ledger_projection_from_status_state,
+)
 from hl_observer.utils.time import now_ms
 from hl_observer.wallets.delta_utils import (
     build_position_consensus,
@@ -343,15 +346,138 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         if not isinstance(raw.get("bot_simulation"), dict) and not isinstance(raw.get("paper_ledger"), dict):
             return None
         compact = _compact_mapping_lists(raw, limit=limit)
+        snapshot_created_at_ms = int(snapshot_path.stat().st_mtime * 1000)
         compact["current_time_ms"] = current_time_ms
         compact["overview_fast_snapshot"] = True
         compact["overview_fast_snapshot_reason"] = reason
         compact["overview_snapshot_path"] = str(snapshot_path)
+        compact["overview_snapshot_created_at_ms"] = snapshot_created_at_ms
+        compact["overview_snapshot_age_ms"] = max(0, current_time_ms - snapshot_created_at_ms)
         compact["overview_cache_hit"] = False
         compact.setdefault("mode", "LOCAL_PAPER_SIMULATION_REAL_HYPERLIQUID_DATA")
         compact.setdefault("paper_mock_usdc_only", True)
         compact.setdefault("read_only", True)
         compact.setdefault("message", "Snapshot runtime compact: donnees reelles deja exportees, aucun PnL invente.")
+
+        # File freshness is not mark freshness. A recently exported snapshot may
+        # still contain positions valued with old/unknown prices. The fast
+        # status endpoint owns current valuation; without its explicit complete
+        # mark proof, expose snapshot values only as historical observations.
+        raw_bot = raw.get("bot_simulation")
+        bot = compact.get("bot_simulation")
+        raw_ledger = raw.get("paper_ledger")
+        if isinstance(raw_bot, dict) and isinstance(bot, dict):
+            raw_positions = raw_bot.get("open_positions")
+            try:
+                declared_open_count = int(raw_bot.get("open_local_positions"))
+            except (TypeError, ValueError, OverflowError):
+                declared_open_count = 0
+            observed_open_count = len(raw_positions) if isinstance(raw_positions, list) else 0
+            open_count = max(0, declared_open_count, observed_open_count)
+            if open_count > 0:
+                current_values = {
+                    "equity_usdt": bot.get("current_equity_usdt", compact.get("equity", {}).get("current_equity_usdt") if isinstance(compact.get("equity"), dict) else None),
+                    "pnl_usdc": bot.get("estimated_net_pnl_usdc"),
+                    "unrealized_pnl_usdc": bot.get("unrealized_pnl_usdc"),
+                    "open_exposure_usdt": bot.get("open_exposure_usdt"),
+                    "recorded_at_ms": snapshot_created_at_ms,
+                }
+                bot["last_known_snapshot_valuation"] = current_values
+                for key in (
+                    "current_equity_usdt",
+                    "estimated_net_pnl_usdc",
+                    "unrealized_pnl_usdc",
+                    "open_exposure_usdt",
+                    "open_exposure_pct",
+                    "free_equity_usdt",
+                ):
+                    if key in bot:
+                        bot[key] = None
+                bot["equity_valuation_status"] = "UNAVAILABLE"
+                bot["equity_valuation_reason"] = "SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF"
+                for position in bot.get("open_positions", []):
+                    if isinstance(position, dict):
+                        position.update(
+                            mark_price=None,
+                            mark_age_ms=None,
+                            market_mark_available=False,
+                            gross_unrealized_pnl_usdc=None,
+                            unrealized_pnl_usdc=None,
+                            pnl_accounting_status="MARK_UNAVAILABLE",
+                        )
+                for key in ("equity", "reproduction"):
+                    nested = compact.get(key)
+                    if not isinstance(nested, dict):
+                        continue
+                    nested = dict(nested)
+                    compact[key] = nested
+                    for field in (
+                        "current_equity_usdt",
+                        "current_pnl_usdc",
+                        "estimated_net_pnl_usdc",
+                        "unrealized_pnl_usdc",
+                        "open_exposure_usdt",
+                        "open_exposure_pct",
+                        "free_equity_usdt",
+                    ):
+                        if field in nested:
+                            nested[field] = None
+                    nested["equity_valuation_status"] = "UNAVAILABLE"
+                    nested["equity_valuation_reason"] = "SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF"
+                for key in ("paper_ledger",):
+                    ledger = compact.get(key)
+                    if isinstance(ledger, dict):
+                        ledger = dict(ledger)
+                        compact[key] = ledger
+                        ledger.update(
+                            equity_usdc=None,
+                            unrealized_pnl_usdc=None,
+                            equity_available=False,
+                            equity_unavailable_reason="SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF",
+                            reconciliation=None,
+                        )
+                bot_ledger = bot.get("paper_ledger")
+                if isinstance(bot_ledger, dict):
+                    bot_ledger.update(
+                        equity_usdc=None,
+                        unrealized_pnl_usdc=None,
+                        equity_available=False,
+                        equity_unavailable_reason="SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF",
+                        reconciliation=None,
+                    )
+                compact["equity_valuation_status"] = "UNAVAILABLE"
+                compact["equity_valuation_reason"] = "SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF"
+        elif isinstance(raw_ledger, dict) and isinstance(compact.get("paper_ledger"), dict):
+            try:
+                open_count = max(0, int(raw_ledger.get("open_positions_count")))
+            except (TypeError, ValueError, OverflowError):
+                open_count = 0
+            if open_count > 0:
+                ledger = dict(compact["paper_ledger"])
+                ledger["last_known_snapshot_valuation"] = {
+                    "equity_usdc": ledger.get("equity_usdc"),
+                    "unrealized_pnl_usdc": ledger.get("unrealized_pnl_usdc"),
+                    "recorded_at_ms": snapshot_created_at_ms,
+                }
+                ledger.update(
+                    equity_usdc=None,
+                    unrealized_pnl_usdc=None,
+                    equity_available=False,
+                    equity_unavailable_reason="SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF",
+                    reconciliation=None,
+                )
+                compact["paper_ledger"] = ledger
+                equity_payload = compact.get("equity")
+                if isinstance(equity_payload, dict):
+                    equity_payload = dict(equity_payload)
+                    for field in ("current_equity_usdt", "current_pnl_usdc", "unrealized_pnl_usdc", "open_exposure_usdt"):
+                        if field in equity_payload:
+                            equity_payload[field] = None
+                    equity_payload["valuation_status"] = "UNAVAILABLE"
+                    equity_payload["valuation_reason"] = "SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF"
+                    compact["equity"] = equity_payload
+                compact["equity_valuation_status"] = "UNAVAILABLE"
+                compact["equity_valuation_reason"] = "SNAPSHOT_HAS_NO_FRESH_COMPLETE_MARK_PROOF"
         return compact
 
     def current_state_fast_overview_payload(*, limit: int, current_time_ms: int, reason: str) -> dict[str, Any]:
@@ -363,34 +489,95 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         state; it performs no DB scan and invents no positions or PnL.
         """
 
-        starting = safe_float(getattr(state, "simulation_starting_equity_usdt", 350.0), 350.0)
+        starting = safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD), PAPER_EQUITY_USD)
         realized = safe_float(getattr(state, "simulation_realized_pnl_usdc", 0.0), 0.0)
         history = getattr(state, "simulation_equity_history", None)
         if not isinstance(history, list):
             history = []
         latest_point = history[-1] if history and isinstance(history[-1], dict) else {}
-        equity = safe_float(latest_point.get("current_equity_usdt"), starting + realized)
-        pnl = safe_float(latest_point.get("current_pnl_usdc"), equity - starting)
-        unrealized = safe_float(latest_point.get("unrealized_pnl_usdc"), pnl - realized)
-        open_exposure = safe_float(latest_point.get("open_exposure_usdt"), 0.0)
         raw_positions = list((getattr(state, "simulation_virtual_positions", {}) or {}).values())
         positions: list[dict[str, Any]] = []
         if isinstance(raw_positions, list):
             for row in raw_positions[:limit]:
                 if isinstance(row, dict):
                     positions.append(dict(row))
-        if open_exposure <= 0.0:
+        def finite_value(value: Any) -> float | None:
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return number if math.isfinite(number) else None
+
+        if not raw_positions:
+            equity_complete = True
+            equity = starting + realized
+            pnl = realized
+            unrealized = 0.0
+            open_exposure = 0.0
+            marks_used = 0
+            marks_missing = 0
+            unavailable_reason = None
+        else:
+            snapshot_ts = finite_value(latest_point.get("timestamp_ms"))
+            age_ms = current_time_ms - int(snapshot_ts) if snapshot_ts is not None and snapshot_ts.is_integer() else None
+            equity = finite_value(latest_point.get("current_equity_usdt"))
+            pnl = finite_value(latest_point.get("current_pnl_usdc"))
+            snapshot_realized = finite_value(latest_point.get("realized_pnl_usdc"))
+            unrealized = finite_value(latest_point.get("unrealized_pnl_usdc"))
+            open_exposure = finite_value(latest_point.get("open_exposure_usdt"))
+            open_count = finite_value(latest_point.get("open_positions"))
+            marks_used = finite_value(latest_point.get("market_marks_used"))
+            marks_missing = finite_value(latest_point.get("market_marks_missing"))
+            equity_complete = (
+                latest_point.get("equity_complete") is True
+                and latest_point.get("equity_valuation_status") in {None, "COMPLETE"}
+                and latest_point.get("source") == "FAST_STATUS_MARK_TO_MARKET_HYPERLIQUID"
+                and age_ms is not None
+                and 0 <= age_ms <= LIVE_MARKS_MAX_STALE_MS
+                and open_count == len(raw_positions)
+                and marks_used == len(raw_positions)
+                and marks_missing == 0
+                and equity is not None
+                and pnl is not None
+                and snapshot_realized is not None
+                and unrealized is not None
+                and open_exposure is not None
+                and open_exposure >= 0.0
+                and abs(pnl - (equity - starting)) <= 0.02
+                and abs(pnl - (snapshot_realized + unrealized)) <= 0.02
+            )
+            if not equity_complete:
+                equity = pnl = unrealized = open_exposure = None
+                marks_used = 0
+                marks_missing = len(raw_positions)
+                unavailable_reason = "FRESH_COMPLETE_MARKS_UNAVAILABLE"
+            else:
+                unavailable_reason = None
+        if not equity_complete:
             for row in positions:
-                size = abs(safe_float(row.get("size"), 0.0))
-                price = safe_float(row.get("mark_price"), 0.0) or safe_float(row.get("entry_price"), 0.0) or safe_float(row.get("avg_price"), 0.0)
-                open_exposure += size * price
+                row.update(
+                    mark_price=None,
+                    mark_age_ms=None,
+                    market_mark_available=False,
+                    gross_unrealized_pnl_usdc=None,
+                    unrealized_pnl_usdc=None,
+                    exit_cost_estimate_usdc=None,
+                    pnl_accounting_status="MARK_UNAVAILABLE",
+                )
         marked = {
             "positions": positions,
-            "current_equity_usdt": round(equity, 6),
-            "estimated_net_pnl_usdc": round(pnl, 6),
+            "current_equity_usdt": round(equity, 6) if equity is not None else None,
+            "estimated_net_pnl_usdc": round(pnl, 6) if pnl is not None else None,
             "realized_pnl_usdc": round(realized, 6),
-            "unrealized_pnl_usdc": round(unrealized, 6),
-            "open_exposure_usdt": round(open_exposure, 6),
+            "unrealized_pnl_usdc": round(unrealized, 6) if unrealized is not None else None,
+            "known_marked_unrealized_pnl_usdc": round(unrealized, 6) if unrealized is not None else None,
+            "open_exposure_usdt": round(open_exposure, 6) if open_exposure is not None else None,
+            "equity_complete": equity_complete,
+            "equity_unavailable_reason": unavailable_reason,
+            "marks_used": int(marks_used or 0),
+            "marks_missing": int(marks_missing or 0),
         }
         paper_ledger = _paper_ledger_projection_from_status_state(
             state=state,
@@ -406,12 +593,14 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             ledger_events = []
         bot_simulation = {
             "source": "LIVE_UI_STATE_FAST_OVERVIEW",
-            "current_equity_usdt": round(equity, 6),
-            "estimated_net_pnl_usdc": round(pnl, 6),
+            "current_equity_usdt": round(equity, 6) if equity is not None else None,
+            "estimated_net_pnl_usdc": round(pnl, 6) if pnl is not None else None,
             "realized_net_pnl_usdc": round(realized, 6),
-            "unrealized_pnl_usdc": round(unrealized, 6),
-            "open_exposure_usdt": round(open_exposure, 6),
-            "open_local_positions": len(positions),
+            "unrealized_pnl_usdc": round(unrealized, 6) if unrealized is not None else None,
+            "open_exposure_usdt": round(open_exposure, 6) if open_exposure is not None else None,
+            "equity_valuation_status": "COMPLETE" if equity_complete else "UNAVAILABLE",
+            "equity_valuation_reason": unavailable_reason,
+            "open_local_positions": len(raw_positions),
             "open_positions": positions,
             "ledger_events": ledger_events[-max(1, min(limit, 1_000)) :],
             "events": ledger_events[-max(1, min(limit, 1_000)) :],
@@ -438,12 +627,16 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             "reproduction": bot_simulation,
             "equity": {
                 "starting_equity_usdt": round(starting, 6),
-                "current_equity_usdt": round(equity, 6),
-                "current_pnl_usdc": round(pnl, 6),
+                "current_equity_usdt": round(equity, 6) if equity is not None else None,
+                "current_pnl_usdc": round(pnl, 6) if pnl is not None else None,
                 "realized_pnl_usdc": round(realized, 6),
-                "unrealized_pnl_usdc": round(unrealized, 6),
-                "open_exposure_usdt": round(open_exposure, 6),
+                "unrealized_pnl_usdc": round(unrealized, 6) if unrealized is not None else None,
+                "open_exposure_usdt": round(open_exposure, 6) if open_exposure is not None else None,
+                "valuation_status": "COMPLETE" if equity_complete else "UNAVAILABLE",
+                "valuation_reason": unavailable_reason,
             },
+            "equity_valuation_status": "COMPLETE" if equity_complete else "UNAVAILABLE",
+            "equity_valuation_reason": unavailable_reason,
             "counts": {
                 "open_virtual_positions": len(positions),
                 "reproduced_entries": int(getattr(state, "simulation_reproduced_entries_total", 0) or 0),
@@ -717,7 +910,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 (
                     f"{opportunity.coin}:{opportunity.direction}:{opportunity.first_seen_ms}:"
                     f"{opportunity.last_seen_ms}:{','.join(opportunity.wallets)}"
-                ).encode("utf-8")
+                ).encode()
             ).hexdigest()[:48]
             synthetic_rows.append(
                 PositionDeltaModel(
@@ -982,7 +1175,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         # les frais aussi (sur le notionnel réel), et l'exposition/cash reste comptée en MARGE
         # (les plafonds protègent toujours les 1000$). Defaut 1x pour éviter qu'une
         # session sans variable d'environnement amplifie artificiellement le PnL.
-        simulation_leverage = max(1.0, calibrated_float_env("HYPERSMART_SIMULATION_LEVERAGE", 1.0))
+        simulation_leverage = PAPER_LEVERAGE
         min_edge_required_bps = max(
             1.0,
             calibrated_float_env("HYPERSMART_SIMULATION_MIN_EDGE_BPS", DEFAULT_SIMULATION_MIN_EDGE_BPS),
@@ -1004,9 +1197,12 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 DEFAULT_SIMULATION_MAX_COPY_DEGRADATION_BPS,
             ),
             max_price_deviation_bps=calibrated_float_env("HYPERSMART_SIMULATION_MAX_PRICE_DEVIATION_BPS", 8.0),
-            starting_equity_usdt=starting_equity_usdt,
-            max_position_notional_usdt=max_position_notional_usdt,
-            max_total_exposure_usdt=max_position_notional_usdt * 8.0,
+            starting_equity_usdt=min(PAPER_EQUITY_USD, max(0.0, starting_equity_usdt)),
+            max_position_notional_usdt=min(MAX_GROSS_EXPOSURE_USD, max(0.0, max_position_notional_usdt)),
+            max_total_exposure_usdt=min(
+                MAX_GROSS_EXPOSURE_USD,
+                max(0.0, starting_equity_usdt + float(existing_realized_pnl_usdc or 0.0)),
+            ),
             single_wallet_min_edge_required_bps=calibrated_float_env(
                 "HYPERSMART_SINGLE_WALLET_MIN_EDGE_BPS",
                 DEFAULT_SIMULATION_SINGLE_WALLET_MIN_EDGE_BPS,
@@ -1089,9 +1285,20 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         def simulated_equity_so_far() -> float:
             return starting_equity_usdt + float(existing_realized_pnl_usdc or 0.0) + new_realized_net_pnl_so_far()
 
+        def available_paper_equity_usdt() -> float:
+            if abs(float(starting_equity_usdt) - PAPER_EQUITY_USD) > 1e-9:
+                return 0.0
+            equity = simulated_equity_so_far()
+            history = getattr(state, "simulation_equity_history", None) or []
+            if history and isinstance(history[-1], dict):
+                equity = min(equity, safe_float(history[-1].get("current_equity_usdt"), equity))
+            if not math.isfinite(equity):
+                return 0.0
+            return min(PAPER_EQUITY_USD, max(0.0, equity))
+
         def recent_paper_return_fractions(*, limit: int = 80) -> list[float]:
             returns: list[float] = []
-            denominator = max(1.0, float(starting_equity_usdt or 350.0))
+            denominator = max(1.0, float(starting_equity_usdt or PAPER_EQUITY_USD))
             for item in ledger_events[-limit:]:
                 if not isinstance(item, dict) or item.get("status") != "LOCAL_REPLAY":
                     continue
@@ -1365,7 +1572,6 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             return wallet_key
 
         def opportunity_metrics(row: PositionDeltaModel, direction: str) -> dict[str, float | int | str]:
-            observed_at = delta_event_time_ms(row)
             leader_event_at = copy_signal_time_ms(row)
             exchange_at = int(row.exchange_ts or 0)
             detected_at = int(row.detected_at_ms or 0)
@@ -1480,6 +1686,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     current_open_exposure_usdt=current_open_exposure_usdt(),
                     current_open_positions=len(positions),
                     max_open_positions=max_open_positions,
+                    available_equity_usdt=available_paper_equity_usdt(),
                     coin=str(row.coin),   # V26 L1 : active les vetos funding/tendance par marché
                     leader_wallet=str(getattr(row, 'wallet_address', '') or ''),  # V26 L6 : Kelly par leader
                     # #594 : le scoreur interroge lui-même la porte Q1. Sans cet horodatage, il ne
@@ -1936,7 +2143,6 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 event["edge_context"] = "EXIT_SIGNAL_FOLLOWS_LEADER_POSITION_NOT_ENTRY_EDGE_GATE"
             event["matched_position_key"] = encode_position_key(*key)
             signal_age_value = metrics.get("signal_age_ms")
-            leader_size = abs(float(row.delta_size or row.fill_size or 0.0))
             if action in {"OPEN_LONG", "OPEN_SHORT", "ADD", "INCREASE"} and metrics["decision_reason"] != "EDGE_OK_FOR_LOCAL_SIMULATION":
                 event["reason"] = str(metrics["decision_reason"])
                 ledger_events.append(event)
@@ -2118,7 +2324,6 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 # margin*leverage of notional. size is the leveraged coin qty so PnL = size*Δprice
                 # scales with leverage (real Hyperliquid behaviour). Fees are charged on the FULL
                 # leveraged notional. Exposure/cash stay in margin terms (caps still protect 100$).
-                margin_usdt = desired_notional
                 notional = desired_notional * simulation_leverage
                 coin_key_for_book = str(row.coin or "").upper()
                 book = orderbooks_by_coin.get(coin_key_for_book)
@@ -3046,7 +3251,6 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             "new_ledger_events",
             "processed_delta_keys",
             "virtual_positions_state",
-            "new_ledger_events",
         }
         compact = {
             key: value
@@ -3063,7 +3267,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         return {
             "timestamp_ms": int(timestamp_ms or state.simulation_started_at_ms or now_ms()),
             "current_pnl_usdc": 0.0,
-            "current_equity_usdt": round(float(state.simulation_starting_equity_usdt or 350.0), 6),
+            "current_equity_usdt": round(float(state.simulation_starting_equity_usdt or PAPER_EQUITY_USD), 6),
             "realized_pnl_usdc": 0.0,
             "unrealized_pnl_usdc": 0.0,
             "open_exposure_usdt": 0.0,
@@ -3133,7 +3337,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 {
                     "timestamp_ms": int(event.get("observed_at_ms") or timestamp_ms),
                     "current_pnl_usdc": round(next_pnl, 6),
-                    "current_equity_usdt": round(float(state.simulation_starting_equity_usdt or 350.0) + next_pnl, 6),
+                    "current_equity_usdt": round(float(state.simulation_starting_equity_usdt or PAPER_EQUITY_USD) + next_pnl, 6),
                     "realized_pnl_usdc": round(next_pnl, 6),
                     "unrealized_pnl_usdc": 0.0,
                     "open_exposure_usdt": previous.get("open_exposure_usdt") or 0.0,
@@ -3197,7 +3401,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         return candles
 
     def build_pnl_consistency(equity: dict[str, Any]) -> dict[str, Any]:
-        starting = safe_float(equity.get("starting_equity_usdt"), 350.0)
+        starting = safe_float(equity.get("starting_equity_usdt"), PAPER_EQUITY_USD)
         realized = safe_float(equity.get("realized_pnl_usdc"), 0.0)
         unrealized = safe_float(equity.get("unrealized_pnl_usdc"), 0.0)
         reported_total = safe_float(equity.get("current_pnl_usdc"), 0.0)
@@ -3246,7 +3450,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         ]
         spikes: list[dict[str, Any]] = []
         largest = 0.0
-        for previous, current in zip(points, points[1:]):
+        for previous, current in zip(points, points[1:], strict=False):
             previous_equity = safe_float(previous.get("current_equity_usdt"), 0.0)
             current_equity = safe_float(current.get("current_equity_usdt"), previous_equity)
             jump = current_equity - previous_equity
@@ -4061,7 +4265,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             import os as _os
             _cache = _os.environ.get("HYPERSMART_V13_EXPL_PATH") or "runtime/ml/explanations_latest.json"
             if _os.path.exists(_cache):
-                panels["explanations"] = _json.loads(open(_cache, encoding="utf-8").read())
+                with open(_cache, encoding="utf-8") as _explanations_file:
+                    panels["explanations"] = _json.load(_explanations_file)
             else:
                 from hl_observer.research.local_llm_explainer import explain as _ex
                 _nt = panels.get("no_trade_explorer") or {}
@@ -4079,30 +4284,53 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             import json as _rj
             import os as _ro
 
-            from hl_observer.risk.risk_panel import build_risk_panel
+            from hl_observer.risk.risk_panel import build_risk_panel, risk_context_from_snapshot
             _pnls = []
             _sp = _ro.environ.get("HYPERSMART_V13_SAMPLES_PATH") or "runtime/ml/training_samples.jsonl"
             if _ro.path.exists(_sp):
-                for _ln in open(_sp, encoding="utf-8"):
-                    _ln = _ln.strip()
-                    if _ln:
-                        try:
-                            _pnls.append(float(_rj.loads(_ln).get("net_pnl_usdc", 0.0)))
-                        except Exception:
-                            _noter_echec("hl_observer/ui/routes.py:3786")
-            _pos, _eq = [], None
+                with open(_sp, encoding="utf-8") as _samples_file:
+                    for _ln in _samples_file:
+                        _ln = _ln.strip()
+                        if _ln:
+                            try:
+                                _sample = _rj.loads(_ln)
+                                _raw_pnl = _sample.get("net_pnl_usdc") if isinstance(_sample, dict) else None
+                                if isinstance(_raw_pnl, bool) or _raw_pnl is None:
+                                    continue
+                                _pnl = float(_raw_pnl)
+                                if math.isfinite(_pnl):
+                                    _pnls.append(_pnl)
+                            except Exception:
+                                _noter_echec("hl_observer/ui/routes.py:3786")
+            _risk_context = {"available": False, "positions": None, "equity": None}
             _snaps = _glob.glob("logs/**/simulation_snapshot_latest.json", recursive=True)
             if _snaps:
                 try:
-                    _snap = _rj.loads(open(max(_snaps, key=_ro.path.getmtime), encoding="utf-8").read())
-                    _bs = _snap.get("bot_simulation") or {}
-                    _eq = _bs.get("current_equity_usdt")
-                    for _p in (_bs.get("open_positions") or []):
-                        _pos.append({"side": _p.get("direction") or _p.get("side"),
-                                     "notional_usdt": _p.get("open_exposure_usdt") or _p.get("notional_usdt") or 0.0})
+                    _snapshot_path = max(_snaps, key=_ro.path.getmtime)
+                    with open(_snapshot_path, encoding="utf-8") as _snapshot_file:
+                        _snap = _rj.load(_snapshot_file)
+                    _snapshot_age_ms = int(__import__("time").time() * 1000) - int(
+                        _ro.path.getmtime(_snapshot_path) * 1000
+                    )
+                    _risk_context = risk_context_from_snapshot(
+                        _snap,
+                        snapshot_age_ms=_snapshot_age_ms,
+                        max_mark_age_ms=LIVE_MARKS_MAX_STALE_MS,
+                    )
                 except Exception:
                     _noter_echec("hl_observer/ui/routes.py:3798")
-            panels["risk"] = build_risk_panel(recent_trade_pnls=_pnls[-200:], open_positions=_pos, equity=_eq)
+            panels["risk"] = build_risk_panel(
+                recent_trade_pnls=_pnls[-200:],
+                open_positions=_risk_context.get("positions"),
+                equity=_risk_context.get("equity"),
+                positions_available=bool(_risk_context.get("available")),
+                equity_available=bool(_risk_context.get("available")),
+                valuation_unavailable_reason=(
+                    None
+                    if _risk_context.get("available")
+                    else _risk_context.get("reason", "NO_FRESH_COMPLETE_SNAPSHOT")
+                ),
+            )
         except Exception:
             panels["risk"] = None
         # #166 freshness panel: per-stage latency + age histogram from the local decision logs.
@@ -4147,7 +4375,9 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         try:
             _snaps = _g.glob("logs/**/simulation_snapshot_latest.json", recursive=True)
             if _snaps:
-                _snap = _j.loads(open(max(_snaps, key=_o.path.getmtime), encoding="utf-8").read())
+                _snapshot_path = max(_snaps, key=_o.path.getmtime)
+                with open(_snapshot_path, encoding="utf-8") as _snapshot_file:
+                    _snap = _j.load(_snapshot_file)
                 _bs = _snap.get("bot_simulation") or {}
                 _pos = len(_bs.get("open_positions") or [])
         except Exception:
@@ -4442,6 +4672,23 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 safe_float(raw_position.get("size"), 0.0)
                 * safe_float(raw_position.get("avg_price"), 0.0)
             )
+        paper_starting_equity = safe_float(state.simulation_starting_equity_usdt, 0.0)
+        paper_available_equity = 0.0
+        if abs(paper_starting_equity - PAPER_EQUITY_USD) <= 1e-9:
+            paper_available_equity = paper_starting_equity + safe_float(
+                state.simulation_realized_pnl_usdc,
+                0.0,
+            )
+            history = state.simulation_equity_history or []
+            if history and isinstance(history[-1], dict):
+                paper_available_equity = min(
+                    paper_available_equity,
+                    safe_float(history[-1].get("current_equity_usdt"), paper_available_equity),
+                )
+            paper_available_equity = min(
+                PAPER_EQUITY_USD,
+                max(0.0, paper_available_equity),
+            )
         fresh_opportunity_risk_config = RealtimeCopyRiskConfig(
             min_edge_required_bps=max(
                 1.0,
@@ -4463,14 +4710,14 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 os.environ.get("HYPERSMART_SIMULATION_MAX_PRICE_DEVIATION_BPS"),
                 8.0,
             ),
-            starting_equity_usdt=state.simulation_starting_equity_usdt,
+            starting_equity_usdt=min(PAPER_EQUITY_USD, max(0.0, paper_starting_equity)),
             max_position_notional_usdt=safe_float(
                 os.environ.get("HYPERSMART_MAX_POSITION_USDT"),
-                max(50.0, state.simulation_starting_equity_usdt * 0.10),  # 10%% du capital, min 50
+                min(50.0, paper_available_equity),
             ),
             max_total_exposure_usdt=safe_float(
                 os.environ.get("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT"),
-                max(400.0, state.simulation_starting_equity_usdt * 0.80),  # 80%% du capital deployable
+                min(MAX_GROSS_EXPOSURE_USD, paper_available_equity),
             ),
             single_wallet_min_edge_required_bps=safe_float(
                 os.environ.get("HYPERSMART_SINGLE_WALLET_MIN_EDGE_BPS"),
@@ -4490,6 +4737,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             current_open_exposure_usdt=existing_open_exposure_usdt,
             current_open_positions=len(existing_virtual_positions),
             max_open_positions=int(safe_float(os.environ.get("HYPERSMART_MAX_OPEN_POSITIONS"), 6)),
+            available_equity_usdt=paper_available_equity,
             risk_config=fresh_opportunity_risk_config,
         )
         accepted_opportunity_deltas = build_consensus_replay_deltas(

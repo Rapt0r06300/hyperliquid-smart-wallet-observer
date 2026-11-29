@@ -29,14 +29,20 @@ from scipy.stats import norm
 
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 
-SCHEMA_VERSION = "hypersmart.copy_vault_research_plan.v1"
+SCHEMA_VERSION = "hypersmart.copy_vault_research_plan.v2"
 Z95 = 1.959963984540054
 #: écart-type de l'a priori sceptique (centré sur zéro), par unité d'effet
 A_PRIORI = {"usd_par_jour": 1.0, "bps_par_jour": 30.0, "bps_par_decision": 20.0}
 HORIZON_DE_PATIENCE_JOURS = 30.0
 #: au-delà, attendre n'est plus un plan : l'effet est indiscernable de zéro à l'échelle du projet
 HORIZON_MAXIMAL_JOURS = 365
-LECTURES = ("SIGNAL_PROMETTEUR", "SIGNAL_FRAGILE", "DONNEES_INSUFFISANTES", "ABSENCE_D_AVANTAGE_DEMONTRE")
+LECTURES = (
+    "SIGNAL_PROMETTEUR",
+    "SIGNAL_FRAGILE",
+    "DONNEES_INSUFFISANTES",
+    "ABSENCE_D_AVANTAGE_DEMONTRE",
+    "HORS_PERIMETRE",
+)
 
 Preuve = dict[str, Any]
 
@@ -46,7 +52,7 @@ def _depuis_persistance(resume: Mapping[str, Any] | None, config: Mapping[str, A
         return None
     periode = int((config.get("period_days") or [7])[0])
     return {"effet": resume["exces_tete_bps_jour"], "intervalle": resume.get("exces_tete_intervalle_bps_jour"),
-            "niveau": resume.get("niveau_intervalle") or 0.95, "unite": "bps_par_jour",
+            "niveau": resume.get("niveau_intervalle", 0.95), "unite": "bps_par_jour",
             "usd_par_jour": resume["exces_tete_bps_jour"] / 1e4 * PAPER_EQUITY_USD,
             "capital_usd_de_la_mesure": PAPER_EQUITY_USD,      # conversion d'un excès en bps du capital
             "jours": int(resume.get("dates") or 0) * periode,
@@ -82,7 +88,7 @@ def _ouvertures(record: Mapping[str, Any]) -> Preuve | None:
     # l'espérance au débit du compte, pas le parcours réalisé sur quelques trades (surtout du hasard)
     usd = capital.get("esperance_usd_par_jour", capital.get("net_usd_par_jour"))
     return {"effet": net.get("moyenne_bps"), "intervalle": net.get("intervalle_bps"),
-            "niveau": primaire.get("niveau_intervalle") or 0.95, "unite": "bps_par_decision",
+            "niveau": primaire.get("niveau_intervalle", 0.95), "unite": "bps_par_decision",
             "usd_par_jour": usd, "capital_usd_de_la_mesure": capital.get("capital_usd"),
             "jours": int(net.get("jours") or 0),
             "jours_requis": requis, "note": "net de frais et d'écart, décisions observées en direct"}
@@ -94,7 +100,7 @@ def _selection(record: Mapping[str, Any]) -> Preuve | None:
     net = retenus.get("net") or {}
     capital = (choix.get("compte_paper") or choix.get("capital_350")) or {}
     return {"effet": net.get("moyenne_bps"), "intervalle": net.get("intervalle_bps"),
-            "niveau": retenus.get("niveau_intervalle") or 0.95, "unite": "bps_par_decision",
+            "niveau": retenus.get("niveau_intervalle", 0.95), "unite": "bps_par_decision",
             "usd_par_jour": capital.get("esperance_usd_par_jour"),
             "capital_usd_de_la_mesure": capital.get("capital_usd"), "jours": int(net.get("jours") or 0),
             "jours_requis": int((record.get("config") or {}).get("min_days") or 30),
@@ -157,26 +163,82 @@ ACTIONS = {
 }
 
 
+def _float_fini(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _intervalle_valide(value: Any) -> tuple[float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    borne_basse, borne_haute = (_float_fini(bound) for bound in value)
+    if borne_basse is None or borne_haute is None or borne_haute <= borne_basse:
+        return None
+    return borne_basse, borne_haute
+
+
+def _entier_non_negatif(value: Any) -> int | None:
+    number = _float_fini(value)
+    if number is None or number < 0 or not number.is_integer():
+        return None
+    return int(number)
+
+
 def _lecture(preuve: Preuve) -> dict[str, Any]:
-    """Probabilités et jours nécessaires tirés d'un effet et de son intervalle (approximation normale)."""
-    effet, intervalle = preuve.get("effet"), preuve.get("intervalle")
-    sortie: dict[str, Any] = {"p_positif": None, "p_positif_sceptique": None, "jours_pour_trancher": None}
-    if effet is None or not intervalle or None in intervalle or any(isinstance(x, float) and math.isnan(x) for x in intervalle):
+    """Probabilités depuis un effet/intervalle normal; toute entrée mal formée reste non mesurable."""
+    effet = _float_fini(preuve.get("effet"))
+    intervalle = _intervalle_valide(preuve.get("intervalle"))
+    niveau_brut = preuve.get("niveau", 0.95)
+    niveau = _float_fini(niveau_brut)
+    jours_bruts = preuve.get("jours")
+    jours = 0 if jours_bruts is None and effet is None and intervalle is None else _entier_non_negatif(jours_bruts)
+    invalid = (
+        (preuve.get("effet") is not None and effet is None)
+        or (preuve.get("intervalle") is not None and intervalle is None)
+        or (niveau is None or not 0.0 < niveau < 1.0)
+        or (jours is None)
+    )
+    sortie: dict[str, Any] = {
+        "p_positif": None,
+        "p_positif_sceptique": None,
+        "jours_pour_trancher": None,
+        "donnees_invalides": invalid,
+        "eta_non_representable": False,
+    }
+    if invalid or effet is None or intervalle is None:
         return sortie
-    z = float(norm.ppf((1.0 + float(preuve.get("niveau") or 0.95)) / 2.0))
-    erreur = (float(intervalle[1]) - float(intervalle[0])) / (2.0 * z)
-    if not erreur > 0:
+    z = float(norm.ppf((1.0 + niveau) / 2.0))
+    if not math.isfinite(z) or z <= 0:
+        sortie["donnees_invalides"] = True
+        return sortie
+    erreur = (intervalle[1] - intervalle[0]) / (2.0 * z)
+    if not math.isfinite(erreur) or erreur <= 0:
+        sortie["donnees_invalides"] = True
         return sortie
     sortie["erreur_type"] = erreur
     sortie["p_positif"] = float(norm.cdf(effet / erreur))
     a_priori = A_PRIORI.get(str(preuve.get("unite")))
     if a_priori:
         poids = a_priori ** 2 / (a_priori ** 2 + erreur ** 2)        # part de l'effet mesuré que l'on croit
-        sortie["p_positif_sceptique"] = float(norm.cdf(effet * math.sqrt(poids) / erreur))
-        sortie["effet_sceptique"] = float(effet * poids)
-    jours = int(preuve.get("jours") or 0)
+        p_sceptique = float(norm.cdf(effet * math.sqrt(poids) / erreur))
+        effet_sceptique = float(effet * poids)
+        if math.isfinite(p_sceptique) and math.isfinite(effet_sceptique):
+            sortie["p_positif_sceptique"] = p_sceptique
+            sortie["effet_sceptique"] = effet_sceptique
     if effet != 0 and jours > 0:
-        sortie["jours_pour_trancher"] = int(math.ceil(jours * (Z95 * erreur / abs(effet)) ** 2))
+        try:
+            jours_necessaires = jours * (Z95 * erreur / abs(effet)) ** 2
+        except OverflowError:
+            jours_necessaires = math.inf
+        if math.isfinite(jours_necessaires):
+            sortie["jours_pour_trancher"] = int(math.ceil(jours_necessaires))
+        else:
+            sortie["eta_non_representable"] = True
     return sortie
 
 
@@ -187,6 +249,9 @@ HORS_FAMILLE_COPYVAULT = frozenset({"funding_hedged_carry_majors"})
 
 def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAPER_EQUITY_USD) -> dict[str, Any]:
     """Plan de recherche depuis les enregistrements du registre (dans l'ordre d'écriture)."""
+    capital_plan = _float_fini(capital_usd)
+    if capital_plan is None or capital_plan <= 0:
+        raise ValueError("capital_usd must be finite and positive")
     derniers: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
     essais: dict[str, int] = {}
     for record in records:
@@ -198,33 +263,67 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
                 essais[hypothese] = essais.get(hypothese, 0) + 1
     lignes: list[dict[str, Any]] = []
     for hypothese, (record, verdict) in derniers.items():
-        statut = str(verdict.get("status") or "")
+        statut_historique = str(verdict.get("status") or "")
+        hors_famille = hypothese in HORS_FAMILLE_COPYVAULT
         extracteur = EXTRACTEURS.get(hypothese)
-        preuve = (extracteur(record) if extracteur else None) or {}
+        try:
+            preuve = (extracteur(record) if extracteur else None) or {}
+        except (IndexError, KeyError, OverflowError, TypeError, ValueError):
+            preuve = {}
+            extraction_invalide = True
+        else:
+            extraction_invalide = False
         mesure = _lecture(preuve)
-        jours, requis = int(preuve.get("jours") or 0), int(preuve.get("jours_requis") or 0)
-        cible = max(requis, mesure["jours_pour_trancher"] or 0)
-        restants = max(0, cible - jours) if (requis or mesure["jours_pour_trancher"]) else None
-        usd_mesure = preuve.get("usd_par_jour")
-        capital_mesure = preuve.get("capital_usd_de_la_mesure")
+        jours_bruts = preuve.get("jours", 0)
+        requis_brut = preuve.get("jours_requis", 0)
+        jours = _entier_non_negatif(jours_bruts)
+        requis = _entier_non_negatif(requis_brut)
+        invalid = extraction_invalide or mesure["donnees_invalides"] or jours is None or requis is None
+        eta_non_representable = mesure["eta_non_representable"]
+        non_mesurable = invalid or eta_non_representable
+        if non_mesurable and not hors_famille:
+            statut = "UNMEASURABLE"
+        else:
+            statut = "DISABLED_BY_SCOPE" if hors_famille else statut_historique
+        jours_effectifs = jours if jours is not None else 0
+        requis_effectifs = requis if requis is not None else 0
+        cible = max(requis_effectifs, mesure["jours_pour_trancher"] or 0)
+        restants = (
+            max(0, cible - jours_effectifs)
+            if (not eta_non_representable and jours is not None and requis is not None
+                    and (requis_effectifs or mesure["jours_pour_trancher"]))
+            else None
+        )
+        effet_affiche = _float_fini(preuve.get("effet"))
+        intervalle_valide = _intervalle_valide(preuve.get("intervalle"))
+        intervalle_affiche = list(intervalle_valide) if intervalle_valide is not None else None
+        usd_mesure = _float_fini(preuve.get("usd_par_jour"))
+        capital_mesure = _float_fini(preuve.get("capital_usd_de_la_mesure"))
         # 23/11/2026 : un montant en USD/jour ne vaut que pour le capital sur lequel il a ete MESURE.
         # Avant, des esperances mesurees sur 350 USD etaient classees a cote de montants a 100 USD.
-        au_capital_du_plan = (usd_mesure is not None and isinstance(capital_mesure, (int, float))
-                              and abs(float(capital_mesure) - float(capital_usd)) < 1e-9)
+        au_capital_du_plan = (
+            usd_mesure is not None
+            and capital_mesure is not None
+            and abs(capital_mesure - capital_plan) < 1e-9
+        )
         usd = usd_mesure if au_capital_du_plan else None
-        if usd is not None and mesure.get("effet_sceptique") is not None and preuve.get("effet"):
-            usd_sceptique = float(usd) * mesure["effet_sceptique"] / float(preuve["effet"])
+        if usd is not None and mesure.get("effet_sceptique") is not None and effet_affiche not in (None, 0.0):
+            usd_sceptique = usd * mesure["effet_sceptique"] / effet_affiche
         else:
             usd_sceptique = None
         priorite = 0.0
-        hors_famille = hypothese in HORS_FAMILLE_COPYVAULT
-        if (not hors_famille and statut not in ("REJECTED", "UNMEASURABLE") and usd_sceptique is not None
+        if (not non_mesurable and not hors_famille and statut not in ("REJECTED", "UNMEASURABLE")
+                and usd_sceptique is not None
                 and mesure["p_positif_sceptique"] is not None):
             attente = 1.0 + (restants or 0) / HORIZON_DE_PATIENCE_JOURS
             priorite = mesure["p_positif_sceptique"] * max(0.0, usd_sceptique) / attente
         # Lecture en quatre cas : prometteur, fragile, données insuffisantes, absence d'avantage démontré.
-        echantillon_atteint = bool(requis) and jours >= requis
-        if statut in ("PROVEN", "PROMISING"):
+        echantillon_atteint = requis_effectifs > 0 and jours_effectifs >= requis_effectifs
+        if hors_famille:
+            lecture = "HORS_PERIMETRE"
+        elif non_mesurable:
+            lecture = LECTURES[2]
+        elif statut in ("PROVEN", "PROMISING"):
             lecture = LECTURES[0]
         elif statut == "REJECTED":
             lecture = LECTURES[3]
@@ -237,7 +336,13 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
             lecture = LECTURES[1]
         else:
             lecture = LECTURES[2]
-        if statut == "MORE_DATA" and lecture == LECTURES[3]:
+        if eta_non_representable and not hors_famille:
+            action = ("ETA statistique inconnu : le nombre de jours dépasse la plage numérique représentable ; "
+                      "aucune priorité n'est calculée à partir de cette estimation")
+        elif invalid and not hors_famille:
+            action = ("reçu statistique invalide : vérifier l'effet, l'intervalle de confiance et le nombre de jours ; "
+                      "aucune priorité n'est calculée tant que ces valeurs ne sont pas mesurables")
+        elif statut == "MORE_DATA" and lecture == LECTURES[3]:
             action = ("ne pas attendre : avec l'échantillon exigé déjà atteint, l'effet mesuré reste indiscernable "
                       "de zéro (ou négatif) ; chercher un autre mécanisme plutôt que plus de jours")
         elif statut == "MORE_DATA":
@@ -246,20 +351,37 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
         else:
             action = ACTIONS.get(statut, "relancer l'étude")
         if hors_famille:
-            action = ("HORS famille CopyVault : piste de recherche PAPER séparée, mesurée en échantillon déjà vu ; "
-                      "jamais prioritaire ni promue par ce plan, à confirmer uniquement sur des mois nouveaux")
+            action = ("famille désactivée par le scope : conserver le reçu historique pour traçabilité ; "
+                      "ne pas relancer, prioriser ni promouvoir cette hypothèse dans le plan Copy-Vault")
         if usd_mesure is not None and not au_capital_du_plan and statut not in ("REJECTED",):
             action += (f" ; montant mesuré sur {capital_mesure if capital_mesure is not None else 'un capital inconnu'}"
                        f" USD, non transposable : remesurer au capital paper de {capital_usd:.0f} USD")
+        note = preuve.get("note")
+        note = (f"{note}; " if note else "") + (
+            "scores d'effet exploratoires, non des probabilités calibrées ou des preuves; "
+            "aucune correction des essais multiples ou de l'autocorrélation"
+        )
+        if restants is not None:
+            note = (f"{note}; " if note else "") + (
+                "jours restants = exigence la plus forte connue (minimum de l'étude/projection statistique) "
+                "moins les jours observés; jours d'observation dense, pas une durée calendaire"
+            )
+        if mesure["jours_pour_trancher"] is not None:
+            note = (f"{note}; " if note else "") + (
+                "ETA statistique = projection indicative sous effet constant et observations indépendantes "
+                "(incertitude en √n); autocorrélation, multiplicité, changement de régime et débit réel de "
+                "collecte non modélisés; ce n'est pas un ETA garanti"
+            )
         lignes.append({
-            "hypothesis": hypothese, "status": statut, "lecture": lecture, "reason": verdict.get("reason"),
+            "hypothesis": hypothese, "status": statut, "historical_status": statut_historique,
+            "lecture": lecture, "reason": verdict.get("reason"),
             "run_id": record.get("run_id"), "evidence_tier": record.get("evidence_tier"),
             "essais_enregistres": essais[hypothese],
-            "effet": preuve.get("effet"), "intervalle": preuve.get("intervalle"), "unite": preuve.get("unite"),
-            "usd_par_jour": usd, "usd_par_jour_sceptique": usd_sceptique, "note": preuve.get("note"),
+            "effet": effet_affiche, "intervalle": intervalle_affiche, "unite": preuve.get("unite"),
+            "usd_par_jour": usd, "usd_par_jour_sceptique": usd_sceptique, "note": note,
             "usd_par_jour_mesure": usd_mesure, "capital_usd_de_la_mesure": capital_mesure,
             "p_positif": mesure["p_positif"], "p_positif_sceptique": mesure["p_positif_sceptique"],
-            "jours_mesures": jours, "jours_requis": requis or None,
+            "jours_mesures": jours, "jours_requis": requis if requis else None,
             "jours_pour_trancher": mesure["jours_pour_trancher"], "jours_restants": restants,
             "priorite": round(priorite, 6), "action": action, "hors_famille_copyvault": hors_famille,
         })
@@ -268,11 +390,12 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
                                    ligne["jours_restants"] if ligne["jours_restants"] is not None else 10 ** 9,
                                    ligne["hypothesis"]))
     return {
-        "schema_version": SCHEMA_VERSION, "capital_usd": capital_usd,
+        "schema_version": SCHEMA_VERSION, "capital_usd": capital_plan,
         "a_priori_sceptique": A_PRIORI, "horizon_de_patience_jours": HORIZON_DE_PATIENCE_JOURS,
         "hypotheses": lignes,
         "resume": {statut: sum(1 for ligne in lignes if ligne["status"] == statut)
-                   for statut in ("PROVEN", "PROMISING", "MORE_DATA", "UNMEASURABLE", "REJECTED")},
+                   for statut in ("PROVEN", "PROMISING", "MORE_DATA", "UNMEASURABLE", "REJECTED",
+                                  "DISABLED_BY_SCOPE")},
         "prochaine_action": lignes[0]["hypothesis"] if lignes and lignes[0]["priorite"] > 0 else None,
         "paper_read_only": True, "real_execution": False, "economically_proven": False,
     }
@@ -297,11 +420,13 @@ def render_plan(plan: Mapping[str, Any]) -> str:
     resume = plan["resume"]
     lignes = [
         "# Plan de recherche Copy-Vault", "",
-        "Classement des hypothèses par valeur attendue rapportée au temps d'attente. Ce plan ordonne le "
-        "travail ; il ne prouve rien et ne promeut aucun candidat.", "",
+        "Classement heuristique des hypothèses par valeur estimée rapportée au temps d'attente. Ce plan "
+        "choisit quoi examiner ensuite ; il ne prouve rien et ne promeut aucun candidat.", "",
         "- " + " · ".join(f"{statut} : {n}" for statut, n in resume.items()) + ".",
-        f"- Probabilité « sceptique » : a priori centré sur zéro (écart-type {plan['a_priori_sceptique']}).", "",
-        f"| rang | hypothèse | statut | lecture | effet mesuré | USD/jour ({float(plan['capital_usd']):.0f} USD) | P(effet > 0) | P sceptique | jours mesurés | jours restants | priorité |",
+        f"- Score rétréci : heuristique centrée sur zéro (écart-type {plan['a_priori_sceptique']}).",
+        "- Les scores normal et rétréci sont exploratoires, pas des probabilités calibrées ou des preuves ; "
+        "ils ne corrigent ni les essais multiples ni l'autocorrélation.", "",
+        f"| rang | hypothèse | statut | lecture | effet mesuré | USD/jour ({float(plan['capital_usd']):.0f} USD) | score normal non corrigé | score rétréci heuristique | jours mesurés | jours restants | priorité heuristique |",
         "|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for rang, h in enumerate(plan["hypotheses"], 1):

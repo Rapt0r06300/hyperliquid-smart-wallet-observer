@@ -6,8 +6,15 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.ops.lab_metriques import (   # noqa: E402
-    profit_factor, drawdown, lcb_moyenne, hhi, turnover, metriques_candidat, verdict_promotion)
+from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
+from hl_observer.ops.lab_metriques import (  # noqa: E402
+    drawdown,
+    hhi,
+    metriques_candidat,
+    profit_factor,
+    turnover,
+    verdict_promotion,
+)
 
 
 def test_metriques_de_base():
@@ -21,15 +28,29 @@ def test_promotion_promu():
     seg = {"IS": {"net": 10.0, "roi": 0.01}, "OOS": {"net": 4.0}, "FORWARD": {"net": 3.0},
            "ADVERSE_P95": {"net": 1.0}, "ADVERSE_P99": {"net": 0.5}}
     # contributions DIVERSIFIÉES (HHI 0.5 ≤ 0.6) + placebo REJETÉ (net inversé négatif).
-    m = metriques_candidat(segments=seg, nets_episodes=[1.0] * 40, courbe_equity=[1000, 1010],
-                           notional_traite=500.0, equity_finale=1010.0, fees=0.5,
+    m = metriques_candidat(segments=seg, nets_episodes=[1.0] * 40,
+                           courbe_equity=[PAPER_EQUITY_USD, PAPER_EQUITY_USD + 10.0],
+                           notional_traite=50.0, equity_finale=PAPER_EQUITY_USD + 10.0, fees=0.5,
                            contributions_coin={"BTC": 5.0, "ETH": 5.0}, capacite=250.0, reconcilie=True,
-                           placebo_net=-2.0)
+                           placebo_net=-2.0, economic_evidence_complete=True)
     assert m["lcb"] > 0 and verdict_promotion(m) == "PROMU"
 
 
+def test_promotion_refuse_pnl_sans_preuve_economique_explicite():
+    seg = {"IS": {"net": 10.0, "roi": 0.01}, "OOS": {"net": 4.0}, "FORWARD": {"net": 3.0},
+           "ADVERSE_P95": {"net": 1.0}}
+    m = metriques_candidat(segments=seg, nets_episodes=[1.0] * 40,
+                          courbe_equity=[PAPER_EQUITY_USD, PAPER_EQUITY_USD + 10.0],
+                          notional_traite=50.0, equity_finale=PAPER_EQUITY_USD + 10.0, fees=0.5,
+                          contributions_coin={"BTC": 1.0, "ETH": 1.0}, capacite=50.0,
+                          reconcilie=True, placebo_net=-1.0)
+    assert m["economic_evidence_complete"] is False
+    assert verdict_promotion(m) == "UNMEASURABLE"
+
+
 def test_promotion_kill_more_data_unmeasurable():
-    base = {"reconcilie": True, "capacite": 100.0, "n_episodes": 40, "net_pnl": 10.0,
+    base = {"reconcilie": True, "economic_evidence_complete": True, "capacite": PAPER_EQUITY_USD,
+            "n_episodes": 40, "net_pnl": 10.0,
             "oos_net": -1.0, "forward_net": 3.0, "lcb": 1.0, "adverse_p95_net": 1.0,
             "concentration_hhi": 0.3, "placebo_net": -1.0}
     assert verdict_promotion(base) == "KILL"                          # OOS négatif
@@ -40,10 +61,13 @@ def test_promotion_kill_more_data_unmeasurable():
 
 def test_promotion_gate_placebo_et_concentration(monkeypatch):
     # item 8/18 : même avec net/oos/forward/lcb/adverse positifs, PROMU exige placebo rejeté + HHI valide.
-    bon = {"reconcilie": True, "capacite": 100.0, "n_episodes": 40, "net_pnl": 10.0, "oos_net": 4.0,
+    bon = {"reconcilie": True, "economic_evidence_complete": True, "capacite": PAPER_EQUITY_USD,
+           "n_episodes": 40, "net_pnl": 10.0, "oos_net": 4.0,
            "forward_net": 3.0, "lcb": 1.0, "adverse_p95_net": 1.0, "concentration_hhi": 0.3,
            "placebo_net": -1.0}
     assert verdict_promotion(bon) == "PROMU"
+    assert verdict_promotion({key: value for key, value in bon.items()
+                              if key != "economic_evidence_complete"}) == "UNMEASURABLE"
     assert verdict_promotion({**bon, "placebo_net": 5.0}) == "KILL"          # placebo profitable -> refusé
     assert verdict_promotion({**bon, "concentration_hhi": 0.95}) == "KILL"   # tout sur un coin -> refusé
     assert verdict_promotion({**bon, "concentration_hhi": "UNMEASURABLE"}) == "UNMEASURABLE"

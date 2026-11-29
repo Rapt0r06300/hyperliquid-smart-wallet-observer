@@ -214,7 +214,8 @@ def test_le_simulateur_publie_son_volume_PAR_COIN_sans_changer_le_resultat():
     # Fixture explicite : les taux neutres sont mesurés, pas déduits de leur absence.
     funding_rates = {coin: np.zeros(len(panel.ts)) for coin in panel.coins}
     resultat = rep.run_replication(portefeuille, panel, {"BTC": 1.0, "ETH": 1.0}, config,
-                                   funding_rates=funding_rates)
+                                   funding_rates=funding_rates,
+                                   sz_decimals_by_coin={coin: 3 for coin in panel.coins})
     par_coin = resultat["volume_usd_par_coin"]
     assert set(par_coin) <= {"BTC", "ETH"} and par_coin, "au moins un ordre doit avoir ete traite"
     duree_jours = max(1e-9, (resultat["steps"] - 1) * config.rebalance_ms / 86_400_000)

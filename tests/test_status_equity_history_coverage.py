@@ -6,15 +6,17 @@ import hl_observer.ui.status_routes as status
 
 
 def _marked(*, equity: float = 1001.0, pnl: float = 1.0) -> dict[str, object]:
+    realized = 0.4
     return {
         "estimated_net_pnl_usdc": pnl,
         "current_equity_usdt": equity,
-        "realized_pnl_usdc": 0.4,
-        "unrealized_pnl_usdc": 0.6,
+        "realized_pnl_usdc": realized,
+        "unrealized_pnl_usdc": pnl - realized,
         "open_exposure_usdt": 100.0,
         "positions": [{"coin": "BTC"}],
         "marks_used": 1,
         "marks_missing": 0,
+        "equity_complete": True,
     }
 
 
@@ -112,6 +114,16 @@ def test_fast_equity_session_start_is_not_coalesced_and_append_failure_is_fail_c
 
     assert len(state.simulation_equity_history) == 2
     assert state.simulation_equity_history[-1]["source"] == "FAST_STATUS_MARK_TO_MARKET_HYPERLIQUID"
+
+
+def test_fast_equity_append_rejects_incomplete_values_even_with_complete_flag() -> None:
+    state = SimpleNamespace(simulation_equity_history=[], simulation_starting_equity_usdt=1000.0)
+    marked = _marked()
+    marked["current_equity_usdt"] = None
+
+    status._append_fast_equity_point(None, state, marked, 1_000)
+
+    assert state.simulation_equity_history == []
 
 
 def test_dedupe_equity_history_keeps_clean_monotonic_history_unchanged() -> None:

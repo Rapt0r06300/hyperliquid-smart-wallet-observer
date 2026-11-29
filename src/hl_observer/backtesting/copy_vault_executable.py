@@ -6,7 +6,7 @@ import json
 import math
 import time
 from collections.abc import Iterable, Mapping
-from decimal import ROUND_FLOOR, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_book_index import (
@@ -473,6 +473,25 @@ def execute_metaorder(
         return None, "NEGATIVE_SLIPPAGE_COST_INVARIANT"
     slippage = max(0.0, slippage)
     fees = (abs(quantity * entry_exec) + abs(quantity * exit_exec)) * rate_bps / 10_000.0
+    entry_notional_decimal = decimal_value(abs(quantity * entry_exec))
+    fee_rate_decimal = decimal_value(rate_bps)
+    if entry_notional_decimal is None or fee_rate_decimal is None:
+        return None, "ENTRY_FEE_RESERVE_UNMEASURABLE"
+    with localcontext() as context:
+        context.prec = 80
+        context.rounding = ROUND_CEILING
+        entry_fee_reserve = (
+            entry_notional_decimal * fee_rate_decimal / Decimal(10_000)
+        )
+    entry_fee_reserve_float = float_not_below(entry_fee_reserve)
+    entry_fee_basis_float = float_not_below(entry_notional_decimal)
+    if (
+        entry_fee_reserve_float is None
+        or entry_fee_basis_float is None
+        or not math.isfinite(entry_fee_reserve_float)
+        or not math.isfinite(entry_fee_basis_float)
+    ):
+        return None, "ENTRY_FEE_RESERVE_UNMEASURABLE"
     net = gross_pnl - spread_cost - fees - slippage - latency
     expected = executable_before_fees - fees
     if not math.isclose(net, expected, abs_tol=1e-8):
@@ -697,6 +716,7 @@ def execute_metaorder(
         "regime_source": "REFERENCE_BOOK_PRE_SIGNAL",
         "regime_reference_ts_ms": int(reference["ts_ms"]),
         "regime_reference_spread_bps": round(reference_spread_bps, 8),
+        "signal_reference_capacity_usd": float(reference["capacity_usd"]),
         "entry_ts_ms": entry["ts_ms"],
         "exit_ts_ms": exit_book["ts_ms"],
         "reference_lag_ms": reference_lag,
@@ -718,6 +738,14 @@ def execute_metaorder(
         "exit_capacity_usd": float(exit_book["capacity_usd"]),
         "gross_pnl_usd": gross_pnl,
         "fees_usd": fees,
+        "entry_fee_reserve_usd": entry_fee_reserve_float,
+        "entry_fee_reserve_usd_exact_decimal": format(entry_fee_reserve, "f"),
+        "entry_fee_reserve_basis_usd": entry_fee_basis_float,
+        "entry_fee_reserve_basis_usd_exact_decimal": format(
+            entry_notional_decimal, "f"
+        ),
+        "entry_fee_reserve_rate_bps": rate_bps,
+        "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
         "spread_cost_usd": spread_cost,
         "slippage_cost_usd": slippage,
         "latency_cost_usd": latency,
@@ -755,6 +783,207 @@ def execute_metaorder(
     }, "LIQUIDATABLE_NET"
 
 
+class PaperPortfolioLedger:
+    """Causal x1 ledger reserving entry fees and settling all realized costs at exit."""
+
+    def __init__(
+        self,
+        *,
+        starting_equity_usd: object,
+        gross_exposure_limit_usd: object,
+        max_open_positions: int,
+    ) -> None:
+        starting_equity = decimal_value(starting_equity_usd)
+        exposure_limit = decimal_value(gross_exposure_limit_usd)
+        if (
+            starting_equity is None
+            or starting_equity <= 0
+            or exposure_limit is None
+            or exposure_limit <= 0
+            or type(max_open_positions) is not int
+            or max_open_positions <= 0
+        ):
+            raise ValueError("PAPER_PORTFOLIO_CONTRACT_INVALID")
+        self._equity_usd = starting_equity
+        self._exposure_limit_usd = exposure_limit
+        self._max_open_positions = max_open_positions
+        self._active: list[tuple[int, Decimal, Decimal, Decimal]] = []
+        self._last_entry_ts_ms: int | None = None
+        self._terminal_reason: str | None = None
+
+    def admit(
+        self,
+        *,
+        entry_ts_ms: object,
+        exit_ts_ms: object,
+        notional_usd: object,
+        reserved_cost_usd: object,
+        net_pnl_usd: object,
+    ) -> dict[str, Any]:
+        """Settle exits, then reserve entry notional plus its observable entry fee."""
+        if self._terminal_reason is not None:
+            return {"allowed": False, "reason": self._terminal_reason}
+        if (
+            type(entry_ts_ms) is not int
+            or type(exit_ts_ms) is not int
+            or entry_ts_ms <= 0
+            or exit_ts_ms <= entry_ts_ms
+        ):
+            return {"allowed": False, "reason": "POSITION_TIMESTAMPS_UNMEASURABLE"}
+        notional = decimal_value(notional_usd)
+        reserved_cost = decimal_value(reserved_cost_usd)
+        net_pnl = decimal_value(net_pnl_usd)
+        if (
+            notional is None
+            or notional <= 0
+            or reserved_cost is None
+            or reserved_cost < 0
+            or net_pnl is None
+        ):
+            return {"allowed": False, "reason": "POSITION_CAPITAL_UNMEASURABLE"}
+        if self._last_entry_ts_ms is not None and entry_ts_ms < self._last_entry_ts_ms:
+            return {"allowed": False, "reason": "NON_MONOTONIC_ENTRY_ORDER"}
+        self._last_entry_ts_ms = entry_ts_ms
+
+        still_open: list[tuple[int, Decimal, Decimal, Decimal]] = []
+        for position_exit_ms, position_notional, position_reserve, position_net in self._active:
+            if position_exit_ms <= entry_ts_ms:
+                settled_equity = decimal_sum((self._equity_usd, position_net))
+                if settled_equity is None:
+                    self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+                    return {"allowed": False, "reason": self._terminal_reason}
+                self._equity_usd = settled_equity
+            else:
+                still_open.append(
+                    (position_exit_ms, position_notional, position_reserve, position_net)
+                )
+        self._active = still_open
+
+        active_notional = decimal_sum(notional for _, notional, _, _ in self._active)
+        active_reserve = decimal_sum(reserve for _, _, reserve, _ in self._active)
+        active_capital = (
+            decimal_sum((active_notional, active_reserve))
+            if active_notional is not None and active_reserve is not None
+            else None
+        )
+        if active_notional is None or active_reserve is None or active_capital is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        effective_limit = min(self._exposure_limit_usd, self._equity_usd)
+        if self._equity_usd <= 0:
+            self._terminal_reason = "PAPER_ACCOUNT_INSOLVENT"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if active_notional > effective_limit:
+            self._terminal_reason = "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if active_capital > self._equity_usd:
+            self._terminal_reason = "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY"
+            return {"allowed": False, "reason": self._terminal_reason}
+        total_exposure = decimal_sum((active_notional, notional))
+        if total_exposure is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if total_exposure > effective_limit:
+            return {
+                "allowed": False,
+                "reason": "PAPER_GROSS_EXPOSURE_REJECTED",
+                "equity_usd": self._equity_usd,
+                "active_notional_usd": active_notional,
+                "available_notional_usd": decimal_difference(
+                    min(self._equity_usd, self._exposure_limit_usd), active_notional
+                ),
+            }
+        total_capital_required = decimal_sum(
+            (active_capital, notional, reserved_cost)
+        )
+        if total_capital_required is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if total_capital_required > self._equity_usd:
+            return {
+                "allowed": False,
+                "reason": "PAPER_COST_RESERVE_REJECTED",
+                "equity_usd": self._equity_usd,
+                "active_notional_usd": active_notional,
+                "active_cost_reserve_usd": active_reserve,
+                "required_cost_reserve_usd": reserved_cost,
+                "available_notional_usd": decimal_difference(
+                    self._equity_usd, active_capital
+                ),
+            }
+        if len(self._active) >= self._max_open_positions:
+            return {"allowed": False, "reason": "PORTFOLIO_CAPACITY_REJECTED"}
+
+        available_equity = decimal_difference(self._equity_usd, active_capital)
+        available_gross = decimal_difference(self._exposure_limit_usd, active_notional)
+        available_notional = (
+            min(available_equity, available_gross)
+            if available_equity is not None and available_gross is not None
+            else None
+        )
+        if available_notional is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        self._active.append((exit_ts_ms, notional, reserved_cost, net_pnl))
+        return {
+            "allowed": True,
+            "reason": "ADMITTED",
+            "equity_usd": self._equity_usd,
+            "active_notional_usd": active_notional,
+            "active_cost_reserve_usd": active_reserve,
+            "reserved_cost_usd": reserved_cost,
+            "committed_capital_usd": total_capital_required,
+            "available_notional_usd": available_notional,
+            "total_exposure_usd": total_exposure,
+        }
+
+    def finalize(self) -> dict[str, Any]:
+        """Settle the remaining event queue and detect losses that strand open risk."""
+        if self._terminal_reason is not None:
+            return {"valid": False, "reason": self._terminal_reason}
+        while self._active:
+            event_ms = min(exit_ms for exit_ms, _, _, _ in self._active)
+            still_open: list[tuple[int, Decimal, Decimal, Decimal]] = []
+            for exit_ms, notional, reserve, net_pnl in self._active:
+                if exit_ms <= event_ms:
+                    settled_equity = decimal_sum((self._equity_usd, net_pnl))
+                    if settled_equity is None:
+                        self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+                        return {"valid": False, "reason": self._terminal_reason}
+                    self._equity_usd = settled_equity
+                else:
+                    still_open.append((exit_ms, notional, reserve, net_pnl))
+            self._active = still_open
+            if self._equity_usd <= 0:
+                self._terminal_reason = "PAPER_ACCOUNT_INSOLVENT"
+                return {"valid": False, "reason": self._terminal_reason}
+            remaining_notional = decimal_sum(
+                notional for _, notional, _, _ in self._active
+            )
+            remaining_reserve = decimal_sum(
+                reserve for _, _, reserve, _ in self._active
+            )
+            remaining_capital = (
+                decimal_sum((remaining_notional, remaining_reserve))
+                if remaining_notional is not None and remaining_reserve is not None
+                else None
+            )
+            if remaining_notional is None or remaining_reserve is None or remaining_capital is None:
+                self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+                return {"valid": False, "reason": self._terminal_reason}
+            if remaining_notional > min(self._exposure_limit_usd, self._equity_usd):
+                self._terminal_reason = "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
+                return {"valid": False, "reason": self._terminal_reason}
+            if remaining_capital > self._equity_usd:
+                self._terminal_reason = "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY"
+                return {"valid": False, "reason": self._terminal_reason}
+        return {
+            "valid": True,
+            "reason": "SETTLED",
+            "ending_equity_usd": self._equity_usd,
+        }
+
+
 def replay_metaorders(
     metaorders: Iterable[Mapping[str, Any]],
     books_by_coin: Mapping[str, list[dict[str, Any]]],
@@ -764,13 +993,17 @@ def replay_metaorders(
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     counters: dict[str, int] = {
         "metaorders_considered": 0, "completed_positions": 0, "portfolio_capacity_rejected": 0,
-        "capital_margin_rejected": 0,
+        "capital_margin_rejected": 0, "capital_accounting_unmeasurable": 0,
+        "capital_finalization_rejected": 0, "capital_cost_reserve_rejected": 0,
     }
-    active_exit_times: list[int] = []
-    active_notional_usd = Decimal(0)
-    active_positions: list[tuple[int, Decimal]] = []
+    portfolio = PaperPortfolioLedger(
+        starting_equity_usd=STARTING_CAPITAL_USD,
+        gross_exposure_limit_usd=MAX_GROSS_EXPOSURE_USD,
+        max_open_positions=MAX_OPEN_POSITIONS,
+    )
     trades: list[dict[str, Any]] = []
     seen: set[str] = set()
+    candidates: list[tuple[int, dict[str, Any]]] = []
     for metaorder in sorted(metaorders, key=lambda row: int(row["signal_ts_ms"])):
         signal_ms = int(metaorder["signal_ts_ms"])
         if start_ms is not None and signal_ms < int(start_ms):
@@ -790,48 +1023,181 @@ def replay_metaorders(
         if trade is None:
             counters[reason] = counters.get(reason, 0) + 1
             continue
-        if trade["trade_id"] in seen:
+        candidates.append((signal_ms, trade))
+
+    # Portfolio capital is consumed at the simulated fill, not at the leader signal.
+    # Signals can arrive in order while their executable books become available in
+    # another order (for example, across coins with different coverage gaps).
+    def _entry_order_key(pair: tuple[int, dict[str, Any]]) -> tuple[int, int, int, str]:
+        signal_ms, candidate = pair
+        entry_ms = candidate.get("entry_ts_ms")
+        if type(entry_ms) is int and entry_ms > 0:
+            return 0, entry_ms, signal_ms, str(candidate.get("trade_id") or "")
+        return 1, 0, signal_ms, str(candidate.get("trade_id") or "")
+
+    candidates.sort(key=_entry_order_key)
+    for _signal_ms, trade in candidates:
+        trade_id = trade.get("trade_id")
+        if not isinstance(trade_id, str) or not trade_id.strip():
+            counters["capital_accounting_unmeasurable"] += 1
+            continue
+        if trade_id in seen:
             counters["DUPLICATE_TRADE_ID_REJECTED"] = counters.get("DUPLICATE_TRADE_ID_REJECTED", 0) + 1
             continue
-        current_entry = int(trade["entry_ts_ms"])
-        still_open = [
-            (exit_ts, notional)
-            for exit_ts, notional in active_positions
-            if exit_ts > current_entry
-        ]
-        active_positions = still_open
-        active_notional_usd = decimal_sum(notional for _, notional in active_positions)
+        current_entry = trade.get("entry_ts_ms")
+        current_exit = trade.get("exit_ts_ms")
+        if (
+            type(current_entry) is not int
+            or type(current_exit) is not int
+            or current_entry <= 0
+            or current_exit <= current_entry
+        ):
+            counters["capital_accounting_unmeasurable"] += 1
+            continue
         trade_notional_usd = decimal_value(trade.get("notional_usd"))
-        exposure_limit_usd = decimal_value(MAX_GROSS_EXPOSURE_USD)
-        total_exposure_usd = (
-            decimal_sum((active_notional_usd, trade_notional_usd))
-            if active_notional_usd is not None and trade_notional_usd is not None
+        reported_net_pnl_usd = decimal_value(trade.get("net_pnl_usd"))
+        pnl_components = [
+            decimal_value(trade.get("gross_pnl_usd")),
+            *(
+                decimal_value(trade.get(key))
+                for key in (
+                    "fees_usd", "spread_cost_usd", "slippage_cost_usd",
+                    "latency_cost_usd",
+                )
+            ),
+        ]
+        if any(value is None for value in pnl_components):
+            reconciled_net_pnl_usd = None
+        else:
+            gross, *costs = pnl_components
+            reconciled_net_pnl_usd = decimal_sum(
+                (gross, *(cost.copy_negate() for cost in costs))
+            )
+        pnl_discrepancy = (
+            decimal_difference(reconciled_net_pnl_usd, reported_net_pnl_usd)
+            if reconciled_net_pnl_usd is not None and reported_net_pnl_usd is not None
             else None
         )
         if (
-            active_notional_usd is None
-            or trade_notional_usd is None
+            trade_notional_usd is None
             or trade_notional_usd <= 0
-            or exposure_limit_usd is None
-            or total_exposure_usd is None
+            or reconciled_net_pnl_usd is None
+            or pnl_discrepancy is None
+            or pnl_discrepancy.copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE
+            or any(value is not None and value < 0 for value in pnl_components[1:])
         ):
-            counters["capital_margin_rejected"] += 1
+            counters["capital_accounting_unmeasurable"] += 1
             continue
-        active_exit_times = [exit_ts for exit_ts, _ in active_positions]
-        if total_exposure_usd > exposure_limit_usd:
-            counters["capital_margin_rejected"] += 1
+        reserved_cost_usd = decimal_value(
+            trade.get("entry_fee_reserve_usd_exact_decimal")
+        )
+        reported_reserve = decimal_value(trade.get("entry_fee_reserve_usd"))
+        reserve_discrepancy = (
+            decimal_difference(reserved_cost_usd, reported_reserve)
+            if reserved_cost_usd is not None and reported_reserve is not None
+            else None
+        )
+        if (
+            reserved_cost_usd is None
+            or reserved_cost_usd < 0
+            or reported_reserve is None
+            or reserve_discrepancy is None
+            or reserve_discrepancy.copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE
+        ):
+            counters["capital_accounting_unmeasurable"] += 1
             continue
-        if len(active_exit_times) >= MAX_OPEN_POSITIONS:
-            counters["portfolio_capacity_rejected"] += 1
+
+        admission = portfolio.admit(
+            entry_ts_ms=current_entry,
+            exit_ts_ms=current_exit,
+            notional_usd=trade_notional_usd,
+            reserved_cost_usd=reserved_cost_usd,
+            net_pnl_usd=reconciled_net_pnl_usd,
+        )
+        if admission.get("allowed") is not True:
+            reason = str(admission.get("reason") or "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE")
+            if reason == "PAPER_GROSS_EXPOSURE_REJECTED":
+                counters["capital_margin_rejected"] += 1
+            elif reason == "PAPER_COST_RESERVE_REJECTED":
+                counters["capital_cost_reserve_rejected"] = (
+                    counters.get("capital_cost_reserve_rejected", 0) + 1
+                )
+            elif reason == "PORTFOLIO_CAPACITY_REJECTED":
+                counters["portfolio_capacity_rejected"] += 1
+            else:
+                counters["capital_accounting_unmeasurable"] += 1
+            if reason in {
+                "NON_MONOTONIC_ENTRY_ORDER",
+                "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY",
+                "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY",
+                "PAPER_ACCOUNT_INSOLVENT",
+                "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE",
+            }:
+                for accepted_trade in trades:
+                    accepted_trade["financeable_under_paper_policy"] = False
+                break
             continue
         seen.add(trade["trade_id"])
-        active_exit_times.append(int(trade["exit_ts_ms"]))
-        active_positions.append((int(trade["exit_ts_ms"]), trade_notional_usd))
-        active_notional_usd = total_exposure_usd
         trade["financeable_under_paper_policy"] = True
-        trade["paper_equity_usd"] = float(MAX_GROSS_EXPOSURE_USD)
+        equity_before = admission["equity_usd"]
+        active_before = admission["active_notional_usd"]
+        available_before = admission["available_notional_usd"]
+        trade["paper_equity_usd"] = float(equity_before)
+        trade["settled_paper_equity_usd"] = float(equity_before)
+        trade["active_notional_before_trade_usd"] = float(active_before)
+        trade["active_notional_before_trade_usd_exact_decimal"] = format(
+            admission["active_notional_usd"], "f"
+        )
+        trade["capital_available_for_notional_usd"] = float(available_before)
+        trade["paper_cost_reserve_usd"] = float(admission["reserved_cost_usd"])
+        trade["paper_cost_reserve_usd_exact_decimal"] = format(
+            admission["reserved_cost_usd"], "f"
+        )
+        trade["active_cost_reserve_before_trade_usd"] = float(
+            admission["active_cost_reserve_usd"]
+        )
+        trade["active_cost_reserve_before_trade_usd_exact_decimal"] = format(
+            admission["active_cost_reserve_usd"], "f"
+        )
+        trade["paper_capital_committed_before_trade_usd"] = float(
+            admission["committed_capital_usd"]
+        )
+        trade["paper_capital_committed_after_admission_usd"] = float(
+            admission["committed_capital_usd"]
+        )
+        trade["paper_capital_committed_after_admission_usd_exact_decimal"] = format(
+            admission["committed_capital_usd"], "f"
+        )
         trades.append(trade)
         counters["completed_positions"] += 1
+    finalization = portfolio.finalize()
+    if finalization.get("valid") is not True:
+        reason = str(finalization.get("reason") or "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE")
+        counters["capital_finalization_rejected"] += 1
+        counters["capital_accounting_unmeasurable"] += 1
+        counters[f"capital_finalize_{reason.lower()}"] = (
+            counters.get(f"capital_finalize_{reason.lower()}", 0) + 1
+        )
+        for accepted_trade in trades:
+            accepted_trade["financeable_under_paper_policy"] = False
+            accepted_trade["paper_portfolio_validation_reason"] = reason
+    else:
+        final_equity = finalization["ending_equity_usd"]
+        final_equity_float = float_not_above(final_equity)
+        if final_equity_float is None or not math.isfinite(final_equity_float):
+            counters["capital_finalization_rejected"] += 1
+            counters["capital_accounting_unmeasurable"] += 1
+            for accepted_trade in trades:
+                accepted_trade["financeable_under_paper_policy"] = False
+                accepted_trade["paper_portfolio_validation_reason"] = (
+                    "PAPER_FINAL_EQUITY_NOT_SERIALIZABLE"
+                )
+            return trades, counters
+        for accepted_trade in trades:
+            accepted_trade["paper_portfolio_final_equity_usd"] = final_equity_float
+            accepted_trade["paper_portfolio_final_equity_usd_exact_decimal"] = format(
+                final_equity, "f"
+            )
     return trades, counters
 
 
@@ -845,7 +1211,7 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             "positions_fermees": 0,
             "sample_count": 0,
             "paper_capital_policy": {
-                "equity_usd": float(MAX_GROSS_EXPOSURE_USD),
+                "equity_usd": float(STARTING_CAPITAL_USD),
                 "max_gross_exposure_usd": float(MAX_GROSS_EXPOSURE_USD),
                 "leverage": 1.0,
                 "execution": "forbidden",
@@ -853,6 +1219,9 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             },
             "financeable_trade_count": 0,
             "non_financeable_trade_count": 0,
+            "portfolio_financeability_ok": False,
+            "paper_final_equity_usd": None,
+            "paper_final_equity_usd_exact_decimal": None,
             "gross_pnl_usd": None,
             "fees_usd": None,
             "spread_cost_usd": None,
@@ -992,13 +1361,139 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         context.rounding = ROUND_FLOOR
         roi = net_total / Decimal(str(STARTING_CAPITAL_USD)) * Decimal(100)
         profit_factor = gains / losses if losses > 0 else None
-    financeable_count = sum(1 for row in rows if row.get("financeable_under_paper_policy") is True)
+    def _has_financeability_receipt(row: Mapping[str, Any]) -> bool:
+        if row.get("financeable_under_paper_policy") is not True:
+            return False
+        exact_final_equity = decimal_value(
+            row.get("paper_portfolio_final_equity_usd_exact_decimal")
+        )
+        exact_cost_reserve = decimal_value(row.get("paper_cost_reserve_usd_exact_decimal"))
+        exact_entry_fee_reserve = decimal_value(
+            row.get("entry_fee_reserve_usd_exact_decimal")
+        )
+        exact_entry_fee_basis = decimal_value(
+            row.get("entry_fee_reserve_basis_usd_exact_decimal")
+        )
+        entry_fee_rate_bps = decimal_value(row.get("entry_fee_reserve_rate_bps"))
+        exact_active_notional = decimal_value(
+            row.get("active_notional_before_trade_usd_exact_decimal")
+        )
+        exact_active_reserve = decimal_value(
+            row.get("active_cost_reserve_before_trade_usd_exact_decimal")
+        )
+        exact_committed = decimal_value(
+            row.get("paper_capital_committed_after_admission_usd_exact_decimal")
+        )
+        exact_equity_before = decimal_value(row.get("paper_equity_usd"))
+        exact_notional = decimal_value(row.get("notional_usd"))
+        float_final_equity = row.get("paper_portfolio_final_equity_usd")
+        float_cost_reserve = row.get("paper_cost_reserve_usd")
+        try:
+            serialized_final_equity = float(float_final_equity)
+            serialized_cost_reserve = float(float_cost_reserve)
+        except (OverflowError, TypeError, ValueError):
+            return False
+        expected_committed = (
+            decimal_sum((
+                exact_active_notional,
+                exact_active_reserve,
+                exact_notional,
+                exact_cost_reserve,
+            ))
+            if exact_active_notional is not None
+            and exact_active_reserve is not None
+            and exact_notional is not None
+            and exact_cost_reserve is not None
+            else None
+        )
+        committed_discrepancy = (
+            decimal_difference(exact_committed, expected_committed)
+            if exact_committed is not None and expected_committed is not None
+            else None
+        )
+        expected_entry_fee_reserve = None
+        if exact_entry_fee_basis is not None and entry_fee_rate_bps is not None:
+            with localcontext() as context:
+                context.prec = 80
+                context.rounding = ROUND_CEILING
+                expected_entry_fee_reserve = (
+                    exact_entry_fee_basis * entry_fee_rate_bps / Decimal(10_000)
+                )
+        return bool(
+            exact_final_equity is not None
+            and exact_final_equity > 0
+            and exact_cost_reserve is not None
+            and exact_cost_reserve >= 0
+            and exact_entry_fee_reserve is not None
+            and exact_entry_fee_reserve == exact_cost_reserve
+            and exact_entry_fee_basis is not None
+            and exact_entry_fee_basis > 0
+            and entry_fee_rate_bps is not None
+            and entry_fee_rate_bps >= 0
+            and row.get("entry_fee_reserve_formula_id")
+            == "copy_vault.entry_fee_reserved_before_admission.v1"
+            and expected_entry_fee_reserve is not None
+            and expected_entry_fee_reserve == exact_entry_fee_reserve
+            and exact_active_notional is not None
+            and exact_active_notional >= 0
+            and exact_active_reserve is not None
+            and exact_active_reserve >= 0
+            and exact_committed is not None
+            and exact_equity_before is not None
+            and exact_notional is not None
+            and exact_notional > 0
+            and expected_committed is not None
+            and committed_discrepancy is not None
+            and committed_discrepancy.copy_abs() <= USD_RECONCILIATION_ABS_TOLERANCE
+            and exact_committed <= exact_equity_before
+            and isinstance(float_final_equity, (int, float))
+            and not isinstance(float_final_equity, bool)
+            and math.isfinite(serialized_final_equity)
+            and isinstance(float_cost_reserve, (int, float))
+            and not isinstance(float_cost_reserve, bool)
+            and math.isfinite(serialized_cost_reserve)
+            and serialized_cost_reserve >= 0
+        )
+
+    financeable_count = sum(1 for row in rows if _has_financeability_receipt(row))
     non_financeable_count = len(rows) - financeable_count
+    final_equities = [
+        decimal_value(row.get("paper_portfolio_final_equity_usd_exact_decimal"))
+        for row in rows
+    ]
+    final_equity_consistent = bool(final_equities) and all(
+        value is not None and value == final_equities[0]
+        for value in final_equities
+    )
+    expected_final_equity = decimal_sum(
+        (Decimal(str(STARTING_CAPITAL_USD)), net_total)
+    )
+    final_equity_discrepancy = (
+        decimal_difference(final_equities[0], expected_final_equity)
+        if final_equity_consistent and expected_final_equity is not None
+        else None
+    )
+    final_equity_reconciled = (
+        final_equity_discrepancy is not None
+        and final_equity_discrepancy.copy_abs() <= USD_RECONCILIATION_ABS_TOLERANCE
+    )
+    portfolio_financeability_ok = bool(
+        rows
+        and financeable_count == len(rows)
+        and final_equity_consistent
+        and final_equity_reconciled
+    )
+    reported_final_equity = final_equities[0] if final_equity_consistent else None
+    serialized_final_equity = (
+        float_not_above(reported_final_equity)
+        if reported_final_equity is not None
+        else None
+    )
     return {
         "positions_ouvertes": len(rows), "positions_fermees": len(rows),
         "sample_count": len(rows),
         "paper_capital_policy": {
-            "equity_usd": float(MAX_GROSS_EXPOSURE_USD),
+            "equity_usd": float(STARTING_CAPITAL_USD),
             "max_gross_exposure_usd": float(MAX_GROSS_EXPOSURE_USD),
             "leverage": 1.0,
             "execution": "forbidden",
@@ -1006,6 +1501,13 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         },
         "financeable_trade_count": financeable_count,
         "non_financeable_trade_count": non_financeable_count,
+        "portfolio_financeability_ok": portfolio_financeability_ok,
+        "paper_final_equity_usd": serialized_final_equity,
+        "paper_final_equity_usd_exact_decimal": (
+            format(reported_final_equity, "f")
+            if reported_final_equity is not None
+            else None
+        ),
         "gross_pnl_usd": gross, "fees_usd": fees,
         "spread_cost_usd": spread, "slippage_cost_usd": slippage,
         "latency_cost_usd": latency, "net_pnl_usd": net,
@@ -1113,6 +1615,7 @@ def calibrate_train_only(
         )
         economic_gate = bool(
             summary["positions_fermees"] >= MIN_TRAIN_TRADES
+            and summary.get("portfolio_financeability_ok") is True
             and summary.get("LIQUIDATABLE_NET") is True
             and summary.get("economic_reconciliation_ok") is True
             and net_exact is not None
@@ -1135,6 +1638,7 @@ def calibrate_train_only(
                 "all_wins_without_loss_denominator": all_wins_without_loss_denominator,
                 "liquidatable_net": summary.get("LIQUIDATABLE_NET") is True,
                 "economic_reconciliation_ok": summary.get("economic_reconciliation_ok") is True,
+                "portfolio_financeability_ok": summary.get("portfolio_financeability_ok") is True,
             },
             "eligible": economic_gate,
         })

@@ -18,32 +18,36 @@ matérialisation les classe ``LIVE_POLL`` (causal, à parité avec ``LIVE_WS``).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hl_observer.collection import collecte_fiable as CF
 from hl_observer.collection.copy_vault_checkpoint_socle import copy_vault_fill_writer_lock
-from hl_observer.ops import budget_rest as _BUDGET  # noqa: E402  (n° 22 : poids REST réel, sans bloquer)
 from hl_observer.collection.forward_poll_fills import (
+    CADENCE_ARCHIVE,
     LIVE_POLL_SOURCE,
     RESPONSE_PAGE_CAP,
     LeaderCooldown,
     LeaderWatermark,
     TokenBucket,
-    CADENCE_ARCHIVE,
+    _fill_identity,
+    _fill_time_ms,
     cadence_plan,
     class_interval_s,
-    staggered_first_due_ms,
     collector_stream_health,
     partition_forward_fills,
     prioritize_leaders,
     shard_leaders,
+    staggered_first_due_ms,
 )
+from hl_observer.ops import budget_rest as _BUDGET  # noqa: E402  (n° 22 : poids REST réel, sans bloquer)
 
 URL_HL = "https://api.hyperliquid.xyz/info"
 POLL_SOURCE_ID = "hyperliquid_public_userfills_poll"
@@ -181,10 +185,20 @@ def _append_fills(root: Path, path: Path, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with copy_vault_fill_writer_lock(root, wait_s=5.0):
-        with path.open("a", encoding="utf-8") as handle:
-            for row in rows:
-                handle.write(json.dumps({**row, "source_id": POLL_SOURCE_ID}, ensure_ascii=False) + "\n")
+    with copy_vault_fill_writer_lock(root, wait_s=5.0), path.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps({**row, "source_id": POLL_SOURCE_ID}, ensure_ascii=False) + "\n")
+
+
+@dataclass(frozen=True)
+class FillFetchResult:
+    """Résultat borné d'une pagination avec statut de couverture explicite."""
+
+    fills: list[dict[str, Any]]
+    complete: bool
+    pages: int
+    reason: str
+    invalid_rows: int = 0
 
 
 def poll_once(
@@ -197,11 +211,12 @@ def poll_once(
     bucket=None,
     cooldown=None,
     echantillon_ms: dict[str, int] | None = None,
+    poll_audit: list[dict[str, Any]] | None = None,
 ) -> int:
     """Une passe de poll sur tous les leaders. Renvoie le nombre de fills causaux
     émis. Pur vis-à-vis de l'horloge/HTTP via ``poster``/``now_ms`` (testable).
     ``bucket`` (TokenBucket) régule le débit global ; ``cooldown`` (LeaderCooldown)
-    met en pause un leader fautif (429) sans pénaliser les autres.
+    met en pause un leader en erreur ou à pagination incomplète sans pénaliser les autres.
 
     ``echantillon_ms`` (leader -> fenêtre en ms) : pour un leader en cadence d'archive, on ne
     relit qu'une fenêtre RÉCENTE et bornée (2 pages max) au lieu de rattraper tout
@@ -216,7 +231,9 @@ def poll_once(
     retry_after_max = 0.0
     for vault in leaders:
         if cooldown is not None and not cooldown.due(vault, now_ms):
-            continue  # #3 ce leader est en backoff 429 -> on passe au suivant
+            if poll_audit is not None:
+                poll_audit.append({"vault": vault, "status": "BACKOFF", "pages": 0, "fills": 0})
+            continue  # ce leader est en reprise différée -> on passe au suivant
         wm = state.get(vault, LeaderWatermark())
         # Plancher dur : jamais démarrer plus de BOOTSTRAP_LOOKBACK avant maintenant.
         # Sinon un high_water périmé (ex. 0) ferait tirer des MOIS d'historique et
@@ -225,13 +242,19 @@ def poll_once(
         lookback = BOOTSTRAP_LOOKBACK_MS if not fenetre else max(1_000, min(int(fenetre), BOOTSTRAP_LOOKBACK_MS))
         floor_start = max(1, now_ms - lookback)
         start_ms = max(wm.high_water_ms, floor_start) if wm.initialised else floor_start
-        # Amorçage : une seule page suffit à fixer le high-water (fills exclus).
-        # Forward : pagination complète pour ne perdre aucun nouveau fill
-        # (échantillon d'archive : 2 pages au plus, coût borné).
+        # Amorçage : une seule page; si elle plafonne, seule la borne temporelle
+        # est posée et aucun fill du snapshot n'est émis. Forward : pagination
+        # bornée; un plafond atteint rend le lot incomplet et bloque le watermark.
         max_pages = 1 if not wm.initialised else (2 if fenetre else 8)
         try:
-            fills = _fetch_all_fills(poster, vault, start_ms, now_ms, max_pages=max_pages, bucket=bucket)
+            result = _fetch_all_fills(poster, vault, start_ms, now_ms, max_pages=max_pages, bucket=bucket)
         except Exception as exc:  # noqa: BLE001 (collecteur résilient, fail-soft)
+            _LAST_FILL_COUNT[vault] = 0
+            if poll_audit is not None:
+                poll_audit.append({
+                    "vault": vault, "status": "REQUEST_FAILED", "pages": 0, "fills": 0,
+                    "reason": type(exc).__name__,
+                })
             if cooldown is not None:
                 cooldown.penalize(vault, now_ms)  # 429/erreur -> backoff ce leader
             if getattr(exc, "code", None) == 429:
@@ -246,10 +269,39 @@ def poll_once(
                 n_blip += 1
                 dernier_blip = f"{vault[:10]} {type(exc).__name__}: {str(exc)[:50]}"
             continue
-        if cooldown is not None:
-            cooldown.reset(vault)  # succès -> on réarme le leader
         if bucket is not None:
             bucket.reward()  # requête OK -> on relâche progressivement la pause
+        if poll_audit is not None:
+            poll_audit.append({
+                "vault": vault,
+                "status": "COMPLETE" if result.complete else "INCOMPLETE",
+                "pages": result.pages,
+                "fills": len(result.fills),
+                "reason": result.reason,
+                "invalid_rows": result.invalid_rows,
+            })
+        if not result.complete:
+            # Une page pleine à la limite de pagination n'est pas une couverture
+            # complète. Après amorçage, conserver le watermark : aucun fill
+            # manquant n'est silencieusement sauté. À la première passe seulement,
+            # poser la borne temporelle sans publier les lignes du snapshot.
+            _LAST_FILL_COUNT[vault] = 0
+            if not wm.initialised:
+                _, bootstrap_wm = partition_forward_fills(wm, [], observed_at_ms=now_ms)
+                state[vault] = bootstrap_wm
+                if poll_audit is not None:
+                    poll_audit[-1]["watermark_seeded"] = True
+            if cooldown is not None:
+                cooldown.penalize(vault, now_ms)
+            continue
+        if cooldown is not None:
+            cooldown.reset(vault)  # succès complet -> on réarme le leader
+        fills = result.fills
+        for fill in fills:
+            fill["poll_window_start_ms"] = int(start_ms)
+            fill["poll_window_end_ms"] = int(now_ms)
+            fill["poll_pages"] = int(result.pages)
+            fill["poll_pagination_complete"] = True
         for fill in fills:
             if isinstance(fill, dict):
                 fill.setdefault("vault", vault)
@@ -275,32 +327,51 @@ def poll_once(
 _LAST_FILL_COUNT: dict[str, int] = {}
 
 
-def _fetch_all_fills(poster, vault: str, start_ms: int, now_ms: int, *, max_pages: int = 8, bucket=None) -> list[dict[str, Any]]:
-    """Solution #1 — pagination complète : si une page atteint le cap de réponse,
-    on continue à paginer jusqu'à capturer TOUS les nouveaux fills (aucun perdu).
-    La déduplication finale est assurée par le high-water de ``partition_forward_fills``.
-    ``bucket`` (TokenBucket) régule le débit avant chaque requête (anti-429)."""
+def _fetch_all_fills(poster, vault: str, start_ms: int, now_ms: int, *, max_pages: int = 8, bucket=None) -> FillFetchResult:
+    """Lit une fenêtre avec un budget borné et déclare explicitement sa couverture.
+
+    Une réponse courte/vide prouve la fin de pagination du poll. Une limite de
+    pages, un curseur bloqué ou une ligne illisible rendent le lot incomplet.
+    L'appelant doit alors conserver le watermark précédent et ne pas publier les
+    lignes partielles comme un poll complet.
+    """
+    if type(max_pages) is not int or max_pages < 1:
+        raise ValueError("max_pages doit être un entier positif")
     collected: list[dict[str, Any]] = []
     cursor = int(start_ms)
+    pages = 0
     for _ in range(max_pages):
         if bucket is not None:
             bucket.take()
         page = poster(vault, cursor, now_ms)
-        if not isinstance(page, list) or not page:
-            break
+        pages += 1
+        if not isinstance(page, list):
+            return FillFetchResult(collected, False, pages, "RESPONSE_NOT_LIST")
+        if not page:
+            return FillFetchResult(collected, True, pages, "EMPTY_PAGE")
         if bucket is not None and hasattr(bucket, "charge"):
             bucket.charge(len(page))          # poids réel : 1 unité par 20 fills, en plus de la requête
-        collected.extend(f for f in page if isinstance(f, dict))
+        invalid_rows = sum(
+            not isinstance(fill, dict)
+            or _fill_time_ms(fill) is None
+            or _fill_identity(fill) is None
+            for fill in page
+        )
+        if invalid_rows:
+            return FillFetchResult(collected, False, pages, "INVALID_FILL_ROW", invalid_rows)
+        collected.extend(page)
         if len(page) < RESPONSE_PAGE_CAP:
-            break  # page non pleine -> tout est capturé
-        times = [int(f["time"]) for f in page if isinstance(f.get("time"), int) and not isinstance(f.get("time"), bool)]
-        if not times:
-            break
+            return FillFetchResult(collected, True, pages, "SHORT_PAGE")
+        times = [_fill_time_ms(fill) for fill in page]
+        if not times or any(ts is None for ts in times):
+            return FillFetchResult(collected, False, pages, "INVALID_PAGE_TIMESTAMPS")
         nxt = max(times)
         if nxt <= cursor:
-            break  # pas de progrès -> on s'arrête (anti-boucle)
+            return FillFetchResult(collected, False, pages, "CURSOR_NO_PROGRESS")
         cursor = nxt
-    return collected
+    # Chaque page lue était pleine : sans page de fin, on ne peut pas déclarer la
+    # fenêtre complète. Le watermark reste inchangé à l'appelant.
+    return FillFetchResult(collected, False, pages, "MAX_PAGES_REACHED")
 
 
 DEFAULT_LEADERS_FILE = "runtime/data/copy_whitelist.json"
@@ -463,6 +534,12 @@ def _ecrire_page_sante(root: Path, now_ms: float, resume: dict[str, Any]) -> Non
             f"<td style='text-align:right'>{age}</td>"
             f"<td style='text-align:center'><b style='color:{c}'>{etiquette.get(s['verdict'], s['verdict'])}</b></td></tr>"
         )
+    incomplets = int(resume.get("poll_incomplets", 0) or 0)
+    etat_couverture = (
+        f"{incomplets} poll(s) incomplet(s) : watermark conservé, reprise bornée par backoff."
+        if incomplets
+        else "Aucun poll incomplet observé pendant cette passe."
+    )
     html = f"""<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5">
 <title>Santé collecteurs</title><style>
@@ -478,8 +555,12 @@ th{{text-align:left;color:#8892a0;font-weight:600;font-size:12px;text-transform:
 <div class="card"><div class="v">{resume.get('leaders', 0)}</div><div class="l">leaders suivis</div></div>
 <div class="card"><div class="v">{resume.get('polles', 0)}</div><div class="l">pollés (dernière passe)</div></div>
 <div class="card"><div class="v">{resume.get('fills_emis', 0)}</div><div class="l">fills causaux (passe)</div></div>
-<div class="card"><div class="v">{resume.get('en_backoff', 0)}</div><div class="l">leaders en backoff 429</div></div>
+<div class="card"><div class="v">{resume.get('en_backoff', 0)}</div><div class="l">leaders en reprise différée</div></div>
+<div class="card"><div class="v">{resume.get('poll_complets', 0)}</div><div class="l">polls complets</div></div>
+<div class="card"><div class="v">{incomplets}</div><div class="l">polls incomplets</div></div>
+<div class="card"><div class="v">{resume.get('poll_pages', 0)}</div><div class="l">pages REST lues</div></div>
 </div>
+<p class="sub">Couverture de cette passe : {etat_couverture} Pages plafonnées : {resume.get('poll_limite_pages', 0)} ; échecs REST : {resume.get('poll_echecs', 0)}.</p>
 <table><thead><tr><th>Flux collecté</th><th style="text-align:right">Taille</th><th style="text-align:right">Âge</th><th style="text-align:center">État</th></tr></thead>
 <tbody>{''.join(lignes)}</tbody></table>
 <p class="sub" style="margin-top:20px">Lecture seule / PAPER. Fills poll causaux (discipline high-water), source {LIVE_POLL_SOURCE}.</p>
@@ -558,21 +639,20 @@ def main(argv: list[str] | None = None) -> int:
     # combien ont été lus. Seul ce compte dit si l'historique des fills se construit pour tous.
     polles_cumul: set[str] = set()
     # Écrit la page de santé immédiatement pour qu'elle existe à l'ouverture auto.
-    try:
+    with contextlib.suppress(Exception):
         # `phase` : cette premiere page est ecrite AVANT toute passe. Sans cette etiquette elle se lit
         # « 0 leader polle, tous les flux ABSENTS » pendant toute la premiere passe (plus de 7 minutes
         # le 22/11/2026) : un etat de demarrage pris pour une panne.
         _ecrire_page_sante(root, time.time() * 1000.0,
                            {"leaders": len(leaders), "polles": 0, "fills_emis": 0, "en_backoff": 0,
                             "phase": "DEMARRAGE_AUCUNE_PASSE_TERMINEE"})
-    except Exception:  # noqa: BLE001
-        pass
     while True:
         now = time.time() * 1000.0
         # S2 : ne poll que les leaders « dus » ; cadence adaptative à l'activité.
         a_poller = [v for v in leaders if due_ms.get(v, 0.0) <= now]
+        poll_audit: list[dict[str, Any]] = []
         emitted = poll_once(root, a_poller, state, now_ms=int(now), bucket=bucket, cooldown=cooldown,
-                            echantillon_ms=echantillon_ms) if a_poller else 0
+                            echantillon_ms=echantillon_ms, poll_audit=poll_audit) if a_poller else 0
         for v in a_poller:
             interval = class_interval_s(base, _LAST_FILL_COUNT.get(v, 0), plan.get(v))
             due_ms[v] = now + interval * 1000.0
@@ -583,6 +663,12 @@ def main(argv: list[str] | None = None) -> int:
                   "leaders_polles_depuis_le_demarrage": len(polles_cumul),
                   "leaders_jamais_polles": max(0, len(leaders) - len(polles_cumul)),
                   "en_backoff": en_backoff, "shard": f"{args.shard_index}/{args.shard_count}",
+                  "poll_complets": sum(r.get("status") == "COMPLETE" for r in poll_audit),
+                  "poll_incomplets": sum(r.get("status") == "INCOMPLETE" for r in poll_audit),
+                  "poll_echecs": sum(r.get("status") == "REQUEST_FAILED" for r in poll_audit),
+                  "poll_backoff": sum(r.get("status") == "BACKOFF" for r in poll_audit),
+                  "poll_pages": sum(int(r.get("pages", 0) or 0) for r in poll_audit),
+                  "poll_limite_pages": sum(r.get("reason") == "MAX_PAGES_REACHED" for r in poll_audit),
                   "phase": "PASSE_TERMINEE"}
         try:  # #5/#10 page de santé (fail-soft : ne doit jamais arrêter la collecte)
             _ecrire_page_sante(root, now, resume)
@@ -591,6 +677,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"[poll] {time.strftime('%H:%M:%S')} leaders={len(leaders)} pollés={len(a_poller)} "
             f"fills_causaux_emis={emitted} backoff={en_backoff} "
+            f"complets={resume['poll_complets']} incomplets={resume['poll_incomplets']} "
+            f"échecs={resume['poll_echecs']} pages={resume['poll_pages']} "
             f"shard={args.shard_index}/{args.shard_count} source={LIVE_POLL_SOURCE}",
             flush=True,
         )

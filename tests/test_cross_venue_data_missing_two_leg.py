@@ -50,50 +50,28 @@ def test_missing_entry_legs_returns_none_instead_of_aggregate_close() -> None:
     ) is None
 
 
-def test_data_missing_timeout_never_calls_generic_sortir(monkeypatch, tmp_path) -> None:
+def test_disabled_cross_venue_position_is_preserved_without_runtime_reads(monkeypatch, tmp_path) -> None:
     pos = _position()
     store = {"ouvertes": {pos["position_id"]: pos}}
-    now_ms = 300_000.0
-
-    import hl_observer.experimental.carry_deux_jambes as cdj
-
-    monkeypatch.setattr(cdj, "carnet_par_coin", lambda _root: {})
-    monkeypatch.setattr(runner, "_marks_cross_venue", lambda _root: {})
-
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("MP.sortir aggregate must never close a dislocation")
-
-    captured: dict = {}
-
-    def two_leg(_pos, _store, _root, *, jambes, raison, now_ms):
-        captured["jambes"] = jambes
-        captured["raison"] = raison
-        return {"raison": raison, "n_jambes": len(jambes)}
-
-    monkeypatch.setattr(runner.MP, "sortir", forbidden)
-    monkeypatch.setattr(runner.MP, "sortir_deux_jambes", two_leg)
-
-    closed = runner._gerer_sorties(store, tmp_path, now_ms=now_ms)
-    assert closed == [{"raison": "DATA_MISSING_TIMEOUT_TWO_LEG_STRESS", "n_jambes": 2}]
-    assert len(captured["jambes"]) == 2
-
-
-def test_unreconciled_entry_legs_are_marked_unliquidatable(monkeypatch, tmp_path) -> None:
-    pos = _position(with_legs=False)
-    store = {"ouvertes": {pos["position_id"]: pos}}
-
-    import hl_observer.experimental.carry_deux_jambes as cdj
-
-    monkeypatch.setattr(cdj, "carnet_par_coin", lambda _root: {})
-    monkeypatch.setattr(runner, "_marks_cross_venue", lambda _root: {})
+    original = dict(pos)
     monkeypatch.setattr(
-        runner.MP,
-        "sortir",
-        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("aggregate close forbidden")),
+        runner, "_marks_cross_venue",
+        lambda *_: (_ for _ in ()).throw(AssertionError("disabled family data must not be read")),
     )
 
     closed = runner._gerer_sorties(store, tmp_path, now_ms=300_000.0)
     assert closed == []
-    assert pos["liquidation_status"] == "UNLIQUIDATABLE_DATA_MISSING"
-    assert "ENTRY_LEGS_UNAVAILABLE" in pos["liquidation_reason"]
+    assert store["ouvertes"][pos["position_id"]] == original
+    assert not (tmp_path / runner.MP.LEDGER_RELPATH).exists()
+
+
+def test_disabled_cross_venue_position_without_legs_is_preserved(tmp_path) -> None:
+    pos = _position(with_legs=False)
+    store = {"ouvertes": {pos["position_id"]: pos}}
+    original = dict(pos)
+
+    closed = runner._gerer_sorties(store, tmp_path, now_ms=300_000.0)
+    assert closed == []
     assert pos["position_id"] in store["ouvertes"]
+    assert store["ouvertes"][pos["position_id"]] == original
+    assert not (tmp_path / runner.MP.LEDGER_RELPATH).exists()

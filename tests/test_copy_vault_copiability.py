@@ -454,7 +454,23 @@ def test_bougie_la_cloture_n_est_lisible_qu_a_la_fin_de_la_bougie():
     assert got[3] == 110.0
     assert math.isnan(got[4])                       # bougie manquante ensuite : inconnu, pas reporté
     assert panel.provenance == "HYPERLIQUID_CANDLE_CLOSE_RETROSPECTIVE"
-    assert math.isnan(panel.at(np.array([T0 + 600_000]), panel.column("ETH"))[0])   # ETH sans 2e bougie
+    eth = panel.column("ETH")
+    assert panel.at(np.array([T0 + 600_000]), eth)[0] == 5.0  # mark ETH encore frais malgré la ligne BTC
+    assert math.isnan(panel.at(np.array([T0 + 660_001]), eth)[0])  # expiré après intervalle + tolérance
+
+
+def test_panel_asynchrone_garde_le_dernier_prix_frais_propre_a_chaque_actif():
+    panel = cop.build_candle_panel(
+        [("BTC", T0, 100.0), ("ETH", T0 + 60_000, 5.0)],
+        interval_ms=60_000, tolerance_ms=120_000,
+    )
+    btc = panel.column("BTC")
+
+    # La dernière ligne globale est ETH seulement; le dernier mark BTC reste frais.
+    assert panel.at(np.array([T0 + 120_000]), btc)[0] == 100.0
+    assert panel.at_one(T0 + 120_000, btc) == 100.0
+    assert math.isnan(panel.at(np.array([T0 + 240_001]), btc)[0])
+    assert math.isnan(panel.at_one(T0 + 240_001, btc))
 
 
 def test_retard_suppose_reserve_aux_fills_sans_observation_et_jamais_substitue_a_une_vraie():

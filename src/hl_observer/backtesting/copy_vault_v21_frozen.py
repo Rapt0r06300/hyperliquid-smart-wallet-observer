@@ -875,7 +875,15 @@ def _settle(
     placebos: list[dict[str, Any]] = []
     vault_day: dict[tuple[str, int], int] = defaultdict(int)
     coin_day: dict[tuple[str, int], int] = defaultdict(int)
-    active_positions: list[tuple[int, float]] = []
+    portfolio = cv.PaperPortfolioLedger(
+        starting_equity_usd=(
+            capital_scenario_usd
+            if capital_scenario_usd is not None
+            else PAPER_EQUITY_USD
+        ),
+        gross_exposure_limit_usd=gross_exposure_limit,
+        max_open_positions=int(scenario_params["max_open_positions"]),
+    )
     # Index d'horodatages par coin, calculé une seule fois (réutilisé par
     # `_apply_risk_exit`). Pur, ne change aucun résultat.
     ts_by_coin: dict[str, list[int]] = {}
@@ -894,15 +902,6 @@ def _settle(
         if coin_day[coin_key] >= int(scenario_params["coin_daily_limit"]):
             audit["COIN_DAILY_BUDGET_REJECTED"] += 1
             continue
-        active_positions = [
-            (exit_ms, notional)
-            for exit_ms, notional in active_positions
-            if exit_ms > signal_ms
-        ]
-        if len(active_positions) >= int(scenario_params["max_open_positions"]):
-            audit["PORTFOLIO_CAPACITY_REJECTED"] += 1
-            continue
-
         realized_today = sum(
             float(trade["net_pnl_usd"])
             for trade in trades
@@ -950,11 +949,9 @@ def _settle(
                 if realized is not None and realized > 0.0:
                     vol_scale = max(0.5, min(1.5, vol_target_value / realized))
                     notional_usd = notional_usd * vol_scale
-        active_gross_usd = sum(notional for _, notional in active_positions)
         if (
             not math.isfinite(notional_usd)
             or notional_usd <= 0.0
-            or active_gross_usd + notional_usd > gross_exposure_limit + 1e-9
         ):
             audit["PAPER_GROSS_EXPOSURE_REJECTED"] += 1
             continue
@@ -1049,12 +1046,151 @@ def _settle(
                 "capital_scenario_usd": capital_scenario_usd,
                 "capital_scenario_sizing_scale": sizing_scale,
             })
+        entry_ms = actual.get("entry_ts_ms")
+        exit_ms = actual.get("exit_ts_ms")
+        if (
+            type(entry_ms) is not int
+            or type(exit_ms) is not int
+            or entry_ms <= 0
+            or exit_ms <= entry_ms
+        ):
+            audit["PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"] += 1
+            continue
+        cost_values = [
+            cv.decimal_value(actual.get(key))
+            for key in (
+                "fees_usd",
+                "spread_cost_usd",
+                "slippage_cost_usd",
+                "latency_cost_usd",
+            )
+        ]
+        gross_pnl = cv.decimal_value(actual.get("gross_pnl_usd"))
+        reported_net_pnl = cv.decimal_value(actual.get("net_pnl_usd"))
+        if (
+            gross_pnl is None
+            or reported_net_pnl is None
+            or any(value is None or value < 0 for value in cost_values)
+        ):
+            audit["PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"] += 1
+            continue
+        expected_net_pnl = cv.decimal_sum(
+            (gross_pnl, *(value.copy_negate() for value in cost_values if value is not None))
+        )
+        pnl_discrepancy = (
+            cv.decimal_difference(expected_net_pnl, reported_net_pnl)
+            if expected_net_pnl is not None
+            else None
+        )
+        reserved_cost = cv.decimal_value(
+            actual.get("entry_fee_reserve_usd_exact_decimal")
+        )
+        reported_reserve = cv.decimal_value(actual.get("entry_fee_reserve_usd"))
+        reserve_discrepancy = (
+            cv.decimal_difference(reserved_cost, reported_reserve)
+            if reserved_cost is not None and reported_reserve is not None
+            else None
+        )
+        if (
+            expected_net_pnl is None
+            or pnl_discrepancy is None
+            or pnl_discrepancy.copy_abs() > cv.USD_RECONCILIATION_ABS_TOLERANCE
+            or reserved_cost is None
+            or reserved_cost < 0
+            or reported_reserve is None
+            or reserve_discrepancy is None
+            or reserve_discrepancy.copy_abs() > cv.USD_RECONCILIATION_ABS_TOLERANCE
+        ):
+            audit["PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"] += 1
+            continue
+        admission = portfolio.admit(
+            entry_ts_ms=entry_ms,
+            exit_ts_ms=exit_ms,
+            notional_usd=actual.get("notional_usd"),
+            reserved_cost_usd=reserved_cost,
+            net_pnl_usd=actual.get("net_pnl_usd"),
+        )
+        if admission.get("allowed") is not True:
+            reason = str(admission.get("reason") or "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE")
+            if reason == "PAPER_GROSS_EXPOSURE_REJECTED":
+                audit["PAPER_GROSS_EXPOSURE_REJECTED"] += 1
+            elif reason == "PAPER_COST_RESERVE_REJECTED":
+                audit["PAPER_COST_RESERVE_REJECTED"] += 1
+            elif reason == "PORTFOLIO_CAPACITY_REJECTED":
+                audit["PORTFOLIO_CAPACITY_REJECTED"] += 1
+            elif reason == "NON_MONOTONIC_ENTRY_ORDER":
+                audit["PORTFOLIO_ENTRY_ORDER_UNMEASURABLE"] += 1
+            else:
+                audit["PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"] += 1
+            if reason in {
+                "NON_MONOTONIC_ENTRY_ORDER",
+                "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY",
+                "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY",
+                "PAPER_ACCOUNT_INSOLVENT",
+                "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE",
+            }:
+                return [], [], dict(audit)
+            continue
+        common.update({
+            "paper_equity_usd": float(admission["equity_usd"]),
+            "paper_equity_before_entry_usd": float(admission["equity_usd"]),
+            "active_notional_before_trade_usd": float(admission["active_notional_usd"]),
+            "active_notional_before_entry_usd": float(admission["active_notional_usd"]),
+            "active_notional_before_trade_usd_exact_decimal": format(
+                admission["active_notional_usd"], "f"
+            ),
+            "active_cost_reserve_before_entry_usd": float(
+                admission["active_cost_reserve_usd"]
+            ),
+            "active_cost_reserve_before_trade_usd": float(
+                admission["active_cost_reserve_usd"]
+            ),
+            "active_cost_reserve_before_trade_usd_exact_decimal": format(
+                admission["active_cost_reserve_usd"], "f"
+            ),
+            "paper_cost_reserve_usd": float(admission["reserved_cost_usd"]),
+            "paper_cost_reserve_usd_exact_decimal": format(
+                admission["reserved_cost_usd"], "f"
+            ),
+            "paper_capital_committed_before_entry_usd": float(
+                admission["committed_capital_usd"]
+            ),
+            "paper_capital_committed_after_admission_usd": float(
+                admission["committed_capital_usd"]
+            ),
+            "paper_capital_committed_after_admission_usd_exact_decimal": format(
+                admission["committed_capital_usd"], "f"
+            ),
+            "available_notional_before_entry_usd": float(admission["available_notional_usd"]),
+            "financeable_under_paper_policy": True,
+        })
         trades.append({**actual, **common})
         placebos.append({**placebo, **common})
         vault_day[vault_key] += 1
         coin_day[coin_key] += 1
-        active_positions.append((int(actual["exit_ts_ms"]), notional_usd))
         audit["ADMITTED_CLOSED_POSITION"] += 1
+
+    finalization = portfolio.finalize()
+    if finalization.get("valid") is not True:
+        reason = str(finalization.get("reason") or "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE")
+        audit["PAPER_PORTFOLIO_FINALIZATION_REJECTED"] += 1
+        audit[f"PAPER_PORTFOLIO_FINALIZATION_{reason}"] += 1
+        return [], [], dict(audit)
+    try:
+        final_equity = float(finalization["ending_equity_usd"])
+    except (OverflowError, TypeError, ValueError):
+        audit["PAPER_PORTFOLIO_FINAL_EQUITY_NOT_SERIALIZABLE"] += 1
+        return [], [], dict(audit)
+    if not math.isfinite(final_equity):
+        audit["PAPER_PORTFOLIO_FINAL_EQUITY_NOT_SERIALIZABLE"] += 1
+        return [], [], dict(audit)
+    final_equity_exact = format(finalization["ending_equity_usd"], "f")
+    for trade in trades:
+        trade["paper_portfolio_final_equity_usd"] = final_equity
+        trade["paper_portfolio_final_equity_usd_exact_decimal"] = final_equity_exact
+    for trade in placebos:
+        trade["paper_portfolio_final_equity_usd"] = final_equity
+        trade["paper_portfolio_final_equity_usd_exact_decimal"] = final_equity_exact
 
     return trades, placebos, dict(audit)
 
@@ -1169,6 +1305,89 @@ def _evaluate_segment(
         "ESTIMATE_ONLY" if funding_estimate_only else "SETTLED_OR_NO_CROSSING"
     )
     reasons = list(assessment["reasons"])
+    def _has_financeability_receipt(trade: Mapping[str, Any]) -> bool:
+        exact_equity = cv.decimal_value(
+            trade.get("paper_portfolio_final_equity_usd_exact_decimal")
+        )
+        raw_equity = trade.get("paper_portfolio_final_equity_usd")
+        try:
+            serialized_equity = float(raw_equity)
+        except (OverflowError, TypeError, ValueError):
+            return False
+        return bool(
+            trade.get("financeable_under_paper_policy") is True
+            and exact_equity is not None
+            and exact_equity > 0
+            and isinstance(raw_equity, (int, float))
+            and not isinstance(raw_equity, bool)
+            and math.isfinite(serialized_equity)
+        )
+
+    # This ledger version settles execution PnL. A funding crossing is not
+    # admitted as fully financeable here: the current funding evidence is either
+    # estimate-only or is attached after portfolio admission, so it cannot alter
+    # capital retrospectively and still be claimed as an exact entry-time budget.
+    funding_accounted_for_capital = (
+        funding_receipt.get("status") == "MEASURED_ZERO_NO_SETTLEMENT_CROSSED"
+        and funding_error is None
+    )
+    final_equities = [
+        cv.decimal_value(
+            trade.get("paper_portfolio_final_equity_usd_exact_decimal")
+        )
+        for trade in scored_trades
+    ]
+    final_equity_consistent = bool(final_equities) and all(
+        value is not None and value == final_equities[0]
+        for value in final_equities
+    )
+    segment_starting_equity = cv.decimal_value(
+        capital_scenario_usd
+        if capital_scenario_usd is not None
+        else PAPER_EQUITY_USD
+    )
+    scored_net_values = [
+        cv.decimal_value(trade.get("net_after_funding_usd_exact_decimal"))
+        for trade in scored_trades
+    ]
+    expected_final_equity = (
+        cv.decimal_sum((segment_starting_equity, *scored_net_values))
+        if segment_starting_equity is not None
+        and all(value is not None for value in scored_net_values)
+        else None
+    )
+    final_equity_discrepancy = (
+        cv.decimal_difference(final_equities[0], expected_final_equity)
+        if final_equity_consistent and expected_final_equity is not None
+        else None
+    )
+    final_equity_reconciled = (
+        final_equity_discrepancy is not None
+        and final_equity_discrepancy.copy_abs()
+        <= cv.USD_RECONCILIATION_ABS_TOLERANCE
+    )
+    serialized_final_equity = None
+    if final_equity_consistent and final_equities[0] is not None:
+        try:
+            serialized_final_equity = float(final_equities[0])
+        except (OverflowError, TypeError, ValueError):
+            serialized_final_equity = None
+        if serialized_final_equity is not None and not math.isfinite(serialized_final_equity):
+            serialized_final_equity = None
+    portfolio_financeability_ok = (
+        bool(scored_trades)
+        and funding_accounted_for_capital
+        and final_equity_reconciled
+        and all(
+            _has_financeability_receipt(trade) for trade in scored_trades
+        )
+    )
+    if replay_audit.get("PAPER_PORTFOLIO_FINALIZATION_REJECTED", 0) > 0:
+        reasons.append("PAPER_PORTFOLIO_FINALIZATION_REJECTED")
+    if scored_trades and not portfolio_financeability_ok:
+        reasons.append("PAPER_PORTFOLIO_FINANCEABILITY_UNPROVEN")
+    if scored_trades and not funding_accounted_for_capital:
+        reasons.append("PAPER_CAPITAL_FUNDING_NOT_IN_LEDGER")
     if calendar_stats.get("status") != "MEASURABLE":
         reasons.append("CALENDAR_PNL_UNMEASURABLE")
     if funding_error is not None:
@@ -1212,6 +1431,15 @@ def _evaluate_segment(
         "candidate_count": len(candidates),
         "candidate_audit": candidate_audit,
         "replay_audit": replay_audit,
+        "portfolio_financeability_ok": portfolio_financeability_ok,
+        "paper_final_equity_reconciled": final_equity_reconciled,
+        "paper_final_equity_usd": serialized_final_equity,
+        "paper_final_equity_usd_exact_decimal": (
+            format(final_equities[0], "f")
+            if final_equity_consistent and final_equities[0] is not None
+            else None
+        ),
+        "funding_accounted_for_portfolio_capital": funding_accounted_for_capital,
         "daily_mean_net_pnl_usd": (
             None if funding_estimate_only else calendar_stats["calendar_day_mean_net_pnl_usd"]
         ),

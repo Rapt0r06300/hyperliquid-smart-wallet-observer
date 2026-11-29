@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from hl_observer.contrat_paper import PAPER_EQUITY_USD
+from hl_observer.contrat_paper import PAPER_EQUITY_USD, PAPER_LEVERAGE
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -115,7 +115,7 @@ def load_security() -> SecurityInvariants:
 def load_sizing() -> SizingFlags:
     return SizingFlags(
         capital_usd=_float("HYPERSMART_SIMULATION_INITIAL_EQUITY_USDT", PAPER_EQUITY_USD),
-        leverage=_int("HYPERSMART_SIMULATION_LEVERAGE", 5),
+        leverage=_int("HYPERSMART_SIMULATION_LEVERAGE", PAPER_LEVERAGE),
         max_total_exposure_usd=_float("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", 100.0),
         max_open_positions=_int("HYPERSMART_MAX_OPEN_POSITIONS", 2),
         max_position_usd=_float("HYPERSMART_MAX_POSITION_USDT", 50.0),

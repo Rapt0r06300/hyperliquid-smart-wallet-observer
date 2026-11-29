@@ -16,7 +16,6 @@ confie a un sous-processus, ouvert hors du ``try`` qui le fermera.
 from __future__ import annotations
 
 import builtins
-from pathlib import Path
 
 import pytest
 
@@ -57,7 +56,7 @@ def test_aucun_journal_ne_reste_ouvert_quand_un_lancement_echoue(tmp_path, monke
     ouverts = _espionner_les_ouvertures(monkeypatch)
 
     with pytest.raises(OSError):
-        RP.remplir_en_parallele(tmp_path, 1.0, 1, ["module_a", "module_b"], {})
+        RP.remplir_en_parallele(tmp_path, 1.0, 1, ["copy_vault", "copy"], {})
 
     restants = [getattr(f, "name", "?") for f in ouverts if not f.closed]
     assert appels["n"] == 2, (
@@ -75,5 +74,5 @@ def test_les_journaux_sont_ouverts_en_ecriture(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(RP._sp, "Popen", popen_qui_echoue)
     ouverts = _espionner_les_ouvertures(monkeypatch)
     with pytest.raises(OSError):
-        RP.remplir_en_parallele(tmp_path, 1.0, 1, ["module_a"], {})
+        RP.remplir_en_parallele(tmp_path, 1.0, 1, ["copy_vault"], {})
     assert ouverts, "aucun journal ouvert : le mouchard ne voit rien, donc il ne prouve rien"

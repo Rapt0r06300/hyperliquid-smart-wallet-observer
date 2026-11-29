@@ -769,8 +769,8 @@ def main(argv: list[str] | None = None) -> int:
                               BUDGETS["cablage"]))
         etapes.append(_courir("donnees", [py, "tools/qualite_donnees_replay.py", "."],
                               BUDGETS["donnees"]))
-        # BACKTEST CARRY (21/07) : rejoue nos VRAIES passes de scan sous d'autres reglages.
-        # Le carry n'avait que 96 lignes rejouables ; le journal de scans en produit ~2 900/j.
+        # Entrée conservée pour compatibilité: le CLI renvoie DISABLED_BY_SCOPE pour Carry/Arb
+        # et n'ouvre ni les données ni les anciens reçus (scope économique Copy-Vault uniquement).
         etapes.append(_courir("backtests", [py, "tools/backtest_carry_cli.py", "."],
                               BUDGETS["donnees"]))
         if not rapide:

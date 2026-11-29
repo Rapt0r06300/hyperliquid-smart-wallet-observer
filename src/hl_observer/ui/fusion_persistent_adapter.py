@@ -18,6 +18,7 @@ import os
 from typing import Any
 
 from hl_observer.collection.l2_snapshot_cache import live_execution_truth_for
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD, PAPER_LEVERAGE
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 from hl_observer.paper_trading.exec_model import (
     book_notional_for_quantity,
@@ -29,6 +30,12 @@ from hl_observer.simulation.accounting_truth import (
     finite_number,
 )
 from hl_observer.simulation.session_memory import evaluate_coin_side_session_memory
+from hl_observer.strategies.active_scope import (
+    OFFICIAL_SCOPE_VERSION,
+    canonical_strategy_family,
+    strategy_can_materialize,
+    strategy_scope_refusal,
+)
 from hl_observer.strategies.strategy_mode import (
     GRINDER,
     mode_of_position,
@@ -51,6 +58,8 @@ from hl_observer.ui.state import UiState
 #   - rien n'est materialise sans le flag A/B explicite (OFF par defaut, absent des launchers) ;
 #   - le PaperEngine canonique reste le writer normal ;
 #   - aucun ordre reel, jamais (paper_only=True / real_execution=False verifies plus bas).
+# Depuis le contrat de scope Copy-Vault, cette liste ne suffit plus à autoriser une
+# nouvelle entrée : le chemin direct exige aussi le couple stratégie/famille canonique.
 MATERIALIZABLE_STRATEGY_PREFIXES = (
     "ext_",                  # profils GitHub externes (shadow-only par defaut)
     "copy_",                 # copy-follow / resolveur de conflit
@@ -58,6 +67,16 @@ MATERIALIZABLE_STRATEGY_PREFIXES = (
     "funding_",              # funding delta-neutre (moteur interne)
     "triangular_",           # arbitrage triangulaire (moteur interne)
     "distilled_",            # consensus whale distille (moteur interne)
+)
+# Prefixes are only a coarse input filter. The direct-entry gate below maps each
+# prefix to the canonical family and rejects any family other than Copy-Vault.
+_DIRECT_STRATEGY_PREFIX_FAMILY = (
+    ("copy_", "copy_vault"),
+    ("ws_", "cross_venue_dislocation"),
+    ("funding_", "funding_carry"),
+    ("triangular_", "triangular_arbitrage"),
+    ("distilled_", "entity_consensus"),
+    ("ext_", "external_github_profiles"),
 )
 COPY_LIKE_FAMILY_TOKENS = ("copy", "whale", "mirror", "autonomous_sltp", "direction_hunt")
 EXTERNAL_DIRECT_MATERIALIZATION_ENV = "HYPERSMART_EXTERNAL_GITHUB_DIRECT_MATERIALIZATION"
@@ -86,6 +105,7 @@ def apply_fusion_paper_orders_to_state(
     fusion_status: dict[str, Any],
     *,
     current_ms: int,
+    equity_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply newly accepted fusion paper orders to ``UiState``.
 
@@ -165,6 +185,9 @@ def apply_fusion_paper_orders_to_state(
         for item in paper_orders
         if _is_materializable_direct_paper_order(item, allow_copy_conflict_resolver=allow_direct_copy_fallback)
     ]
+    scope_blocked_direct_orders = [
+        item for item in paper_orders if _direct_order_scope_refusal(item)
+    ]
     if _external_direct_materialization_enabled():
         direct_orders = shadow_direct_orders
     else:
@@ -175,6 +198,42 @@ def apply_fusion_paper_orders_to_state(
             result["reasons"].append("EXTERNAL_GITHUB_DIRECT_MATERIALIZATION_DISABLED")
             if _env_enabled(EXTERNAL_DIRECT_MATERIALIZATION_ENV) and not _env_enabled(AB_RESEARCH_ACK_ENV):
                 result["reasons"].append("EXTERNAL_DIRECT_REQUIRES_AB_RESEARCH_ACK")
+    for order in scope_blocked_direct_orders:
+        order_id = str(order.get("order_id") or "")
+        strategy_id = str(order.get("strategy_id") or "")
+        if not order_id:
+            result["skipped_count"] += 1
+            result["reasons"].append("MISSING_DIRECT_ORDER_REF")
+            continue
+        delta_key = f"fusion-runtime-order:{order_id}"
+        if delta_key in state.simulation_processed_delta_keys:
+            result["skipped_count"] += 1
+            result["reasons"].append("DUPLICATE_FUSION_PAPER_ORDER")
+            continue
+        reason = _direct_order_scope_refusal(order) or "STRATEGY_SCOPE_BLOCKED_UNKNOWN"
+        metadata = order.get("metadata") if isinstance(order.get("metadata"), dict) else {}
+        coin = str(order.get("coin") or "").upper()
+        side = str(order.get("side") or "").upper()
+        if side not in {"LONG", "SHORT"}:
+            side = "NONE"
+        _record_portfolio_order_refusal(
+            state,
+            delta_key=delta_key,
+            current_ms=current_ms,
+            reason=reason,
+            coin=coin,
+            side=side,
+            wallet=str(order.get("wallet_address") or strategy_id),
+            reference_price=_safe_float(order.get("reference_price")) or 0.0,
+            notional_usdt=abs(_safe_float(order.get("notional_usdt")) or 0.0),
+            source="FUSION_RUNTIME_REJECTED_STRATEGY_SCOPE",
+            evidence_hash=str(order.get("evidence_hash") or order_id),
+            strategy_id=strategy_id,
+            metadata=metadata,
+        )
+        state.simulation_processed_delta_keys.add(delta_key)
+        result["skipped_count"] += 1
+        result["reasons"].append(reason)
     if not accepted_decisions and not direct_orders:
         result["reasons"].append("NO_MATERIALIZABLE_PAPER_POSITION")
         _trim_ledger(state)
@@ -187,6 +246,11 @@ def apply_fusion_paper_orders_to_state(
         _garde_overshoot = _charger_garde_overshoot(getattr(state, "root", ".") or ".")
     except Exception:
         _garde_overshoot = None
+        # HL_APPLY_CHAMPION opts into an additional active policy. If that guard
+        # cannot even be loaded, do not silently apply accepted entries.
+        _garde_overshoot_load_failed = os.environ.get("HL_APPLY_CHAMPION") == "1"
+    else:
+        _garde_overshoot_load_failed = False
     if _garde_overshoot is not None and _garde_overshoot.actif():
         result["overshoot_guard_active"] = True
 
@@ -214,28 +278,60 @@ def apply_fusion_paper_orders_to_state(
             result["skipped_count"] += 1
             result["reasons"].append("INVALID_PAPER_POSITION_FIELDS")
             continue
+        paper_scope_refusal = _paper_engine_decision_scope_refusal(decision, trade, position)
+        if paper_scope_refusal:
+            result["skipped_count"] += 1
+            result["reasons"].append(paper_scope_refusal)
+            _record_portfolio_order_refusal(
+                state,
+                delta_key=delta_key,
+                current_ms=current_ms,
+                reason=paper_scope_refusal,
+                coin=coin,
+                side=side,
+                wallet=str(position.get("leader_wallet") or ""),
+                reference_price=_safe_float(position.get("entry_price")) or 0.0,
+                notional_usdt=abs(_safe_float(position.get("notional_usdt")) or 0.0),
+                source="FUSION_RUNTIME_REJECTED_STRATEGY_SCOPE",
+                evidence_hash=str(decision.get("evidence_hash") or trade_id or delta_key),
+                strategy_id=str(
+                    (decision.get("decision_context") or {}).get("strategy_id")
+                    if isinstance(decision.get("decision_context"), dict)
+                    else trade.get("strategy_id") or ""
+                ),
+            )
+            state.simulation_processed_delta_keys.add(delta_key)
+            continue
         # Garde overshoot live (champion gelé) : si le coin déborde (mark vs oracle)
         # au-delà du seuil, on ne copie pas (le débordement revient souvent vers l'oracle).
-        if _garde_overshoot is not None and _garde_overshoot.actif():
+        overshoot_refusal = None
+        if _garde_overshoot_load_failed:
+            overshoot_refusal = "FUSION_OVERSHOOT_GUARD_UNAVAILABLE"
+        elif _garde_overshoot is not None and _garde_overshoot.actif():
             _bloque_ov, _ov_bps = _garde_overshoot.bloque(coin, current_ms)
             if _bloque_ov:
-                result["skipped_count"] += 1
-                result["reasons"].append("FUSION_OVERSHOOT_BLOCKED")
-                _record_portfolio_order_refusal(
-                    state,
-                    delta_key=delta_key,
-                    current_ms=current_ms,
-                    reason="FUSION_OVERSHOOT_BLOCKED",
-                    coin=coin,
-                    side=side,
-                    wallet=str(position.get("leader_wallet") or ""),
-                    reference_price=_safe_float(position.get("entry_price")) or 0.0,
-                    notional_usdt=abs(_safe_float(position.get("notional_usdt")) or 0.0),
-                    source="FUSION_RUNTIME_REJECTED_OVERSHOOT",
-                    evidence_hash=str(decision.get("evidence_hash") or trade_id or delta_key),
+                overshoot_refusal = (
+                    "FUSION_OVERSHOOT_DATA_UNAVAILABLE"
+                    if _ov_bps is None else "FUSION_OVERSHOOT_BLOCKED"
                 )
-                state.simulation_processed_delta_keys.add(delta_key)
-                continue
+        if overshoot_refusal:
+            result["skipped_count"] += 1
+            result["reasons"].append(overshoot_refusal)
+            _record_portfolio_order_refusal(
+                state,
+                delta_key=delta_key,
+                current_ms=current_ms,
+                reason=overshoot_refusal,
+                coin=coin,
+                side=side,
+                wallet=str(position.get("leader_wallet") or ""),
+                reference_price=_safe_float(position.get("entry_price")) or 0.0,
+                notional_usdt=abs(_safe_float(position.get("notional_usdt")) or 0.0),
+                source="FUSION_RUNTIME_REJECTED_OVERSHOOT",
+                evidence_hash=str(decision.get("evidence_hash") or trade_id or delta_key),
+            )
+            state.simulation_processed_delta_keys.add(delta_key)
+            continue
         entry_price = _safe_float(position.get("entry_price")) or _safe_float(trade.get("fill_price")) or 0.0
         quantity = abs(_safe_float(position.get("quantity")) or 0.0)
         notional = abs(_safe_float(position.get("notional_usdt")) or _safe_float(trade.get("notional_usdt")) or 0.0)
@@ -282,7 +378,8 @@ def apply_fusion_paper_orders_to_state(
         )
         portfolio_refusal = _portfolio_open_refusal(
             state, new_notional_usdt=notional, coin=coin, side=side,
-            strategy_mode=_mode_entrant,
+            strategy_mode=_mode_entrant, current_ms=current_ms,
+            equity_snapshot=equity_snapshot,
         )
         if portfolio_refusal:
             result["skipped_count"] += 1
@@ -478,7 +575,8 @@ def apply_fusion_paper_orders_to_state(
         )
         portfolio_refusal = _portfolio_open_refusal(
             state, new_notional_usdt=notional, coin=coin, side=side,
-            strategy_mode=_mode_entrant,
+            strategy_mode=_mode_entrant, current_ms=current_ms,
+            equity_snapshot=equity_snapshot,
         )
         if portfolio_refusal:
             result["skipped_count"] += 1
@@ -642,6 +740,8 @@ def _is_materializable_direct_paper_order(
     if not strategy_id.startswith(MATERIALIZABLE_STRATEGY_PREFIXES):
         return False
     metadata = value.get("metadata") if isinstance(value.get("metadata"), dict) else {}
+    if _direct_order_scope_refusal(value):
+        return False
     if str(metadata.get("source") or "") == "copy_conflict_resolver" and not allow_copy_conflict_resolver:
         # Copy-follow entries pass through the existing PaperEngine path when it
         # accepts the signal. The direct connector order is then kept for audit,
@@ -652,6 +752,94 @@ def _is_materializable_direct_paper_order(
         return False
     notional = _safe_float(value.get("notional_usdt")) or 0.0
     return (_safe_float(value.get("reference_price")) or 0.0) > 0 and notional > 0
+
+
+def _direct_order_scope_refusal(value: object) -> str | None:
+    """Require direct PAPER entries to name the sole active economic family.
+
+    Strategy ID prefixes and experimental environment flags cannot widen the
+    canonical Copy-Vault scope. Existing closes remain eligible for cleanup.
+    """
+    if not isinstance(value, dict) or _paper_order_action(value) != "OPEN":
+        return None
+    if value.get("accepted") is not True:
+        return None
+    if value.get("paper_only") is not True or value.get("real_execution") is not False:
+        return None
+    strategy_id = str(value.get("strategy_id") or "")
+    if not strategy_id.startswith(MATERIALIZABLE_STRATEGY_PREFIXES):
+        return None
+    metadata = value.get("metadata") if isinstance(value.get("metadata"), dict) else {}
+    declared_family = value.get("economic_family") or metadata.get("economic_family")
+    family = canonical_strategy_family(str(declared_family or ""))
+    prefix_family = next(
+        (mapped for prefix, mapped in _DIRECT_STRATEGY_PREFIX_FAMILY if strategy_id.startswith(prefix)),
+        None,
+    )
+    if prefix_family is None:
+        return "STRATEGY_SCOPE_BLOCKED_UNKNOWN"
+    try:
+        family_is_active = strategy_can_materialize(prefix_family)
+    except Exception:
+        return strategy_scope_refusal(prefix_family)
+    if not declared_family:
+        if not family_is_active:
+            return strategy_scope_refusal(prefix_family)
+        return "STRATEGY_SCOPE_BLOCKED_FAMILY_UNDECLARED"
+    if family != prefix_family:
+        return "STRATEGY_SCOPE_BLOCKED_FAMILY_MISMATCH"
+    return None if family_is_active else strategy_scope_refusal(prefix_family)
+
+
+def _paper_engine_decision_scope_refusal(
+    decision: dict[str, Any],
+    trade: dict[str, Any],
+    position: dict[str, Any],
+) -> str | None:
+    """Recheck strategy scope at the last consumer before a PAPER entry is written.
+
+    Older serialized fusion decisions lack explicit scope metadata. Their
+    producer's unique Copy-Vault delta namespace is retained as a narrow
+    compatibility proof; new decisions carry an explicit family, strategy,
+    and scope version. A disabled-family namespace or a conflicting declaration
+    is always refused.
+    """
+    trade_delta_id = str(trade.get("source_delta_id") or "")
+    position_delta_id = str(position.get("source_delta_id") or "")
+    context = decision.get("decision_context")
+    context = context if isinstance(context, dict) else {}
+    declared_family = context.get("economic_family")
+    strategy_id = context.get("strategy_id") or trade.get("strategy_id")
+    trade_strategy_id = trade.get("strategy_id")
+    scope_version = context.get("strategy_scope_version")
+
+    # Compatibility for canonical decisions serialized before scope metadata
+    # was added. The namespace above is emitted only by the Copy-Vault engine.
+    if declared_family is None and strategy_id is None and scope_version is None:
+        if not trade_delta_id.startswith("fusion-paper-engine:"):
+            return "STRATEGY_SCOPE_BLOCKED_UNKNOWN_SOURCE"
+        if position_delta_id and position_delta_id != trade_delta_id:
+            return "STRATEGY_SCOPE_BLOCKED_SOURCE_MISMATCH"
+        return None
+    if declared_family is None:
+        return "STRATEGY_SCOPE_BLOCKED_FAMILY_UNDECLARED"
+    family = canonical_strategy_family(str(declared_family))
+    if family != "copy_vault":
+        return strategy_scope_refusal(family)
+    if strategy_id != "leader_delta_copy_follow":
+        return "STRATEGY_SCOPE_BLOCKED_FAMILY_MISMATCH"
+    if trade_strategy_id and trade_strategy_id != strategy_id:
+        return "STRATEGY_SCOPE_BLOCKED_FAMILY_MISMATCH"
+    if scope_version != OFFICIAL_SCOPE_VERSION:
+        return "STRATEGY_SCOPE_BLOCKED_SCOPE_VERSION"
+    if not trade_delta_id.startswith("fusion-paper-engine:"):
+        return "STRATEGY_SCOPE_BLOCKED_UNKNOWN_SOURCE"
+    if position_delta_id and position_delta_id != trade_delta_id:
+        return "STRATEGY_SCOPE_BLOCKED_SOURCE_MISMATCH"
+    try:
+        return None if strategy_can_materialize(family) else strategy_scope_refusal(family)
+    except Exception:
+        return strategy_scope_refusal(family)
 
 
 def _record_external_profile_executions(
@@ -980,7 +1168,8 @@ def _min_paper_notional_refusal(notional_usdt: float) -> str:
 
 def _portfolio_open_refusal(
     state: UiState, *, new_notional_usdt: float, coin: str = "", side: str = "",
-    strategy_mode: str = "",
+    strategy_mode: str = "", current_ms: int | None = None,
+    equity_snapshot: dict[str, Any] | None = None,
 ) -> str:
     """Global portfolio guard applied after strategy-level gates.
 
@@ -992,6 +1181,13 @@ def _portfolio_open_refusal(
     positions = getattr(state, "simulation_virtual_positions", {}) or {}
     if not isinstance(positions, dict):
         return "PORTFOLIO_STATE_UNAVAILABLE"
+    if _paper_leverage_contract_violation():
+        return "PAPER_LEVERAGE_CONTRACT_VIOLATION"
+    starting_equity = _safe_finite_float(getattr(state, "simulation_starting_equity_usdt", None))
+    if starting_equity is None or abs(starting_equity - PAPER_EQUITY_USD) > 1e-9:
+        # Keep historical ledgers untouched; require an explicit 100 USD session reset
+        # before opening more paper positions. Existing positions can still be closed.
+        return "PAPER_CAPITAL_CONTRACT_MISMATCH"
 
     # GH-01 (2026-07-13) -- LES GARDE-FOUS QU'ON CROIT AVOIR.
     #
@@ -1018,24 +1214,51 @@ def _portfolio_open_refusal(
     max_positions = _env_int("HYPERSMART_MAX_OPEN_POSITIONS", 12)
     if max_positions > 0 and len(positions) >= max_positions:
         return "PORTFOLIO_MAX_OPEN_POSITIONS"
-    # exposition en NOTIONAL leverage: scale le budget par le levier pour garder plusieurs
-    # positions (sinon 1 seule position a 400 saturerait le budget 400). Marge a risque = /levier.
-    # BUG CORRIGE (audit 2026-07-11) — FAIL-OPEN : ces deux valeurs etaient PLANCHEES
-    # (`if base < 1000: base = 1000` / `if lev < 10: lev = 10`). Resultat : toute tentative de
-    # RESSERRER le plafond etait silencieusement REMONTEE (ex: cap 75 -> cap effectif 10 000).
-    # Un garde-fou de risque ne doit JAMAIS se desserrer tout seul (deny-by-default).
-    # On respecte desormais la config ; on ne remplace que les valeurs INVALIDES (<= 0) par le defaut.
-    # Semantique (fix "centimes") : MAX_TOTAL_EXPOSURE_USDT = budget de MARGE ; le plafond compare
-    # est en NOTIONAL, donc budget_marge x levier. Config actuelle du launcher (100 x 10 = 1 000)
-    # -> comportement live INCHANGE.
-    _lev_ex = _env_float("HYPERSMART_SIMULATION_LEVERAGE", 10.0)
-    if _lev_ex <= 0.0:
-        _lev_ex = 10.0
-    _base_ex = abs(_env_float("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", 100.0))
-    if _base_ex <= 0.0:
-        _base_ex = 100.0
-    max_exposure = _base_ex * _lev_ex
-    current_exposure = _current_open_exposure_usdt(positions)
+    # Gross notional is bounded by the one canonical paper capital contract and
+    # by current marked equity. Local environment settings may tighten this limit.
+    base_exposure = _env_float("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", MAX_GROSS_EXPOSURE_USD)
+    if not math.isfinite(base_exposure) or base_exposure <= 0.0:
+        return "PORTFOLIO_EXPOSURE_CAP_INVALID"
+    if positions:
+        snapshot_positions = equity_snapshot.get("positions") if isinstance(equity_snapshot, dict) else None
+        snapshot_ms = _safe_int(equity_snapshot.get("timestamp_ms")) if isinstance(equity_snapshot, dict) else None
+        snapshot_equity = _safe_finite_float(equity_snapshot.get("current_equity_usdt")) if isinstance(equity_snapshot, dict) else None
+        snapshot_exposure = _safe_finite_float(equity_snapshot.get("open_exposure_usdt")) if isinstance(equity_snapshot, dict) else None
+        marks_used = _safe_int(equity_snapshot.get("marks_used")) if isinstance(equity_snapshot, dict) else None
+        marks_missing = _safe_int(equity_snapshot.get("marks_missing")) if isinstance(equity_snapshot, dict) else None
+        fully_marked = (
+            current_ms is not None
+            and snapshot_ms == int(current_ms)
+            and isinstance(snapshot_positions, list)
+            and len(snapshot_positions) == len(positions)
+            and marks_used == len(positions)
+            and marks_missing == 0
+            and all(
+                isinstance(row, dict)
+                and row.get("market_mark_available") is True
+                and row.get("pnl_accounting_status") == "STRICT_ROUND_TRIP_COSTS_KNOWN"
+                and _safe_finite_float(row.get("unrealized_pnl_usdc")) is not None
+                for row in snapshot_positions
+            )
+            and snapshot_equity is not None
+            and snapshot_exposure is not None
+            and snapshot_exposure >= 0.0
+        )
+        if not fully_marked:
+            return "PAPER_EQUITY_UNAVAILABLE"
+        marked_equity = snapshot_equity
+        current_exposure = snapshot_exposure
+    else:
+        realized_pnl = _safe_float(getattr(state, "simulation_realized_pnl_usdc", None))
+        if realized_pnl is None:
+            return "PAPER_EQUITY_UNAVAILABLE"
+        marked_equity = starting_equity + realized_pnl
+        current_exposure = _current_open_exposure_usdt(positions)
+    if not math.isfinite(marked_equity):
+        return "PAPER_EQUITY_UNAVAILABLE"
+    if marked_equity <= 0.0:
+        return "PAPER_CAPITAL_DEPLETED"
+    max_exposure = min(MAX_GROSS_EXPOSURE_USD, base_exposure, marked_equity)
     if max_exposure > 0 and current_exposure + abs(float(new_notional_usdt or 0.0)) > max_exposure:
         return "PORTFOLIO_MAX_TOTAL_EXPOSURE"
 
@@ -1048,7 +1271,7 @@ def _portfolio_open_refusal(
     try:
         from hl_observer.risk.directional_exposure import directional_refusal
 
-        _equity = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", 350.0)) or 350.0)
+        _equity = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD)) or PAPER_EQUITY_USD)
         _dir = directional_refusal(
             positions,
             coin=str(coin or ""),
@@ -1071,7 +1294,7 @@ def _portfolio_open_refusal(
 
         _mode = str(strategy_mode or "").upper()
         if _mode:
-            _equity_b = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", 350.0)) or 350.0)
+            _equity_b = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD)) or PAPER_EQUITY_USD)
             _budget = engine_budget_refusal(
                 getattr(state, "simulation_ledger_events", None) or [],
                 moteur=_mode,
@@ -1110,7 +1333,7 @@ def _portfolio_open_refusal(
 
         _cote = _normaliser_sens(side)
         if _cote:
-            _equity_c = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", 350.0)) or 350.0)
+            _equity_c = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD)) or PAPER_EQUITY_USD)
             _pct_grp = _env_float("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", 80.0)
             _cap_grp = _equity_c * max(0.0, _pct_grp) / 100.0
             if _cap_grp > 0.0:
@@ -1263,7 +1486,7 @@ def _opens_today(ledger_events: list) -> int:
 def _day_pnl_pct(state: UiState) -> float:
     """PnL du jour en % de l'equity de depart. 0.0 si inconnu -> le verrou de gain ne mord pas
     (il est de toute facon DESACTIVE par defaut : HYPERSMART_DAILY_PROFIT_TARGET_PCT=0)."""
-    equity0 = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", 350.0)) or 350.0)
+    equity0 = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD)) or PAPER_EQUITY_USD)
     if equity0 <= 0:
         return 0.0
     realized = _safe_float(getattr(state, "simulation_realized_pnl_usdt", 0.0)) or 0.0
@@ -1363,7 +1586,7 @@ def _copy_like_direct_order_refusal(value: dict[str, Any], *, state: UiState | N
             min_edge_required_bps=float(min_edge),
             consensus_wallets=int(consensus),
             liquidity_score=float(liquidity),
-            starting_equity_usdt=float(getattr(state, "simulation_starting_equity_usdt", 350.0) or 350.0),
+            starting_equity_usdt=float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD) or PAPER_EQUITY_USD),
             extra_edge_after_loss_bps=abs(_env_float("HYPERSMART_DIRECT_COPY_RECOVERY_EDGE_BONUS_BPS", 24.0)),
             min_consensus_after_loss=max(min_consensus, _env_int("HYPERSMART_DIRECT_COPY_RECOVERY_MIN_CONSENSUS", 4)),
             min_liquidity_after_loss=max(min_liquidity, _env_float("HYPERSMART_DIRECT_COPY_RECOVERY_MIN_LIQUIDITY", 0.60)),
@@ -1401,19 +1624,12 @@ def _ledger_reason_for_direct_order(value: dict[str, Any]) -> str:
 
 
 def _cap_paper_notional_and_quantity(notional: float, quantity: float, entry_price: float) -> dict[str, Any]:
-    """Cap an already-sized paper notional without inflating it.
-
-    The incoming value is the gross paper notional selected upstream.
-    HYPERSMART_MAX_POSITION_USDT is a margin cap; leverage defines the
-    maximum gross notional, but a smaller requested position must remain
-    smaller. A cap may shrink risk; it must never manufacture extra risk.
-    """
-    lev = _env_float("HYPERSMART_SIMULATION_LEVERAGE", 10.0)
-    if lev <= 0.0:
-        lev = 10.0
-    margin_cap = abs(_env_float("HYPERSMART_MAX_POSITION_USDT", 50.0))
-    if margin_cap <= 0.0:
-        margin_cap = 50.0
+    """Cap gross paper notional under the active unlevered capital contract."""
+    lev = PAPER_LEVERAGE
+    requested_cap = _env_float("HYPERSMART_MAX_POSITION_USDT", 50.0)
+    if not math.isfinite(requested_cap) or requested_cap <= 0.0:
+        requested_cap = 50.0
+    gross_cap = min(MAX_GROSS_EXPOSURE_USD, requested_cap * lev)
 
     clean_notional = max(0.0, float(notional or 0.0))
     clean_quantity = abs(float(quantity or 0.0))
@@ -1425,7 +1641,6 @@ def _cap_paper_notional_and_quantity(notional: float, quantity: float, entry_pri
             "cap_applied": False,
         }
 
-    gross_cap = margin_cap * lev
     capped_notional = min(clean_notional, gross_cap)
     capped_quantity = capped_notional / float(entry_price)
     return {
@@ -1534,6 +1749,17 @@ def _current_session_pnl_usdc(state: UiState | None) -> float:
         if value is not None:
             return value
     return _safe_float(getattr(state, "simulation_realized_pnl_usdc", 0.0)) or 0.0
+
+
+def _paper_leverage_contract_violation() -> bool:
+    raw = os.environ.get("HYPERSMART_SIMULATION_LEVERAGE")
+    if raw is None:
+        return False
+    try:
+        leverage = float(raw)
+    except (TypeError, ValueError):
+        return True
+    return not math.isfinite(leverage) or leverage != PAPER_LEVERAGE
 
 
 def _open_quality_gated_positions_count(state: UiState) -> int:
@@ -1885,6 +2111,22 @@ def _safe_float(value: object) -> float | None:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+
+
+def _safe_int(value: object) -> int | None:
+    """Parse an exact finite integer; reject booleans and fractional timestamps/counts."""
+
+    if isinstance(value, bool):
+        return None
+    number = _safe_float(value)
+    if number is None or not math.isfinite(number) or not number.is_integer():
+        return None
+    return int(number)
+
+
+def _safe_finite_float(value: object) -> float | None:
+    number = _safe_float(value)
+    return number if number is not None and math.isfinite(number) else None
 
 
 def _env_float(name: str, default: float) -> float:

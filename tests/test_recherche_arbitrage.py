@@ -34,9 +34,12 @@ def test_evaluer_arb_exclut_sous_le_seuil_et_les_aberrants():
     assert r["n_trades"] == 0 and r["ecartes_aberrants"] == 1
 
 
-def test_chercher_arbitrage_INSUFFISANT_sans_donnees(tmp_path):
-    from hl_observer.backtesting.recherche_arbitrage import chercher_arbitrage
-    assert chercher_arbitrage(tmp_path)["statut"] == "INSUFFISANT"
+def test_chercher_arbitrage_est_bloque_par_le_scope_avant_lecture(tmp_path, monkeypatch):
+    from hl_observer.backtesting import recherche_arbitrage as module
+    monkeypatch.setattr(module, "charger_arb",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("lecture interdite")))
+    result = module.chercher_arbitrage(tmp_path)
+    assert result["statut"] == "DISABLED_BY_SCOPE" and result["fail_closed"] is True
 
 
 def test_la_grille_arb_est_ECART_x_HORIZON_pas_copy():
@@ -50,10 +53,7 @@ def test_la_grille_arb_est_ECART_x_HORIZON_pas_copy():
 
 def test_chercher_module_aiguille_arbitrage_vers_sa_VRAIE_grille(tmp_path, monkeypatch):
     from hl_observer.backtesting import recherche_scenario as rs
-    appels = {"n": 0}
-    def _spy(root, **k):
-        appels["n"] += 1
-        return {"statut": "INSUFFISANT", "strategie": "arbitrage", "essais": []}
-    monkeypatch.setattr(rs, "chercher_arbitrage", _spy)
-    rs.chercher_module(tmp_path, "arbitrage")
-    assert appels["n"] == 1
+    monkeypatch.setattr(rs, "chercher_arbitrage",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("arbitrage lancé")))
+    result = rs.chercher_module(tmp_path, "arbitrage")
+    assert result["statut"] == "DISABLED_BY_SCOPE"

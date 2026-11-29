@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import asdict, dataclass
 
-from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote, resolve_copy_conflict
 from hl_observer.backtesting.copy_vault_protocol import (
-    RUNTIME_PAPER_LEVERAGE,
+    MAX_GROSS_EXPOSURE_USD,
     RUNTIME_PAPER_MAX_OPEN_POSITIONS,
     RUNTIME_PAPER_MAX_POSITION_USD,
     RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD,
 )
+from hl_observer.contrat_paper import PAPER_EQUITY_USD, PAPER_LEVERAGE
+from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote, resolve_copy_conflict
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 from hl_observer.paper_trading.execution_truth import ExecutionTruth
 from hl_observer.paper_trading.paper_engine import PaperDecisionResult, PaperEngine, PaperEngineConfig
 from hl_observer.position_lifecycle.reconstructor import LifecycleAction
 from hl_observer.signals.distilled_opportunity_detector import DistilledOpportunity
 from hl_observer.signals.leader_delta import LeaderDelta
+from hl_observer.strategies.active_scope import OFFICIAL_SCOPE_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,25 +62,82 @@ class FusionPaperEngineSummary:
         }
 
 
+def _paper_leverage_contract_violation() -> bool:
+    raw = os.environ.get("HYPERSMART_SIMULATION_LEVERAGE")
+    if raw is None:
+        return False
+    try:
+        configured = float(raw.strip())
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return True
+    return not math.isfinite(configured) or configured != PAPER_LEVERAGE
+
+
+def _paper_exposure_limits(starting_cash_usdt: float) -> tuple[float, float] | None:
+    """Allow runtime settings to tighten, never widen, the PAPER capacity."""
+    if isinstance(starting_cash_usdt, bool):
+        return None
+    try:
+        available_cash = float(starting_cash_usdt)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(available_cash) or available_cash <= 0.0:
+        return None
+
+    def configured_limit(name: str, default: float) -> float | None:
+        raw = os.environ.get(name)
+        if raw is None:
+            return default
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(value) or value <= 0.0:
+            return None
+        return min(value, default)
+
+    max_position = configured_limit(
+        "HYPERSMART_MAX_POSITION_USDT", RUNTIME_PAPER_MAX_POSITION_USD
+    )
+    max_total = configured_limit(
+        "HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD
+    )
+    if max_position is None or max_total is None:
+        return None
+    capacity = min(MAX_GROSS_EXPOSURE_USD, available_cash)
+    if capacity <= 0.0:
+        return None
+    return min(max_position, capacity), min(max_total, capacity)
+
+
 def run_copy_votes_through_paper_engine(
     votes: tuple[LeaderVote, ...],
     *,
     market_price: float,
     observed_at_ms: int,
-    starting_cash_usdt: float = 350.0,
+    starting_cash_usdt: float = PAPER_EQUITY_USD,
     admission_floor_power: float | None = None,
 ) -> FusionPaperEngineSummary:
-    max_position_usdt = _env_float("HYPERSMART_MAX_POSITION_USDT", RUNTIME_PAPER_MAX_POSITION_USD)
-    max_total_exposure_usdt = _env_float("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD)
+    if _paper_leverage_contract_violation():
+        return FusionPaperEngineSummary(
+            decisions=(),
+            accepted_count=0,
+            equity_usdt=float(starting_cash_usdt),
+            drawdown_usdt=0.0,
+            refusal_reasons=("PAPER_LEVERAGE_CONTRACT_VIOLATION",),
+        )
+    limits = _paper_exposure_limits(starting_cash_usdt)
+    if limits is None:
+        return FusionPaperEngineSummary(
+            decisions=(),
+            accepted_count=0,
+            equity_usdt=float(starting_cash_usdt),
+            drawdown_usdt=0.0,
+            refusal_reasons=("PAPER_EXPOSURE_CONFIG_VIOLATION",),
+        )
+    max_position_usdt, max_total_exposure_usdt = limits
     max_open_positions = _env_int("HYPERSMART_MAX_OPEN_POSITIONS", RUNTIME_PAPER_MAX_OPEN_POSITIONS)
-    # BUG CORRIGE (audit 2026-07-11) -- FAIL-OPEN : `if leverage <= 1.0: leverage = 10.0`
-    # ECRASAIT SILENCIEUSEMENT toute config a 1. On ne pouvait donc PAS simuler sans levier,
-    # et un test qui reglait 1 obtenait 10 sans le savoir. Le defaut reste 10 (demande Flo
-    # "pas des centimes"), mais une valeur EXPLICITE est desormais RESPECTEE. Le launcher
-    # force deja 10 : le comportement live est inchange.
-    leverage = _env_float("HYPERSMART_SIMULATION_LEVERAGE", RUNTIME_PAPER_LEVERAGE)
-    if leverage <= 0.0:                 # seule une valeur INVALIDE retombe sur le defaut
-        leverage = RUNTIME_PAPER_LEVERAGE
+    leverage = PAPER_LEVERAGE
     engine = PaperEngine(
         config=PaperEngineConfig(
             starting_cash_usdt=float(starting_cash_usdt),
@@ -280,6 +340,9 @@ def run_copy_votes_through_paper_engine(
                 marks={conflict.coin: float(market_price)},
                 execution_truth=_execution_truth,
                 decision_context={
+                    "strategy_id": "leader_delta_copy_follow",
+                    "economic_family": "copy_vault",
+                    "strategy_scope_version": OFFICIAL_SCOPE_VERSION,
                     "consensus_wallets": distinct_wallets,
                     "leader_wallets": list(winning_wallets),
                     # PREUVES (fin des `null` dans le ledger) : les gates tournaient avec de
@@ -367,7 +430,7 @@ def run_distilled_opportunities_through_paper_engine(
     *,
     market_prices: dict[str, float],
     observed_at_ms: int,
-    starting_cash_usdt: float = 350.0,
+    starting_cash_usdt: float = PAPER_EQUITY_USD,
 ) -> FusionPaperEngineSummary:
     """Evaluate distilled GitHub-inspired opportunities through PaperEngine.
 
@@ -378,17 +441,27 @@ def run_distilled_opportunities_through_paper_engine(
     appear in the UI.
     """
 
-    max_position_usdt = _env_float("HYPERSMART_MAX_POSITION_USDT", RUNTIME_PAPER_MAX_POSITION_USD)
-    max_total_exposure_usdt = _env_float("HYPERSMART_MAX_TOTAL_EXPOSURE_USDT", RUNTIME_PAPER_MAX_TOTAL_EXPOSURE_USD)
+    if _paper_leverage_contract_violation():
+        return FusionPaperEngineSummary(
+            decisions=(),
+            accepted_count=0,
+            equity_usdt=float(starting_cash_usdt),
+            drawdown_usdt=0.0,
+            refusal_reasons=("PAPER_LEVERAGE_CONTRACT_VIOLATION",),
+        )
+
+    limits = _paper_exposure_limits(starting_cash_usdt)
+    if limits is None:
+        return FusionPaperEngineSummary(
+            decisions=(),
+            accepted_count=0,
+            equity_usdt=float(starting_cash_usdt),
+            drawdown_usdt=0.0,
+            refusal_reasons=("PAPER_EXPOSURE_CONFIG_VIOLATION",),
+        )
+    max_position_usdt, max_total_exposure_usdt = limits
     max_open_positions = _env_int("HYPERSMART_MAX_OPEN_POSITIONS", 12)
-    # BUG CORRIGE (audit 2026-07-11) -- FAIL-OPEN : `if leverage <= 1.0: leverage = 10.0`
-    # ECRASAIT SILENCIEUSEMENT toute config a 1. On ne pouvait donc PAS simuler sans levier,
-    # et un test qui reglait 1 obtenait 10 sans le savoir. Le defaut reste 10 (demande Flo
-    # "pas des centimes"), mais une valeur EXPLICITE est desormais RESPECTEE. Le launcher
-    # force deja 10 : le comportement live est inchange.
-    leverage = _env_float("HYPERSMART_SIMULATION_LEVERAGE", RUNTIME_PAPER_LEVERAGE)
-    if leverage <= 0.0:                 # seule une valeur INVALIDE retombe sur le defaut
-        leverage = RUNTIME_PAPER_LEVERAGE
+    leverage = PAPER_LEVERAGE
     max_entries = max(1, min(_env_int("HYPERSMART_DISTILLED_MAX_PAPER_ENTRIES", 1), 5))
     engine = PaperEngine(
         config=PaperEngineConfig(

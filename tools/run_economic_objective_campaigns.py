@@ -139,6 +139,27 @@ def _write_raw(root: Path, name: str, payload: dict[str, Any]) -> Path:
     return target
 
 
+def _copy_report_identity(
+    dataset: dict[str, Any], protocol_audit: dict[str, Any]
+) -> dict[str, Any]:
+    """Expose the exact dataset identity and causal cutoff consumed by Copy-Vault."""
+    fingerprint = dataset.get("dataset_fingerprint")
+    if (
+        not isinstance(fingerprint, str)
+        or len(fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in fingerprint.lower())
+    ):
+        raise ValueError("Copy-Vault dataset fingerprint is not a SHA-256 digest")
+    cutoff_ms = protocol_audit.get("cutoff_ms")
+    if cutoff_ms is not None and (type(cutoff_ms) is not int or cutoff_ms <= 0):
+        raise ValueError("Copy-Vault data cutoff must be a positive integer timestamp")
+    return {
+        "dataset_provenance": dataset,
+        "dataset_fingerprint": fingerprint.lower(),
+        "data_cutoff_ms": cutoff_ms,
+    }
+
+
 def _stable_json_sha256(payload: object) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -341,6 +362,7 @@ def run_campaigns(
             "runtime/data/vault_snapshots.jsonl",
             "runtime/data/carnet_venues.jsonl",
             "runtime/data/copy_vault_l2_tape.jsonl",
+            "runtime/reports/datasets/SELECTION_PROVENANCE.json",
         ),
     )
     copy_entries, canonical_input_audit = copy_tool.charger_entrees_alpha_avec_audit(root)
@@ -524,6 +546,7 @@ def run_campaigns(
         "temporal_evidence": copy_vault_executable.temporal_evidence(copy_walk_forward),
         "vault_generalization": copy_generalization,
         "trades": copy_trades,
+        **_copy_report_identity(copy_data, copy_protocol_audit),
         "paper_read_only": True,
         "real_execution": False,
         "provisional_without_physical_freeze": copy_freeze is None,

@@ -27,15 +27,13 @@ from hl_observer.backtesting.copy_vault_executable import (
 )
 from hl_observer.backtesting.copy_vault_protocol import (
     INSTRUMENT_IDENTITY_SCHEMA,
+    MAX_GROSS_EXPOSURE_USD,
+    NOTIONAL_USD,
+    PAPER_EQUITY_USD,
     canonical_metaorder_id,
     classify_live_entry_action,
 )
 from hl_observer.economics.assumptions import EconomicConfigError, EconomicRunMode
-from hl_observer.backtesting.copy_vault_protocol import (
-    MAX_GROSS_EXPOSURE_USD,
-    NOTIONAL_USD,
-    PAPER_EQUITY_USD,
-)
 
 
 @pytest.mark.parametrize(
@@ -316,6 +314,55 @@ def test_metaorder_id_ne_change_pas_quand_une_slice_future_arrive() -> None:
     assert initial["first_event_id"] == enriched["first_event_id"] == "first"
 
 
+def test_metaorder_expose_le_notionnel_disponible_a_la_decision_et_la_fin_de_grappe() -> None:
+    first = {
+        **_entry("first", 1_000, action="OPEN"),
+        "taille_usd": 20.0,
+        "source": "LIVE_WS",
+        "is_snapshot": False,
+        "observed_at_ms": 1_100,
+        "received_at_ms": 1_050,
+    }
+    later = {
+        **_entry("later", 8_000, action="ADD"),
+        "taille_usd": 80.0,
+        "source": "LIVE_WS",
+        "is_snapshot": False,
+        "observed_at_ms": 8_100,
+        "received_at_ms": 8_050,
+    }
+
+    metaorder = cluster_metaorders([first, later])[0][0]
+
+    assert metaorder["signal_ts_ms"] == 1_050
+    assert metaorder["signal_time_basis"] == "LOCAL_RECEIPT"
+    assert metaorder["leader_notional_usd_at_signal"] == 20.0
+    assert metaorder["leader_notional_usd"] == 100.0  # audit historique
+    assert metaorder["leader_notional_semantics"] == "FULL_METAORDER_AUDIT_ONLY"
+    assert metaorder["metaorder_total_notional_usd"] == 100.0
+    assert metaorder["aggregate_available_at_ms"] == 8_050
+
+
+def test_metaorder_ne_fabrique_pas_la_disponibilite_si_un_fill_n_a_pas_de_recu() -> None:
+    first = {
+        **_entry("first", 1_000, action="OPEN"),
+        "source": "LIVE_WS",
+        "is_snapshot": False,
+        "received_at_ms": 1_050,
+    }
+    later = {
+        **_entry("later", 8_000, action="ADD"),
+        "source": "LIVE_WS",
+        "is_snapshot": False,
+    }
+
+    metaorder = cluster_metaorders([first, later])[0][0]
+
+    assert metaorder["signal_ts_ms"] == 1_050
+    assert metaorder["aggregate_available_at_ms"] is None
+    assert metaorder["leader_notional_usd_at_signal"] == 100.0
+
+
 def test_portfolio_exposure_uses_decimal_before_comparing_the_paper_cap(monkeypatch) -> None:
     trades = {
         "first": {
@@ -323,10 +370,24 @@ def test_portfolio_exposure_uses_decimal_before_comparing_the_paper_cap(monkeypa
             # capital/2 PLUS un epsilon de flottant : la somme des deux lignes depasse le
             # plafond d'un cheveu, et seule une comparaison en Decimal doit le voir.
             "notional_usd": PAPER_EQUITY_USD / 2 + 6e-14,
+            "gross_pnl_usd": 0.0, "fees_usd": 0.0, "spread_cost_usd": 0.0,
+            "slippage_cost_usd": 0.0, "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
         },
         "second": {
             "trade_id": "trade-second", "entry_ts_ms": 20, "exit_ts_ms": 200,
             "notional_usd": PAPER_EQUITY_USD / 2,
+            "gross_pnl_usd": 0.0, "fees_usd": 0.0, "spread_cost_usd": 0.0,
+            "slippage_cost_usd": 0.0, "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
         },
     }
 
@@ -354,6 +415,303 @@ def test_portfolio_exposure_uses_decimal_before_comparing_the_paper_cap(monkeypa
         "trade-first", "trade-second",
     ]
     assert exact_limit_counters["capital_margin_rejected"] == 0
+
+
+def test_realized_loss_reduces_capital_available_to_later_metaorders(monkeypatch) -> None:
+    trades = {
+        "loss": {
+            "trade_id": "trade-loss", "entry_ts_ms": 10, "exit_ts_ms": 15,
+            "notional_usd": PAPER_EQUITY_USD, "gross_pnl_usd": -20.0,
+            "fees_usd": 0.0, "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": -20.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+        "oversized": {
+            "trade_id": "trade-oversized", "entry_ts_ms": 20, "exit_ts_ms": 25,
+            "notional_usd": PAPER_EQUITY_USD, "gross_pnl_usd": 1.0,
+            "fees_usd": 0.0, "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": 1.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+        "affordable": {
+            "trade_id": "trade-affordable", "entry_ts_ms": 30, "exit_ts_ms": 35,
+            "notional_usd": PAPER_EQUITY_USD - 20.0, "gross_pnl_usd": 1.0,
+            "fees_usd": 0.0, "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": 1.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+    }
+
+    def fake_execute(metaorder, _books, **_kwargs):
+        return trades[metaorder["id"]].copy(), "LIQUIDATABLE_NET"
+
+    monkeypatch.setattr(copy_vault_executable, "execute_metaorder", fake_execute)
+    metaorders = [
+        {"id": key, "signal_ts_ms": index, "coin": "BTC"}
+        for index, key in enumerate(("loss", "oversized", "affordable"), start=1)
+    ]
+
+    accepted, counters = replay_metaorders(metaorders, {}, horizon_ms=1_000)
+
+    assert [trade["trade_id"] for trade in accepted] == [
+        "trade-loss", "trade-affordable",
+    ]
+    assert counters["capital_margin_rejected"] == 1
+    assert accepted[0]["paper_equity_usd"] == PAPER_EQUITY_USD
+    assert accepted[1]["paper_equity_usd"] == PAPER_EQUITY_USD - 20.0
+    portfolio_summary = summarize(accepted)
+    assert portfolio_summary["portfolio_financeability_ok"] is True
+    assert portfolio_summary["paper_final_equity_usd_exact_decimal"] == "81.0"
+    inconsistent_receipt = [dict(row) for row in accepted]
+    inconsistent_receipt[-1]["paper_portfolio_final_equity_usd"] = 82.0
+    inconsistent_receipt[-1]["paper_portfolio_final_equity_usd_exact_decimal"] = "82"
+    assert summarize(inconsistent_receipt)["portfolio_financeability_ok"] is False
+
+
+def test_portfolio_capital_is_allocated_in_actual_entry_order(monkeypatch) -> None:
+    trades = {
+        "later_entry": {
+            "trade_id": "trade-later-entry", "entry_ts_ms": 100, "exit_ts_ms": 110,
+            "notional_usd": 80.0, "gross_pnl_usd": -30.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": -30.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+        "earlier_entry": {
+            "trade_id": "trade-earlier-entry", "entry_ts_ms": 50, "exit_ts_ms": 60,
+            "notional_usd": 80.0, "gross_pnl_usd": 0.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+    }
+
+    def fake_execute(metaorder, _books, **_kwargs):
+        return trades[metaorder["id"]].copy(), "LIQUIDATABLE_NET"
+
+    monkeypatch.setattr(copy_vault_executable, "execute_metaorder", fake_execute)
+    metaorders = [
+        {"id": "later_entry", "signal_ts_ms": 1, "coin": "BTC"},
+        {"id": "earlier_entry", "signal_ts_ms": 2, "coin": "ETH"},
+    ]
+
+    accepted, counters = replay_metaorders(metaorders, {}, horizon_ms=1_000)
+
+    assert [trade["trade_id"] for trade in accepted] == [
+        "trade-earlier-entry", "trade-later-entry",
+    ]
+    assert counters["capital_margin_rejected"] == 0
+
+
+@pytest.mark.parametrize(
+    ("notional", "entry_fee_reserve", "accepted"),
+    ((99.95, 0.0449775, True), (100.0, 0.045, False)),
+)
+def test_paper_capital_reserves_known_entry_fee_before_admission(
+    monkeypatch, notional: float, entry_fee_reserve: float, accepted: bool
+) -> None:
+    trade = {
+        "trade_id": "entry-fee-reserve",
+        "entry_ts_ms": 10,
+        "exit_ts_ms": 20,
+        "notional_usd": notional,
+        "gross_pnl_usd": 0.0,
+        "fees_usd": 0.0,
+        "spread_cost_usd": 0.0,
+        "slippage_cost_usd": 0.0,
+        "latency_cost_usd": 0.0,
+        "net_pnl_usd": 0.0,
+        "entry_fee_reserve_usd": entry_fee_reserve,
+        "entry_fee_reserve_usd_exact_decimal": str(entry_fee_reserve),
+        "entry_fee_reserve_basis_usd": notional,
+        "entry_fee_reserve_basis_usd_exact_decimal": str(notional),
+        "entry_fee_reserve_rate_bps": 4.5,
+        "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+    }
+    monkeypatch.setattr(
+        copy_vault_executable,
+        "execute_metaorder",
+        lambda *_args, **_kwargs: (dict(trade), "LIQUIDATABLE_NET"),
+    )
+
+    trades, counters = replay_metaorders(
+        [{"signal_ts_ms": 1, "coin": "BTC"}], {}, horizon_ms=1_000
+    )
+
+    if accepted:
+        assert len(trades) == 1
+        assert (
+            trades[0]["paper_capital_committed_after_admission_usd_exact_decimal"]
+            == "99.9949775"
+        )
+        assert summarize(trades)["portfolio_financeability_ok"] is True
+        assert counters["capital_cost_reserve_rejected"] == 0
+    else:
+        assert trades == []
+        assert counters["capital_cost_reserve_rejected"] == 1
+
+
+def test_open_position_pnl_is_not_realized_before_its_exit(monkeypatch) -> None:
+    trades = {
+        "open_loss": {
+            "trade_id": "trade-open-loss", "entry_ts_ms": 10, "exit_ts_ms": 100,
+            "notional_usd": 50.0, "gross_pnl_usd": -20.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": -20.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+        "overlap": {
+            "trade_id": "trade-overlap", "entry_ts_ms": 20, "exit_ts_ms": 200,
+            "notional_usd": 50.0, "gross_pnl_usd": 0.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+    }
+
+    def fake_execute(metaorder, _books, **_kwargs):
+        return trades[metaorder["id"]].copy(), "LIQUIDATABLE_NET"
+
+    monkeypatch.setattr(copy_vault_executable, "execute_metaorder", fake_execute)
+    metaorders = [
+        {"id": key, "signal_ts_ms": index, "coin": "BTC"}
+        for index, key in enumerate(("open_loss", "overlap"), start=1)
+    ]
+
+    accepted, counters = replay_metaorders(metaorders, {}, horizon_ms=1_000)
+
+    assert len(accepted) == 2
+    assert accepted[1]["paper_equity_usd"] == PAPER_EQUITY_USD
+    assert accepted[1]["capital_available_for_notional_usd"] == PAPER_EQUITY_USD / 2
+    assert counters["capital_margin_rejected"] == 0
+
+
+def test_finalized_loss_cannot_leave_a_later_open_position_underfunded(monkeypatch) -> None:
+    trades = {
+        "early_loss": {
+            "trade_id": "trade-early-loss", "entry_ts_ms": 10, "exit_ts_ms": 30,
+            "notional_usd": 50.0, "gross_pnl_usd": -60.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": -60.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+        "longer_open": {
+            "trade_id": "trade-longer-open", "entry_ts_ms": 20, "exit_ts_ms": 100,
+            "notional_usd": 50.0, "gross_pnl_usd": 0.0, "fees_usd": 0.0,
+            "spread_cost_usd": 0.0, "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+    }
+
+    monkeypatch.setattr(
+        copy_vault_executable,
+        "execute_metaorder",
+        lambda metaorder, _books, **_kwargs: (
+            trades[metaorder["id"]].copy(), "LIQUIDATABLE_NET"
+        ),
+    )
+    accepted, counters = replay_metaorders(
+        [
+            {"id": "early_loss", "signal_ts_ms": 1, "coin": "BTC"},
+            {"id": "longer_open", "signal_ts_ms": 2, "coin": "ETH"},
+        ],
+        {},
+        horizon_ms=1_000,
+    )
+
+    assert len(accepted) == 2
+    assert all(row["financeable_under_paper_policy"] is False for row in accepted)
+    assert all(
+        row["paper_portfolio_validation_reason"]
+        == "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
+        for row in accepted
+    )
+    assert counters["capital_finalization_rejected"] == 1
+    assert summarize(accepted)["portfolio_financeability_ok"] is False
+
+
+def test_replay_refuses_capital_accounting_without_reconciled_pnl(monkeypatch) -> None:
+    def fake_execute(_metaorder, _books, **_kwargs):
+        return {
+            "trade_id": "trade-without-pnl", "entry_ts_ms": 10, "exit_ts_ms": 20,
+            "notional_usd": 10.0,
+        }, "LIQUIDATABLE_NET"
+
+    monkeypatch.setattr(copy_vault_executable, "execute_metaorder", fake_execute)
+    trades, counters = replay_metaorders(
+        [{"signal_ts_ms": 1, "coin": "BTC"}], {}, horizon_ms=1_000,
+    )
+
+    assert trades == []
+    assert counters["capital_accounting_unmeasurable"] == 1
+
+
+@pytest.mark.parametrize(
+    "malformed_trade",
+    [
+        {"trade_id": "missing-entry", "exit_ts_ms": 20, "notional_usd": 10.0},
+        {
+            "entry_ts_ms": 10, "exit_ts_ms": 20, "notional_usd": 10.0,
+            "gross_pnl_usd": 0.0, "fees_usd": 0.0, "spread_cost_usd": 0.0,
+            "slippage_cost_usd": 0.0, "latency_cost_usd": 0.0, "net_pnl_usd": 0.0,
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
+        },
+    ],
+)
+def test_replay_rejects_malformed_execution_identity_without_crashing(
+    monkeypatch, malformed_trade
+) -> None:
+    def fake_execute(_metaorder, _books, **_kwargs):
+        return dict(malformed_trade), "LIQUIDATABLE_NET"
+
+    monkeypatch.setattr(copy_vault_executable, "execute_metaorder", fake_execute)
+    trades, counters = replay_metaorders(
+        [{"signal_ts_ms": 1, "coin": "BTC"}], {}, horizon_ms=1_000,
+    )
+
+    assert trades == []
+    assert counters["capital_accounting_unmeasurable"] == 1
 
 
 def test_continuation_attend_trois_fills_observes_sans_regarder_le_futur() -> None:
@@ -519,6 +877,7 @@ def test_execution_reference_book_ne_peut_pas_etre_postérieur_au_signal() -> No
     assert reason == "LIQUIDATABLE_NET"
     assert trade is not None
     assert trade["reference_ts_ms"] == 990
+    assert trade["signal_reference_capacity_usd"] == 1_000.0
 
 
 def test_continuation_refuse_un_prefix_historique_ou_non_monotone() -> None:
@@ -1181,6 +1540,7 @@ def test_calibration_ne_traite_pas_un_hit_rate_float_arrondi_comme_tous_gagnants
         "net_pnl_usd_exact_decimal": "1",
         "LIQUIDATABLE_NET": True,
         "economic_reconciliation_ok": True,
+        "portfolio_financeability_ok": True,
     }
     monkeypatch.setattr(
         copy_vault_executable,
@@ -1784,6 +2144,7 @@ def test_certifiable_walks_each_l2_side_and_receipts_observed_slippage() -> None
         metaorder,
         books,
         horizon_ms=300_000,
+        notional_usd=100.0,
         economic_mode=EconomicRunMode.CERTIFIABLE,
     )
 
@@ -1794,6 +2155,18 @@ def test_certifiable_walks_each_l2_side_and_receipts_observed_slippage() -> None
     assert trade["slippage_cost_usd"] > 0.0
     assert trade["slippage_zero_reason"] is None
     assert trade["cost_component_receipts"]["slippage"]["zero_reason"] is None
+    assert trade["entry_fee_reserve_formula_id"] == (
+        "copy_vault.entry_fee_reserved_before_admission.v1"
+    )
+    expected_entry_fee_reserve = (
+        Decimal(trade["entry_fee_reserve_basis_usd_exact_decimal"])
+        * Decimal(str(trade["entry_fee_reserve_rate_bps"]))
+        / Decimal(10_000)
+    )
+    assert Decimal(trade["entry_fee_reserve_usd_exact_decimal"]) == (
+        expected_entry_fee_reserve
+    )
+    assert trade["entry_fee_reserve_usd"] <= trade["fees_usd"]
     assert trade["cost_component_receipts"]["slippage"]["formula_id"] == (
         "copy_vault.observed_l2_vwap.v1"
     )
@@ -1877,6 +2250,7 @@ def test_all_win_profit_factor_is_unmeasured_not_json_infinity() -> None:
     summary = summarize([trade])
     assert summary["sample_count"] == 1
     assert summary["profit_factor"] is None
+    assert summary["portfolio_financeability_ok"] is False
     assert "Infinity" not in __import__("json").dumps(summary)
 
 
@@ -1916,6 +2290,11 @@ def test_summary_profit_factor_does_not_round_tiny_loss_into_false_edge() -> Non
             "spread_cost_usd": "0",
             "slippage_cost_usd": "0",
             "latency_cost_usd": "0",
+            "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+            "entry_fee_reserve_basis_usd": 1.0,
+            "entry_fee_reserve_basis_usd_exact_decimal": "1",
+            "entry_fee_reserve_rate_bps": 0.0,
+            "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
             "net_pnl_usd": pnl,
             "liquidatable_net": True,
         }
@@ -2049,7 +2428,7 @@ def test_protocol_signature_invalidates_pre_vwap_pre_complete_day_freezes() -> N
     signature = protocol_signature()
 
     assert signature["calibration_protocol"] == (
-        "copy_vault_executable_walk_forward_v8_explicit_l2_gap_identity"
+        "copy_vault_executable_walk_forward_v9_received_at_first_fill_features"
     )
     assert signature["causal_book_gap_identity_policy"] == (
         "same_connection_and_explicit_gap_epoch_required_for_causal_stream_triplets_v1"
@@ -2059,6 +2438,11 @@ def test_protocol_signature_invalidates_pre_vwap_pre_complete_day_freezes() -> N
     assert signature["paper_equity_usd"] == PAPER_EQUITY_USD
     assert signature["max_gross_exposure_usd"] == MAX_GROSS_EXPOSURE_USD
     assert signature["notional_usd"] == NOTIONAL_USD
+    assert signature["train_economic_gate"] == "copy_vault_train_economic_gate_v5"
+    assert signature["capital_margin_policy"] == (
+        "entry_ordered_open_notional_leq_min_contract_cap_and_realized_equity_x1"
+        "_observable_entry_fee_reserved_remaining_costs_settled_at_exit_receipt_v4"
+    )
     assert signature["execution_pricing_policy"] == (
         "observed_side_specific_l2_vwap_full_size_v1"
     )
@@ -2134,6 +2518,11 @@ def test_calibration_never_selects_the_least_bad_losing_horizon(monkeypatch) -> 
                 "spread_cost_usd": 0.1,
                 "slippage_cost_usd": 0.0,
                 "latency_cost_usd": 0.0,
+                "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+                "entry_fee_reserve_basis_usd": 1.0,
+                "entry_fee_reserve_basis_usd_exact_decimal": "1",
+                "entry_fee_reserve_rate_bps": 0.0,
+                "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
                 "net_pnl_usd": -0.1,
                 "liquidatable_net": True,
             }
@@ -2180,8 +2569,25 @@ def test_calibration_ranks_candidates_by_unrounded_decimal_net(monkeypatch) -> N
                 "spread_cost_usd": "0",
                 "slippage_cost_usd": "0",
                 "latency_cost_usd": "0",
+                "entry_fee_reserve_usd": 0.0, "entry_fee_reserve_usd_exact_decimal": "0",
+                "entry_fee_reserve_basis_usd": 1.0,
+                "entry_fee_reserve_basis_usd_exact_decimal": "1",
+                "entry_fee_reserve_rate_bps": 0.0,
+                "entry_fee_reserve_formula_id": "copy_vault.entry_fee_reserved_before_admission.v1",
                 "net_pnl_usd": amount,
                 "liquidatable_net": True,
+                "notional_usd": 50.0,
+                "paper_equity_usd": 100.0,
+                "active_notional_before_trade_usd_exact_decimal": "0",
+                "active_cost_reserve_before_trade_usd_exact_decimal": "0",
+                "active_cost_reserve_before_trade_usd": 0.0,
+                "paper_cost_reserve_usd": 0.0,
+                "paper_cost_reserve_usd_exact_decimal": "0",
+                "paper_capital_committed_after_admission_usd": 50.0,
+                "paper_capital_committed_after_admission_usd_exact_decimal": "50",
+                "financeable_under_paper_policy": True,
+                "paper_portfolio_final_equity_usd": 108.0,
+                "paper_portfolio_final_equity_usd_exact_decimal": "108",
             }
             for index in range(8)
         ], {}

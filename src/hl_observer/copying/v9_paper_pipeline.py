@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 
-from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD, PAPER_LEVERAGE
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 from hl_observer.signals.entry_supply_diagnostics import (
     CycleEvent,
@@ -69,12 +70,14 @@ class V9PipelineConfig:
     starting_equity_usdt: float = PAPER_EQUITY_USD
     max_position_notional_usdt: float = 50.0
     max_total_exposure_usdt: float = 100.0
+    min_entry_notional_usdt: float = 5.0
     min_edge_bps: float = 10.0
     single_wallet_min_edge_bps: float = 15.0
     min_liquidity_score: float = 0.3
     max_signal_age_ms: int = 30_000
     hard_backfill_age_ms: int = 60_000
     fee_bps: float = 2.5
+    # Cost inputs are configured estimates (not observed L2 fills); V9 output is exploratory.
     spread_bps: float = 3.0
     slippage_bps: float = 1.5
     single_wallet_penalty_bps: float = 1.0
@@ -100,7 +103,7 @@ class PaperPosition:
 class V9SessionResult:
     starting_equity_usdt: float
     realized_pnl_usdt: float
-    unrealized_pnl_usdt: float
+    unrealized_pnl_usdt: float  # mark-to-market net of estimated costs to liquidate open positions
     equity_usdt: float
     entries_opened: int
     exits_closed: int
@@ -151,8 +154,14 @@ def _net_edge_bps(*, leader_edge_bps: float, age_ms: int, consensus_wallets: int
     freshness = _clamp(1.0 - max(0, age_ms) / max(1, cfg.max_signal_age_ms))
     consensus_factor = _clamp(1.0 + 0.08 * max(0, consensus_wallets - 1), 1.0, 1.25)
     single_wallet_penalty = cfg.single_wallet_penalty_bps if consensus_wallets < 2 else 0.0
-    costs = cfg.fee_bps + cfg.spread_bps + cfg.slippage_bps + single_wallet_penalty
+    # Both sides pay fees and slippage; the quoted spread is crossed once per round trip.
+    costs = 2.0 * cfg.fee_bps + cfg.spread_bps + 2.0 * cfg.slippage_bps + single_wallet_penalty
     return float(leader_edge_bps) * freshness * consensus_factor - costs
+
+
+def _one_way_execution_cost_bps(cfg: V9PipelineConfig) -> float:
+    """Configured per-side fee + half-spread + slippage estimate, in basis points."""
+    return cfg.fee_bps + cfg.spread_bps / 2.0 + cfg.slippage_bps
 
 
 def _signed_pnl_usdt(side: str, notional: float, entry: float, mark: float) -> float:
@@ -178,6 +187,44 @@ def run_v9_paper_session(
     `mark_price[coin]` = prix marché RÉEL courant (None si indisponible -> NO_TRADE).
     """
     cfg = config or V9PipelineConfig()
+    raw_leverage = os.environ.get("HYPERSMART_SIMULATION_LEVERAGE")
+    leverage_violation = False
+    if raw_leverage is not None:
+        configured_leverage = _finite_float(raw_leverage)
+        leverage_violation = configured_leverage != PAPER_LEVERAGE
+    configured_equity = _finite_float(cfg.starting_equity_usdt)
+    configured_position_cap = _finite_float(cfg.max_position_notional_usdt)
+    configured_exposure_cap = _finite_float(cfg.max_total_exposure_usdt)
+    minimum_entry_notional = _finite_float(cfg.min_entry_notional_usdt, minimum=0.0)
+    capital_violation = (
+        configured_equity is None
+        or not math.isclose(configured_equity, PAPER_EQUITY_USD, rel_tol=0.0, abs_tol=1e-9)
+    )
+    risk_cap_violation = (
+        configured_position_cap is None
+        or configured_position_cap <= 0.0
+        or configured_exposure_cap is None
+        or configured_exposure_cap <= 0.0
+        or minimum_entry_notional is None
+        or minimum_entry_notional <= 0.0
+    )
+    cost_model_violation = any(
+        _finite_float(value, minimum=0.0) is None
+        for value in (
+            cfg.fee_bps,
+            cfg.spread_bps,
+            cfg.slippage_bps,
+            cfg.single_wallet_penalty_bps,
+        )
+    )
+    min_liquidity_threshold = _finite_float(cfg.min_liquidity_score, minimum=0.0)
+    risk_model_violation = (
+        _finite_float(cfg.min_edge_bps, minimum=0.0) is None
+        or _finite_float(cfg.single_wallet_min_edge_bps, minimum=0.0) is None
+        or min_liquidity_threshold is None
+        or min_liquidity_threshold > 1.0
+    )
+    execution_contract_violation = cfg.read_only is not True or cfg.execution != "forbidden"
     marks = mark_price or {}
     adm_cfg = FillAdmissionConfig(
         max_signal_age_ms=cfg.max_signal_age_ms,
@@ -195,6 +242,9 @@ def run_v9_paper_session(
 
     for f in fills:
         coin = preserve_native_instrument_symbol(f.get("coin"))
+        observed_mark = _finite_float(f.get("mark_price"), minimum=0.0)
+        if observed_mark is not None and observed_mark > 0.0:
+            marks[coin] = observed_mark
         side = str(f.get("side") or "").upper()
         action = str(f.get("action_type") or "").upper()
         wallet = str(f.get("wallet") or "")
@@ -271,7 +321,7 @@ def run_v9_paper_session(
                     raw_event_hash=fid,
                 ))
                 continue
-            edge = _net_edge_bps(
+            edge = None if cost_model_violation else _net_edge_bps(
                 leader_edge_bps=leader_edge_bps,
                 age_ms=adm.age_ms, consensus_wallets=consensus_wallets, cfg=cfg,
             )
@@ -279,20 +329,77 @@ def run_v9_paper_session(
             consensus = consensus_wallets
             min_edge = cfg.single_wallet_min_edge_bps if consensus < 2 else cfg.min_edge_bps
             reason = None
-            if liquidity < cfg.min_liquidity_score:
+            notional = 0.0
+            if execution_contract_violation:
+                reason = "PAPER_EXECUTION_CONTRACT_VIOLATION"
+            elif leverage_violation:
+                reason = "PAPER_LEVERAGE_CONTRACT_VIOLATION"
+            elif capital_violation:
+                reason = "PAPER_CAPITAL_CONTRACT_VIOLATION"
+            elif risk_cap_violation:
+                reason = "PAPER_RISK_CAP_UNAVAILABLE"
+            elif cost_model_violation:
+                reason = "PAPER_COST_MODEL_UNAVAILABLE"
+            elif risk_model_violation:
+                reason = "PAPER_RISK_MODEL_UNAVAILABLE"
+            elif liquidity < cfg.min_liquidity_score:
                 reason = "LIQUIDITY_TOO_LOW"
+            elif edge is None or not math.isfinite(edge):
+                reason = "PAPER_EDGE_UNMEASURABLE"
             elif edge < min_edge:
                 reason = "EDGE_REMAINING_TOO_LOW"
             else:
                 exposure = sum(p.notional_usdt for p in book.values())
-                # LEVIER (demande Flo "pas des centimes"): notional = marge x levier. Ce chemin
-                # (V9 authoritative) sizait sans levier -> positions a 40 = centimes. Mis a
-                # l'echelle du levier de facon coherente (cap position + cap exposition).
-                import os as _os_v9
-                _lev_v9 = max(1.0, float(_os_v9.environ.get("HYPERSMART_SIMULATION_LEVERAGE", "1") or 1.0))
-                notional = min(cfg.max_position_notional_usdt * _lev_v9, max(0.0, cfg.max_total_exposure_usdt * _lev_v9 - exposure))
+                unrealized = 0.0
+                equity_measurable = True
+                for open_position in book.values():
+                    position_mark = mark if open_position.coin == coin else marks.get(open_position.coin)
+                    parsed_mark = _finite_float(position_mark, minimum=0.0)
+                    if parsed_mark is None or parsed_mark <= 0.0:
+                        equity_measurable = False
+                        break
+                    unrealized += _signed_pnl_usdt(
+                        open_position.side,
+                        open_position.notional_usdt,
+                        open_position.entry_price,
+                        parsed_mark,
+                    )
+                    unrealized -= (
+                        open_position.notional_usdt
+                        * _one_way_execution_cost_bps(cfg)
+                        / 10_000.0
+                    )
+                if not equity_measurable:
+                    reason = "PAPER_EQUITY_UNMEASURABLE"
+                    notional = 0.0
+                else:
+                    available_equity = min(
+                        PAPER_EQUITY_USD,
+                        max(0.0, configured_equity + realized + unrealized),
+                    )
+                    gross_cap = min(
+                        MAX_GROSS_EXPOSURE_USD,
+                        available_equity,
+                        max(0.0, configured_exposure_cap),
+                    )
+                    remaining_cash = max(0.0, available_equity - exposure)
+                    entry_cost_rate = _one_way_execution_cost_bps(cfg) / 10_000.0
+                    # Reserve both entry and estimated liquidation costs before sizing.
+                    affordable_notional = remaining_cash / (1.0 + 2.0 * entry_cost_rate)
+                    position_cap = min(
+                        gross_cap,
+                        max(0.0, configured_position_cap),
+                    )
+                    notional = min(
+                        position_cap,
+                        max(0.0, gross_cap - exposure),
+                        affordable_notional,
+                    )
                 if notional <= 0:
-                    reason = "MAX_EXPOSURE_REACHED"
+                    reason = reason or "MAX_EXPOSURE_REACHED"
+                elif minimum_entry_notional is not None and notional < minimum_entry_notional:
+                    reason = "POSITION_SIZE_BELOW_MINIMUM"
+                    notional = 0.0
             if reason:
                 events.append(CycleEvent(admission=adm, accepted=False, refusal_reason=reason))
                 decisions.append(_decision(
@@ -302,7 +409,7 @@ def run_v9_paper_session(
                     wallet=wallet,
                     status="REFUSED",
                     reason=reason,
-                    edge_bps=round(edge, 4),
+                    edge_bps=round(edge, 4) if edge is not None and math.isfinite(edge) else None,
                     raw_event_hash=fid,
                 ))
                 continue
@@ -328,7 +435,9 @@ def run_v9_paper_session(
                     wallet=wallet, opened_ts_ms=fill_ts_ms,
                 )
                 status = "PAPER_ENTRY"
-            realized -= notional * (cfg.fee_bps / 10_000.0)  # frais d'entrée
+            entry_cost_bps = _one_way_execution_cost_bps(cfg)
+            entry_cost_usdt = notional * entry_cost_bps / 10_000.0
+            realized -= entry_cost_usdt
             entries += 1
             events.append(CycleEvent(admission=adm, accepted=True))
             decisions.append(_decision(
@@ -342,11 +451,31 @@ def run_v9_paper_session(
                 position_notional_usdt=round(book[key].notional_usdt, 4),
                 entry_price=float(mark),
                 average_entry_price=book[key].entry_price,
+                estimated_execution_cost_usdt=round(entry_cost_usdt, 8),
+                estimated_execution_cost_bps=round(entry_cost_bps, 6),
+                execution_cost_source="CONFIGURED_ESTIMATE",
                 edge_bps=round(edge, 4),
                 raw_event_hash=fid,
             ))
 
         elif adm.kind == KIND_EXIT:
+            if execution_contract_violation or cost_model_violation:
+                reason = (
+                    "PAPER_EXECUTION_CONTRACT_VIOLATION"
+                    if execution_contract_violation
+                    else "PAPER_COST_MODEL_UNAVAILABLE"
+                )
+                events.append(CycleEvent(admission=adm, accepted=False, refusal_reason=reason))
+                decisions.append(_decision(
+                    coin=coin,
+                    side=side,
+                    action_type=action,
+                    wallet=wallet,
+                    status="REFUSED",
+                    reason=reason,
+                    raw_event_hash=fid,
+                ))
+                continue
             pos = book.get(key)
             mark = f.get("mark_price") if f.get("mark_price") is not None else marks.get(coin)
             mark = _finite_float(mark, minimum=0.0)
@@ -379,7 +508,9 @@ def run_v9_paper_session(
                 notional_closed = pos.notional_usdt * fraction
                 full_pnl = _signed_pnl_usdt(pos.side, pos.notional_usdt, pos.entry_price, float(mark))
                 pnl = full_pnl * fraction
-                pnl -= notional_closed * (cfg.fee_bps / 10_000.0)  # frais de sortie
+                exit_cost_bps = _one_way_execution_cost_bps(cfg)
+                exit_cost_usdt = notional_closed * exit_cost_bps / 10_000.0
+                pnl -= exit_cost_usdt
                 realized += pnl
                 remaining = pos.notional_usdt - notional_closed
                 full_close = fraction >= 0.999 or remaining < cfg.min_remaining_notional_usdt
@@ -411,6 +542,9 @@ def run_v9_paper_session(
                     notional_closed_usdt=round(notional_closed, 6),
                     remaining_notional_usdt=round(remaining, 6),
                     realized_pnl_usdt=round(pnl, 6),
+                    estimated_execution_cost_usdt=round(exit_cost_usdt, 8),
+                    estimated_execution_cost_bps=round(exit_cost_bps, 6),
+                    execution_cost_source="CONFIGURED_ESTIMATE",
                     exit_price=float(mark),
                     raw_event_hash=fid,
                 ))
@@ -420,14 +554,18 @@ def run_v9_paper_session(
     for p in book.values():
         mark = _finite_float(marks.get(p.coin), minimum=0.0)
         if mark is not None and mark > 0:
-            unrealized += _signed_pnl_usdt(p.side, p.notional_usdt, p.entry_price, mark)
+            exit_cost = p.notional_usdt * _one_way_execution_cost_bps(cfg) / 10_000.0
+            unrealized += (
+                _signed_pnl_usdt(p.side, p.notional_usdt, p.entry_price, mark)
+                - exit_cost
+            )
 
     equity = cfg.starting_equity_usdt + realized + unrealized
     return V9SessionResult(
         starting_equity_usdt=cfg.starting_equity_usdt,
-        realized_pnl_usdt=round(realized, 6),
-        unrealized_pnl_usdt=round(unrealized, 6),
-        equity_usdt=round(equity, 6),
+        realized_pnl_usdt=round(realized, 8),
+        unrealized_pnl_usdt=round(unrealized, 8),
+        equity_usdt=round(equity, 8),
         entries_opened=entries,
         exits_closed=exits,
         reduces_applied=reduces,

@@ -2,15 +2,22 @@
 
 Ouvre de vraies positions PAPER sur les mouvements LIVE des vaults retenus, gatées par un edge
 PRÉLIMINAIRE positif (copy_prelim_edge.json), L2 <1 s, VWAP, coûts complets, sortie définie (leader/
-stop/horizon). Budget $300, max 3 positions, pertes plafonnées. Gaté par HYPERSMART_EXPLORATORY_PAPER=1.
+stop/horizon). Budget PAPER de 100 USD, levier x1, exposition brute plafonnée à 100 USD. Gaté par HYPERSMART_EXPLORATORY_PAPER=1.
 PAPER-only : aucun ordre réel, aucune signature. Aucun signal synthétique, aucun trade forcé."""
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 
 from hl_observer.experimental.exploratoire import tick
+
+
+def _format_metric(value: object, *, suffix: str = "") -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)):
+        return f"{float(value):.2f}{suffix}"
+    return "INCONNUE"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,9 +30,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     r = tick(a.root)
     st = r["statut"]
-    print("[exploratoire] ouvertures=%d fermetures=%d positions=%d equity=%.2f$ ROI=%.2f%% coins_prelim+=%d refus=%s"
-          % (len(r["ouvertures"]), len(r["fermetures"]), st["positions_ouvertes"], st["equity_usd"],
-             st["roi_cumulatif_pct"], st["n_coins_prelim_positifs"], json.dumps(r["refus_par_motif"])), flush=True)
+    tick_status = st.get("tick_status")
+    if tick_status:
+        print(
+            f"[exploratoire] BLOQUÉ ({tick_status}) ; budget={_format_metric(st.get('budget_total_usd'), suffix='$')} ; "
+            f"refus={json.dumps(r.get('refus_par_motif', {}), ensure_ascii=False)}",
+            flush=True,
+        )
+        return 2
+    print(
+        f"[exploratoire] ouvertures={len(r.get('ouvertures') or [])} "
+        f"fermetures={len(r.get('fermetures') or [])} positions={st.get('positions_ouvertes', 'INCONNUE')} "
+        f"equity={_format_metric(st.get('equity_usd'), suffix='$')} "
+        f"ROI={_format_metric(st.get('roi_cumulatif_pct'), suffix='%')} "
+        f"coins_prelim+={st.get('n_coins_prelim_positifs', 'INCONNUE')} "
+        f"refus={json.dumps(r.get('refus_par_motif', {}), ensure_ascii=False)}",
+        flush=True,
+    )
     return 0
 
 

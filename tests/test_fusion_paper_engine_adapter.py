@@ -80,6 +80,26 @@ def test_fusion_paper_engine_adapter_uses_existing_paper_engine(monkeypatch):
     assert context["execution_snapshot_id"]
 
 
+def test_official_copy_adapter_refuses_leverage_above_paper_contract(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "3")
+    _install_recorded_books(monkeypatch, {"HYPE": 100.0})
+    result = run_copy_votes_through_paper_engine(
+        (
+            LeaderVote(wallet="0x1", coin="HYPE", side="LONG", score=2.0),
+            LeaderVote(wallet="0x2", coin="HYPE", side="LONG", score=1.0),
+        ),
+        market_price=100.0,
+        observed_at_ms=1_000,
+    )
+
+    assert result.accepted_count == 0
+    assert result.decisions == ()
+    assert "PAPER_LEVERAGE_CONTRACT_VIOLATION" in result.refusal_reasons
+    assert result.paper_only is True
+    assert result.real_execution is False
+
+
 def test_fusion_runtime_refuses_when_full_live_book_is_missing(monkeypatch):
     monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
     monkeypatch.setattr(

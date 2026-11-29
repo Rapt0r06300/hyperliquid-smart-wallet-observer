@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from hl_observer.mega_cablage.pipeline import MegaCablage
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD
 from hl_observer.mega_cablage.feed_adapter import evenements_depuis_bundles
+from hl_observer.mega_cablage.pipeline import MegaCablage
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,9 @@ class MegaCablageRunResult:
     reconcilie: bool
     dry_run: bool
     notes: tuple[str, ...] = ()
+    economic_status: str = "UNMEASURABLE"
+    economic_pnl_eligible: bool = False
+    economic_blockers: tuple[str, ...] = ()
 
 
 class _EquityMap(dict):
@@ -148,31 +152,37 @@ def _resultat(pipe: MegaCablage, n_events: int, dry_run: bool,
     return MegaCablageRunResult(ticks=r["ticks"], events_traites=n_events,
                                 fills_executes=r["fills_executes"], cross_venue_executes=r["cross_venue_executes"],
                                 equity=pnl["equity"], realized=pnl["realized"], unrealized=pnl["unrealized"],
-                                fees=pnl["fees"], reconcilie=bool(pnl["reconcilie"]), dry_run=dry_run, notes=notes)
+                                fees=pnl["fees"], reconcilie=bool(pnl["reconcilie"]), dry_run=dry_run,
+                                notes=notes,
+                                economic_status=str(pnl.get("economic_status", "UNMEASURABLE")),
+                                economic_pnl_eligible=bool(pnl.get("economic_pnl_eligible", False)),
+                                economic_blockers=tuple(pnl.get("economic_blockers", ())))
 
 
 def run_mega_cablage(*, bundles: list[dict[str, Any]] | None = None,
                      evenements: list[dict[str, Any]] | None = None, from_logs: str | Path | None = None,
-                     notre_equity: float = 100.0, notional_max: float = 50.0, fee_bps: float = 4.5,
+                     notre_equity: float = PAPER_EQUITY_USD,
+                     notional_max: float = MAX_GROSS_EXPOSURE_USD, fee_bps: float = 4.5,
                      leader_equity_par_vault: dict[str, Any] | None = None,
                      leader_equity_defaut: float | None = None, verifier_unite: bool = True,
-                     cross_venue_paper: bool = True, dry_run: bool = True) -> MegaCablageRunResult:
+                     cross_venue_paper: bool = False, dry_run: bool = True) -> MegaCablageRunResult:
     """One-shot sur le chemin unique (feed_adapter → traiter_replay). Refuse hors dry-run (paper only)."""
     if not dry_run:
         raise ValueError("mega-cablage is paper/dry-run only — real execution is forbidden")
-    flux, notes = _flux_evenements(bundles=bundles, evenements=evenements, from_logs=from_logs)
     pipe = MegaCablage(notre_equity=notre_equity, notional_max=notional_max, fee_bps=fee_bps,
                        verifier_unite=verifier_unite, cross_venue_paper=cross_venue_paper)
+    flux, notes = _flux_evenements(bundles=bundles, evenements=evenements, from_logs=from_logs)
     if not flux:
         return _resultat(pipe, 0, dry_run, tuple(notes) or ("AUCUN_EVENEMENT",))
     pipe.traiter_replay(flux, leader_equity_par_vault=_EquityMap(leader_equity_par_vault, leader_equity_defaut))
     return _resultat(pipe, len(flux), dry_run, tuple(notes))
 
 
-def boucle_continue(*, source: Callable[[], Any], notre_equity: float = 100.0, notional_max: float = 50.0,
+def boucle_continue(*, source: Callable[[], Any], notre_equity: float = PAPER_EQUITY_USD,
+                    notional_max: float = MAX_GROSS_EXPOSURE_USD,
                     fee_bps: float = 4.5, leader_equity_par_vault: dict[str, Any] | None = None,
                     leader_equity_defaut: float | None = None, max_iterations: int | None = None,
-                    cross_venue_paper: bool = True, dry_run: bool = True) -> MegaCablageRunResult:
+                    cross_venue_paper: bool = False, dry_run: bool = True) -> MegaCablageRunResult:
     """Runner continu. `source()` rend un batch (liste de bundles OU d'événements) ou None/[] pour l'arrêt. Chaque
     batch emprunte le MÊME chemin (feed_adapter → traiter_replay). Paper strict (dry-run only)."""
     if not dry_run:
@@ -205,7 +215,10 @@ def format_mega_cablage_run(r: MegaCablageRunResult) -> str:
                                                            r.cross_venue_executes),
         "equity=%.4f  realized=%.4f  unrealized=%.4f  fees=%.4f" % (r.equity, r.realized, r.unrealized, r.fees),
         "PnL reconcilie=%s" % r.reconcilie,
+        "preuve economique=%s  PnL eligible=%s" % (r.economic_status, r.economic_pnl_eligible),
     ]
+    if r.economic_blockers:
+        lignes.append("blocages economiques: %s" % ", ".join(r.economic_blockers))
     if r.notes:
         lignes.append("notes: %s" % ", ".join(r.notes))
     return "\n".join(lignes)

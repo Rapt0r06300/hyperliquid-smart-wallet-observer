@@ -629,11 +629,11 @@ def progression_etude(besoins: list[dict]) -> dict:
             if eta_live_secondes > 0
             else "À RÉÉVALUER (échéance dépassée)"
         )
-    elif isinstance(restants, int):
-        # Fallback uniquement pour les appels/tests qui fournissent un besoin sans date.
-        date_cible = maintenant + timedelta(days=restants)
-        eta_live_secondes = restants * 24 * 60 * 60
-        eta_live = f">= {duree_lisible_precise(eta_live_secondes)}, vers le {date_cible.strftime('%d/%m %H:%M:%S')} UTC"
+    elif isinstance(restants, int) and restants >= 0:
+        eta_live = (
+            f"INCONNU (date de référence absente; reste >= {restants} journées denses)"
+        )
+        eta_live_secondes = None
     else:
         eta_live = "INCONNU (besoin non chiffré)"
         eta_live_secondes = None
@@ -645,6 +645,15 @@ def progression_etude(besoins: list[dict]) -> dict:
     }
 
 
+def _date_rapport_utc(date_rapport: datetime | None) -> str:
+    """Formate l'instant du rapport sans interpréter une date naive en heure locale."""
+    if not isinstance(date_rapport, datetime):
+        return "date inconnue"
+    if date_rapport.tzinfo is None:
+        date_rapport = date_rapport.replace(tzinfo=timezone.utc)
+    return date_rapport.astimezone(timezone.utc).strftime("%d/%m %H:%M UTC")
+
+
 def besoins_live(besoins: list[dict], maintenant: datetime | None = None) -> list[str]:
     """Construit une ligne temps réel pour chaque besoin connu du laboratoire.
 
@@ -653,6 +662,8 @@ def besoins_live(besoins: list[dict], maintenant: datetime | None = None) -> lis
     périmés restent lisibles comme tels.
     """
     maintenant = maintenant or datetime.now(timezone.utc)
+    if maintenant.tzinfo is None:
+        maintenant = maintenant.replace(tzinfo=timezone.utc)
     if not besoins:
         return ["| BESOINS LIVE         : INCONNU (aucune étude lue)"]
     lignes: list[str] = []
@@ -666,17 +677,45 @@ def besoins_live(besoins: list[dict], maintenant: datetime | None = None) -> lis
         restants = besoin.get("restants")
         if statut == "MORE_DATA" and isinstance(mesures, int) and isinstance(requis, int) and requis > 0:
             pct = pourcentage_progression(mesures, requis)
-            if isinstance(restants, int) and restants >= 0:
-                eta_secondes = restants * 24 * 60 * 60
-                eta = duree_lisible_precise(eta_secondes)
-                date_live = maintenant + timedelta(seconds=eta_secondes)
-                detail = f"{mesures}/{requis} j ({pct:.1f} %) | reste >= {eta} | vers {date_live.strftime('%d/%m %H:%M:%S')} UTC"
+            date_cible = besoin.get("date_estimee")
+            if isinstance(date_cible, datetime):
+                if date_cible.tzinfo is None:
+                    date_cible = date_cible.replace(tzinfo=timezone.utc)
+                eta_secondes = max(0.0, (date_cible - maintenant).total_seconds())
+                if eta_secondes > 0:
+                    eta = duree_lisible_precise(eta_secondes)
+                    detail = (
+                        f"{mesures}/{requis} j ({pct:.1f} %) | reste >= {eta} | "
+                        f"vers le {date_cible.strftime('%d/%m %H:%M:%S')} UTC"
+                    )
+                else:
+                    detail = (
+                        f"{mesures}/{requis} j ({pct:.1f} %) | ETA PÉRIMÉE "
+                        "(relancer l'étude)"
+                    )
+            elif isinstance(restants, int) and restants >= 0:
+                detail = (
+                    f"{mesures}/{requis} j ({pct:.1f} %) | >= {restants} journées denses "
+                    "restantes | ETA calendrier INCONNU (date de référence absente)"
+                )
             else:
                 detail = f"{mesures}/{requis} j ({pct:.1f} %) | ETA INCONNU (besoin non chiffré)"
         elif statut == "MORE_DATA":
             detail = "MORE_DATA | avancement INCONNU | ETA INCONNU"
         else:
-            detail = f"{statut} | ETA non applicable"
+            rapport = _date_rapport_utc(besoin.get("date"))
+            statut_historique = str(besoin.get("statut_historique") or statut)
+            if statut == "DISABLED_BY_SCOPE":
+                detail = (
+                    f"DISABLED_BY_SCOPE | verdict historique {statut_historique} "
+                    f"(rapport du {rapport}); aucune approbation actuelle"
+                )
+            else:
+                detail = (
+                    f"{statut} | verdict du rapport du {rapport} "
+                    "(historique; aucune approbation actuelle)"
+                )
+            detail += " | ETA non applicable"
         lignes.append(f"| {index:02d}. {identifiant} : {detail}")
     return lignes
 
@@ -1149,15 +1188,15 @@ def lignes_dashboard_simple(
     else:
         clair = {
             "ACTIF": (
-                f"ACTIF — {actifs}/{total_fichiers} fichiers de flux ont grandi en "
+                f"ACTIF — {actifs}/{total_fichiers} fichiers observés ont grandi en "
                 f"{intervalle_affiche:.1f} s"
             ),
             "EN_ATTENTE": (
                 f"AUCUNE CROISSANCE en {intervalle_affiche:.1f} s; "
-                f"{recents}/{total_fichiers} fichiers modifiés <5 min"
+                f"{recents}/{total_fichiers} fichiers observés modifiés <5 min"
             ),
             "SANS_NOUVELLE": (
-                f"AUCUNE ÉCRITURE <5 min sur {total_fichiers} fichiers; "
+                f"AUCUNE ÉCRITURE <5 min sur {total_fichiers} fichiers observés; "
                 "collecteurs non vérifiés"
             ),
             "INCONNU": "INCONNU — les fichiers ne sont pas vérifiables",
@@ -1195,7 +1234,7 @@ def lignes_dashboard_simple(
     elif eta_secondes == 0:
         prochaine = "échéance dépassée — relancer l'étude pour recalculer"
     else:
-        prochaine = "aucune étape chiffrée disponible"
+        prochaine = etude["eta_live"]
     eta_etude = etude["eta_live"]
     raison_restore = {
         "CATALOG_SHA_MISMATCH": "reçu d'un ancien catalogue",
@@ -1253,22 +1292,21 @@ def lignes_dashboard_simple(
     sonde_source = Path(source_denses).name if source_denses else "INCONNUE"
     return [
         "+" + "=" * 76 + "+",
-        f"| COPY-VAULT — SUIVI ACTUALISÉ | cycle {tours} | {time.strftime('%H:%M:%S')} |",
+        f"| COPY-VAULT — SUIVI ACTUALISÉ | cycle {tours} | {time.strftime('%H:%M:%S')} | q=quitter; --detail=diag |",
         "+" + "-" * 76 + "+",
         f"| ÉTAT              : {clair}",
-        f"| FICHIERS ÉCRIVANTS: {ecritures}",
-        f"| DÉBIT FLUX LOCAUX : {debit} (pas des signaux) | mise à jour {intervalle_affiche:.1f} s",
+        f"| FICHIERS EN CROISSANCE: {ecritures}",
+        f"| DÉBIT: {debit} | fichiers locaux suivis, pas collecteurs | mise à jour {intervalle_affiche:.1f} s",
         f"| PROCHAINE ÉTAPE   : {prochaine}",
         f"| TEMPS MINIMUM     : {eta_etude} (si chaque journée reste dense)",
         f"| ETA MOTEUR        : {moteur}",
         f"| SAFE RESTAURÉ     : {safe}",
         f"| EXTRACTION        : {unpacked}",
         f"| GITHUB            : {release}",
-        "| RYTHME            : débit 2 s; SAFE/GitHub = reçus; ETA moteur = sonde (âge indiqué).",
+        "| ORIGINE: SAFE/GitHub = reçus; ETA moteur = sonde; téléchargement seul ≠ jour dense",
         f"| COFFRE            : {coffre}",
         *_lignes_suivi_collecteurs(suivi_collecteurs),
         f"| SONDE DENSITÉ     : {progression_txt} | rapport {sonde_source}",
-        "| AIDE              : SAFE = snapshot; téléchargement seul ≠ jour dense; q=quitter; --detail=diag",
         "+" + "=" * 76 + "+",
     ]
 
@@ -1589,6 +1627,9 @@ class MesureMultiFlux:
 #: Au-delà, la sonde des journées denses ne décrit plus le corpus : on l'affiche PÉRIMÉE au lieu de la croire.
 AGE_MAX_SONDE_H = 24.0
 ETUDES = Path("runtime") / "reports" / "copy_vault_quant_lab" / "copiabilite"
+# Keep synchronized with HORS_FAMILLE_COPYVAULT in copy_vault_research_planner.py.
+# Do not import that planner here: it pulls SciPy into this lightweight read-only ETA tool.
+HYPOTHESES_HORS_FAMILLE_COPYVAULT = frozenset({"funding_hedged_carry_majors"})
 
 
 def _date_du_passage(nom: str) -> datetime | None:
@@ -1621,6 +1662,7 @@ def besoins_du_labo(racine: Path) -> list[dict]:
         for v in verdicts if isinstance(verdicts, list) else ():
             if not isinstance(v, dict) or not v.get("hypothesis"):
                 continue
+            hypothese = str(v["hypothesis"])
             raison = str(v.get("reason") or "")
             m = re.search(r"(\d+)\s+jour", raison)
             requis = v.get("required_independent_days")
@@ -1628,12 +1670,18 @@ def besoins_du_labo(racine: Path) -> list[dict]:
                 r = re.search(r"<\s*(\d+)\s+requis", raison) or re.search(r"au moins\s+(\d+)", raison)
                 requis = int(r.group(1)) if r else None
             mesures = int(m.group(1)) if m else None
-            restants = max(0, requis - mesures) if requis is not None and mesures is not None else None
+            restants_historiques = max(0, requis - mesures) if requis is not None and mesures is not None else None
+            hors_scope = hypothese in HYPOTHESES_HORS_FAMILLE_COPYVAULT
+            statut_historique = str(v.get("status") or "?")
+            statut = "DISABLED_BY_SCOPE" if hors_scope else statut_historique
+            restants = None if hors_scope else restants_historiques
             # une même hypothèse est mesurée par PLUSIEURS études (base, positions, rétrospectif) : chacune garde sa
             # ligne, sinon la dernière lue efface les jours mesurés par les autres
             genre = resultat.parent.name.split("Z-", 1)[1] if "Z-" in resultat.parent.name else "base"
-            dernier[f"{v['hypothesis']}|{genre}"] = {
-                "hypothese": v["hypothesis"], "etude": genre, "statut": str(v.get("status") or "?"), "mesures": mesures,
+            dernier[f"{hypothese}|{genre}"] = {
+                "hypothese": hypothese, "etude": genre, "statut": statut,
+                "statut_historique": statut_historique, "hors_scope": hors_scope,
+                "restants_historique": restants_historiques, "mesures": mesures,
                 "requis": requis, "restants": restants, "passage": resultat.parent.name, "date": quand,
                 "date_estimee": (quand + timedelta(days=restants)) if restants is not None else None,
                 "raison": raison,
@@ -1654,8 +1702,16 @@ def lignes_besoins(besoins: list[dict], maintenant: datetime | None = None) -> l
     for b in besoins:
         nom = b["hypothese"].replace("copy_vault_", "") + ("" if b.get("etude", "base") == "base" else f" [{b['etude']}]")
         quand = b["date"].strftime("%d/%m")
-        if b["statut"] != "MORE_DATA":
-            lignes.append(f"  {nom:<44} tranchee : {b['statut']}  (etude du {quand})")
+        if b.get("statut") == "DISABLED_BY_SCOPE":
+            lignes.append(
+                f"  {nom:<44} DISABLED_BY_SCOPE | verdict historique "
+                f"{b.get('statut_historique', '?')} (rapport du {quand})"
+            )
+        elif b["statut"] != "MORE_DATA":
+            lignes.append(
+                f"  {nom:<44} tranchee : {b['statut']} "
+                f"(verdict historique, etude du {quand})"
+            )
         elif b["restants"] is None:
             lignes.append(f"  {nom:<44} besoin non chiffre en jours  (etude du {quand})")
         elif echeance_passee(b, maintenant):

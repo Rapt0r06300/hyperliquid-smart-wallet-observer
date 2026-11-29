@@ -1,75 +1,62 @@
-"""[CABLAGE étage G] ORCHESTRATEUR : thread le CHEMIN RÉEL de bout en bout, par TICK (tous les événements d'un
+"""[CABLAGE étage G] ORCHESTRATEUR : relie le CHEMIN PAPER de bout en bout, par TICK (tous les événements d'un
 même ts_ms) —
 
-    admission → copie → (cross-venue 2 jambes | netting/routing) → risque → fill → PaperLedger → PnL
+    admission → copie Copy-Vault → netting/routing → budget global → risque → fill → PaperLedger → PnL
 
 C'est ici que les pépites 201-300, jusque-là isolées, se composent réellement, sur UN SEUL ledger réconcilié :
  - deux leaders sur le même coin dans le même tick sont NETTÉS en un seul ordre single-venue ;
- - un événement portant un `cross_venue` complet (edge + carnet hedge) est routé vers cross_venue_paper_stage :
-   les DEUX jambes (HYPERLIQUID + BINANCE) sont EXÉCUTÉES et comptabilisées en paper dans le MÊME PaperLedger
-   (positions COIN@VENUE distinctes → aucun double comptage avec les positions single-venue COIN:SIDE) ;
+ - Cross-Venue est DISABLED_BY_SCOPE et ne peut pas créer de position ni de fill ;
  - un carnet croisé est REJETÉ à l'admission (NO_TRADE) ; un candidat hors plafond est REFUSÉ au risque ;
  - un carnet trop mince → MISSED_FILL ; un carnet/mid ABSENT → MORE_DATA (jamais un fill fabriqué) ;
- - un edge cross-venue signalé SANS carnet hedge → note CROSS_VENUE_MORE_DATA (pas de hedge inventé).
+ - toute nouvelle exposition est bornée par le capital courant et les marks disponibles ;
 Le PnL final vient du VRAI ledger d'événements et se réconcilie (equity = start + realized + unrealized − fees +
 funding). 0 réseau, 0 ordre réel.
 """
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
 from typing import Any
 
-from hl_observer.mega_cablage.event_admission import admettre
+from hl_observer.contrat_paper import MAX_GROSS_EXPOSURE_USD, PAPER_EQUITY_USD
 from hl_observer.mega_cablage.copy_stage import intent_copie
+from hl_observer.mega_cablage.event_admission import admettre
+from hl_observer.mega_cablage.fill_ledger_stage import ExecuteurPaper, normaliser_observation_mark
 from hl_observer.mega_cablage.netting_routing_stage import netter_et_router
 from hl_observer.mega_cablage.risk_stage import filtrer_risque
-from hl_observer.mega_cablage.fill_ledger_stage import ExecuteurPaper
-from hl_observer.mega_cablage.cross_venue_paper_stage import executer_paire_cross_venue
+from hl_observer.strategies.active_scope import require_active_strategy
 
 
 class MegaCablage:
     """Orchestrateur stateful. Détient l'ExecuteurPaper (donc le PaperLedger partagé) et la trace par tick. Le
-    sizing de copie utilise l'equity VIVANTE du ledger (pas une valeur figée). cross_venue_paper active
-    l'exécution paper des deux jambes cross-venue (par défaut True)."""
+    sizing de copie utilise l'equity VIVANTE du ledger (pas une valeur figée). Cross-Venue est hors scope."""
 
-    def __init__(self, *, notre_equity: float = 100.0, notional_max: float = 50.0, fee_bps: float = 4.5,
+    def __init__(self, *, notre_equity: float = PAPER_EQUITY_USD,
+                 notional_max: float = MAX_GROSS_EXPOSURE_USD, fee_bps: float = 4.5,
                  venue: str = "HYPERLIQUID", min_fill_ratio: float = 0.85, verifier_unite: bool = True,
-                 drawdown_gate: Any = None, verrou: Any = None, cross_venue_paper: bool = True,
+                 drawdown_gate: Any = None, verrou: Any = None, cross_venue_paper: bool = False,
                  seuil_edge_cross_venue_bps: float = 1.0) -> None:
+        equity = float(notre_equity)
+        plafond = float(notional_max)
+        fee = float(fee_bps)
+        if not math.isfinite(equity) or equity != PAPER_EQUITY_USD:
+            raise ValueError(f"capital PAPER contractuel: {PAPER_EQUITY_USD:.2f} USD exactement")
+        if not math.isfinite(plafond) or not 0 < plafond <= MAX_GROSS_EXPOSURE_USD:
+            raise ValueError(f"notional_max doit être > 0 et <= {MAX_GROSS_EXPOSURE_USD:.2f} USD")
+        if not math.isfinite(fee) or fee < 0:
+            raise ValueError("fee_bps doit être fini et non négatif")
+        if cross_venue_paper:
+            require_active_strategy("cross_venue_dislocation")
         self.notional_max = float(notional_max)
         self.venue = str(venue).upper()
         self.verifier_unite = bool(verifier_unite)
         self.drawdown_gate = drawdown_gate
         self.verrou = verrou
-        self.cross_venue_paper = bool(cross_venue_paper)
+        self.cross_venue_paper = False
         self.seuil_edge_cv = float(seuil_edge_cross_venue_bps)
         self.executeur = ExecuteurPaper(starting_balance_usdc=notre_equity, fee_bps=fee_bps,
                                         min_fill_ratio=min_fill_ratio)
         self.trace: list[dict[str, Any]] = []
-
-    def _executer_cross_venue(self, job: dict[str, Any], *, ts_ms: Any) -> dict[str, Any]:
-        """Exécute les deux jambes dans le MÊME ledger via cross_venue_paper_stage. Carnet invalide / edge sous
-        seuil → CROSS_VENUE_MORE_DATA (pas de hedge fabriqué)."""
-        cv = job["cv"]
-        coin = job["coin"]
-        edge = cv.get("edge_bps")
-        if not isinstance(edge, (int, float)) or edge < self.seuil_edge_cv:
-            return {"coin": coin, "execute": False, "raison": "CROSS_VENUE_EDGE_SOUS_SEUIL"}
-        action1 = "BUY" if job["side"] == "BUY" else "SELL"
-        action2 = "SELL" if action1 == "BUY" else "BUY"
-        try:
-            r = executer_paire_cross_venue(
-                coin=coin, venue1=self.venue, venue2=str(cv.get("venue_hedge", "BINANCE")).upper(),
-                action1=action1, action2=action2, notional_usdc=float(job["notional"]), ts_ms=int(ts_ms),
-                latences_ms=tuple(cv.get("latences_ms") or (10.0, 20.0, 30.0, 40.0, 50.0)),
-                carnet1_entree=job["book_hl"], carnet2=cv["carnet_hedge"],
-                carnet1_unwind=cv.get("carnet_unwind") or job["book_hl"],
-                ledger=self.executeur.ledger)
-        except (ValueError, KeyError, TypeError) as exc:            # carnet absent/croisé, latences invalides…
-            return {"coin": coin, "execute": False, "raison": "CROSS_VENUE_MORE_DATA", "detail": str(exc)}
-        return {"coin": coin, "execute": True, "action": "CROSS_VENUE_2_JAMBES",
-                "matched_notional": r["matched_notional"], "paired_edge_usdc": r["paired_edge_usdc"],
-                "positions_ledger": len(r["positions"]), "chaine_ok": r["chaine_ok"]}
 
     def traiter_tick(self, evenements: list[dict[str, Any]], *, leader_equity_par_vault: dict[str, Any],
                      routes_par_cle: dict[str, list] | None = None,
@@ -80,37 +67,84 @@ class MegaCablage:
             return {"ts_ms": None, "rejets": [], "notes": [], "fills": [], "cross_venue": [],
                     "n_candidats": 0, "self_trade": False, "pnl": self.executeur.pnl()}
         ts_ms = evenements[0].get("ts_ms")
-        equity_courante = self.executeur.ledger.equity_usdc
         prix_par_coin: dict[str, Any] = {}
         books_par_coin: dict[str, Any] = {}
+        market_marks: dict[str, float] = {}
+        market_mark_observations: dict[str, dict[str, Any]] = {}
         intents: list[dict[str, Any]] = []
         rejets: list[dict[str, Any]] = []
         notes: list[dict[str, Any]] = []
-        jobs_cv: list[dict[str, Any]] = []
+        admitted_events: list[dict[str, Any]] = []
         for ev in evenements:
             coin = str(ev.get("coin", "")).upper()
-            prix_par_coin[coin] = ev.get("mid", ev.get("px"))
-            if isinstance(ev.get("book"), dict):
-                books_par_coin[coin] = ev["book"]
             adm = admettre(ev, verifier_unite=self.verifier_unite)
             if not adm.get("admis"):
                 rejets.append({"coin": coin, "raison": adm.get("raison")})
                 continue
+            if ev.get("ts_ms") != ts_ms:
+                rejets.append({"coin": coin, "raison": "TICK_TIMESTAMP_MISMATCH"})
+                continue
+            admitted_events.append(ev)
+            book = ev.get("book")
+            event_mid = ev.get("mid", ev.get("px"))
+            if isinstance(book, dict) and book.get("bids") and book.get("asks"):
+                try:
+                    bid = float(book["bids"][0][0])
+                    ask = float(book["asks"][0][0])
+                except (TypeError, ValueError, IndexError):
+                    bid = ask = math.nan
+                if math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask:
+                    event_mid = (bid + ask) / 2.0
+                    books_par_coin[coin] = book
+                    observation = normaliser_observation_mark(
+                        {
+                            "price": event_mid,
+                            "exchange_ts_ms": book.get("exchange_ts_ms", book.get("ts_ex")),
+                            "received_ts_ms": book.get("received_ts_ms"),
+                            "source": book.get("source"),
+                            "data_origin": book.get("data_origin"),
+                        },
+                        decision_ts_ms=ts_ms if type(ts_ms) is int else 0,
+                    )
+                    if observation is not None:
+                        market_marks[coin] = event_mid
+                        market_mark_observations[coin] = observation
+                    else:
+                        notes.append({"coin": coin, "raison": "BOOK_MARK_UNVERIFIED"})
+            prix_par_coin[coin] = event_mid
+        if marks is not None:
+            for raw_coin, raw_observation in marks.items():
+                coin = str(raw_coin).upper()
+                observation = normaliser_observation_mark(
+                    raw_observation,
+                    decision_ts_ms=ts_ms if type(ts_ms) is int else 0,
+                )
+                if observation is None:
+                    notes.append({"coin": coin, "raison": "MARK_OBSERVATION_UNVERIFIED"})
+                    continue
+                prior = market_mark_observations.get(coin)
+                if prior is None or observation["received_ts_ms"] >= prior["received_ts_ms"]:
+                    market_marks[coin] = observation["price"]
+                    market_mark_observations[coin] = observation
+        current_marked_coins = set(market_marks)
+        if isinstance(ts_ms, (int, float)) and not isinstance(ts_ms, bool):
+            self.executeur.marquer(market_marks, ts_ms=ts_ms,
+                                   observations=market_mark_observations)
+        equity_courante = self.executeur.ledger.equity_usdc
+        for ev in admitted_events:
+            coin = str(ev.get("coin", "")).upper()
             leader_equity = leader_equity_par_vault.get(ev.get("vault"))
-            cp = intent_copie(ev, notre_equity=equity_courante, leader_equity=leader_equity, venue=self.venue)
+            capital_dimensionnement = min(PAPER_EQUITY_USD, max(0.0, equity_courante))
+            cp = intent_copie(ev, notre_equity=capital_dimensionnement,
+                              leader_equity=leader_equity, venue=self.venue)
             if cp.get("refuse"):
                 rejets.append({"coin": coin, "raison": "COPY_%s" % cp.get("raison")})
                 continue
             cv = ev.get("cross_venue")
-            if self.cross_venue_paper and isinstance(cv, dict) and cv.get("carnet_hedge") \
-                    and isinstance(ev.get("book"), dict):
-                # La jambe de copie EST la jambe 1 (venue primaire) — on ne l'ajoute PAS au netting (0 double compte)
-                jobs_cv.append({"coin": coin, "notional": cp["notional"], "side": cp["side"],
-                                "book_hl": ev["book"], "cv": cv})
-                continue
+            if cv is not None or ev.get("cross_venue_edge_bps") is not None:
+                notes.append({"coin": coin, "raison": "DISABLED_BY_SCOPE",
+                              "famille": "cross_venue_dislocation"})
             intents.append(cp["intent"])
-            if ev.get("cross_venue_edge_bps") is not None:
-                notes.append({"coin": coin, "raison": "CROSS_VENUE_MORE_DATA"})   # edge signalé, carnet hedge absent
         nr = netter_et_router(intents, prix_par_coin=prix_par_coin, routes_par_cle=routes_par_cle)
         fills: list[dict[str, Any]] = []
         for c in nr["candidats"]:
@@ -126,25 +160,62 @@ class MegaCablage:
             if not book or not book.get("bids") or not book.get("asks") or not isinstance(mid, (int, float)):
                 fills.append({"cle": c["cle"], "execute": False, "raison": "MORE_DATA"})
                 continue
-            rk = filtrer_risque(cand, notional_max=self.notional_max, coin=c["coin"], now_ms=ts_ms,
+            candidate = dict(cand)
+            current_side = self.executeur._side.get(c["coin"])
+            wanted_side = "LONG" if candidate.get("cote") == "BUY" else "SHORT"
+            is_reduction = current_side is not None and current_side != wanted_side
+            reducible_notional = 0.0
+            if is_reduction:
+                reducible = self.executeur.exposition_coin_usdc(c["coin"])
+                if reducible is None:
+                    fills.append({"cle": c["cle"], "execute": False,
+                                  "raison": "REDUCTION_EXPOSURE_UNAVAILABLE"})
+                    continue
+                reducible_notional = reducible
+                requested = float(candidate.get("notional", 0.0))
+                effective = min(requested, reducible_notional)
+                if effective <= 0:
+                    fills.append({"cle": c["cle"], "execute": False,
+                                  "raison": "REDUCTION_EXPOSURE_UNAVAILABLE"})
+                    continue
+                candidate["notional"] = effective
+                candidate["quantite"] = effective / float(mid)
+            gross = self.executeur.exposition_brute_usdc()
+            available = (self.executeur.cash_disponible_usdc() if is_reduction else
+                         self.executeur.capital_disponible_usdc(
+                             current_marked_coins=current_marked_coins))
+            rk = filtrer_risque(candidate, notional_max=self.notional_max, coin=c["coin"], now_ms=ts_ms,
                                 drawdown_gate=self.drawdown_gate, verrou=self.verrou,
-                                equity=self.executeur.ledger.equity_usdc)
+                                equity=self.executeur.ledger.equity_usdc,
+                                existing_gross_exposure_usd=(gross if gross is not None else math.inf),
+                                available_capital_usd=available,
+                                cost_reserve_bps=self.executeur.fee_bps,
+                                is_reduction=is_reduction,
+                                reducible_notional_usd=reducible_notional)
             if not rk.get("autorise"):
                 fills.append({"cle": c["cle"], "execute": False, "raison": rk.get("raison")})
                 continue
-            res = self.executeur.executer(cand, book=book, mid=mid, ts_ms=ts_ms)
+            res = self.executeur.executer(candidate, book=book, mid=mid, ts_ms=ts_ms,
+                                          current_marks=market_marks,
+                                          current_marked_coins=current_marked_coins,
+                                          current_mark_observations=market_mark_observations)
             fills.append({"cle": c["cle"], "execute": res.get("execute"), "action": res.get("action"),
                           "raison": res.get("raison"), "fill_price": res.get("fill_price"),
-                          "filled_notional": res.get("filled_notional")})
-        cross_venue = [self._executer_cross_venue(job, ts_ms=ts_ms) for job in jobs_cv]
+                          "filled_notional": res.get("filled_notional"),
+                          "notional_non_execute": round(max(0.0, float(cand.get("notional", 0.0)) -
+                                                             float(candidate.get("notional", 0.0))), 8)
+                          if is_reduction else 0.0})
+        cross_venue: list[dict[str, Any]] = []
         # ts_ms absent/non numérique (ex. log sans timestamp) → tick non causal : événements déjà rejetés à
         # l'admission, on NE marque PAS (fail-closed, jamais de mark_to_market fabriqué à un temps inventé).
-        if isinstance(ts_ms, (int, float)) and not isinstance(ts_ms, bool):
-            self.executeur.marquer(marks or {k: v for k, v in prix_par_coin.items()
-                                             if isinstance(v, (int, float))}, ts_ms=ts_ms)
         tick = {"ts_ms": ts_ms, "rejets": rejets, "notes": notes,
                 "self_trade": nr["self_trade"]["self_trade"], "n_candidats": len(nr["candidats"]),
-                "fills": fills, "cross_venue": cross_venue, "pnl": self.executeur.pnl()}
+                "fills": fills, "cross_venue": cross_venue,
+                "mark_observations": market_mark_observations,
+                "exposition_brute": self.executeur.exposition_brute_usdc(),
+                "capital_disponible": self.executeur.capital_disponible_usdc(
+                    current_marked_coins=current_marked_coins),
+                "pnl": self.executeur.pnl()}
         self.trace.append(tick)
         return tick
 
