@@ -396,6 +396,21 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         candidats = int(st.get("compression_candidats") or 0)
         L.append(f"  Inventaire : {scannes:,} fichier(s) examinés, {candidats:,} candidat(s) figé(s)".replace(",", " "))
         L.append("  Pourcentage et ETA : disponibles après la fin de l'inventaire (total encore inconnu)")
+    elif stage == "AUDIT_CATALOGUE_SAFE":
+        fait = int(st.get("scan_catalog_partitions_faites") or 0)
+        total = int(st.get("scan_catalog_partitions_total") or 0)
+        lignes = int(st.get("scan_catalog_lignes") or 0)
+        L.append(f"  Vérification du catalogue SAFE : {fait:,}/{total:,} partitions ; "
+                 f"{lignes:,} lignes validées".replace(",", " "))
+        L.append("  Chaque partition et l'empreinte globale sont contrôlées en flux ; aucune promotion de donnée.")
+    elif stage == "AUDIT_MAGASINS":
+        magasin = str(st.get("scan_magasin") or "magasin de données")
+        fichiers = int(st.get("scan_magasin_fichiers") or 0)
+        dossiers = int(st.get("scan_magasin_dossiers") or 0)
+        L.append(f"  Inventaire physique : {magasin}")
+        L.append(f"  {fichiers:,} fichier(s) et {dossiers:,} dossier(s) parcourus".replace(",", " "))
+        if magasin.endswith("/local"):
+            L.append("  Rapprochement des shards du coffre avec tous les index et tailles")
     elif compression and not termine:
         pct_comp = st.get("compression_pct_estime")
         if isinstance(pct_comp, (int, float)):

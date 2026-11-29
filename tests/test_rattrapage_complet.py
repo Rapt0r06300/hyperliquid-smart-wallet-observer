@@ -21,7 +21,7 @@ if str(RACINE / "tools") not in sys.path:
 
 
 def _mod(nom: str):
-    spec = importlib.util.spec_from_file_location(nom, RACINE / "tools" / ("%s.py" % nom))
+    spec = importlib.util.spec_from_file_location(nom, RACINE / "tools" / f"{nom}.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -95,6 +95,15 @@ def test_la_commande_bougies_ne_touche_PAS_au_funding():
         "sinon chaque tache de bougies relancerait le funding et le budget de la tache suivante "
         "serait depense deux fois")
     assert cmd[cmd.index("--budget-s") + 1] == "600"
+
+
+def test_message_du_rattrapage_indique_le_scellement_parent_sans_demander_un_second_double_clic():
+    scelle, message = RC.decider_scellement([], sans_scellement=True, appele_par_certificateur=True)
+
+    assert scelle is False
+    assert "déjà lancé manuellement" in message
+    assert "reprend avec son étape de scellement" in message
+    assert "Double-clique" not in message
 
 
 def test_toutes_les_taches_du_plan_ont_une_commande_valide():
@@ -307,3 +316,132 @@ def test_lister_les_gros_consommateurs_n_agit_sur_AUCUN_processus():
     # depriorise », et un test qui confond la prose et le code n'atteste rien.
     for appel in (".terminate(", ".kill(", ".suspend(", ".nice(", ".send_signal("):
         assert appel not in source, f"la liste des consommateurs ne doit JAMAIS appeler {appel}"
+
+
+def test_resume_audit_coffre_compte_tous_les_trous_et_magasin_non_prouve():
+    rapport = {
+        "schema": "hypersmart.recensement_donnees.v2",
+        "genere_ms": 123,
+        "fichiers_de_donnees": 100,
+        "couverture_pct": 97.5,
+        "cent_pour_cent": False,
+        "totaux": {
+            "A_SCELLER": {"fichiers": 2}, "A_PROUVER": {"fichiers": 7},
+            "INCONNU": {"fichiers": 1}, "EXTERNE_NON_MANIFESTE": {"fichiers": 3},
+            "EN_COURS": {"fichiers": 4},
+        },
+        "listes": {"A_PROUVER": [{"fichier": "runtime/data/a.jsonl.gz"}]},
+        "magasins_non_verifies": {
+            "runtime/recovery": {"statut": "EXHAUSTIVITE_NON_PROUVEE",
+                                 "recu_statut": "ANCIEN_CATALOGUE",
+                                 "preuve_indicative": "runtime/recovery/full/RESTORE_REPORT.json"},
+        },
+        "preuves_non_relues": 9,
+        "erreurs_parcours": {"count": 0},
+        "alinasync": {"statut": "ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
+                      "mode": "FULL_JSONL", "raison": "reçu modifié",
+                      "sorties_physiques": {"jsonl_fichiers": 2, "preuves_fichiers": 1}},
+    }
+
+    resume = RC.resume_audit_coffre(rapport)
+
+    assert resume["cent_pour_cent_global"] is False
+    assert resume["non_resolus"] == {
+        "A_SCELLER": 2, "A_PROUVER": 7, "INCONNU": 1,
+        "EXTERNE_NON_MANIFESTE": 3, "EN_COURS": 4,
+    }
+    assert resume["preuves_non_relues"] == 9
+    assert resume["magasins_non_verifies"]["runtime/recovery"]["recu_statut"] == "ANCIEN_CATALOGUE"
+    assert resume["alinasync"]["statut"] == "ALINASYNC_CHAINE_DE_RECUS_ROMPUE"
+
+
+def test_affichage_rattrapage_signale_metadata_symlinks_et_preuves_alinasync(capsys):
+    rapport = {
+        "fichiers_de_donnees": 3,
+        "fichiers_de_controle": 2,
+        "octets_de_controle": 128,
+        "liens_symboliques_non_suivis": 1,
+        "echantillons_liens_symboliques": ["runtime/data/externe"],
+        "totaux": {},
+        "listes": {},
+        "magasins_non_verifies": {},
+        "alinasync": {
+            "statut": "ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES",
+            "mode": "FULL_JSONL",
+            "raison": "preuve invalide",
+            "sorties_physiques": {
+                "jsonl_fichiers": 1, "preuves_fichiers": 1,
+                "preuves_invalides": 1, "jsonl_octets_incoherents": 0,
+                "jsonl_sha_differents": 0, "jsonl_sha_erreurs": 0,
+            },
+        },
+    }
+
+    RC.afficher_audit_coffre(rapport)
+
+    out = capsys.readouterr().out
+    assert "2 reçus/sidecars" in out
+    assert "1 lien(s) symbolique(s) non suivi(s)" in out
+    assert "1 preuve(s) illisible(s) ou invalide(s)" in out
+
+
+def test_audit_coffre_complet_est_ecrit_atomiquement_avec_empreinte(tmp_path):
+    import hashlib
+
+    rapport = {"schema": "hypersmart.recensement_donnees.v2", "données": ["A", "B"]}
+    reference = RC.ecrire_audit_coffre(tmp_path, rapport)
+    chemin = tmp_path / RC.AUDIT_COFFRE
+    contenu = chemin.read_bytes()
+
+    assert json.loads(contenu) == rapport
+    assert reference["path"] == str(RC.AUDIT_COFFRE).replace("\\", "/")
+    assert reference["sha256"] == hashlib.sha256(contenu).hexdigest()
+    assert not list(chemin.parent.glob(chemin.name + ".*.tmp"))
+
+
+def test_audit_coffre_echoue_sans_ecraser_l_ancien_si_remplacement_refuse(tmp_path, monkeypatch):
+    import pytest
+
+    chemin = tmp_path / RC.AUDIT_COFFRE
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text('{"old": true}', encoding="utf-8")
+    monkeypatch.setattr(RC.os, "replace", lambda *_: (_ for _ in ()).throw(PermissionError("busy")))
+
+    with pytest.raises(PermissionError, match="busy"):
+        RC.ecrire_audit_coffre(tmp_path, {"new": True})
+
+    assert chemin.read_text(encoding="utf-8") == '{"old": true}'
+    assert not list(chemin.parent.glob(chemin.name + ".*.tmp"))
+
+
+def test_rattrapage_ne_declare_pas_tout_a_jour_si_le_coffre_global_est_incomplet(tmp_path, monkeypatch, capsys):
+    from hl_observer.ops import rattrapage_plan as RP
+
+    audit = {
+        "schema": "hypersmart.recensement_donnees.v2", "genere_ms": 123,
+        "fichiers_de_donnees": 10, "couverture_pct": 100.0, "cent_pour_cent": False,
+        "totaux": {}, "listes": {},
+        "magasins_non_verifies": {"catalog": {"statut": "EXHAUSTIVITE_NON_PROUVEE",
+                                                "recu_statut": "CATALOGUE_NON_PROUVE_COURANT"}},
+        "preuves_non_relues": 0, "erreurs_parcours": {"count": 0},
+    }
+    monkeypatch.setattr(RC, "auditer_coffre_complet", lambda root: audit)
+    monkeypatch.setattr(RC, "coins_du_livre", lambda root: ["BTC"])
+    monkeypatch.setattr(RC, "charger_etat_collecteurs", lambda root: {})
+    monkeypatch.setattr(RC, "afficher_alignement", lambda bilan: None)
+    monkeypatch.setattr(RP, "manques", lambda **kwargs: {})
+
+    code = RC.main(["--root", str(tmp_path), "--budget-s", "1"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Couverture globale : NON PROUVÉE" in out
+    assert "bougies et funding : aucune requete manquante" in out
+    assert "le coffre entier garde des trous ou magasins non prouvés" in out
+    assert "tout est a jour" not in out
+    etat = json.loads((tmp_path / RC.ETAT_SORTIE).read_text(encoding="utf-8"))
+    assert etat["etat"] == "COFFRE_A_VERIFIER"
+    assert etat["audit_coffre"]["cent_pour_cent_global"] is False
+    audit = json.loads((tmp_path / RC.AUDIT_COFFRE).read_text(encoding="utf-8"))
+    assert audit["magasins_non_verifies"]["catalog"]["statut"] == "EXHAUSTIVITE_NON_PROUVEE"
+    assert len(etat["audit_coffre"]["rapport_complet"]["sha256"]) == 64

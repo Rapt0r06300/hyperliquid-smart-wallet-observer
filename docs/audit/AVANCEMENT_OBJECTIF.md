@@ -552,3 +552,453 @@ Résultat retenu comme annoncé au registre : surprise de volume (long les coins
 - La même réserve vaut pour les nouveaux listings, mais l'ordre de grandeur n'est pas le même : +9,3 % en 7 jours contre une dérive de l'ordre de +1 %.
 - Autres limites : dates finales (un déblocage reporté figure à sa nouvelle date), coins retirés absents, pire événement −50 % (vente à découvert).
 - Erreur de méthode de ma part, sans conséquence : l'étude s'est lancée alors qu'un de ses tests venait d'échouer (l'attente du test était fausse, pas le code) ; test corrigé, résultats identiques au rejeu.
+
+### 29/11, 19:04 — poussé sur GitHub (`b239579775a0`, puis `113fcff27742`) ; suite complète : 67 rouges, aucun dans mon code
+
+- `POUSSER-GITHUB.cmd` : 79 chemins de code, 7 min 59, SHA local = SHA GitHub, parité vérifiée. Tout le travail de la journée est parti (facteurs, suivis PAPER, collecteur des prix au comptant, déblocages, feuille de route, audit). `runtime/` ne voyage pas (registre, gels, fichiers externes).
+- Le moteur pousse tout l'arbre : le chantier en cours de Codex (certification rendue manuelle, lanceurs, recensement) est parti avec, **inachevé**.
+- Suite complète juste avant : **67 échecs sur 21 663**, 47 min, collecteurs en marche. Aucun dans les fichiers de cette session (127 tests verts à part). Deux familles :
+  - chantier en cours de Codex : `CERTIFIER_EN_CONTINU.cmd` appelle une cible introuvable (« Fort.cmd », chemin à espaces), `_aiguiller()` n'accepte plus l'argument que son test lui passe, le lanceur annonce un nombre de collecteurs qui ne correspond plus au registre, trois `except: pass` muets dans `recensement_donnees.py` et `archive_gzip_blocs.py` ;
+  - déjà rouges sur GitHub avant cette poussée (fichiers non modifiés localement) : `DISABLED_BY_SCOPE:cross_venue_dislocation` (10 tests d'invariants économiques), garde-fous de risque du moteur PAPER (`PAPER_CAPITAL_CONTRACT_MISMATCH`, un module « dans l'entre-deux »), `notional_max doit rester dans ]0, 100.00] USD`, 14 fichiers au-dessus du plafond de 800 lignes, les 10 tests du moteur de découverte.
+- Journal : `runtime/logs/tests/suite_20261129_soir.log`.
+
+### 29/11, 19:16 — le compte PAPER principal revient au capital du contrat : 100 USD (demande de Florent)
+
+- Constat : `runtime/data/exploratory_paper_status.json` affichait un budget de 300 USD. Le contrat (`PAPER_EQUITY_USD` dans `src/hl_observer/contrat_paper.py`) est à 100 depuis le 18/11, mais la cohorte ALPHA de `src/hl_observer/experimental/cohortes.py` avait gardé son ancien budget écrit en dur (300, positions de 60).
+- Correction : ALPHA prend son budget à la source unique (`PAPER_EQUITY_USD`) et ses positions passent à 20 % du capital (20 USD, 3 au maximum, soit 60 % exposé au plus, même proportion qu'avant ; au-dessus du minimum de 10 USD d'Hyperliquid). Rien à migrer : le solde se recalcule à chaque lecture (budget + gains réalisés − marge engagée), et le compte n'a ni position ni gain.
+- Test ajouté ; 30 tests de cohortes verts, 89 avec les tests voisins (les 2 rouges restants sont ceux de Codex déjà notés). Le fichier reste sous son plafond de lignes (1 403 pour 1 404).
+- **Effet au prochain lancement des collecteurs** : le processus en cours garde l'ancienne valeur en mémoire et je ne le redémarre pas. Les deux petits comptes d'observation (PROBE 100 USD, RAW_PROBE 20 USD) ne sont pas touchés. Changement local, non poussé.
+
+### 29/11, 20:20 — HORS-ÉCHANTILLON OUVERT (accord de Florent : « oui ») : la candidate 4 h n'est PAS prouvée
+
+Règle écrite au registre avant la lecture (`AMENDEMENT_2_DU_VERROU`) : regard unique sur toutes les barres jamais lues, du 26/02/2026 au gel du 29/11/2026 (276 jours), pour la seule cellule gelée « surprise de volume, rotation quotidienne, bougies 4 h ». Résultat dans `OOS_4H.json` ; `REGARDS_OOS.ndjson` ferme désormais tout autre regard.
+
+| Fenêtre | Jours | Net par jour | Cumul | Sharpe annualisé | p unilatéral |
+|---|---:|---:|---:|---:|---:|
+| **Les 9 mois entiers** | 276 | **+1,4 bps** | **+3,9 %** | 0,33 | 0,40 |
+| 26/02 → 27/08 (6 premiers mois) | 183 | +7,2 bps | +13,1 % | 1,75 | 0,11 |
+| 28/08 → 29/11 (3 derniers mois) | 93 | −9,8 bps | −9,1 % | −2,12 | 0,92 |
+
+- Attendu d'après la période de sélection : +8,6 bps par jour. Obtenu : +1,4. **Verdict selon le critère déclaré : non prouvé** (moyenne positive, mais p = 0,40 pour un seuil de 0,05).
+- La stratégie a tenu sa promesse pendant six mois (+13 %), puis a rendu 9 % sur les trois derniers. Sur 100 USDC, cela fait +3,9 USDC en 9 mois, soit environ +0,4 USDC par mois : très en dessous des 2 à 3 annoncés à partir de l'historique.
+- Conséquences : elle n'est plus « candidate » ; son suivi PAPER quotidien continue (il ne coûte rien et dira si les trois derniers mois étaient un accident ou la fin de l'effet) ; aucune promotion. Le hors-échantillon du labo des facteurs est consommé.
+- Leçon : le test placebo à p = 0,026 sur la période de sélection n'a pas protégé contre un changement de régime. Un avantage qui dépend d'une période ne se prouve que hors de cette période.
+
+### 29/11, 20:25 — SECOND ET DERNIER REGARD hors échantillon (accord de Florent) : les listings ne sont PAS prouvés
+
+Règle écrite au registre avant la lecture (`AMENDEMENT_3_SECOND_REGARD_LISTINGS`) : règle des listings inchangée, perps listés après le 26/02/2026, seuil divisé par deux (0,025), comparaison à la dérive du marché, au moins 10 événements. Résultat dans `OOS_LISTINGS.json`.
+
+| Coin | Entrée | Net de l'opération | Même opération sur le marché | Excès |
+|---|---|---:|---:|---:|
+| CHIP | 23/04 | +33,0 % | +0,3 % | +32,7 % |
+| GRAM | 03/07 | +5,1 % | +5,2 % | 0,0 % |
+| CASHCAT | 12/07 | +52,0 % | +2,2 % | +49,9 % |
+| PONS | 01/09 | **−75,7 %** | −9,2 % | −66,5 % |
+| USELESS | 09/09 | −5,5 % | +1,5 % | −7,0 % |
+
+- **5 événements seulement en 9 mois** (6 listings, dont 1 sans volume), pour un minimum déclaré de 10 : **non prouvé, faute d'échantillon**. Moyenne des cinq : +1,8 % ; 3 gagnants sur 5 ; une perte de 76 % efface les deux meilleurs gains.
+- Deux enseignements : (1) le risque de la vente à découvert d'un coin neuf n'est pas théorique ; (2) **l'occasion elle-même s'est tarie** : 93 listings en 27 mois sur la période de sélection (3,4 par mois), 6 en 9 mois ensuite (0,7 par mois), les nouveaux marchés d'Hyperliquid sortant désormais sous des espaces de noms que le panel exclut. Même avec un avantage réel, ce serait une demi-douzaine d'opérations de 10 USDC par an.
+- **Le hors-échantillon du labo des facteurs est entièrement consommé** (`REGARDS_OOS.ndjson` : 2 lignes). Plus aucun regard possible ; toute preuve future viendra des suivis PAPER en avant.
+
+**État au soir du 29/11 : aucune stratégie n'est prouvée rentable.** Vivantes et non prouvées : dépôt HLP (+1,28 % par mois sur 31 mois d'historique), portage couvert (≈ 5 % par an), surprise de volume (+3,9 % sur 9 mois hors échantillon, en baisse sur la fin). Écartées ou sans échantillon : copie des leaders, listings, déblocages, tendance, régime, combinaisons.
+
+### 29/11, 20:32 — 17 pistes d'avantage pour CopyVault (demande de Florent ; idées seulement, rien d'implémenté)
+
+Point de départ mesuré : on entre 6 minutes après le leader (`t_available − t_last` = 360 s) et on paie 12,4 bps aller-retour ; après l'entrée il ne reste rien, de 5 minutes à 48 heures. Coupe exploratoire de la table du moteur (nets après coûts, 19 à 21 jours) : suivre ET contrer perdent à 4 h dans presque tous les groupes, signe que le mouvement brut est plus petit que les coûts ; contrer une ouverture à 24 h : +27 bps (passive) et +60 bps (agressive), non significatif (t ≈ 1). Recherche Tavily + TinyFish (Exa sans crédits).
+
+**A. Entrer avant le leader ou en même temps que lui**
+1. Ordres en attente : ses ordres limites sont publics avant exécution ; poser le même ordre au même prix (même prix que lui, frais passifs, aucun retard). Donnée déjà collectée (`leader_orders`).
+2. TWAP annoncés : un TWAP publie dès son départ adresse, sens, taille totale et durée (source : documentation et guides Hyperliquid) ; flux connu d'avance. `metaorder_shadow_ledger` existe (1,36 M de lignes), résidu non mesuré.
+3. Première tranche : entrer au premier fill (1 à 5 s) et non à la clôture de l'agrégat ; mesurer la demi-vie de l'avantage en secondes.
+4. Sorties forcées : un gros retrait oblige le vault à couper 20 % de ses positions si la marge manque (règle officielle) ; vente prévisible. `vault_ledger` + positions.
+
+**B. Mieux choisir quoi copier**
+5. Taille inhabituelle pour ce leader (conviction) : les gros ordres étaient positifs à tous les horizons (+2,6 à +4,5 bps, t ≤ 1,3).
+6. Leaders payés par le funding : avantage insensible au retard.
+7. Réplication lente des leaders à faible rotation (une photo par jour).
+8. Tri par modèle régularisé (méta-étiquetage), validation en marche avant purgée ; ne copier que le meilleur dixième.
+9. Accord du carnet au moment du fill (déséquilibre de la dernière minute).
+
+**C. Copier à l'envers**
+10. Contrer les ouvertures, en entrée passive (coûts divisés par deux).
+11. Contrer les perdants chroniques (64 % des portefeuilles perdent ; les 10 meilleurs du mois font −49 % ensuite).
+12. Contrer la foule des déposants : afflux après un bon mois, part du leader qui baisse (l'avantage se divise par deux quand le capital suiveur atteint 10 fois celui du leader, selon une source de vulgarisation à vérifier).
+
+**D. Le vault comme produit**
+13. HLP à contre-courant de sa taille : son gain se partage entre les dépôts ; TVL passée de 269 à 184 M USD (source Datawallet), donc chaque dollar restant pèse plus.
+14. HLP et le levier du marché : 41 % de son gain total vient de deux cascades de liquidations ; y être quand le marché est tendu.
+15. Suivre l'inventaire de HLP par coin (public) : la maison est en face des particuliers.
+16. Carte des liquidations : niveaux regroupés près du prix à partir des positions publiques.
+
+**E. Exécution**
+17. Entrée passive pour toutes les copies non pressées (économie mesurée : 2,1 à 2,6 bps par côté).
+
+Écarté par la recherche : prédire l'effondrement d'un leader par son comportement (étude pré-enregistrée sur tout Hyperliquid, arXiv 2611.27988 : le signal n'arrive pas avant les dégâts). À retenir aussi : le rendement récent de HLP est plat (APR affiché −0,11 % le 02/11/2026) ; les +1,28 % par mois sur 31 mois viennent en grande partie de quelques journées.
+Ordre proposé : 1, 2, 13, 10.
+
+### 29/11, 20:37 — 53 pistes supplémentaires (idées 18 à 70, demande de Florent) ; tâches #63 à #115
+
+Hypothèses à tester, aucune promesse de gain. Les 17 premières sont en cours de test (« fais tout »).
+- **F. Signaux tirés de l'ensemble des leaders (18-27) :** flux net par coin et par heure ; largeur du consensus ; désaccord HLP / leaders ; retournement complet ; réduction en gain ou en perte ; première entrée sur un coin ; fermetures simultanées ; levier à l'entrée ; spécialistes par paire leader-coin ; heures et jours où chaque leader est bon.
+- **G. Choisir les leaders (28-35) :** régularité ; ancienneté sans grosse chute ; gain par risque de liquidation ; gains répartis ; poids des résultats récents ; changement de style ; un leader par groupe ; comptes du classement public (hors périmètre, à valider).
+- **H. Moment d'entrée et de sortie (36-43) :** retour au prix du leader ; sortie avec lui ; gain pris avant lui ; coupe au temps ; pas après un mouvement violent ; écart bas ; entrée en trois ordres passifs ; renfort seulement en gain.
+- **I. Vaults comme placements (44-52) :** rotation HLP / vaults réguliers ; arrêt à −10 % ; part du leader ; profil régulier ou directionnel ; gain concentré sur un mois ; 3 mois contre 1 mois ; nouveaux marchés ; HLP par jour de semaine ; HLP après perte ou gros gain.
+- **J. Marché et carnet (53-60) :** funding très négatif ; écart avec Binance et Bybit (filtre seulement) ; contre-cascade de liquidations ; intérêt ouvert contre leaders ; prime extrême ; volume inhabituel et leaders actifs ; achats sur coins calmes ; heures d'ouverture.
+- **K. Portefeuille et risque (61-65) :** taille selon la force ; couverture BTC ; plafond de perte ; mélange à risque égal ; exposition réduite quand le bruit monte.
+- **L. Données qui débloquent le reste (66-70) :** état des TWAP ; carnet à l'instant du fill ; tous les vaults actifs ; délai bout en bout ; tableau unique des pistes.
+
+### 29/11, 20:46 — 50 pistes de plus (71 à 120), puis audit du labo sur l'usage des données et 50 tâches de correction
+
+**Pistes 71 à 120 (tâches #116 à #165), après une recherche large (Tavily + TinyFish, Exa sans crédits).** Sources qui changent les priorités :
+- Barone et Lillo 2026 (arXiv 2606.15715), 4,3 M d'ordres cachés et 465 000 TWAP sur Hyperliquid : les TWAP annoncés coûtent moins et laissent moins d'impact permanent, la profondeur monte en face ; un ordre caché de même sens paie plus. Conséquence : faire face aux TWAP plutôt que les suivre (71), suivre le flux caché qui les accompagne (72).
+- Étude sur 40 562 comptes Hyperliquid : corrélation de rang 0,058 entre gain passé et gain du mois ; 28 % des meilleurs restent en tête, 27 % tombent tout en bas ; 3,2 % gagnent sur deux fenêtres (98, 102).
+- arXiv 2611.27988 (pré-enregistré) : le comportement d'un leader ne prévient pas son effondrement (AUC 0,49) ; un simple arrêt sur la chute fait aussi bien.
+- arXiv 2608.03616 : 88 % des ventes forcées d'une cascade tombent dans les 30 minutes, 63 % absorbées par HLP (76). arXiv 2603.09164 : indicateur de stress tiré du carnet (77).
+- Anastasopoulos et al. 2026 (Journal of Financial Markets) : le flux d'ordres par coin explique et prédit les rendements (91) ; **le coffre a les transactions de marché depuis le 01/05/2026**, pas depuis novembre comme je l'avais écrit au chantier 13.
+- Formule officielle du funding : moyenne d'échantillons pris toutes les 5 secondes sur l'heure, intérêt fixe de 0,01 % par 8 h versé aux vendeurs (80, 81). Barème des frais : 4,5 / 1,5 bps, remises de staking et de parrainage, frais doubles sur les marchés à espace de noms (113).
+- Marchés d'actions d'Hyperliquid : dérive quand la bourse est fermée (86 à 89, hors périmètre CopyVault, à valider).
+
+**Audit du labo (`docs/audit/AUDIT_LABO_DONNEES_2026-11-29.md`).** Coffre : 45,8 Go, 22 familles. Les 32,4 Go de carnets (bbo, micro_bbo, book_l2) ne servent qu'à calculer un demi-écart médian par coin. 7,4 Go ne sont lus par aucune étude (transactions de marché, carnets fins, explorateur, écarts entre places, retraits des vaults). Le moteur ne croise que des étiquettes, attend 6 minutes, juge de 4 à 48 heures, et sa population de preuve est à zéro. Neuf études au registre, dernier passage du 24 au 28/11. Le compte PAPER en direct n'a jamais traité. Douze défauts chiffrés dans le document.
+
+**50 tâches de correction (#166 à #215).** Socle : un magasin de barres à la minute alimenté par toutes les familles, avec un test qui échoue si une famille n'alimente rien (1 à 15). Moteur : joindre carnet, flux, intérêt ouvert, liquidations, ordres en attente et position à chaque décision ; horizons courts ; entrée à la première tranche ; exécution passive ; marqueur de clôture (16 à 30). Études : passage en flux, budget mémoire, verdicts datés et recalculés, tableau unique, registre unique (31 à 38). Compte PAPER en direct : pourquoi il ne traite jamais, pistes gelées en direct, délai mesuré (39 à 42). Santé : 67 tests rouges, suite quotidienne, couverture des données (43 à 48). Intelligence : recherche automatique de signaux et classement hebdomadaire (49, 50).
+
+### 29/11, 20:50 — 50 améliorations « si c'était mon bot » (tâches #216 à #265)
+
+Demande de Florent : ce que je ferais si ma survie dépendait d'un PnL positif. Ordre de priorité, pas une promesse de gain.
+- **A. Arrêter de perdre (1-5) :** geler la copie à 6 minutes ; ordre agressif interdit par défaut ; liste blanche de coins ; plafond de frais ; seulement des hypothèses prouvables en 30 jours.
+- **B. Revenus de structure (6-12) :** part fixe en HLP ; portage BTC et ETH quand la prime n'est pas négative (intérêt fixe versé aux vendeurs) ; ordres passifs ; rotation hebdomadaire avec marge ; levier 2 au plus ; liquidité fournie sur 2 ou 3 coins ; remises chiffrées.
+- **C. Ne jamais mourir (13-20) :** arrêt à −5 % sur 30 jours ; 0,5 % par position ; plafonds par coin ; rejeu quotidien des deux pires journées ; coupe-circuit de données ; moments à risque ; part bloquée dans HLP ; risque de queue.
+- **D. Savoir vite (21-28) :** définition écrite du PnL positif ; règles d'arrêt avant lancement ; compte PAPER unique ; ligne quotidienne ; attribution ; contrôle contre le carnet ; compteur d'erreurs ; revue hebdomadaire.
+- **E. Exécution sans se mentir (29-34) :** file d'attente, délai, arrondis, funding horaire, minimums, capital immobilisé.
+- **F. Concentration (35-40) :** une question par semaine ; trois pistes ; réplication ailleurs ; contre-exemple d'abord ; mécanisme exigé ; pas de course de vitesse.
+- **G. Un bot qui tourne (41-46) :** compte en direct sur la piste la plus sûre ; état rejouable ; battements de cœur ; rejeu d'une journée ; zéro rouge sur grand livre et risque ; une source par paramètre.
+- **H. Garder l'avantage (47-50) :** valeur de chaque famille de données ; base des échecs ; veille mensuelle ; second regard.
+
+Total des listes au 29/11 soir : 120 pistes (#57 à #165), 50 tâches labo (#166 à #215), 50 tâches « survie » (#216 à #265). Reprise des tests : lot A (table du moteur).
+
+### 29/11, 20:53 — lot A : sept pistes de copie sur la table du moteur (`tools/pistes_copie_table.py`, `PISTES_COPIE_TABLE.json`)
+
+Table du 28/11 (275 986 décisions, 111 jours), bougies 5 min (35 jours). Règle déclarée : suivi PAPER seulement si net positif et |t| ≥ 3. **Aucune piste ne passe.**
+
+| Piste | Résultat | Lecture |
+|---|---|---|
+| 3. Entrer au premier fill | +5 min : −0,6 bps contre 0,0 à la clôture de l'agrégat ; +60 min : −3,3 contre −4,5 | **Le retard de 6 minutes n'est pas le problème** : même sans retard, il n'y a pas de gain brut à suivre |
+| 5. Taille inhabituelle (z ≥ 2) | −6,3 bps à 4 h (t −0,6), −28 à 24 h | rien |
+| 6. Position qui encaisse le funding | −5,6 bps à 24 h contre +1,5 quand elle paie | rien |
+| 8. Tri par modèle, meilleur dixième | −5,7 bps à 4 h ; +39,4 à 24 h (t 1,3) | pas significatif |
+| 9. Prix récent dans le sens du leader | **−15,0 bps dans l'heure (t −2,94)**, contre +4,8 quand il va contre | le prix revient après la poussée |
+| 10. Contrer les ouvertures en passif | +34 à +58 bps à 24 h sur 19 jours (t ≈ 1) ; −45 sur 101 jours | incohérent, rien |
+| 11. Contrer les perdants chroniques | +64,5 bps à 24 h (t 1,5, 15 jours) | pas significatif |
+
+- **Le seul motif net** : quand un leader entre et que le prix vient de bouger dans son sens, le prix revient de 15 bps dans l'heure. Contrôle sans leader (475 020 barres) : le même calcul ne donne que −0,6 bps (−2,4 après un gros mouvement). L'effet est donc lié aux leaders, cohérent avec l'impact transitoire des ordres cachés décrit par Barone et Lillo. Il reste sous le seuil (2,94 pour 3) et ne vaut que 15 bps bruts pour 12,4 bps de coûts agressifs : à remesurer à la minute, en entrée passive, quand le magasin de barres existera. Pas de suivi PAPER selon la règle.
+- Les ouvertures seules confirment : −20,5 bps à 60 minutes même en entrant au premier fill (t −2,9).
+- Conclusion pour la copie directe : elle ne manque pas de vitesse, elle manque d'avantage. C'est un argument de plus pour « Survie 1 » (la geler).
+
+### 29/11, 20:55 — lot B : pistes sur les vaults (`tools/pistes_vaults.py`, `PISTES_VAULTS.json`) ; HLP est presque plat depuis six mois
+
+1 121 vaults, 43 mois, marche avant, part du leader retirée. Règle : |t| ≥ 3 pour mériter un suivi. **Aucune piste ne passe.**
+
+| Piste | Groupe A | Groupe B | Écart (t) |
+|---|---:|---:|---:|
+| 12. Afflux de dépôts ≥ 20 % le mois d'avant | −1,3 % | −2,2 % | +0,9 (0,1) |
+| 12. Retraits ≤ −20 % | −7,0 % | −5,4 % | −1,6 (−0,7) |
+| 45. Plus de 10 % sous son plus haut | −7,2 % | −2,0 % | **−5,2 (−2,3)** |
+| 48. Gain d'un an concentré sur un mois | −3,3 % | +0,8 % | −4,1 (−1,2) |
+| 49. Meilleur tiers contre pire tiers, 3 mois | −3,6 % | −8,4 % | +4,8 (1,5) |
+| 49. Meilleur tiers contre pire tiers, 1 mois | +1,2 % | −9,9 % | **+11,2 (2,1)** |
+
+- Les flux de dépôts ne prédisent rien. Deux indications cohérentes, sous le seuil : un vault en chute continue de perdre (un arrêt à −10 % aurait évité 5 points par mois), et les perdants du mois restent perdants.
+- **HLP.** Rendement contre funding moyen du marché le mois précédent : corrélation +0,57 (t 3,5, 28 mois). Contrôles : sur les variations d'un mois à l'autre, +0,14 (t 0,7) ; tendance retirée, +0,44 (t 2,5) ; règle en marche avant, +2,4 % les 6 mois « tenus » contre +1,3 % les 16 mois « hors ». C'est surtout un régime commun, pas un signal de calendrier : **non prouvé**. Rendement contre taille : −0,43 (t −3,0), −0,45 tendance retirée : HLP rapporte moins par dollar quand il est gros.
+- **⚠ Correction importante : les six derniers mois connus de HLP valent +0,08, +0,03, −0,03, +0,48, +0,30 et +0,07 %, soit environ +0,15 % par mois (2 % par an).** Les « +1,28 % par mois sur 31 mois » sont vrais mais datés ; ne plus les présenter comme le rendement attendu aujourd'hui. Seul motif d'espoir mesuré : sa taille baisse (269 → 184 M USD selon une source externe), et il rapporte davantage quand il est petit.
+
+### 29/11, 21:03 — lot C : huit pistes de plus sur la table du moteur (`tools/pistes_copie_table_2.py`) ; idée 1 déjà tranchée ; magasin de barres commencé
+
+**Idée 1 (ordres en attente) : déjà étudiée par le labo le 24/11 et rejetée.** 96 047 ordres de 61 leaders sur 14 jours : 30 % seulement du notionnel exécuté était visible à l'avance ; un ordre jumeau n'est servi que 5,8 % du temps et rend −13,7 bps bruts à 1 h (intervalle [−44 ; +15]), +20,0 à 4 h (non significatif). Cohérent avec le lot A : le prix va contre le leader dans l'heure.
+
+**Lot C (aucune piste ne passe |t| ≥ 3).**
+- **102, combien de leaders ont un vrai avantage ?** 35 leaders ont au moins 20 jours de décisions. À suivre, après coûts : 2 dépassent t = 2 (0,8 attendu par hasard), 3 sont nettement perdants, le meilleur est à 2,4 et la moyenne des t vaut −0,73. Avant coûts la moyenne est légèrement positive (+0,39) : **le peu d'avantage brut est mangé par les frais ; aucun leader n'a d'avantage net démontrable.**
+- 19, largeur du consensus : 2 ou 3 leaders ensemble, +33,7 bps à 24 h (t 1,6) ; rien de significatif.
+- 23, premier trade sur un coin ; 26, spécialistes par paire ; 27, session : rien (toutes les sessions sont négatives).
+- 40, après un mouvement de plus de 10 % : +47 bps à 24 h (t 1,4) contre −12 par temps calme ; non significatif.
+- 41, écart bas : non testable, la table ne porte qu'un écart moyen par coin (défaut n° 1 de l'audit).
+- **98, double fenêtre : −21,4 bps à 4 h (t −2,6).** Les leaders gagnants sur deux mois de suite font moins bien ensuite ; avec le lot A (gagnants chroniques : −15 et −40 bps), c'est l'inverse d'une persistance.
+
+**Magasin de barres (tâches Labo 1 et 5) : première brique en service.** `tools/magasin_barres.py` lit chaque shard de `trades_marche` une fois (un fichier par SHA-256 sous `runtime/research_lab/magasin_barres/flux/`, zone dérivée) et garde par coin et par minute : achats, ventes, nombre, dernier prix, plus grosse transaction. 0,4 seconde par shard. C'est la première lecture de cette famille par le labo. Étude branchée dessus : `tools/flux_ordres_facteur.py` (idée 91), déclarée.
+
+**TWAP (idées 2, 66, 71) :** les leaders suivis n'utilisent pas de TWAP (0 sur 226 019 fills récents). Le coffre voit 34 adresses en placer sur tout Hyperliquid ; `tools/collecter_twap.py` récupère leur historique public (lecture seule, une requête toutes les 10 secondes). Étude prête : `tools/twap_annonces.py`, déclarée.
+
+### 29/11, 21:07 — TWAP annoncés (idées 2, 66, 71) : un faux positif évité ; compte PAPER unique en service
+
+**Collecte.** `tools/collecter_twap.py` : 34 adresses lues dans `explorer_tx`, 31 760 TWAP récupérés par l'API publique (`twapHistory`), 0 refus, une requête toutes les 10 secondes. Archive : `runtime/research_lab/data/twap/twap_historique.jsonl`. Les leaders de vaults suivis, eux, n'utilisent pas de TWAP.
+
+**Première mesure (`TWAP_ANNONCES.json`) : +43 bps dans le sens du TWAP pendant son exécution, t = 3,06 au-dessus de 50 000 USD.** Elle passait le seuil. **Elle était fausse** : je n'avais gardé que les TWAP allés jusqu'au bout et filtré sur le notionnel exécuté, deux choses qu'on ne connaît pas au départ. Un TWAP qui va au bout est souvent un TWAP dont le prix est allé dans le bon sens.
+
+**Mesure corrigée (contrôle déclaré au registre) : tous les statuts, taille annoncée seulement, sortie à la fin prévue ou à l'arrêt observé.**
+
+| | TWAP | Dans le sens du TWAP, pendant | Même fenêtre la veille (placebo) |
+|---|---:|---:|---:|
+| Annoncés ≥ 5 000 USD | 731 | +13,5 bps (t 0,8) | +0,6 bps |
+| Annoncés ≥ 50 000 USD | 486 | +8,6 bps (t 1,0) | +10,8 bps |
+| ≥ 50 000 USD, entrée 5 min plus tard | 486 | +3,2 bps (t 0,4) | |
+| ≥ 50 000 USD, annulés en route | 363 | −2,1 bps | |
+
+- Rien : ni à suivre (t ≤ 1, pas mieux que le placebo), ni à leur faire face (−23 à −50 bps dans la première mesure, déjà biaisée). Sans l'adresse la plus active : +3,5 bps.
+- **Leçon : ne filtrer un événement que sur ce qui est connu à l'instant de la décision.** Elle rejoint celle des déblocages (comparer aux mêmes coins à d'autres dates).
+- L'idée 72 (ordre caché à côté d'un TWAP) reste à tester ; elle demande de joindre ces TWAP aux fills.
+
+**Compte PAPER unique (« Survie » 21, 23, 24 ; `tools/compte_paper_unique.py`).** Définition écrite et gelée : PnL du bot = gain net d'un compte fictif de 100 USDC réparti entre les pistes gelées (HLP 40 %, portage couvert 30 %, surprise de volume 4 h 20 %, réserve 10 %), mesuré seulement après leur gel, jugé sur 30 jours glissants. Branché dans le passage quotidien ; journal `COMPTE_PAPER_UNIQUE.ndjson`. Premier relevé : −0,04 USDC (frais du portage provisionnés), deux pistes pas encore mesurables. Attendu d'après les mesures : de l'ordre de 0,3 USDC par mois, sans garantie.
+
+### 29/11, 21:08 — idée 91 : le flux d'ordres explique les prix mais ne les prédit pas (`tools/flux_ordres_facteur.py`, `FLUX_ORDRES.json`)
+
+Magasin construit : 544 shards de `trades_marche`, 3,72 M de barres, 0 rejet, 470 secondes, 86 Mo. Données réellement denses sur 19 jours (les dates de mai du coffre ne portent que quelques transactions).
+
+| Fenêtre | Lien avec le rendement de la même période | Lien avec le rendement suivant | Écart cinquième haut − bas, suivant |
+|---|---:|---:|---:|
+| 1 heure | IC +0,19 (t 15,3) | IC −0,020 (t −2,1) | −4,3 bps (t −1,5) |
+| 4 heures | IC +0,17 (t 10,9) | IC −0,003 (t −0,2) | +9,7 bps (t 0,8) |
+| 24 heures | trop peu de périodes | | |
+
+- Comme dans l'article, le flux explique le mouvement en cours. Mais il ne dit rien de la suite : un léger retour à 1 heure (les coins les plus achetés font un peu moins bien l'heure d'après), très en dessous des coûts. **Rien d'exploitable sur 19 jours.** À remesurer au jour quand l'historique aura plusieurs mois.
+
+### 29/11, 21:14 — lot « funding et heure » (idées 53, 80, 81, 84, 96) : une piste à contrôler (`tools/pistes_funding.py`, `PISTES_FUNDING.json`)
+
+Données : funding horaire, bougies 1 h (226 jours, 179 coins), bougies 5 min (36 jours). Déclaré au registre avant mesure. Exploratoire.
+
+| Piste | Résultat | Verdict |
+|---|---|---|
+| 53/84 — funding très négatif (≤ −2 bps/h), on ACHÈTE pour encaisser, 24 h | 579 épisodes : prix −148 bps, funding encaissé +51, **net −168 bps (t −3,3)** ; placebo une semaine plus tôt −17 (t −0,5) | L'idée de départ est FAUSSE : le coin continue de baisser. Son miroir (vendre) est à contrôler |
+| 84 — funding très positif (≥ +2 bps/h), on VEND, 24 h | 292 épisodes : net +1,5 bps (t 0,0) | Rien |
+| 80 — 10 minutes autour du règlement horaire | +2,1 bps avant (t 1,3), +4,0 après (t 1,9) | Sous les frais, rien |
+| 96 — même heure les jours précédents | IC 0,002 (t 1,1) | Rien |
+| 81 — portage seulement si le funding des 7 derniers jours ≥ l'intérêt de base | Semaine suivante : BTC 0,45 % contre 0,14 % sinon ; ETH 0,47 / 0,13 ; SOL 0,63 / 0,05 ; HYPE 0,48 / 0,20 | Le funding est persistant : la règle triple le rendement des semaines tenues. À chiffrer net des frais d'entrée et de sortie |
+
+- **Seul chiffre au-dessus de 3 de la journée**, mais dans le mauvais sens pour l'idée : acheter un coin au funding très négatif perd. Le miroir (le vendre) donnerait environ +78 bps par épisode après funding payé et frais, t voisin de 2,5. **Pas une preuve** : il faut d'abord vérifier que ce n'est pas simplement « un coin qui chute continue de chuter », que ce n'est pas porté par 2 ou 3 coins, et le refaire sur une autre période.
+
+### 29/11, 21:20 — contrôle du funding très négatif : NON retenu ; portage conditionnel : NON retenu
+
+**Vendre un coin au funding très négatif (miroir de l'idée 53), `PISTES_FUNDING_CONTROLE.json`.** Contrôle et critère déclarés au registre avant la mesure.
+
+| | Avril → novembre 2026 (bougies 1 h) | Août 2024 → avril 2026 (bougies 4 h) |
+|---|---:|---:|
+| Épisodes (funding ≤ −2 bps/h) | 590, 114 coins | 1 924, 161 coins |
+| Net par épisode (prix − funding payé − coût mesuré) | +61 bps (prix +134, funding −51) | −45 bps (prix +24, funding −49) |
+| t par jour | 2,3 | −1,6 |
+| Excès sur les témoins à chute égale | +154 bps par jour (t 2,95) | −44 bps par jour (t −1,3) |
+| Mois positifs | 6 sur 8 | 8 sur 21 |
+| Pire épisode / 1 épisode sur 20 | −107 % / −11,5 % | −128 % / −15 % |
+
+- Ce n'est pas un simple « ce qui chute continue de chuter » (l'excès reste après comparaison aux témoins), ni l'effet de cinq coins (t 2,6 sans eux).
+- **Mais l'effet n'existe pas sur les 20 mois précédents** (signe inverse). Vérification de méthode : la même grille 4 h appliquée à 2026 redonne +118 bps (t 2,3) ; c'est donc bien la période qui change, pas la méthode.
+- Et le risque est celui d'un vendeur : la médiane gagne (+54 à +110 bps), quelques épisodes perdent plus de 100 %. Sur 100 USDC, un seul suffit.
+- **Critère déclaré non rempli (t < 3 et pas de réplication) → pas de suivi PAPER.** L'idée 53 d'origine (acheter pour encaisser le funding) est réfutée : −168 bps.
+
+**Portage conditionnel (idée 81), `PORTAGE_CONDITIONNEL.json`.** Ne tenir le portage que les semaines qui suivent un funding supérieur à l'intérêt de base.
+
+| Coin | Toujours tenu (net, par an, sur le notionnel) | Conditionnel (net passif) | 26 dernières semaines : toujours / conditionnel |
+|---|---:|---:|---:|
+| BTC | 14,4 % | 9,6 % | 7,9 % / 0,5 % |
+| ETH | 13,5 % | 8,9 % | 7,0 % / 0,8 % |
+| SOL | 13,9 % | 11,8 % | 4,6 % / 0,1 % |
+| HYPE | 18,8 % | 13,7 % | 10,6 % / 2,2 % |
+
+- La règle concentre le gain (23 à 32 % par an pendant les semaines tenues) mais **rapporte moins au total** : les semaines écartées paient encore un peu, et chaque entrée-sortie coûte. **On garde le portage tenu en continu.** Sur le capital (deux jambes), diviser par deux : 3,5 à 5 % par an au rythme récent.
+
+### 29/11, 21:25 — troisième lot sur la table des décisions (idées 18, 21, 22, 24, 32, 37, 43, 59, 62, 90) : rien (`tools/pistes_copie_table_3.py`, `PISTES_COPIE_TABLE_3.json`)
+
+Dix tests déclarés avant mesure, 275 986 décisions, 111 jours. Rien de postérieur à une décision ne sert à la trier. Net après coûts, t calculé sur les jours.
+
+| Idée | Mesure | Verdict |
+|---|---|---|
+| 18 — dans le sens du flux des leaders de l'heure précédente | −4 bps à 4 h (t −0,2), +55 à 24 h (t 1,5) | Rien |
+| 21 — retournement complet d'un leader | 7 cas | Pas mesurable |
+| 22 — réduction d'une position en gain | suivre −30 bps (t −3,9), contrer +4 (t 0,5) | Le prix ne baisse pas après une prise de gain, mais rien à gagner |
+| 24 — réductions par 3 leaders ou plus dans l'heure | suivre −24 (t −1,0), contrer 0 | Rien |
+| 32 — note récente du leader (demi-vie 7 jours) | bien notés −4 bps (t −1,2), mal notés −15 | Rien |
+| 37 — sortir en même temps que le leader | 536 positions : −45 bps (t −0,9) contre −50 en sortie fixe à 4 h | Rien |
+| 43 — renfort d'une position en gain | −21 bps (t −2,6) ; en perte −5 | Rien |
+| 59 — achats ou ventes, coin calme ou agité | de −17 à +2 bps, \|t\| < 2 | Rien |
+| 62 — copie couverte par du BTC | brut +0,5 bps ; net −23 (t −12) | La couverture ajoute un coût, pas d'avantage |
+| 90 — marchés cotés depuis moins de 60 jours | −28 bps à 4 h, +223 à 24 h (t 1,25) | Trop bruité, rien |
+
+- Constat inchangé : **aucun tri des décisions des leaders ne fait apparaître un avantage après coûts** (trois lots, 26 tests).
+- Attention à une ligne trompeuse du fichier : « tenue < 4 h : +38 bps ». La durée de tenue n'est connue qu'à la sortie ; ce n'est pas une règle utilisable.
+
+### 29/11, 21:27 — règles d'entrée et de sortie qui dépendent du chemin (idées 36, 38, 39, 63) : rien (`tools/pistes_copie_chemin.py`, `PISTES_COPIE_CHEMIN.json`)
+
+122 873 entrées de leaders avec un chemin complet de 4 h en bougies 5 min (35 jours). Référence : sortie fixe à 4 h, **net −21,8 bps** (brut −8,0).
+
+| Règle | Net | Remarque |
+|---|---:|---|
+| 38 — prendre le gain à +50 bps | −18,6 bps (t −3,0) | 67 % des copies sortent tôt ; la médiane devient positive, la moyenne reste négative |
+| 38 — prendre le gain à +100 bps | −23,5 bps | |
+| 39 — couper à 60 min si rien ne bouge | −20,9 bps | 12,5 % des copies coupées ; aucune différence |
+| 63 — arrêt à −100 bps | −21,5 bps | 48 % des copies arrêtées ; ne coûte rien, ne rapporte rien |
+| 36 — ordre passif au prix de départ du leader | servi 60 % du temps : **−35 bps (t −3,0)** | L'ordre est servi quand le prix repart dans le mauvais sens |
+
+- **Faux ami évité.** Les ordres non servis « auraient gagné +56 bps (t 4,3) » en entrant au marché tout de suite. Mais on ne sait qu'un ordre ne sera pas servi qu'une heure plus tard. Version honnête, déclarée puis mesurée : entrer au bout de l'heure si le prix n'est jamais revenu → **−2 bps net (t −0,1)**. Les +56 bps étaient entièrement dans l'heure d'attente (+65 bps), impossible à capturer.
+- Conclusion : aucune règle de sortie ni d'entrée différée ne crée d'avantage quand l'entrée n'en a pas. Elles changent la forme des gains, pas leur moyenne.
+
+### 29/11, 21:33 — défaut corrigé dans MON magasin : des sources externes étaient mêlées à nos enregistrements
+
+- **Constat.** `tools/magasin_barres.py` lisait tous les shards d'une famille. Or cinq familles du coffre contiennent des fichiers venus d'un jeu de données externe (IRONFLOW) : `trades_marche` 21, `asset_ctx` 7, `candle` 7, `funding_history` 7, `liquidation` 7. Le magasin en avait donc absorbé 28 (21 de transactions, 7 d'états) comme s'ils étaient les nôtres — contraire à la règle « une source externe se valide à part ».
+- **Correction.** Le magasin n'ouvre plus que nos enregistrements ; les externes ne se lisent que sur demande explicite et vont dans des dossiers `*_externe`. Les 28 fichiers déjà produits ont été **déplacés, pas effacés** (`flux_externe`, `etat_asset_ctx_externe`). Test de garde ajouté. Le laboratoire des facteurs (`tools/facteurs_marche.py`) excluait déjà les externes : ses résultats ne sont pas touchés. La famille `bbo` n'en contient aucun.
+- **Effet sur l'idée 91 (flux d'ordres), refaite sur nos seules données (08/11 → 29/11, 19 jours) :** même conclusion. Lien avec la même heure IC +0,19 (t 14,9) ; avec l'heure suivante IC −0,015 (t −1,4, au lieu de −2,1) ; à 4 h rien. Les « dates de mai » vues plus tôt étaient les fichiers externes.
+- **Ce que j'ai appris sur `asset_ctx` :** nos relevés (intérêt ouvert, prime, funding prévu, prix d'impact) n'existent que depuis le 07/11, toutes les 5 minutes, 242 coins. L'historique d'avril à octobre est externe (intérêt ouvert horaire) : utilisable pour explorer, jamais comme preuve.
+
+### 29/11, 21:36 — intérêt ouvert, prime et prix d'impact (idées 56, 57, 95, 114 ; « Labo » 7 et 26) : pas d'avantage, mais une carte des coûts (`tools/pistes_etat_marche.py`, `PISTES_ETAT_MARCHE.json`, `COUTS_IMPACT_PAR_COIN.json`)
+
+Brique du magasin : `etat_asset_ctx` (nos relevés du 07/11 au 29/11, toutes les 5 minutes, 242 coins) ; l'historique externe est à part (`etat_asset_ctx_externe`).
+
+| Idée | Mesure | Verdict |
+|---|---|---|
+| 57 — prime extrême (contrat loin de l'oracle), on traite vers l'oracle aux prix exécutables | 4 085 épisodes : **−50 bps net à 1 h (t −14)** ; placebo la veille : −52 | La prime ne se referme pas : on ne fait que payer l'écart du carnet. Réfuté |
+| 56 — intérêt ouvert en hausse ou en baisse quand un leader agit | suivre un achat : −194 et −175 bps à 24 h ; suivre une vente : +153 et +108 | Même signe dans les deux cas : c'est la baisse du marché de novembre, pas l'intérêt ouvert. Rien |
+| 95 — foule et funding (**source externe**, 206 jours) | IC −0,006 (t −0,8) ; meilleur écart +24 bps par jour (t 2,1) | Sous le seuil, et source externe : rien |
+| 114 — coût par coin et par heure | voir ci-dessous | Utile |
+
+**Carte des coûts (demi-écart entre prix d'impact, borne haute pour une petite mise).**
+- Médiane 11,3 bps ; le dixième le moins cher 2,5 bps ; le dixième le plus cher 26 bps. **Dix fois d'écart entre coins.**
+- Par heure : de 10,8 à 12,4 bps (le plus cher vers 15 h UTC). **L'heure ne change presque rien ; le coin change tout.**
+- 15 coins sous 2 bps (SOL, BTC, ETH, XRP, HYPE, ZEC, DOGE, BNB, NEAR, PAXG, SUI, AVAX, TRX, UNI, LINK), 44 sous 5 bps, sur 185.
+- Conséquence pour le bot : une **liste blanche de coins** (« Survie » 3) vaut plus qu'un choix d'heure.
+
+### 29/11, 21:43 — liquidations et dépassements de prix (idées 16, 55, 75, 76) : un retour réel avant coûts, mangé par les coûts (`tools/pistes_liquidations.py`, `PISTES_LIQUIDATIONS.json`, `PISTES_LIQUIDATIONS_COUT.json`)
+
+**Dépassements (famille `overshoot`, 26 jours, 46 138 épisodes sur 201 coins).** Le collecteur est causal : il note l'instant où le prix du carnet s'écarte de l'oracle de plus de 30 bps, puis les prix 15 à 120 secondes après. On traite contre l'écart.
+
+| Écart à l'oracle | Épisodes | Retour brut à 60 s (milieu à milieu) |
+|---|---:|---:|
+| 20 à 50 bps | 41 865 | +9,0 bps (t 3,8) |
+| 50 à 100 bps | 3 478 | +20,1 bps (t 5,1) |
+| 100 à 300 bps | 676 | +35,3 bps (t 3,6) |
+
+- **Premier effet net de la journée avant coûts.** Mais contrôle déclaré, coût de chaque coin retiré (9 bps de frais + son écart achat-vente) :
+
+| Coin | Écart 20-50 bps | Écart 50-100 bps |
+|---|---:|---:|
+| Peu cher (demi-écart ≤ 2 bps), 43 coins | brut +15,6 (t 4,6) → **net +4,0 (t 1,2)** ; 2 598 épisodes | net +15 (t 1,3) ; 225 épisodes |
+| Moyen (2 à 5 bps) | net −8,6 (t −4,1) | net +6,6 (t 1,1) |
+| Cher (> 5 bps) | net −16,9 (t −6,3) | net −27,6 (t −7,7) |
+
+- **Critère déclaré non rempli** (aucune case à t ≥ 3 nette et positive sur les deux moitiés) → pas de suivi PAPER. Sur les coins chers, là où l'écart est le plus fréquent, on perd nettement : le « retour » y est en grande partie l'écart du carnet lui-même.
+- **Reste une piste ouverte, la seule de la journée :** sur les coins liquides le retour brut est solide. La mesure aux vrais prix acheteur et vendeur, à la seconde (famille `micro_bbo`, 24 coins, 19 jours), dira s'il en reste quelque chose. Brique en préparation.
+
+**Rafales de liquidations (famille `liquidation`, 1 882 fills, 31 vaults, 6,3 M USD).** 73 rafales d'au moins 10 000 USD : rebond contre l'ordre forcé +9 bps à 5 min (t 1,5), +23 à 60 min (t 0,7). Trop peu de cas, rien de significatif. Nos vaults y sont presque toujours la contrepartie (97 %), rarement le liquidé.
+
+### 29/11, 21:52 — se placer en face avec des ordres passifs (idées 78, 111, 112 ; « Survie » 11) : rien à gagner (`tools/marquage_passif.py`, `MARQUAGE_PASSIF.json`)
+
+Hors famille CopyVault, mesure seule. Nos transactions de marché du 08/11 au 29/11 (180 coins, 113 milliards de dollars traités), brique de flux refaite avec les quantités. On calcule ce que gagne le dollar passif moyen (celui d'en face), au prix 5, 30 et 60 minutes plus tard, 1,5 bps de frais retirés.
+
+| Coins | À 5 min | À 30 min | À 60 min |
+|---|---:|---:|---:|
+| Écart serré (≤ 2 bps), 15 coins | −1,4 bps (t −1,9) | +1,5 (t 0,6) | +1,9 (t 0,7) |
+| Écart moyen (2 à 10 bps), 60 coins | −2,0 (t −1,6) | −2,0 | −1,3 |
+| Écart large (> 10 bps), 45 coins | +0,3 | +3,1 (t 1,4) | +5,9 (t 1,9) |
+| Tous | **−1,9 (t −2,6)** | +0,1 | +0,7 |
+
+- Aucun coin au net positif avec t ≥ 3 (0 sur 180). **Et c'est une borne haute** : un petit ordre arrivé en fin de file est servi plus souvent quand le prix part contre lui.
+- Conclusion : l'écart du carnet paie juste le risque d'être servi au mauvais moment. Fournir de la liquidité avec 100 USDC et nos frais ne rapporte rien. Pas de simulateur de file d'attente à construire pour cette piste.
+
+### 29/11, 21:52 — contexte d'une décision : levier, perte du vault, écart avec Binance (idées 25, 29, 54) : rien (`tools/pistes_copie_contexte.py`, `PISTES_COPIE_CONTEXTE.json`)
+
+Briques : `etat_venue_dispersion` (518 shards, 5 M de relevés) ; instantanés des vaults lus directement. Chaque décision reçoit le dernier relevé strictement antérieur.
+
+| Idée | Mesure (net, suivre) | Verdict |
+|---|---|---|
+| 25 — levier du vault ≥ 3 à l'entrée | −14 bps à 4 h (t −1,3) ; levier < 1 : −21 (t −3,9) | Rien |
+| 29 — vault à −20 % ou pire sous son plus haut | −26 bps à 4 h (t −3,3), −77 à 24 h (t −3,7) ; le contrer : +50 à 24 h (t 2,4) | Suivre un vault en forte perte est pire que tout ; le contrer reste sous le seuil |
+| 54 — le leader referme un écart d'au moins 5 bps avec Binance | −15 bps à 4 h (t −1,6) ; il l'ouvre : −6 | Rien |
+
+- Aucun vault n'était à moins de 2 % de son plus haut sur la période : le marché baissait, tous étaient en perte.
+
+### 29/11, 21:55 — dépassements de prix, mesure décisive aux vrais prix : piste CLOSE, et un défaut de mesure trouvé (`PISTES_LIQUIDATIONS_PRIX_REELS.json`)
+
+Brique du magasin : `seconde_micro_bbo` (dernière cotation de chaque seconde, 24 coins liquides, 19 jours, 22 M de cotations, 0 rejet, 448 s). Règle déclarée avant la mesure : entrée 2 secondes après la détection au vrai prix du carnet, sortie 15 à 120 secondes plus tard au prix opposé, 9 bps de frais.
+
+| Tenue | Épisodes | Net aux vrais prix | Référence de milieu à milieu, avec NOS cotations |
+|---|---:|---:|---:|
+| 15 s | 1 067 | **−14,4 bps (t −8,3)** | +0,1 bps (t 0,0) |
+| 60 s | 1 064 | −13,2 bps (t −3,5) | +1,1 bps (t 0,3) |
+| 120 s | 1 064 | −13,6 bps (t −2,8) | +0,5 bps (t 0,1) |
+
+- **Avec les vraies cotations, il n'y a aucun retour, même avant coûts.** Le « +15 bps » lu dans la famille `overshoot` n'existe pas dans le carnet.
+- **Pourquoi (vérifié).** Au même instant, le prix noté par le collecteur (`mid_at_event`, tiré de `allMids`) s'écarte du vrai milieu du carnet de **24 bps en médiane**, entièrement dans le sens du « retour » ; cinq secondes avant, l'écart n'est que de 15 bps. Le prix noté est donc **en retard** : pendant un mouvement rapide, il traîne, et son rattrapage ressemble à un retour vers l'oracle. Recalculé avec nos cotations, l'écart à l'oracle n'est que de 11 bps (le collecteur notait 33).
+- **Conséquences.** (1) Piste close selon le critère déclaré. (2) **Toute mesure de « fade » fondée sur les prix de la famille `overshoot` est à revoir** (l'expérience du 23/07, `fade_liquidation_backtest.py`) : elle lit un artefact. (3) Point pour Codex : horodater `allMids` à la réception réelle, ou lire le carnet par le flux temps réel.
+- Leçon de méthode : un prix « au milieu » relevé par sondage n'est pas un prix auquel on traite. Toute piste à moins de quelques minutes se juge sur les prix acheteur et vendeur enregistrés en continu.
+
+### 29/11, 21:58 — « le prix revient après la poussée d'un leader », remesuré aux vrais prix : vrai mais plus petit que les frais (`tools/poussee_des_leaders.py`, `POUSSEE_DES_LEADERS.json`)
+
+C'était la seule régularité vue côté copie (premier lot, t −2,94, prix de clôture 5 min). Remesure déclarée : 49 032 décisions sur les 24 coins liquides, cotations à la seconde, on contre le leader aux vrais prix acheteur et vendeur, 9 bps de frais.
+
+| Cas | Décisions | Contrer, 15 min | Contrer, 60 min |
+|---|---:|---:|---:|
+| Le leader a poussé le prix d'au moins 10 bps | 5 787 | −9,8 bps (t −2,4) | −5,5 bps (t −1,5) |
+| D'au moins 20 bps | 3 552 | −9,4 | −1,7 (t −0,3) |
+| Témoin : pas de poussée | 17 011 | −10,9 | −10,3 |
+| Le prix est allé contre le leader | 10 094 | −15,1 (t −5,0) | −17,2 (t −6,1) |
+
+- Lecture : le témoin donne le coût pur d'un aller-retour sur ces coins, environ **11 bps**. Après une poussée, on perd 5 bps de moins que le témoin à 60 min (9 de moins au-delà de 20 bps) : **le retour existe, de 5 à 9 bps, mais il est plus petit que le coût.** Entrer 5 secondes après le leader au lieu de 6 minutes ne change rien.
+- Autrement dit, l'impact d'un leader sur un coin liquide est en grande partie durable (idée 74) : moins de la moitié se défait dans l'heure.
+- **Critère déclaré non rempli → pas de suivi.** La dernière régularité côté copie est close : réelle, mais non rentable même sur les coins les moins chers.
+
+### 29/11, 21:59 — tableau unique des pistes (idée 70, « Labo » 36)
+
+`docs/audit/TABLEAU_DES_PISTES_2026-11-29.md` : une ligne par piste mesurée (environ 80), chiffre clé et verdict, plus les trois pistes suivies dans le compte PAPER unique. À tenir à jour à chaque nouvelle mesure.
+
+### 29/11, 22:01 — portage : quels coins porter, quand changer (idée 82, « Survie » 7, 8, 9) : la règle gelée tient (`tools/pistes_funding.py --rotation`, `PORTAGE_ROTATION.json`)
+
+Chiffrage sur le passé (154 semaines, coins couvrables du gel : HYPE, BTC, ETH, SOL, ZEC ; hypothèse écrite : les paires au comptant auraient existé tout du long). Cinq règles comparées — la meilleure est donc flattée. Net par an **sur le notionnel**, ordres passifs ; sur le capital, diviser par deux.
+
+| Règle | Tout l'historique | 52 dernières semaines | 26 dernières | Changements par an |
+|---|---:|---:|---:|---:|
+| Tous les coins, toujours | 14,9 % | 5,7 % | 7,8 % | 2 |
+| **Règle gelée : 3 meilleurs sur 30 jours** | 15,7 % | 7,3 % | 8,9 % | 15 à 30 |
+| Idem, avec une marge avant de changer | 15,8 % | 7,5 % | 8,9 % | 12 à 22 |
+| 3 meilleurs sur 7 jours | 15,6 % | 5,4 % | 7,2 % | 50 à 100 |
+| Le meilleur seul sur 30 jours | 20,6 % | 8,8 % | 9,4 % | 13 |
+
+- La règle gelée est dans le bon paquet : la marge ou le choix d'un seul coin n'apportent que 0 à 1,5 point de plus récemment, au prix d'un risque concentré. **On ne change rien au suivi gelé.**
+- Tourner chaque semaine sur 7 jours est la pire idée : les frais mangent le gain.
+- Avec l'idée 81 (tenir en continu plutôt que par intermittence), la conclusion sur le portage est : le garder simple, tenu, en ordres passifs. **Attendu au rythme récent : 3,5 à 4,5 % par an sur le capital de ce poste.**
+
+### 29/11, 22:03 — compte PAPER unique : ligne du jour, règles d'arrêt écrites à l'avance, borne de HLP (« Survie » 6, 13, 19, 22, 24, 25)
+
+`tools/compte_paper_unique.py` (testé) :
+- **Ligne du jour** : le compte, puis hier, 7 jours, 30 jours, au total et par piste (le journal garde maintenant le gain de chaque piste). Tant que le journal est trop court : « pas encore mesurable », jamais un chiffre supposé. Aujourd'hui : −0,04 USDC sur 100 ; HLP et surprise de volume pas encore mesurées.
+- **Règles écrites une fois, avant le résultat** (`COMPTE_PAPER_UNIQUE_REGLES.json`) : arrêt total si le compte perd 5 USDC sur 30 jours ; arrêt d'une piste si elle perd 10 % depuis son gel ; aucune promotion automatique (30 jours mesurés puis décision de Florent). Une alerte est un constat affiché, jamais une action.
+
+**HLP, chiffré pour borner sa part (42 mois connus) :** médiane +0,94 % par mois, 4 mois négatifs, **pire mois −6,0 %**. Les six derniers mois : +0,08, +0,03, −0,03, +0,48, +0,30, +0,07 %.
+- Sur les 40 USDC du compte : pire mois connu **−2,4 USDC** (sous la limite d'arrêt de 5), gain récent **+0,06 USDC par mois**.
+- **Point à trancher par Florent** (la répartition est gelée, la changer est un nouveau gel daté) : au rythme récent, HLP rapporte très peu pour un mauvais mois possible de −2,4 USDC. Le portage rapporte plus par dollar (3,5 à 4,5 % par an sur son capital) avec un risque d'une autre nature.
+
+### 29/11, 22:03 — le magasin se complète seul chaque jour (« Labo » 15)
+
+`tools/suivi_quotidien_labo.py` : dernière étape du passage quotidien, `completer_le_magasin`. Chaque brique (flux, intérêt ouvert, écart avec Binance, cotations à la seconde, carnets à la minute) ajoute les shards arrivés depuis la veille, au plus 150 par brique et par passage ; un shard déjà traité n'est jamais relu ; arrêt de soi-même si la mémoire manque ; une brique en échec n'arrête pas les autres. Testé. Aucun lanceur n'est modifié : le passage est déjà lancé par l'écran de collecte.
+
+### 29/11, 22:04 — couverture du coffre : qui lit quoi (« Labo » 14 et 45)
+
+`tools/magasin_barres.py --couverture` écrit `runtime/research_lab/magasin_barres/COUVERTURE_DU_COFFRE.json` : par famille, taille, nos jours, shards externes, et ce qui la lit. Une famille absente du registre ressort « INCONNUE » (testé) : une nouvelle collecte ne peut plus rester ignorée en silence.
+
+| | Ce matin (audit) | Ce soir |
+|---|---|---|
+| Carnets (`bbo`, `micro_bbo`) : 29 Go | un demi-écart médian par coin | barres à la minute (deux places) et cotations à la seconde |
+| Familles jamais lues | 7,4 Go | **2,7 Go** : `micro_l2`, `micro_trades`, `allmids`, `venue_book`, `position`, `vault_ledger` |
+| Sources externes | mêlées aux nôtres dans mon magasin | rangées à part, exclues par défaut |
+
+- Les six familles restantes sont nommées avec leur raison (doublon plus grossier d'une famille déjà lue, ou aucune piste ne les demande).
+- `book_l2` (3,2 Go) reste « partiel » : pas encore de brique de profondeur.
+
+### 29/11, 22:20 — magasin de carnets terminé ; Hyperliquid contre Binance à la minute : l'écart se referme trop peu (« Labo » 2 et 20, `tools/ecart_entre_places.py`, `ECART_ENTRE_PLACES.json`)
+
+**Brique `carnet_bbo` : 3 311 shards (24,5 Go) → 6,4 M de barres à la minute, deux places, 0 rejet, 59 minutes.** Le magasin entier pèse 0,7 Go. Chargeur allégé (les noms voyagent en codes entiers), testé.
+
+**Étude déclarée :** quand le prix d'Hyperliquid s'écarte de Binance (écart anormal = écart moins sa médiane d'une heure), revient-il ? 40 coins communs, 206 580 minutes, **5 jours** seulement où les deux places ont une cotation fraîche en fin de minute.
+
+| Écart anormal | Part des minutes | Retour d'Hyperliquid à 1 min | À 5 min | À 15 min |
+|---|---:|---:|---:|---:|
+| ≥ 3 bps | 33 % | +0,4 bps (t 1,6) | +0,7 (t 1,4) | +2,0 (t 3,7) |
+| ≥ 5 bps | 18 % | +0,4 | +0,5 | +3,1 (t 3,6) |
+| ≥ 10 bps | 6 % | +0,6 | +1,1 | +4,4 (t 2,6) |
+
+- L'écart se referme, lentement et de peu : **2 à 4 bps en un quart d'heure**, contre 9 bps de frais plus 2,8 bps d'écart achat-vente. Rien à traiter, et comme filtre d'entrée d'une copie le gain serait du même ordre (quelques bps), déjà couvert par l'idée 54.
+- À refaire quand il y aura plus de 5 jours communs ; le magasin se complète maintenant seul chaque jour.

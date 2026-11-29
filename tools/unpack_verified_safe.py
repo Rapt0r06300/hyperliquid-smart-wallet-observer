@@ -174,7 +174,12 @@ def expand_safe_corpus(
     certificate = destination / "RESTORE_REPORT.json"
     if certificate.is_symlink() or not certificate.is_file():
         raise SafeUnpackError("missing verified RESTORE_REPORT.json")
-    restored = json.loads(certificate.read_text(encoding="utf-8"))
+    restore_report_bytes = certificate.read_bytes()
+    try:
+        restored = json.loads(restore_report_bytes.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise SafeUnpackError("invalid RESTORE_REPORT.json") from exc
+    restore_report_sha256 = hashlib.sha256(restore_report_bytes).hexdigest()
     classification = restored.get("classification")
     binding = restored.get("catalog_verification")
     selection_scope = str(
@@ -467,6 +472,10 @@ def expand_safe_corpus(
                 f"ALINA_UNPACK_PROGRESS={created}/{len(planned)} bytes={written_bytes}",
                 file=sys.stderr, flush=True,
             )
+    if _hash(certificate) != restore_report_sha256:
+        raise SafeUnpackError("RESTORE_REPORT changed during SAFE extraction")
+    if _hash(catalog_path) != catalog_sha256:
+        raise SafeUnpackError("DATA_INDEX changed during SAFE extraction")
     physical_jsonl_available = not sceaux_seuls
     result = {
         "schema": "alina.safe_unpack_report.v1",
@@ -480,6 +489,7 @@ def expand_safe_corpus(
         "streamable_gzip_available": True,
         "replay_read_mode": "GZIP_STREAM" if sceaux_seuls else "JSONL",
         "catalog_index_sha256": catalog_sha256,
+        "restore_report_sha256": restore_report_sha256,
         "selection_scope": selection_scope,
         "selection_families": catalog_families,
         "certified_shards": expected,

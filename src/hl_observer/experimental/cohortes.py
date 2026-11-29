@@ -6,7 +6,7 @@ admission → L2 <1 s → VWAP/coûts complets → edge net positif → OUVERTUR
 LATENCE fill leader → décision. Les REDUCE/CLOSE du leader sortent la position inline.
 
 DEUX cohortes ISOLÉES (stores/budgets/ledgers séparés — les PnL ne se mélangent jamais) :
-  • ALPHA  : SOL/ADA (table GELÉE stricte, risque KILL appliqué), notional normal, budget $300, max 3 ;
+  • ALPHA  : SOL/ADA (table GELÉE stricte, risque KILL appliqué), budget = capital du CONTRAT (100 $), 20 % par ligne, max 3 ;
   • DISCOVERY_PROBE : 2 CORE + 6 CHALLENGERS, table LARGE, tout petits notionals ($10-20), max 4, pertes
     très plafonnées — pour OBSERVER vite les autres coins liquides sans polluer le PnL ALPHA.
 
@@ -25,9 +25,8 @@ from hl_observer.experimental.cohort_paper_bridge import (
     available_margin_usdt,
     canonical_execution_truth,
 )
-from hl_observer.experimental.cohort_paper_bridge import (
-    apply_entry as _apply_canonical_entry,
-)
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
+from hl_observer.experimental.cohort_paper_bridge import apply_entry as _apply_canonical_entry
 from hl_observer.experimental.cohort_paper_bridge import (
     apply_exit as _apply_canonical_exit,
 )
@@ -74,7 +73,7 @@ class Cohorte:
     marque: str = ""              # étiquette de statut des positions (ex. NON_VALIDEE pour RAW)
 
 
-ALPHA = Cohorte("ALPHA_PAPER", "exploratory_paper", 300.0, 3, 60.0, 20.0, 2000.0,
+ALPHA = Cohorte("ALPHA_PAPER", "exploratory_paper", PAPER_EQUITY_USD, 3, 0.2 * PAPER_EQUITY_USD, 20.0, 2000.0,  # 29/11 : source unique
                 ("copy_prelim_gele_v1.json", "copy_prelim_edge.json"))
 PROBE = Cohorte("DISCOVERY_PROBE", "discovery_probe", 100.0, 4, 15.0, 30.0, 500.0,
                 ("copy_prelim_probe.json",))

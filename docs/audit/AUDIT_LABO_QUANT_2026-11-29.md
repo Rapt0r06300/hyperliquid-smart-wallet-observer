@@ -55,7 +55,7 @@ Sharpe annualisé qu'un candidat doit dépasser rien que pour égaler le meilleu
 | 13 | Flux d'ordres agressifs agrégé | BLOQUÉ PAR LES DONNÉES : 3 semaines de collecte propre seulement |
 | 14 | Positions et ordres en attente des leaders, agrégés par coin | BLOQUÉ PAR LES DONNÉES : collecte depuis le 11/11 seulement |
 | 15 | Règle de sélection des vaults et dépôt HLP | FAIT : règle +0,99 %/mois (t 2,11) mais c'est surtout HLP ; HLP seul +1,28 %/mois sur 31 mois (t 3,65) ; 29 vaults gelés et suivis |
-| 16 | Nouveaux listings et déblocages de tokens | FAIT : listings à 7 jours +9,3 % par événement (p 0,028, seuil 0,025), suivi PAPER lancé ; déblocages : +2,6 % sur les 8 jours d'avant (182 événements) mais seulement +1,7 % au-dessus de la dérive de fond, p 0,11 → prometteur, non prouvé |
+| 16 | Nouveaux listings et déblocages de tokens | listings : +9,3 % par événement sur la sélection, mais **hors échantillon (second regard, 29/11) : 5 événements seulement, moyenne +1,8 %, une perte de −76 % → NON PROUVÉ**, et l'occasion s'est tarie (0,7 listing par mois) ; déblocages : excès +1,7 %, p 0,11 → non prouvé |
 | 17 | Filtre de régime de marché | FAIT : n'améliore pas (Sharpe 1,31 contre 1,52) |
 | 18 | Combinaison simple des signaux (pondération par IC glissant) | FAIT : échec (Sharpe −0,15 et 0,09) |
 | 19 | Gestion du risque et taille des positions | FAIT : exposition réduite en période bruyante → Sharpe 1,85 (barre 1,96) |
@@ -63,10 +63,10 @@ Sharpe annualisé qu'un candidat doit dépasser rien que pour égaler le meilleu
 | 21 | Plan de validation pour les données qui ne commencent qu'en 2026 | FAIT : exploration 26/02 → 27/08/2026, OOS commun fermé 28/08 → 27/11/2026 (registre) |
 | 22 | Règles et frais Hyperliquid vérifiés à la source | FAIT : perps 4,5 / 1,5 bps ; comptant 7 / 4 ; ordre minimum 10 $ confirmé (doc officielle) |
 | 23 | Qualité des bougies et biais du survivant | bougies contrôlées : propres ; biais du survivant non chiffré |
-| 24 | Rejouer les signaux à l'échelle 4 heures | FAIT : surprise de volume Sharpe 1,83, p placebo 0,026 (500 tirages) → CANDIDATE, gelée et suivie en PAPER ; OOS non ouvert |
+| 24 | Rejouer les signaux à l'échelle 4 heures | FAIT : surprise de volume Sharpe 1,83, p placebo 0,026 sur la sélection ; **hors-échantillon ouvert le 29/11 (9 mois) : +1,4 bps/jour, +3,9 %, p 0,40 → NON PROUVÉE** (+13 % sur 6 mois puis −9 % sur 3) ; suivi PAPER maintenu |
 | 25 | Suivi de tendance directionnel à volatilité ciblée | FAIT : meilleur +8,5 bps/jour, Sharpe 0,49, p placebo 0,32 ; bat « détenir » mais pas le hasard |
 | 26 | Portefeuille de stratégies | FAIT : panier de 11 cellules, Sharpe 1,26, p placebo 0,31 → pas mieux que le hasard |
-| 27 | Regard hors échantillon et tests de résistance avant toute promotion | tests de résistance FAITS sur la meilleure piste (positive sur 4 sous-périodes, coûts ×3, retard ×2) ; regard OOS non gagné |
+| 27 | Regard hors échantillon et tests de résistance avant toute promotion | tests de résistance FAITS ; **regard hors échantillon UTILISÉ le 29/11 pour la candidate 4 h : non prouvée** ; plus aucun regard possible pour ce labo |
 | 28 | Intégration au labo, tests et recensement des données | FAIT : passage quotidien à 6 étapes, lancé seul par l'écran de suivi (une fois par 20 h) ; recensement et règles du dépôt vérifiés ; suite complète à passer avant poussée |
 | 29 | Coordination avec Codex et relance de la boucle | FAIT : 6 points revérifiés et écrits dans la feuille de route ; boucle non relancée (preuve à zéro tant que le marqueur de clôture manque) |
 | 30 | Pousser sur GitHub et bilan régulier | bilans faits ; poussée en attente du « pousse » de Florent (suite complète à passer avant) |

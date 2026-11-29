@@ -1709,7 +1709,31 @@ def main(argv: list[str] | None = None) -> int:
         if args.recensement:
             # couverture APRES ce passage : ce qui vient d'etre scelle n'est plus « oublie »
             from hl_observer.datasets import recensement_donnees as RD
-            apres = RD.recenser(root)
+
+            dernier_log_catalogue = 0
+
+            def progres_audit(evenement: dict[str, Any]) -> None:
+                nonlocal dernier_log_catalogue
+                if evenement.get("stage") == "CATALOGUE_SAFE":
+                    fait = int(evenement.get("partitions_faites") or 0)
+                    total = int(evenement.get("partitions_total") or 0)
+                    _ecrire_statut(root, active=True, stage="AUDIT_CATALOGUE_SAFE",
+                                   scan_catalog_partitions_faites=fait,
+                                   scan_catalog_partitions_total=total,
+                                   scan_catalog_lignes=int(evenement.get("lignes_vérifiées") or 0),
+                                   progression_ms=int(time.time() * 1000))
+                    if fait and (fait == total or fait - dernier_log_catalogue >= 50):
+                        _log(log, f"  Catalogue SAFE : {fait}/{total} partitions vérifiées ; "
+                                  f"{int(evenement.get('lignes_vérifiées') or 0):,} lignes lues.")
+                        dernier_log_catalogue = fait
+                elif evenement.get("stage") == "PARCOURS_MAGASINS":
+                    _ecrire_statut(root, active=True, stage="AUDIT_MAGASINS",
+                                   scan_magasin=evenement.get("magasin"),
+                                   scan_magasin_dossiers=int(evenement.get("dossiers") or 0),
+                                   scan_magasin_fichiers=int(evenement.get("fichiers") or 0),
+                                   progression_ms=int(time.time() * 1000))
+
+            apres = RD.recenser(root, progress_callback=progres_audit)
             apres["avant_ce_passage"] = {k: recensement_avant[k] for k in ("couverture_pct", "totaux")}                 if recensement_avant else None
             RD.ecrire_rapport(root, apres)
             _log(log, "")
@@ -1717,13 +1741,63 @@ def main(argv: list[str] | None = None) -> int:
                       f"{apres['fichiers_de_donnees']:,} fichiers de donnees "
                       f"({'100 % du parcours' if apres['cent_pour_cent_parcours'] else 'reste a traiter'}) -> "
                       f"runtime/coffre_certifie/COUVERTURE_PROJET.json")
+            if apres.get("fichiers_de_controle"):
+                _log(log, f"  Reçus, catalogues et sidecars inventoriés séparément : "
+                          f"{apres['fichiers_de_controle']:,} fichier(s), "
+                          f"{int(apres.get('octets_de_controle') or 0):,} octets.")
+            liens_non_suivis = int(apres.get("liens_symboliques_non_suivis") or 0)
+            if liens_non_suivis:
+                _log(log, f"  PARCOURS INCOMPLET : {liens_non_suivis} lien(s) symbolique(s) non suivi(s) ; "
+                          "ces chemins ne sont pas déclarés couverts.")
+                for chemin in apres.get("echantillons_liens_symboliques", [])[:5]:
+                    _log(log, f"     LIEN A EXAMINER : {chemin}")
+            alinasync = apres.get("alinasync") or {}
+            if alinasync:
+                physique_alinasync = alinasync.get("sorties_physiques") or {}
+                _log(log, f"  AlinaSync : {alinasync.get('statut', 'NON VÉRIFIÉ')} | "
+                          f"mode {alinasync.get('mode', 'INCONNU')} | "
+                          f"{physique_alinasync.get('jsonl_fichiers', 0):,} JSONL / "
+                          f"{physique_alinasync.get('preuves_fichiers', 0):,} preuves ; "
+                          f"{alinasync.get('raison', 'état non détaillé')}.")
+                gzip_physiques = alinasync.get("shards_safe_gzip_physiques")
+                gzip_attendus = alinasync.get("shards_catalogue_certifies")
+                gzip_octets = alinasync.get("octets_safe_gzip_physiques")
+                gzip_physiques_txt = (f"{gzip_physiques:,}" if type(gzip_physiques) is int
+                                       else "INCONNU")
+                gzip_attendus_txt = (f"{gzip_attendus:,}" if type(gzip_attendus) is int
+                                      else "INCONNU")
+                gzip_octets_txt = (f"{gzip_octets:,}" if type(gzip_octets) is int
+                                   else "INCONNUS")
+                _log(log, f"     Shards SAFE compressés : "
+                          f"{gzip_physiques_txt}/{gzip_attendus_txt} ; "
+                          f"{gzip_octets_txt} octets ; "
+                          f"partiels {alinasync.get('shards_safe_gzip_partiels', 0)}.")
+                _log(log, f"     preuves invalides {physique_alinasync.get('preuves_invalides', 0)} ; "
+                          f"tailles incohérentes {physique_alinasync.get('jsonl_octets_incoherents', 0)} ; "
+                          f"SHA relus {physique_alinasync.get('jsonl_sha_verifies', 0)} ; "
+                          "rehash complet non exécuté pendant ce passage.")
             magasins = apres.get("magasins_non_verifies") or {}
             if magasins:
-                _log(log, f"  COUVERTURE GLOBALE NON PROUVEE : {len(magasins)} magasin(s) hors parcours "
-                          "(reçus distincts à vérifier, aucun shard promu automatiquement).")
+                _log(log, f"  COUVERTURE GLOBALE NON PROUVEE : {len(magasins)} magasin(s) inventorié(s) physiquement ; "
+                          "les reçus seuls ne prouvent pas leur exhaustivité.")
                 for rel, info in magasins.items():
                     preuve = info.get("preuve_indicative") or "aucun reçu désigné"
-                    _log(log, f"     {rel} : {info.get('recu_statut', 'RECU_INCONNU')} ; {preuve}")
+                    physique = info.get("inventaire_physique") or {}
+                    _log(log, f"     {rel} : {info.get('recu_statut', 'RECU_INCONNU')} ; "
+                              f"{physique.get('fichiers', 0):,} fichiers / "
+                              f"{int(physique.get('octets') or 0):,} octets ; {preuve}")
+                    local = physique.get("réconciliation_local_index") or {}
+                    if local:
+                        _log(log, f"       LOCAL_INDEX : {local.get('statut')} ; "
+                                  f"{local.get('shards_actifs_absents', 0)} shard(s) actif(s) absent(s), "
+                                  f"{local.get('shards_physiques_non_indexés', 0)} présent(s) mais non indexé(s), "
+                                  f"{local.get('tailles_différentes', 0)} taille(s) incohérente(s).")
+                        for extra in local.get("exemples_non_indexés", []):
+                            _log(log, f"       A RÉCONCILIER — conservé sur disque : {extra}")
+            catalogue = apres.get("catalogue_safe") or {}
+            _log(log, f"  Catalogue SAFE : {catalogue.get('statut', 'NON VÉRIFIÉ')} ; "
+                      f"{catalogue.get('partitions_vérifiées', 0)}/{catalogue.get('partitions_déclarées', 0)} "
+                      f"partitions ; {catalogue.get('lignes_vérifiées', 0)} lignes vérifiées.")
             if apres.get("preuves_non_relues"):
                 _log(log, f"  PREUVES NON RELUES : {apres['preuves_non_relues']:,} archive(s) liées à un état/index "
                           "historique, sans rehash de leurs octets actuels.")
@@ -1919,7 +1993,9 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
         if path.is_symlink():
             return {"statut": "RECU_NON_FIABLE", "raison": "CHEMIN_SYMBOLIQUE"}
         try:
-            payload = _lire_json(path)
+            receipt_bytes = path.read_bytes()
+            payload = json.loads(receipt_bytes.decode("utf-8"))
+            receipt_sha256 = hashlib.sha256(receipt_bytes).hexdigest()
         except Exception as exc:  # pragma: no cover - fail-soft du rapport local
             return {"statut": "RECU_ILLISIBLE", "raison": type(exc).__name__}
         if not isinstance(payload, dict):
@@ -1933,12 +2009,55 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
             binding_status = "ANCIEN_CATALOGUE"
         else:
             binding_status = "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
+        liaison_restauration = None
+        if (name == "RESTORE_REPORT.json"
+                and binding_status == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"):
+            classification = payload.get("classification")
+            if (payload.get("status") != "REPLAY_READY_COMPLETE"
+                    or not isinstance(classification, dict)
+                    or classification.get("materialization_complete") is not True
+                    or classification.get("failures") not in (None, [])):
+                binding_status = "RESTAURATION_NON_COMPLETE"
+        elif name == "UNPACK_REPORT.json" and binding_status == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH":
+            restore_path = recovery / "RESTORE_REPORT.json"
+            try:
+                if restore_path.is_symlink() or not restore_path.is_file():
+                    raise OSError("RESTORE_REPORT absent ou symbolique")
+                restore_bytes = restore_path.read_bytes()
+                restore_payload = json.loads(restore_bytes.decode("utf-8"))
+                expected_restore_sha = hashlib.sha256(restore_bytes).hexdigest()
+                mode = payload.get("mode")
+                mode_ok = (
+                    mode == "FULL_JSONL"
+                    and payload.get("status") == "SAFE_UNPACK_COMPLETE"
+                    and payload.get("physical_jsonl_available") is True
+                    and payload.get("replay_read_mode") == "JSONL"
+                ) or (
+                    mode == "SEAL_ONLY"
+                    and payload.get("status") == "SAFE_SEAL_CERTIFICATION_COMPLETE"
+                    and payload.get("physical_jsonl_available") is False
+                    and payload.get("replay_read_mode") == "GZIP_STREAM"
+                )
+                if (payload.get("restore_report_sha256") != expected_restore_sha
+                        or restore_payload.get("status") != "REPLAY_READY_COMPLETE"
+                        or restore_payload.get("catalog_verification", {}).get("source_index_sha256") != catalog_sha
+                        or not mode_ok):
+                    binding_status = "CHAINE_ALINASYNC_INVALIDE"
+                    liaison_restauration = "empreinte ou contrat de reçu incohérent"
+                else:
+                    liaison_restauration = "RECU_RESTAURATION_LIE_PAR_SHA256"
+            except (OSError, UnicodeError, ValueError, AttributeError, TypeError):
+                binding_status = "CHAINE_ALINASYNC_INVALIDE"
+                liaison_restauration = "reçu de restauration absent, illisible ou invalide"
         summary = {
             "statut": binding_status,
             "sha_catalogue_recu": observed,
             "sha_catalogue_actif": catalog_sha,
             "rapport_statut": payload.get("status"),
+            "sha256_octets_recu": receipt_sha256,
         }
+        if liaison_restauration is not None:
+            summary["liaison_restauration"] = liaison_restauration
         if name == "RESTORE_REPORT.json":
             summary.update({
                 "assets_verifies_rapportes": payload.get("verified_asset_count"),

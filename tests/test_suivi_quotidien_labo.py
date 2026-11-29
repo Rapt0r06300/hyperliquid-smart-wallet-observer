@@ -43,3 +43,17 @@ def test_le_passage_ne_se_relance_ni_trop_tot_ni_en_rafale(tmp_path):
     assert S.lancer_si_du(tmp_path, popen=faux_popen, maintenant=t + 600) is False      # lancé il y a 10 min : pas de rafale
     assert S.lancer_si_du(tmp_path, popen=faux_popen, maintenant=t + 2 * 3600) is True  # une heure passée, toujours dû
     assert len(appels) == 2
+
+
+def test_le_magasin_se_complete_brique_par_brique_et_une_brique_en_echec_n_arrete_pas_les_autres(tmp_path, monkeypatch):
+    import magasin_barres as MB
+
+    appels = []
+    monkeypatch.setattr(MB, "produire_flux", lambda root, maximum=None: appels.append(("flux", maximum)) or {"nouveaux": 3})
+    monkeypatch.setattr(MB, "produire_etats", lambda root, famille, maximum=None: {"nouveaux": 0, "arret": "memoire insuffisante"})
+    monkeypatch.setattr(MB, "produire_secondes", lambda root, maximum=None: (_ for _ in ()).throw(OSError("disque")))
+    monkeypatch.setattr(MB, "produire_carnet", lambda root, maximum=None: {"nouveaux": 7})
+    texte = S.completer_le_magasin(tmp_path, plafond=5)
+    assert appels == [("flux", 5)]                                    # le plafond par passage est transmis
+    assert "flux +3" in texte and "etat_asset_ctx +0 (memoire : reporte)" in texte
+    assert "secondes ECHEC OSError" in texte and "carnet_bbo +7" in texte          # l'échec d'une brique n'arrête pas la suivante

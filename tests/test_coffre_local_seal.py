@@ -336,6 +336,44 @@ def test_inventaire_safe_compte_toutes_les_familles_et_compare_les_assets_sans_r
     assert report["alinasync"]["decompression"]["statut"] == "ANCIEN_CATALOGUE"
 
 
+def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, monkeypatch):
+    import hashlib
+
+    import hl_observer.dataset.partitioned_data_index as partitioned
+
+    catalog = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text("{}", encoding="utf-8")
+    active = "a" * 64
+    monkeypatch.setattr(partitioned, "index_file_sha256", lambda _path: active)
+    monkeypatch.setattr(partitioned, "iter_index_rows", lambda _path: iter(()))
+    recovery = tmp_path / "runtime/recovery/full"
+    recovery.mkdir(parents=True)
+    restore = {
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "status": "REPLAY_READY_COMPLETE",
+        "classification": {"materialization_complete": True, "failures": []},
+        "catalog_verification": {"source_index_sha256": active},
+    }
+    restore_path = recovery / "RESTORE_REPORT.json"
+    restore_path.write_text(json.dumps(restore), encoding="utf-8")
+    unpack_path = recovery / "UNPACK_REPORT.json"
+    unpack_path.write_text(json.dumps({
+        "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
+        "catalog_index_sha256": active, "restore_report_sha256": hashlib.sha256(
+            restore_path.read_bytes()).hexdigest(),
+        "physical_jsonl_available": True, "replay_read_mode": "JSONL",
+    }), encoding="utf-8")
+
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["decompression"]["statut"] ==         "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
+    assert report["alinasync"]["decompression"]["liaison_restauration"] ==         "RECU_RESTAURATION_LIE_PAR_SHA256"
+
+    restore_path.write_bytes(restore_path.read_bytes() + b" ")
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["decompression"]["statut"] ==         "CHAINE_ALINASYNC_INVALIDE"
+
+
 def test_inventaire_safe_n_expose_pas_un_decompte_partiel_si_partition_invalide(tmp_path, monkeypatch):
     import hl_observer.dataset.partitioned_data_index as partitioned
 

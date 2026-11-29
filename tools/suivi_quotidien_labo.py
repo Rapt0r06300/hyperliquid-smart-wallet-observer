@@ -105,8 +105,41 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
     if (root / PC.GEL).exists():                                      # portage couvert : vrais prix des deux jambes
         s = PC.suivre(root, ecrire=True)
         bilan["etapes"]["suivi_portage"] = f"{s['etat']} ; net {s.get('net_pct_du_capital')} % du capital"
+    import compte_paper_unique as CU
+
+    e = CU.mettre_a_jour(root)                                        # le chiffre unique : PnL du bot depuis le gel
+    bilan["etapes"]["compte_paper_unique"] = (f"PnL {e['pnl_usdc']} USDC sur {e['capital_usdc']:.0f} ({e['jours_depuis_le_gel']} j) ; "
+                                              f"30 jours : {e['pnl_30_jours_usdc']} ; non mesurees : {e['pistes_non_mesurees']}")
+    import habilete_des_leaders as HL
+
+    if (root / HL.GEL).exists():                                      # leaders geles le 29/11 : test en avant, jours d'apres seulement
+        s = HL.suivre(root, ecrire=True)
+        bilan["etapes"]["suivi_habilete"] = (f"{s['jours_depuis_le_gel']} j depuis le gel ; meilleurs {s['meilleurs'].get('moyenne_bps')} bps, "
+                                             f"pires {s['pires'].get('moyenne_bps')} bps ; {s['etat']}")
+    bilan["etapes"]["magasin"] = completer_le_magasin(root)             # en dernier : le plus long, jamais bloquant
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
     return bilan
+
+
+def completer_le_magasin(root: Path, *, plafond: int = 150) -> str:
+    """Ajoute au magasin de barres les shards arrives depuis hier (« Labo » 15). Incremental : un shard deja traite
+    n'est jamais relu ; au plus ``plafond`` shards nouveaux par brique et par passage ; chaque brique s'arrete d'elle-meme
+    si la memoire manque (les collecteurs passent avant). Une brique en echec n'empeche pas les autres."""
+    import magasin_barres as MB
+
+    briques = {"flux": lambda: MB.produire_flux(root, maximum=plafond),
+               "etat_asset_ctx": lambda: MB.produire_etats(root, "asset_ctx", maximum=plafond),
+               "etat_venue_dispersion": lambda: MB.produire_etats(root, "venue_dispersion", maximum=plafond),
+               "secondes": lambda: MB.produire_secondes(root, maximum=plafond),
+               "carnet_bbo": lambda: MB.produire_carnet(root, maximum=plafond)}
+    morceaux = []
+    for nom, faire in briques.items():
+        try:
+            b = faire()
+            morceaux.append(f"{nom} +{b['nouveaux']}" + (" (memoire : reporte)" if b.get("arret") else ""))
+        except Exception as exc:  # noqa: BLE001 -- le magasin est un confort : jamais il ne fait echouer le passage
+            morceaux.append(f"{nom} ECHEC {type(exc).__name__}")
+    return " ; ".join(morceaux)
 
 
 def main(argv: list[str] | None = None) -> int:

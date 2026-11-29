@@ -111,6 +111,83 @@ def mesurer(root: Path, *, ecrire: bool) -> dict:
     return sortie
 
 
+def derive_du_marche(panel: F.Panel, eligible: np.ndarray, couts: np.ndarray, entree: int, fin: int) -> float | None:
+    """La MEME operation (vendre le coin, acheter BTC, memes dates, memes couts) sur tous les coins de l'univers a
+    la date d'entree : ce que gagnait n'importe quel alt contre BTC cette semaine-la. None si moins de 10 coins lisibles."""
+    btc = panel.coins.index("BTC")
+    nets = []
+    for i in np.flatnonzero(eligible[entree]):
+        if i == btc:
+            continue
+        prix, f = panel.close[[entree, fin]][:, [i, btc]], panel.funding[entree + 1:fin + 1][:, [i, btc]]
+        if np.isfinite(prix).all() and np.isfinite(f).all():
+            nets.append(-(prix[1, 0] / prix[0, 0] - 1.0) + (prix[1, 1] / prix[0, 1] - 1.0)
+                        + float(f[:, 0].sum() - f[:, 1].sum()) - 2.0 * float(couts[i] + couts[btc]))
+    return float(np.mean(nets)) if len(nets) >= 10 else None
+
+
+def _p_par_mois(valeurs: np.ndarray, mois: np.ndarray, graine: int) -> tuple[float, list[float]]:
+    groupes = [valeurs[mois == m] for m in np.unique(mois)]
+    rng = np.random.default_rng(graine)
+    boot = np.array([np.concatenate([groupes[k] for k in rng.integers(0, len(groupes), len(groupes))]).mean()
+                     for _ in range(4000)])
+    return float((boot <= 0).mean()), [float(np.quantile(boot, 0.025)), float(np.quantile(boot, 0.975))]
+
+
+SEUIL_SECOND_REGARD = 0.025
+
+
+def oos(root: Path) -> dict:
+    """SECOND et dernier regard hors echantillon du labo (amendement 3 du registre) : la regle des listings, inchangee,
+    sur les perps listes apres le verrou. Journalise AVANT la lecture ; un second passage est refuse."""
+    protocole = F.Protocole()
+    regards = root / T.RAPPORTS / "REGARDS_OOS.ndjson"
+    deja = regards.read_text(encoding="utf-8") if regards.is_file() else ""
+    if "listings_7j" in deja:
+        raise SystemExit("le regard des listings a deja eu lieu : il ne se rouvre pas")
+    gel_suivi = root / T.RAPPORTS / "LISTINGS_GEL.json"
+    if not gel_suivi.is_file():
+        raise SystemExit("le suivi des listings n'est pas gele : l'OOS reste ferme")
+    gel = json.loads((root / T.RAPPORTS / "PROTOCOLE_GELE_V8.json").read_text(encoding="utf-8"))
+    jour_gel = int(json.loads(gel_suivi.read_text(encoding="utf-8"))["jour_gel"])
+    with regards.open("a", encoding="utf-8") as h:                                # journalise AVANT de regarder
+        h.write(json.dumps({"ts": time.time(), "elu": "listings_7j", "regard": 2}) + chr(10))
+    panel = T.charger_panel(root, protocole, jusqu_a=None)
+    couts = T.cout_par_coin(gel, panel.coins, protocole)
+    ev, compte = evenements(panel, couts, {"debut": int(gel["coupes"]["fin_valid"]) + 1}, 7)
+    ev = [e for e in ev if e["jour_entree"] + 7 <= jour_gel]                       # termines avant le gel du suivi
+    eligible, j0 = F.univers(panel, protocole), int(panel.jours[0])
+    for e in ev:
+        d = derive_du_marche(panel, eligible, couts, e["jour_entree"] - j0, e["jour_entree"] - j0 + 7)
+        e["derive_marche"], e["exces"] = d, (None if d is None else e["net"] - d)
+    sortie = {"evenements": len(ev), "comptes": compte, "seuil": SEUIL_SECOND_REGARD, "attendu_net_pct": 9.32,
+              "periode": [T._jour(int(gel["coupes"]["fin_valid"]) + 1), T._jour(jour_gel)], "detail": ev,
+              "paper_read_only": True, "real_execution": False}
+    if len(ev) >= 10:
+        net, mois = np.array([e["net"] for e in ev]), np.array([e["mois"] for e in ev])
+        p_net, ic_net = _p_par_mois(net, mois, protocole.graine + 21)
+        avec = [e for e in ev if e["exces"] is not None]
+        exces, mois_x = np.array([e["exces"] for e in avec]), np.array([e["mois"] for e in avec])
+        p_x, ic_x = _p_par_mois(exces, mois_x, protocole.graine + 22) if len(avec) >= 10 else (1.0, [float("nan")] * 2)
+        sortie.update({
+            "net_moyen_pct": round(float(net.mean() * 100), 2), "net_median_pct": round(float(np.median(net) * 100), 2),
+            "gagnants": round(float((net > 0).mean()), 2), "pire_pct": round(float(net.min() * 100), 1),
+            "meilleur_pct": round(float(net.max() * 100), 1), "mois_de_listing": int(np.unique(mois).size),
+            "p_net": round(p_net, 4), "ic95_net_pct": [round(x * 100, 2) for x in ic_net],
+            "derive_du_marche_pct": round(float(np.mean([e["derive_marche"] for e in avec]) * 100), 2) if avec else None,
+            "exces_moyen_pct": round(float(exces.mean() * 100), 2) if len(avec) else None,
+            "p_exces": round(p_x, 4), "ic95_exces_pct": [round(x * 100, 2) for x in ic_x],
+            "prouve": bool(net.mean() > 0 and p_net <= SEUIL_SECOND_REGARD and len(avec) >= 10 and exces.mean() > 0
+                           and p_x <= SEUIL_SECOND_REGARD)})
+    else:
+        sortie["prouve"] = False
+    T._ecrire(root / T.RAPPORTS / "OOS_LISTINGS.json", sortie)
+    with (root / T.RAPPORTS / "REGISTRE.ndjson").open("a", encoding="utf-8") as h:
+        h.write(json.dumps({"evenement": "OOS_LISTINGS", "ts": time.time(), "prouve": sortie["prouve"],
+                            "evenements": len(ev)}) + chr(10))
+    return sortie
+
+
 def suivre(root: Path, *, ecrire: bool) -> dict:
     """Suivi PAPER : seuls les coins dont la PREMIERE bougie est posterieure au gel comptent (ni la periode lue, ni le
     hors-echantillon historique). Le gel s'ecrit une seule fois ; la regle suivie est celle de 7 jours."""
@@ -146,7 +223,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--sans-ecriture", action="store_true")
     ap.add_argument("--suivi", action="store_true", help="suivi PAPER des listings posterieurs au gel")
+    ap.add_argument("--oos", action="store_true", help="second et dernier regard hors echantillon (irreversible)")
     a = ap.parse_args(argv)
+    if a.oos:
+        s = oos(Path(a.root))
+        print(json.dumps({k: v for k, v in s.items() if k != "detail"}, ensure_ascii=False, indent=1))
+        return 0
     if a.suivi:
         s = suivre(Path(a.root), ecrire=not a.sans_ecriture)
         print(json.dumps({k: v for k, v in s.items() if k != "detail"}, ensure_ascii=False))

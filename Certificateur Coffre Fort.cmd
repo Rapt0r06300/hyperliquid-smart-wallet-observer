@@ -34,7 +34,7 @@ if not defined CV_PYTHON (
   endlocal & exit /b 30
 )
 
-rem --- Arguments : (defaut) zones de collecte + archives ; --data = runtime\data ; --reset = tronque les rubans apres preuve ---
+rem --- Arguments : (defaut) zones de collecte + archives ; l'audit recense aussi les magasins physiques et le catalogue SAFE ---
 rem     RATTRAPAGE (15/11/2026) : par defaut, le certificateur COMPLETE les donnees avant de les
 rem     sceller. Scelle-t-on un coffre a moitie rempli alors qu'une requete publique suffisait a
 rem     le remplir ? Non : certifier n'est pas qu'un tampon, c'est la garantie que le labo lira
@@ -60,7 +60,7 @@ for %%A in (%*) do (
 
 echo.
 echo === Certification du coffre-fort "donnees certifiees" (tier LOCAL) ===
-if defined MODE (echo   Source : zones de collecte et archives ; magasins declares par recus distincts) else (echo   Source : runtime\data uniquement)
+if defined MODE (echo   Source : zones de collecte et archives ; inventaire physique des magasins + verification du catalogue SAFE) else (echo   Source : runtime\data uniquement ; l'audit des magasins reste complet)
 if defined RESET echo   ATTENTION --reset : vide les rubans vivants apres scellage verifie ; ne touche pas seulement a l'affichage.
 if defined RATTRAPAGE (
   echo   Rattrapage : OUI - les donnees sont COMPLETEES avant d'etre scellees ^(budget %RATTRAPAGE_BUDGET% s^)
@@ -90,7 +90,7 @@ rem     l'ecran. L'ordre est calcule (jours-coins gagnes par seconde de requete)
 if defined RATTRAPAGE (
   if exist "%CV_ROOT%tools\rattrapage_complet.py" (
     echo === ETAPE 1/2 : completer les donnees manquantes ===
-    "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --budget-s %RATTRAPAGE_BUDGET% --sans-scellement %PLAN_SEUL%
+    "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --budget-s %RATTRAPAGE_BUDGET% --sans-scellement --appel-par-certificateur %PLAN_SEUL%
     set "RC_RATT=!ERRORLEVEL!"
     call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT rattrapage "rattrapage_complet.py" "!RC_RATT!"
     rem Un rattrapage incomplet n'empeche PAS de certifier : il reprendra au passage suivant, et

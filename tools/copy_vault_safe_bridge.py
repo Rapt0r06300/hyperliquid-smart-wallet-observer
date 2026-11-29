@@ -75,6 +75,20 @@ def _git_head_sha(root: Path) -> str | None:
     return sha if result.returncode == 0 and len(sha) == 40 else None
 
 
+def _read_json_with_digest(path: Path) -> tuple[dict[str, Any], str]:
+    """Parse and hash the same immutable byte snapshot of a receipt."""
+    if path.is_symlink() or not path.is_file():
+        raise SafeBridgeError(f"missing or symlinked evidence: {path}")
+    try:
+        raw = path.read_bytes()
+        result = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise SafeBridgeError(f"invalid evidence: {path}") from exc
+    if not isinstance(result, dict):
+        raise SafeBridgeError(f"non-object evidence: {path}")
+    return result, hashlib.sha256(raw).hexdigest()
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise SafeBridgeError(f"missing or symlinked evidence: {path}")
@@ -481,7 +495,9 @@ def _safe_registry_rows(
     list[tuple[str, int, str, tuple[int, int, int, int], str | None, str | None]],
     str,
 ]:
-    restore = _read_json(recovery / "RESTORE_REPORT.json")
+    restore, restore_report_sha256 = _read_json_with_digest(
+        recovery / "RESTORE_REPORT.json"
+    )
     unpack = _read_json(recovery / "UNPACK_REPORT.json")
     binding = restore.get("catalog_verification")
     classification = restore.get("classification")
@@ -514,6 +530,7 @@ def _safe_registry_rows(
         or classification.get("failures") not in (None, [])
         or not unpack_contract_ok
         or unpack.get("catalog_index_sha256") != catalog
+        or unpack.get("restore_report_sha256") != restore_report_sha256
         or not isinstance(catalog, str) or len(catalog) != 64
     ):
         raise SafeBridgeError("AlinaSync SAFE restoration and extraction are not certified")

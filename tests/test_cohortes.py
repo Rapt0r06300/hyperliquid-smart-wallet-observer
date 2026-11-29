@@ -407,3 +407,19 @@ def test_isolation_alpha_probe(tmp_path):
     r = CO.traiter_fill(CO.PROBE, etat, _fill(coin="DOT", sz=5), tmp_path, now_ms=1e12, lecteur_l2=_l2_at(1e12), token=etat["token"])  # 750 ≥ 500
     assert r and r.get("ouverture") and r["ouverture"]["notional_usd"] <= 15.0              # notional PROBE tout petit
     assert not (tmp_path / "runtime" / "data" / "exploratory_paper_positions.json").exists()  # ALPHA intact
+
+
+def test_le_compte_alpha_prend_son_capital_a_la_source_unique_du_contrat(tmp_path):
+    """29/11/2026 : ALPHA affichait 300 USD alors que le contrat paper est de 100. Le capital ne se recopie pas."""
+    from hl_observer.contrat_paper import PAPER_EQUITY_USD
+
+    assert CO.ALPHA.budget_usd == PAPER_EQUITY_USD
+    assert CO.ALPHA.max_positions * CO.ALPHA.notional_usd <= CO.ALPHA.budget_usd      # jamais plus exposé que le capital
+    assert CO.ALPHA.notional_usd >= 10.0                                              # ordre minimal d'Hyperliquid
+    store = CO.charger_store(CO.ALPHA, tmp_path)
+    assert store["cash"] == PAPER_EQUITY_USD and store["ouvertes"] == {}
+    # un compte créé sous l'ancien budget, sans position ni gain, se relit au capital du contrat : rien à migrer
+    (tmp_path / "runtime" / "data").mkdir(parents=True)
+    (tmp_path / "runtime" / "data" / "exploratory_paper_positions.json").write_text(
+        '{"cash": 300.0, "ouvertes": {}, "realise_total_usd": 0.0}', encoding="utf-8")
+    assert CO.charger_store(CO.ALPHA, tmp_path)["cash"] == PAPER_EQUITY_USD

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime as dt
 import json
 import sys
 import time
@@ -147,13 +148,64 @@ def suivre(root: Path, *, ecrire: bool) -> dict:
     return sortie
 
 
+def oos(root: Path) -> dict:
+    """Le regard UNIQUE sur les donnees jamais lues, pour la seule cellule candidate gelee. Irreversible : il est
+    journalise AVANT la lecture et un second regard est refuse. Fenetre : toutes les barres posterieures au verrou
+    (25/02/2026) et anterieures au gel de la candidate ; les deux moities sont donnees a part (exploration jusqu'au
+    27/08/2026, puis les trois derniers mois, seuls promis au depart). Preuve si moyenne > 0 et p unilateral <= 5 %."""
+    gel_path, regards = root / T.RAPPORTS / "ECHELLE_4H_GEL.json", root / T.RAPPORTS / "REGARDS_OOS.ndjson"
+    if not gel_path.is_file():
+        raise SystemExit("aucune cellule candidate gelee : l'OOS reste ferme")
+    if regards.is_file() and regards.read_text(encoding="utf-8").strip():
+        raise SystemExit("l'OOS a deja ete regarde une fois : il ne se rouvre pas")
+    gel = json.loads(gel_path.read_text(encoding="utf-8"))
+    c = gel["cellule"]
+    gel_v8 = json.loads((root / T.RAPPORTS / "PROTOCOLE_GELE_V8.json").read_text(encoding="utf-8"))
+    verrou = (int(gel_v8["coupes"]["fin_valid"]) + 1) * PAR_JOUR - 1
+    with regards.open("a", encoding="utf-8") as h:                                # journalise AVANT de regarder
+        h.write(json.dumps({"ts": time.time(), "elu": c["id"], "echelle": "4h", "gel": gel["gele_a"]}) + chr(10))
+    panel = F.construire_panel(bougies_4h(root), T.funding(root), protocole=PROTOCOLE, pas_ms=PAS_MS)
+    eligible = F.univers(panel, PROTOCOLE)
+    net = F.simuler(panel, F.rendements(panel), eligible, signaux_4h(panel)[c["signal"]], sens=c["sens"],
+                    rebalancement=c["rebalancement"], protocole=PROTOCOLE,
+                    cout_par_coin=T.cout_par_coin(gel_v8, panel.coins, PROTOCOLE), large=True)["net"]
+    config = dataclasses.replace(PROTOCOLE, bloc_bootstrap_jours=5 * PAR_JOUR)       # blocs de 5 jours
+    charniere = (dt.date(2026, 8, 28) - dt.date(1970, 1, 1)).days * PAR_JOUR      # premiere barre des trois derniers mois
+
+    def lire(debut: int, fin: int) -> dict:
+        x = net[(panel.jours > debut) & (panel.jours <= fin) & np.isfinite(net)] * 1e4
+        e = F.resumer(x, config)
+        if x.size:
+            e.update({"net_bps_par_jour": round(float(x.mean() * PAR_JOUR), 2), "cumul_pct": round(float(x.sum() / 100), 2),
+                      "jours": round(x.size / PAR_JOUR, 1),
+                      "sharpe_annualise": round(float(x.mean() / x.std(ddof=1) * (365 * PAR_JOUR) ** 0.5), 2) if x.size > 2 and x.std(ddof=1) > 0 else None})
+        return e
+
+    fin = int(gel["barre_gel"])
+    tout = lire(verrou, fin)
+    tout["prouve"] = bool(tout.get("n_jours", 0) >= 30 * PAR_JOUR and tout.get("moyenne_bps", -1.0) > 0
+                          and tout.get("p_un_cote", 1.0) <= F.GARDE_FOUS["p_oos_max"])
+    resultat = {"cellule": c, "attendu_bps_par_jour": c.get("net_bps_par_jour"), "oos": tout,
+                "exploration_jusqu_au_27_08": lire(verrou, charniere - 1), "trois_derniers_mois": lire(charniere - 1, fin),
+                "periode": [T._jour(verrou // PAR_JOUR + 1), T._jour(fin // PAR_JOUR)],
+                "paper_read_only": True, "real_execution": False}
+    T._ecrire(root / T.RAPPORTS / "OOS_4H.json", resultat)
+    with (root / T.RAPPORTS / "REGISTRE.ndjson").open("a", encoding="utf-8") as h:
+        h.write(json.dumps({"evenement": "OOS_4H", "ts": time.time(), "prouve": tout["prouve"]}) + chr(10))
+    return resultat
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--tirages", type=int, default=0, help="tirages du placebo (0 = mesure seule)")
     ap.add_argument("--sans-ecriture", action="store_true")
     ap.add_argument("--suivi", action="store_true", help="suivi PAPER de la cellule candidate apres son gel")
+    ap.add_argument("--oos", action="store_true", help="le regard UNIQUE et irreversible sur les donnees jamais lues")
     a = ap.parse_args(argv)
+    if a.oos:
+        print(json.dumps(oos(Path(a.root)), ensure_ascii=False, indent=1))
+        return 0
     if a.suivi:
         print(json.dumps(suivre(Path(a.root), ecrire=not a.sans_ecriture), ensure_ascii=False))
         return 0

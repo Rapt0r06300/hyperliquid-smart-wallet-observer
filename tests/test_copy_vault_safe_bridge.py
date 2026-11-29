@@ -179,7 +179,8 @@ def _corpus(
         )
     db.commit()
     db.close()
-    (recovery / "RESTORE_REPORT.json").write_text(json.dumps({
+    restore_path = recovery / "RESTORE_REPORT.json"
+    restore_path.write_text(json.dumps({
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
         "status": "REPLAY_READY_COMPLETE",
         "catalog_verification": {"source_index_sha256": catalog},
@@ -197,8 +198,18 @@ def _corpus(
         "certified_shards": len(envelopes),
         "unpacked_shards": len(envelopes),
         "catalog_index_sha256": catalog,
+        "restore_report_sha256": _sha(restore_path.read_bytes()),
     }), encoding="utf-8")
     return recovery
+
+
+def test_bridge_rejects_restore_receipt_changed_after_unpack(tmp_path: Path) -> None:
+    recovery = _corpus(tmp_path, [_envelope("copy_vault_fills")])
+    restore = recovery / "RESTORE_REPORT.json"
+    # Même sens JSON et même SHA catalogue, mais l'identité des octets a changé.
+    restore.write_text(json.dumps(json.loads(restore.read_text()) | {"extra": "changed"}), encoding="utf-8")
+    with pytest.raises(SafeBridgeError, match="restoration and extraction are not certified"):
+        build_safe_copy_workspace(tmp_path)
 
 
 def test_bridge_uses_real_safe_envelopes_and_reports_provenance(tmp_path: Path) -> None:

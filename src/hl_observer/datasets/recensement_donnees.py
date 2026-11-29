@@ -1,20 +1,20 @@
-"""Recensement des données parcourues et déclaration des magasins hors parcours.
+"""Recensement du projet, des magasins physiques et de toutes les partitions SAFE.
 
 Demande de l'opérateur (23/11/2026) : « le certificateur n'oublie aucune donnée dans l'ensemble du dossier du
 projet », avec un scan rapide. Ce module ne réutilise PAS la découverte du certificateur (``collecter_fichiers``) :
 une couverture mesurée par l'outil qu'elle juge serait de 100 % par construction.
 
 Méthode :
-1. Une table de ZONES, apprise de l'inventaire réel du 23/11 (9,2 M fichiers, 87 241 dossiers) : chaque dossier de
-   données y a sa règle. Les MAGASINS auto-vérifiés (ticks, SAFE, coffre, recovery…) et l'ENVIRONNEMENT (venv,
-   Python embarqué) ne sont pas parcourus fichier par fichier : leurs manifestes sont des preuves distinctes. Le
-   balayage passe ainsi de ~9 M à ~0,15 M fichiers.
+1. Une table de ZONES, apprise de l'inventaire réel du 23/11 : chaque dossier de données y a sa règle.
+   Les magasins de données sont ensuite parcourus physiquement et leurs fichiers/octets comptés ; le coffre LOCAL
+   est rapproché de tous ses shards indexés, et chaque partition du catalogue SAFE est relue et vérifiée en flux.
+   Seuls les environnements logiciels (venv, Python embarqué, VCS) restent exclus.
 2. Tout fichier de données hors de ces arbres reçoit un verdict :
    ``SCELLE`` (le coffre en détient tout), ``EN_COURS`` (ruban vivant, la fin attend le passage suivant),
    ``A_SCELLER`` (zone de collecte, famille connue, rien au coffre), ``EXTERNE_VALIDE`` / ``EXTERNE_NON_MANIFESTE``,
    ``PAR_CONCEPTION`` (dérivé, rapport, quarantaine, journal… avec son motif) ou ``INCONNU``.
-3. Le pourcentage ne concerne que les fichiers parcourus. Une couverture globale de 100 % exige en plus une preuve
-   d'exhaustivité de chaque magasin ; la simple présence d'un manifeste ne constitue pas cette preuve.
+3. Le pourcentage principal concerne les zones classifiées. Une couverture globale de 100 % exige en plus une
+   preuve d'exhaustivité et d'intégrité de chaque magasin ; compter ses fichiers ou lire un reçu ne suffit pas.
 Lecture seule : ce module n'écrit que son rapport. Les ``A_SCELLER`` sont rendus au certificateur, qui les scelle.
 """
 from __future__ import annotations
@@ -23,9 +23,12 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 import zlib
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -33,8 +36,20 @@ from typing import Any
 from hl_observer.datasets.coffre_certifie import detecter_famille, motif_non_certifie, sniffer_famille
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
-EXTENSIONS_DONNEES = (".jsonl", ".jsonl.gz", ".ndjson", ".csv", ".csv.gz", ".parquet", ".lz4", ".zst", ".npz",
-                      ".feather", ".arrow", ".sqlite", ".db")
+EXTENSIONS_DONNEES = (
+    ".jsonl", ".jsonl.gz", ".ndjson", ".json", ".json.gz", ".csv", ".csv.gz",
+    ".parquet", ".parquet.gz", ".lz4", ".zst", ".npz", ".npy", ".feather", ".arrow",
+    ".sqlite", ".sqlite3", ".db", ".db-wal", ".db-shm", ".tar", ".tar.gz", ".zip",
+    ".avro", ".orc", ".msgpack", ".pkl", ".pickle", ".bin",
+)
+SUFFIXES_CONTROLE = (".idx.json", ".alina.json")
+NOMS_CONTROLE = {
+    "coffre_index.json", "collection_metrics.json", "couverture_projet.json", "data_index.json",
+    "data_metrics.json", "data_quality_registry.json", "local_index.json", "manifeste.json",
+    "market_ticks_index.json", "preuves_scellement.json", "replay_compatibility.json",
+    "replay_compatibility_reasons.json", "restore_preflight.json", "restore_report.json",
+    "sources_traitees.json", "sync_report.json", "unpack_report.json",
+}
 RAPPORT = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 ETAT_COFFRE = Path("runtime") / "coffre_certifie" / "SOURCES_TRAITEES.json"
 INDEX_COFFRE = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
@@ -174,6 +189,517 @@ def _statuts_recus_magasins(root: Path) -> dict[str, str]:
         and not (root / INDEX_COFFRE).is_symlink() else "RECU_ABSENT"
     )
     return statuts
+
+
+def _auditer_catalogue_safe(
+    root: Path, progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Consume the complete SAFE catalog stream, checking every partition and global identity.
+
+    The partition iterator verifies each partition's size and SHA-256, the global digest,
+    row counts, and unique dataset IDs. It yields rows one at a time so the 1.8M-row catalog
+    is not materialized in RAM. Any exception leaves the catalog explicitly unverified.
+    """
+    path = root / "catalog/DATA_INDEX.json"
+    if path.is_symlink() or not path.is_file():
+        return {"statut": "CATALOGUE_ABSENT_OU_NON_SÛR", "lignes_vérifiées": 0}
+    try:
+        root_index = json.loads(path.read_text(encoding="utf-8"))
+        expected_rows = root_index.get("shard_count") if isinstance(root_index, dict) else None
+        descriptors = root_index.get("partitions") if isinstance(root_index, dict) else None
+        expected_parts = len(descriptors) if isinstance(descriptors, list) else 0
+        bytes_expected = sum(int(d.get("bytes") or 0) for d in descriptors if isinstance(d, dict)) \
+            if isinstance(descriptors, list) else 0
+        statuses: Counter[str] = Counter()
+        families: Counter[str] = Counter()
+        rows = 0
+        last_progress = 0
+        if (expected_rows is None and isinstance(root_index, dict)
+                and isinstance(root_index.get("shards"), list)):
+            expected_rows = len(root_index["shards"])
+
+        def on_partition(done: int, total: int) -> None:
+            nonlocal last_progress
+            last_progress = done
+            if progress_callback is not None:
+                progress_callback({"stage": "CATALOGUE_SAFE", "partitions_faites": done,
+                                   "partitions_total": total, "lignes_vérifiées": rows})
+
+        from hl_observer.dataset.partitioned_data_index import iter_index_rows
+
+        for row in iter_index_rows(path, progress_callback=on_partition):
+            rows += 1
+            statuses[str(row.get("quality_status") or "INCONNU")] += 1
+            families[str(row.get("family") or "INCONNUE")] += 1
+        if rows != expected_rows:
+            raise ValueError("CATALOGUE_PARITY_ROW_COUNT")
+        return {
+            "statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+            "sha256_data_index": _sha256_fichier(path),
+            "partitions_vérifiées": last_progress if expected_parts else 0,
+            "partitions_déclarées": expected_parts,
+            "octets_partitions_déclarés": bytes_expected,
+            "lignes_vérifiées": rows,
+            "lignes_déclarées": expected_rows,
+            "qualité": dict(sorted(statuses.items())),
+            "familles": dict(sorted(families.items())),
+        }
+    except Exception as exc:  # The audit records an explicit blocker; it never trusts a partial iterator.
+        return {"statut": "ÉCHEC_VÉRIFICATION_CATALOGUE", "lignes_vérifiées": locals().get("rows", 0),
+                "partitions_vérifiées": locals().get("last_progress", 0),
+                "erreur": f"{type(exc).__name__}: {exc}"}
+
+
+def _auditer_index_local(
+    root: Path, chemins_physiques: set[str], *, verifier_sha: bool, max_listes: int,
+) -> dict[str, Any]:
+    """Compare every current/retired LOCAL_INDEX reference to physical shards, without mutation."""
+    index_path = root / INDEX_COFFRE
+    if index_path.is_symlink() or not index_path.is_file():
+        return {"statut": "INDEX_LOCAL_ABSENT_OU_NON_SÛR", "shards_actifs": 0,
+                "shards_remplacés": 0, "shards_physiques": len(chemins_physiques)}
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        actifs = index.get("shards")
+        remplacés = index.get("shards_remplaces", [])
+        if not isinstance(actifs, list) or not isinstance(remplacés, list):
+            raise ValueError("LOCAL_INDEX_INVALID_SHARDS")
+    except (OSError, ValueError, TypeError) as exc:
+        return {"statut": "INDEX_LOCAL_ILLISIBLE", "erreur": f"{type(exc).__name__}: {exc}",
+                "shards_physiques": len(chemins_physiques)}
+
+    attendus: dict[str, tuple[str, dict[str, Any]]] = {}
+    references_doubles: list[str] = []
+    references_invalides: list[str] = []
+    references_doubles_count = references_invalides_count = 0
+    exemples_absents: list[str] = []
+    exemples_tailles: list[str] = []
+    exemples_sha: list[str] = []
+    erreurs_lecture = 0
+    hashes_verifies = 0
+    actifs_absents = remplacés_absents = tailles_différentes = sha_différents = sha_absents = 0
+
+    for catégorie, rows in (("ACTIF", actifs), ("REMPLACÉ", remplacés)):
+        for row in rows:
+            if not isinstance(row, dict):
+                references_invalides_count += 1
+                references_invalides.append("<entrée non objet>")
+                continue
+            relatif = str(row.get("shard") or "").replace("\\", "/")
+            chemin_relatif = PurePosixPath(relatif)
+            if (not relatif or chemin_relatif.is_absolute() or ".." in chemin_relatif.parts
+                    or not relatif.startswith("runtime/coffre_certifie/local/shards/")):
+                references_invalides_count += 1
+                if len(references_invalides) < max_listes:
+                    references_invalides.append(relatif or "<chemin absent>")
+                continue
+            if relatif in attendus:
+                references_doubles_count += 1
+                if len(references_doubles) < max_listes:
+                    references_doubles.append(relatif)
+                continue
+            attendus[relatif] = (catégorie, row)
+            candidate = root.joinpath(*chemin_relatif.parts)
+            try:
+                # Refuse every symlink component, including a final shard symlink.
+                courant = root
+                lien = False
+                for segment in chemin_relatif.parts:
+                    courant = courant / segment
+                    if courant.is_symlink():
+                        lien = True
+                        break
+                st = candidate.stat(follow_symlinks=False) if not lien else None
+                if lien or st is None or not candidate.is_file():
+                    raise FileNotFoundError("shard absent ou lien symbolique")
+            except OSError:
+                if catégorie == "ACTIF":
+                    actifs_absents += 1
+                    if len(exemples_absents) < max_listes:
+                        exemples_absents.append(relatif)
+                else:
+                    remplacés_absents += 1
+                continue
+            taille = row.get("octets")
+            if isinstance(taille, bool) or not isinstance(taille, int) or st.st_size != taille:
+                tailles_différentes += 1
+                if len(exemples_tailles) < max_listes:
+                    exemples_tailles.append(relatif)
+            if verifier_sha:
+                attendu_sha = row.get("sha256")
+                try:
+                    if not isinstance(attendu_sha, str) or len(attendu_sha) != 64:
+                        sha_absents += 1
+                    elif _sha256_fichier(candidate) != attendu_sha.lower():
+                        sha_différents += 1
+                        if len(exemples_sha) < max_listes:
+                            exemples_sha.append(relatif)
+                    else:
+                        hashes_verifies += 1
+                except OSError:
+                    erreurs_lecture += 1
+
+    extra = sorted(chemins_physiques - set(attendus))
+    blockers = actifs_absents + tailles_différentes + sha_différents + sha_absents + erreurs_lecture \
+        + references_invalides_count + references_doubles_count + len(extra)
+    if blockers:
+        statut = "ÉCARTS_PHYSIQUES_DÉTECTÉS"
+    elif verifier_sha:
+        statut = "PARITÉ_ET_SHA_VÉRIFIÉS"
+    else:
+        statut = "PARITÉ_ET_TAILLES_OK_SHA_NON_RELUS"
+    return {
+        "statut": statut,
+        "shards_actifs": len(actifs),
+        "shards_remplacés": len(remplacés),
+        "shards_physiques": len(chemins_physiques),
+        "shards_actifs_absents": actifs_absents,
+        "shards_remplacés_absents": remplacés_absents,
+        "tailles_différentes": tailles_différentes,
+        "sha_vérifiés": hashes_verifies,
+        "sha_différents": sha_différents,
+        "sha_absents": sha_absents,
+        "références_invalides": references_invalides_count,
+        "références_dupliquées": references_doubles_count,
+        "exemples_références_invalides": references_invalides[:max_listes],
+        "exemples_références_dupliquées": references_doubles[:max_listes],
+        "shards_physiques_non_indexés": len(extra),
+        "erreurs_lecture": erreurs_lecture,
+        "exemples_absents": exemples_absents,
+        "exemples_tailles_différentes": exemples_tailles,
+        "exemples_sha_différents": exemples_sha,
+        "exemples_non_indexés": extra[:max_listes],
+        "sha_relus": verifier_sha,
+    }
+
+
+def _auditer_chaine_alinasync(
+    root: Path, catalogue_safe: dict[str, Any], physical: dict[str, Any],
+) -> dict[str, Any]:
+    """Réconcilie les reçus AlinaSync, leur SHA catalogue et la présence des sorties JSONL.
+
+    Le scan physique vérifie les chemins, comptes, tailles et paires de reçus mais ne relit pas
+    133 Gio de contenu. Un reçu cohérent reste donc une preuve de matérialisation, pas un rehash.
+    """
+    result: dict[str, Any] = {
+        "statut": "ALINASYNC_NON_VERIFIE",
+        "sha_catalogue_actif": catalogue_safe.get("sha256_data_index"),
+        "sorties_physiques": physical,
+        "verification_contenu_sha": (
+            physical.get("jsonl_sha_rehash_demande") is True
+            and type(physical.get("jsonl_fichiers")) is int
+            and physical.get("jsonl_fichiers", 0) > 0
+            and physical.get("jsonl_sha_verifies") == physical.get("jsonl_fichiers")
+            and physical.get("jsonl_sha_differents", 0) == 0
+            and physical.get("jsonl_sha_erreurs", 0) == 0
+        ),
+    }
+    expected_catalog = catalogue_safe.get("sha256_data_index")
+    if catalogue_safe.get("statut") != "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES" \
+            or not isinstance(expected_catalog, str):
+        result["raison"] = "catalogue SAFE courant non entièrement vérifié"
+        return result
+    recovery = root / "runtime/recovery/full"
+
+    def read_receipt(name: str) -> tuple[dict[str, Any], bytes]:
+        path = recovery / name
+        if path.is_symlink() or not path.is_file():
+            raise OSError(f"reçu absent ou symbolique: {name}")
+        raw = path.read_bytes()
+        payload = json.loads(raw.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"reçu non objet: {name}")
+        return payload, raw
+
+    try:
+        restore, restore_bytes = read_receipt("RESTORE_REPORT.json")
+        unpack, _unpack_bytes = read_receipt("UNPACK_REPORT.json")
+    except (OSError, UnicodeError, ValueError) as exc:
+        result["raison"] = f"reçus AlinaSync illisibles: {type(exc).__name__}"
+        return result
+    restore_sha = hashlib.sha256(restore_bytes).hexdigest()
+    binding = restore.get("catalog_verification")
+    classification = restore.get("classification")
+    restore_catalog = binding.get("source_index_sha256") if isinstance(binding, dict) else None
+    result.update({
+        "sha256_restore_report": restore_sha,
+        "sha_catalogue_restore": restore_catalog,
+        "sha256_restore_lie_dans_unpack": unpack.get("restore_report_sha256"),
+        "mode": unpack.get("mode"),
+        "scope_unpack": unpack.get("unpack_scope"),
+        "shards_catalogue_certifies": classification.get("usable_shards")
+            if isinstance(classification, dict) else None,
+        "octets_catalogue_certifies": classification.get("usable_bytes")
+            if isinstance(classification, dict) else None,
+        "shards_safe_gzip_physiques": physical.get("safe_gzip_fichiers"),
+        "octets_safe_gzip_physiques": physical.get("safe_gzip_octets"),
+        "shards_safe_gzip_partiels": physical.get("safe_gzip_partiels"),
+        "shards_unpack_rapportes": unpack.get("unpacked_shards"),
+    })
+    if (restore.get("repository") != "Rapt0r06300/hyperliquid-smart-wallet-observer"
+            or restore.get("status") != "REPLAY_READY_COMPLETE"
+            or not isinstance(classification, dict)
+            or classification.get("materialization_complete") is not True
+            or classification.get("failures") not in (None, [])
+            or restore_catalog != expected_catalog):
+        result.update(statut="ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE",
+                      raison="reçu restauration absent de la version SAFE active ou non complet")
+        return result
+    expected_shards = classification.get("usable_shards")
+    expected_bytes = classification.get("usable_bytes")
+    physical_shards = physical.get("safe_gzip_fichiers")
+    physical_bytes = physical.get("safe_gzip_octets")
+    if (
+        type(expected_shards) is not int or expected_shards < 0
+        or type(expected_bytes) is not int or expected_bytes < 0
+        or physical_shards != expected_shards
+        or physical_bytes != expected_bytes
+        or physical.get("safe_gzip_partiels", 0) != 0
+    ):
+        result.update(
+            statut="ALINASYNC_SHARDS_PHYSIQUES_NON_RECONCILIES",
+            raison=("nombre/octets des shards SAFE compressés présents ou fichiers partiels "
+                    "incohérents avec la restauration"),
+        )
+        return result
+    if unpack.get("restore_report_sha256") != restore_sha:
+        result.update(statut="ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
+                      raison="UNPACK_REPORT ne référence pas les octets exacts du RESTORE_REPORT")
+        return result
+    if (unpack.get("catalog_index_sha256") != expected_catalog
+            or unpack.get("certified_shards") != classification.get("usable_shards")):
+        result.update(statut="ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
+                      raison="catalogue ou nombre de shards différent entre restauration et extraction")
+        return result
+    mode = unpack.get("mode")
+    scope = unpack.get("unpack_scope")
+    count = unpack.get("unpacked_shards")
+    if (type(count) is not int or count < 0
+            or scope not in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}):
+        result.update(statut="ALINASYNC_CONTRAT_EXTRACTION_INVALIDE",
+                      raison="mode, périmètre ou compteur de décompression invalide")
+        return result
+    if mode == "FULL_JSONL":
+        mode_ok = (unpack.get("status") == "SAFE_UNPACK_COMPLETE"
+                   and unpack.get("physical_jsonl_available") is True
+                   and unpack.get("replay_read_mode") == "JSONL")
+        physical_ok = (
+            physical.get("jsonl_fichiers") == count
+            and physical.get("preuves_fichiers") == count
+            and physical.get("jsonl_sans_preuve") == 0
+            and physical.get("preuves_sans_jsonl") == 0
+            and physical.get("fichiers_partiels") == 0
+            and physical.get("preuves_invalides", 0) == 0
+            and physical.get("jsonl_octets_incoherents", 0) == 0
+            and physical.get("jsonl_sha_differents", 0) == 0
+            and physical.get("jsonl_sha_erreurs", 0) == 0
+        )
+        if mode_ok and physical_ok:
+            result.update(statut="ALINASYNC_LIE_PRESENCE_SEULEMENT",
+                          raison=("reçus alignés, comptes/octets SAFE GZIP et paires JSONL/preuves cohérents; "
+                                  "identité SAFE par shard et SHA du contenu non rehashés"))
+        else:
+            result.update(statut="ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES",
+                          raison="contrat FULL_JSONL ou comptes JSONL/reçus physiques incohérents")
+    elif mode == "SEAL_ONLY":
+        mode_ok = (unpack.get("status") == "SAFE_SEAL_CERTIFICATION_COMPLETE"
+                   and unpack.get("physical_jsonl_available") is False
+                   and unpack.get("replay_read_mode") == "GZIP_STREAM")
+        physical_ok = (
+            physical.get("jsonl_fichiers") == 0
+            and physical.get("fichiers_partiels") == 0
+            and physical.get("preuves_fichiers") == count
+            and physical.get("preuves_sans_jsonl") == count
+            and physical.get("preuves_invalides", 0) == 0
+        )
+        if mode_ok and physical_ok:
+            result.update(statut="ALINASYNC_LIE_GZIP_EN_FLUX",
+                          raison=("SEAL_ONLY conforme; comptes/octets SAFE GZIP cohérents, "
+                                  "identité par shard non rehashée"))
+        else:
+            result.update(statut="ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES",
+                          raison="contrat SEAL_ONLY contredit par la présence physique")
+    else:
+        result.update(statut="ALINASYNC_CONTRAT_EXTRACTION_INVALIDE",
+                      raison="mode d'extraction inconnu")
+    return result
+
+
+def _auditer_magasins_physiques(
+    root: Path, magasins: dict[str, dict[str, Any]], *, verifier_sha: bool,
+    max_listes: int, progress_callback: Callable[[dict[str, Any]], None] | None,
+) -> int:
+    """Enumerate every physical file in known data stores and reconcile the LOCAL shard index."""
+    erreurs = 0
+    dernier_signal = time.monotonic()
+    for rel, info in magasins.items():
+        base = root / rel
+        inventaire = {"statut": "PARCOURS_PHYSIQUE_COMPLET", "dossiers": 0, "fichiers": 0,
+                      "octets": 0, "fichiers_donnees": 0, "octets_donnees": 0,
+                      "liens_symboliques_non_suivis": 0, "exemples_liens_symboliques": [],
+                      "erreurs_parcours": 0, "exemples_erreurs": []}
+        chemins_local: set[str] = set()
+        unpacked_root = root / "runtime/recovery/full/usable/unpacked"
+        unpacked_jsonl: set[str] = set()
+        unpacked_proofs: set[str] = set()
+        unpacked_jsonl_bytes = 0
+        unpacked_partials = 0
+        unpacked_invalid_proofs = 0
+        unpacked_size_mismatches = 0
+        unpacked_hash_mismatches = 0
+        unpacked_hash_errors = 0
+        unpacked_hash_verified = 0
+        safe_gzip_shards = 0
+        safe_gzip_bytes = 0
+        safe_gzip_partials = 0
+        if base.is_symlink() or not base.is_dir():
+            inventaire.update(statut="MAGASIN_ABSENT_OU_NON_SÛR", erreurs_parcours=1)
+            erreurs += 1
+        else:
+            pile = [base]
+            while pile:
+                dossier = pile.pop()
+                inventaire["dossiers"] += 1
+                try:
+                    with os.scandir(dossier) as entries:
+                        for entry in entries:
+                            try:
+                                if entry.is_symlink():
+                                    inventaire["liens_symboliques_non_suivis"] += 1
+                                    if len(inventaire["exemples_liens_symboliques"]) < max_listes:
+                                        inventaire["exemples_liens_symboliques"].append(
+                                            Path(entry.path).relative_to(root).as_posix())
+                                elif entry.is_dir(follow_symlinks=False):
+                                    pile.append(Path(entry.path))
+                                elif entry.is_file(follow_symlinks=False):
+                                    st = entry.stat(follow_symlinks=False)
+                                    inventaire["fichiers"] += 1
+                                    inventaire["octets"] += st.st_size
+                                    if est_donnee(entry.name):
+                                        inventaire["fichiers_donnees"] += 1
+                                        inventaire["octets_donnees"] += st.st_size
+                                    if (rel == "runtime/coffre_certifie/local"
+                                            and entry.name.lower().endswith(".jsonl.gz")
+                                            and "shards" in Path(entry.path).parts):
+                                        chemins_local.add(Path(entry.path).relative_to(root).as_posix())
+                                    if rel == "runtime/recovery":
+                                        safe_shards_root = root / "runtime/recovery/full/usable/shards"
+                                        try:
+                                            safe_shard_relative = Path(entry.path).relative_to(
+                                                safe_shards_root
+                                            ).as_posix()
+                                        except ValueError:
+                                            pass
+                                        else:
+                                            if safe_shard_relative.lower().endswith(".jsonl.gz"):
+                                                safe_gzip_shards += 1
+                                                safe_gzip_bytes += st.st_size
+                                            elif safe_shard_relative.lower().endswith(".partial"):
+                                                safe_gzip_partials += 1
+                                        try:
+                                            unpack_relative = Path(entry.path).relative_to(unpacked_root).as_posix()
+                                        except ValueError:
+                                            pass
+                                        else:
+                                            lower_name = unpack_relative.lower()
+                                            if lower_name.endswith(".jsonl.alina.json"):
+                                                unpacked_proofs.add(unpack_relative[:-len(".alina.json")])
+                                                proof_path = Path(entry.path)
+                                                try:
+                                                    proof_before = entry.stat(follow_symlinks=False)
+                                                    proof_bytes = proof_path.read_bytes()
+                                                    proof_after = os.stat(entry.path, follow_symlinks=False)
+                                                    proof = json.loads(proof_bytes.decode("utf-8"))
+                                                    digest_fields_ok = (
+                                                        isinstance(proof, dict)
+                                                        and proof.get("schema") == "alina.safe_jsonl_proof.v1"
+                                                        and all(
+                                                            isinstance(proof.get(key), str)
+                                                            and re.fullmatch(r"[0-9a-f]{64}", proof[key]) is not None
+                                                            for key in ("compressed_sha256", "jsonl_sha256")
+                                                        )
+                                                        and type(proof.get("jsonl_bytes")) is int
+                                                        and proof["jsonl_bytes"] > 0
+                                                        and (proof_before.st_size, proof_before.st_mtime_ns)
+                                                            == (proof_after.st_size, proof_after.st_mtime_ns)
+                                                    )
+                                                    if not digest_fields_ok:
+                                                        unpacked_invalid_proofs += 1
+                                                    else:
+                                                        paired_jsonl = proof_path.with_name(
+                                                            proof_path.name[:-len(".alina.json")]
+                                                        )
+                                                        if paired_jsonl.is_symlink():
+                                                            unpacked_invalid_proofs += 1
+                                                        elif paired_jsonl.is_file():
+                                                            before = paired_jsonl.stat()
+                                                            if before.st_size != proof["jsonl_bytes"]:
+                                                                unpacked_size_mismatches += 1
+                                                            if verifier_sha:
+                                                                try:
+                                                                    observed_sha = _sha256_fichier(paired_jsonl)
+                                                                    after = paired_jsonl.stat()
+                                                                    if (before.st_size, before.st_mtime_ns) != (
+                                                                        after.st_size, after.st_mtime_ns
+                                                                    ):
+                                                                        unpacked_hash_errors += 1
+                                                                    elif observed_sha != proof["jsonl_sha256"]:
+                                                                        unpacked_hash_mismatches += 1
+                                                                    else:
+                                                                        unpacked_hash_verified += 1
+                                                                except OSError:
+                                                                    unpacked_hash_errors += 1
+                                                except (OSError, UnicodeError, ValueError, TypeError):
+                                                    unpacked_invalid_proofs += 1
+                                            elif lower_name.endswith(".jsonl"):
+                                                unpacked_jsonl.add(unpack_relative)
+                                                unpacked_jsonl_bytes += st.st_size
+                                            elif lower_name.endswith(".partial"):
+                                                unpacked_partials += 1
+                            except OSError:
+                                inventaire["erreurs_parcours"] += 1
+                                if len(inventaire["exemples_erreurs"]) < max_listes:
+                                    inventaire["exemples_erreurs"].append(
+                                        Path(entry.path).relative_to(root).as_posix())
+                except OSError:
+                    inventaire["erreurs_parcours"] += 1
+                    if len(inventaire["exemples_erreurs"]) < max_listes:
+                        inventaire["exemples_erreurs"].append(
+                            dossier.relative_to(root).as_posix())
+                if progress_callback is not None and time.monotonic() - dernier_signal >= 1.0:
+                    progress_callback({"stage": "PARCOURS_MAGASINS", "magasin": rel,
+                                       "dossiers": inventaire["dossiers"],
+                                       "fichiers": inventaire["fichiers"]})
+                    dernier_signal = time.monotonic()
+            if inventaire["erreurs_parcours"] or inventaire["liens_symboliques_non_suivis"]:
+                inventaire["statut"] = "PARCOURS_INCOMPLET_OU_LIENS_NON_SUIVIS"
+                erreurs += inventaire["erreurs_parcours"] + inventaire["liens_symboliques_non_suivis"]
+        if rel == "runtime/coffre_certifie/local":
+            inventaire["réconciliation_local_index"] = _auditer_index_local(
+                root, chemins_local, verifier_sha=verifier_sha, max_listes=max_listes)
+        if rel == "runtime/recovery":
+            inventaire["sorties_alinasync"] = {
+                "statut": "PRESENCE_SEULEMENT_CONTENU_NON_REHASHÉ",
+                "safe_gzip_fichiers": safe_gzip_shards,
+                "safe_gzip_octets": safe_gzip_bytes,
+                "safe_gzip_partiels": safe_gzip_partials,
+                "jsonl_fichiers": len(unpacked_jsonl),
+                "jsonl_octets": unpacked_jsonl_bytes,
+                "preuves_fichiers": len(unpacked_proofs),
+                "jsonl_sans_preuve": len(unpacked_jsonl - unpacked_proofs),
+                "preuves_sans_jsonl": len(unpacked_proofs - unpacked_jsonl),
+                "fichiers_partiels": unpacked_partials,
+                "preuves_invalides": unpacked_invalid_proofs,
+                "jsonl_octets_incoherents": unpacked_size_mismatches,
+                "jsonl_sha_differents": unpacked_hash_mismatches,
+                "jsonl_sha_erreurs": unpacked_hash_errors,
+                "jsonl_sha_verifies": unpacked_hash_verified,
+                "jsonl_sha_rehash_demande": bool(verifier_sha),
+            }
+            erreurs += (unpacked_invalid_proofs + unpacked_size_mismatches
+                        + unpacked_hash_mismatches + unpacked_hash_errors)
+        info["inventaire_physique"] = inventaire
+    return erreurs
 #: verdicts qui empêchent les 100 %
 BLOQUANTS = ("INCONNU", "A_SCELLER", "A_PROUVER", "EN_COURS", "EXTERNE_NON_MANIFESTE")
 
@@ -202,7 +728,13 @@ def zone_de(rel: str) -> Zone | None:
 
 def est_donnee(nom: str) -> bool:
     n = nom.lower()
-    return any(n.endswith(e) for e in EXTENSIONS_DONNEES)
+    return not est_fichier_controle(n) and any(n.endswith(e) for e in EXTENSIONS_DONNEES)
+
+
+def est_fichier_controle(nom: str) -> bool:
+    """Recognize sidecars/catalog receipts separately from market-data payloads."""
+    n = nom.lower()
+    return n in NOMS_CONTROLE or any(n.endswith(suffix) for suffix in SUFFIXES_CONTROLE)
 
 
 def _cle(rel: str) -> str:
@@ -357,7 +889,8 @@ def _manifeste_externe(root: Path, dossier: str) -> dict[str, Any]:
         return {}
 
 
-def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -> dict[str, Any]:
+def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
+             progress_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """Parcourt le projet et rend la couverture. Ne modifie rien."""
     root = Path(root).resolve()
     t0 = time.time()
@@ -382,6 +915,11 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
     non_parcourus: dict[str, str] = {}
     erreurs_parcours: list[dict[str, str]] = []
     erreurs_parcours_count = 0
+    liens_symboliques_non_suivis = 0
+    echantillons_liens_symboliques: list[str] = []
+    fichiers_de_controle = 0
+    octets_de_controle = 0
+    echantillons_de_controle: list[str] = []
     fichiers_vus = dossiers_vus = 0
 
     def noter_erreur_parcours(rel: str, operation: str, exc: OSError) -> None:
@@ -461,6 +999,11 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
             for e in it:
                 rel = f"{rel_d}/{e.name}" if rel_d else e.name
                 try:
+                    if e.is_symlink():
+                        liens_symboliques_non_suivis += 1
+                        if len(echantillons_liens_symboliques) < max_listes:
+                            echantillons_liens_symboliques.append(rel)
+                        continue
                     if e.is_dir(follow_symlinks=False):
                         if e.name in ELAGUES:
                             continue
@@ -471,10 +1014,18 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
                             continue
                         pile.append(rel)
                         continue
-                    if not e.is_file(follow_symlinks=False) or not est_donnee(e.name):
+                    if not e.is_file(follow_symlinks=False):
+                        continue
+                    taille = e.stat().st_size
+                    if est_fichier_controle(e.name):
+                        fichiers_de_controle += 1
+                        octets_de_controle += taille
+                        if len(echantillons_de_controle) < max_listes:
+                            echantillons_de_controle.append(rel)
+                        continue
+                    if not est_donnee(e.name):
                         continue
                     fichiers_vus += 1
-                    taille = e.stat().st_size
                 except OSError as exc:
                     noter_erreur_parcours(rel, "inspecter_entree", exc)
                     continue
@@ -518,7 +1069,7 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
                     noter("PAR_CONCEPTION", rel, taille, nom_zone, f"{z.genre} : {z.pourquoi}")
     bloquants = sum(totaux.get(v, [0])[0] for v in BLOQUANTS)
     n = sum(t[0] for t in totaux.values())
-    parcours_complet = erreurs_parcours_count == 0
+    parcours_complet = erreurs_parcours_count == 0 and liens_symboliques_non_suivis == 0
     couverture_parcours = (
         round(100.0 * (n - bloquants) / n, 4)
         if parcours_complet and n else (0.0 if parcours_complet else None)
@@ -539,18 +1090,43 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
             "preuve_presente": bool(preuve and not (root / preuve).is_symlink() and (root / preuve).is_file()),
             "motif": non_parcourus[rel],
         }
+    erreurs_magasins = _auditer_magasins_physiques(
+        root, magasins, verifier_sha=verifier_sha, max_listes=max_listes,
+        progress_callback=progress_callback)
+    catalogue_safe = _auditer_catalogue_safe(root, progress_callback=progress_callback)
+    unpacked_physical = (magasins.get("runtime/recovery", {}).get("inventaire_physique", {})
+                         .get("sorties_alinasync", {}))
+    alinasync = _auditer_chaine_alinasync(root, catalogue_safe, unpacked_physical)
+    audits_locaux = (magasins.get("runtime/coffre_certifie/local", {})
+                     .get("inventaire_physique", {}).get("réconciliation_local_index", {}))
+    integrite_magasins_ok = (
+        erreurs_magasins == 0
+        and not magasins
+        and catalogue_safe.get("statut") == "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES"
+        and audits_locaux.get("statut") == "PARITÉ_ET_SHA_VÉRIFIÉS"
+    )
     return {
         "schema": "hypersmart.recensement_donnees.v2", "genere_ms": int(time.time() * 1000),
         "duree_s": round(time.time() - t0, 1), "dossiers_parcourus": dossiers_vus, "fichiers_de_donnees": n,
         "complet": parcours_complet,
         "couverture_pct": couverture_parcours,
-        "perimetre_couverture_pct": "fichiers parcourus hors magasins et environnements",
+        "perimetre_couverture_pct": "fichiers de données; reçus et sidecars comptés séparément",
         "cent_pour_cent_parcours": parcours_certifie,
-        "cent_pour_cent": parcours_certifie and not magasins and preuves_non_relues == 0,
-        "couverture_globale_pct": couverture_parcours if not magasins and preuves_non_relues == 0 else None,
+        "cent_pour_cent": parcours_certifie and integrite_magasins_ok and preuves_non_relues == 0,
+        "couverture_globale_pct": (couverture_parcours
+                                    if parcours_certifie and integrite_magasins_ok and preuves_non_relues == 0
+                                    else None),
         "preuves_non_relues": preuves_non_relues,
         "magasins_non_verifies": magasins,
+        "erreurs_audit_magasins": erreurs_magasins,
+        "catalogue_safe": catalogue_safe,
+        "alinasync": alinasync,
         "erreurs_parcours": {"count": erreurs_parcours_count, "samples": erreurs_parcours},
+        "liens_symboliques_non_suivis": liens_symboliques_non_suivis,
+        "echantillons_liens_symboliques": echantillons_liens_symboliques,
+        "fichiers_de_controle": fichiers_de_controle,
+        "octets_de_controle": octets_de_controle,
+        "echantillons_de_controle": echantillons_de_controle,
         "totaux": {k: {"fichiers": v[0], "octets": v[1]} for k, v in sorted(totaux.items())},
         "zones": dict(sorted(zones_vues.items(), key=lambda kv: -kv[1]["octets"])),
         "non_parcourus": non_parcourus, "listes": listes, "a_sceller": a_sceller, "a_prouver_gz": a_prouver_gz,

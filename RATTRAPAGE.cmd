@@ -73,7 +73,12 @@ echo.
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
-  echo [OK] Passage termine. Avancement : runtime\data\rattrapage_etat.json
+  echo [OK] Passage termine. Audit complet : runtime\data\rattrapage_audit_coffre.json
+  echo      Son empreinte SHA-256 est liee a runtime\data\rattrapage_etat.json.
+  echo [INFO] Les donnees recuperees restent sur disque dans runtime\data jusqu'a leur certification manuelle.
+echo        Le bilan vérifie le catalogue SAFE, inventorie les magasins et rapproche chaque shard LOCAL de son index.
+echo        AlinaSync : liaison des reçus au catalogue, contrôle des preuves et tailles JSONL ; SHA complet non relu par défaut.
+  echo        Les trous d'autres familles restent visibles ; ce rattrapage telecharge seulement bougies et funding.
 ) else if "%RC%"=="130" (
   echo [CTRL+C] Arret demande. AUCUNE DONNEE PERDUE : chaque page est ecrite en lignes entieres
   echo          et l'etat est sauve apres chacune. Relancer reprend exactement ici.
@@ -90,7 +95,8 @@ endlocal & exit /b %RC%
 :help
 echo Usage : RATTRAPAGE.cmd [--plan] [--court] [--long]
 echo   (defaut)  6 h de requetes, une tache a la fois, garde memoire active
-echo   --plan    AFFICHE ce qui manque et ce que ca couterait, puis s'arrete (0 requete)
+echo   --plan    audit complet du coffre + plan des requetes, puis arret (0 requete)
+echo             inclut AlinaSync, SAFE logique, magasins locaux, écarts d'index et reçus physiques.
 echo   --court   40 min (le meme budget que celui du certificateur)
 echo   --long    12 h
 endlocal & exit /b 0

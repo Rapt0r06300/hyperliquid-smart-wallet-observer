@@ -138,6 +138,9 @@ def test_unpacked_safe_is_verified_and_resumable(tmp_path):
     target = tmp_path / "usable" / "unpacked" / "release-one" / "safe.jsonl"
     assert report["status"] == "SAFE_UNPACK_COMPLETE"
     assert published == report
+    assert report["restore_report_sha256"] == hashlib.sha256(
+        (tmp_path / "RESTORE_REPORT.json").read_bytes()
+    ).hexdigest()
     from tools.sync_complete_clone import _unpack_report_contract
     contract = _unpack_report_contract(published)
     assert contract["unpack_certified"] is True
@@ -199,6 +202,31 @@ def test_copy_vault_only_unpack_ignores_and_preserves_other_safe_families(tmp_pa
     assert (tmp_path / "usable" / "unpacked" / "cv-release" / "cv.jsonl").is_file()
     assert not (tmp_path / "usable" / "unpacked" / "other-release" / "trades.jsonl").exists()
     assert unrelated.is_file()
+
+
+def test_unpack_binds_report_to_exact_restore_receipt_bytes(tmp_path):
+    fixture(tmp_path)
+    report = _expand(tmp_path)
+    assert report["restore_report_sha256"] == hashlib.sha256(
+        (tmp_path / "RESTORE_REPORT.json").read_bytes()
+    ).hexdigest()
+
+
+def test_unpack_fails_if_restore_receipt_changes_during_extraction(tmp_path, monkeypatch):
+    fixture(tmp_path)
+    original_hash = unpack_module._hash
+    restore = tmp_path / "RESTORE_REPORT.json"
+
+    def mutate_restore_at_final_check(path):
+        if Path(path).name == "RESTORE_REPORT.json":
+            restore.write_bytes(restore.read_bytes() + b" ")
+        return original_hash(path)
+
+    monkeypatch.setattr(unpack_module, "_hash", mutate_restore_at_final_check)
+    with pytest.raises(SafeUnpackError, match="RESTORE_REPORT changed during"):
+        _expand(tmp_path)
+    report = json.loads((tmp_path / "UNPACK_REPORT.json").read_text())
+    assert report["status"] == "UNPACK_IN_PROGRESS_NOT_CERTIFIED"
 
 
 def test_tampered_unpacked_shard_fails_closed(tmp_path):

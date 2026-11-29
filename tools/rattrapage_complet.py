@@ -35,10 +35,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,7 @@ sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
 ETAT_SORTIE = Path("runtime") / "data" / "rattrapage_etat.json"
+AUDIT_COFFRE = Path("runtime") / "data" / "rattrapage_audit_coffre.json"
 VERROU = Path("runtime") / "data" / "rattrapage_complet.lock"
 SCHEMA = "hypersmart.rattrapage_complet.v1"
 #: Au-dela, un verrou est considere comme le reste d'un passage tue (le PC coupe les runs longs).
@@ -298,8 +301,12 @@ def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
 
 
 def decider_scellement(faits: list[dict[str, Any]], *, sans_scellement: bool,
-                       interrompu: bool = False) -> tuple[bool, str]:
+                       interrompu: bool = False,
+                       appele_par_certificateur: bool = False) -> tuple[bool, str]:
     """Le rattrapage conserve les données sur disque; le Certificateur reste un geste manuel."""
+    if appele_par_certificateur:
+        return False, ("les données récupérées restent dans runtime/data ; le Certificateur Coffre Fort, "
+                       "déjà lancé manuellement, reprend avec son étape de scellement après ce rattrapage.")
     if interrompu:
         return False, ("Ctrl+C : aucune certification automatique. Les données restent sur disque ; "
                        "double-clique sur « Certificateur Coffre Fort.cmd » quand tu le souhaites.")
@@ -374,6 +381,194 @@ def afficher_plan(plan: list[dict[str, Any]], *, debit: float) -> None:
     print()
 
 
+def auditer_coffre_complet(root: Path) -> dict[str, Any]:
+    """Mesure fraîche du dépôt, du catalogue SAFE complet et des magasins physiques."""
+    from hl_observer.datasets import recensement_donnees as RD
+
+    dernier_catalogue = 0
+
+    def progression(etat: dict[str, Any]) -> None:
+        nonlocal dernier_catalogue
+        if etat.get("stage") == "CATALOGUE_SAFE":
+            fait = int(etat.get("partitions_faites") or 0)
+            total = int(etat.get("partitions_total") or 0)
+            if fait and (fait == total or fait - dernier_catalogue >= 50):
+                lignes = int(etat.get("lignes_vérifiées") or 0)
+                print(f"  [audit] catalogue SAFE : {fait}/{total} partitions, "
+                      f"{lignes:,} lignes vérifiées".replace(",", " "), flush=True)
+                dernier_catalogue = fait
+        elif etat.get("stage") == "PARCOURS_MAGASINS":
+            print(f"  [audit] magasin {etat.get('magasin')} : "
+                  f"{int(etat.get('fichiers') or 0):,} fichiers / "
+                  f"{int(etat.get('dossiers') or 0):,} dossiers parcourus".replace(",", " "),
+                  flush=True)
+
+    return RD.recenser(Path(root), progress_callback=progression)
+
+
+def ecrire_audit_coffre(root: Path, rapport: dict[str, Any]) -> dict[str, str]:
+    """Conserve le recensement entier avant tout rattrapage réseau, sans écriture partielle."""
+    chemin = Path(root) / AUDIT_COFFRE
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    contenu = json.dumps(rapport, ensure_ascii=False, indent=1).encode("utf-8")
+    temporaire: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=chemin.parent, prefix=chemin.name + ".",
+                                         suffix=".tmp", delete=False) as flux:
+            temporaire = Path(flux.name)
+            flux.write(contenu)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    finally:
+        if temporaire is not None:
+            with contextlib.suppress(OSError):
+                temporaire.unlink(missing_ok=True)
+    return {"path": str(AUDIT_COFFRE).replace("\\", "/"),
+            "sha256": hashlib.sha256(contenu).hexdigest()}
+
+
+def resume_audit_coffre(rapport: dict[str, Any], reference: dict[str, str] | None = None) -> dict[str, Any]:
+    """Résumé durable et borné du recensement : compte tous les trous, garde quelques exemples."""
+    totaux = rapport.get("totaux") or {}
+    listes = rapport.get("listes") or {}
+    magasins = rapport.get("magasins_non_verifies") or {}
+    non_resolus = {
+        cle: int((totaux.get(cle) or {}).get("fichiers", 0))
+        for cle in ("A_SCELLER", "A_PROUVER", "INCONNU", "EXTERNE_NON_MANIFESTE", "EN_COURS")
+    }
+    return {
+        "schema": rapport.get("schema"),
+        "genere_ms": rapport.get("genere_ms"),
+        "rapport_complet": reference,
+        "fichiers_zones_parcourues": rapport.get("fichiers_de_donnees"),
+        "couverture_zones_parcourues_pct": rapport.get("couverture_pct"),
+        "fichiers_de_controle": int(rapport.get("fichiers_de_controle", 0)),
+        "octets_de_controle": int(rapport.get("octets_de_controle", 0)),
+        "liens_symboliques_non_suivis": int(rapport.get("liens_symboliques_non_suivis", 0)),
+        "echantillons_liens_symboliques": rapport.get("echantillons_liens_symboliques", []),
+        "cent_pour_cent_global": rapport.get("cent_pour_cent") is True,
+        "non_resolus": non_resolus,
+        "exemples": {
+            cle: [x.get("fichier") for x in listes.get(cle, [])[:5] if isinstance(x, dict)]
+            for cle in ("A_SCELLER", "A_PROUVER", "INCONNU", "EXTERNE_NON_MANIFESTE")
+        },
+        "magasins_non_verifies": {
+            chemin: {
+                "statut": info.get("statut"),
+                "recu_statut": info.get("recu_statut"),
+                "preuve_indicative": info.get("preuve_indicative"),
+            }
+            for chemin, info in magasins.items() if isinstance(info, dict)
+        },
+        "preuves_non_relues": int(rapport.get("preuves_non_relues", 0)),
+        "erreurs_parcours": int((rapport.get("erreurs_parcours") or {}).get("count", 0)),
+        "erreurs_audit_magasins": int(rapport.get("erreurs_audit_magasins", 0)),
+        "catalogue_safe": rapport.get("catalogue_safe"),
+        "alinasync": rapport.get("alinasync"),
+        "magasins_physiques": {
+            chemin: {
+                "statut": (info.get("inventaire_physique") or {}).get("statut"),
+                "fichiers": (info.get("inventaire_physique") or {}).get("fichiers"),
+                "octets": (info.get("inventaire_physique") or {}).get("octets"),
+                "fichiers_donnees": (info.get("inventaire_physique") or {}).get("fichiers_donnees"),
+                "liens_symboliques_non_suivis": (info.get("inventaire_physique") or {}).get(
+                    "liens_symboliques_non_suivis"),
+                "erreurs_parcours": (info.get("inventaire_physique") or {}).get("erreurs_parcours"),
+                "réconciliation_local_index": (info.get("inventaire_physique") or {}).get(
+                    "réconciliation_local_index"),
+            }
+            for chemin, info in magasins.items() if isinstance(info, dict)
+        },
+    }
+
+
+def afficher_audit_coffre(rapport: dict[str, Any]) -> None:
+    """Montre les trous de toutes les zones reconnues et les limites de preuve des magasins."""
+    resume = resume_audit_coffre(rapport)
+    print()
+    print("AUDIT DU COFFRE — toutes les zones reconnues du dépôt")
+    print("=" * 88)
+    print(f"  {resume['fichiers_zones_parcourues']:,} fichiers parcourus ; "
+          f"{resume['couverture_zones_parcourues_pct']} % des seules zones parcourues")
+    if resume["fichiers_de_controle"]:
+        print(f"  Métadonnées de contrôle séparées : {resume['fichiers_de_controle']:,} reçus/sidecars, "
+              f"{resume['octets_de_controle']:,} octets".replace(",", " "))
+    if resume["liens_symboliques_non_suivis"]:
+        examples = resume["echantillons_liens_symboliques"][:3]
+        detail = f" ; exemples : {', '.join(examples)}" if examples else ""
+        print(f"  Scan incomplet : {resume['liens_symboliques_non_suivis']} lien(s) symbolique(s) "
+              f"non suivi(s){detail}")
+    print("  Couverture globale : " + ("PROUVÉE" if resume["cent_pour_cent_global"] else "NON PROUVÉE"))
+    for categorie, nombre in resume["non_resolus"].items():
+        if nombre:
+            exemples = resume["exemples"].get(categorie) or []
+            suite = f" ; exemples : {', '.join(exemples[:3])}" if exemples else ""
+            print(f"  {categorie:<23} {nombre:>8,}{suite}")
+    if resume["preuves_non_relues"]:
+        print(f"  Preuves sans relecture des octets actuels : {resume['preuves_non_relues']:,}")
+    if resume["erreurs_parcours"]:
+        print(f"  Erreurs d'accès/parcours : {resume['erreurs_parcours']:,}")
+    catalogue = resume.get("catalogue_safe") or {}
+    print(f"  Catalogue SAFE : {catalogue.get('statut', 'NON VÉRIFIÉ')} | "
+          f"{catalogue.get('partitions_vérifiées', 0):,}/{catalogue.get('partitions_déclarées', 0):,} partitions | "
+          f"{catalogue.get('lignes_vérifiées', 0):,}/{catalogue.get('lignes_déclarées', '?')} entrées".replace(",", " "))
+    if catalogue.get("qualité"):
+        print("  Qualité du catalogue : " + ", ".join(
+            f"{k} {v:,}".replace(",", " ") for k, v in catalogue["qualité"].items()))
+    alinasync = resume.get("alinasync") or {}
+    if alinasync:
+        physical = alinasync.get("sorties_physiques") or {}
+        print(f"  AlinaSync : {alinasync.get('statut')} | mode {alinasync.get('mode', 'INCONNU')} | "
+              f"{physical.get('jsonl_fichiers', 0):,} JSONL / "
+              f"{physical.get('preuves_fichiers', 0):,} preuves".replace(",", " "))
+        gzip_seen = alinasync.get("shards_safe_gzip_physiques")
+        gzip_expected = alinasync.get("shards_catalogue_certifies")
+        gzip_bytes = alinasync.get("octets_safe_gzip_physiques")
+        if gzip_seen is not None or gzip_expected is not None:
+            seen_label = f"{gzip_seen:,}" if type(gzip_seen) is int else "INCONNU"
+            expected_label = f"{gzip_expected:,}" if type(gzip_expected) is int else "INCONNU"
+            bytes_label = (f"{int(gzip_bytes) / (1024 ** 3):.2f} Gio"
+                           if type(gzip_bytes) is int else "taille INCONNUE")
+            print(f"    Shards SAFE compressés présents : {seen_label}/{expected_label} ; "
+                  f"{bytes_label}".replace(",", " "))
+        proof_errors = int(physical.get("preuves_invalides", 0))
+        size_errors = int(physical.get("jsonl_octets_incoherents", 0))
+        hash_errors = int(physical.get("jsonl_sha_differents", 0))
+        hash_io_errors = int(physical.get("jsonl_sha_erreurs", 0))
+        if proof_errors:
+            print(f"    {proof_errors} preuve(s) illisible(s) ou invalide(s)")
+        if size_errors:
+            print(f"    {size_errors} taille(s) JSONL incohérente(s) avec la preuve")
+        if hash_errors or hash_io_errors:
+            print(f"    SHA JSONL différents : {hash_errors} ; erreurs de relecture SHA : {hash_io_errors}")
+        hash_checked = int(physical.get("jsonl_sha_verifies", 0))
+        rehash_requested = physical.get("jsonl_sha_rehash_demande") is True
+        print(f"    {alinasync.get('raison', 'état non détaillé')} ; SHA JSONL relus : "
+              f"{hash_checked}/{physical.get('jsonl_fichiers', 0) if rehash_requested else 0}")
+    for chemin, info in resume["magasins_non_verifies"].items():
+        physique = resume["magasins_physiques"].get(chemin, {})
+        print(f"  MAGASIN {chemin} : {info['recu_statut'] or info['statut']} | "
+              f"{int(physique.get('fichiers') or 0):,} fichiers présents, "
+              f"{int(physique.get('octets') or 0) / (1024 ** 3):.2f} Gio".replace(",", " "))
+        local = physique.get("réconciliation_local_index") or {}
+        if local:
+            print(f"    LOCAL_INDEX : {local.get('statut')} | "
+                  f"actifs {int(local.get('shards_actifs') or 0):,}, "
+                  f"absents {int(local.get('shards_actifs_absents') or 0):,}, "
+                  f"non indexés {int(local.get('shards_physiques_non_indexés') or 0):,}, "
+                  f"tailles différentes {int(local.get('tailles_différentes') or 0):,}, "
+                  f"SHA relus {int(local.get('sha_vérifiés') or 0):,}".replace(",", " "))
+            for extra in local.get("exemples_non_indexés", [])[:4]:
+                print(f"      À RÉCONCILIER — conservé sur disque, absent des index : {extra}")
+        if info.get("preuve_indicative"):
+            print(f"    Reçu indicatif : {info['preuve_indicative']} (ne prouve pas seul l'exhaustivité)")
+    if resume["magasins_non_verifies"]:
+        print("  Le plan de téléchargement ci-dessous couvre bougies et funding ; les autres trous restent "
+              "visibles ci-dessus et ne sont pas réputés comblés par ce rattrapage.")
+    print()
+
+
 def main(argv: list[str] | None = None) -> int:
     _flux_utf8()
     from hl_observer.ops import budget_ram as BR
@@ -389,11 +584,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--taches", default="",
                    help="limiter a ces taches (noms separes par des virgules)")
     p.add_argument("--plan", action="store_true",
-                   help="AFFICHER le plan et s'arreter : aucune requete ; seul le cache de couverture du coffre est ecrit")
+                   help="AFFICHER le plan, vérifier tout le catalogue SAFE et inventorier les magasins puis s'arrêter")
     p.add_argument("--sans-garde-memoire", action="store_true",
                    help="ne pas s'arreter sur une memoire critique (deconseille)")
     p.add_argument("--sans-scellement", action="store_true",
                    help="option historique conservée ; la certification du coffre est manuelle")
+    p.add_argument("--appel-par-certificateur", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--une-fois", action="store_true", default=True)
     a = p.parse_args(argv)
     root = Path(a.root)
@@ -404,6 +600,15 @@ def main(argv: list[str] | None = None) -> int:
           f"une tache a la fois ({RP.concurrence()})")
     print("=" * 88)
     print(f"  {BR.journal_memoire('memoire')}")
+
+    try:
+        audit_coffre = auditer_coffre_complet(root)
+        reference_audit = ecrire_audit_coffre(root, audit_coffre)
+    except OSError as exc:
+        print(f"[NO_GO] audit complet du coffre non conservé ({type(exc).__name__}); aucune requête de rattrapage lancée.")
+        return 4
+    resume_coffre = resume_audit_coffre(audit_coffre, reference_audit)
+    afficher_audit_coffre(audit_coffre)
 
     coins = coins_du_livre(root)
     # LE COFFRE FAIT FOI (22/11/2026). Le curseur dit ce qui a ete DEMANDE ; le coffre, ce que le
@@ -432,11 +637,18 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {len(coins)} coins suivis | {len(plan)} tache(s) a faire")
     afficher_plan(plan, debit=100.0)
     if not plan:
-        print("[rattrapage] tout est a jour : aucune requete a faire.")
-        ecrire_avancement(root, etat="A_JOUR", coins=len(coins), taches=[])
+        print("[rattrapage] bougies et funding : aucune requete manquante selon le curseur et le coffre local.")
+        if resume_coffre["cent_pour_cent_global"]:
+            etat_global = "A_JOUR"
+            print("[rattrapage] audit global du coffre : couverture complète prouvée.")
+        else:
+            etat_global = "COFFRE_A_VERIFIER"
+            print("[rattrapage] le coffre entier garde des trous ou magasins non prouvés ; voir l'audit ci-dessus.")
+        ecrire_avancement(root, etat=etat_global, coins=len(coins), taches=[], audit_coffre=resume_coffre)
         return 0
     if a.plan:
         print("[rattrapage] --plan : rien n'a ete lance.")
+        ecrire_avancement(root, etat="PLAN_SEUL", coins=len(coins), taches=plan, audit_coffre=resume_coffre)
         return 0
 
     obtenu, mot = prendre_le_verrou(root)
@@ -505,7 +717,8 @@ def main(argv: list[str] | None = None) -> int:
                   flush=True)
             ecrire_avancement(root, etat="EN_COURS", coins=len(coins), tache=ligne["nom"],
                               rang=rang, total=len(reparti),
-                              taches=[{"nom": x["nom"], "budget_s": x["budget_s"]} for x in reparti])
+                              taches=[{"nom": x["nom"], "budget_s": x["budget_s"]} for x in reparti],
+                              audit_coffre=resume_coffre)
             commande = commande_pour(ligne["nom"], tache.serie, root=root,
                                      budget_s=ligne["budget_s"],
                                      profondeur_jours=a.profondeur_jours)
@@ -569,12 +782,13 @@ def main(argv: list[str] | None = None) -> int:
     scellement: dict[str, Any] = {"fait": False, "note": ""}
     _on_scelle, scellement["note"] = decider_scellement(
         faits, sans_scellement=a.sans_scellement, interrompu=(arret == "CTRL_C"),
+        appele_par_certificateur=a.appel_par_certificateur,
     )
     if scellement["note"] and not scellement["fait"]:
         print(f"  coffre : {scellement['note']}")
     ecrire_avancement(root, etat=(arret or "FINI"), coins=len(coins), taches=faits,
                       gagnes_jours_coins=gagnes, restant_jours_coins=restant,
-                      scellement=scellement, journal=str(journal))
+                      scellement=scellement, journal=str(journal), audit_coffre=resume_coffre)
     print(f"  journal : {journal}")
     return 130 if arret == "CTRL_C" else 0
 

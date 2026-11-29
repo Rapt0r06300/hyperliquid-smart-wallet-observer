@@ -6,7 +6,7 @@ Verrouille :
 - les verdicts de scellement (SCELLE, EN_COURS, A_SCELLER) se lisent dans l'état du certificateur ;
 - une session archivée APRÈS la règle de l'archiveur est scellée par construction ; AVANT et sans trace : A_PROUVER ;
 - une archive compressée par blocs est reconnue scellée par son index, sans décompression ;
-- les magasins ne sont pas parcourus fichier par fichier (vitesse) mais sont déclarés ;
+- les magasins physiques sont inventoriés et rapprochés de leurs index ;
 - le recensement n'utilise PAS la découverte du certificateur (sinon 100 % par construction) ;
 - ``--recensement`` fait sceller une donnée oubliée et la couverture remonte à 100 %.
 """
@@ -307,6 +307,322 @@ def test_recus_des_magasins_restent_distincts_de_la_preuve_d_exhaustivite(tmp_pa
     assert magasins["runtime/data/market_ticks"]["recu_statut"] == "VERIFICATION_PARTIELLE"
     catalogue.write_text('{"nouveau": true}', encoding="utf-8")
     assert R.recenser(tmp_path)["magasins_non_verifies"]["catalog"]["recu_statut"] == "CATALOGUE_NON_PROUVE_COURANT"
+
+
+def _catalogue_partitionne(root: Path) -> Path:
+    from hl_observer.dataset.partitioned_data_index import partition_index
+
+    catalogue = root / "catalog/DATA_INDEX.json"
+    catalogue.parent.mkdir(parents=True, exist_ok=True)
+    plan, parts = partition_index({"schema": "hypersmart.data_index.v1", "shards": [
+        {"dataset_id": "fixture-1", "quality_status": "SAFE", "family": "fills"},
+        {"dataset_id": "fixture-2", "quality_status": "PARTIAL", "family": "book_l2"},
+    ]})
+    catalogue.write_text(json.dumps(plan), encoding="utf-8")
+    for relative, data in parts.items():
+        destination = catalogue.parent / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    return catalogue
+
+
+def test_catalogue_safe_complet_verifie_toutes_les_partitions_et_identites(tmp_path):
+    catalogue = _catalogue_partitionne(tmp_path)
+    progress = []
+
+    rapport = R.recenser(tmp_path, progress_callback=progress.append)
+
+    assert rapport["catalogue_safe"]["statut"] == "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES"
+    assert rapport["catalogue_safe"]["partitions_vérifiées"] == 1
+    assert rapport["catalogue_safe"]["lignes_vérifiées"] == 2
+    assert rapport["catalogue_safe"]["qualité"] == {"PARTIAL": 1, "SAFE": 1}
+    assert any(item.get("stage") == "CATALOGUE_SAFE" for item in progress)
+    assert len(rapport["catalogue_safe"]["sha256_data_index"]) == 64
+    assert catalogue.is_file()
+
+
+def test_catalogue_safe_corrompu_ne_peut_pas_etre_declare_complet(tmp_path):
+    catalogue = _catalogue_partitionne(tmp_path)
+    index = json.loads(catalogue.read_text(encoding="utf-8"))
+    partition = catalogue.parent / index["partitions"][0]["path"]
+    partition.write_bytes(partition.read_bytes() + b" ")
+
+    rapport = R.recenser(tmp_path)
+
+    assert rapport["catalogue_safe"]["statut"] == "ÉCHEC_VÉRIFICATION_CATALOGUE"
+    assert "PARTITION_PARITY_SIZE_MISMATCH" in rapport["catalogue_safe"]["erreur"]
+    assert rapport["cent_pour_cent"] is False
+    assert rapport["couverture_globale_pct"] is None
+
+
+def test_index_local_signale_tous_les_shards_absents_et_physiques_non_indexes(tmp_path):
+    import gzip
+
+    store = tmp_path / "runtime/coffre_certifie/local/shards/fills"
+    bon = store / "good.jsonl.gz"
+    orphan = store / "orphan.jsonl.gz"
+    bon.parent.mkdir(parents=True)
+    bon_bytes = gzip.compress(b'{"coin":"BTC"}\n', mtime=0)
+    bon.write_bytes(bon_bytes)
+    orphan.write_bytes(gzip.compress(b'{"coin":"ETH"}\n', mtime=0))
+    index_path = tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    missing = "runtime/coffre_certifie/local/shards/fills/missing.jsonl.gz"
+    index_path.write_text(json.dumps({"shards": [
+        {"shard": bon.relative_to(tmp_path).as_posix(), "octets": len(bon_bytes),
+         "sha256": hashlib.sha256(bon_bytes).hexdigest()},
+        {"shard": missing, "octets": 7, "sha256": "a" * 64},
+    ], "shards_remplaces": []}), encoding="utf-8")
+
+    rapport = R.recenser(tmp_path, verifier_sha=True)
+    local = rapport["magasins_non_verifies"]["runtime/coffre_certifie/local"][
+        "inventaire_physique"]["réconciliation_local_index"]
+
+    assert local["shards_actifs"] == 2
+    assert local["shards_physiques"] == 2
+    assert local["shards_actifs_absents"] == 1
+    assert local["shards_physiques_non_indexés"] == 1
+    assert local["sha_vérifiés"] == 1
+    assert local["statut"] == "ÉCARTS_PHYSIQUES_DÉTECTÉS"
+    assert local["exemples_absents"] == [missing]
+    assert local["exemples_non_indexés"] == [orphan.relative_to(tmp_path).as_posix()]
+
+
+def _reçus_alinasync_fixture(root, catalog_sha):
+    import hashlib
+
+    recovery = root / "runtime/recovery/full"
+    recovery.mkdir(parents=True)
+    restore = {
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "status": "REPLAY_READY_COMPLETE",
+        "classification": {
+            "materialization_complete": True, "failures": [],
+            "usable_shards": 2, "usable_bytes": 200,
+        },
+        "catalog_verification": {"source_index_sha256": catalog_sha},
+    }
+    restore_bytes = json.dumps(restore, sort_keys=True).encode()
+    (recovery / "RESTORE_REPORT.json").write_bytes(restore_bytes)
+    unpack = {
+        "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
+        "physical_jsonl_available": True, "replay_read_mode": "JSONL",
+        "catalog_index_sha256": catalog_sha, "certified_shards": 2,
+        "unpacked_shards": 2, "unpack_scope": "COPY_VAULT_ONLY",
+        "restore_report_sha256": hashlib.sha256(restore_bytes).hexdigest(),
+    }
+    (recovery / "UNPACK_REPORT.json").write_text(json.dumps(unpack), encoding="utf-8")
+    return {
+        "safe_gzip_fichiers": 2, "safe_gzip_octets": 200, "safe_gzip_partiels": 0,
+        "jsonl_fichiers": 2, "preuves_fichiers": 2, "jsonl_sans_preuve": 0,
+        "preuves_sans_jsonl": 0, "fichiers_partiels": 0,
+    }
+
+
+def test_alinasync_reçus_sont_lies_au_catalogue_et_entre_eux(tmp_path):
+    catalog_sha = "a" * 64
+    physical = _reçus_alinasync_fixture(tmp_path, catalog_sha)
+    catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+               "sha256_data_index": catalog_sha}
+
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_LIE_PRESENCE_SEULEMENT"
+    restore = tmp_path / "runtime/recovery/full/RESTORE_REPORT.json"
+    restore.write_bytes(restore.read_bytes() + b" ")
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_CHAINE_DE_RECUS_ROMPUE"
+
+
+def test_alinasync_refuse_reçu_catalogue_perime_et_sorties_non_paritaires(tmp_path):
+    catalog_sha = "a" * 64
+    physical = _reçus_alinasync_fixture(tmp_path, catalog_sha)
+    catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+               "sha256_data_index": "b" * 64}
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"
+
+    catalog["sha256_data_index"] = catalog_sha
+    physical["preuves_fichiers"] = 1
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES"
+
+
+def test_alinasync_seal_only_ne_confond_pas_sceaux_et_jsonl_physiques(tmp_path):
+    catalog_sha = "a" * 64
+    _reçus_alinasync_fixture(tmp_path, catalog_sha)
+    unpack_path = tmp_path / "runtime/recovery/full/UNPACK_REPORT.json"
+    unpack = json.loads(unpack_path.read_text(encoding="utf-8"))
+    unpack.update({
+        "status": "SAFE_SEAL_CERTIFICATION_COMPLETE", "mode": "SEAL_ONLY",
+        "physical_jsonl_available": False, "replay_read_mode": "GZIP_STREAM",
+    })
+    unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
+    catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+               "sha256_data_index": catalog_sha}
+    physical = {
+        "safe_gzip_fichiers": 2, "safe_gzip_octets": 200, "safe_gzip_partiels": 0,
+        "jsonl_fichiers": 0, "preuves_fichiers": 2, "jsonl_sans_preuve": 0,
+        "preuves_sans_jsonl": 2, "fichiers_partiels": 0,
+    }
+
+    report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
+    assert report["statut"] == "ALINASYNC_LIE_GZIP_EN_FLUX"
+
+    physical["jsonl_fichiers"] = 1
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] == \
+        "ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES"
+
+
+def test_alinasync_refuse_ecart_de_shards_safe_compresses_physiques(tmp_path):
+    catalog_sha = "a" * 64
+    physical = _reçus_alinasync_fixture(tmp_path, catalog_sha)
+    catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+               "sha256_data_index": catalog_sha}
+
+    physical["safe_gzip_fichiers"] = 1
+    report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
+
+    assert report["statut"] == "ALINASYNC_SHARDS_PHYSIQUES_NON_RECONCILIES"
+
+
+def test_audit_physique_rattrapage_compte_jsonl_preuves_et_partiels_alinasync(tmp_path):
+    unpacked = tmp_path / "runtime/recovery/full/usable/unpacked/release"
+    unpacked.mkdir(parents=True)
+    materialized = tmp_path / "runtime/recovery/full/usable/shards/release"
+    materialized.mkdir(parents=True)
+    (materialized / "safe.jsonl.gz").write_bytes(b"compressed")
+    (materialized / "pending.jsonl.gz.partial").write_bytes(b"partial")
+    one = b'{"x":1}\n'
+    (unpacked / "one.jsonl").write_bytes(one)
+    (unpacked / "one.jsonl.alina.json").write_text(json.dumps({
+        "schema": "alina.safe_jsonl_proof.v1",
+        "compressed_sha256": "a" * 64,
+        "jsonl_sha256": hashlib.sha256(one).hexdigest(),
+        "jsonl_bytes": len(one),
+    }), encoding="utf-8")
+    (unpacked / "orphan.jsonl").write_bytes(b'{"x":2}\n')
+    (unpacked / "pending.partial").write_bytes(b"partial")
+    magasins = {"runtime/recovery": {}}
+
+    erreurs = R._auditer_magasins_physiques(
+        tmp_path, magasins, verifier_sha=False, max_listes=10, progress_callback=None,
+    )
+
+    assert erreurs == 0
+    physical = magasins["runtime/recovery"]["inventaire_physique"]["sorties_alinasync"]
+    assert physical["jsonl_fichiers"] == 2
+    assert physical["preuves_fichiers"] == 1
+    assert physical["jsonl_sans_preuve"] == 1
+    assert physical["preuves_sans_jsonl"] == 0
+    assert physical["fichiers_partiels"] == 1
+    assert physical["jsonl_octets"] == 16
+    assert physical["preuves_invalides"] == 0
+    assert physical["jsonl_octets_incoherents"] == 0
+    assert physical["safe_gzip_fichiers"] == 1
+    assert physical["safe_gzip_octets"] == len(b"compressed")
+    assert physical["safe_gzip_partiels"] == 1
+
+
+def test_audit_alinasync_refuse_un_recu_physique_malforme(tmp_path):
+    unpacked = tmp_path / "runtime/recovery/full/usable/unpacked/release"
+    unpacked.mkdir(parents=True)
+    content = b'{"event":"verified"}\n'
+    shard = unpacked / "dataset.jsonl"
+    shard.write_bytes(content)
+    (unpacked / "dataset.jsonl.alina.json").write_text(
+        json.dumps({
+            "schema": "alina.safe_jsonl_proof.v1",
+            "compressed_sha256": "invalide",
+            "jsonl_sha256": "b" * 64,
+            "jsonl_bytes": len(content) + 1,
+        }),
+        encoding="utf-8",
+    )
+    magasins = {"runtime/recovery": {}}
+
+    erreurs = R._auditer_magasins_physiques(
+        tmp_path, magasins, verifier_sha=False, max_listes=10, progress_callback=None,
+    )
+
+    physical = magasins["runtime/recovery"]["inventaire_physique"]["sorties_alinasync"]
+    assert erreurs >= 1
+    assert physical["preuves_invalides"] == 1
+
+
+def test_audit_alinasync_rehash_jsonl_sur_demande(tmp_path):
+    unpacked = tmp_path / "runtime/recovery/full/usable/unpacked/release"
+    unpacked.mkdir(parents=True)
+    content = b'{"event":"verified"}\n'
+    shard = unpacked / "dataset.jsonl"
+    shard.write_bytes(content)
+    (unpacked / "dataset.jsonl.alina.json").write_text(
+        json.dumps({
+            "schema": "alina.safe_jsonl_proof.v1",
+            "compressed_sha256": "a" * 64,
+            "jsonl_sha256": hashlib.sha256(content).hexdigest(),
+            "jsonl_bytes": len(content),
+        }),
+        encoding="utf-8",
+    )
+    shard.write_bytes(b'{"event":"tampered"}\n')  # même taille : le contrôle de taille seul ne suffit pas
+    magasins = {"runtime/recovery": {}}
+
+    erreurs = R._auditer_magasins_physiques(
+        tmp_path, magasins, verifier_sha=True, max_listes=10, progress_callback=None,
+    )
+
+    physical = magasins["runtime/recovery"]["inventaire_physique"]["sorties_alinasync"]
+    assert erreurs == 1
+    assert physical["jsonl_sha_differents"] == 1
+
+
+def test_recensement_ne_cache_pas_les_liens_symboliques_non_parcourus(tmp_path, monkeypatch):
+    class FakeSymlinkEntry:
+        name = "external-link"
+
+        @staticmethod
+        def is_symlink():
+            return True
+
+    class FakeScandir:
+        def __init__(self):
+            self.entries = iter([FakeSymlinkEntry()])
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self.entries)
+
+        @staticmethod
+        def close():
+            pass
+
+    runtime_data = tmp_path / "runtime/data"
+    runtime_data.mkdir(parents=True)
+    scandir_reel = R.os.scandir
+
+    def scandir_avec_lien(path):
+        if Path(path) == runtime_data:
+            return FakeScandir()
+        return scandir_reel(path)
+
+    monkeypatch.setattr(R.os, "scandir", scandir_avec_lien)
+
+    report = R.recenser(tmp_path)
+
+    assert report["complet"] is False
+    assert report["liens_symboliques_non_suivis"] == 1
+    assert report["echantillons_liens_symboliques"] == ["runtime/data/external-link"]
+
+
+def test_recensement_inclut_json_et_archives_parmi_les_donnees(tmp_path):
+    json_data = tmp_path / "unmapped/data.json"
+    archive = tmp_path / "unmapped/evidence.tar.gz"
+    json_data.parent.mkdir(parents=True)
+    json_data.write_text('{"records": [1, 2]}', encoding="utf-8")
+    archive.write_bytes(b"archive-placeholder")
+
+    report = R.recenser(tmp_path)
+
+    assert report["fichiers_de_donnees"] == 2
+    assert report["totaux"]["INCONNU"]["fichiers"] == 2
 
 
 def test_rapport_garde_l_ancien_recu_et_nettoie_son_temporaire_si_le_remplacement_echoue(tmp_path, monkeypatch):
