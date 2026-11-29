@@ -3,14 +3,14 @@
   "processed_assets": 2999,
   "progress": {
     "certification_rejected": 2338,
-    "definitive_rejects": 768,
+    "definitive_rejects": 784,
     "eta_available": false,
     "eta_seconds": null,
-    "known_scope_candidate_total": 1046,
-    "known_scope_processed": 558,
-    "progress_percent_known_scope": 53.34608,
+    "known_scope_candidate_total": 991,
+    "known_scope_processed": 612,
+    "progress_percent_known_scope": 61.755802,
     "reject_payloads_deleted": 0,
-    "remaining_candidates_known": 488,
+    "remaining_candidates_known": 379,
     "repair_attempts_unique": 2999,
     "repaired_safe": 0,
     "replay_verified": 661,
@@ -18,7 +18,7 @@
     "volume_analyzed_bytes": 2567338724,
     "volume_deleted_bytes": 0,
     "volume_recovered_bytes": 0,
-    "volume_rejected_bytes": 1666643115
+    "volume_rejected_bytes": 1701527496
   },
   "progress_by_filter": {
     "activeassetctx,capacity_tape,funding,funding_settlement,instrument_metadata,mark_price,open_interest,ticker": {
@@ -92,17 +92,17 @@
       "updated_this_run": 0
     },
     "grouped": {
-      "attempted_this_run": 72,
-      "candidate_total": 992,
+      "attempted_this_run": 54,
+      "candidate_total": 937,
       "failed_this_run": 0,
-      "github_run_id": "46203932557",
-      "processed_cumulative": 504,
-      "remaining": 488,
-      "source_commit": "b7d67115d483084f7331ee92a658ea089182bf2f",
-      "updated_this_run": 72
+      "github_run_id": "46319996615",
+      "processed_cumulative": 558,
+      "remaining": 379,
+      "source_commit": "69c37aa0d2cc9cd4ed9642ccf8a6d94221407528",
+      "updated_this_run": 54
     }
   },
-  "remaining_candidates_for_filter": 488,
+  "remaining_candidates_for_filter": 379,
   "results": {
     "binance-usdm-official-archive-trades-btcusdt-1789776000141-1789798765030-80d6b0a5dacb": {
       "asset_sha256": "80d6b0a5dacb433a2f84cae16cbfa3e37669856895f19cff98224476a7a274b7",
@@ -1479,7 +1479,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-0g-1791651825328-1791655323076-1f652c2bb1eb": {
       "asset_sha256": "1f652c2bb1ebc1c013a8a57149afee2a202bc020f018e6da622965903c4ca7f6",
@@ -2477,7 +2477,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-anime-1791667759589-1791671255685-e7b51257d2fb": {
       "asset_sha256": "e7b51257d2fb1cba0d46fd1b5126ca239d740dd37c80fcfc32e4e3432c4d8fd0",
@@ -2820,7 +2820,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-apt-1791646379697-1791647589808-0dbcfcfe52cf": {
       "asset_sha256": "0dbcfcfe52cfba4c8851355f994a87a24dc98e48797dfb52ddb94d43b54d95be",
@@ -2843,7 +2843,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-apt-1791647589829-1791648517496-2294aade9a7d": {
       "asset_sha256": "2294aade9a7d6174da37b8e7f1bac05619615b20e3c3171086e2f91d4943d4ed",
@@ -2866,7 +2866,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-apt-1791648517881-1791648966289-281b51ba893a": {
       "asset_sha256": "281b51ba893a992318b0b68dd858b61355f55295c37cb66d56ffa544a618ff79",
@@ -3550,7 +3550,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-ar-1791651890066-1791655382076-acc6a70db1ed": {
       "asset_sha256": "acc6a70db1ed5858e932173cbdd5a2ebc86660049f5cd6984002bc713bea450e",
@@ -4144,7 +4144,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-axs-1791651825329-1791654107121-fa647fe9eb4b": {
       "asset_sha256": "fa647fe9eb4bedbb29289f60263a68e63bf29b4ef07d88438ff30d04c6f85bb2",
@@ -4804,7 +4804,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-bera-1791667732211-1791671226087-cea4b52bb9bf": {
       "asset_sha256": "cea4b52bb9bf92bffc3fad8ef3ec950290f7f96e884e99b80f8143717cdb2f14",
@@ -7006,6 +7006,8 @@
       "invalid_record_count": 551,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 1,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9590,
@@ -7015,7 +7017,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-dot-1791646238345-1791647168521-1dafd9737e68": {
       "asset_sha256": "1dafd9737e6817eeaf168695908a976ef8c78f9cec7ac9c7e38d9910e0528125",
@@ -7027,6 +7029,8 @@
       "invalid_record_count": 541,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 0,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9582,
@@ -7036,7 +7040,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-dot-1791647168545-1791647921645-a902db384956": {
       "asset_sha256": "a902db38495696bfa3d2fad4280eb306bf3e0b0f26b47c4e088595d78f241401",
@@ -7048,6 +7052,8 @@
       "invalid_record_count": 545,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 2,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9583,
@@ -7057,7 +7063,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-dot-1791647921724-1791648704665-578cb3c6a56e": {
       "asset_sha256": "578cb3c6a56ed82df2638a717c29f891dfede0b484e89a7400af7dff756029c2",
@@ -7069,6 +7075,8 @@
       "invalid_record_count": 531,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 3,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9582,
@@ -7078,7 +7086,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-dot-1791653804161-1791654725867-438f7bf4c7ce": {
       "asset_sha256": "438f7bf4c7ce6d6113cc6227008ccbb8a5e67e8fa321e1845fe931dae30c9016",
@@ -7398,7 +7406,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-eigen-1791647582401-1791648966273-ffdeb16695a7": {
       "asset_sha256": "ffdeb16695a71da8677f0f27a9f691136b08783724ac556bd54d0c22b1abcea9",
@@ -8442,7 +8450,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-ethfi-1791647022825-1791648396825-16540c2c795a": {
       "asset_sha256": "16540c2c795a8f3535d8bd57fbfbd5a93c41084b6b2062d60b98494d21559f9e",
@@ -8465,7 +8473,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-ethfi-1791653637102-1791655323003-814c82f8888e": {
       "asset_sha256": "814c82f8888ea3f613b5c699fca282630964be0a1b019be81edf5538ef7543f1",
@@ -9543,7 +9551,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-hmstr-1791645435298-1791648927191-c35e63a04c3b": {
       "asset_sha256": "c35e63a04c3b71d899e02c76efdbbf5f7553b46b79655216972142c2368fc282",
@@ -9790,7 +9798,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-init-1791651825331-1791654454151-eff1d0667508": {
       "asset_sha256": "eff1d06675084602714329300277a03991ac5c979ac215f8f1d4672682b566fb",
@@ -10087,7 +10095,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-inj-1791646942834-1791648784043-206f4c63170d": {
       "asset_sha256": "206f4c63170d9ea05cd6c3b651dce0d76628bfd304963be882c0c898dac2a25a",
@@ -10110,7 +10118,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-inj-1791648784142-1791648966152-71a37764b93c": {
       "asset_sha256": "71a37764b93c522af258652f6173c9b2a70beaec13f61f8dfc316d0a5fe5c9e4",
@@ -10685,6 +10693,8 @@
       "invalid_record_count": 408,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 2,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 6336,
@@ -10694,7 +10704,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-kaito-1791651786503-1791655277504-fe7c7f0c21b9": {
       "asset_sha256": "fe7c7f0c21b9cb10f5d388f2b8cc0762add3d44d2b3d3650697d14ccddf9eb9f",
@@ -10943,7 +10953,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-linea-1791651825331-1791655322333-acab3fdee9f9": {
       "asset_sha256": "acab3fdee9f9da3edbc53452f61d2d5e8b9e4cb841661e6784881b90a55c774a",
@@ -11734,7 +11744,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-met-1791647585456-1791648236574-d03226122b6e": {
       "asset_sha256": "d03226122b6e7bf5d8bc6737642f59e65491db1dafa992060faf71ffde5e3c2c",
@@ -11757,7 +11767,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-met-1791648236656-1791648972675-37cd958699ff": {
       "asset_sha256": "37cd958699ff404e4d4c6836138ec708ee336e66d585903dfac9f08b95789d64",
@@ -12763,6 +12773,8 @@
       "invalid_record_count": 508,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 1,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9575,
@@ -12772,7 +12784,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-move-1791415371454-1791418869690-447b037b8680": {
       "asset_sha256": "447b037b8680cd857bf993975943c1fd05aa369debdc6e18666671b91ce3ac3b",
@@ -13649,7 +13661,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-op-1791646205949-1791646981905-576c728eb098": {
       "asset_sha256": "576c728eb098de0a4f3f39ff1cea8a6a4e139c5cb9fce36172ce4ace766ae4c3",
@@ -13672,7 +13684,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-op-1791646981970-1791647982525-3f0edab03baa": {
       "asset_sha256": "3f0edab03baa7c33cd8719d1a573d14719cb4281bcf9f9b13b03d2e3ddcfc52f",
@@ -13695,7 +13707,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-op-1791647982627-1791648855774-75d94cf397f8": {
       "asset_sha256": "75d94cf397f809e054c3f0a4ca7e818ba4868cc3514e826a6245c85324f0ad48",
@@ -13718,7 +13730,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-op-1791657238591-1791657916456-e069ce81260e": {
       "asset_sha256": "e069ce81260e6efbc6f421cd44ec69e29fedda3cfb1ca00da7f23c1b1ce34d82",
@@ -14421,7 +14433,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-pengu-1791646827335-1791648654488-33bbc1e7b016": {
       "asset_sha256": "33bbc1e7b016209a2b4873ec44ce7a0bab658705f2082954e4591b44328eacd3",
@@ -14444,7 +14456,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-pengu-1791648654571-1791648966308-98a695d6611a": {
       "asset_sha256": "98a695d6611a660b84b505306408a0c9ed3c5926b943189db06131b8373b7423",
@@ -15153,7 +15165,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-pyth-1791647639284-1791648972670-91ab0b5cab58": {
       "asset_sha256": "91ab0b5cab589ca21c8c8849212b1f6e9bc6ae34c3c608d2e8eab21dcfd13ab0",
@@ -15714,6 +15726,8 @@
       "invalid_record_count": 608,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 4,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9623,
@@ -15723,7 +15737,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-s-1791648804221-1791648922524-be28f026b5f2": {
       "asset_sha256": "be28f026b5f2365a1923731951d732acd2f358678bba799ff98b208094cd7b88",
@@ -16525,6 +16539,8 @@
       "invalid_record_count": 554,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 1,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9593,
@@ -16534,7 +16550,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-sand-1791646930307-1791647676807-f85b7337d390": {
       "asset_sha256": "f85b7337d390221c3ff6cc247acf06017cb34dea66699bded71bb786560a2c28",
@@ -16546,6 +16562,8 @@
       "invalid_record_count": 567,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 1,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9577,
@@ -16555,7 +16573,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-sand-1791647677116-1791648431520-0f22c99aa5f0": {
       "asset_sha256": "0f22c99aa5f07718ecd124a5af9df94c3d72c146eb714c98ba635436d403d10b",
@@ -16567,6 +16585,8 @@
       "invalid_record_count": 596,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 3,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 9577,
@@ -16576,7 +16596,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-sand-1791648431611-1791648922520-247810f24889": {
       "asset_sha256": "247810f2488979c45cad1ce66ba6fa3150115994a96c409f63f99fbe4d981518",
@@ -17915,7 +17935,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791645946264-1791646416987-4c29719b9940": {
       "asset_sha256": "4c29719b994022b517947feccb115038f74f711541792e0da6d0d3891d72d867",
@@ -17938,7 +17958,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791646417028-1791646907247-996e28d10307": {
       "asset_sha256": "996e28d103075bd9e7a84fad92c180ba0f96c8e3029de87d9e8bb72f0b5d8c37",
@@ -17961,7 +17981,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791646907329-1791647549163-5a3e138a9008": {
       "asset_sha256": "5a3e138a90084625f26eccd318583b263454b6db4fb5a107793eaf4f5d0d76ea",
@@ -17984,7 +18004,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791647549194-1791648235261-c6d6b416255b": {
       "asset_sha256": "c6d6b416255b2f3d734eb568ba6e9c08fd8f31cd64c5efa82668e9a1af2acbb4",
@@ -18007,7 +18027,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791648235509-1791648860425-320e4c5ff4c0": {
       "asset_sha256": "320e4c5ff4c042f0c046ee06fa9a6e0c83c959ab89c1624133cfb849d1f5f1cb",
@@ -18030,7 +18050,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-strk-1791648860760-1791648966265-74a686c5761b": {
       "asset_sha256": "74a686c5761b47c3fbd8084b2bd1f5b266d9f2bc3f630b2280339a35c857ebb2",
@@ -19237,7 +19257,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-stx-1791648503664-1791648972750-ae462770e09f": {
       "asset_sha256": "ae462770e09fc4c46984ccf32006f1028cdeeee5138e9bfb847f7b40bd0f3acc",
@@ -19959,7 +19979,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-tia-1791646470179-1791647533549-23d7439042e8": {
       "asset_sha256": "23d7439042e80d80c80f7f45378589ff13da5fd2cfc09782db5d6fc9df4905aa",
@@ -19982,7 +20002,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-tia-1791647533567-1791648102673-7614aa1770da": {
       "asset_sha256": "7614aa1770dac3b2220e28d1cb4b6f77d3738982ff37e3d0b525ba9be29e6a00",
@@ -20005,7 +20025,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-tia-1791648102773-1791648750172-b104c56161dd": {
       "asset_sha256": "b104c56161dd67426ab6c72d2f7d88ddaf9df5c977aec0a045491a7803aaece1",
@@ -20028,7 +20048,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-tia-1791652096489-1791653217985-72cad9d08dd5": {
       "asset_sha256": "72cad9d08dd5f0108c69b762159b5037644976665ba4c47dc8e55a5aafb3041b",
@@ -22008,6 +22028,8 @@
       "invalid_record_count": 274,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 1,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 5683,
@@ -22017,7 +22039,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wct-1791651778795-1791655274384-914a56ed37d9": {
       "asset_sha256": "914a56ed37d9eeb3c2a8c2bb566a06df3517249822baf6767b82fc6d873171fa",
@@ -22563,7 +22585,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wld-1791646008511-1791646548901-4a6b2d7d2e58": {
       "asset_sha256": "4a6b2d7d2e58881b85db88504dc1be47318e703f06f340f8c6d399aa563cb8c4",
@@ -22586,7 +22608,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wld-1791646548951-1791647143278-0d2a30b60ab4": {
       "asset_sha256": "0d2a30b60ab4910486c366d98f5f6142cb35eefd20d61a594e219994246a942d",
@@ -22609,7 +22631,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wld-1791647143650-1791647992619-9627ea4f207d": {
       "asset_sha256": "9627ea4f207dc951acb270d9a8db963a61d06142119e8effed46bf8e3f34fa99",
@@ -22632,7 +22654,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wld-1791647992668-1791648751302-d52cbaa72d41": {
       "asset_sha256": "d52cbaa72d41cc027d4ccb464563646fc63250c9f1f41e84e59489bd6a237795",
@@ -22655,7 +22677,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-wld-1791648751397-1791648966292-4a80a8777a02": {
       "asset_sha256": "4a80a8777a0200e8a5a8c068bd2c9566d5e80cae25a72af5414e4849d9beb290",
@@ -23749,7 +23771,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-zeta-1791645435243-1791648913004-6862c77bad8b": {
       "asset_sha256": "6862c77bad8b6c1cbef74f2f8db06ffd7f6735e180fec83ebe9f337e5d557d33",
@@ -23772,7 +23794,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-zeta-1791651883189-1791655380508-6e2aae0a1b9c": {
       "asset_sha256": "6e2aae0a1b9c05462adf8ca56bff186cc9ba7faef8265798edb51e03f6db17e0",
