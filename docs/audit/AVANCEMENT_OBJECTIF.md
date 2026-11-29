@@ -1002,3 +1002,31 @@ Chiffrage sur le passé (154 semaines, coins couvrables du gel : HYPE, BTC, ETH,
 
 - L'écart se referme, lentement et de peu : **2 à 4 bps en un quart d'heure**, contre 9 bps de frais plus 2,8 bps d'écart achat-vente. Rien à traiter, et comme filtre d'entrée d'une copie le gain serait du même ordre (quelques bps), déjà couvert par l'idée 54.
 - À refaire quand il y aura plus de 5 jours communs ; le magasin se complète maintenant seul chaque jour.
+
+### 29/11, 22:39 — carnet d'Hyperliquid à la minute, 317 coins (idées 41 et 79) : rien (`tools/pistes_carnet.py`, `PISTES_CARNET.json`)
+
+| Idée | Mesure | Verdict |
+|---|---|---|
+| 79 — déséquilibre du carnet (un côté domine nettement au meilleur prix), 619 560 minutes | de milieu à milieu : **+0,6 bps à 1 min (t 9,1)**, +1,0 à 5 min ; aux vrais prix : **−15 bps (t −23)** | L'effet existe mais vaut vingt fois moins que le coût |
+| 41 — copier quand l'écart achat-vente est bas, 89 507 entrées | net réel à 4 h : −9,2 bps sous la médiane du coin, −5,5 au-dessus | Aucun avantage à attendre un écart bas |
+
+- Écart achat-vente médian sur Hyperliquid : 5,4 bps tous coins confondus ; 1,2 bps à l'instant où les leaders traitent (ils traitent surtout des coins liquides).
+- Avec l'écart réellement mesuré à la décision, la copie à 4 h perd 5 à 9 bps au lieu des 13 à 22 du coût forfaitaire : toujours négatif.
+
+### 29/11, 22:39 — y a-t-il une vraie dispersion d'habileté entre leaders ? Oui à 24 h, trop peu pour conclure ; test EN AVANT gelé (`tools/habilete_des_leaders.py`, `HABILETE_DES_LEADERS.json`, `HABILETE_GEL.json`)
+
+Mesure directe pour toutes les idées « choisir les bons leaders » (99, 100, 101, 103, 104, 30, 31, 33, 34) : modèle à effets aléatoires sur le rendement brut d'une copie, par leader, marché du jour retiré.
+
+| | À 4 h | À 24 h |
+|---|---:|---:|
+| Leaders notés (au moins 10 jours) | 182 | 176 |
+| Dispersion observée / bruit de mesure typique | 28,7 / 15,2 bps | 70,7 / 42,1 bps |
+| **Vraie dispersion** (sens du marché retiré) | 5,5 bps (p 0,02) | **18,4 bps (p 0,0001)** |
+| Meilleur leader observé → sa meilleure estimation honnête | +204 → +4 bps | +225 → +19 bps |
+| Leaders dont l'habileté estimée dépasse le coût (12,4 bps) | **0** | **6** |
+| Tenue d'une moitié de la période à l'autre (27 leaders) | écart +27 bps (t 1,2) | écart +55 bps (t 1,1) |
+
+- À 4 h, c'est tranché : le meilleur leader, une fois le bruit retiré, ne vaut pas le coût d'une copie.
+- **À 24 h, c'est la première piste de la journée qui ne meurt pas tout de suite** : la dispersion est réelle et survit au contrôle « il vendait pendant la baisse ». Mais 27 leaders seulement permettent de vérifier qu'elle dure, et le résultat (t 1,1) ne suffit pas. Critère déclaré non rempli.
+- **Décision : test en avant, écrit une seule fois aujourd'hui.** `HABILETE_GEL.json` fige le meilleur quart (44 leaders) et le pire quart. Le passage quotidien mesure ce que rend leur copie à 24 h, après coûts, sur les seuls jours postérieurs. Jugement après 30 jours : candidate seulement si le net des meilleurs est positif avec t ≥ 3.
+- **Ce dont ce test a besoin :** que la table des décisions du moteur de découverte continue de grandir (elle s'arrête au 28/11). Tant qu'elle n'est pas reconstruite, le suivi affiche « en attente de données ».
