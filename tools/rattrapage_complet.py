@@ -299,34 +299,27 @@ def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
 
 def decider_scellement(faits: list[dict[str, Any]], *, sans_scellement: bool,
                        interrompu: bool = False) -> tuple[bool, str]:
-    """``(on_scelle, pourquoi_pas)``. Decision isolee de main() pour etre verifiable seule."""
+    """Le rattrapage conserve les données sur disque; le Certificateur reste un geste manuel."""
     if interrompu:
-        # Celui qui vient d'appuyer sur Ctrl+C ne doit pas se retrouver a attendre un scellage de
-        # plusieurs minutes. Les donnees sont sur le disque ; on DIT ou elles en sont.
-        return False, ("Ctrl+C : scellage non lance. Les donnees ecrites sont sur le disque ; la "
-                       "campagne les scelle dans les 30 min si elle tourne, sinon lance "
-                       "« Certificateur Coffre Fort.cmd »")
+        return False, ("Ctrl+C : aucune certification automatique. Les données restent sur disque ; "
+                       "double-clique sur « Certificateur Coffre Fort.cmd » quand tu le souhaites.")
     if sans_scellement:
-        return False, "--sans-scellement : le certificateur scelle juste apres"
+        return False, ("--sans-scellement est conservé pour compatibilité ; la certification est "
+                       "toujours manuelle via « Certificateur Coffre Fort.cmd ».")
     if not any(x.get("servie") for x in faits):
         return False, "aucune tache servie : rien de neuf a sceller"
-    return True, ""
+    return False, ("rattrapage terminé ; les données restent sur disque et ne sont pas perdues. "
+                   "Double-clique sur « Certificateur Coffre Fort.cmd » pour les certifier.")
 
 
 def sceller_le_coffre(root: Path, *, journal: Path | None = None,
                      surveiller_memoire: bool = True) -> dict[str, Any]:
-    """Faire ENTRER au coffre-fort ce que ce passage vient d'ecrire.
+    """Effectuer explicitement une passe du Certificateur, sans programmation périodique.
 
-    POURQUOI C'EST ICI ET PAS AILLEURS. Le coffre certifie est le seul magasin que lisent le labo
-    et le moteur : une donnee ecrite dans ``runtime/history`` et non scellee leur est INVISIBLE,
-    quelle que soit sa taille. La campagne scelle bien toutes les 30 minutes (collecteur
-    « coffre-certificateur »), mais seulement PENDANT QU'ELLE TOURNE. Un rattrapage lance
-    collecteurs fermes — ou dont la fenetre se ferme en cours de route, comme le 15/11 a 21 h 32 —
-    laissait donc ses milliers de jours-coins dehors, jusqu'a ce que quelqu'un relance la campagne.
-
-    Le scellage est INCREMENTAL : il reprend au dernier saut de ligne complet et ne rescelle pas ce
-    qui l'est deja. Le faire une fois de trop ne coute presque rien ; ne pas le faire coute toute
-    la donnee du passage.
+    Cette fonction est conservée pour compatibilité avec les intégrations manuelles. Le rattrapage
+    lui-même ne l'appelle plus : les données restent sur disque et l'utilisateur choisit quand
+    double-cliquer sur ``Certificateur Coffre Fort.cmd``. La certification incrémentale reprend
+    aux frontières complètes et préserve les lots déjà validés en cas d'interruption.
     """
     outil = str(RACINE / "tools" / "sceller_coffre_local.py")
     commande = [sys.executable, "-X", "utf8", outil, "--root", str(root)]
@@ -400,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sans-garde-memoire", action="store_true",
                    help="ne pas s'arreter sur une memoire critique (deconseille)")
     p.add_argument("--sans-scellement", action="store_true",
-                   help="ne pas sceller au coffre a la fin (le certificateur scelle juste apres)")
+                   help="option historique conservée ; la certification du coffre est manuelle")
     p.add_argument("--une-fois", action="store_true", default=True)
     a = p.parse_args(argv)
     root = Path(a.root)
@@ -573,31 +566,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {BR.journal_memoire('memoire')}")
     if arret:
         print(f"  ARRET : {arret} — le passage suivant reprendra ici.")
-    # LE COFFRE EST LE MAGASIN PRINCIPAL : une donnee non scellee n'existe pas pour le labo
-    # ni pour le moteur. On scelle donc ici, et pas « plus tard quand la campagne tournera ».
     scellement: dict[str, Any] = {"fait": False, "note": ""}
-    on_scelle, pourquoi_pas = decider_scellement(faits, sans_scellement=a.sans_scellement,
-                                                 interrompu=(arret == "CTRL_C"))
-    if not on_scelle:
-        scellement["note"] = pourquoi_pas
-    else:
-        print()
-        print("SCELLEMENT AU COFFRE-FORT (le magasin que lit le labo)")
-        print("=" * 88)
-        bilan_coffre = sceller_le_coffre(root, journal=journal,
-                                         surveiller_memoire=not a.sans_garde_memoire)
-        scellement = {"fait": bilan_coffre["code"] == 0, "code": bilan_coffre["code"],
-                      "duree_s": bilan_coffre["duree_s"],
-                      "arret_memoire": bilan_coffre["arret_memoire"],
-                      "note": ""}
-        if bilan_coffre["code"] == 0:
-            print(f"[rattrapage] coffre a jour en {bilan_coffre['duree_s'] / 60:.0f} min : "
-                  "le labo et le moteur voient ces donnees.")
-        else:
-            scellement["note"] = (f"le scellage a rendu le code {bilan_coffre['code']} : ces "
-                                  "donnees restent HORS du coffre, donc invisibles pour le labo")
-            print(f"[rattrapage] ATTENTION — {scellement['note']}.")
-            print("             Relancer « Certificateur Coffre Fort.cmd » les fera entrer.")
+    _on_scelle, scellement["note"] = decider_scellement(
+        faits, sans_scellement=a.sans_scellement, interrompu=(arret == "CTRL_C"),
+    )
     if scellement["note"] and not scellement["fait"]:
         print(f"  coffre : {scellement['note']}")
     ecrire_avancement(root, etat=(arret or "FINI"), coins=len(coins), taches=faits,

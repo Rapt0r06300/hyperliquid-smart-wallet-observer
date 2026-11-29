@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
     if str(_p) not in sys.path:
@@ -66,7 +68,8 @@ def test_un_fichier_entierement_au_coffre_est_prouve_sans_rien_verser(tmp_path):
     assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
     assert not list((tmp_path / P.HISTOIRE).glob("*.jsonl.gz"))
     r = R.recenser(tmp_path)
-    assert "A_PROUVER" not in r["totaux"] and r["cent_pour_cent"]
+    assert "A_PROUVER" not in r["totaux"] and r["cent_pour_cent_parcours"]
+    assert not r["cent_pour_cent"]  # le magasin coffre local exige une preuve distincte
     assert len(_deposes(tmp_path)) == 30
 
 
@@ -78,7 +81,7 @@ def test_seules_les_lignes_absentes_entrent_une_fois_puis_le_fichier_est_scelle(
     deposes = _deposes(tmp_path)
     assert sorted(x["ts_ms"] for x in deposes) == sorted(x["ts_ms"] for x in lignes)   # 30, aucune en double
     assert sum(1 for x in deposes if x.get("prouve_absent_du_coffre")) == 10
-    assert R.recenser(tmp_path)["cent_pour_cent"]
+    assert R.recenser(tmp_path)["cent_pour_cent_parcours"]
     assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0          # rien de plus au 2e passage
     assert len(_deposes(tmp_path)) == 30
 
@@ -95,3 +98,41 @@ def test_une_preuve_ne_vaut_que_pour_le_contenu_prouve(tmp_path):
     r = R.recenser(tmp_path)
     assert r["totaux"].get("A_PROUVER", {}).get("fichiers") == 1
     assert r["listes"]["A_PROUVER"][0]["detail"].startswith("preuve périmée")
+
+
+def test_un_fichier_modifie_pendant_la_preuve_est_refuse(tmp_path, monkeypatch):
+    lignes = [_ligne(i) for i in range(30)]
+    session = _session(tmp_path, lignes)
+    _coffre(tmp_path, lignes)
+    coffre = P.Coffre(tmp_path)
+    vrai_shards = coffre.shards
+
+    def shards_apres_modification(famille, tmin, tmax):
+        with session.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(_ligne(99)) + "\n")
+        return vrai_shards(famille, tmin, tmax)
+
+    monkeypatch.setattr(coffre, "shards", shards_apres_modification)
+    with pytest.raises(OSError, match="SOURCE_CHANGED_DURING_PROOF"):
+        P.prouver_un(
+            tmp_path, session.relative_to(tmp_path).as_posix(),
+            "asset_ctx", coffre, NOW, None,
+        )
+
+
+def test_une_preuve_interrompue_retire_son_ruban_temporaire(tmp_path, monkeypatch):
+    lignes = [_ligne(i) for i in range(30)]
+    session = _session(tmp_path, lignes)
+    _coffre(tmp_path, lignes)
+    vrai_shards = P.Coffre.shards
+
+    def shards_apres_modification(self, famille, tmin, tmax):
+        with session.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(_ligne(99)) + "\n")
+        return vrai_shards(self, famille, tmin, tmax)
+
+    monkeypatch.setattr(P.Coffre, "shards", shards_apres_modification)
+    with pytest.raises(OSError, match="SOURCE_CHANGED_DURING_PROOF"):
+        P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)])
+    assert not list((tmp_path / P.HISTOIRE).glob("*.part"))
+    assert not (tmp_path / P.PREUVES).exists()

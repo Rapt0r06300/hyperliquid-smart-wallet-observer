@@ -637,9 +637,27 @@ def progression_etude(besoins: list[dict]) -> dict:
     else:
         eta_live = "INCONNU (besoin non chiffré)"
         eta_live_secondes = None
+    # 29/11/2026 : le compte « mesurés / requis » est la PHOTO du dernier calcul de l'étude ; il ne bouge que
+    # lorsqu'elle est relancée, alors que le compte à rebours avance seul. Sans la date, on lisait « 19/30 » pendant
+    # quatre jours de collecte. On affiche donc la date de la mesure et une estimation DÉCLARÉE comme telle.
+    quand = cible.get("date")
+    complement = ""
+    if isinstance(quand, datetime):
+        if quand.tzinfo is None:
+            quand = quand.replace(tzinfo=timezone.utc)
+        ecoules = max(0, int((maintenant - quand).total_seconds() // 86400))
+        estime = min(cible["requis"], cible["mesures"] + ecoules)
+        complement = f" au {quand.strftime('%d/%m')}"
+        legere = cible.get("mesure_legere")
+        if (isinstance(legere, dict) and isinstance(legere.get("date"), datetime) and legere["date"] > quand
+                and type(legere.get("jours")) is int):
+            complement += (f" ; compté depuis, le {legere['date'].strftime('%d/%m')} : "
+                           f"{min(cible['requis'], legere['jours'])}/{cible['requis']} (lecture légère)")
+        elif ecoules > 0:
+            complement += f" ; estimé ≈ {estime}/{cible['requis']} aujourd'hui (non recalculé)"
     return {
         "pourcent": pct,
-        "texte": f"{cible['mesures']}/{cible['requis']} jours ({pct:.1f} %) — {nom}",
+        "texte": f"{cible['mesures']}/{cible['requis']} jours ({pct:.1f} %){complement} — {nom}",
         "eta_live": eta_live,
         "eta_live_secondes": eta_live_secondes,
     }
@@ -759,6 +777,9 @@ def lire_sources_alinasync(racine: Path) -> dict:
         "coffre_couverture_pct": None,
         "coffre_fichiers": None,
         "coffre_genere_ms": None,
+        "coffre_magasins_non_verifies": None,
+        "coffre_preuves_non_relues": None,
+        "coffre_a_prouver": None,
     }
 
     def charger_restore(chemin: Path) -> dict | None:
@@ -992,6 +1013,18 @@ def lire_sources_alinasync(racine: Path) -> dict:
                 genere_ms = couverture.get("genere_ms")
                 scan_complet = couverture.get("complet")
                 cent_pour_cent = couverture.get("cent_pour_cent")
+                schema_couverture = couverture.get("schema")
+                magasins = couverture.get("magasins_non_verifies")
+                preuves_non_relues = couverture.get("preuves_non_relues")
+                totaux = couverture.get("totaux")
+                ligne_a_prouver = totaux.get("A_PROUVER") if isinstance(totaux, dict) else None
+                a_prouver = ligne_a_prouver.get("fichiers") if isinstance(ligne_a_prouver, dict) else None
+                if isinstance(magasins, dict):
+                    resultat["coffre_magasins_non_verifies"] = len(magasins)
+                if type(preuves_non_relues) is int and preuves_non_relues >= 0:
+                    resultat["coffre_preuves_non_relues"] = preuves_non_relues
+                if type(a_prouver) is int and a_prouver >= 0:
+                    resultat["coffre_a_prouver"] = a_prouver
                 pct_valide = (
                     type(pct) in (int, float)
                     and math.isfinite(float(pct))
@@ -1020,11 +1053,16 @@ def lire_sources_alinasync(racine: Path) -> dict:
                 elif not pct_valide:
                     resultat["coffre_status"] = "REÇU INCOHÉRENT"
                 elif cent_pour_cent:
-                    if fichiers > 0 and float(pct) == 100.0:
+                    if fichiers <= 0 or float(pct) != 100.0:
+                        resultat["coffre_status"] = "REÇU INCOHÉRENT"
+                    elif schema_couverture != "hypersmart.recensement_donnees.v2":
+                        resultat["coffre_status"] = "ANCIEN REÇU : PÉRIMÈTRE INCONNU"
+                    elif not isinstance(magasins, dict) or magasins or \
+                            type(preuves_non_relues) is not int or preuves_non_relues != 0:
+                        resultat["coffre_status"] = "REÇU INCOHÉRENT"
+                    else:
                         resultat["coffre_couverture_pct"] = float(pct)
                         resultat["coffre_status"] = "CERTIFIÉ 100 %"
-                    else:
-                        resultat["coffre_status"] = "REÇU INCOHÉRENT"
                 else:
                     resultat["coffre_couverture_pct"] = float(pct)
                     resultat["coffre_status"] = "PARTIEL / À COMPLÉTER"
@@ -1137,11 +1175,19 @@ def lignes_sources_live(sources: dict | None) -> list[str]:
     familles = ", ".join(sources.get("families") or ()) or "INCONNU"
     coffre_pct = sources.get("coffre_couverture_pct")
     coffre = (
-        f"{sources['coffre_status']} | couverture {coffre_pct:.3f} % | "
+        f"{sources['coffre_status']} | zones parcourues {coffre_pct:.3f} % | "
         f"{sources['coffre_fichiers']:,} fichiers"
         if isinstance(coffre_pct, (int, float)) and isinstance(sources.get("coffre_fichiers"), int)
         else sources.get("coffre_status", "INCONNU")
     )
+    magasins = sources.get("coffre_magasins_non_verifies")
+    preuves = sources.get("coffre_preuves_non_relues")
+    complement_coffre = (
+        f"| COFFRE À VÉRIFIER   : {magasins} magasin{'s' if magasins != 1 else ''} hors parcours ; "
+        f"{preuves:,} fichiers non relus"
+        if type(magasins) is int and type(preuves) is int else None
+    )
+    a_prouver = sources.get("coffre_a_prouver")
     regle_comptage = (
         "le reçu SAFE déclare ces shards restaurés; ils ne deviennent des jours denses qu'après replay validé."
         if sources.get("restore_verified")
@@ -1155,6 +1201,9 @@ def lignes_sources_live(sources: dict | None) -> list[str]:
         f"| GITHUB / RELEASE     : {github}",
         f"| FAMILLES SAFE LUES  : {familles}",
         f"| COFFRE CERTIFIÉ      : {coffre}",
+        *([complement_coffre] if complement_coffre else []),
+        *([f"| COFFRE À PROUVER    : {a_prouver:,} fichiers sans preuve individuelle"
+           ] if type(a_prouver) is int else []),
         f"| RÈGLE DE COMPTAGE   : {regle_comptage}",
     ]
 
@@ -1281,11 +1330,19 @@ def lignes_dashboard_simple(
             else ""
         )
         coffre = (
-            f"{coffre_pct:.3f} %{fichiers_txt} | "
+            f"{coffre_pct:.3f} % parcours{fichiers_txt} | "
             f"{sources.get('coffre_status', 'INCONNU')} | {age_coffre}"
         )
     else:
         coffre = f"{sources.get('coffre_status', 'INCONNU') if sources else 'INCONNU'} | {age_coffre}"
+    magasins = sources.get("coffre_magasins_non_verifies") if sources else None
+    preuves = sources.get("coffre_preuves_non_relues") if sources else None
+    complement_coffre = (
+        f"| À VÉRIFIER : {magasins} magasin{'s' if magasins != 1 else ''} ; "
+        f"{preuves:,} fichiers selon reçus, sans rehash"
+        if type(magasins) is int and type(preuves) is int else None
+    )
+    a_prouver = sources.get("coffre_a_prouver") if sources else None
     moteur_pct, progression_txt = _progression_densite_affiche(
         denses_acquis, requis, age_sonde_h
     )
@@ -1305,6 +1362,9 @@ def lignes_dashboard_simple(
         f"| GITHUB            : {release}",
         "| ORIGINE: SAFE/GitHub = reçus; ETA moteur = sonde; téléchargement seul ≠ jour dense",
         f"| COFFRE            : {coffre}",
+        *([complement_coffre] if complement_coffre else []),
+        *([f"| À PROUVER : {a_prouver:,} fichiers sans preuve individuelle"
+           ] if type(a_prouver) is int else []),
         *_lignes_suivi_collecteurs(suivi_collecteurs),
         f"| SONDE DENSITÉ     : {progression_txt} | rapport {sonde_source}",
         "+" + "=" * 76 + "+",
@@ -1686,6 +1746,11 @@ def besoins_du_labo(racine: Path) -> list[dict]:
                 "date_estimee": (quand + timedelta(days=restants)) if restants is not None else None,
                 "raison": raison,
             }
+    legere = mesure_legere_des_jours(racine)
+    if legere is not None:                                 # seule l'étude des ouvertures compte ces jours-là
+        for besoin in dernier.values():
+            if besoin["hypothese"] == "copy_vault_aggressive_open_drift":
+                besoin["mesure_legere"] = legere
     return sorted(dernier.values(), key=lambda b: (b["restants"] is None, b["restants"] or 0, b["hypothese"]))
 
 
@@ -1693,6 +1758,23 @@ def echeance_passee(b: dict, maintenant: datetime | None = None) -> bool:
     """La date estimée est déjà derrière nous : l'étude n'a pas été relancée, son compte de jours est périmé."""
     maintenant = maintenant or datetime.now(timezone.utc)
     return b.get("date_estimee") is not None and b["date_estimee"] < maintenant
+
+
+def mesure_legere_des_jours(racine: Path) -> dict | None:
+    """Compte des journées observées en direct produit par ``tools/compter_jours_observes.py`` (un fichier à la
+    fois, sans charger tous les fills). Absent, incomplet ou illisible -> None : jamais un chiffre supposé."""
+    chemin = Path(racine) / ETUDES / "JOURS_OBSERVES_EN_DIRECT.json"
+    try:
+        contenu = json.loads(chemin.read_text(encoding="utf-8"))
+        quand = datetime.fromisoformat(str(contenu["calcule_a_utc"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    jours = contenu.get("jours_ouvertures_agressives")
+    if contenu.get("complet") is not True or type(jours) is not int:
+        return None
+    if quand.tzinfo is None:
+        quand = quand.replace(tzinfo=timezone.utc)
+    return {"jours": jours, "date": quand}
 
 
 def lignes_besoins(besoins: list[dict], maintenant: datetime | None = None) -> list[str]:
@@ -1758,6 +1840,18 @@ def _charger_etat_de_fond(chemin: Path) -> dict | None:
     return charge if isinstance(charge, dict) else None
 
 
+def passage_quotidien_si_du(racine: Path) -> bool:
+    """29/11/2026 -- lance, au plus une fois par 20 h, le passage quotidien LEGER du labo (suivis PAPER, ~2 min,
+    moins de 1 Go) en arriere-plan. Aucun collecteur n'est demarre ni arrete. Une panne ici ne fait jamais tomber
+    l'ecran."""
+    try:
+        import suivi_quotidien_labo as SQ
+
+        return bool(SQ.lancer_si_du(racine))
+    except Exception:  # noqa: BLE001 - l'ecran de suivi passe avant ce confort
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--racine", default=".")
@@ -1790,6 +1884,8 @@ def main(argv: list[str] | None = None) -> int:
     sources: dict | None = None
     while True:
         tours += 1
+        if not args.une_fois and not args.tours and (tours == 1 or tours % 150 == 0):
+            passage_quotidien_si_du(racine)             # ecran ouvert sans fin seulement : jamais en mode mesure unique
         if tours == 1 or tours % 12 == 0:              # intervalle 2 s : études/reçus lourds relus ~24 s
             besoins = besoins_du_labo(racine)
             sources = lire_sources_alinasync(racine)

@@ -165,33 +165,14 @@ REGISTRE: tuple[dict[str, Any], ...] = (
      "execution_capability": EXECUTION_CAPABILITY_NONE,
      "source_status": SOURCE_STATUS_ACTIVE_OBSERVATION,
      "paper_read_only": True, "real_execution": False},
-    # 12/11 — CERTIFICATION PERIODIQUE. La certification n'avait lieu qu'a l'arret propre (touche q)
-    # ou au demarrage suivant : une campagne de 6 jours fermee brutalement au jour 5 laissait 5 jours
-    # de donnees NON certifiees, donc invisibles pour le labo (qui ne lit QUE le coffre certifie),
-    # tant que personne ne relancait. Ici, au pire on perd l'heure en cours.
-    # Sans danger pendant que les collecteurs ecrivent : le scellage s'arrete au dernier saut de
-    # ligne COMPLET et reprend ou il s'etait arrete (`_fin_derniere_ligne`, `_reprise_append_only`).
-    # Cadence 30 min (et non 1 h) : la limite d'execution doit depasser 1,5x la cadence
-    # (garde-fou anti-relance d'un processus encore vivant), et 30 min divise par deux la fenetre
-    # de donnees non certifiees en cas de fermeture brutale. Les passes suivantes sont rapides :
-    # le scellage est INCREMENTAL (il reprend ou il s'etait arrete).
     # 13/11 — CONTROLE QUALITE HORAIRE. Une campagne de 6 jours peut se degrader en silence
-    # (collecteur mort, marche qui n'arrive plus, certification arretee, disque plein) et on ne
+    # (collecteur mort, marche qui n'arrive plus, journal bloque, disque plein) et on ne
     # s'en apercevrait qu'a la fin. Ce controle SIGNALE : il distingue « journal fige mais
     # processus vivant » de « collecteur MORT », et ne dit jamais OK sur ce qu'il n'a pas mesure.
     {"nom": "controle-qualite", "script": "tools/controle_qualite_campagne.py",
      "intervalle_s": 3600,
      "args": (),
      "limite_minutes": 100.0},
-    {"nom": "coffre-certificateur", "script": "tools/sceller_coffre_local.py",
-     "intervalle_s": 1800,
-     # Depart differe de 10 min : il ne dispute plus le disque et le CPU aux collecteurs qui s'abonnent.
-     "delai_initial_s": 600,
-     # 23/11/2026 -- --recensement : chaque passage recense TOUT le projet (2 a 13 s) et scelle ce qui a ete
-     # oublie (zone de collecte, famille connue, jamais scelle) ; une rotation sans preuve d'etat est « a prouver »,
-     # jamais rescellee a l'aveugle. Ecrit runtime/coffre_certifie/COUVERTURE_PROJET.json a chaque passage.
-     "args": ("--recensement",),
-     "limite_minutes": 50.0},
     {"nom": "lab-microstructure", "script": "tools/collecter_lab_microstructure.py",
      "intervalle_s": 30, "args": (), "limite_minutes": 5.0,
      "heartbeat": "runtime/research_lab/micro_heartbeat.json"},
@@ -255,7 +236,6 @@ _HARVEST_SOUHAITE = frozenset({
     "l2-leaders",                                                      # carnets des coins de leaders
     "contexte-leaders",                                                # ordres en attente = intention
     "userfills-poll",                                                  # fills REST : depasse le cap WS
-    "coffre-certificateur",                                            # certifie en continu
     "controle-qualite",                                                # signale les derives
 })
 COLLECTEURS_HARVEST = frozenset(n for n in _HARVEST_SOUHAITE if n in _NOMS_REGISTRE)

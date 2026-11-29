@@ -79,9 +79,8 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # 16/11/2026 — ajoutes : ils existaient a la racine sans etre testes par personne.
     # RATTRAPAGE en `--plan` est strictement sur : il mesure et affiche, zero requete reseau.
     ("RATTRAPAGE_plan",       "RATTRAPAGE.cmd",                    ["--plan"],    240,   "sur"),
-    # CERTIFIER_EN_CONTINU est une BOUCLE de 30 min : la tuer en plein scellage laisserait son
-    # verrou en place. Categorie `long`, jamais dans la passe sure.
-    ("CERTIFIER_EN_CONTINU",  "CERTIFIER_EN_CONTINU.cmd",          [],          1800,   "long"),
+    # Nom historique : alias d'aide du certificat manuel. Le test ne lance jamais le scellage.
+    ("CERTIFIER_EN_CONTINU",  "CERTIFIER_EN_CONTINU.cmd",          ["--help"],   120,   "sur"),
     # 22/11/2026 — ETA_COLLECTE rafraichit SANS FIN par defaut (c'est tout son interet : un ETA
     # vivant qui RECULE si le debit faiblit). Le tester tel quel bloquerait le harnais jusqu'au
     # delai ; `--une-fois` rend une mesure puis sort, et le lanceur transmet bien `%*`. Lecture

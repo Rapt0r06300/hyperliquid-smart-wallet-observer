@@ -219,3 +219,336 @@ La commande d'arrière-plan a été signalée « arrêtée faute de mémoire » 
 - HEAD local/branche restent 15528214…/main. Le worktree est modifié et contient du travail concurrent; aucune synchronisation, réécriture d’historique, commit ou publication n’a été faite.
 - Au relevé GitHub: checks resilience, advance et generate queued pour c2d6b3e; copy-vault-market-lanes in_progress sur d3d5fd3; backfill-replay-compatibility avait failure sur e573137. Ces runs ne sont pas des validations du diff local. Aucun run n’a été relancé ni annulé.
 - Deux processus git.exe préexistants ont été observés (démarrés le 24/11); ils n’ont pas été touchés. Matrice complétée par AD114, BLOCKED_BY_ENVIRONMENT en attendant la stabilisation du travail concurrent et une intégration non destructive.
+
+### 29/11, 13 h 00 — POUSSÉ sur GitHub (demande de Florent : « pousse tout »)
+
+- Moteur habituel (`tools/alina_git_code_sync.py`), statut `SYNCHRONIZED`, code 0, 555,6 s. Commit `5fbebcb82388` « chore(repository): update synchronization safeguards (224 paths) », posé au-dessus des points de reprise de campagne que GitHub avait reçus entre-temps (`976c02f5b8de`). Vérifié à part : `git rev-parse HEAD` = `git ls-remote origin main` = `5fbebcb823884d7bdf69c575e161775359607d2f`. Poussée sans force.
+- Parti : tout le code en attente depuis `15528214` — moteur de découverte (dont les corrections de causalité de Codex, juges v7 et v8), recherche « facteurs de marché » (5 fichiers neufs), chantier en cours de Codex, feuille de route. Les données (`runtime/`, shards) ne voyagent pas.
+- Contrôles avant la poussée : aucun fichier sensible, aucune clé ni phrase secrète, aucun drapeau d'exécution réelle dans les ajouts ; le seul changement de réglage ramène le levier de simulation par défaut de 5 à celui du contrat PAPER (1).
+- **Deux tests rouges sont partis avec, tous deux dans le chantier de Codex** (dit à Florent) :
+  1. `tests/test_decouverte_copyvault_outil.py::test_campagne_et_suivi_ecrivent_registre_memoire_et_recommandation` : au tout premier passage sur un coffre, la clé de données change entre la première et la deuxième campagne ; la seconde n'est donc pas reconnue comme « rien de neuf » et rejoue une campagne (des essais comptés une fois de trop : sévère, pas dangereux).
+  2. `tests/test_paper_engine_ledger_wiring.py::test_status_paper_ledger_projection_reconciles_and_flags_large_jumps` : la projection de statut (lecture seule) rend « rien » là où le test attend une valeur.
+  Le reste : 183 réussis sur mes suites et celles du moteur (9 échecs de plus n'apparaissent qu'en exécution parallèle et disparaissent en exécution simple), 406 réussis sur les 12 fichiers de Codex.
+- Le moteur de poussée écrit lui-même ses messages de commit : pas de ligne d'attribution ajoutée.
+
+**29/11, 14 h 05 — compteur « 19/30 jours » de l'écran de suivi : cause établie, relance impossible aujourd'hui.** Le chiffre vient de l'étude « ouvertures » (`copy_vault_aggressive_open_drift`), qui compte un jour par journée observée en direct : 4 le 11/11, 16 le 23/11, 18 le 24/11, 19 le 25/11 (dernier calcul, 22 h 24 UTC). Elle n'a pas été relancée depuis, donc les journées du 26 au 29/11 ne sont pas comptées ; le compte à rebours, lui, avance seul. Relance tentée à 14 h 02 (6,0 Go libres au départ) : l'étude a occupé jusqu'à 8,9 Go et la machine est tombée à 1,1 Go libre ; mon garde l'a arrêtée par son numéro de processus au bout de 140 s, pour protéger les collecteurs. Aucun rapport écrit. Conclusion : cette étude ne peut pas tourner à côté des collecteurs sur cette machine tant qu'elle lit tout en mémoire ; c'est la vraie raison pour laquelle le compteur reste figé.
+
+### 29/11, 14 h 20 — compteur de jours : écran corrigé, compte léger mesuré (23/30), étude lourde diagnostiquée
+
+Demande de Florent : « les deux » (corriger l'écran ET alléger l'étude).
+
+- **Écran (`tools/eta_donnees_labo.py`).** La ligne « mesurés / requis » dit maintenant de quand date le chiffre et ne laisse plus croire à un compteur vivant. Sur le vrai coffre : « 19/30 jours (63,3 %) au 25/11 ; compté depuis, le 29/11 : 23/30 (lecture légère) ». Sans lecture légère récente, elle affiche une estimation déclarée (« estimé ≈ 22/30 aujourd'hui (non recalculé) »). Le chiffre de l'étude n'est jamais réécrit. Effet au prochain lancement de l'écran.
+- **Compte léger (`tools/compter_jours_observes.py`, nouveau).** Même définition que l'étude (ouverture agressive observée au plus 5 minutes après son exécution), mais un fichier de fills à la fois : 1 037 fichiers lus en 90 s, sans pression mémoire. **Résultat : 23 jours distincts, du 07/11 au 29/11** (le jour en cours est partiel) ; 24 jours pour l'ensemble des fills observés en direct. Sortie : `runtime/reports/copy_vault_quant_lab/copiabilite/JOURS_OBSERVES_EN_DIRECT.json`. Il dit où en est la collecte ; il ne remplace pas le verdict statistique de l'étude.
+- **Pourquoi l'étude « ouvertures » prend 9 Go (diagnostic, non corrigé).** `load_fills` charge d'un coup les 44,6 millions de fills des 1 037 fichiers (un seul en contient 10,6 millions), à environ 113 octets par ligne, puis `pd.concat` les recopie : 5 Go de données, près de 10 Go au pic. Le filtre de dates n'enlève rien (aucun fill n'est antérieur au début des prix). Un vrai allègement demande de traiter par groupes de vaults, comme le moteur de découverte (1,6 Go au pic pour les mêmes données) ; c'est une réécriture du chemin de données de `tools/etude_copiabilite.py`, fichier du chantier en cours de Codex (son point Q113, « optimiser dynamiquement la RAM »). Non entreprise ici pour ne pas entrer en collision.
+- Tests : 62 réussis (`test_eta_donnees_labo.py`, `test_compter_jours_observes.py`). Rien de cela n'est poussé.
+
+**29/11, 14 h 35 — espace disque (question de Florent : « assez d'espace pendant 7 j 9 h ? »).** Disque C: 1 999 Go, **551 Go libres** (27,6 %). Croissance mesurée de deux façons : (1) fichiers créés par tranche de 24 h sur six jours : `runtime/data` 5,7 à 7,1 Go, `runtime/coffre_certifie` 2,2 à 8,2 Go, soit 9 à 14 Go par jour ; (2) comparaison avec l'inventaire du 26/11 : `runtime/data` 136,5 → 175,5 Go et coffre 35,1 → 54,5 Go, soit environ 19 Go par jour (cette mesure compte aussi les fichiers qui grossissent). `runtime/recovery` ne bouge pas. Besoin pour 7,4 jours : environ 140 Go à 19 Go par jour ; il en resterait 400. Observation : l'espace libre oscille de quelques Go en quelques minutes (−4 Go puis +2 Go pendant mes mesures) ; c'est du travail temporaire, pas une tendance.
+
+### 29/11, 14 h 50 — programme « tout faire pour un PnL positif » : 30 chantiers + audit ; chantier 1 (vrais coûts) en cours
+
+Demandes de Florent du 29/11 : audit quantitatif du labo, « fais les 5 », « rajoute toutes les tâches nécessaires », « finis tous les chantiers ». Les 30 chantiers et l'audit sont dans la liste de tâches de la session (n° 26 à 56). L'advisor n'est plus utilisé (interrompu par Florent).
+
+**Chantier 1 — coûts mesurés.** Demi-écart médian par coin lu sur les carnets du coffre (4 851 fichiers sur 5 516, ceux déjà en cache ; `DEMI_ECARTS_MESURES.json`). Sur les 75 coins de l'univers récent des facteurs : **médiane 1,90 bps, moyenne 2,36, 90e centile 4,83, maximum 15,84** (BTC 0,08 ; ETH 0,28 ; SOL 0,07). Le protocole supposait 8 bps pour tous : le coût par côté réel est d'environ 7,5 bps au lieu de 13,5, soit 45 % de moins.
+- Vague 6 déclarée dans le registre AVANT mesure : les 72 cellules rejouées avec un coût par coin (taker 4,5 + demi-écart mesuré + glissement 1), mêmes dates, même juge, placebo sur 72 cellules. Limite écrite : l'écart n'est mesuré que sur octobre-novembre 2026 et appliqué à tout l'historique ; un test à coûts doublés est exigé avant toute promotion.
+- **Défaut trouvé et corrigé avant toute mesure :** le gel d'une vague recalculait les dates de découpage sur le panel du jour ; avec la bougie du 28/11, le verrou passait du 25/02 au 26/02/2026 (un jour de hors-échantillon dans la sélection). Le gel fautif est conservé sous `PROTOCOLE_GELE_V6.perime-dates-decalees.json`, l'outil reprend désormais les dates du PREMIER gel pour toute vague suivante, et un test le vérifie (`test_les_vagues_suivantes_gardent_les_dates_du_premier_gel`).
+- Simulateur : option `cout_par_coin`, testée (coût uniforme identique au bit près ; coût moitié = coûts divisés par deux, brut inchangé).
+
+### 29/11, 15 h 05 — chantier 1 terminé : avec les coûts mesurés, les gains montent mais le verdict ne change pas
+
+Vague 6 (`PROTOCOLE_GELE_V6.json`, `CAMPAGNE_V6.json`, `RAPPORT_V6.md`) : les 72 cellules, coût par coin mesuré, 820 jours, OOS non lu.
+
+| Stratégie | Coût avant | Coût mesuré | Net avant | Net mesuré | Sharpe annualisé | TRAIN | VALIDATION | p placebo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Surprise de volume, long sur le haut, 1 j (élu) | −4,6 | −2,7 | +8,6 | **+10,4** | 1,14 | +11,9 | +7,4 | 0,64 |
+| Rendement 14 j (momentum), 7 j | −2,5 | −1,5 | +7,5 | +8,5 | 0,79 | +10,5 | +4,4 | 0,94 |
+| Volatilité 30 j, équilibré en bêta, 7 j | −1,0 | −0,6 | +5,5 | +5,9 | 0,74 | +3,5 | +10,6 | 0,96 |
+
+- **12 stratégies sont maintenant positives sur les deux périodes** (6 avec les coûts supposés). La meilleure rapporte +10,4 bps par jour net, soit environ 38 % par an sur 100 USDC si cela durait.
+- **Verdict : MORE_DATA, 0 candidat.** Le meilleur du hasard vaut 1,25 de Sharpe annualisé en médiane et 2,35 au 95e centile ; l'élu est à 1,14. Les coûts n'étaient donc pas le verrou principal : c'est le bruit de 10 positions. Le hors-échantillon reste fermé.
+- Contrôle des bougies (chantier 23 a) sur la même période : aucun trou, aucune bougie à volume nul dans l'univers, aucun rendement journalier au-delà de +100 % ou −50 % ; trois journées au-delà de 60 % (ADA 02/03/2025, SNX 12/10/2025, BERA 11/02/2026), plausibles. Aucune bougie de coin retiré : le biais du survivant reste entier et non chiffré.
+- Chantier 22 : ordre minimum de 10 $ confirmé par la documentation officielle.
+- Audit écrit : `docs/audit/AUDIT_LABO_QUANT_2026-11-29.md` (8 constats mesurés, les 30 chantiers et leur état).
+- Nouveau : `tools/suivi_quotidien_labo.py` (passage quotidien léger : compte des jours + suivi PAPER des stratégies gelées), testé pour le report quand la mémoire manque ; pas encore exécuté en vrai.
+
+**Suite décidée (chantier 10 b) :** juger chaque signal sur un portefeuille LARGE (tous les coins éligibles, pondérés par leur rang), où le bruit est bien plus faible, pour savoir si l'avantage existe vraiment ; le portefeuille de 10 positions en est un tirage plus bruité. À déclarer dans le registre avant mesure.
+
+**29/11, 15 h 20 — chantier 10 b : vague 7, portefeuille LARGE (en calcul).** Déclarée dans le registre avant mesure : 58 cellules (14 signaux × 2 sens × rotation 1 j ou 7 j, plus le composite « calme et fort »), tous les coins éligibles pondérés par leur rang centré (somme nulle, exposition brute 1), coûts mesurés par coin, mêmes dates gelées. Portée écrite : ce portefeuille demande environ 500 USDC (50 positions de 10) ; il dit si l'avantage existe à l'échelle du signal, le portefeuille de 10 positions en est la version exécutable à 100 USDC, plus bruitée. Simulateur : option `large`, testée (même information, bruit inférieur de plus de 30 %, neutre en dollars, comptabilité exacte). Défaut attrapé par les tests avant toute mesure : une variable locale du tampon portait le même nom que la nouvelle option et la basculait en cours de simulation ; renommée.
+
+### 29/11, 15 h 30 — vague 7 (portefeuille large) : le meilleur résultat à ce jour, pas encore une preuve
+
+`PROTOCOLE_GELE_V7.json`, `CAMPAGNE_V7.json`, `RAPPORT_V7.md` ; 58 cellules, coûts mesurés, 820 jours, OOS non lu.
+
+| Stratégie (portefeuille large) | Brut | Coût | Net bps/jour | Sharpe annualisé | TRAIN | VALIDATION | p placebo |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Surprise de volume, long sur le haut, 1 j | +9,3 | −1,8 | **+7,6** | **1,52** | +6,9 | +9,1 | 0,21 |
+| Rendement 14 j (momentum), 7 j (élu par la règle) | +8,9 | −1,1 | +7,4 | 1,18 | +9,5 | +3,1 | 0,45 |
+| Surprise de volume, 7 j | +6,2 | −1,0 | +5,2 | 1,01 | +4,4 | +6,8 | 0,66 |
+
+- **Ce qui progresse :** la surprise de volume passe d'un Sharpe de 1,14 (10 positions) à 1,52 (portefeuille large), stable entre TRAIN (+6,9) et VALIDATION (+9,1) ; la probabilité que le meilleur de 58 tirages au hasard fasse aussi bien tombe de 0,64 à 0,21. Le PBO de la rotation journalière descend à 0,17.
+- **Ce qui manque :** il faut p ≤ 0,05 (Sharpe ≈ 1,9 annualisé) pour ouvrir le hors-échantillon. Verdict : MORE_DATA, 0 candidat. OOS toujours fermé.
+- **Constat :** les signaux de volatilité et de forte hausse, pourtant les plus prédictifs (t = −8), ne ressortent pas ici : le portefeuille large au rang reste exposé au marché (les coins volatils ont un bêta élevé).
+- **Suite (vague 8, à déclarer avant mesure) :** pour ces deux signaux, portefeuille large NEUTRE au marché ET en dollars (poids projetés hors de l'espace engendré par le vecteur unité et les bêtas connus à la date), rotation 1 j et 7 j ; placebo sur l'ensemble des 62 cellules (les 58 de la vague 7 + 4).
+
+### 29/11, 15 h 45 — vague 8 (large, neutre au marché) : gain régulier mais petit ; point d'étape des chantiers
+
+`PROTOCOLE_GELE_V8.json`, `CAMPAGNE_V8.json`, `RAPPORT_V8.md` ; 62 cellules, OOS non lu.
+
+| Stratégie (large, neutre au marché et en dollars) | Net bps/jour | Sharpe annualisé | TRAIN | VALIDATION | p placebo |
+|---|---:|---:|---:|---:|---:|
+| Volatilité 30 j, long sur les calmes, 7 j | +4,1 | 0,75 | +3,6 | +5,0 | 0,90 |
+| Plus forte hausse 30 j, 7 j | +3,1 | 0,64 | +2,3 | +4,6 | 0,96 |
+
+- Le signal le plus prédictif en classement (t = −8) ne rapporte que 3 à 4 bps par jour une fois neutralisé : son effet porte sur le rang (la plupart des jours les coins volatils font moins bien), pas sur la moyenne (leurs rares envolées compensent). C'est une information vraie mais peu monnayable seule ; elle reste utile comme filtre (chantier 3).
+- Meilleure piste inchangée : surprise de volume, portefeuille large, 1 j : +7,6 bps/jour, Sharpe 1,52, p placebo 0,21.
+- Verdict : MORE_DATA, 0 candidat sur 62. OOS fermé et intact.
+
+**État des chantiers à 15 h 45.** Faits : audit, 1 (coûts mesurés), 22 (règles Hyperliquid), 23 a (bougies propres), 10 b (portefeuille large, vagues 7 et 8). En cours : 26 (panier de stratégies, avec un placebo de la PROCÉDURE entière). Ensuite, dans l'ordre : 18 (combinaison par IC glissant), 17 (régime), 24 (échelle 4 h), 21 puis 2 et 11 à 14 (signaux des données inutilisées), 20 (passage quotidien à exécuter en vrai), 5 (allègement de l'étude lourde), 4 (portage couvert et prix au comptant), 3, 6, 7, 8, 9, 15, 16, 19, 25, 27, 28, 29, 30. La liste complète et son état sont dans `docs/audit/AUDIT_LABO_QUANT_2026-11-29.md`.
+
+### 29/11, 16 h 00 — chantier 26 (panier de stratégies) : pas mieux que le hasard ; décision sur le verrou pour les données de 2026
+
+**Panier (`PANIER_V8.json`).** Règle déclarée avant mesure : moyenne équipondérée des cellules de la vague 8 positives en TRAIN et en VALIDATION. 11 cellules retenues (momentum 14 j, surprise de volume, proximité du plus haut, résidu 7 j, volatilité et forte hausse neutres). Net **+4,3 bps/jour**, TRAIN +3,7, VALIDATION +5,6, Sharpe 1,26 annualisé. Placebo de la procédure entière (200 tirages : mêmes 62 simulations, même règle de choix) : un panier formé sur du hasard atteint 1,02 de Sharpe en médiane et 1,69 au 95e centile ; **p = 0,31**. Le panier ne franchit donc pas la barre, et il fait moins bien que sa meilleure composante (surprise de volume seule : 1,52) parce qu'il dilue. Enseignement utile : choisir « ce qui a gagné sur les deux périodes » fabrique à lui seul un Sharpe de 1 ; aucun résultat de ce niveau ne doit être pris pour une preuve.
+
+**Bilan des bougies journalières après 8 vagues et un panier (une centaine de stratégies pré-enregistrées).** Meilleur résultat : surprise de volume en portefeuille large, +7,6 bps/jour net, Sharpe 1,52, p placebo 0,21. Rien ne passe p ≤ 0,05. Continuer à fouiller ces mêmes 820 jours n'apporterait plus d'information : la suite doit venir de données NOUVELLES.
+
+**Chantier 21 — décision sur le verrou (prise par moi, à contester si Florent n'est pas d'accord).** Les données inutilisées (flux d'ordres, intérêt ouvert, liquidations propres, positions) ne commencent qu'en 2026, à l'intérieur du hors-échantillon des facteurs (26/02 → 27/11/2026). Aucune stratégie n'ayant gagné le droit de l'ouvrir, je le scinde, par écrit et avant toute mesure :
+- **26/02/2026 → 27/08/2026 : fenêtre d'EXPLORATION** pour les signaux tirés des données nouvelles uniquement ;
+- **28/08/2026 → 27/11/2026 : hors-échantillon COMMUN, toujours fermé**, pour tout le monde (facteurs journaliers compris : si l'un d'eux gagne un jour le regard, il portera sur ces trois mois) ;
+- la preuve finale reste le suivi PAPER des jours à venir.
+
+### 29/11, 16 h 20 — chantiers 11, 12, 13, 14 : les données nouvelles n'apportent pas de signal journalier
+
+**Ce que ces familles contiennent vraiment (mesuré dans l'index du coffre).** Flux d'ordres (`trades_marche`) et positions des leaders : données propres pour l'ensemble des coins seulement depuis novembre 2026 (trois semaines) ; l'historique externe du flux ne couvre que 3 coins. Liquidations et intérêt ouvert : historique externe IronFlow d'avril à octobre 2026 sur 230 à 390 coins.
+
+**Chantiers 11 et 12 — liquidations, intérêt ouvert, prime (`tools/facteurs_marche_nouveaux.py`, `facteurs_marche_flux.py`, 3 tests).** Fenêtre d'exploration 09/04 → 27/08/2026 (141 jours), 7 signaux × horizons 1 j et 7 j, IC de rang, placebo du maximum (200 tirages : le plus grand |t| du hasard vaut 1,58 en médiane, 2,99 au 95e centile).
+- **Aucun signal prédictif.** Le plus fort : liquidations nettes sur 3 jours → rendement à 7 jours, t = +1,17, p placebo 0,98, signe différent sur les deux moitiés. Variation d'intérêt ouvert, prime, liquidations totales : |t| < 1.
+- Premier passage rejoué : les 8 cellules d'intérêt ouvert étaient vides (le fichier externe nomme ses champs autrement) ; lecteur corrigé, test ajouté, correction inscrite au registre avant le second passage.
+- Non testé ici : l'effet « funding extrême négatif → hausse à 24 h » de la littérature, qui demande des données horaires.
+
+**Chantiers 13 et 14 — bloqués par les données, pas par le code.** Trois semaines de flux d'ordres et de positions ne permettent aucun test ; il faut laisser la collecte courir (au moins trois à six mois). Rien à faire d'autre qu'attendre.
+
+**Où cela nous laisse.** Sur les bougies journalières comme sur les données nouvelles, une seule piste tient debout sans être prouvée : la surprise de volume (portefeuille large, Sharpe 1,52, p placebo 0,21). Les autres familles testées n'ajoutent rien.
+
+**Rectificatif d'horodatage (heure lue à l'horloge : 15:38 le 29/11).** Les entrées ci-dessus datées « 15 h 05 », « 15 h 20 », « 15 h 30 », « 15 h 45 », « 16 h 00 » et « 16 h 20 » portent des heures que j'ai estimées au lieu de les lire : elles ont en réalité été écrites entre 14 h 55 et 15 h 35 environ. L'ordre des événements et les chiffres sont exacts ; seules ces heures sont fausses. Les horodatages du registre (`REGISTRE.ndjson`) sont, eux, pris à l'horloge.
+
+### 29/11, 15:38 — chantier 20 : le passage quotidien léger tourne pour de bon
+
+`tools/suivi_quotidien_labo.py` exécuté en vrai : 98 secondes, sans pression sur la mémoire. Il a recompté les journées observées en direct (**23**, 1 041 fichiers lus) et écrit le suivi PAPER des 62 cellules de la vague 8 (`SUIVI_V8.json`) : gel du 29/11, dernière bougie du 28/11, donc 0 jour de suivi pour l'instant ; les jours s'ajouteront à chaque passage après une nouvelle bougie certifiée. Il n'ouvre jamais le hors-échantillon et se reporte de lui-même si la mémoire libre passe sous 2 Go. À lancer une fois par jour : `tools\python\python.exe -X utf8 tools\suivi_quotidien_labo.py`.
+
+### 29/11, 15:42 — chantier 25 : le suivi de tendance bat « détenir », sans dépasser le hasard ; point d'étape
+
+**Suivi de tendance directionnel (`tools/facteurs_marche_tendance.py`, `TENDANCE.json`).** Six cellules déclarées avant mesure, 831 jours, coûts mesurés, OOS non lu. Simulateur générique `simuler_poids` vérifié identique au simulateur principal sur les mêmes poids.
+
+| Règle (10 coins les plus liquides, rotation 7 j) | Net bps/jour | Sharpe annualisé | TRAIN | VALIDATION | Excès sur « détenir » | p placebo |
+|---|---:|---:|---:|---:|---:|---:|
+| Détenir les 10 coins (référence) | +1,1 | 0,05 | +12,9 | −23,0 | — | — |
+| Tendance 60 j, long/court | +8,5 | 0,49 | +13,4 | −1,5 | +7,4 | 0,32 |
+| Tendance 90 j, long/court | +6,7 | 0,39 | +5,1 | +10,2 | +5,7 | 0,40 |
+| Tendance 60 j, long seulement | +5,0 | 0,33 | +14,1 | −12,2 | +6,0 | 0,42 |
+
+- La tendance protège en marché baissier (VALIDATION : −1,5 contre −23,0 pour « détenir ») et fait mieux que détenir de 5 à 7 bps par jour, mais son Sharpe reste sous 0,5 : le meilleur d'un décalage au hasard atteint 1,03 au 95e centile. Verdict : MORE_DATA.
+
+**Point d'étape des 30 chantiers (15:42).**
+- **Faits (14) :** audit ; 1 coûts mesurés ; 2, 11, 12 données nouvelles testables (aucun signal) ; 10 portefeuille large ; 20 passage quotidien ; 21 plan de validation ; 22 règles Hyperliquid ; 23 a bougies ; 25 tendance ; 26 panier ; 13 et 14 constatés bloqués par les données.
+- **Meilleure piste, non prouvée :** surprise de volume en portefeuille large : +7,6 bps/jour net, Sharpe 1,52, p placebo 0,21. Tout le reste est au niveau du hasard.
+- **Restent :** 3 filtre de la copie et 7 décroissance de l'avantage (dépendent du moteur de copie, en réécriture par Codex et à 0 preuve) ; 4 portage couvert (collecte des prix au comptant à écrire, puis Certificateur) ; 5 allègement de l'étude lourde (fichier de Codex) ; 6 ordres passifs ; 8 puissance dans les rapports ; 9 comptage des essais ; 15 sélection des vaults et HLP ; 16 listings et déblocages ; 17 régime ; 18 combinaison ; 19 gestion du risque ; 24 échelle 4 heures ; 27 hors-échantillon (aucun élu ne l'a gagné) ; 28 intégration au lanceur du labo ; 29 Codex ; 30 poussée.
+
+### 29/11/2026 — Certificateur manuel, visibilité SAFE et état de collecte
+
+- **État de départ/final de ce checkpoint :** branche `main`, HEAD `5fbebcb823884d7bdf69c575e161775359607d2f`; aucun commit ni push.
+- **Certificateur :** retrait de `coffre-certificateur` du registre/supervision périodique ; `CERTIFIER_EN_CONTINU.cmd` reste un alias manuel d'une seule passe. L'import externe laisse les rubans en transit et n'appelle ni le scellement ni une purge. L'ancien CLI `tools/optimise.py` ne déclenche plus de synchronisation/certification/collecte. Le contrôle qualité ne déduit désormais une passe manuelle que des journaux `certif_*.log`, jamais de l'ancien journal de boucle.
+- **Vérification de non-régression :** `tools/python/python.exe -m pytest -q tests/test_collecteurs_exploitation.py tests/test_certification_en_continu.py tests/test_coffre_donnees_externes.py tests/test_optimise.py` — 84 passed, 1 skipped. Une invocation via `pytest` non présente dans PATH a échoué avant lancement ; l'interpréteur embarqué a exécuté la suite avec succès. `git diff --check` ciblé est propre.
+- **Collecte observée :** bail `lease-a87ef991a45a8b66`, `PAPER=True`, `REAL=False`; reçu 19/19 PID vivants; un watcher Python actif. Deux consoles CMD de superviseur sont visibles, laissées intactes car leur rôle exact et leur éventuel chevauchement ne justifient pas une interruption pendant la collecte.
+- **Mesure de qualité actuelle :** watchdog `ACTIVE`, aucun collecteur manquant; protocole causal `OK`, mais preuve causale `GAPS_REPORTED`, 1 221 observations invalides/rejetées (1 nouvelle depuis le démarrage du compteur), reçu de couverture `UNMEASURABLE / GAPS_PRESENT`. Ne pas présenter la collecte comme certifiée sans trous.
+- **Certificateur local :** la dernière passe journalisée s'est terminée avec code 0. Le rapport couvre 51 984 fichiers locaux à 99,9846 %; 8 fichiers BBO sont `A_PROUVER` après rotation. Les fichiers existent toujours; aucune donnée n'a été supprimée. La preuve doit être renouvelée par une passe manuelle, sans certification automatique.
+- **SAFE cloud :** dernier catalogue observé : 1 853 164 lignes, 1 792 577 entrées SAFE (142 923 240 926 octets logiques), 21 400 assets externes, 18 familles; sous-ensemble Copy-Vault : 15 456 shards. Le reçu AlinaSync de restauration/décompression est ancien par rapport au catalogue actif : le labo refuse correctement l'admission (`NOT_CERTIFIED`). Les comparaisons catalogue/reçu ne constituent pas un nouveau re-hash physique.
+- **Limite volontaire :** aucun AlinaSync complet ni préflight SHA massif n'a été lancé pendant que les 19 collecteurs écrivent. Le préflight exact peut imposer plus de 82 minutes de lecture disque; le lancer maintenant ajouterait une forte charge et mélangerait les instantanés. Ne pas fabriquer ni éditer les reçus.
+- **Étape de reprise sûre :** après arrêt/drain normal de la campagne par son opérateur, exécuter le flux officiel `ALINA_SYNC_COMPLETE.cmd` pour réconcilier le catalogue actif, vérifier les hashes, restaurer/décompresser les SAFE disponibles selon son périmètre, puis relancer manuellement le Certificateur local et vérifier les reçus/consommateurs du labo. Jusque-là, les données cloud présentes au catalogue ne sont pas toutes garanties physiquement restaurées/localement admissibles.
+- **Portée :** ce checkpoint ferme les corrections ciblées Certificateur/coffre ; la mission quantitative globale, la validation OOS/forward et la preuve de PnL restent ouvertes (`MORE_DATA`/`UNMEASURABLE`).
+### 29/11, 15:57 — chantier 27 (tests de résistance) sur la meilleure piste ; chantier 8 (puissance affichée)
+
+**Surprise de volume, portefeuille large, rotation 1 j (`tools/facteurs_marche_stress.py`, `STRESS_volume_surprise_haut_1j_V8.json`).** Période 17/11/2023 → 25/02/2026, hors-échantillon non lu.
+
+| Hypothèse | Net bps/jour | Sharpe annualisé | Perte maximale |
+|---|---:|---:|---:|
+| Référence (coûts mesurés, exécution le lendemain) | +7,6 | 1,52 | 8,8 % |
+| Coûts doublés | +5,9 | 1,16 | 11,4 % |
+| Coûts triplés | +4,1 | 0,81 | 13,9 % |
+| Exécution deux jours après le signal | +5,0 | 0,99 | 13,1 % |
+
+| Sous-période | Net bps/jour | Sharpe annualisé |
+|---|---:|---:|
+| 17/11/2023 → 11/06/2024 | +9,2 | 1,47 |
+| 12/06/2024 → 05/01/2025 | +2,4 | 0,47 |
+| 06/01/2025 → 01/08/2025 | +12,3 | 2,66 |
+| 02/08/2025 → 25/02/2026 | +6,8 | 1,67 |
+
+- **Positive sur les quatre sous-périodes**, et encore positive avec des coûts triplés ou un jour de retard supplémentaire : ce n'est pas un artefact de coûts ni de vitesse.
+- Monte-Carlo sur un an (2 000 tirages par blocs de 10 jours, sur les jours déjà vus) : gain médian +28,7 %, 5e centile +1,7 %, 4 % d'années perdantes, perte maximale médiane 10,4 % (19,3 % au 95e centile).
+- **Limites à garder en tête :** ces chiffres sont tirés de la période de sélection (ils ne remplacent pas un hors-échantillon) ; ils valent pour le portefeuille large (≈ 500 USDC), la version à 10 positions est plus bruitée (Sharpe 1,14) ; le test placebo donne toujours p = 0,21. Le regard hors échantillon n'est pas gagné ; la preuve viendra du suivi PAPER quotidien, qui a démarré ce jour.
+
+### 29/11, 15:58 — chantiers 17, 18, 19 : régime, combinaison, gestion du risque (`tools/facteurs_marche_variantes.py`, `VARIANTES.json`)
+
+Cinq cellules déclarées avant mesure, portefeuille large, coûts mesurés, mêmes dates. Barre du meilleur hasard (vague 8, 95e centile) : Sharpe annualisé 1,96.
+
+| Variante de la surprise de volume | Net bps/jour | Sharpe annualisé | TRAIN | VALIDATION |
+|---|---:|---:|---:|---:|
+| Référence | +7,6 | 1,52 | +6,9 | +9,1 |
+| **Exposition réduite quand le bruit dépasse 0,5 % par jour** | +5,2 | **1,85** | +4,5 | +6,7 |
+| Tenue seulement si BTC a monté sur 60 jours | +5,4 | 1,31 | +3,8 | +8,7 |
+| Tenue seulement si BTC a baissé sur 60 jours | +1,1 | 0,37 | +1,8 | −0,4 |
+| Combinaison des 14 signaux pondérés par leur IC, 1 j | −1,0 | −0,15 | −9,4 | +12,9 |
+| Combinaison, 7 j | +0,6 | 0,09 | −6,9 | +12,9 |
+
+- **Gestion du risque (chantier 19) : seul vrai progrès.** Réduire l'exposition dans les périodes bruyantes fait passer le Sharpe de 1,52 à 1,85, positif sur les deux périodes. Il manque encore 0,11 pour atteindre la barre : aucun placebo complet n'a donc été lancé.
+- **Régime (chantier 17) :** l'avantage vient surtout des phases où BTC monte ; mais couper la stratégie le reste du temps fait baisser le Sharpe. Pas retenu.
+- **Combinaison (chantier 18) :** échec, comme la ridge : les pondérations apprises sur les 180 derniers jours ne tiennent pas (négatif en TRAIN). Les signaux de ce marché ne se combinent pas de façon stable.
+
+### 29/11, 16:03 — chantier 15 : la règle de sélection des vaults, c'est surtout HLP (`tools/regle_selection_vaults.py`, `REGLE_SELECTION_VAULTS.json`)
+
+Règle externe (étude Botsfolio) rejouée telle quelle, un seul essai déclaré avant mesure : un an d'historique, pire chute sous 30 %, six derniers mois positifs. Courbes `vault_portfolio` du coffre (1 121 vaults avec courbe, dont 510 fermés : le biais du survivant est limité), marche avant mois par mois, rendement de Dietz (un dépôt n'est pas un gain), part du leader de 10 % retirée. Aucune lecture du futur : la valeur à une borne est toujours le dernier point connu avant elle.
+
+| Dépôt égal dans… | Mois | Net moyen par mois | Mois gagnants |
+|---|---:|---:|---:|
+| **Les vaults qui passent la règle** | 30 | **+0,99 %** | 23/30 |
+| Tous les vaults d'au moins un an | 31 | −1,55 % | 35 % |
+| Tous les vaults | 31 | −5,27 % | 26 % |
+| **HLP seul** | 31 | **+1,28 %** | 28/31 |
+| La règle sans HLP | 19 | +0,83 % | 53 % |
+
+- La règle gagne (t = 2,11 ; test des signes p = 0,003), **mais elle retient HLP 29 mois sur 31, avec 3 vaults en médiane** : l'essentiel du résultat est HLP. Sans HLP, il reste +0,83 % par mois sur 19 mois, t = 0,91 : pas distinguable du hasard.
+- **HLP seul : +1,28 % par mois sur 31 mois (≈ 16 % par an), t = 3,65.** C'est le résultat le plus solide de tout le labo, et il confirme la mesure précédente (+230 bps sur 28 jours). Limites : une seule série, relue après coup ; un accident de HLP (mars 2025) est dans la série mais un pire reste possible ; retrait bloqué 4 jours.
+- Sensibilité : 4 mois suivants sont inconnus pour des vaults retenus (courbe arrêtée). Comptés à −50 %, la règle tombe à +0,23 % par mois ; à −100 %, à −0,56 %. L'avantage hors HLP ne résiste donc pas au pire cas.
+- Écart règle − « vaults d'un an » : +2,59 points par mois, intervalle [−3,9 ; +7,7], p = 0,19.
+- **Suivi PAPER lancé :** les 29 vaults ouverts qui passent la règle aujourd'hui sont figés dans `SELECTION_VAULTS_GELEE.json` (écrit une seule fois, un second gel est refusé). Le passage quotidien mesure désormais ce qu'un dépôt égal aurait rapporté depuis le gel (`SUIVI_SELECTION_VAULTS.json`).
+- Verdict : **PROMISING pour le dépôt HLP, MORE_DATA pour la règle hors HLP.** Rien n'est promu.
+
+### 29/11, 16:10 — chantier 9 : nombre d'essais effectif (`--essais`, `ESSAIS_EFFECTIFS_V6.json`, `_V8.json`)
+
+| Vague | Cellules déclarées | Essais indépendants équivalents | Sharpe annualisé attendu du meilleur hasard (brut → effectif) | Placebo du maximum : médiane / 95e centile |
+|---|---:|---:|---:|---:|
+| 6 (10 positions) | 72 | 27 | 1,82 → 1,53 | 1,25 / 2,34 |
+| 8 (portefeuille large) | 62 | 21 | 1,63 → 1,33 | 1,13 / 1,96 |
+
+- Les cellules se recoupent (sens opposés, deux rythmes du même signal) : 62 cellules ne valent que 21 essais indépendants (méthode de Li et Ji sur les corrélations). La barre théorique baisse d'autant, mais **le juge reste le placebo du maximum**, qui tient déjà compte de ces liens : 1,96 au 95e centile.
+- Lecture : avec 21 essais sur 761 jours, le meilleur hasard atteint en moyenne un Sharpe de 1,33. La surprise de volume (1,52 ; 1,85 à exposition réduite) est au-dessus de cette moyenne, en dessous du 95e centile. C'est exactement la zone « prometteur, non prouvé ».
+- Côté moteur de copie (8 647 cellules, fichiers de Codex) : même calcul à faire, non fait ici (chantier 29).
+
+### 29/11, 16:12 — chantier 16 : les nouveaux listings baissent après leur lancement (`tools/facteurs_marche_listings.py`, `LISTINGS.json`)
+
+Étude d'événement déclarée avant mesure, jamais regardée auparavant (les autres stratégies exigent 90 jours d'historique). Règle : vendre le coin à la clôture de son deuxième jour, acheter autant de BTC, tenir 7 ou 30 jours ; coûts des deux jambes et funding portés ; période 17/11/2023 → 25/02/2026, hors-échantillon non lu. 93 perps listés dans la période, 59 retenus (volume du deuxième jour ≥ 1 M USD).
+
+| Tenue | Événements | Net moyen par événement | Médiane | Gagnants | Pire | Intervalle à 95 % | p |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **7 jours** | 59 | **+9,3 %** | +17,3 % | 71 % | −63,9 % | [+0,9 ; +17,7] | 0,028 |
+| 30 jours | 58 | +10,3 % | +29,3 % | 81 % | −358 % | [−8,5 ; +26,7] | 0,25 |
+
+- **À 7 jours l'effet est gros et positif sur les deux moitiés de la période (+5,8 % puis +12,7 %)**, mais p = 0,028 pour un seuil déclaré de 0,025 (deux horizons testés). Je m'en tiens à la règle écrite : **prometteur, non prouvé**, pas de regard hors échantillon.
+- Le risque est asymétrique : une vente à découvert peut perdre plus que sa mise (−358 % sur un événement à 30 jours). La tenue de 30 jours n'est pas défendable ; celle de 7 jours demanderait un arrêt de perte, non testé.
+- Le funding coûte au vendeur (−0,45 % en moyenne sur 7 jours) : il est compté.
+- Biais connu, dans le sens prudent : les coins retirés depuis sont absents du coffre, et un coin retiré a le plus souvent chuté.
+- Environ 2 événements par mois : à 10 USDC par jambe, l'ordre de grandeur serait +2 USDC par mois si l'effet tient.
+- **Suivi PAPER lancé** (`LISTINGS_GEL.json`, écrit une fois ; `SUIVI_LISTINGS.json`) : seuls les coins dont la première bougie est postérieure au 29/11 compteront. Branché dans le passage quotidien.
+- Déblocages de tokens : non fait, il faut un calendrier externe (à décider avec Florent).
+
+### 29/11, 16:18 — chantier 6 : l'exécution en ordres passifs coûte presque moitié moins (`tools/execution_passive.py`, `EXECUTION_PASSIVE.json`)
+
+Mesure déclarée avant calcul, sur les meilleurs prix enregistrés en direct (`micro_bbo` : 24 coins, 28 heures, environ 16 000 décisions, achat et vente). Règle de service prudente : l'ordre posé n'est servi que si le prix traverse son niveau ; sinon on rattrape au prix du marché à l'horizon.
+
+| Délai accordé à l'ordre passif | Ordres servis | Coût agressif immédiat | Coût « passif puis rattrapage » | Économie par côté |
+|---|---:|---:|---:|---:|
+| 1 minute | 73 % | 5,5 bps | 3,4 bps | 2,1 bps (± 0,05) |
+| 5 minutes | 88 % | 5,5 bps | 3,0 bps | 2,5 bps (± 0,08) |
+| 1 heure | 97 % | 5,5 bps | 2,9 bps | 2,6 bps (± 0,13) |
+
+- Servi, l'ordre coûte 0,5 bps (frais 1,5 moins le demi-écart gagné). Non servi, il coûte cher (11 à 74 bps : le prix a filé), mais c'est rare : au total le passif gagne sur les 24 coins à 1 et 5 minutes.
+- Ce résultat ne contredit pas « l'exécution passive est réfutée » du labo de copie : là-bas il fallait entrer vite derrière un leader. Ici la stratégie est quotidienne et n'est pas pressée.
+- Effet sur la meilleure piste (scénario, pas un nouveau test) : surprise de volume, portefeuille large, +7,6 → +8,2 bps par jour, Sharpe 1,52 → 1,63 ; en 10 positions, +10,4 → +11,3 bps, Sharpe 1,14 → 1,24. Gain réel mais modeste : cette stratégie tourne peu.
+- Limite : une seule journée d'enregistrement et des coins liquides. À refaire quand plusieurs semaines seront au coffre.
+
+### 29/11, 16:20 — chantiers 24 et 7 mesurés ; ARRÊT sur limite d'usage (reprise à faire)
+
+**Chantier 24, échelle 4 heures (`tools/facteurs_marche_4h.py`, `ECHELLE_4H.json`).** 24 cellules déclarées, bougies 4 h du 02/11/2024 au 25/02/2026, OOS non lu. Meilleure : surprise de volume, rotation quotidienne : +8,6 bps/jour net, Sharpe 1,83, TRAIN +10,5 / VALIDATION +5,8, **placebo p = 0,059 avec 100 tirages** (seuil 0,05). Toutes les rotations à chaque barre perdent (les coûts mangent tout). Un placebo à 500 tirages, déclaré au registre, tournait en arrière-plan à l'arrêt : il réécrit `ECHELLE_4H.json` (la version à 100 tirages est gardée dans `ECHELLE_4H_100_tirages.json`). **À LIRE À LA REPRISE**, résultat retenu quel qu'il soit.
+
+**Chantier 7, décroissance de l'avantage du leader (`tools/decroissance_avantage_leader.py`, `DECROISSANCE_AVANTAGE_LEADER.json`).** 253 677 décisions sur 35 jours, entrée du copieur à la première clôture de 5 min après l'instant connu. Après l'entrée, le gain dans le sens du leader est nul à tous les horizons : +1,1 bps à 5 min (t 1,2), +0,9 à 15 min, +1,0 à 30 min, −0,9 à 60 min, −1,5 à 4 h, pour un coût aller-retour médian de 12,4 bps. Les ouvertures seules sont même négatives à 60 min (−22,9 bps, t −2,8). Aucun horizon court ne rend la copie rentable. ⚠ La colonne « mouvement avant l'entrée » donne des valeurs absurdes (centaines de bps) : le prix d'entrée du leader lu dans la table n'est pas comparable tel quel ; cette colonne est À NE PAS UTILISER tant que ce n'est pas compris.
+
+**Restent à faire :** 3 (filtre de la copie), 4 (portage couvert et collecte des prix au comptant), 5 (alléger l'étude lourde), 28 (intégration au lanceur, recensement), 29 (Codex : 2 tests rouges, marqueur de clôture), 30 (pousser sur « pousse »). Suite complète des tests non rejouée après les derniers ajouts (tests unitaires de chaque outil : verts).
+
+### 29/11, 16:35 — chantier 24, placebo à 500 tirages LU : première cellule CANDIDATE du labo
+
+Résultat retenu comme annoncé au registre : surprise de volume (long les coins au volume inhabituel, rotation quotidienne sur bougies 4 h, portefeuille large) : +8,6 bps/jour net, Sharpe 1,83, TRAIN +10,5 / VALIDATION +5,8, **p placebo = 0,026 (13 tirages sur 500 font mieux)** ; meilleur hasard : médiane 0,65, 95e centile 1,65. Elle remplit la règle déclarée (p ≤ 0,05 et positive sur les deux périodes) : **CANDIDATE**, pas prouvée.
+
+- Réserves : le seuil ne corrige pas les autres familles testées le même jour (journalier, tendance, listings, vaults) ; la série 4 h partage son histoire de prix avec les essais journaliers (p = 0,21 en journalier) ; une seule période de 16 mois.
+- **Le hors-échantillon commun (28/08 → 27/11/2026) n'a PAS été ouvert.** C'est un regard unique et irréversible : à décider par Florent, et l'étape `--oos` actuelle ne sait lire que les vagues journalières (à adapter à la grille 4 h avant).
+- Rien n'est promu ni branché au moteur.
+
+### 29/11, 17:48 — reprise ; suivi de la candidate 4 h gelé ; chantier 3 : le filtre par la volatilité ne sauve pas la copie
+
+**Candidate 4 heures.** Gelée une fois dans `ECHELLE_4H_GEL.json` (surprise de volume, rotation quotidienne, p placebo 0,026 à 500 tirages). Son suivi PAPER (`SUIVI_ECHELLE_4H.json`, barres postérieures au gel uniquement) est branché dans le passage quotidien. Hors-échantillon commun toujours fermé : sur trois mois, un Sharpe de 1,8 ne donnerait qu'un t attendu de 0,9, soit environ une chance sur quatre de passer le seuil même si l'avantage est réel. Recommandation : ne pas le brûler maintenant, laisser le suivi PAPER accumuler.
+
+**Chantier 3 (`tools/filtre_copie_volatilite.py`, `FILTRE_COPIE_VOLATILITE.json`).** Table de décisions du moteur de copie (lecture seule, moteur non modifié), 123 539 décisions dans l'univers, 96 à 109 jours. « Aligné » = achat d'un coin calme ou vente d'un coin agité (rang de la veille).
+
+| Signal | Décisions | Horizon | Net aligné | Net opposé | Écart (t) |
+|---|---|---:|---:|---:|---:|
+| Volatilité 30 j | toutes | 4 h | −5,9 bps | −10,8 | +4,9 (0,8) |
+| Volatilité 30 j | toutes | 48 h | +8,4 | −22,9 | +31,3 (1,0) |
+| Volatilité 30 j | ouvertures et renforts | 24 h | +5,0 | +8,7 | −3,7 (−0,2) |
+| Plus forte hausse 30 j | toutes | 12 h | −3,8 | −17,6 | +13,9 (1,2) |
+| Plus forte hausse 30 j | ouvertures et renforts | 12 h | +11,0 | −3,9 | +14,9 (1,2) |
+
+- Sur les 16 comparaisons, aucun écart ne dépasse t = 1,23 (il fallait 2,7) et aucun net « aligné » n'est significativement positif (t ≤ 1,2). Le sens est celui attendu sur « toutes les décisions », mais le bruit de la copie (écart-type journalier de plusieurs dizaines de bps) le noie. Verdict : **NO_EDGE prouvable à ce jour** ; à remesurer quand la table couvrira plus de jours observés en direct. Le moteur de Codex n'est pas touché.
+- Exception au verrou déclarée au registre : les rangs de volatilité ont été calculés après le 25/02/2026 (la copie n'a de données qu'à ces dates), sans aucun rendement de portefeuille de facteurs.
+
+### 29/11, 17:59 — chantier 5 (étude lourde) et chantier 4 (portage couvert, prix au comptant)
+
+**Chantier 5 — l'étude « ouvertures » ne peut plus tourner sur ce PC ; lecture légère en place.**
+- Mesuré sur les caches (lecture légère) : **44,6 M de fills observés en 34 jours** (26/10 → 29/11, 1 041 shards, 1,3 M par jour), tous dans la fenêtre de prix, 94 octets par ligne en format compact, soit 4,2 Go avant toute copie. `prepare_fills` en fait trois copies transitoires. Le pic était de 18 Go à 25 M de lignes le 25/11 : à 44,6 M il dépasse la mémoire de la machine (31,9 Go), collecteurs arrêtés ou non. Filtrer par date n'y change rien.
+- Lecture légère de la même hypothèse (`tools/decroissance_avantage_leader.py`, < 1 Go, table du moteur) : 2 880 ouvertures agressives observées en direct sur 20 jours ; net après coûts −14 bps à 4 h (t −1,1), −14 à 12 h, −78 à 24 h, +21 à 48 h (t 0,5). Aucun avantage.
+- Non fait, volontairement : la réécriture de l'étude canonique par groupes de vaults. Elle touche trois modules partagés (`prepare_fills`, regroupement des comptes jumeaux, étude d'événements) dont le résultat doit rester identique, et l'équivalence ne peut plus se vérifier contre l'étude complète. À faire avec Codex sur ses caches par shard (chantier 29).
+
+**Chantier 4 — collecte des prix au comptant et suivi PAPER du portage couvert.**
+- `tools/collecter_spot_ctx.py` : lecture seule d'un endpoint public (`spotMetaAndAssetCtxs`), un relevé par minute, paires ≥ 100 000 USD par jour (18 aujourd'hui), un fichier par jour sous `runtime/research_lab/data/spot_ctx/` (flux de recherche, hors coffre certifié). Testé sans réseau, puis une vraie passe : 18 paires. **Il n'est pas lancé en boucle** (c'est Florent qui lance) : `tools\python\python.exe -X utf8 tools\collecter_spot_ctx.py`. Pour l'ajouter au lanceur des collecteurs, 3 lignes à poser après le bloc ASSET-CTX **quand les collecteurs sont arrêtés** (modifier un .cmd en cours d'exécution le casse) : `if exist "%CV_ROOT%tools\collecter_spot_ctx.py" ( start "ALINA-SPOT-CTX" /B "%CV_ROOT%tools\_run_spot_ctx.cmd" )`.
+- `tools/portage_couvert_suivi.py` : règle déclarée au registre puis gelée une fois (`PORTAGE_COUVERT_GEL.json`) avec les vrais prix des deux jambes lus au même instant. Cinq coins couvrables sur Hyperliquid ; funding des 30 derniers jours : HYPE +0,97 %, ZEC +0,87 %, BTC +0,59 %, ETH +0,32 %, SOL +0,17 %. Positions PAPER : HYPE, ZEC, BTC, parts égales. Ordre de grandeur attendu : environ 5 % par an du capital avant frais (27 bps aller-retour), soit un petit revenu régulier, pas un fort gain.
+- Suivi branché dans le passage quotidien (`SUIVI_PORTAGE_COUVERT.json`) : funding des jours complets postérieurs au gel + variation de l'écart contrat / comptant − frais. Premier relevé : −0,14 % du capital (les frais d'entrée et de sortie, provisionnés d'emblée).
+
+### 29/11, 18:05 — chantiers 28 et 29 : intégration, et points à l'attention de Codex
+
+**Chantier 28 — intégration.**
+- Le passage quotidien enchaîne maintenant six étapes (jours observés, suivi des 62 cellules journalières, vaults gelés, listings, candidate 4 h, portage couvert) : 121 secondes, toutes mesurées, exécuté en vrai.
+- **Il se lance tout seul** : l'écran de suivi (`ETA_COLLECTE.cmd`), quand il reste ouvert, le déclenche en arrière-plan au plus une fois par 20 heures (sans fenêtre, priorité basse, témoin écrit avant le lancement, pas de relance avant une heure). Jamais en mesure unique (`--une-fois`, `--tours`) : les tests et les autres outils ne lancent rien. Aucun nouveau lanceur à la racine (pas de classement de topologie à refaire).
+- Recensement des données : le dossier des prix au comptant tombe dans la zone COLLECTE du labo, déjà connue ; le Certificateur le scellera comme les rubans de microstructure.
+- Règles du dépôt vérifiées sur les fichiers ajoutés : recensement, topologie des lanceurs, fins de ligne des scripts Windows, exploitation des collecteurs, aucun ordre réel : 83 tests verts. La suite complète (≈ 31 min, à rejouer jusqu'au point fixe) reste à passer avant une poussée.
+
+**Chantier 29 — à l'attention de Codex (constats revérifiés le 29/11 à 18:05, fichiers du moteur inchangés depuis la poussée `5fbebcb` de 12 h 53).**
+1. **Deux tests rouges, toujours rouges.** `tests/test_decouverte_copyvault_outil.py::test_campagne_et_suivi_ecrivent_registre_memoire_et_recommandation` : le second passage n'affiche pas « rien de neuf » (la clé des données change entre deux campagnes sur les mêmes données). `tests/test_paper_engine_ledger_wiring.py::test_status_paper_ledger_projection_reconciles_and_flags_large_jumps` : la projection rend `None` (`TypeError: 'NoneType' object is not subscriptable`).
+2. **La population de preuve reste à zéro.** Le juge v8 exige `aggregation_closed_at_ms` ; cette colonne n'est produite nulle part (5 occurrences, toutes dans `copy_vault_decouverte.py` ; aucune dans `copy_vault_decouverte_sources.py` ni dans un collecteur). La table en cache le dit : 674 404 agrégats « sans clôture observée », 0 décision « post-entrée observée en direct ». Tant que les sources n'écrivent pas ce marqueur, aucun challenger ne peut accumuler ses 30 jours.
+3. **L'étude canonique « ouvertures » ne tient plus en mémoire** (44,6 M de fills, voir l'entrée du chantier 5). Proposition : la reconstruire sur les caches par shard du moteur (`dfills-v1-*.npz`), qui produisent déjà la table de décisions en 164 secondes.
+4. **Nombre d'essais.** Sur les facteurs, 62 cellules ne valent que 21 essais indépendants (Li et Ji). Le même calcul sur les 8 647 cellules du moteur baisserait la barre du DSR sans rien céder à la rigueur ; `F.essais_effectifs` est réutilisable.
+5. **Trois lectures faites sur la table en cache, sans toucher au moteur** : décroissance (gain nul de 5 min à 4 h après l'entrée), filtre par la volatilité (aucun écart significatif), ouvertures agressives en direct (net −14 bps à 4 h). ⚠ La colonne `entree` de la table n'est pas comparable telle quelle au prix des bougies (écarts de plusieurs centaines de bps en moyenne) : unité ou sens à vérifier.
+6. La boucle légère du moteur n'est pas relancée : elle n'apporterait rien tant que le point 2 n'est pas réglé.
+
+### 29/11, 18:09 — bilan : les 30 chantiers sont traités ; rien n'est poussé
+
+- Lancement réel du passage quotidien en arrière-plan, tel que l'écran de suivi le fera : processus détaché, 149 secondes, six étapes mesurées, témoin écrit, relance immédiate refusée.
+- 221 tests verts (tout le code de la journée + règles du dépôt), contrôle de style propre. Suite complète non rejouée : à passer jusqu'au point fixe avant une poussée.
+- **État des hypothèses (PAPER, rien n'est promu) :**
+  - CANDIDATE : surprise de volume sur bougies 4 h (+8,6 bps/jour net, Sharpe 1,83, p placebo 0,026). Suivi quotidien lancé ; hors-échantillon commun fermé.
+  - PROMISING : dépôt HLP (+1,28 % par mois sur 31 mois, t 3,65) ; vente des nouveaux listings à 7 jours (+9,3 % par événement, p 0,028 pour un seuil de 0,025). Suivis lancés.
+  - Petit revenu attendu : portage couvert HYPE / ZEC / BTC (≈ 5 % par an du capital avant frais), suivi avec les vrais prix des deux jambes.
+  - NO_EDGE à ce jour : copie des leaders (de 5 min à 48 h, avec ou sans filtre de volatilité), suivi de tendance, régime, combinaison des signaux, liquidations / intérêt ouvert / prime.
+- **Restent, hors de ma main :** chantier 30 (pousser : attend le « pousse » de Florent) ; les 6 points de Codex ; le lancement du collecteur des prix au comptant par Florent ; la décision d'ouvrir ou non le hors-échantillon ; les déblocages de tokens (calendrier externe).
+
+### 29/11, 18:50 — déblocages de tokens (fin du chantier 16) : un effet visible, pas prouvé une fois la dérive de fond retirée
+
+**Source (accord de Florent : « oui »).** Recherche Tavily + TinyFish (Exa sans crédits). DefiLlama vend l'accès groupé à ses calendriers (refus 402) mais sert un fichier public par protocole, sans clé. `tools/calendrier_deblocages.py` : 92 fichiers téléchargés une fois (133 Mo, une requête par seconde), rangés à part sous `runtime/reports/…/facteurs_marche/externe_deblocages/` avec leur `MANIFESTE.json` (source, taille, SHA-256). **Donnée externe, publiée par un tiers et relue après coup : jamais un historique d'Alina, jamais SAFE ; recherche privée, sans rediffusion.** Correspondance coin → protocole faite à la main (92 coins, noms vérifiés un par un) ; 12 732 déblocages datés pour 84 coins.
+
+**Étude (`tools/facteurs_marche_deblocages.py`, `DEBLOCAGES.json`), règle déclarée avant mesure.** Événement = jour où les déblocages vers l'équipe et les investisseurs atteignent 0,5 % de l'offre maximale ; coin coté depuis 30 jours, volume ≥ 1 M USD ; vente du coin, achat d'autant de BTC, coûts et funding portés ; 17/11/2023 → 25/02/2026, hors-échantillon non lu.
+
+| Fenêtre | Événements (coins) | Net moyen | Médiane | Gagnants | Test déclaré (p) | Dérive de fond des mêmes coins | Excès | Contrôle par dates au hasard (p) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 jours avant → la veille | 182 (28) | **+2,6 %** | +3,8 % | 65 % | 0,0015 | +0,9 % | +1,7 % | **0,11** |
+| La veille → 6 jours après | 165 (28) | +1,3 % | +3,1 % | 63 % | 0,36 | +0,6 % | +0,7 % | 0,35 |
+
+- Le test déclaré passe pour la fenêtre « avant » (p 0,0015, positif sur les deux moitiés : +3,8 % puis +1,4 %). **Mais vendre un alt contre BTC gagnait déjà en moyenne sur cette période** (+0,9 % par semaine pour ces mêmes coins à des dates au hasard). J'ai donc ajouté, en le déclarant au registre, un contrôle plus sévère : les vraies dates font-elles mieux que des dates au hasard pour les mêmes coins ? Réponse : +1,7 % d'excès, 11 % de chances que ce soit du hasard. **Pas candidate : PROMISING au mieux.**
+- La même réserve vaut pour les nouveaux listings, mais l'ordre de grandeur n'est pas le même : +9,3 % en 7 jours contre une dérive de l'ordre de +1 %.
+- Autres limites : dates finales (un déblocage reporté figure à sa nouvelle date), coins retirés absents, pire événement −50 % (vente à découvert).
+- Erreur de méthode de ma part, sans conséquence : l'étude s'est lancée alors qu'un de ses tests venait d'échouer (l'attente du test était fausse, pas le code) ; test corrigé, résultats identiques au rejeu.

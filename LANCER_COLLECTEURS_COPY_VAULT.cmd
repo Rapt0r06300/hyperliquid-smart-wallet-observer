@@ -224,20 +224,12 @@ rem Repli : si Python manque, un verrou vaut mieux que pas de verrou -- mais il 
 rem comme illisible, ce qui est la verite.
 if not exist "%CV_LOCKFILE%" echo %RANDOM%%RANDOM%> "%CV_LOCKFILE%"
 
-rem --- SESSION FRAICHE : on NE certifie PAS au lancement (c'est LENT et c'est le role
-rem     du certificateur A L'ARRET, sur les donnees de la session). On se contente
-rem     d'ARCHIVER l'eventuel reste d'une session precedente (RAPIDE : deplace juste les
-rem     tapes) pour repartir a ZERO sans rien perdre. La certification -> coffre a lieu
-rem     a l'arret (touche q), sur la session courante. ---
+rem --- SESSION FRAICHE : la certification est MANUELLE, jamais declenchee par ce lanceur.
+rem     Les rubans d'une session precedente sont archives sans suppression ; le Certificateur
+rem     manuel peut ensuite lire runtime\archive avec son option --archives. ---
 if exist "%CV_ROOT%tools\archiver_tapes.py" (
   if not exist "%CV_ROOT%runtime\logs\coffre_certifie" mkdir "%CV_ROOT%runtime\logs\coffre_certifie" >nul 2>nul
-  rem Reste d une session interrompue : il passe D ABORD par le certificateur ; sinon l archiveur
-  rem le laisse en place. Rapide quand il n y a rien de nouveau. Rien n echappe au coffre.
-  rem 22/11/2026 : cette etape etait MUETTE. Apres la ligne [ARRET] l ecran restait vide une a deux
-  rem minutes et le lanceur paraissait bloque. On l annonce AVANT de la lancer.
-  echo [COFFRE] Mise au coffre du reste d'une session precedente ^(1 a 2 minutes, ecran immobile = normal^)...
-  if exist "%CV_ROOT%tools\sceller_coffre_local.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." >> "%CV_ROOT%runtime\logs\coffre_session.log" 2>&1
-  echo [RESET] Session a zero : archivage rapide du reste eventuel ^(rien n'est perdu^)...
+  echo [ARCHIVAGE] Conservation du reste de la session precedente ; certification disponible au double-clic.
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\archiver_tapes.py" --root "%CV_ROOT%." >> "%CV_ROOT%runtime\logs\coffre_session.log" 2>&1
 )
 
@@ -509,13 +501,8 @@ rem PERIME 22/11/2026 (PID recycle / titre de fenetre) : for /f "usebackq tokens
 )
 rem PERIME 22/11/2026 (PID recycle / titre de fenetre) : taskkill /FI "WINDOWTITLE eq ALINA-POLL-LEADERS*" /T /F >nul 2>nul
 
-rem --- ENVOYER LES DONNEES AU BON ENDROIT : depot dans le COFFRE CERTIFIE
-rem     (scellage verifie) puis remise a zero des flux. Zero perte. ---
-if exist "%CV_ROOT%tools\sceller_coffre_local.py" (
-  echo [COFFRE] Certification + envoi des donnees de la session vers le coffre certifie...
-  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." >> "%CV_ROOT%runtime\logs\coffre_session.log" 2>&1
-  echo [COFFRE] Donnees validees rangees dans runtime\coffre_certifie ^(le labo y puisera^).
-)
+rem --- Certification manuelle : ce lanceur de collecte ne demarre jamais le Certificateur. ---
+echo [COFFRE] Collecte terminee ; double-clique sur Certificateur Coffre Fort.cmd quand tu veux certifier.
 if exist "%CV_ROOT%tools\archiver_tapes.py" (
   echo [RESET] Archivage des tapes : prochaine session a zero ^(rien n'est perdu^)...
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\archiver_tapes.py" --root "%CV_ROOT%." >> "%CV_ROOT%runtime\logs\coffre_session.log" 2>&1

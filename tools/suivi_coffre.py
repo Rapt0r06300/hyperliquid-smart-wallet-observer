@@ -10,6 +10,7 @@ et l'état final (bilan). Fonctionne même quand la certification tourne détach
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import ctypes.wintypes
 import json
@@ -20,6 +21,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
 STATUT = RACINE / "runtime" / "coffre_certifie" / "SUIVI_COFFRE.json"
+COUVERTURE = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 PERIME_S = 20.0  # suivi sans battement; l'état du PID verrouillé prime sur cette ancienneté
 VERROU_CERTIFICATEUR = Path("runtime") / "data" / "coffre_certificateur.lock"
 
@@ -256,6 +258,45 @@ def lire_statut(chemin: Path) -> dict | None:
         return None
 
 
+def lire_couverture(racine: Path) -> dict | None:
+    chemin = Path(racine) / COUVERTURE
+    try:
+        if chemin.is_symlink():
+            return None
+        rapport = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return rapport if isinstance(rapport, dict) else None
+
+
+def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
+    if not rapport:
+        return ["  Couverture des données : rapport absent ou illisible"]
+    if rapport.get("schema") != "hypersmart.recensement_donnees.v2":
+        return ["  Couverture des données : ancien rapport, périmètre global inconnu"]
+    n = rapport.get("fichiers_de_donnees")
+    pct = rapport.get("couverture_pct")
+    totaux = rapport.get("totaux")
+    a_prouver = totaux.get("A_PROUVER") if isinstance(totaux, dict) else None
+    a_prouver = a_prouver.get("fichiers") if isinstance(a_prouver, dict) else None
+    non_relus = rapport.get("preuves_non_relues")
+    magasins = rapport.get("magasins_non_verifies")
+    if type(n) is not int or n < 0 or type(pct) not in (int, float) or not 0 <= pct <= 100 or \
+            type(a_prouver) is not int or a_prouver < 0 or type(non_relus) is not int or non_relus < 0 or \
+            not isinstance(magasins, dict):
+        return ["  Couverture des données : rapport incomplet ou incohérent"]
+    genere = rapport.get("genere_ms")
+    age = (f"il y a {_fmt_duree((maintenant_ms - genere) / 1000)}"
+           if type(genere) is int and 0 < genere <= maintenant_ms else "date inconnue")
+    global_prouve = (rapport.get("cent_pour_cent") is True and rapport.get("complet") is True
+                    and n > 0 and pct == 100 and a_prouver == 0 and not magasins and non_relus == 0)
+    return [
+        f"  Données parcourues : {pct:.3f} % de {n:,} fichiers ({age})".replace(",", " "),
+        f"  À prouver : {a_prouver:,} fichiers ; reçus non relus : {non_relus:,}".replace(",", " "),
+        f"  Magasins séparés : {len(magasins)} ; global : {'PROUVÉ' if global_prouve else 'NON PROUVÉ'}",
+    ]
+
+
 #: Le plan ecrit par le certificateur apres chaque scellement reussi.
 CHEMIN_PLAN = ("runtime", "reports", "plan_tranches.json")
 
@@ -300,7 +341,7 @@ def lignes_du_plan(plan: dict | None) -> list[str]:
 def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
            certificateur_actif: bool | None = None,
            lecture_processus: dict | None = None,
-           progression_lot: dict | None = None) -> list[str]:
+           progression_lot: dict | None = None, couverture: dict | None = None) -> list[str]:
     """Construit les lignes de l'écran — FONCTION PURE (testable).
 
     ``plan`` est PASSE, jamais lu ici : c'est ce qui garde cette fonction testable sans fichier.
@@ -316,6 +357,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
             L.append("  En attente d'une certification...")
         L.append("  (lance 'Certificateur Coffre Fort.cmd' ou arrete les collecteurs)")
         L.append("  " + "-" * 60)
+        L.extend(lignes_couverture(couverture, maintenant_ms))
         L.extend(lignes_du_plan(plan))
         L.append("=" * 64)
         return L
@@ -481,6 +523,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
                  f"  |  ecartees : {resume.get('quarantaine', '?')}"
                  f"  |  doublons : {resume.get('doublons', '?')}")
     L.append("  " + "-" * 60)
+    L.extend(lignes_couverture(couverture, maintenant_ms))
     L.extend(lignes_du_plan(plan))
     L.append("=" * 64)
     L.append("  q = quitter")
@@ -512,13 +555,15 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None)
     while True:
         st = lire_statut(chemin)
         plan = lire_le_plan(racine)
+        couverture = lire_couverture(racine)
         certificateur_actif, io_brut = _inspecter_processus_verrou(racine)
         lecture = sonde.actualiser(io_brut)
         progression = sonde_progression.actualiser(st)
         os.system("cls" if os.name == "nt" else "clear")
         print("\n".join(rendre(st, maintenant_ms=time.time() * 1000, plan=plan,
                               certificateur_actif=certificateur_actif,
-                              lecture_processus=lecture, progression_lot=progression)),
+                              lecture_processus=lecture, progression_lot=progression,
+                              couverture=couverture)),
               flush=True)
         # Une fois terminé, on garde l'écran quelques cycles puis on sort.
         if st and st.get("termine") and certificateur_actif is not True:
@@ -538,10 +583,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if os.name == "nt":
-            try:
+            with contextlib.suppress(AttributeError, OSError):
                 ctypes.windll.kernel32.SetConsoleTitleW("ALINA - SUIVI COFFRE EN DIRECT")
-            except (AttributeError, OSError):
-                pass
         return boucle(Path(a.statut), intervalle=max(0.2, a.intervalle))
     except KeyboardInterrupt:
         return 0

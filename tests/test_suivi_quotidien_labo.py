@@ -1,0 +1,45 @@
+"""Le passage quotidien léger du labo : il se reporte quand la mémoire manque, et ne lance rien d'autre."""
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+for chemin in (RACINE / "src", RACINE / "tools"):
+    if str(chemin) not in sys.path:
+        sys.path.insert(0, str(chemin))
+
+import suivi_quotidien_labo as S  # noqa: E402
+
+
+def test_le_passage_se_reporte_si_la_memoire_manque(tmp_path, monkeypatch):
+    faux = types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(available=0.5 * 1e9))
+    monkeypatch.setitem(sys.modules, "psutil", faux)
+    bilan = S.passage(tmp_path, memoire_min_go=2.0)
+    assert list(bilan["etapes"]) == ["tout"] and bilan["etapes"]["tout"].startswith("REPORTE")
+    assert not any(tmp_path.iterdir())                      # rien n'est écrit quand le passage est reporté
+
+
+def test_le_passage_ne_se_relance_ni_trop_tot_ni_en_rafale(tmp_path):
+    import json
+
+    t = 1_795_000_000.0
+    assert S.a_lancer(tmp_path, t)                                         # jamais fait : dû
+    (tmp_path / S.MARQUEUR).parent.mkdir(parents=True)
+    (tmp_path / S.MARQUEUR).write_text(json.dumps({"ts": t - 5 * 3600}), encoding="utf-8")
+    assert not S.a_lancer(tmp_path, t)                                     # fait il y a 5 h : pas dû
+    (tmp_path / S.MARQUEUR).write_text(json.dumps({"ts": t - 21 * 3600}), encoding="utf-8")
+    assert S.a_lancer(tmp_path, t)                                         # fait il y a 21 h : dû
+    appels = []
+
+    def faux_popen(commande, **options):
+        appels.append((commande, options))
+        assert (tmp_path / S.LANCEMENT).is_file()                          # témoin écrit AVANT le lancement
+
+    assert S.lancer_si_du(tmp_path, popen=faux_popen, maintenant=t) is True
+    assert len(appels) == 1 and appels[0][0][-2:] == ["--root", str(tmp_path)]
+    assert appels[0][0][3].endswith("suivi_quotidien_labo.py")
+    assert S.lancer_si_du(tmp_path, popen=faux_popen, maintenant=t + 600) is False      # lancé il y a 10 min : pas de rafale
+    assert S.lancer_si_du(tmp_path, popen=faux_popen, maintenant=t + 2 * 3600) is True  # une heure passée, toujours dû
+    assert len(appels) == 2

@@ -399,3 +399,174 @@ def test_le_composite_calme_et_fort_est_causal_et_ne_note_que_les_coins_connus()
     jour = ca[330]
     calme_et_haut = np.nanargmax(jour)
     assert sa["vol_30"][330, calme_et_haut] <= np.nanmedian(sa["vol_30"][330])       # le mieux note est plutot calme
+
+
+def test_le_cout_par_coin_remplace_le_cout_uniforme_exactement():
+    protocole = F.Protocole()
+    panel = _panel(seed=91)
+    eligible = F.univers(panel, protocole)
+    score = F.signaux(panel, eligible)["ret_7"]
+    r = F.rendements(panel)
+    uniforme = F.simuler(panel, r, eligible, score, sens=1, rebalancement=1, protocole=protocole)
+    meme = F.simuler(panel, r, eligible, score, sens=1, rebalancement=1, protocole=protocole,
+                     cout_par_coin=np.full(len(panel.coins), protocole.cout_cote))
+    np.testing.assert_allclose(meme["net"], uniforme["net"], atol=1e-15, equal_nan=True)   # meme cout partout = identique
+    moitie = F.simuler(panel, r, eligible, score, sens=1, rebalancement=1, protocole=protocole,
+                       cout_par_coin=np.full(len(panel.coins), protocole.cout_cote / 2))
+    fini = np.isfinite(uniforme["net"])
+    np.testing.assert_allclose(moitie["cout"][fini], uniforme["cout"][fini] / 2, atol=1e-15)
+    np.testing.assert_allclose(moitie["brut"][fini], uniforme["brut"][fini])                # le brut ne change pas
+    gratuit = np.zeros(len(panel.coins))
+    gratuit[:20] = protocole.cout_cote                                                      # la moitie des coins coute
+    mixte = F.simuler(panel, r, eligible, score, sens=1, rebalancement=1, protocole=protocole, cout_par_coin=gratuit)
+    assert 0 < np.nansum(mixte["cout"]) < np.nansum(uniforme["cout"])
+
+
+def test_le_portefeuille_large_porte_la_meme_information_avec_moins_de_bruit():
+    protocole = F.Protocole()
+    derive = np.linspace(-0.003, 0.003, 40)
+    panel = _panel(n_jours=600, seed=101, derive=derive)
+    eligible = F.univers(panel, protocole)
+    score = F.signaux(panel, eligible)["ret_60"]
+    r = F.rendements(panel)
+    dix = F.simuler(panel, r, eligible, score, sens=1, rebalancement=7, protocole=protocole)
+    large = F.simuler(panel, r, eligible, score, sens=1, rebalancement=7, protocole=protocole, large=True)
+    inverse = F.simuler(panel, r, eligible, score, sens=-1, rebalancement=7, protocole=protocole, large=True)
+
+    def sharpe(x):
+        x = x[np.isfinite(x)]
+        return x.mean() / x.std(ddof=1)
+
+    assert sharpe(large["net"]) > 1.1 * sharpe(dix["net"]) > 0            # meme signal, meilleur rapport gain / bruit
+    assert np.nanstd(large["net"]) < 0.7 * np.nanstd(dix["net"])            # et un bruit nettement plus faible
+    assert sharpe(inverse["net"]) < 0
+    premier = int(np.flatnonzero(np.nan_to_num(large["rotation"]) > 0)[0])      # premiere vraie transaction
+    assert abs(large["rotation"][premier] - 1.0) < 1e-12                   # exposition brute 1 des l'entree
+    assert np.nanmax(large["rotation"]) <= 2.0 + 1e-12
+    fini = np.isfinite(large["net"])
+    np.testing.assert_allclose(large["net"][fini], large["brut"][fini] - large["funding"][fini] - large["cout"][fini])
+    # neutre en dollars : un rendement identique pour tous les coins ne rapporte rien
+    plat = F.Panel(panel.jours, panel.coins, 100.0 * np.cumprod(np.full_like(panel.close, 1.01), axis=0),
+                   panel.volume_usd, panel.funding, {})
+    neutre = F.simuler(plat, F.rendements(plat), eligible, score, sens=1, rebalancement=7, protocole=protocole, large=True)
+    assert np.nanmax(np.abs(neutre["brut"])) < 1e-12
+
+
+def test_le_portefeuille_large_neutre_ne_depend_plus_du_marche():
+    protocole = F.Protocole()
+    rng = np.random.default_rng(111)
+    n_j, n_c = 500, 40
+    sensibilite = np.linspace(0.4, 2.0, n_c)
+    marche = rng.normal(0.0005, 0.02, n_j)
+    r = marche[:, None] * sensibilite + rng.normal(0.0, 0.01, (n_j, n_c))
+    panel = F.Panel(np.arange(J0, J0 + n_j, dtype=np.int64), tuple(f"C{i:02d}" for i in range(n_c)),
+                    100.0 * np.cumprod(1.0 + r, axis=0), np.full((n_j, n_c), 5e6), np.zeros((n_j, n_c)), {})
+    eligible = F.univers(panel, protocole)
+    beta = F.beta_marche(panel, eligible)
+    score = F.signaux(panel, eligible)["vol_30"]
+    rr = F.rendements(panel)
+    large = F.simuler(panel, rr, eligible, score, sens=-1, rebalancement=7, protocole=protocole, large=True)["brut"]
+    neutre = F.simuler(panel, rr, eligible, score, sens=-1, rebalancement=7, protocole=protocole, large=True,
+                       beta=beta)
+    ok = np.isfinite(large) & np.isfinite(neutre["brut"])
+    pente = np.polyfit(marche[ok], large[ok], 1)[0]
+    pente_neutre = np.polyfit(marche[ok], neutre["brut"][ok], 1)[0]
+    assert pente < -0.2 and abs(pente_neutre) < 0.25 * abs(pente)      # l'exposition au marche est retiree
+    premier = int(np.flatnonzero(np.nan_to_num(neutre["rotation"]) > 0)[0])
+    assert abs(neutre["rotation"][premier] - 1.0) < 1e-9               # exposition brute 1
+
+
+def test_le_panier_ne_retient_que_les_cellules_positives_sur_les_deux_periodes():
+    jours = np.arange(J0, J0 + 400, dtype=np.int64)
+    coupes = {"debut": J0, "fin_train": J0 + 199, "fin_valid": J0 + 299, "fin": J0 + 399}
+    rng = np.random.default_rng(121)
+    bruit = lambda m: m + rng.normal(0.0, 0.001, 400)                     # noqa: E731
+    nets = {"a": bruit(0.002), "b": bruit(0.001), "c": bruit(-0.002),
+            "d": np.where(jours <= J0 + 199, 0.002, -0.002) + rng.normal(0.0, 0.0005, 400)}    # gagne puis perd
+    cellules = [{"id": k} for k in nets]
+    serie, retenus = F.panier(nets, cellules, jours, coupes)
+    assert retenus == ["a", "b"]
+    np.testing.assert_allclose(serie, (nets["a"] + nets["b"]) / 2)
+    assert F.sharpe_de_selection(serie, jours, coupes) > F.sharpe_de_selection(nets["b"], jours, coupes)
+    vide, aucun = F.panier({"c": nets["c"]}, [{"id": "c"}], jours, coupes)
+    assert aucun == [] and np.isnan(vide).all() and F.sharpe_de_selection(vide, jours, coupes) == float("-inf")
+
+
+def test_le_placebo_du_panier_rejoue_toute_la_procedure():
+    protocole = F.Protocole()
+    panel = _panel(n_jours=500, seed=122)
+    eligible = F.univers(panel, protocole)
+    scores = F.signaux(panel, eligible)
+    cellules = [c for c in F.generer_cellules(protocole) if c["signal"] in ("ret_7", "vol_30")]
+    coupes = F.decouper(panel.jours[eligible.sum(axis=1) >= 20], protocole)
+    nul = F.placebo_panier(panel, F.rendements(panel), eligible, scores, cellules, coupes, protocole, tirages=4)
+    assert nul.shape == (4,) and np.all((nul == float("-inf")) | np.isfinite(nul))
+
+
+def test_la_comptabilite_generique_egale_celle_du_simulateur():
+    """Les memes poids, donnes de l'exterieur, doivent rendre exactement les memes jours et les memes gains."""
+    protocole = F.Protocole()
+    panel = _panel(seed=131)
+    eligible = F.univers(panel, protocole)
+    score = F.signaux(panel, eligible)["ret_7"]
+    r = F.rendements(panel)
+    reference = F.simuler(panel, r, eligible, score, sens=1, rebalancement=7, protocole=protocole, large=True)
+    cibles = np.full(panel.close.shape, np.nan)
+    for d in range(panel.close.shape[0]):
+        if int(panel.jours[d]) % 7:
+            continue
+        ligne = np.zeros(panel.close.shape[1])
+        idx = np.flatnonzero(eligible[d] & np.isfinite(score[d]))
+        if idx.size >= 20 and np.ptp(score[d, idx]) > 0:
+            ordre = idx[np.argsort(-score[d, idx], kind="stable")]
+            centre = (idx.size - 1) / 2.0 - np.arange(idx.size)
+            ligne[ordre] = centre / np.abs(centre).sum()
+        cibles[d] = ligne
+    generique = F.simuler_poids(panel, r, cibles, protocole=protocole)
+    fini = np.isfinite(reference["net"])
+    np.testing.assert_allclose(generique["net"][fini], reference["net"][fini], atol=1e-14)
+    assert np.isfinite(generique["net"]).sum() == fini.sum()
+
+
+def test_le_suivi_de_tendance_suit_le_sens_passe_sans_lire_le_futur():
+    protocole = F.Protocole()
+    a, b = _panel(n_jours=400, seed=132), _panel(n_jours=400, seed=132)
+    b.close[301:] *= np.random.default_rng(3).uniform(0.5, 1.5, b.close[301:].shape)
+    ea, eb = F.univers(a, protocole), F.univers(b, protocole)
+    ca = F.cibles_tendance(a, ea, lookback=30, long_seulement=False)
+    cb = F.cibles_tendance(b, eb, lookback=30, long_seulement=False)
+    np.testing.assert_array_equal(ca[:301], cb[:301])
+    decision = int(np.flatnonzero(np.isfinite(ca).all(axis=1) & (np.abs(ca).sum(axis=1) > 0))[-1])
+    tenus = np.flatnonzero(ca[decision] != 0)
+    assert tenus.size <= 10 and abs(np.abs(ca[decision]).sum() - tenus.size / 10) < 1e-12
+    passe = a.close[decision, tenus] / a.close[decision - 30, tenus] - 1.0
+    assert (np.sign(ca[decision, tenus]) == np.sign(passe)).all()
+    longs = F.cibles_tendance(a, ea, lookback=30, long_seulement=True)
+    assert np.nanmin(longs) >= 0.0
+
+
+def test_le_panel_accepte_une_grille_de_quatre_heures():
+    pas, jour = 4 * 3_600_000, 86_400_000
+    t0 = 20_000 * jour
+    bougies = [{"coin": "AAA", "t_ms": t0 + k * pas, "c": 100.0 + k, "v": 10.0, "recv_ms": t0 + (k + 1) * pas} for k in range(12)]
+    bougies.append({"coin": "AAA", "t_ms": t0 + 12 * pas, "c": 999.0, "v": 1.0, "recv_ms": t0 + 12 * pas + 5})   # encore en cours
+    bougies.append({"coin": "AAA", "t_ms": t0 + 3_600_000, "c": 5.0, "v": 1.0, "recv_ms": t0 + jour})            # hors grille 4 h
+    funding = {"jour0": 20_000, "coins": ["AAA"], "somme": np.array([[0.0006, 0.0012]]), "heures": np.array([[24.0, 10.0]])}
+    panel = F.construire_panel(bougies, funding, pas_ms=pas)
+    assert panel.jours.tolist() == [20_000 * 6 + k for k in range(12)]
+    assert panel.rejets["bougie_en_cours"] == 1 and panel.rejets["hors_grille"] == 1
+    np.testing.assert_allclose(panel.close[:, 0], [100.0 + k for k in range(12)])
+    np.testing.assert_allclose(panel.funding[:6, 0], 0.0001)             # somme du jour partagee entre ses 6 barres
+    assert np.isnan(panel.funding[6:, 0]).all()                          # 10 heures de funding : jour non mesurable
+
+
+def test_les_essais_effectifs_ne_comptent_pas_deux_fois_les_cellules_liees():
+    rng = np.random.default_rng(7)
+    base = rng.normal(0, 0.01, (600, 3))
+    nets = {"a": base[:, 0], "a_miroir": -base[:, 0], "a_copie": base[:, 0] * 2.0,          # un seul essai en realite
+            "b": base[:, 1], "c": base[:, 2], "vide": np.full(600, np.nan)}
+    e = F.essais_effectifs(nets, np.ones(600, dtype=bool))
+    assert e["essais"] == 5 and e["jours"] == 600
+    assert 2.9 < e["essais_effectifs"] < 3.4
+    assert F.sharpe_max_attendu(72, 820) > F.sharpe_max_attendu(10, 820) > F.sharpe_max_attendu(2, 820) > 0
+    assert F.sharpe_max_attendu(72, 205) > F.sharpe_max_attendu(72, 820)                    # moins de jours : barre plus haute

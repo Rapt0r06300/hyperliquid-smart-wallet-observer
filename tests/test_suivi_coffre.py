@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import time
 from pathlib import Path
 
@@ -65,6 +66,31 @@ def test_rendu_termine_avec_bilan():
 def test_rendu_sans_statut():
     out = "\n".join(sc.rendre(None, maintenant_ms=time.time() * 1000))
     assert "En attente" in out
+
+
+def test_couverture_est_visible_des_l_ouverture_sans_certificateur_actif(tmp_path):
+    rapport = {"schema": "hypersmart.recensement_donnees.v2", "genere_ms": 1_000_000,
+               "complet": True, "cent_pour_cent": False, "fichiers_de_donnees": 52_983,
+               "couverture_pct": 98.09, "preuves_non_relues": 2_225,
+               "totaux": {"A_PROUVER": {"fichiers": 1_011}},
+               "magasins_non_verifies": {"datasets": {}}}
+    chemin = tmp_path / sc.COUVERTURE
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text(json.dumps(rapport), encoding="utf-8")
+
+    out = "\n".join(sc.rendre(None, maintenant_ms=1_060_000,
+                              couverture=sc.lire_couverture(tmp_path)))
+
+    assert "98.090 % de 52 983 fichiers (il y a 1m00s)" in out
+    assert "À prouver : 1 011 fichiers ; reçus non relus : 2 225" in out
+    assert "Magasins séparés : 1 ; global : NON PROUVÉ" in out
+
+
+def test_ancien_rapport_ne_devient_pas_preuve_globale_dans_le_suivi():
+    out = "\n".join(sc.rendre({"stage": "TERMINE", "termine": True, "code": 0},
+                              maintenant_ms=1_000_000, couverture={"cent_pour_cent": True}))
+    assert "ancien rapport, périmètre global inconnu" in out
+    assert "global : PROUVÉ" not in out
 
 
 def test_statut_perime_reste_actif_si_le_verrou_confirme_le_processus():

@@ -187,8 +187,8 @@ def test_scellage_refuse_une_source_reecrite_pendant_la_lecture(tmp_path, monkey
     source.write_text(json.dumps(_fill(tid=1)) + "\n", encoding="utf-8")
     lire_lignes = scl._lire_lignes
 
-    def lecture_avec_reecriture(path, *, debut=0, fin=None):
-        for ligne in lire_lignes(path, debut=debut, fin=fin):
+    def lecture_avec_reecriture(path, *, debut=0, fin=None, progression=None):
+        for ligne in lire_lignes(path, debut=debut, fin=fin, progression=progression):
             yield ligne
             source.write_text(json.dumps(_fill(tid=2)) + "\n", encoding="utf-8")
 
@@ -207,8 +207,8 @@ def test_scellage_fige_le_prefixe_si_le_collecteur_ajoute_une_ligne(tmp_path, mo
     source.write_text(json.dumps(_fill(tid=1)) + "\n", encoding="utf-8")
     lire_lignes = scl._lire_lignes
 
-    def lecture_avec_append(path, *, debut=0, fin=None):
-        for ligne in lire_lignes(path, debut=debut, fin=fin):
+    def lecture_avec_append(path, *, debut=0, fin=None, progression=None):
+        for ligne in lire_lignes(path, debut=debut, fin=fin, progression=progression):
             yield ligne
             with source.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(_fill(tid=2)) + "\n")
@@ -262,6 +262,123 @@ def test_inventaire_safe_absent_est_failsoft(tmp_path):
     assert scl.main(["--root", str(root), "--now-ms", str(NOW)]) == 0
     coffre_index = json.loads((root / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json").read_text(encoding="utf-8"))
     assert coffre_index["tiers"]["SAFE_CLOUD"]["present"] is False
+
+
+def test_inventaire_safe_compte_toutes_les_familles_et_compare_les_assets_sans_rebinding(
+        tmp_path, monkeypatch):
+    import hl_observer.dataset.partitioned_data_index as partitioned
+
+    catalog = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text("{}", encoding="utf-8")
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    recovery.mkdir(parents=True)
+    actif = "a" * 64
+    vieux = "d" * 64
+    zip_sha = "b" * 64
+    direct_sha = "c" * 64
+    rows = [
+        {
+            "dataset_id": "trade-a", "quality_status": "SAFE", "family": "trades",
+            "bytes": 20, "release_tag": "release-a", "release_asset": "member-a.gz",
+            "release_container_asset": "packed.zip", "release_remote_size": 50,
+            "release_remote_digest": f"sha256:{zip_sha}", "sha256": "1" * 64,
+        },
+        {
+            "dataset_id": "trade-b", "quality_status": "SAFE", "family": "trades",
+            "bytes": 30, "release_tag": "release-a", "release_asset": "member-b.gz",
+            "release_container_asset": "packed.zip", "release_remote_size": 50,
+            "release_remote_digest": f"sha256:{zip_sha}", "sha256": "2" * 64,
+        },
+        {
+            "dataset_id": "copy-vault", "quality_status": "SAFE", "family": "copy_vault_fills",
+            "bytes": 10, "release_tag": "release-b", "release_asset": "fills.gz",
+            "sha256": direct_sha,
+        },
+    ]
+    monkeypatch.setattr(partitioned, "index_file_sha256", lambda _path: actif)
+    monkeypatch.setattr(partitioned, "iter_index_rows", lambda _path: iter(rows))
+    (recovery / "RESTORE_REPORT.json").write_text(json.dumps({
+        "status": "REPLAY_READY_COMPLETE", "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "verified_asset_count": 2, "verified_asset_bytes": 60,
+        "catalog_verification": {"source_index_sha256": vieux},
+        "releases": [
+            {"assets": [
+                {"release_tag": "release-a", "name": "packed.zip", "size_bytes": 50,
+                 "expected_sha256": zip_sha, "status": "MATERIALIZED_VERIFIED",
+                 "verification_status": "VERIFIED"},
+                {"release_tag": "release-b", "name": "fills.gz", "size_bytes": 10,
+                 "expected_sha256": direct_sha, "status": "MATERIALIZED_VERIFIED",
+                 "verification_status": "VERIFIED"},
+            ]},
+        ],
+    }), encoding="utf-8")
+    (recovery / "UNPACK_REPORT.json").write_text(json.dumps({
+        "status": "SAFE_UNPACK_COMPLETE", "catalog_index_sha256": vieux,
+        "unpack_scope": "COPY_VAULT_ONLY", "unpacked_shards": 1,
+        "certified_shards": 3, "physical_jsonl_available": True,
+    }), encoding="utf-8")
+
+    report = scl._inventaire_safe(tmp_path)
+
+    assert report["catalogue_statut"] == "PARTITIONS_VERIFIEES"
+    assert report["catalogue_lignes_verifiees"] == 3
+    assert report["catalogue_safe_shards"] == 3
+    assert report["catalogue_safe_octets_logiques"] == 60
+    assert report["catalogue_safe_assets_exterieurs"] == 2
+    assert report["catalogue_safe_par_famille"]["trades"]["shards"] == 2
+    assert report["copy_vault"]["shards_safe"] == 1
+    assert report["series_temporelles_pour_graphiques"]["shards"] == 2
+    restore = report["alinasync"]["restauration"]
+    assert restore["statut"] == "ANCIEN_CATALOGUE"
+    assert restore["empreinte_assets_catalogue_alignee"] is True
+    assert restore["assets_actifs_non_couverts_par_recu"] == 0
+    assert report["alinasync"]["decompression"]["statut"] == "ANCIEN_CATALOGUE"
+
+
+def test_inventaire_safe_n_expose_pas_un_decompte_partiel_si_partition_invalide(tmp_path, monkeypatch):
+    import hl_observer.dataset.partitioned_data_index as partitioned
+
+    catalog = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(partitioned, "index_file_sha256", lambda _path: "a" * 64)
+
+    def invalid_rows(_path):
+        yield {"dataset_id": "partial", "quality_status": "SAFE", "family": "trades"}
+        raise ValueError("PARTITION_PARITY_GLOBAL_MISMATCH")
+
+    monkeypatch.setattr(partitioned, "iter_index_rows", invalid_rows)
+    report = scl._inventaire_safe(tmp_path)
+
+    assert report["catalogue_statut"] == "INDEX_INVALIDE_OU_INCOMPLET"
+    assert "catalogue_safe_shards" not in report
+
+
+def test_inventaire_safe_signale_une_ligne_sans_preuve_de_release(tmp_path, monkeypatch):
+    import hl_observer.dataset.partitioned_data_index as partitioned
+
+    catalog = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text("{}", encoding="utf-8")
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    recovery.mkdir(parents=True)
+    digest = "a" * 64
+    monkeypatch.setattr(partitioned, "index_file_sha256", lambda _path: digest)
+    monkeypatch.setattr(partitioned, "iter_index_rows", lambda _path: iter([
+        {"dataset_id": "unbound", "quality_status": "SAFE", "family": "trades", "bytes": 1,
+         "release_tag": "release-a", "release_asset": "shard.gz", "sha256": "g" * 64},
+    ]))
+    (recovery / "RESTORE_REPORT.json").write_text(json.dumps({
+        "status": "REPLAY_READY_COMPLETE",
+        "catalog_verification": {"source_index_sha256": digest},
+        "releases": [],
+    }), encoding="utf-8")
+
+    report = scl._inventaire_safe(tmp_path)
+
+    assert report["catalogue_safe_lignes_sans_preuve_asset_complete"] == 1
+    assert report["alinasync"]["restauration"]["empreinte_assets_catalogue_alignee"] is False
 
 
 def test_reset_affichage_vide_le_brut(tmp_path):

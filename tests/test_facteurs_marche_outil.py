@@ -135,3 +135,28 @@ def test_un_protocole_modifie_apres_gel_refuse_de_mesurer(coffre):
                 T.main(["--root", str(coffre), "--campagne", "--tirages", "1"])
     finally:
         chemin.write_text(original, encoding="utf-8")
+
+
+def test_les_vagues_suivantes_gardent_les_dates_du_premier_gel(coffre):
+    """Une bougie de plus ne doit JAMAIS deplacer le verrou : un jour d'OOS entrerait dans la selection."""
+    racine = ["--root", str(coffre)]
+    if not (coffre / T.RAPPORTS / "PROTOCOLE_GELE.json").is_file():
+        T.main([*racine, "--geler"])
+    premier = _lire(coffre, "PROTOCOLE_GELE.json")
+    bougies = coffre / "runtime" / "coffre_certifie" / "local" / "shards" / "candle" / "lot__candles_1d.jsonl.gz"
+    with gzip.open(bougies, "at", encoding="utf-8") as h:          # dix jours de bougies de plus pour tous les coins
+        for j in range(N_JOURS, N_JOURS + 10):
+            for i in range(N_COINS):
+                h.write(json.dumps({"coin": f"C{i:02d}", "t_ms": (J0 + j) * F.JOUR_MS, "c": 100.0 + i, "v": 5e4,
+                                    "interval": "1d", "recv_ms": (J0 + N_JOURS + 40) * F.JOUR_MS}) + chr(10))
+    (coffre / T.RAPPORTS / "DEMI_ECARTS_MESURES.json").write_text(
+        json.dumps({"demi_ecart_bps": {f"C{i:02d}": 1.5 for i in range(N_COINS)}}), encoding="utf-8")
+    if not (coffre / T.RAPPORTS / "PREDICTIBILITE.json").is_file():
+        T.main([*racine, "--predictibilite", "--tirages", "2"])
+    assert T.main([*racine, "--geler", "--vague", "6"]) == 0
+    gel6 = _lire(coffre, "PROTOCOLE_GELE_V6.json")
+    assert gel6["coupes"] == premier["coupes"] and gel6["coupes_dates"] == premier["coupes_dates"]
+    assert gel6["demi_ecarts_bps"]["C00"] == 1.5 and all(c["couts"] == "mesures" for c in gel6["cellules"])
+    assert T.main([*racine, "--campagne", "--vague", "6", "--tirages", "2"]) == 0
+    v6 = _lire(coffre, "CAMPAGNE_V6.json")
+    assert v6["dernier_jour_lu"] == premier["coupes_dates"]["fin_valid"] and "mesure" in v6["modele_de_cout"]

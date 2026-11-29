@@ -8,8 +8,10 @@ Portail LOCAL du coffre (tier=LOCAL). Fait transiter chaque flux par le module
 
 Modes :
 - (défaut)  : scelle les flux connus de ``runtime/data`` (collecte courante).
-- ``--tout`` : scanne récursivement tout ``Projet invest`` et certifie TOUTE donnée
-  reconnue (hors ``.git``, ``catalog`` déjà SAFE, ``runtime/recovery`` SAFE, caches).
+- ``--tout`` : scanne les zones de collecte et les autres zones admissibles ; les grands
+  magasins (SAFE, restauration, ticks, coffre) gardent leurs reçus distincts.
+- ``--recensement`` : publie la couverture des zones parcourues et la liste des
+  magasins dont l'exhaustivité physique reste à prouver.
 
 Sorties (sous ``runtime/coffre_certifie/``) :
 - ``local/shards/<famille>/<batch>__<source>.jsonl.gz`` — enregistrements certifiés.
@@ -67,9 +69,9 @@ from hl_observer.datasets.empreintes_compactes import EnsembleDIdentites
 from hl_observer.ops import verrou_pid  # noqa: E402
 
 COFFRE_RELDIR = Path("runtime") / "coffre_certifie"
-#: 16/11 — VERROU DU SCELLEUR. Il n'en avait aucun, et la campagne le relance deja toutes les
-#: 30 min (collecteur « coffre-certificateur »). Depuis que le rattrapage scelle lui-meme a la fin
-#: de son passage, deux scellages peuvent tomber en meme temps : ils ecrivent le MEME
+#: VERROU DU SCELLEUR. Il protège deux lancements manuels simultanés et les appels bornés
+#: explicites. La certification périodique a été retirée ; les collecteurs ne déclenchent plus
+#: le scelleur. Deux scellages concurrents écriraient le MEME
 #: SOURCES_TRAITEES.json, et le dernier a ecrire efface les decalages d'octets de l'autre. La
 #: donnee survit, le registre de ce qui est scelle non — et c'est lui qui dit au labo ce qu'il
 #: peut lire.
@@ -1237,48 +1239,6 @@ class _ProgressionFichier:
         self.derniere_publication = maintenant
 
 
-def boucler(argv: list[str], intervalle_s: float, *, limite_passes: int = 0,
-            dormir=None, horloge=None) -> int:
-    """Certifie en continu : une passe, attente, recommence.
-
-    POURQUOI. La certification n'avait lieu qu'a l'ARRET PROPRE d'une campagne (touche q) ou au
-    DEMARRAGE suivant. Une campagne de six jours fermee brutalement au jour cinq laissait donc cinq
-    jours de donnees non certifiees — or le labo ne lit QUE le coffre certifie : ces jours lui
-    restaient invisibles tant que personne ne relancait. Ici, au pire on perd l'intervalle en cours.
-
-    C'est sans danger pendant que les collecteurs ECRIVENT : le scellage s'arrete au dernier saut de
-    ligne COMPLET (`_fin_derniere_ligne`) et reprend ou il s'etait arrete (`_reprise_append_only`).
-    Une ligne a moitie ecrite n'est donc jamais certifiee, et la passe suivante la reprendra entiere.
-
-    On n'arrete JAMAIS la boucle sur une passe en echec : une certification qui echoue a 3 h du matin
-    ne doit pas condamner les cinq jours suivants. On l'annonce et on reessaie au tour d'apres.
-    """
-    import time as _time
-    dormir = _time.sleep if dormir is None else dormir
-    horloge = _time.monotonic if horloge is None else horloge
-    passes, echecs, dernier = 0, 0, 0
-    while True:
-        debut = horloge()
-        try:
-            dernier = main(argv)
-        except KeyboardInterrupt:                      # Ctrl+C : on sort TOUT DE SUITE
-            raise
-        except Exception as exc:                       # noqa: BLE001 — une passe ratee n'arrete rien
-            dernier, echecs = 1, echecs + 1
-            print(f"[coffre] passe en echec ({type(exc).__name__}: {exc}) — on reessaie",
-                  flush=True)
-        else:
-            if dernier != 0:
-                echecs += 1
-        passes += 1
-        print(f"[coffre] passe {passes} terminee en {horloge() - debut:.0f}s "
-              f"(code {dernier}, {echecs} echec(s) depuis le debut) — "
-              f"prochaine dans {intervalle_s / 60:.0f} min", flush=True)
-        if limite_passes and passes >= limite_passes:
-            return dernier
-        dormir(intervalle_s)
-
-
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Scelle les données locales certifiées dans le coffre-fort.")
     p.add_argument("--root", default=str(ROOT))
@@ -1302,12 +1262,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="duree maximale (s) consacree a verifier le magasin de ticks natifs a ce passage")
     p.add_argument("--nom", action="append", default=[],
                    help="ne certifie que les fichiers de ce nom (ex. vault_fills_live.jsonl) ; répétable")
-    p.add_argument("--boucle-s", type=float, default=0.0,
-                   help="certifie EN CONTINU : une passe, puis attente de N secondes, sans fin "
-                        "(0 = une seule passe, comportement d'origine). Sert a ne PAS perdre la "
-                        "certification si une campagne est fermee brutalement.")
     p.add_argument("--recensement", action="store_true",
-                   help="recense TOUT le projet, scelle les donnees oubliees, ecrit COUVERTURE_PROJET.json")
+                   help="recense les zones parcourues, scelle les oublis admissibles et declare les magasins hors "
+                        "parcours dans COUVERTURE_PROJET.json")
     p.add_argument("--archives", action="store_true",
                    help="inclut les rubans des sessions archivées (rattrapage après correction d'une règle)")
     args = p.parse_args(argv)
@@ -1405,8 +1362,8 @@ def main(argv: list[str] | None = None) -> int:
                     fichiers.append((chemin, a["famille"], a["source"]))
                     deja.add(_cle_fichier(chemin))
                     ajoutes += 1
-            _log(log, f"   -> recensement du projet ({recensement_avant['duree_s']} s, "
-                      f"{recensement_avant['fichiers_de_donnees']:,} fichiers de donnees, couverture "
+            _log(log, f"   -> recensement des zones parcourues ({recensement_avant['duree_s']} s, "
+                      f"{recensement_avant['fichiers_de_donnees']:,} fichiers de donnees, couverture du parcours "
                       f"{recensement_avant['couverture_pct']} %) : {ajoutes} fichier(s) oublie(s) ajoute(s) a ce passage.")
         # COUVERTURE : ce que je vois mais ne certifie pas, et pourquoi (jamais en silence).
         non_certifies = recenser_non_certifies(root, archives=args.archives)
@@ -1706,12 +1663,48 @@ def main(argv: list[str] | None = None) -> int:
         _log(log, f"  Tier LOCAL  : {local_t.get('deposes', 0):,} donnees | "
                   f"{len(local_t.get('coins', []))} coins | {len(local_t.get('jours', []))} jours")
         if safe_t.get("present"):
-            _log(log, f"  Tier GitHub : {safe_t.get('shards_safe', 0):,} lots SAFE deja certifies "
-                      f"(references tels quels, jamais modifies)")
+            _log(log, f"  SAFE catalogue actif : {safe_t.get('catalogue_safe_shards', 0):,} shards / "
+                      f"{safe_t.get('catalogue_safe_octets_logiques', 0) / 1e9:.2f} Go logiques | "
+                      f"{safe_t.get('catalogue_safe_assets_exterieurs', 0):,} assets externes | "
+                      f"{safe_t.get('catalogue_safe_releases', 0):,} releases | "
+                      f"{safe_t.get('catalogue_safe_n_familles', 0)} familles | "
+                      f"SHA {str(safe_t.get('catalog_sha256') or '')[:12]}")
+            _log(log, f"  Sous-ensemble Copy-Vault : {safe_t.get('shards_safe', 0):,} shards / "
+                      f"{safe_t.get('copy_vault', {}).get('octets_logiques', 0) / 1e6:.2f} Mo")
+            graphique = safe_t.get("series_temporelles_pour_graphiques", {})
+            _log(log, f"  Séries temporelles SAFE pour graphiques : {graphique.get('shards', 0):,} shards ; "
+                      f"chandelles OHLC déjà présentes : {graphique.get('shards_chandelles_ohlc', 0):,}")
+            for family, counts in (safe_t.get("catalogue_safe_par_famille") or {}).items():
+                _log(log, f"     SAFE {family:<24} {counts.get('shards', 0):>9,} shards | "
+                          f"{counts.get('octets', 0) / 1e9:>8.2f} Go")
+            alinasync = safe_t.get("alinasync", {})
+            restore = alinasync.get("restauration", {})
+            unpack = alinasync.get("decompression", {})
+            _log(log, f"  AlinaSync — restauration : {restore.get('statut', 'INCONNU')} "
+                      f"({restore.get('assets_verifies_rapportes', 'inconnu')} assets historiques rapportés)")
+            if restore.get("empreinte_assets_catalogue_alignee") is True:
+                _log(log, f"  Vérification du manifeste d'assets : {restore.get('assets_actifs_catalogue', 0):,}/"
+                          f"{restore.get('assets_actifs_catalogue', 0):,} identités, tailles et SHA correspondent "
+                          "au reçu historique (comparaison de reçus, sans nouveau rehash).")
+            elif restore.get("assets_actifs_catalogue") is not None:
+                _log(log, f"  Vérification du manifeste d'assets : {restore.get('assets_actifs_non_couverts_par_recu', 0):,} "
+                          "assets absents et "
+                          f"{restore.get('assets_actifs_sha_ou_taille_differents', 0):,} tailles/SHA différents du reçu.")
+            _log(log, f"  AlinaSync — JSONL : {unpack.get('statut', 'INCONNU')} "
+                      f"({unpack.get('shards_unpack_rapportes', 'inconnu')} shards rapportés, "
+                      f"scope {unpack.get('scope_unpack', 'inconnu')})")
+            if restore.get("statut") != "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH" or \
+                    unpack.get("statut") != "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH":
+                if restore.get("empreinte_assets_catalogue_alignee") is True:
+                    _log(log, "  ATTENTION : les assets correspondent au manifeste actif, mais le SHA racine du reçu "
+                              "est ancien ; le labo reste fail-closed jusqu'à actualisation AlinaSync. Rien n'est supprimé.")
+                else:
+                    _log(log, "  ATTENTION : les reçus AlinaSync ne prouvent pas l'accès du labo au SAFE actif ; "
+                              "aucune donnée n'est supprimée, le SAFE reste fermé jusqu'à resynchronisation vérifiée.")
         _log(log, "")
         _log(log, "  Les donnees ecartees sont rangees (avec la raison) dans :")
         _log(log, "     runtime\\coffre_certifie\\quarantine\\")
-        _log(log, "  Le labo pourra puiser dans ce coffre pour ses backtests et replays.")
+        _log(log, "  Les données LOCAL certifiées sont indexées pour le labo ; le SAFE cloud suit ses reçus séparément.")
         _log(log, f"  Coffre : {coffre}")
         if args.recensement:
             # couverture APRES ce passage : ce qui vient d'etre scelle n'est plus « oublie »
@@ -1720,9 +1713,20 @@ def main(argv: list[str] | None = None) -> int:
             apres["avant_ce_passage"] = {k: recensement_avant[k] for k in ("couverture_pct", "totaux")}                 if recensement_avant else None
             RD.ecrire_rapport(root, apres)
             _log(log, "")
-            _log(log, f"  COUVERTURE DU PROJET : {apres['couverture_pct']} % des {apres['fichiers_de_donnees']:,} "
-                      f"fichiers de donnees ({'100 %' if apres['cent_pour_cent'] else 'reste a traiter'}) -> "
+            _log(log, f"  COUVERTURE DES ZONES PARCOURUES : {apres['couverture_pct']} % des "
+                      f"{apres['fichiers_de_donnees']:,} fichiers de donnees "
+                      f"({'100 % du parcours' if apres['cent_pour_cent_parcours'] else 'reste a traiter'}) -> "
                       f"runtime/coffre_certifie/COUVERTURE_PROJET.json")
+            magasins = apres.get("magasins_non_verifies") or {}
+            if magasins:
+                _log(log, f"  COUVERTURE GLOBALE NON PROUVEE : {len(magasins)} magasin(s) hors parcours "
+                          "(reçus distincts à vérifier, aucun shard promu automatiquement).")
+                for rel, info in magasins.items():
+                    preuve = info.get("preuve_indicative") or "aucun reçu désigné"
+                    _log(log, f"     {rel} : {info.get('recu_statut', 'RECU_INCONNU')} ; {preuve}")
+            if apres.get("preuves_non_relues"):
+                _log(log, f"  PREUVES NON RELUES : {apres['preuves_non_relues']:,} archive(s) liées à un état/index "
+                          "historique, sans rehash de leurs octets actuels.")
             for verdict in RD.BLOQUANTS:
                 n = apres["totaux"].get(verdict, {}).get("fichiers", 0)
                 if n:
@@ -1810,39 +1814,217 @@ def _maj_coffre_index(root: Path, coffre: Path) -> None:
 
 
 def _inventaire_safe(root: Path) -> dict[str, Any]:
-    """Référence (lecture seule) les shards SAFE copy-vault collectés via GitHub.
+    """Référence sans perte le corpus SAFE complet et distingue le sous-ensemble Copy-Vault.
 
-    N'altère ni ne bloque rien : lit ``catalog/DATA_INDEX.json`` et compte les
-    shards ``copy_vault_* / SAFE``. Fail-soft : si absent/illisible, renvoie un
-    statut explicite sans planter la certification locale.
+    ``shards_safe`` et ``par_famille`` restent compatibles avec leurs anciens consommateurs
+    (ils désignent le sous-ensemble Copy-Vault). Les nouveaux champs ``catalogue_safe_*``
+    couvrent toutes les familles SAFE de l'index actif. Les reçus AlinaSync sont des preuves
+    historiques jusqu'à ce que leur SHA corresponde à l'index actif; ils ne sont jamais
+    réécrits ni promus par ce recensement.
     """
     cat = root / "catalog" / "DATA_INDEX.json"
     if not cat.is_file():
         return {"present": False, "raison": "DATA_INDEX_absent"}
     try:
-        from tools.partitioned_data_index import select_index_rows  # noqa: WPS433
+        from hl_observer.dataset.partitioned_data_index import (  # noqa: WPS433
+            index_file_sha256, iter_index_rows,
+        )
     except Exception:  # pragma: no cover
         try:
-            from partitioned_data_index import select_index_rows  # type: ignore
+            from partitioned_data_index import index_file_sha256, iter_index_rows  # type: ignore
         except Exception:
-            return {"present": True, "raison": "selecteur_indisponible"}
+            return {"present": True, "raison": "lecteur_index_indisponible"}
     try:
-        _index, rows = select_index_rows(
-            cat, lambda r: str(r.get("family") or "").startswith("copy_vault_"),
-        )
+        catalog_sha = index_file_sha256(cat)
+        rows = iter_index_rows(cat)
     except Exception as exc:  # pragma: no cover
         return {"present": True, "raison": f"lecture_index_KO:{type(exc).__name__}"}
-    familles: dict[str, int] = {}
+
+    familles_safe: dict[str, dict[str, int]] = {}
+    familles_copy_vault: dict[str, int] = {}
     tags: set = set()
-    n_safe = 0
-    for r in rows:
-        if r.get("quality_status") != "SAFE":
-            continue
-        n_safe += 1
-        fam = str(r.get("family"))
-        familles[fam] = familles.get(fam, 0) + 1
-        if isinstance(r.get("release_tag"), str):
-            tags.add(r["release_tag"])
+    indexed_rows = safe_shards = safe_bytes = unknown_size_rows = 0
+    copy_vault_shards = copy_vault_bytes = 0
+    # Ces familles sont des sources temporelles pouvant alimenter des graphiques. Elles ne sont
+    # pas des chandelles OHLC pré-calculées; le compte de chandelles reste donc explicitement nul.
+    familles_series = {
+        "activeAssetCtx", "agg_trades", "bbo", "l2Book", "mark_price", "ticker", "trades",
+    }
+    series_shards = 0
+    candle_shards = 0
+    safe_assets: dict[tuple[str, str], tuple[int, str]] = {}
+    asset_evidence_conflicts = 0
+    asset_evidence_unbound_rows = 0
+    try:
+        for row in rows:
+            indexed_rows += 1
+            if row.get("quality_status") != "SAFE":
+                continue
+            safe_shards += 1
+            family = str(row.get("family") or "UNKNOWN")
+            family_entry = familles_safe.setdefault(
+                family, {"shards": 0, "octets": 0, "tailles_inconnues": 0},
+            )
+            family_entry["shards"] += 1
+            size = row.get("bytes")
+            if type(size) is int and size >= 0:
+                safe_bytes += size
+                family_entry["octets"] += size
+            else:
+                unknown_size_rows += 1
+                family_entry["tailles_inconnues"] += 1
+            if family.startswith("copy_vault_"):
+                familles_copy_vault[family] = familles_copy_vault.get(family, 0) + 1
+                copy_vault_shards += 1
+                if type(size) is int and size >= 0:
+                    copy_vault_bytes += size
+            if family in familles_series:
+                series_shards += 1
+            if family in {"candle", "candles", "ohlc", "ohlcv"}:
+                candle_shards += 1
+            tag = str(row.get("release_tag") or "")
+            member = str(row.get("release_asset") or "")
+            container = str(row.get("release_container_asset") or "")
+            outer = container or member
+            zipped = bool(container)
+            remote_size = row.get("release_remote_size") if zipped else size
+            remote_digest = (
+                str(row.get("release_remote_digest") or "").removeprefix("sha256:")
+                if zipped else str(row.get("sha256") or "")
+            ).lower()
+            if (tag and member and outer and type(remote_size) is int and remote_size >= 0
+                    and re.fullmatch(r"[0-9a-f]{64}", remote_digest)):
+                key = (tag, outer)
+                evidence = (remote_size, remote_digest)
+                previous = safe_assets.setdefault(key, evidence)
+                if previous != evidence:
+                    asset_evidence_conflicts += 1
+            else:
+                asset_evidence_unbound_rows += 1
+            tag = row.get("release_tag")
+            if isinstance(tag, str) and tag:
+                tags.add(tag)
+    except Exception as exc:
+        # Une partition invalide invalide le décompte entier : ne publie jamais un total partiel.
+        return {
+            "present": True, "catalog_sha256": catalog_sha,
+            "catalogue_statut": "INDEX_INVALIDE_OU_INCOMPLET",
+            "raison": f"lecture_index_KO:{type(exc).__name__}",
+        }
+
+    recovery = root / "runtime" / "recovery" / "full"
+
+    def receipt(name: str, digest_field: str) -> dict[str, Any]:
+        path = recovery / name
+        if path.is_symlink():
+            return {"statut": "RECU_NON_FIABLE", "raison": "CHEMIN_SYMBOLIQUE"}
+        try:
+            payload = _lire_json(path)
+        except Exception as exc:  # pragma: no cover - fail-soft du rapport local
+            return {"statut": "RECU_ILLISIBLE", "raison": type(exc).__name__}
+        if not isinstance(payload, dict):
+            return {"statut": "RECU_ABSENT_OU_INVALIDE"}
+        observed = payload.get(digest_field)
+        if name == "RESTORE_REPORT.json":
+            observed = (payload.get("catalog_verification") or {}).get("source_index_sha256")
+        if not isinstance(observed, str) or len(observed) != 64:
+            binding_status = "SHA_CATALOGUE_ABSENT"
+        elif observed != catalog_sha:
+            binding_status = "ANCIEN_CATALOGUE"
+        else:
+            binding_status = "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
+        summary = {
+            "statut": binding_status,
+            "sha_catalogue_recu": observed,
+            "sha_catalogue_actif": catalog_sha,
+            "rapport_statut": payload.get("status"),
+        }
+        if name == "RESTORE_REPORT.json":
+            summary.update({
+                "assets_verifies_rapportes": payload.get("verified_asset_count"),
+                "octets_verifies_rapportes": payload.get("verified_asset_bytes"),
+                "scope": payload.get("selection_scope"),
+            })
+            receipt_assets: dict[tuple[str, str], tuple[int, str]] = {}
+            for release in payload.get("releases", []):
+                if not isinstance(release, dict):
+                    continue
+                for asset in release.get("assets", []):
+                    if not isinstance(asset, dict):
+                        continue
+                    if asset.get("status") != "MATERIALIZED_VERIFIED" or \
+                            asset.get("verification_status") != "VERIFIED":
+                        continue
+                    tag = str(asset.get("release_tag") or "")
+                    name_in_report = str(asset.get("name") or "")
+                    size_in_report = asset.get("size_bytes")
+                    sha_in_report = str(asset.get("expected_sha256") or "").lower()
+                    if tag and name_in_report and type(size_in_report) is int and len(sha_in_report) == 64:
+                        receipt_assets[(tag, name_in_report)] = (size_in_report, sha_in_report)
+            asset_missing = sum(key not in receipt_assets for key in safe_assets)
+            asset_mismatched = sum(
+                key in receipt_assets and receipt_assets[key] != evidence
+                for key, evidence in safe_assets.items()
+            )
+            summary.update({
+                "assets_actifs_catalogue": len(safe_assets),
+                "assets_actifs_non_couverts_par_recu": asset_missing,
+                "assets_actifs_sha_ou_taille_differents": asset_mismatched,
+                "conflits_preuve_asset_catalogue": asset_evidence_conflicts,
+                "lignes_safe_sans_preuve_asset_complete": asset_evidence_unbound_rows,
+                "empreinte_assets_catalogue_alignee": (
+                    asset_missing == 0 and asset_mismatched == 0
+                    and asset_evidence_conflicts == 0
+                    and asset_evidence_unbound_rows == 0
+                    and len(receipt_assets) == len(safe_assets)
+                ),
+                "comparaison_recu_uniquement_pas_de_reshash": True,
+            })
+        else:
+            summary.update({
+                "shards_unpack_rapportes": payload.get("unpacked_shards"),
+                "shards_certifies_rapportes": payload.get("certified_shards"),
+                "scope_unpack": payload.get("unpack_scope"),
+                "jsonl_physique_rapporte": payload.get("physical_jsonl_available"),
+            })
+        return summary
+
+    safe_family_counts = {family: values["shards"] for family, values in sorted(familles_safe.items())}
+    return {
+        "present": True,
+        "catalogue_statut": "PARTITIONS_VERIFIEES",
+        "catalog_sha256": catalog_sha,
+        "catalogue_lignes_verifiees": indexed_rows,
+        "catalogue_safe_shards": safe_shards,
+        "catalogue_safe_octets_logiques": safe_bytes,
+        "catalogue_safe_tailles_inconnues": unknown_size_rows,
+        "catalogue_safe_par_famille": dict(sorted(familles_safe.items())),
+        "catalogue_safe_n_familles": len(familles_safe),
+        "catalogue_safe_releases": len(tags),
+        "catalogue_safe_assets_exterieurs": len(safe_assets),
+        "catalogue_safe_conflits_preuve_asset": asset_evidence_conflicts,
+        "catalogue_safe_lignes_sans_preuve_asset_complete": asset_evidence_unbound_rows,
+        "catalogue_safe_derniers_tags": sorted(tags)[-5:],
+        # Compatibilité : les clés historiques gardent explicitement le sens Copy-Vault.
+        "shards_safe": copy_vault_shards,
+        "par_famille": dict(sorted(familles_copy_vault.items())),
+        "copy_vault": {
+            "shards_safe": copy_vault_shards,
+            "octets_logiques": copy_vault_bytes,
+            "par_famille": dict(sorted(familles_copy_vault.items())),
+        },
+        "series_temporelles_pour_graphiques": {
+            "familles": {family: safe_family_counts.get(family, 0)
+                         for family in sorted(familles_series)},
+            "shards": series_shards,
+            "shards_chandelles_ohlc": candle_shards,
+        },
+        "alinasync": {
+            "restauration": receipt("RESTORE_REPORT.json", "source_index_sha256"),
+            "decompression": receipt("UNPACK_REPORT.json", "catalog_index_sha256"),
+            "note": "Les reçus périmés restent historiques et ne prouvent pas la présence locale actuelle.",
+        },
+    }
     return {
         "present": True, "shards_safe": n_safe, "par_famille": familles,
         "n_releases": len(tags), "derniers_tags": sorted(tags)[-5:],
@@ -2109,8 +2291,8 @@ def _extraire_compression(args: list[str]) -> tuple[list[str], str, float]:
     return reste, mode, age
 
 
-def _aiguiller(nettoye: list[str], intervalle: float) -> int:
-    """Une passe unique, ou la boucle continue. Separe du verrou pour etre appelable sans lui."""
+def _aiguiller(nettoye: list[str]) -> int:
+    """Exécute une seule passe de certification, puis rend toujours la main."""
     nettoye, compression, age_min = _extraire_compression(nettoye)
     if compression:
         code = 0 if compression == "compresser-seulement" else main(nettoye)
@@ -2156,29 +2338,18 @@ def _aiguiller(nettoye: list[str], intervalle: float) -> int:
                        eta_s=0.0, eta_updated_ms=int(time.time() * 1000),
                        progression_ms=int(time.time() * 1000))
         return code_final
-    if intervalle <= 0:
-        try:
-            return main(nettoye)
-        except KeyboardInterrupt:
-            # 16/11 — la passe UNIQUE n'attrapait pas le Ctrl+C : elle rendait une pile d'erreur
-            # (vue dans coffre_session.log du 12/11, remontee en « erreur grave » par le rapport).
-            # Le scellage est INCREMENTAL : tout ce qui est deja scelle le reste, et la passe
-            # suivante reprend au dernier saut de ligne complet. Il n'y a rien a reparer, juste a
-            # le dire — exigence de Florent : un Ctrl+C ne doit jamais perdre de donnee.
-            print("[coffre] Ctrl+C — arret propre. Tout ce qui etait deja scelle le RESTE ; "
-                  "la passe suivante reprend ou celle-ci s'arrete.", flush=True)
-            return 130
-    print(f"[coffre] certification EN CONTINU toutes les {intervalle / 60:.0f} min. "
-          "Ctrl+C pour arreter.", flush=True)
     try:
-        return boucler(nettoye, intervalle)
+        return main(nettoye)
     except KeyboardInterrupt:
-        print("[coffre] arret demande — la derniere passe complete reste certifiee.", flush=True)
+        # Le scellage est incrémental : un lot déjà écrit reste valide et la prochaine
+        # certification manuelle reprendra à la dernière frontière complète.
+        print("[coffre] Ctrl+C — arrêt propre. Les lots déjà scellés restent valides ; "
+              "relance une passe manuellement pour reprendre.", flush=True)
         return 130
 
 
 def _point_d_entree(argv: list[str] | None = None, *, verrouiller: bool = True) -> int:
-    """Aiguille entre une passe unique et la boucle, en retirant `--boucle-s` de la ligne passee.
+    """Exécute une passe manuelle, protégée contre deux lancements simultanés.
 
     ``verrouiller=False`` pour les tests qui verifient l'AIGUILLAGE des arguments : sans racine
     explicite le verrou se poserait dans l'arbre reel du projet, et un test interrompu y laisserait
@@ -2187,27 +2358,13 @@ def _point_d_entree(argv: list[str] | None = None, *, verrouiller: bool = True) 
     """
     import sys as _sys
     args = list(_sys.argv[1:] if argv is None else argv)
-    intervalle = 0.0
-    nettoye: list[str] = []
-    i = 0
-    while i < len(args):
-        if args[i] == "--boucle-s" and i + 1 < len(args):
-            intervalle = float(args[i + 1])
-            i += 2
-            continue
-        if args[i].startswith("--boucle-s="):
-            intervalle = float(args[i].split("=", 1)[1])
-            i += 1
-            continue
-        nettoye.append(args[i])
-        i += 1
     if not verrouiller:
-        return _aiguiller(nettoye, intervalle)
-    verrou = _racine_des_args(nettoye) / VERROU_RELPATH
+        return _aiguiller(args)
+    verrou = _racine_des_args(args) / VERROU_RELPATH
     obtenu, mot = verrou_pid.prendre(verrou, quoi="un scellage")
     if not obtenu:
-        # Rendre 0 et non une erreur : rien n'a echoue. Un autre scellage couvre les memes
-        # octets a cet instant, il est INCREMENTAL, et la campagne relance celui-ci dans 30 min.
+        # Rendre 0 et non une erreur : rien n'a échoué. L'autre passe couvre les mêmes
+        # octets à cet instant ; le verrou protège les doubles clics et les appels concurrents.
         # Rougir ici ferait croire a une panne du coffre a chaque passage superpose.
         print(f"[coffre] RIEN A SCELLER MAINTENANT : {mot}. Le scellage en cours couvre les "
               "memes octets et reprend ou il s'arrete.", flush=True)
@@ -2215,7 +2372,7 @@ def _point_d_entree(argv: list[str] | None = None, *, verrouiller: bool = True) 
     if mot:
         print(f"[coffre] {mot}", flush=True)
     try:
-        return _aiguiller(nettoye, intervalle)
+        return _aiguiller(args)
     finally:
         verrou_pid.rendre(verrou)
 

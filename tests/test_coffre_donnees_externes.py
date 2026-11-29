@@ -102,10 +102,13 @@ def test_le_funding_n_est_jamais_compte_deux_fois_a_la_meme_heure_et_alina_est_p
     tardif = [{"coin": "BTC", "ts_ms": T0 + 50, "funding": 0.0007, "interval": "1h", **X.PROVENANCE}]
     # « a__externe » commence plus tôt : lu EN PREMIER, Alina le REMPLACE à l'heure partagée ; « d__externe » est lu
     # APRÈS Alina (même début, nom plus loin) : il ne la remplace pas.
-    _index(tmp_path, [_shard(tmp_path, "funding_history", "a__externe", externe, **EXTERNE),
-                      _shard(tmp_path, "funding_history", "b__alina", alina),
-                      _shard(tmp_path, "funding_history", "c__alina_bis", alina_bis),
-                      _shard(tmp_path, "funding_history", "d__externe", tardif, **EXTERNE)])
+    # Ce test vérifie la priorité des sources en tier LOCAL exploratoire. La qualité doit être
+    # explicite : le lecteur refuse correctement les shards UNKNOWN au lieu de les compter.
+    local = {"quality_status": "LOCAL_CERTIFIED"}
+    _index(tmp_path, [_shard(tmp_path, "funding_history", "a__externe", externe, **EXTERNE, **local),
+                      _shard(tmp_path, "funding_history", "b__alina", alina, **local),
+                      _shard(tmp_path, "funding_history", "c__alina_bis", alina_bis, **local),
+                      _shard(tmp_path, "funding_history", "d__externe", tardif, **EXTERNE, **local)])
     taux, audit = FR.taux_du_coffre(tmp_path, coins=None, debut_ms=T0 - 2 * H, fin_ms=T0 + 5 * H)
     assert [float(v) for _, v in taux["BTC"]] == [0.0005, 0.0001, 0.0002, 0.0003]  # une valeur par heure, Alina d'abord
     assert audit["doublons_horaires_ecartes"] == 3                                  # 2e ruban d'Alina + 2 externes
@@ -238,6 +241,33 @@ def test_le_plan_n_ecrit_rien(tmp_path):
     avant = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
     assert X.main(["--racine", str(tmp_path), "--plan"]) == 0
     assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == avant
+
+
+def test_import_externe_garde_les_rubans_et_ne_lance_jamais_le_certificateur(tmp_path, monkeypatch, capsys):
+    src = {"jeu": "funding", "cle": "funding/data/2026-10.parquet"}
+    transit = tmp_path / X.HISTOIRE / "externe_funding_test.jsonl.gz"
+    transit.parent.mkdir(parents=True)
+    transit.write_bytes(b"original transit bytes")
+
+    monkeypatch.setattr(X, "recolter", lambda root: {})
+    monkeypatch.setattr(X, "sources_validees", lambda root: [src])
+    monkeypatch.setattr(X, "recouper", lambda *args: {"funding": {"": {"admis": True}}})
+    monkeypatch.setattr(X, "groupes_admis", lambda result: {"funding": {""}})
+    monkeypatch.setattr(X, "deja_au_coffre", lambda *args, **kwargs: _vide())
+
+    def verser(*args, **kwargs):
+        return {"statut": "VERSE", "ecrits": 1, "ruban": transit.name, "exclus": {}}
+
+    monkeypatch.setattr(X, "verser_un_fichier", verser)
+    monkeypatch.setattr(X, "sceller", lambda *args, **kwargs: pytest.fail("certification automatique interdite"))
+    monkeypatch.setattr(X, "purger_rubans_de_transit", lambda *args, **kwargs: pytest.fail("purge automatique interdite"))
+
+    assert X.main(["--racine", str(tmp_path), "--sans-telechargement", "--now-ms", str(T0 + H)]) == 0
+    assert transit.read_bytes() == b"original transit bytes"
+    report = json.loads((tmp_path / X.RAPPORT).read_text(encoding="utf-8"))
+    assert report["scellement"][transit.name]["statut"] == "EN_ATTENTE_CERTIFICATION_MANUELLE"
+    assert report["purge_des_rubans_de_transit"]["supprimes"] == 0
+    assert "double-clic" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------- clôture : le coffre fait foi

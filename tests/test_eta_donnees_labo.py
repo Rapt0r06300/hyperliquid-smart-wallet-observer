@@ -328,6 +328,46 @@ def test_coffre_refuse_un_recu_de_couverture_contradictoire(tmp_path):
     assert sources["coffre_couverture_pct"] is None
 
 
+def test_eta_refuse_un_ancien_100_pour_cent_sans_perimetre_des_magasins(tmp_path):
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True)
+    (coffre / "COUVERTURE_PROJET.json").write_text(json.dumps({
+        "schema": "hypersmart.recensement_donnees.v1", "genere_ms": 123_456,
+        "complet": True, "cent_pour_cent": True,
+        "couverture_pct": 100.0, "fichiers_de_donnees": 40,
+    }), encoding="utf-8")
+
+    sources = ETA.lire_sources_alinasync(tmp_path)
+
+    assert sources["coffre_status"] == "ANCIEN REÇU : PÉRIMÈTRE INCONNU"
+    assert sources["coffre_couverture_pct"] is None
+
+
+def test_eta_affiche_les_magasins_hors_parcours_sans_certifier_100_pour_cent(tmp_path):
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True)
+    (coffre / "COUVERTURE_PROJET.json").write_text(json.dumps({
+        "schema": "hypersmart.recensement_donnees.v2", "genere_ms": 123_456,
+        "complet": True, "cent_pour_cent": False, "cent_pour_cent_parcours": True,
+        "couverture_pct": 100.0, "fichiers_de_donnees": 40,
+        "preuves_non_relues": 3,
+        "totaux": {"A_PROUVER": {"fichiers": 2}},
+        "magasins_non_verifies": {"datasets": {"statut": "EXHAUSTIVITE_NON_PROUVEE"}},
+    }), encoding="utf-8")
+
+    sources = ETA.lire_sources_alinasync(tmp_path)
+    lignes = "\n".join(ETA.lignes_sources_live(sources))
+
+    assert sources["coffre_status"] == "PARTIEL / À COMPLÉTER"
+    assert sources["coffre_magasins_non_verifies"] == 1
+    assert sources["coffre_preuves_non_relues"] == 3
+    assert sources["coffre_a_prouver"] == 2
+    assert "1 magasin hors parcours ; 3 fichiers non relus" in lignes
+    assert "2 fichiers sans preuve individuelle" in lignes
+    assert "zones parcourues 100.000 %" in lignes
+    assert "CERTIFIÉ 100 %" not in lignes
+
+
 def test_eta_ne_reparse_pas_le_gros_recu_restore_inchange_et_invalide_les_modifs(
     tmp_path, monkeypatch
 ):
@@ -1191,3 +1231,59 @@ def test_main_ne_projette_pas_un_eta_dense_depuis_le_debit_global_des_fichiers(
     assert "INCONNU" in ligne_eta
     assert "DÉBIT FLUX LOCAUX" in sortie
     assert "pas de débit de signaux évaluables" in sortie
+
+
+def test_le_compte_de_jours_dit_de_quand_il_date_et_donne_une_estimation_declaree(monkeypatch):
+    from datetime import datetime as vrai_datetime
+
+    class Horloge(vrai_datetime):                       # l'outil lit l'heure par ``datetime.now`` : on la fige ici
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 12, 58, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(ETA, "datetime", Horloge)
+    besoin = {"statut": "MORE_DATA", "mesures": 19, "requis": 30, "restants": 11,
+              "hypothese": "copy_vault_aggressive_open_drift", "etude": "ouvertures",
+              "date": Horloge(2026, 11, 25, 22, 24, tzinfo=timezone.utc),
+              "date_estimee": Horloge(2026, 12, 6, 22, 24, tzinfo=timezone.utc)}
+    texte = ETA.progression_etude([besoin])["texte"]
+    assert texte.startswith("19/30 jours (63.3 %) au 25/11 ; estimé ≈ 22/30 aujourd'hui (non recalculé)")
+    assert texte.endswith(" — aggressive_open_drift") and texte.count(" — ") == 1     # la vue courte coupe sur ce tiret
+    # le jour même du calcul : aucune estimation, seulement la date
+    le_jour_meme = dict(besoin, date=Horloge(2026, 11, 29, 8, 0, tzinfo=timezone.utc))
+    assert ETA.progression_etude([le_jour_meme])["texte"].startswith("19/30 jours (63.3 %) au 29/11 — ")
+    # l'estimation ne dépasse jamais le besoin
+    vieux = dict(besoin, date=Horloge(2026, 10, 1, tzinfo=timezone.utc))
+    assert "estimé ≈ 30/30" in ETA.progression_etude([vieux])["texte"]
+
+
+def test_la_lecture_legere_remplace_l_estimation_quand_elle_est_plus_recente(tmp_path):
+    _etude(tmp_path, "20261125T222455326497Z-ouvertures", [{
+        "hypothesis": "copy_vault_aggressive_open_drift", "status": "MORE_DATA",
+        "reason": "19 jour(s), 32185 décision(s), 181 leader(s) observés en direct ; il en faut au moins 30, 200 et 10",
+    }])
+    assert ETA.mesure_legere_des_jours(tmp_path) is None                     # pas de fichier : rien n'est supposé
+    fichier = tmp_path / ETA.ETUDES / "JOURS_OBSERVES_EN_DIRECT.json"
+    fichier.write_text(json.dumps({"calcule_a_utc": "2026-11-29T13:13:28+00:00", "complet": False,
+                                   "jours_ouvertures_agressives": 23}), encoding="utf-8")
+    assert ETA.mesure_legere_des_jours(tmp_path) is None                     # compte interrompu : refusé
+    fichier.write_text(json.dumps({"calcule_a_utc": "2026-11-29T13:13:28+00:00", "complet": True,
+                                   "jours_ouvertures_agressives": 23}), encoding="utf-8")
+    besoins = ETA.besoins_du_labo(tmp_path)
+    cible = next(b for b in besoins if b["hypothese"] == "copy_vault_aggressive_open_drift")
+    assert cible["mesures"] == 19 and cible["mesure_legere"]["jours"] == 23  # le chiffre de l'étude n'est PAS réécrit
+    texte = ETA.progression_etude(besoins)["texte"]
+    assert texte.startswith("19/30 jours (63.3 %) au 25/11 ; compté depuis, le 29/11 : 23/30 (lecture légère)")
+    assert "estimé" not in texte and texte.count(" — ") == 1
+
+
+def test_l_ecran_ne_lance_le_passage_quotidien_qu_en_mode_sans_fin(tmp_path, monkeypatch):
+    """Une mesure unique (tests, autres outils) ne doit JAMAIS lancer un processus : seul l'écran laissé ouvert le fait."""
+    appels = []
+    monkeypatch.setattr(ETA, "passage_quotidien_si_du", lambda racine: appels.append(racine) or False)
+    assert ETA.main(["--racine", str(tmp_path), "--une-fois"]) == 0
+    assert ETA.main(["--racine", str(tmp_path), "--tours", "2"]) == 0
+    assert appels == []
+    monkeypatch.setattr(ETA, "_quitter_demande", lambda secondes: True)                 # l'opérateur quitte au premier tour
+    assert ETA.main(["--racine", str(tmp_path)]) == 0
+    assert appels == [tmp_path.resolve()]

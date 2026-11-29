@@ -2,7 +2,7 @@
 
 D'OÙ VIENT CE TEST (16/11/2026). `tools/tester_cmds.py` teste les `.cmd` de la racine — mais
 uniquement ceux inscrits à son registre. `RATTRAPAGE.cmd` (ajouté le 15/11) et
-`CERTIFIER_EN_CONTINU.cmd` (publié sur `origin/main` sans rôle déclaré) n'y étaient pas : ils
+`CERTIFIER_EN_CONTINU.cmd` (alias manuel du certificateur) n'y étaient pas : ils
 n'étaient donc testés par **personne**, et rien ne le signalait. Un lanceur oublié est un lanceur
 qui casse en silence.
 
@@ -72,11 +72,17 @@ def test_les_services_CONTINUS_ne_sont_pas_dans_la_passe_sure():
     """Les relancer pendant une campagne la tuerait : le harnais arrête les collecteurs à la fin."""
     harnais = _harnais()
     par_fichier = {e[1]: e[4] for e in harnais.REGISTRE}
-    for fichier in ("LANCER_COLLECTEURS_COPY_VAULT.cmd", "LANCER_HYPERSMART.cmd",
-                    "CERTIFIER_EN_CONTINU.cmd"):
+    for fichier in ("LANCER_COLLECTEURS_COPY_VAULT.cmd", "LANCER_HYPERSMART.cmd"):
         assert par_fichier.get(fichier) == "long", (
             f"{fichier} est un service continu : en categorie 'sur' il serait lance pendant une "
             "campagne, et le harnais arreterait les collecteurs en partant")
+
+
+def test_alias_certificateur_est_une_aide_bornee_et_ne_certifie_pas():
+    harnais = _harnais()
+    entree = next(e for e in harnais.REGISTRE if e[1] == "CERTIFIER_EN_CONTINU.cmd")
+    assert entree[2] == ["--help"]
+    assert entree[3] <= 120 and entree[4] == "sur"
 
 
 def test_l_entree_PREFLIGHT_passe_vraiment_un_preflight():

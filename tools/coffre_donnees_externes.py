@@ -1,6 +1,6 @@
-r"""Récolte des données externes GRATUITES, recoupement avec les nôtres, puis mise au coffre par le certificateur.
+r"""Récolte des données externes GRATUITES et recoupement ; la certification reste manuelle.
 
-    tools\python\python.exe tools\coffre_donnees_externes.py            tout : récolte, recoupement, coffre
+    tools\python\python.exe tools\coffre_donnees_externes.py            récolte, recoupement, versement en transit
     tools\python\python.exe tools\coffre_donnees_externes.py --plan     état et reste à faire ; aucun réseau, aucune écriture
 
 Décision de l'opérateur (23/11/2026) : « si ces données sont viables, fiables, backtestables et replayables, elles
@@ -16,7 +16,8 @@ sont autorisées à aller dans le coffre-fort », et « il faudra que ces donné
    de quarantaine, le fichier entier est refusé. Une archive ``runtime/history/externe_*_<chiffres>.jsonl.gz`` par
    fichier source, écrite sous un nom temporaire puis renommée. Chaque ligne : ``data_origin: EXTERNAL_HISTORICAL``,
    ``causal_observation: false``, ``causal_forward_eligible: false`` et son fichier source.
-4. SCELLEMENT par ``tools/sceller_coffre_local.py`` (le portail habituel) ; l'index du coffre porte ``provenance``.
+4. Les originaux en transit sont conservés. Leur scellement n'a lieu qu'après le double-clic manuel sur
+   ``Certificateur Coffre Fort.cmd`` ; l'index du coffre porte alors ``provenance``.
 
 Ce que le labo en fait : le funding comble les heures qui manquent au calcul du portage (Alina reste prioritaire à
 la même heure) ; bougies, open interest, liquidations et trades sont des signaux de contexte comptés À PART
@@ -653,7 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--depuis", default=DEBUT_DEFAUT, help="premier jour versé au coffre (AAAA-MM-JJ)")
     p.add_argument("--plan", action="store_true", help="affiche l'état et le reste à faire, puis s'arrête")
     p.add_argument("--sans-telechargement", action="store_true")
-    p.add_argument("--sans-scellement", action="store_true", help="verse les rubans sans lancer le certificateur")
+    p.add_argument("--sans-scellement", action="store_true",
+                   help="option historique conservée ; la certification est toujours manuelle")
     p.add_argument("--garder-rubans", action="store_true",
                    help="garde les rubans de transit même quand le coffre en détient toutes les lignes")
     p.add_argument("--now-ms", type=int, default=0, help="horloge injectable (tests)")
@@ -692,21 +694,32 @@ def main(argv: list[str] | None = None) -> int:
         if b["statut"] not in ("DEJA_VERSE", "DEJA_AU_COFFRE", "AVANT_LA_PERIODE"):
             print(f"  {b['statut']:<16} {b['ecrits']:>10,} lignes  {src['cle']:<44} exclues : {b.get('exclus')}",
                   flush=True)
-    # à sceller : tout ruban externe présent que le coffre ne détient pas encore -- y compris un ruban versé lors
-    # d'un passage interrompu avant son scellement (23/11 : 5 rubans d'OI l'auraient sinon attendu indéfiniment)
+    # Les rubans de transit restent intacts jusqu'au double-clic manuel du Certificateur. Aucun chemin
+    # d'import ne lance la certification ni ne purge les originaux : ils restent récupérables.
     deja = rubans_scelles(_lire(root / INDEX) or {"shards": []})
     nouveaux = sorted(p.name for p in (root / HISTOIRE).glob("externe_*.jsonl.gz")
                       if nom_sans_extension(p.name) not in deja)
 
-    scelles: dict[str, dict] = {}
-    if a.sans_scellement:
-        print("ETAPE 4/4 - scellement non demandé (--sans-scellement)", flush=True)
+    scelles: dict[str, dict] = {
+        nom: {
+            "statut": "EN_ATTENTE_CERTIFICATION_MANUELLE",
+            "deposes": 0,
+            "action": 'double-cliquer « Certificateur Coffre Fort.cmd »',
+        }
+        for nom in nouveaux
+    }
+    if nouveaux:
+        print(f"ETAPE 4/4 - {len(nouveaux)} ruban(s) conservé(s) en transit ; "
+              "certification à lancer manuellement par double-clic", flush=True)
     else:
-        print(f"ETAPE 4/4 - Mise au coffre de {len(nouveaux)} ruban(s) par le certificateur", flush=True)
-        scelles = sceller(root, nouveaux)
+        print("ETAPE 4/4 - aucun ruban en attente de certification", flush=True)
     echecs = [n for n, v in scelles.items() if str(v["statut"]).startswith("ECHEC")]
     refuses = [b["ruban"] for b in bilans if b["statut"].startswith("REFUSE")]
-    purge = {"statut": "non demandée"} if a.garder_rubans else purger_rubans_de_transit(root)
+    purge = {
+        "statut": "conservés jusqu'à certification manuelle",
+        "supprimes": 0,
+        "octets_liberes": 0,
+    }
     _ecrire_atomique(root / RAPPORT, {
         "schema": "hypersmart.coffre_externe.v2",
         "genere_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "depuis": a.depuis,
@@ -717,7 +730,8 @@ def main(argv: list[str] | None = None) -> int:
                          "archive S3 Hyperliquid": "payante (403 en anonyme)"}})
     deposes = sum(int(v.get("deposes") or 0) for v in scelles.values())
     verse = sum(b["ecrits"] for b in bilans if b["statut"] == "VERSE")
-    print(f"FIN - versé : {verse:,} lignes dans {len(nouveaux)} ruban(s) ; au coffre : {deposes:,} ; "
+    print(f"FIN - versé : {verse:,} lignes dans {len(nouveaux)} ruban(s) ; "
+          f"en attente de certification manuelle : {len(nouveaux):,} ; au coffre : {deposes:,} ; "
           f"fichiers refusés : {len(refuses)} ; échecs : {len(echecs)} ; rubans de transit supprimés : "
           f"{purge.get('supprimes', 0)} ({purge.get('octets_liberes', 0) / 1e6:.0f} Mo)", flush=True)
     return 1 if (echecs or refuses) else 0

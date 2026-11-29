@@ -59,6 +59,64 @@ INTEGRATION_TESTS = (
 )
 
 
+def _inspect_copy_vault_hash_cache(root: Path, active_catalog_sha256: str) -> dict[str, Any]:
+    """Report cached local Copy-Vault hashes without treating them as a receipt.
+
+    The replay loader recalculates every selected shard SHA-256 before use. This
+    cache is only a scope/diagnostic hint for the console, never admission proof.
+    """
+    cache_path = root / "runtime" / "research_lab" / "copy_vault_safe_hash_cache.json"
+    base = {
+        "status": "CACHE_MISSING",
+        "catalog_sha256": None,
+        "verified_digest_entries": 0,
+        "expected_selection_sha256": None,
+        "certification": False,
+    }
+    if cache_path.is_symlink() or not cache_path.is_file():
+        return base
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {**base, "status": "CACHE_INVALID"}
+    if not isinstance(cache, Mapping):
+        return {**base, "status": "CACHE_INVALID"}
+    entries = cache.get("verified")
+    digest = cache.get("catalog_sha256")
+    selection_digest = cache.get("expected_selection_sha256")
+    if (
+        cache.get("schema") != "hypersmart.copy_vault_local_safe_hash_cache.v1"
+        or not isinstance(entries, Mapping)
+        or not isinstance(digest, str)
+        or not isinstance(selection_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or not re.fullmatch(r"[0-9a-f]{64}", selection_digest)
+    ):
+        return {**base, "status": "CACHE_INVALID"}
+    valid_entries = sum(
+        1
+        for entry in entries.values()
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+        and isinstance(entry.get("identity"), list)
+    )
+    status = (
+        "CACHE_STALE"
+        if digest != active_catalog_sha256
+        else "CACHE_BOUND_TO_ACTIVE_CATALOG_ONLY"
+        if valid_entries == len(entries)
+        else "CACHE_INVALID"
+    )
+    return {
+        "status": status,
+        "catalog_sha256": digest,
+        "verified_digest_entries": valid_entries,
+        "expected_selection_sha256": selection_digest,
+        "certification": False,
+    }
+
+
 def inspect_local_safe_corpus(root: Path) -> dict[str, Any]:
     """Inspect AlinaSync receipts; the Copy-Vault loader separately rehashes shards."""
     recovery = root / "runtime" / "recovery" / "full"
@@ -86,6 +144,29 @@ def inspect_local_safe_corpus(root: Path) -> dict[str, Any]:
         scope = restored.get("selection_scope") or binding.get("selection_scope")
         families = restored.get("selection_families") or binding.get("selection_families")
         classification = restored.get("classification")
+        reported_usable_shards = (
+            classification.get("usable_shards")
+            if isinstance(classification, Mapping)
+            and type(classification.get("usable_shards")) is int
+            else None
+        )
+        reported_expected_shards = (
+            classification.get("expected_usable_shards")
+            if isinstance(classification, Mapping)
+            and type(classification.get("expected_usable_shards")) is int
+            else None
+        )
+        receipt_details = {
+            "active_catalog_sha256": current_catalog,
+            "receipt_catalog_sha256": catalog if isinstance(catalog, str) else None,
+            "receipt_status": restored.get("status"),
+            "receipt_scope": scope if isinstance(scope, str) else None,
+            "reported_usable_shards": reported_usable_shards,
+            "reported_expected_usable_shards": reported_expected_shards,
+            "copy_vault_local_hash_cache": _inspect_copy_vault_hash_cache(
+                root, current_catalog,
+            ),
+        }
         if not (
             restored.get("status") == "REPLAY_READY_COMPLETE"
             and restored.get("repository") == "Rapt0r06300/hyperliquid-smart-wallet-observer"
@@ -107,7 +188,10 @@ def inspect_local_safe_corpus(root: Path) -> dict[str, Any]:
             == classification.get("usable_shards")
             and registry.is_file() and not registry.is_symlink()
         ):
-            return {**result, "reason": "RESTORE_REPORT_NOT_BOUND_TO_ACTIVE_SCOPE_AND_CATALOG"}
+            return {
+                **result, **receipt_details,
+                "reason": "RESTORE_REPORT_NOT_BOUND_TO_ACTIVE_SCOPE_AND_CATALOG",
+            }
         # `with sqlite3.connect(...)` ne FERME PAS la connexion : il ne fait que commit/rollback.
         # Verifie le 20/11/2026 sur Python 3.14.2 / sqlite 3.50.4 -- la connexion repond encore
         # apres le bloc. Sous Windows un handle ouvert maintient un verrou sur le .db et ses
@@ -130,18 +214,19 @@ def inspect_local_safe_corpus(root: Path) -> dict[str, Any]:
                 or metadata.get("target_catalog_sha256") != current_catalog
             ):
                 return {
-                    **result, "selection_scope": scope,
+                    **result, **receipt_details, "selection_scope": scope,
                     "reason": "SAFE_REGISTRY_NOT_FINAL_FOR_ACTIVE_CATALOG",
                 }
             count = db.execute("SELECT COUNT(*) FROM current_safe_shards").fetchone()[0]
         expected = classification.get("usable_shards")
         if type(count) is not int or count != expected:
             return {
-                **result, "selection_scope": scope,
+                **result, **receipt_details, "selection_scope": scope,
                 "safe_registry_rows": int(count) if type(count) is int else None,
                 "reason": "RESTORE_AND_SAFE_REGISTRY_COUNTS_DISAGREE",
             }
         return {
+            **receipt_details,
             "status": "RESTORE_RECEIPTS_MATCH_NOT_REHASHED",
             "safe_registry_rows": count,
             "selection_scope": scope,
@@ -654,11 +739,58 @@ def run_lab(*, preflight_only: bool = False) -> int:
     print("PAPER / READ-ONLY : aucun ordre, aucune collecte, aucun téléchargement.", flush=True)
     print(f"Dépôt : {ROOT}\nHEAD : {head}", flush=True)
     safe = inspect_local_safe_corpus(ROOT)
+    reported_shards = safe.get("reported_usable_shards")
+    admitted_shards = safe.get("safe_registry_rows")
+    receipt_is_stale = (
+        safe.get("receipt_catalog_sha256") != safe.get("active_catalog_sha256")
+    )
+    if admitted_shards is not None:
+        displayed_shards = str(admitted_shards)
+    elif reported_shards is not None and receipt_is_stale:
+        displayed_shards = f"reçu historique: {reported_shards} (non admis)"
+    elif reported_shards is not None:
+        displayed_shards = f"reçu non admis: {reported_shards}"
+    else:
+        displayed_shards = "inconnu"
+    displayed_scope = safe.get("selection_scope") or safe.get("receipt_scope") or "inconnue"
     print(
         "ALINASYNC SAFE : " + str(safe["status"])
-        + " | registre shards=" + str(safe["safe_registry_rows"])
-        + " | portée=" + str(safe.get("selection_scope") or "inconnue")
+        + " | shards=" + displayed_shards
+        + " | portée=" + str(displayed_scope)
+        + " | catalogue reçu=" + str(safe.get("receipt_catalog_sha256") or "inconnu")[:12]
+        + " | catalogue actuel=" + str(safe.get("active_catalog_sha256") or "inconnu")[:12]
         + " | les SHA-256 des shards sont recalculés par le labo avant replay",
+        flush=True,
+    )
+    if (
+        safe.get("reason") == "RESTORE_REPORT_NOT_BOUND_TO_ACTIVE_SCOPE_AND_CATALOG"
+        and receipt_is_stale
+    ):
+        print(
+            "REÇU SAFE NON COURANT : le nombre indiqué est historique et ne certifie "
+            "pas le catalogue actuel. Le chargeur Copy-Vault vérifie séparément ses "
+            "shards SAFE avant tout replay.",
+            flush=True,
+        )
+    local_cache = safe.get("copy_vault_local_hash_cache")
+    if isinstance(local_cache, Mapping):
+        cache_status = local_cache.get("status")
+        cache_count = local_cache.get("verified_digest_entries")
+        if cache_status == "CACHE_BOUND_TO_ACTIVE_CATALOG_ONLY":
+            print(
+                f"COPY-VAULT LOCAL : {cache_count:,} empreintes en cache, liées au catalogue actif; "
+                "ce n'est pas un reçu de certification; SHA-256 recalculés avant replay.",
+                flush=True,
+            )
+        elif cache_status == "CACHE_STALE":
+            print("COPY-VAULT LOCAL : cache lié à un ancien catalogue; non admis.", flush=True)
+        elif cache_status == "CACHE_INVALID":
+            print("COPY-VAULT LOCAL : cache invalide; les données doivent être revérifiées.", flush=True)
+        else:
+            print("COPY-VAULT LOCAL : aucun cache d'audit disponible.", flush=True)
+    print(
+        "PORTÉE DES DONNÉES : le chargeur local sélectionne les familles SAFE copy_vault_*; "
+        "bbo/trades/l2book/funding généraux ne sont pas injectés sans adaptation causale vérifiée.",
         flush=True,
     )
     print("\nMODULES LOCAUX DÉTECTÉS", flush=True)

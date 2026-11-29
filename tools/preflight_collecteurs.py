@@ -161,8 +161,9 @@ PROFILS = ("requis", "copy-vault-seul", "tous")
 
 def collecteurs_du_profil(profil: str = "requis") -> tuple[str, ...]:
     """Les collecteurs a verifier. `requis` = le contrat (8) ; `copy-vault-seul` = le profil allege
-    (13) ; `tous` = la liste complete du lanceur de campagne (20). Avant le 22/11/2026 seuls les 8
-    requis etaient verifies : les 12 autres pouvaient mourir au demarrage sans que rien ne le dise."""
+    (12) ; `tous` = la liste complete du lanceur de campagne (19). Le Certificateur est une action
+    manuelle et n'est pas un collecteur planifiable. Avant le 22/11/2026 seuls les 8 requis etaient
+    verifies : les autres pouvaient mourir au demarrage sans que rien ne le dise."""
     if profil == "requis":
         return collecteurs_requis()
     if profil == "copy-vault-seul":

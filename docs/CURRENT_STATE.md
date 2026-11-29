@@ -943,7 +943,13 @@ Le PnL « méga positif », s'il existe, est dans B×C×D (coût bas + réaction
 
 ### C-quindecies-bis. CERTIFIER MEME APRES UN ARRET BRUTAL (13/11)
 
-**Demande de Florent : « meme si il crash il faut quand meme certifier les donnees collectees ».**
+**ÉTAT ACTUEL (29/11/2026) : CERTIFICATION MANUELLE UNIQUEMENT.** Le déclenchement périodique
+`coffre-certificateur`, la boucle `--boucle-s` et tout appel automatique depuis la collecte/le
+rattrapage ont été retirés. L'utilisateur lance une passe en double-cliquant sur
+`Certificateur Coffre Fort.cmd`. Le bloc ci-dessous décrit l'ancienne conception et est conservé
+comme historique, pas comme procédure active.
+
+**Demande historique : « meme si il crash il faut quand meme certifier les donnees collectees ».**
 Defaut reel : la certification n'avait lieu qu'a l'ARRET PROPRE (touche `q`) ou au DEMARRAGE
 suivant. Une campagne de six jours fermee par accident au jour cinq laissait donc cinq jours de
 donnees NON certifiees — et **le labo ne lit QUE le coffre certifie**, donc ces jours lui restaient
@@ -954,7 +960,7 @@ s'arrete au dernier saut de ligne COMPLET (`_fin_derniere_ligne`) et reprend ou 
 (`_reprise_append_only`). Une ligne a moitie ecrite n'est JAMAIS certifiee ; la passe suivante la
 reprend entiere. Le certificateur etait donc deja concu pour des rubans qui grossissent.
 
-**Ce qui a ete fait** (on AMELIORE l'outil existant, on n'en cree pas un deuxieme) :
+**IMPLEMENTATION DE L'EPOQUE — HISTORIQUE, RETIREE LE 29/11/2026** (conservée pour la traçabilité) :
 * `--boucle-s N` ajoute a `tools/sceller_coffre_local.py` : une passe, attente, recommence.
   La boucle APPELLE `main()` — elle ne duplique aucune logique de certification.
   **Une passe en echec n'arrete JAMAIS la boucle** : une certification qui echoue a 3 h du matin ne
@@ -966,11 +972,10 @@ reprend entiere. Le certificateur etait donc deja concu pour des rubans qui gros
   fenetre de donnees non certifiees.
 * 9 tests (`tests/test_certification_en_continu.py`).
 
-**RESTE A FAIRE APRES LA CAMPAGNE** : ajouter `coffre-certificateur` a `DEFAULT_NAMES` de
-`watch_economic_collectors.py` et passer le decompte du `.cmd` de 17 a 18 — **impossible
-maintenant : on ne modifie JAMAIS un `.cmd` en cours d'execution** (Windows le lit au fur et a
-mesure ; l'offset se decale et la reprise tombe au milieu d'une ligne). D'ici la, le lanceur
-`CERTIFIER_EN_CONTINU.cmd` couvre le besoin a la main.
+**ÉTAT FINAL DEPUIS LE 29/11/2026 :** aucune certification automatique n'est attendue ou relancée.
+`CERTIFIER_EN_CONTINU.cmd` est conservé comme alias de compatibilité à une seule passe manuelle ;
+le Certificateur principal est lancé explicitement par double-clic. Les anciennes cadences et
+instructions d'ajout au superviseur ci-dessus ne sont plus des tâches à réaliser.
 
 ### C-sexdecies. LE DEFAUT COMPTABLE DES FRAIS D'ENTREE EST CORRIGE (14/11)
 

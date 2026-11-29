@@ -190,6 +190,15 @@ JSONL digest; it never claims that JSONL files exist on disk. Consumers must
 use `unpack_certified` for either admissible proof and `unpack_complete` only
 for physical JSONL availability.
 
+The local Certificateur is an operator-triggered, single-pass tool, never a
+continuous collector. Collector campaigns and external-data import may stage
+or retain source files, but must not launch certification or purge transit
+files. The operator starts certification by double-clicking
+`Certificateur Coffre Fort.cmd`; interrupted or not-yet-certified inputs stay
+available for a later pass. SAFE-cloud restore evidence remains separate from
+the local certificate and must be rebound by AlinaSync to the active catalog
+before the laboratory admits it.
+
 The Copy-Vault SAFE bridge must bind its provenance to the read path actually
 used for each shard, not infer it from the older unpack receipt. Its aggregate
 `source_read_mode` is `JSONL`, `GZIP_STREAM` or `MIXED`; the per-shard mode is
@@ -14866,6 +14875,14 @@ Le compteur d’activité de fichiers de l’ETA mesure uniquement la croissance
 ### 2026-11-25 — Certification de couverture fail-closed
 
 Le recensement du coffre ne peut annoncer une couverture complète si `scandir`, l’itération d’un dossier ou l’inspection d’une entrée échoue. Il conserve un compteur et des exemples bornés des erreurs, déclare `complet=false`, `cent_pour_cent=false` et `couverture_pct=null` quand le dénominateur a pu être tronqué. Un inventaire terminé avec zéro fichier de données rapporte 0 % et ne reçoit pas la certification 100 %. L’ETA affiche explicitement `SCAN INCOMPLET` et refuse les reçus incohérents (par exemple `cent_pour_cent=true` avec une couverture inférieure à 100 %). Aucun fichier ni reçu du coffre n’est modifié par la mesure.
+
+### 2026-11-29 — Portée du recensement et des magasins
+
+`COUVERTURE_PROJET.json` v2 distingue la couverture des fichiers parcourus (`couverture_pct`, `cent_pour_cent_parcours`) de la couverture globale (`couverture_globale_pct`, `cent_pour_cent`). Les magasins volumineux sautés pour préserver la collecte sont tous déclarés dans `magasins_non_verifies`, avec leur reçu indicatif et son état, sans qu'un reçu présent devienne une preuve d'exhaustivité physique. Tant qu'un de ces magasins n'a pas une vérification actuelle et exhaustive, `couverture_globale_pct` reste inconnue et `cent_pour_cent` reste faux, même si le parcours est à 100 %. Les reçus v1 ne prouvent pas le périmètre des magasins et ne peuvent plus afficher « certifié 100 % » dans l'ETA. Le catalogue SAFE donne un compte logique ; AlinaSync et les vérificateurs de magasins doivent établir séparément la disponibilité et l'intégrité des octets. Le lanceur du certificateur reste manuel : `--tout --archives --recensement` n'interrompt ni les collecteurs ni les magasins, et n'autorise aucune promotion SAFE sur simple présence d'un fichier.
+
+Les archives `runtime/research_lab/archives` contiennent des rubans de microstructure, pas un simple cache à ignorer : le recensement les parcourt et transmet celles sans preuve individuelle au certificateur sous `A_PROUVER`. Une archive gzip enregistrée dans `SOURCES_TRAITEES.json` ne reçoit `SCELLE` qu'après comparaison du SHA-256 du JSONL décompressé avec celui du registre ; une taille identique ne suffit pas. Les archives par blocs accompagnées d'un index conservent une preuve historique distincte et ne constituent pas à elles seules un rehash physique courant.
+
+Le suivi rapide conserve les verdicts `SCELLE_SELON_ETAT` et `SCELLE_SELON_INDEX` lorsque le reçu historique lie l'archive sans relire ses octets. Ces fichiers sont comptés dans `preuves_non_relues` et interdisent `cent_pour_cent` et un pourcentage global. `recenser(..., verifier_sha=True)` relit le JSONL gzip et ne rend `SCELLE` que si son empreinte correspond ; ce mode coûteux est réservé à une vérification explicite. L'ETA affiche séparément les magasins, les preuves non relues et les fichiers `A_PROUVER`.
 
 ### 2026-11-25 — Rapport de synchronisation après modifications concurrentes
 

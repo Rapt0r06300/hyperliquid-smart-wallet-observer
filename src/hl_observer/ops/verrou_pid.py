@@ -1,13 +1,10 @@
 """Verrou de PID partagé : un seul écrivain à la fois sur un état de fichiers.
 
 POURQUOI CE MODULE EXISTE (16/11/2026). Le verrou avait été écrit dans
-``tools/rattrapage_complet.py`` pour empêcher deux rattrapages simultanés. Puis on a voulu que le
-rattrapage **scelle lui-même** ses résultats dans le coffre à la fin de son passage — et le
-scelleur ``tools/sceller_coffre_local.py`` n'avait AUCUN verrou, alors que la campagne le relance
-déjà toutes les 30 minutes (``coffre-certificateur``). Deux scellages en parallèle écrivent le même
-``SOURCES_TRAITEES.json`` : le dernier à écrire efface les décalages d'octets de l'autre. Les
-données ne sont pas perdues, mais le registre de ce qui est scellé l'est — et c'est lui qui dit au
-labo ce qu'il peut lire. D'où un verrou, et un seul, partagé par les deux outils.
+``tools/rattrapage_complet.py`` pour empêcher deux rattrapages simultanés. Le Certificateur possède
+maintenant son verrou partagé : les scellements explicites concurrents ne peuvent pas écrire le même
+``SOURCES_TRAITEES.json`` en parallèle. La certification périodique a été retirée ; une passe est
+lancée par l'opérateur avec le double-clic sur ``Certificateur Coffre Fort.cmd``.
 
 Rien d'« atomique » n'est promis ici : deux processus qui démarrent dans la même milliseconde
 peuvent tous deux obtenir le verrou. Il protège du cas RÉEL (un passage lancé à la main pendant

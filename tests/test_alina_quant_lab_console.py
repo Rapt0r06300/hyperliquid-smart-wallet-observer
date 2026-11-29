@@ -558,6 +558,57 @@ def test_safe_inspection_accepts_compressed_restore_without_unpack_report(tmp_pa
     assert "LAB_REHASHES_SHARDS_BEFORE_REPLAY" in result["reason"]
 
 
+def test_safe_inspection_explains_stale_restore_receipt(tmp_path: Path) -> None:
+    from tools.alina_quant_lab_console import inspect_local_safe_corpus
+
+    receipt_catalog = _write_restore_registry(tmp_path)
+    catalog_path = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog_path.write_text('{"schema":"updated-fixture"}\n', encoding="utf-8")
+
+    result = inspect_local_safe_corpus(tmp_path)
+
+    assert result["status"] == "NOT_CERTIFIED"
+    assert result["reason"] == "RESTORE_REPORT_NOT_BOUND_TO_ACTIVE_SCOPE_AND_CATALOG"
+    assert result["reported_usable_shards"] == 2
+    assert result["reported_expected_usable_shards"] == 2
+    assert result["receipt_catalog_sha256"] == receipt_catalog
+    assert result["active_catalog_sha256"] != receipt_catalog
+    assert result["receipt_scope"] == "COPY_VAULT_ONLY"
+
+
+def test_safe_inspection_separates_current_local_cache_from_stale_global_receipt(
+    tmp_path: Path,
+) -> None:
+    from tools.alina_quant_lab_console import inspect_local_safe_corpus
+
+    current_catalog = _write_restore_registry(tmp_path)
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    report_path = recovery / "RESTORE_REPORT.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["catalog_verification"]["source_index_sha256"] = "a" * 64
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    cache_path = tmp_path / "runtime" / "research_lab" / "copy_vault_safe_hash_cache.json"
+    cache_path.parent.mkdir(parents=True)
+    cache_path.write_text(json.dumps({
+        "schema": "hypersmart.copy_vault_local_safe_hash_cache.v1",
+        "catalog_sha256": current_catalog,
+        "expected_selection_sha256": "b" * 64,
+        "verified": {
+            "fill-1": {"identity": [12, 34], "sha256": "c" * 64},
+            "book-1": {"identity": [56, 78], "sha256": "d" * 64},
+        },
+    }), encoding="utf-8")
+
+    result = inspect_local_safe_corpus(tmp_path)
+
+    assert result["status"] == "NOT_CERTIFIED"
+    cache = result["copy_vault_local_hash_cache"]
+    assert cache["status"] == "CACHE_BOUND_TO_ACTIVE_CATALOG_ONLY"
+    assert cache["verified_digest_entries"] == 2
+    assert cache["certification"] is False
+
+
 def test_safe_inspection_rejects_registry_while_restore_is_in_progress(tmp_path: Path) -> None:
     from tools.alina_quant_lab_console import inspect_local_safe_corpus
 

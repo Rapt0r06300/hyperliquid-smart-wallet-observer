@@ -1,4 +1,4 @@
-"""Recensement de TOUTES les données du projet : chaque fichier de données reçoit UN verdict, rien n'est oublié.
+"""Recensement des données parcourues et déclaration des magasins hors parcours.
 
 Demande de l'opérateur (23/11/2026) : « le certificateur n'oublie aucune donnée dans l'ensemble du dossier du
 projet », avec un scan rapide. Ce module ne réutilise PAS la découverte du certificateur (``collecter_fichiers``) :
@@ -7,13 +7,14 @@ une couverture mesurée par l'outil qu'elle juge serait de 100 % par constructio
 Méthode :
 1. Une table de ZONES, apprise de l'inventaire réel du 23/11 (9,2 M fichiers, 87 241 dossiers) : chaque dossier de
    données y a sa règle. Les MAGASINS auto-vérifiés (ticks, SAFE, coffre, recovery…) et l'ENVIRONNEMENT (venv,
-   Python embarqué) ne sont pas parcourus fichier par fichier : ils sont couverts par leur propre manifeste. Le
+   Python embarqué) ne sont pas parcourus fichier par fichier : leurs manifestes sont des preuves distinctes. Le
    balayage passe ainsi de ~9 M à ~0,15 M fichiers.
 2. Tout fichier de données hors de ces arbres reçoit un verdict :
    ``SCELLE`` (le coffre en détient tout), ``EN_COURS`` (ruban vivant, la fin attend le passage suivant),
    ``A_SCELLER`` (zone de collecte, famille connue, rien au coffre), ``EXTERNE_VALIDE`` / ``EXTERNE_NON_MANIFESTE``,
    ``PAR_CONCEPTION`` (dérivé, rapport, quarantaine, journal… avec son motif) ou ``INCONNU``.
-3. 100 % = aucun ``INCONNU``, aucun ``A_SCELLER``, aucun ``EXTERNE_NON_MANIFESTE``, balayage non tronqué.
+3. Le pourcentage ne concerne que les fichiers parcourus. Une couverture globale de 100 % exige en plus une preuve
+   d'exhaustivité de chaque magasin ; la simple présence d'un manifeste ne constitue pas cette preuve.
 Lecture seule : ce module n'écrit que son rapport. Les ``A_SCELLER`` sont rendus au certificateur, qui les scelle.
 """
 from __future__ import annotations
@@ -22,7 +23,9 @@ import gzip
 import hashlib
 import json
 import os
+import tempfile
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -55,7 +58,7 @@ ZONES: tuple[Zone, ...] = (
     Zone("runtime/recovery", "MAGASIN", "copies de restauration SAFE (AlinaSync)"),
     Zone("runtime/sauvegardes", "MAGASIN", "sauvegardes du catalogue"),
     Zone("runtime/research_lab/copy_vault_safe", "MAGASIN", "corpus SAFE déballé pour le labo (vérifié au déballage)"),
-    Zone("runtime/research_lab/archives", "MAGASIN", "archives du labo de recherche (copies de rubans déjà scellés)"),
+    Zone("runtime/research_lab/archives", "COLLECTE", "archives de microstructure : preuve individuelle requise"),
     Zone("datasets", "MAGASIN", "jeux SAFE / rejetés / quarantaine du pipeline SAFE"),
     Zone("catalog", "MAGASIN", "catalogue SAFE (campagnes, Git est la source)"),
     Zone("runtime/research_lab/data/goal2_cache", "DERIVE", "caches de recherche calculés depuis le coffre"),
@@ -113,8 +116,66 @@ REGLE_ARCHIVEUR_DEPUIS = "20261111_122045"
 #: segments élagués où qu'ils soient
 ELAGUES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", "site-packages"}
 NON_PARCOURUS = {"MAGASIN", "ENVIRONNEMENT"}
+# Ces reçus aident à poursuivre la vérification, mais leur présence ne prouve ni que tous les fichiers du magasin
+# figurent au manifeste, ni que leurs octets physiques sont actuellement intègres.
+PREUVES_INDICATIVES_MAGASINS = {
+    "runtime/data/market_ticks": "runtime/coffre_certifie/MARKET_TICKS_INDEX.json",
+    "runtime/coffre_certifie/local": "runtime/coffre_certifie/LOCAL_INDEX.json",
+    "runtime/recovery": "runtime/recovery/full/RESTORE_REPORT.json",
+    "runtime/research_lab/copy_vault_safe": "runtime/recovery/full/UNPACK_REPORT.json",
+    "datasets": "catalog/DATA_INDEX.json",
+    "catalog": "catalog/DATA_INDEX.json",
+}
+
+
+def _statuts_recus_magasins(root: Path) -> dict[str, str]:
+    """Lit les reçus existants sans transformer un inventaire en preuve physique globale."""
+    chemin = root / "runtime/coffre_certifie/COFFRE_INDEX.json"
+    try:
+        if chemin.is_symlink():
+            return {}
+        index = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return {}
+    if not isinstance(index, dict) or not isinstance(index.get("tiers"), dict):
+        return {}
+    tiers = index["tiers"]
+    safe = tiers.get("SAFE_CLOUD") if isinstance(tiers.get("SAFE_CLOUD"), dict) else {}
+    alinasync = safe.get("alinasync") if isinstance(safe.get("alinasync"), dict) else {}
+    catalogue = root / "catalog/DATA_INDEX.json"
+    try:
+        if catalogue.is_symlink():
+            raise OSError("catalogue externe au projet")
+        sha_actif = hashlib.sha256(catalogue.read_bytes()).hexdigest()
+    except OSError:
+        sha_actif = None
+    catalogue_courant = (
+        sha_actif is not None
+        and safe.get("catalog_sha256") == sha_actif
+        and safe.get("catalogue_statut") == "PARTITIONS_VERIFIEES"
+    )
+    catalogue_statut = "RACINE_CATALOGUE_LIEE_SELON_RECU" if catalogue_courant else "CATALOGUE_NON_PROUVE_COURANT"
+    statuts = {"catalog": catalogue_statut, "datasets": catalogue_statut}
+    for magasin, cle in (("runtime/recovery", "restauration"),
+                         ("runtime/research_lab/copy_vault_safe", "decompression")):
+        recu = alinasync.get(cle)
+        statuts[magasin] = str(recu.get("statut") or "RECU_INCONNU") if isinstance(recu, dict) else "RECU_ABSENT"
+    ticks = tiers.get("MARKET_TICKS_STORE")
+    if isinstance(ticks, dict):
+        if ticks.get("anomalies"):
+            statuts["runtime/data/market_ticks"] = "ANOMALIES_DANS_LE_RECU"
+        elif ticks.get("complet") is True:
+            statuts["runtime/data/market_ticks"] = "VERIFIE_SELON_RECU"
+        else:
+            statuts["runtime/data/market_ticks"] = "VERIFICATION_PARTIELLE"
+    statuts["runtime/coffre_certifie/local"] = (
+        "INDEX_PRESENT_SANS_EXHAUSTIVITE"
+        if isinstance(tiers.get("LOCAL"), dict) and (root / INDEX_COFFRE).is_file()
+        and not (root / INDEX_COFFRE).is_symlink() else "RECU_ABSENT"
+    )
+    return statuts
 #: verdicts qui empêchent les 100 %
-BLOQUANTS = ("INCONNU", "A_SCELLER", "A_PROUVER", "EXTERNE_NON_MANIFESTE")
+BLOQUANTS = ("INCONNU", "A_SCELLER", "A_PROUVER", "EN_COURS", "EXTERNE_NON_MANIFESTE")
 
 
 def _correspond(rel: str, motif: str) -> bool:
@@ -182,21 +243,45 @@ def _sha256_fichier(chemin: Path) -> str:
     return h.hexdigest()
 
 
+def _sha256_contenu_gzip(chemin: Path) -> str:
+    """Même identité logique que le registre du certificateur : JSONL décompressé."""
+    h = hashlib.sha256()
+    with gzip.open(chemin, "rb") as flux:
+        for bloc in iter(lambda: flux.read(4 << 20), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
 def verdict_scellement(chemin: Path, rel: str, taille: int, coffre: Coffre, *, verifier_sha: bool) -> tuple[str, str]:
     """(verdict, détail) d'un ruban de collecte au regard de l'état du certificateur."""
     e = coffre.par_cle.get(_cle(rel))
     nom = chemin.name
     if nom.endswith(".gz"):
         idx = chemin.with_name(nom + ".idx.json")
-        if idx.is_file():                                      # archive par blocs : identité exacte sans décompresser
+        if idx.is_file():
             try:
                 d = json.loads(idx.read_text(encoding="utf-8"))
-                if (int(d["taille_clair"]), str(d["sha256_clair"])) in coffre.prefixes.get(_tronc(nom), set()):
-                    return "SCELLE", "archive compressée : son contenu est un préfixe scellé"
-            except (OSError, ValueError, KeyError) as exc:
+                empreinte = str(d["sha256_clair"])
+                if (int(d["taille_clair"]), empreinte) in coffre.prefixes.get(_tronc(nom), set()) and \
+                        int(d["octets_archive"]) == taille:
+                    if not verifier_sha:
+                        return "SCELLE_SELON_INDEX", "index lié à un préfixe scellé ; contenu actuel non relu"
+                    if _sha256_contenu_gzip(chemin) == empreinte:
+                        return "SCELLE", "archive compressée : SHA-256 du JSONL vérifié"
+                    return "A_PROUVER", "archive modifiée depuis son index"
+            except (OSError, EOFError, ValueError, KeyError, zlib.error) as exc:
                 _noter_echec("datasets/recensement_donnees.py:coffre_prefix", exc)
         if e and int(e.get("taille", -1)) == taille:
-            return "SCELLE", "archive scellée telle quelle"
+            attendu = e.get("sha256")
+            if isinstance(attendu, str) and len(attendu) == 64:
+                if not verifier_sha:
+                    return "SCELLE_SELON_ETAT", "état du certificateur lié à ce fichier ; contenu actuel non relu"
+                try:
+                    if _sha256_contenu_gzip(chemin) == attendu:
+                        return "SCELLE", "archive scellée : SHA-256 du JSONL vérifié"
+                except (OSError, EOFError, ValueError, zlib.error):
+                    pass
+            return "A_PROUVER", "taille identique à l'état, SHA-256 du contenu absent ou différent"
         if e:
             return "EN_COURS", "archive modifiée depuis son scellement"
         if coffre.prefixes.get(_tronc(nom)):
@@ -207,13 +292,26 @@ def verdict_scellement(chemin: Path, rel: str, taille: int, coffre: Coffre, *, v
         return "A_SCELLER", "archive jamais scellée"
     if e:
         scelle = int(e.get("prefixe_octets") or e.get("taille") or 0)
-        if scelle >= taille:
-            return "SCELLE", "scellé jusqu'à sa fin"
+        if scelle > taille:
+            return "A_PROUVER", "ruban raccourci depuis son scellement ; contenu actuel inconnu"
+        if scelle == taille:
+            attendu = (e.get("prefixe_sha256") if e.get("prefixe_octets") == taille
+                       else e.get("sha256") if e.get("taille") == taille else None)
+            if not isinstance(attendu, str) or len(attendu) != 64:
+                return "A_PROUVER", "empreinte du contenu scellé absente ou invalide"
+            if not verifier_sha:
+                return "SCELLE_SELON_ETAT", "état lié au ruban ; contenu actuel non relu"
+            try:
+                if _sha256_fichier(chemin) == attendu:
+                    return "SCELLE", "SHA-256 du ruban courant vérifié"
+            except OSError:
+                pass
+            return "A_PROUVER", "contenu courant absent, illisible ou différent de l'état"
         return "EN_COURS", f"{taille - scelle:,} octets attendent le prochain passage"
     connus = {n for n, _ in coffre.prefixes.get(_tronc(nom), set())}
     if taille in connus:
         if not verifier_sha:
-            return "SCELLE", "longueur d'un préfixe scellé (empreinte non relue)"
+            return "SCELLE_SELON_ETAT", "longueur d'un préfixe scellé ; empreinte non relue"
         sha = _sha256_fichier(chemin)
         if (taille, sha) in coffre.prefixes.get(_tronc(nom), set()):
             return "SCELLE", "contenu identique à un préfixe scellé (ruban déplacé)"
@@ -236,8 +334,8 @@ def _verdict_de_la_preuve(preuves: dict, shards_au_coffre: set[str], rel: str, e
     ruban = p.get("ruban_des_absentes")
     if ruban and ruban.replace(".gz", "").replace(".jsonl", "") + ".jsonl.gz" not in shards_au_coffre:
         return verdict, f"prouvé ; ses {p.get('absentes_versees')} ligne(s) absente(s) attendent leur scellement"
-    return "SCELLE", (f"prouvé par identité : {p.get('presentes')} ligne(s) déjà au coffre"
-                      + (f", {p.get('absentes_versees')} absente(s) versée(s)" if ruban else ""))
+    return "SCELLE_SELON_PREUVE", (f"prouvé par identité au passage : {p.get('presentes')} ligne(s) déjà au coffre"
+                                  + (f", {p.get('absentes_versees')} absente(s) versée(s)" if ruban else ""))
 
 
 def _sniffer(chemin: Path) -> tuple[str, str] | None:
@@ -409,8 +507,8 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
                         # compressée) n'est PAS une rotation d'un ruban vivant
                         if v in ("A_SCELLER", "A_PROUVER") and session:
                             if session[len("session_"):] >= REGLE_ARCHIVEUR_DEPUIS:
-                                v, detail = "SCELLE", ("garanti par l'archiveur : déplacé seulement si son contenu exact "
-                                                       "était certifié (règle du 11/11/2026 12:20)")
+                                v, detail = "SCELLE_SELON_ARCHIVEUR", (
+                                    "garanti à l'archivage par la règle du 11/11/2026 ; contenu actuel non relu")
                             else:
                                 v, detail = "A_PROUVER", "session antérieure à la règle de l'archiveur, sans trace d'état"
                         if v == "A_PROUVER":
@@ -421,16 +519,37 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
     bloquants = sum(totaux.get(v, [0])[0] for v in BLOQUANTS)
     n = sum(t[0] for t in totaux.values())
     parcours_complet = erreurs_parcours_count == 0
+    couverture_parcours = (
+        round(100.0 * (n - bloquants) / n, 4)
+        if parcours_complet and n else (0.0 if parcours_complet else None)
+    )
+    parcours_certifie = parcours_complet and n > 0 and bloquants == 0
+    preuves_non_relues = sum(totaux.get(v, [0])[0] for v in (
+        "SCELLE_SELON_INDEX", "SCELLE_SELON_ETAT", "SCELLE_SELON_PREUVE", "SCELLE_SELON_ARCHIVEUR"))
+    statuts_recus = _statuts_recus_magasins(root) if non_parcourus else {}
+    magasins = {}
+    for rel in sorted(non_parcourus):
+        if not non_parcourus[rel].startswith("MAGASIN :"):
+            continue
+        preuve = PREUVES_INDICATIVES_MAGASINS.get(rel)
+        magasins[rel] = {
+            "statut": "EXHAUSTIVITE_NON_PROUVEE",
+            "recu_statut": statuts_recus.get(rel, "RECU_ABSENT"),
+            "preuve_indicative": preuve,
+            "preuve_presente": bool(preuve and not (root / preuve).is_symlink() and (root / preuve).is_file()),
+            "motif": non_parcourus[rel],
+        }
     return {
-        "schema": "hypersmart.recensement_donnees.v1", "genere_ms": int(time.time() * 1000),
+        "schema": "hypersmart.recensement_donnees.v2", "genere_ms": int(time.time() * 1000),
         "duree_s": round(time.time() - t0, 1), "dossiers_parcourus": dossiers_vus, "fichiers_de_donnees": n,
         "complet": parcours_complet,
-        "couverture_pct": (
-            round(100.0 * (n - bloquants) / n, 4)
-            if parcours_complet and n
-            else (0.0 if parcours_complet else None)
-        ),
-        "cent_pour_cent": parcours_complet and n > 0 and bloquants == 0,
+        "couverture_pct": couverture_parcours,
+        "perimetre_couverture_pct": "fichiers parcourus hors magasins et environnements",
+        "cent_pour_cent_parcours": parcours_certifie,
+        "cent_pour_cent": parcours_certifie and not magasins and preuves_non_relues == 0,
+        "couverture_globale_pct": couverture_parcours if not magasins and preuves_non_relues == 0 else None,
+        "preuves_non_relues": preuves_non_relues,
+        "magasins_non_verifies": magasins,
         "erreurs_parcours": {"count": erreurs_parcours_count, "samples": erreurs_parcours},
         "totaux": {k: {"fichiers": v[0], "octets": v[1]} for k, v in sorted(totaux.items())},
         "zones": dict(sorted(zones_vues.items(), key=lambda kv: -kv[1]["octets"])),
@@ -441,16 +560,26 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200) -
 def ecrire_rapport(root: Path, rapport: dict[str, Any]) -> Path:
     chemin = Path(root) / RAPPORT
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    tmp = chemin.with_name(chemin.name + ".tmp")
-    tmp.write_text(json.dumps(rapport, ensure_ascii=False, indent=1), encoding="utf-8")
-    for i in range(8):
-        try:
-            os.replace(tmp, chemin)
-            break
-        except PermissionError:
-            if i == 7:
-                raise
-            time.sleep(0.25 * (i + 1))
+    # Chaque passe possède son propre temporaire : deux certificateurs ne doivent jamais écrire dans le même .tmp.
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=chemin.parent,
+                                         prefix=chemin.name + ".", suffix=".tmp", delete=False) as flux:
+            tmp = Path(flux.name)
+            json.dump(rapport, flux, ensure_ascii=False, indent=1)
+            flux.flush()
+            os.fsync(flux.fileno())
+        for i in range(8):
+            try:
+                os.replace(tmp, chemin)
+                break
+            except PermissionError:
+                if i == 7:
+                    raise
+                time.sleep(0.25 * (i + 1))
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     return chemin
 
 

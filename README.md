@@ -26,7 +26,7 @@ Le fonctionnement attendu est organisé autour de trois blocs et de la synchroni
 | Synchronisation du code | `POUSSER-GITHUB.cmd` | Réconcilier le code local et `main` puis pousser sans force, reset ni effacement. Ce lanceur ne transfère pas les shards. |
 | Shards SAFE | AlinaSync / `ALINA_SYNC_COMPLETE.cmd` | Récupérer/restaurer les assets SAFE publiés sur GitHub, puis vérifier tailles, SHA-256 et reçus. |
 
-À la racine restent ces quatre lanceurs, AlinaSync (`ALINA_SYNC_COMPLETE.cmd` et `.sh`) et les lanceurs d'appoint **enregistrés** : `Certificateur Coffre Fort.cmd` et `CERTIFIER_EN_CONTINU.cmd` (scellement du coffre), `SUIVI_COFFRE.cmd`, `RAPPORT-COLLECTEURS.cmd`, `RATTRAPAGE.cmd`, `Noeud-HL.cmd`, `Installer Noeud HL.cmd`. **Tout autre `.cmd` à la racine est interdit** : la liste autorisée est fixée par `tests/test_launcher_unifie.py`, et un ajout non enregistré rend ce test rouge. Les outils de support sont rangés dans [`tools/launchers/README.md`](tools/launchers/README.md). « Portable » signifie qu'un clone fonctionne depuis son propre chemin local ; aucune archive séparée n'est requise pour utiliser le dépôt.
+À la racine restent ces quatre lanceurs, AlinaSync (`ALINA_SYNC_COMPLETE.cmd` et `.sh`) et les lanceurs d'appoint **enregistrés** : `Certificateur Coffre Fort.cmd` (certification manuelle) et `CERTIFIER_EN_CONTINU.cmd` (alias historique, une seule passe manuelle), `SUIVI_COFFRE.cmd`, `RAPPORT-COLLECTEURS.cmd`, `RATTRAPAGE.cmd`, `Noeud-HL.cmd`, `Installer Noeud HL.cmd`. **Tout autre `.cmd` à la racine est interdit** : la liste autorisée est fixée par `tests/test_launcher_unifie.py`, et un ajout non enregistré rend ce test rouge. Les outils de support sont rangés dans [`tools/launchers/README.md`](tools/launchers/README.md). « Portable » signifie qu'un clone fonctionne depuis son propre chemin local ; aucune archive séparée n'est requise pour utiliser le dépôt.
 
 Le labo est le cerveau de recherche : chaque amélioration, même petite ou provisoire, reste inscrite avec son identité, ses données, ses paramètres et ses résultats ; les versions précédentes ne sont pas effacées lorsqu'un candidat ultérieur fait mieux. Un candidat TRAIN ou un score exploratoire n'est pas une preuve économique. **Aucun PnL, fill, coût, prix ou timestamp ne doit être inventé** ; une donnée manquante reste inconnue et peut rendre le résultat `UNMEASURABLE`.
 
@@ -59,6 +59,8 @@ gzip SHA-256 sous `runtime/coffre_certifie/` (tier **LOCAL**), et référence le
 (`materialize_safe_workspace` → `_charger_tier_local`, SHA-256 revérifié à l'injection). **La preuve
 économique reste SAFE-only par conception** : le tier LOCAL nourrit la recherche exploratoire mais ne
 peut jamais être estampillé « prouvé » (aucune fausse certification).
+La collecte et l'import de données externes ne déclenchent pas le Certificateur et ne purgent pas les
+rubans en transit : leur certification se fait uniquement après ton double-clic sur le lanceur.
 
 **Push rapide par défaut.** `POUSSER-GITHUB.cmd` (double-clic, sans argument) pousse désormais
 **le code seul**, en quelques minutes, sans re-télécharger le corpus SAFE. L'ancien comportement

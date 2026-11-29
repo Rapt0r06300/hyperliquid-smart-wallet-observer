@@ -49,6 +49,7 @@ def test_les_zones_de_l_inventaire_reel_ont_chacune_leur_regle():
         "runtime/history/funding_1h.jsonl": "COLLECTE", "runtime/history/ironflow/funding/x.parquet": "EXTERNE",
         "runtime/reports/copy_vault_quant_lab/x.jsonl": "DERIVE", "runtime/labo_tranches_20261121/w/x.jsonl": "DERIVE",
         "runtime/research_lab/data/goal2_cache/fills.parquet": "DERIVE", "runtime/research_lab/data/micro_bbo.jsonl": "COLLECTE",
+        "runtime/research_lab/archives/micro_bbo_1795000000000.jsonl.gz": "COLLECTE",
         "runtime/coffre_certifie/quarantine/b/x.jsonl": "QUARANTAINE", "runtime/coffre_certifie/CERTIF_JOURNAL.jsonl": "JOURNAL",
         "tools/python/Lib/x.csv": "ENVIRONNEMENT",
     }
@@ -85,7 +86,8 @@ def test_chaque_fichier_de_donnees_recoit_un_verdict_exact(tmp_path):
     assert verdict["runtime/history/ironflow/funding/data/2026-11.parquet"] == "EXTERNE_NON_MANIFESTE"
     assert verdict["un_dossier_sans_regle/export.jsonl"] == "INCONNU"
     t = r["totaux"]
-    assert t["SCELLE"]["fichiers"] == 2                       # la session récente l'est par l'archiveur
+    assert t["SCELLE_SELON_ETAT"]["fichiers"] == 1
+    assert t["SCELLE_SELON_ARCHIVEUR"]["fichiers"] == 1  # garantie historique, octets non relus
     assert t["EN_COURS"]["fichiers"] == 1 and t["VIDE"]["fichiers"] == 1 and t["EXTERNE_VALIDE"]["fichiers"] == 1
     assert t["PAR_CONCEPTION"]["fichiers"] == 2               # le plan du collecteur + la sortie du labo
     assert "runtime/data/market_ticks" in r["non_parcourus"]
@@ -99,7 +101,15 @@ def test_une_archive_compressee_est_reconnue_scellee_par_son_index(tmp_path):
         "taille": 1, "prefixes_precedents": [[len(brut), hashlib.sha256(brut).hexdigest()]]}})
     A.remplacer_par_archive(session)
     r = R.recenser(tmp_path)
-    assert r["totaux"] == {"SCELLE": {"fichiers": 1, "octets": (session.with_name(session.name + ".gz")).stat().st_size}}
+    assert r["totaux"] == {"SCELLE_SELON_INDEX": {
+        "fichiers": 1, "octets": (session.with_name(session.name + ".gz")).stat().st_size}}
+    assert r["preuves_non_relues"] == 1 and not r["cent_pour_cent"]
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["SCELLE"]["fichiers"] == 1
+    archive = session.with_name(session.name + ".gz")
+    compresse = archive.read_bytes()
+    archive.write_bytes(b"x" + compresse[1:])
+    assert R.recenser(tmp_path)["totaux"]["SCELLE_SELON_INDEX"]["fichiers"] == 1
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["A_PROUVER"]["fichiers"] == 1
 
 
 def test_une_rotation_d_un_ruban_deja_scelle_se_prouve_et_ne_se_scelle_jamais_a_l_aveugle(tmp_path):
@@ -126,7 +136,38 @@ def test_une_session_recente_compressee_reste_scellee_par_l_archiveur(tmp_path):
     A.remplacer_par_archive(session)
     _etat(tmp_path, {"runtime\\data\\bbo_tape.jsonl": {"taille": 10, "prefixe_octets": 10, "prefixe_sha256": "x"}})
     r = R.recenser(tmp_path)
-    assert list(r["totaux"]) == ["SCELLE"]
+    assert list(r["totaux"]) == ["SCELLE_SELON_ARCHIVEUR"]
+    assert r["preuves_non_relues"] == 1 and not r["cent_pour_cent"]
+
+
+def test_un_ruban_clair_de_meme_taille_ne_devient_pas_une_preuve_physique(tmp_path):
+    chemin = tmp_path / "runtime/data/asset_ctx_tape.jsonl"
+    original = _ecrire(chemin)
+    rel = chemin.relative_to(tmp_path).as_posix()
+    _etat(tmp_path, {rel: {"taille": len(original), "sha256": hashlib.sha256(original).hexdigest(),
+                           "prefixe_octets": len(original),
+                           "prefixe_sha256": hashlib.sha256(original).hexdigest()}})
+
+    rapide = R.recenser(tmp_path)
+    assert rapide["totaux"]["SCELLE_SELON_ETAT"]["fichiers"] == 1
+    assert rapide["preuves_non_relues"] == 1 and not rapide["cent_pour_cent"]
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["SCELLE"]["fichiers"] == 1
+
+    chemin.write_bytes(original.replace(b"ETH", b"BTC"))  # même taille, empreinte différente
+    assert R.recenser(tmp_path)["totaux"]["SCELLE_SELON_ETAT"]["fichiers"] == 1
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["A_PROUVER"]["fichiers"] == 1
+
+
+def test_un_ruban_en_cours_ne_compte_pas_comme_couverture_terminee(tmp_path):
+    chemin = tmp_path / "runtime/data/asset_ctx_tape.jsonl"
+    brut = _ecrire(chemin)
+    _etat(tmp_path, {chemin.relative_to(tmp_path).as_posix(): {
+        "taille": len(brut) - 1, "prefixe_octets": len(brut) - 1,
+        "prefixe_sha256": hashlib.sha256(brut[:-1]).hexdigest()}})
+    rapport = R.recenser(tmp_path)
+    assert rapport["totaux"]["EN_COURS"]["fichiers"] == 1
+    assert rapport["couverture_pct"] == 0.0
+    assert not rapport["cent_pour_cent_parcours"]
 
 
 def test_le_recensement_n_utilise_pas_la_decouverte_du_certificateur(tmp_path, monkeypatch):
@@ -182,10 +223,121 @@ def test_le_certificateur_scelle_la_donnee_oubliee_et_la_couverture_atteint_100(
     assert R.recenser(tmp_path)["totaux"]["A_SCELLER"]["fichiers"] == 1
     assert S.main(["--root", str(tmp_path), "--now-ms", str(NOW), "--recensement"]) == 0
     rapport = json.loads((tmp_path / R.RAPPORT).read_text(encoding="utf-8"))
-    assert rapport["cent_pour_cent"] and rapport["couverture_pct"] == 100.0
+    assert rapport["cent_pour_cent_parcours"] and rapport["couverture_pct"] == 100.0
+    assert not rapport["cent_pour_cent"]  # le coffre local reste hors de ce parcours
+    assert "runtime/coffre_certifie/local" in rapport["magasins_non_verifies"]
     assert rapport["avant_ce_passage"]["totaux"]["A_SCELLER"]["fichiers"] == 1
     index = json.loads((tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
     assert sum(s["deposes"] for s in index["shards"]) == 20
+
+
+def test_magasin_hors_parcours_ne_devient_pas_certifie_par_la_presence_d_un_index(tmp_path):
+    _ecrire(tmp_path / "runtime/reports/derive.jsonl")
+    _ecrire(tmp_path / "runtime/data/market_ticks/hl/shard_oublie.jsonl.gz")
+    preuve = tmp_path / R.PREUVES_INDICATIVES_MAGASINS["runtime/data/market_ticks"]
+    preuve.parent.mkdir(parents=True, exist_ok=True)
+    preuve.write_text("{}", encoding="utf-8")  # un index présent ne prouve pas ce shard
+
+    rapport = R.recenser(tmp_path)
+
+    assert rapport["fichiers_de_donnees"] == 1
+    assert rapport["couverture_pct"] == 100.0
+    assert rapport["cent_pour_cent_parcours"] is True
+    assert rapport["cent_pour_cent"] is False
+    assert rapport["couverture_globale_pct"] is None
+    magasin = rapport["magasins_non_verifies"]["runtime/data/market_ticks"]
+    assert magasin["statut"] == "EXHAUSTIVITE_NON_PROUVEE"
+    assert magasin["preuve_presente"] is True
+    assert magasin["preuve_indicative"] == "runtime/coffre_certifie/MARKET_TICKS_INDEX.json"
+
+
+def test_archives_microstructure_sont_a_prouver_et_transmises_au_certificateur(tmp_path):
+    archive = tmp_path / "runtime/research_lab/archives/micro_bbo_1795000000000.jsonl.gz"
+    _ecrire(archive)
+    _etat(tmp_path, {"runtime\\research_lab\\data\\micro_bbo.jsonl": {
+        "taille": 10, "prefixe_octets": 10, "prefixe_sha256": "ancien"}})
+
+    rapport = R.recenser(tmp_path)
+
+    assert "runtime/research_lab/archives" not in rapport["non_parcourus"]
+    assert rapport["totaux"]["A_PROUVER"]["fichiers"] == 1
+    assert [item["fichier"] for item in rapport["a_prouver_gz"]] == [archive.relative_to(tmp_path).as_posix()]
+    assert rapport["cent_pour_cent"] is False
+
+
+def test_une_archive_de_meme_taille_n_est_scellee_qu_apres_comparaison_sha(tmp_path):
+    archive = tmp_path / "runtime/research_lab/archives/micro_bbo_1795000000000.jsonl.gz"
+    brut = _ecrire(tmp_path / "source.jsonl")
+    archive.parent.mkdir(parents=True)
+    with gzip.open(archive, "wb") as flux:
+        flux.write(brut)
+    (tmp_path / "source.jsonl").unlink()
+    taille = archive.stat().st_size
+    rel = archive.relative_to(tmp_path).as_posix()
+    _etat(tmp_path, {rel.replace("/", "\\"): {"taille": taille,
+                                                "sha256": hashlib.sha256(brut).hexdigest()}})
+
+    assert R.recenser(tmp_path)["totaux"]["SCELLE_SELON_ETAT"]["fichiers"] == 1
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["SCELLE"]["fichiers"] == 1
+    compresse = archive.read_bytes()
+    archive.write_bytes(b"x" + compresse[1:])  # même longueur, contenu gzip corrompu
+    assert R.recenser(tmp_path, verifier_sha=True)["totaux"]["A_PROUVER"]["fichiers"] == 1
+
+
+def test_recus_des_magasins_restent_distincts_de_la_preuve_d_exhaustivite(tmp_path):
+    catalogue = tmp_path / "catalog/DATA_INDEX.json"
+    catalogue.parent.mkdir(parents=True)
+    catalogue.write_text("{}", encoding="utf-8")
+    _ecrire(tmp_path / "datasets/safe/shard.jsonl")
+    _ecrire(tmp_path / "runtime/recovery/full/shard.jsonl")
+    _ecrire(tmp_path / "runtime/data/market_ticks/hl/shard.jsonl.gz")
+    index = tmp_path / "runtime/coffre_certifie/COFFRE_INDEX.json"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    index.write_text(json.dumps({"tiers": {
+        "SAFE_CLOUD": {
+            "catalog_sha256": hashlib.sha256(catalogue.read_bytes()).hexdigest(),
+            "catalogue_statut": "PARTITIONS_VERIFIEES",
+            "alinasync": {"restauration": {"statut": "ANCIEN_CATALOGUE"}}},
+        "MARKET_TICKS_STORE": {"anomalies": 0, "complet": False},
+    }}), encoding="utf-8")
+    magasins = R.recenser(tmp_path)["magasins_non_verifies"]
+    assert magasins["catalog"]["recu_statut"] == "RACINE_CATALOGUE_LIEE_SELON_RECU"
+    assert magasins["datasets"]["statut"] == "EXHAUSTIVITE_NON_PROUVEE"
+    assert magasins["runtime/recovery"]["recu_statut"] == "ANCIEN_CATALOGUE"
+    assert magasins["runtime/data/market_ticks"]["recu_statut"] == "VERIFICATION_PARTIELLE"
+    catalogue.write_text('{"nouveau": true}', encoding="utf-8")
+    assert R.recenser(tmp_path)["magasins_non_verifies"]["catalog"]["recu_statut"] == "CATALOGUE_NON_PROUVE_COURANT"
+
+
+def test_rapport_garde_l_ancien_recu_et_nettoie_son_temporaire_si_le_remplacement_echoue(tmp_path, monkeypatch):
+    chemin = tmp_path / R.RAPPORT
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text('{"ancien": true}', encoding="utf-8")
+    monkeypatch.setattr(R.time, "sleep", lambda _: None)
+    tentatives = []
+
+    def acces_refuse(source, destination):
+        tentatives.append(Path(source))
+        assert Path(destination) == chemin
+        raise PermissionError("rapport ouvert par un autre processus")
+
+    monkeypatch.setattr(R.os, "replace", acces_refuse)
+    import pytest
+    with pytest.raises(PermissionError):
+        R.ecrire_rapport(tmp_path, {"nouveau": True})
+    assert len(tentatives) == 8 and len(set(tentatives)) == 1
+    assert chemin.read_text(encoding="utf-8") == '{"ancien": true}'
+    assert not list(chemin.parent.glob(chemin.name + ".*.tmp"))
+
+
+def test_rapport_nettoie_son_temporaire_si_la_synchronisation_disque_echoue(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setattr(R.os, "fsync", lambda _: (_ for _ in ()).throw(OSError("disque indisponible")))
+    with pytest.raises(OSError, match="disque indisponible"):
+        R.ecrire_rapport(tmp_path, {"nouveau": True})
+    parent = (tmp_path / R.RAPPORT).parent
+    assert not list(parent.glob("COUVERTURE_PROJET.json.*.tmp"))
+    assert not (tmp_path / R.RAPPORT).exists()
 
 def test_les_caches_du_labo_sont_des_derives_jamais_a_sceller():
     """26/11/2026 : 4 294 caches du labo (demi-écarts, mids, funding, fills par SHA de shard) sortaient en INCONNU

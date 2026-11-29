@@ -1,8 +1,10 @@
-"""LE COFFRE EST LE MAGASIN PRINCIPAL : ce qui n'y entre pas n'existe pas pour le labo.
+"""Tests de reprise et de certification manuelle. L'ancien en-tête périodique est historique.
+
+LE COFFRE EST LE MAGASIN PRINCIPAL : ce qui n'y entre pas n'existe pas pour le labo.
 
 D'OU VIENNENT CES TESTS (16/11/2026). Le rattrapage ecrivait des milliers de jours-coins dans
-``runtime/history``, et c'est la campagne qui les scellait — toutes les 30 minutes, via le
-collecteur « coffre-certificateur ». Donc : rattrapage lance collecteurs fermes, ou fenetre fermee
+``runtime/history``. Historiquement, la campagne les scellait toutes les 30 minutes via le
+collecteur « coffre-certificateur » ; ce déclenchement périodique a été retiré. Donc : rattrapage lance collecteurs fermes, ou fenetre fermee
 en cours de route (15/11, 21 h 32), et la donnee restait DEHORS. Le labo ne lit que le coffre : une
 donnee non scellee est invisible, quelle que soit sa taille.
 
@@ -142,17 +144,15 @@ def test_la_commande_de_scellement_est_bien_le_scelleur_du_coffre(tmp_path, monk
     assert vues["kw"]["surveiller_memoire"] is False
 
 
-def test_on_scelle_des_qu_une_tache_a_ete_SERVIE():
+def test_le_rattrapage_ne_certifie_jamais_automatiquement():
     on, pourquoi = RC.decider_scellement([{"nom": "funding-profond", "servie": True}],
                                          sans_scellement=False)
-    assert on is True and pourquoi == ""
+    assert on is False and "certifier" in pourquoi.lower()
 
 
-def test_on_NE_scelle_PAS_quand_le_certificateur_scelle_juste_apres():
+def test_l_option_historique_ne_retire_pas_le_controle_manuel():
     on, pourquoi = RC.decider_scellement([{"servie": True}], sans_scellement=True)
-    assert on is False and "certificateur scelle juste apres" in pourquoi, (
-        "« Certificateur Coffre Fort.cmd » enchaine rattrapage puis scellage : sceller deux fois "
-        "de suite les memes octets ne casse rien mais ne sert a rien")
+    assert on is False and "manuelle" in pourquoi
 
 
 def test_un_passage_qui_n_a_rien_servi_ne_declenche_pas_un_scellage_pour_rien():
@@ -223,9 +223,7 @@ def test_ctrl_c_pendant_une_tache_laisse_un_etat_VRAI_et_rend_le_verrou(tmp_path
 
 def test_on_ne_fait_pas_attendre_un_scellage_a_qui_vient_d_interrompre():
     on, pourquoi = RC.decider_scellement([{"servie": True}], sans_scellement=False, interrompu=True)
-    assert on is False and "Certificateur Coffre Fort" in pourquoi, (
-        "le scellage dure des minutes : le lancer apres un Ctrl+C serait exactement ce que "
-        "l'utilisateur vient de refuser — mais il faut DIRE ou en sont les donnees")
+    assert on is False and "Certificateur Coffre Fort" in pourquoi
 
 
 def test_un_ruban_interrompu_se_termine_sur_une_LIGNE_ENTIERE(tmp_path):
@@ -259,5 +257,5 @@ def test_un_ctrl_c_pendant_un_scellage_ne_dumpe_plus_de_pile(tmp_path, monkeypat
     code = SC._point_d_entree(["--root", str(tmp_path)])
     sortie = capsys.readouterr().out
     assert code == 130, "un Ctrl+C n'est ni un succes ni une panne : 130"
-    assert "arret propre" in sortie and "RESTE" in sortie
+    assert "Ctrl+C" in sortie and "lots déjà scellés restent valides" in sortie
     assert not (tmp_path / SC.VERROU_RELPATH).exists(), "le verrou doit etre rendu meme la"

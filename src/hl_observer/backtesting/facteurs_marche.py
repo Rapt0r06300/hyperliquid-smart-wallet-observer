@@ -95,9 +95,13 @@ class Panel:
 
 
 def construire_panel(bougies: Iterable[Mapping[str, Any]], funding: Mapping[str, Any] | None = None, *,
-                     protocole: Protocole | None = None) -> Panel:
+                     protocole: Protocole | None = None, pas_ms: int = JOUR_MS) -> Panel:
     """Bougies journalieres -> matrices. Garde la derniere reception par (coin, jour) et REFUSE une bougie recue
-    avant sa propre cloture (un tirage de backfill peut contenir la bougie encore en cours)."""
+    avant sa propre cloture (un tirage de backfill peut contenir la bougie encore en cours).
+
+    ``pas_ms`` (29/11) : pas de la grille. Avec un pas plus court que le jour (4 h), ``Panel.jours`` porte le numero
+    de BARRE (t_ms // pas_ms) et le funding d'une barre vaut la somme du jour divisee par le nombre de barres du
+    jour : exact pour une position tenue toute la journee, approche pour une rotation en cours de journee."""
     protocole = protocole or Protocole()
     rejets = {"espace_de_noms": 0, "hors_grille": 0, "valeur_invalide": 0, "sans_reception": 0, "bougie_en_cours": 0,
               "doublon_remplace": 0}
@@ -108,7 +112,7 @@ def construire_panel(bougies: Iterable[Mapping[str, Any]], funding: Mapping[str,
             rejets["espace_de_noms"] += 1
             continue
         t, recv = r.get("t_ms"), r.get("recv_ms")
-        if isinstance(t, bool) or not isinstance(t, int) or t % JOUR_MS:
+        if isinstance(t, bool) or not isinstance(t, int) or t % pas_ms:
             rejets["hors_grille"] += 1
             continue
         try:
@@ -122,10 +126,10 @@ def construire_panel(bougies: Iterable[Mapping[str, Any]], funding: Mapping[str,
         if isinstance(recv, bool) or not isinstance(recv, (int, float)):
             rejets["sans_reception"] += 1
             continue
-        if recv < t + JOUR_MS:
+        if recv < t + pas_ms:
             rejets["bougie_en_cours"] += 1
             continue
-        cle = (coin, t // JOUR_MS)
+        cle = (coin, t // pas_ms)
         if cle in garde:
             rejets["doublon_remplace"] += 1
             if garde[cle][0] >= recv:
@@ -143,7 +147,16 @@ def construire_panel(bougies: Iterable[Mapping[str, Any]], funding: Mapping[str,
     for (coin, jour), (_recv, c, v) in garde.items():
         close[jour - j0, rang[coin]], volume[jour - j0, rang[coin]] = c, v
     fund = np.full_like(close, np.nan)
-    if funding and funding.get("jour0") is not None:
+    if funding and funding.get("jour0") is not None and pas_ms != JOUR_MS:
+        par_jour = JOUR_MS // pas_ms
+        f0, somme, heures = int(funding["jour0"]), np.asarray(funding["somme"]), np.asarray(funding["heures"])
+        jour_de_barre = jours // par_jour - f0
+        dans = (jour_de_barre >= 0) & (jour_de_barre < somme.shape[1])
+        for i, coin in enumerate(funding["coins"]):
+            if coin in rang:
+                s, h = somme[i, jour_de_barre[dans]], heures[i, jour_de_barre[dans]]
+                fund[dans, rang[coin]] = np.where(h >= protocole.heures_funding_min, s / par_jour, np.nan)
+    elif funding and funding.get("jour0") is not None:
         f0, somme, heures = int(funding["jour0"]), np.asarray(funding["somme"]), np.asarray(funding["heures"])
         for i, coin in enumerate(funding["coins"]):
             if coin not in rang:
@@ -273,14 +286,19 @@ def generer_cellules(protocole: Protocole | None = None) -> list[dict[str, Any]]
 
 def simuler(panel: Panel, r: np.ndarray, eligible: np.ndarray, score: np.ndarray, *, sens: int, rebalancement: int,
             protocole: Protocole | None = None, tampon: int | None = None,
-            beta: np.ndarray | None = None) -> dict[str, np.ndarray]:
+            beta: np.ndarray | None = None, cout_par_coin: np.ndarray | None = None,
+            large: bool = False) -> dict[str, np.ndarray]:
     """Portefeuille long/short equipondere. Decision a la cloture t (jour UTC % rebalancement == 0), execution a la
     cloture t + decalage. ``net[d]`` = rendement du jour d en fraction du capital, NaN si non mesurable.
 
     ``tampon`` (vague 4) : une position deja tenue n'est remplacee que si son rang sort des ``tampon`` premiers
     de son cote, au lieu des ``par_jambe`` premiers. Meme information, moins de rotation, donc moins de couts.
     ``beta`` (vague 4) : matrice des betas connus a t ; le nombre de longs et de courts (toujours 2 x par_jambe
-    positions egales) est alors choisi pour annuler le beta net du portefeuille."""
+    positions egales) est alors choisi pour annuler le beta net du portefeuille.
+    ``cout_par_coin`` (vague 6) : cout par cote propre a chaque coin (frais + demi-ecart MESURE + glissement), en
+    fraction ; absent, le cout uniforme du protocole s'applique.
+    ``large`` (vague 7) : portefeuille d'INFERENCE -- tous les coins classes, poids proportionnels au rang centre
+    (somme nulle, exposition brute 1). Meme information que les 10 positions, bruit bien plus faible."""
     protocole = protocole or Protocole()
     n_j, n_c = r.shape
     k, lag = protocole.par_jambe, protocole.decalage_execution_jours
@@ -302,9 +320,11 @@ def simuler(panel: Panel, r: np.ndarray, eligible: np.ndarray, score: np.ndarray
         while file and file[0][0] <= d:
             _, nouveau = file.pop(0)
             tour = float(np.abs(nouveau - tenu).sum())
-            tenu = nouveau
-            investi = bool(np.count_nonzero(tenu) == 2 * k)
-            du += tour * protocole.cout_cote      # paye au premier jour mesurable qui suit, jamais perdu
+            ancien, tenu = tenu, nouveau
+            investi = bool(np.count_nonzero(tenu) >= 4 * k) if large else bool(np.count_nonzero(tenu) == 2 * k)
+            # paye au premier jour mesurable qui suit, jamais perdu
+            du += (tour * protocole.cout_cote if cout_par_coin is None
+                   else float(np.abs(nouveau - ancien) @ cout_par_coin))
             if d + 1 < n_j:
                 rotation[d + 1] = tour
         # 3) a la cloture d : nouvelle decision si c'est un jour de rotation
@@ -315,17 +335,124 @@ def simuler(panel: Panel, r: np.ndarray, eligible: np.ndarray, score: np.ndarray
             # un score identique pour tous ne classe rien : pas de portefeuille tire du seul ordre des coins
             if idx.size >= 4 * k and float(np.ptp(score[d, idx])) > 0.0:
                 ordre = idx[np.argsort(-sens * score[d, idx], kind="stable")]
+                if large:
+                    centre = (idx.size - 1) / 2.0 - np.arange(idx.size)      # le mieux classe recoit le plus
+                    poids = centre / np.abs(centre).sum()
+                    if beta is not None:                                     # neutre au marche ET en dollars
+                        b = np.where(np.isfinite(beta[d, ordre]), beta[d, ordre], 1.0)
+                        base = np.column_stack([np.ones(idx.size), b])
+                        poids = poids - base @ np.linalg.lstsq(base, poids, rcond=None)[0]
+                        norme = float(np.abs(poids).sum())
+                        poids = poids / norme if norme > 0 else poids
+                    cible[ordre] = poids
+                    file.append((d + lag, cible))
+                    continue
                 if beta is not None:
                     longs, courts = _equilibrer_beta(ordre, beta[d], k)
                 elif tampon is None:
                     longs, courts = ordre[:k], ordre[-k:]
                 else:
-                    large = min(int(tampon), idx.size // 2)         # les deux cotes ne se recouvrent jamais
-                    longs = _garder_puis_completer(np.flatnonzero(precedente > 0), ordre[:large], ordre, k)
-                    courts = _garder_puis_completer(np.flatnonzero(precedente < 0), ordre[-large:], ordre[::-1], k)
+                    zone = min(int(tampon), idx.size // 2)          # les deux cotes ne se recouvrent jamais
+                    longs = _garder_puis_completer(np.flatnonzero(precedente > 0), ordre[:zone], ordre, k)
+                    courts = _garder_puis_completer(np.flatnonzero(precedente < 0), ordre[-zone:], ordre[::-1], k)
                 cible[longs], cible[courts] = 0.5 / k, -0.5 / k      # 10 USDC par position, quel que soit le cote
             file.append((d + lag, cible))
     return {"net": net, "brut": brut, "cout": cout, "funding": fund, "rotation": rotation}
+
+
+def simuler_poids(panel: Panel, r: np.ndarray, cibles: np.ndarray, *, protocole: Protocole | None = None,
+                  cout_par_coin: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """Comptabilite generique d'un portefeuille dont les poids cibles sont donnes : ``cibles[d]`` (ligne finie) est
+    DECIDE a la cloture d et execute a la cloture d + decalage ; une ligne NaN = pas de decision ce jour-la.
+    Memes regles que ``simuler`` : couts a la rotation, funding porte, jour non mesurable si un coin tenu manque."""
+    protocole = protocole or Protocole()
+    n_j, n_c = r.shape
+    lag = protocole.decalage_execution_jours
+    tenu, file, du = np.zeros(n_c), [], 0.0
+    net, brut, cout, fund, rotation = (np.full(n_j, np.nan) for _ in range(5))
+    for d in range(n_j):
+        actifs = tenu != 0
+        if d > 0 and actifs.any():
+            if np.isfinite(r[d, actifs]).all() and np.isfinite(panel.funding[d, actifs]).all():
+                brut[d] = float(tenu[actifs] @ r[d, actifs])
+                fund[d] = float(tenu[actifs] @ panel.funding[d, actifs])
+                cout[d], du = du, 0.0
+                net[d] = brut[d] - fund[d] - cout[d]
+        while file and file[0][0] <= d:
+            _, nouveau = file.pop(0)
+            ecart = np.abs(nouveau - tenu)
+            du += float(ecart.sum() * protocole.cout_cote if cout_par_coin is None else ecart @ cout_par_coin)
+            if d + 1 < n_j:
+                rotation[d + 1] = float(ecart.sum())
+            tenu = nouveau
+        if np.isfinite(cibles[d]).all():
+            file.append((d + lag, cibles[d].copy()))
+    return {"net": net, "brut": brut, "cout": cout, "funding": fund, "rotation": rotation}
+
+
+def cibles_tendance(panel: Panel, eligible: np.ndarray, *, lookback: int, long_seulement: bool, nombre: int = 10,
+                    rebalancement: int = 7, signal: np.ndarray | None = None) -> np.ndarray:
+    """Poids cibles du suivi de tendance : les ``nombre`` coins eligibles les plus liquides, 1 / nombre chacun dans le
+    sens de leur rendement passe (ou rien si negatif en mode long seulement). ``signal`` remplace ce rendement (placebo)."""
+    close, volume = pd.DataFrame(panel.close), pd.DataFrame(panel.volume_usd)
+    passe = (close / close.shift(lookback) - 1.0).to_numpy() if signal is None else signal
+    liquidite = volume.rolling(30, min_periods=24).median().to_numpy()
+    cibles = np.full(panel.close.shape, np.nan)
+    for d in range(panel.close.shape[0]):
+        if int(panel.jours[d]) % rebalancement:
+            continue
+        ok = np.flatnonzero(eligible[d] & np.isfinite(passe[d]) & np.isfinite(liquidite[d]))
+        ligne = np.zeros(panel.close.shape[1])
+        if ok.size >= nombre:
+            choisis = ok[np.argsort(-liquidite[d, ok], kind="stable")[:nombre]]
+            sens = np.sign(passe[d, choisis])
+            ligne[choisis] = (np.maximum(sens, 0.0) if long_seulement else sens) / nombre
+        cibles[d] = ligne
+    return cibles
+
+
+def panier(nets: Mapping[str, np.ndarray], cellules: list[dict[str, Any]], jours: np.ndarray,
+           coupes: Mapping[str, int]) -> tuple[np.ndarray, list[str]]:
+    """Panier equipondere des cellules au net moyen positif en TRAIN ET en VALIDATION (regle fixe, sans reglage).
+    Rend la serie journaliere (NaN quand aucune cellule retenue n'est mesurable) et les ids retenus."""
+    train = (jours >= coupes["debut"]) & (jours <= coupes["fin_train"])
+    valid = (jours > coupes["fin_train"]) & (jours <= coupes["fin_valid"])
+    retenus = []
+    for c in cellules:
+        x = nets[c["id"]]
+        xt, xv = x[train & np.isfinite(x)], x[valid & np.isfinite(x)]
+        if xt.size >= 30 and xv.size >= 30 and xt.mean() > 0 and xv.mean() > 0:
+            retenus.append(c["id"])
+    if not retenus:
+        return np.full(jours.shape, np.nan), []
+    pile = np.vstack([nets[i] for i in retenus])
+    mesurables = np.isfinite(pile).sum(axis=0)
+    serie = np.where(mesurables > 0, np.nansum(pile, axis=0) / np.maximum(mesurables, 1), np.nan)
+    return serie, retenus
+
+
+def sharpe_de_selection(serie: np.ndarray, jours: np.ndarray, coupes: Mapping[str, int]) -> float:
+    x = serie[(jours >= coupes["debut"]) & (jours <= coupes["fin_valid"]) & np.isfinite(serie)]
+    return float(x.mean() / x.std(ddof=1)) if x.size >= 30 and x.std(ddof=1) > 0 else float("-inf")
+
+
+def placebo_panier(panel: Panel, r: np.ndarray, eligible: np.ndarray, scores: Mapping[str, np.ndarray],
+                   cellules: list[dict[str, Any]], coupes: Mapping[str, int], protocole: Protocole | None = None, *,
+                   tirages: int = 200, beta: np.ndarray | None = None,
+                   cout_par_coin: np.ndarray | None = None) -> np.ndarray:
+    """Placebo de la PROCEDURE : a chaque tirage, toutes les cellules sont resimulees sur des scores permutes entre
+    coins, la meme regle forme le panier, et on garde son Sharpe de selection (-inf si aucun panier)."""
+    protocole = protocole or Protocole()
+    rng = np.random.default_rng(protocole.graine + 2)
+    sortie = np.full(int(tirages), float("-inf"))
+    for i in range(int(tirages)):
+        perm = rng.permutation(len(panel.coins))
+        nets = {c["id"]: simuler(panel, r, eligible, scores[c["signal"]][:, perm], sens=c["sens"],
+                                 rebalancement=c["rebalancement"], protocole=protocole, tampon=c.get("tampon"),
+                                 beta=beta if c.get("equilibre_beta") else None, cout_par_coin=cout_par_coin,
+                                 large=bool(c.get("large")))["net"] for c in cellules}
+        sortie[i] = sharpe_de_selection(panier(nets, cellules, panel.jours, coupes)[0], panel.jours, coupes)
+    return sortie
 
 
 def _equilibrer_beta(ordre: np.ndarray, beta_jour: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
@@ -357,7 +484,8 @@ def _garder_puis_completer(tenus: np.ndarray, zone: np.ndarray, classement: np.n
 
 def placebo_max(panel: Panel, r: np.ndarray, eligible: np.ndarray, scores: Mapping[str, np.ndarray],
                 cellules: list[dict[str, Any]], coupes: Mapping[str, int], protocole: Protocole | None = None, *,
-                tirages: int = 200, beta: np.ndarray | None = None) -> np.ndarray:
+                tirages: int = 200, beta: np.ndarray | None = None,
+                cout_par_coin: np.ndarray | None = None) -> np.ndarray:
     """Distribution NULLE du meilleur Sharpe de selection parmi toutes les cellules (test du maximum).
 
     A chaque tirage, UNE permutation des coins est appliquee a tous les scores : chaque coin recoit le signal d'un
@@ -374,12 +502,39 @@ def placebo_max(panel: Panel, r: np.ndarray, eligible: np.ndarray, scores: Mappi
         for c in cellules:
             net = simuler(panel, r, eligible, scores[c["signal"]][:, perm], sens=c["sens"],
                           rebalancement=c["rebalancement"], protocole=protocole, tampon=c.get("tampon"),
-                          beta=beta if c.get("equilibre_beta") else None)["net"]
+                          beta=beta if c.get("equilibre_beta") else None,
+                          cout_par_coin=cout_par_coin, large=bool(c.get("large")))["net"]
             x = net[sel & np.isfinite(net)]
             if x.size >= 30 and x.std(ddof=1) > 0:
                 meilleur = max(meilleur, float(x.mean() / x.std(ddof=1)))
         maxima[b] = meilleur
     return maxima[np.isfinite(maxima)]
+
+
+def essais_effectifs(nets: Mapping[str, np.ndarray], sel: np.ndarray) -> dict[str, Any]:
+    """Nombre d'essais INDEPENDANTS equivalent a un jeu de cellules correlees (Li & Ji 2005, valeurs propres de la
+    matrice de correlation). Deux cellules miroirs (meme signal, sens oppose) ou deux rythmes du meme signal ne valent
+    pas deux essais. Sert a lire la barre du Sharpe : le test placebo du maximum, lui, tient deja compte de ces liens."""
+    ids = [k for k, v in nets.items() if np.isfinite(v[sel]).sum() >= 30 and np.nanstd(v[sel]) > 0]
+    if len(ids) < 2:
+        return {"essais": len(ids), "essais_effectifs": float(len(ids)), "jours": 0}
+    x = np.column_stack([nets[k][sel] for k in ids])
+    x = x[np.isfinite(x).all(axis=1)]
+    lam = np.abs(np.linalg.eigvalsh(np.corrcoef(x, rowvar=False)))
+    return {"essais": len(ids), "essais_effectifs": float(((lam >= 1.0) + (lam - np.floor(lam))).sum()), "jours": int(x.shape[0])}
+
+
+def sharpe_max_attendu(essais: float, jours: int) -> float:
+    """Sharpe PAR JOUR que le meilleur de ``essais`` essais independants sans aucun avantage atteint en moyenne sur
+    ``jours`` jours (Bailey & Lopez de Prado : esperance du maximum de N lois normales, variance 1 / (T - 1))."""
+    from statistics import NormalDist
+
+    n = max(float(essais), 1.0 + 1e-9)
+    if jours < 3:
+        return float("nan")
+    z = NormalDist().inv_cdf
+    gamma = 0.5772156649015329
+    return float(((1.0 - gamma) * z(1.0 - 1.0 / n) + gamma * z(1.0 - 1.0 / (n * math.e))) / math.sqrt(jours - 1))
 
 
 def decouper(jours_mesurables: np.ndarray, protocole: Protocole | None = None) -> dict[str, int]:
@@ -579,4 +734,5 @@ def juger_ic(ics: Mapping[str, np.ndarray], cellules: list[dict[str, Any]], jour
 
 __all__ = ["FAMILLE", "GARDE_FOUS", "JOUR_MS", "Panel", "Protocole", "SCHEMA", "SIGNAUX", "beta_marche", "borner", "construire_panel",
            "HORIZONS_IC", "decouper", "evaluer_oos", "funding_par_jour", "generer_cellules", "generer_cellules_ic",
-           "ic_journalier", "juger_ic", "placebo_ic_max", "juger", "placebo_max", "rendements", "resumer", "signaux", "simuler", "univers"]
+           "ic_journalier", "juger_ic", "placebo_ic_max", "juger", "panier", "placebo_max", "placebo_panier",
+           "sharpe_de_selection", "simuler_poids", "cibles_tendance", "essais_effectifs", "sharpe_max_attendu", "rendements", "resumer", "signaux", "simuler", "univers"]

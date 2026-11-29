@@ -34,18 +34,22 @@ if not defined CV_PYTHON (
   endlocal & exit /b 30
 )
 
-rem --- Arguments : (defaut) TOUT le projet ; --data = seulement runtime\data ; --reset = remet l affichage a zero ---
+rem --- Arguments : (defaut) zones de collecte + archives ; --data = runtime\data ; --reset = tronque les rubans apres preuve ---
 rem     RATTRAPAGE (15/11/2026) : par defaut, le certificateur COMPLETE les donnees avant de les
 rem     sceller. Scelle-t-on un coffre a moitie rempli alors qu'une requete publique suffisait a
 rem     le remplir ? Non : certifier n'est pas qu'un tampon, c'est la garantie que le labo lira
 rem     TOUT ce qui etait disponible. --sans-rattrapage retrouve l'ancien comportement.
 set "MODE=--tout"
+set "ARCHIVES=--archives"
 set "RESET="
 set "RATTRAPAGE=1"
 set "RATTRAPAGE_BUDGET=2400"
 set "PLAN_SEUL="
 for %%A in (%*) do (
-  if /I "%%~A"=="--data" set "MODE="
+  if /I "%%~A"=="--data" (
+    set "MODE="
+    set "ARCHIVES="
+  )
   if /I "%%~A"=="--reset" set "RESET=--reset-affichage"
   if /I "%%~A"=="--sans-rattrapage" set "RATTRAPAGE="
   if /I "%%~A"=="--rattrapage-long" set "RATTRAPAGE_BUDGET=21600"
@@ -56,8 +60,8 @@ for %%A in (%*) do (
 
 echo.
 echo === Certification du coffre-fort "donnees certifiees" (tier LOCAL) ===
-if defined MODE (echo   Source : TOUT le dossier projet) else (echo   Source : runtime\data uniquement)
-if defined RESET echo   Reset affichage : les flux vivants seront remis a zero apres scellage verifie.
+if defined MODE (echo   Source : zones de collecte et archives ; magasins declares par recus distincts) else (echo   Source : runtime\data uniquement)
+if defined RESET echo   ATTENTION --reset : vide les rubans vivants apres scellage verifie ; ne touche pas seulement a l'affichage.
 if defined RATTRAPAGE (
   echo   Rattrapage : OUI - les donnees sont COMPLETEES avant d'etre scellees ^(budget %RATTRAPAGE_BUDGET% s^)
 ) else (
@@ -104,16 +108,17 @@ if defined PLAN_SEUL (
 )
 
 echo === ETAPE 2/2 : certifier et sceller ===
-rem 23/11/2026 : --recensement = AUCUNE donnee du projet oubliee (COUVERTURE_PROJET.json) ;
+rem --recensement = zones parcourues controlees + magasins hors parcours declares (COUVERTURE_PROJET.json) ;
 rem             --compresser  = rubans figes des sessions compresses SANS PERTE (gzip par blocs, verifie).
-"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %RESET% --recensement --compresser
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser
 set "RC=%ERRORLEVEL%"
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT certification "sceller_coffre_local.py" "%RC%"
 echo.
 if "%RC%"=="0" (
-  echo [OK] Coffre-fort a jour.
+  echo [OK] Passe de certification locale terminee.
   echo   Index   : runtime\coffre_certifie\COFFRE_INDEX.json
   echo   Journal : runtime\coffre_certifie\CERTIF_JOURNAL.jsonl
+  echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json ^(verifier les fichiers encore a prouver^)
   echo.
   rem --- ETAPE 3 (18/11/2026) : annoncer le decoupage que le prochain rejeu du labo fera.
   rem     Lu dans l'INDEX du coffre, sans ouvrir un shard (0,4 s). Ne lance PAS le labo :
@@ -122,8 +127,9 @@ if "%RC%"=="0" (
   rem     en echec parce qu'un affichage a manque.
   echo === PLAN DU PROCHAIN REJEU DU LABO ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\conduire_labo_par_tranches.py" "%CV_ROOT%." --depuis-le-coffre --sortie "%CV_ROOT%runtime\reports\plan_tranches.json"
-  if errorlevel 1 echo   [INFO] Plan indisponible pour l instant : la certification reste valide.
-  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "0"
+  set "RC_PLAN=!ERRORLEVEL!"
+  if not "!RC_PLAN!"=="0" echo   [INFO] Plan indisponible pour l instant : la certification reste valide.
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"
 ) else (
   echo [ERREUR] Certification interrompue ^(code %RC%^). Voir le log runtime\logs\coffre_certifie\.
 )
@@ -133,9 +139,9 @@ endlocal & exit /b %RC%
 :help
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START help "usage-request" "0"
 echo Usage : Certificateur Coffre Fort.cmd [--data] [--reset] [--sans-rattrapage] [--rattrapage-long] [--plan]
-echo   (defaut)            COMPLETE les donnees manquantes (40 min max) puis certifie TOUT le projet
+echo   (defaut)            une passe manuelle sur le projet et ses archives, puis arret
 echo   --data              limite la certification a runtime\data (collecte courante)
-echo   --reset             remet les flux vivants a zero apres un scellage verifie (affichage repart de 0)
+echo   --reset             vide les rubans vivants apres scellage verifie ; ce n'est PAS un simple reset d'affichage
 echo   --sans-rattrapage   ne complete rien : scelle uniquement ce qui est deja la
 echo   --rattrapage-long   6 h de rattrapage au lieu de 40 min (pour creuser la profondeur)
 echo   --plan              AFFICHE ce qui manque et ce que ca couterait, puis s'arrete (0 requete)

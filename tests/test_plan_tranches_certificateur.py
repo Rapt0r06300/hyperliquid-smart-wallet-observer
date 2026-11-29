@@ -157,17 +157,19 @@ def test_le_certificateur_ANNONCE_le_plan_apres_un_scellement_reussi():
 
 def test_le_plan_ne_fait_JAMAIS_echouer_la_certification():
     """Un coffre correctement scellé ne doit pas être déclaré en échec parce qu'un affichage a
-    manqué. Et `if errorlevel 1` sans `%` est la forme qui fonctionne dans un bloc parenthésé."""
+    manqué. Le code réel du plan doit être journalisé sans devenir celui du certificateur."""
     import pathlib
 
     lanceur = pathlib.Path(__file__).resolve().parents[1] / "Certificateur Coffre Fort.cmd"
     texte = lanceur.read_text(encoding="utf-8")
     debut = texte.index("PLAN DU PROCHAIN REJEU DU LABO")
     bloc = texte[debut:texte.index(") else (", debut)]
-    assert "if errorlevel 1 echo" in bloc, "l'échec du plan est signalé, pas propagé"
+    assert 'set "RC_PLAN=!ERRORLEVEL!"' in bloc, "le code est lu après le plan, pendant l'exécution"
+    assert 'if not "!RC_PLAN!"=="0" echo' in bloc, "l'échec du plan est signalé, pas propagé"
+    assert 'RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"' in bloc
     assert "exit /b" not in bloc, "aucune sortie ne doit couper la certification"
     assert "%ERRORLEVEL%" not in bloc, (
-        "dans un bloc parenthésé, `%ERRORLEVEL%` est figé au parsing : il faut `if errorlevel 1`")
+        "dans un bloc parenthésé, `%ERRORLEVEL%` est figé au parsing : utiliser `!ERRORLEVEL!`")
 
 
 def test_le_plan_ne_lance_PAS_le_labo():

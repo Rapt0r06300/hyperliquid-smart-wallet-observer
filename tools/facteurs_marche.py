@@ -157,12 +157,16 @@ def geler(root: Path, protocole: F.Protocole, c: dict[str, Any], vague: int = 1)
         raise SystemExit("trop peu de jours mesurables : rien a geler")
     cellules = F.generer_cellules(protocole)
     empreinte = protocole.empreinte()
-    if vague >= 2:                                         # memes dates, memes couts ; 4 cellules de modeles en plus
+    coupes, coupes_dates = c["coupes"], c["coupes_dates"]
+    if vague >= 2:                                         # LE VERROU NE BOUGE PAS : dates du PREMIER gel, jamais
+        premier = json.loads((root / RAPPORTS / "PROTOCOLE_GELE.json").read_text(encoding="utf-8"))   # recalculees
+        coupes, coupes_dates = premier["coupes"], premier["coupes_dates"]
+    if 2 <= vague <= 6:                                    # memes dates, memes couts ; 4 cellules de modeles en plus
         for nom, reb in M.CELLULES_MODELES:
             brut = json.dumps({"s": nom, "d": 1, "r": reb, "p": protocole.empreinte(), "g": M.REGLAGES}, sort_keys=True)
             cellules.append({"id": hashlib.sha256(brut.encode()).hexdigest()[:16], "signal": nom, "sens": 1,
                              "rebalancement": int(reb)})
-    if vague >= 4:                                         # signaux PREDICTIFS de la vague 3, dans le sens de leur IC
+    if 4 <= vague <= 6:                                    # signaux PREDICTIFS de la vague 3, dans le sens de leur IC
         pred = json.loads((root / RAPPORTS / "PREDICTIBILITE.json").read_text(encoding="utf-8"))
         sens_ic: dict[str, int] = {}
         for x in pred["resultats"]:
@@ -175,21 +179,41 @@ def geler(root: Path, protocole: F.Protocole, c: dict[str, Any], vague: int = 1)
                                       sort_keys=True)
                     cellules.append({"id": hashlib.sha256(brut.encode()).hexdigest()[:16], "signal": nom,
                                      "sens": sens_ic[nom], "rebalancement": int(reb), **option})
-    if vague == 5:                                         # composite « calme et fort », declare avant la vague 4
+    if vague >= 5:                                         # composite « calme et fort », declare avant la vague 4
         for reb in protocole.rebalancements:
-            for option in ({}, {"equilibre_beta": True}):
+            for option in (({},) if vague in (7, 8) else ({}, {"equilibre_beta": True})):
                 brut = json.dumps({"s": "calme_fort", "d": 1, "r": reb, "p": protocole.empreinte(), **option},
                                   sort_keys=True)
                 cellules.append({"id": hashlib.sha256(brut.encode()).hexdigest()[:16], "signal": "calme_fort",
                                  "sens": 1, "rebalancement": int(reb), **option})
+    demi_ecarts = None
+    if vague in (6, 7, 8):                                 # cout par coin MESURE sur les carnets
+        demi_ecarts = json.loads((root / RAPPORTS / "DEMI_ECARTS_MESURES.json").read_text(encoding="utf-8"))
+        suffixe_id = "|couts_mesures" + ("|large" if vague in (7, 8) else "")
+        cellules = [{**c, "id_origine": c["id"], "couts": "mesures", **({"large": True} if vague in (7, 8) else {}),
+                     "id": hashlib.sha256((c["id"] + suffixe_id).encode()).hexdigest()[:16]} for c in cellules]
+    if vague == 8:                                         # signaux PREDICTIFS, portefeuille large neutre au marche
+        pred = json.loads((root / RAPPORTS / "PREDICTIBILITE.json").read_text(encoding="utf-8"))
+        sens_pred = {x["signal"]: (1 if x["ic_moyen"] > 0 else -1) for x in pred["resultats"] if x["predictif"]}
+        for nom in sorted(sens_pred):
+            for reb in protocole.rebalancements:
+                brut = json.dumps({"s": nom, "d": sens_pred[nom], "r": reb, "p": protocole.empreinte(),
+                                   "large": True, "neutre": True}, sort_keys=True)
+                cellules.append({"id": hashlib.sha256(brut.encode()).hexdigest()[:16], "signal": nom,
+                                 "sens": sens_pred[nom], "rebalancement": int(reb), "large": True,
+                                 "equilibre_beta": True, "couts": "mesures"})
     if vague >= 2:
         empreinte = hashlib.sha256(json.dumps([protocole.empreinte(), M.REGLAGES, M.CELLULES_MODELES, vague,
                                                [c["id"] for c in cellules]], sort_keys=True).encode()).hexdigest()[:24]
     gel = {"schema": F.SCHEMA, "famille": F.FAMILLE, "gele_a_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
            "vague": vague, "reglages_modeles": M.REGLAGES if vague >= 2 else None,
+           "demi_ecarts_bps": demi_ecarts["demi_ecart_bps"] if demi_ecarts else None,
+           "portefeuille": "LARGE : tous les coins classes, poids au rang (inference)" if vague in (7, 8) else "10 positions",
+           "modele_de_cout": ("par coin : taker 4,5 + demi-ecart mesure (8 si absent) + glissement 1 bps"
+                              if demi_ecarts else "uniforme : 13,5 bps par cote"),
            "empreinte_protocole": protocole.empreinte(),
            "protocole": protocole.as_dict(), "empreinte": empreinte, "garde_fous": F.GARDE_FOUS,
-           "coupes": c["coupes"], "coupes_dates": c["coupes_dates"], "signaux": list(F.SIGNAUX),
+           "coupes": coupes, "coupes_dates": coupes_dates, "signaux": list(F.SIGNAUX),
            "cellules": cellules, "n_cellules": len(cellules),
            "regle_elu": "meilleur Sharpe TRAIN parmi les cellules de Sharpe > 0 en TRAIN et en VALIDATION ; un seul "
                         "elu ; un seul regard OOS ; preuve si moyenne OOS > 0 et p unilateral (bootstrap par blocs) "
@@ -200,11 +224,20 @@ def geler(root: Path, protocole: F.Protocole, c: dict[str, Any], vague: int = 1)
     return gel
 
 
+def cout_par_coin(gel: dict[str, Any], coins: tuple[str, ...], protocole: F.Protocole) -> np.ndarray | None:
+    """Cout par cote de chaque coin quand le gel porte des demi-ecarts MESURES ; None = cout uniforme du protocole."""
+    mesures = gel.get("demi_ecarts_bps")
+    if not mesures:
+        return None
+    return np.array([(protocole.frais_taker_bps + float(mesures.get(c, protocole.demi_ecart_bps))
+                      + protocole.glissement_bps) / 1e4 for c in coins])
+
+
 def campagne(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, tirages: int, ecrire: bool) -> dict[str, Any]:
     suffixe = _suffixe(int(gel.get("vague", 1)))
     attendues = [c["id"] for c in F.generer_cellules(protocole)]
     if (gel.get("empreinte_protocole", gel["empreinte"]) != protocole.empreinte()
-            or [c["id"] for c in gel["cellules"]][:len(attendues)] != attendues):
+            or [c.get("id_origine", c["id"]) for c in gel["cellules"]][:len(attendues)] != attendues):
         raise SystemExit("le protocole du code ne correspond plus au protocole gele : rien n'est mesure")
     coupes = gel["coupes"]
     panel = charger_panel(root, protocole, jusqu_a=coupes["fin_valid"])          # LE VERROU : rien apres la validation
@@ -220,10 +253,12 @@ def campagne(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, tirages
         scores = {**scores, **M.scores_modeles(panel, eligible, scores)}
     r = F.rendements(panel)
     beta = F.beta_marche(panel, eligible) if any(c.get("equilibre_beta") for c in cellules) else None
+    couts = cout_par_coin(gel, panel.coins, protocole)
     details, nets = {}, {}
     for c in cellules:
         s = F.simuler(panel, r, eligible, scores[c["signal"]], sens=c["sens"], rebalancement=c["rebalancement"],
-                      protocole=protocole, tampon=c.get("tampon"), beta=beta if c.get("equilibre_beta") else None)
+                      protocole=protocole, tampon=c.get("tampon"), beta=beta if c.get("equilibre_beta") else None,
+                      cout_par_coin=couts, large=bool(c.get("large")))
         nets[c["id"]] = s["net"]
         ok = np.isfinite(s["net"])
         details[c["id"]] = {"brut_bps": float(np.nanmean(s["brut"][ok]) * 1e4) if ok.any() else None,
@@ -232,11 +267,13 @@ def campagne(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, tirages
                             "rotation_moyenne": float(np.nanmean(s["rotation"][ok])) if ok.any() else None,
                             "jours_non_mesurables": int((~ok & (panel.jours >= coupes["debut"])).sum())}
     t = time.time()
-    nul = F.placebo_max(panel, r, eligible, scores, cellules, coupes, protocole, tirages=tirages, beta=beta)
+    nul = F.placebo_max(panel, r, eligible, scores, cellules, coupes, protocole, tirages=tirages, beta=beta,
+                        cout_par_coin=couts)
     verdict = F.juger(nets, cellules, panel.jours, coupes, protocole, placebo=nul)
     for x in verdict["resultats"]:
         x.update(details[x["id"]])
-    verdict.update({"empreinte": gel["empreinte"], "coupes": coupes, "coupes_dates": gel["coupes_dates"],
+    verdict.update({"empreinte": gel["empreinte"], "coupes": coupes,
+                    "modele_de_cout": gel.get("modele_de_cout", "uniforme : 13,5 bps par cote"), "coupes_dates": gel["coupes_dates"],
                     "placebo": {"tirages": int(nul.size), "max_median": float(np.median(nul)) if nul.size else None,
                                 "max_q95": float(np.quantile(nul, 0.95)) if nul.size else None,
                                 "secondes": round(time.time() - t)},
@@ -284,8 +321,11 @@ def rendre_rapport(v: dict[str, Any], oos_resultat: dict[str, Any] | None = None
         f"- Placebo ({v['placebo']['tirages']} tirages) : le MEILLEUR Sharpe obtenu par hasard vaut "
         f"{_f(v['placebo']['max_median'], 3)} par jour en mediane, {_f(v['placebo']['max_q95'], 3)} au 95e centile.",
         f"- PBO par frequence : {json.dumps({k: x['pbo'] for k, x in v['pbo'].items()})}.",
+        (f"- PUISSANCE : pour sortir du hasard il faut un Sharpe annualise d'au moins "
+         f"{_f((v['placebo']['max_q95'] or float('nan')) * 365 ** 0.5, 2)} (95e centile du meilleur hasard) ; la meilleure "
+         f"cellule est a {_f(max((r['selection'].get('sharpe_jour') or float('-inf')) for r in v['resultats']) * 365 ** 0.5, 2)}."),
         "- Portefeuille : 5 longs + 5 courts de 10 USDC sur 100, levier 1 ; execution a la cloture du lendemain ; "
-        "cout 13,5 bps par cote ; funding porte.", ""]
+        f"cout {v.get('modele_de_cout', 'uniforme : 13,5 bps par cote')} ; funding porte.", ""]
     if elu:
         lignes += ["## L'elu pour le regard unique hors echantillon", "",
                    f"`{elu['id']}` : {NOMS[elu['signal']]}{' [tampon]' if elu.get('tampon') else ''}"
@@ -311,7 +351,7 @@ def rendre_rapport(v: dict[str, Any], oos_resultat: dict[str, Any] | None = None
         statut = "CANDIDAT" if r["candidat"] else ("ELU OOS" if elu and r["id"] == elu["id"] else "")
         lignes.append(
             f"| {NOMS[r['signal']]}{' [tampon]' if r.get('tampon') else ''}"
-            f"{' [equilibre beta]' if r.get('equilibre_beta') else ''} | "
+            f"{' [equilibre beta]' if r.get('equilibre_beta') else ''}{' [large]' if r.get('large') else ''} | "
             f"{'haut' if r['sens'] > 0 else 'bas'} | {r['rebalancement']} j | "
             f"{s.get('n_jours', 0)} | {_f(r.get('brut_bps'))} | {_f(-(r.get('cout_bps') or 0.0))} | "
             f"{_f(-(r.get('funding_bps') or 0.0))} | {_f(s.get('moyenne_bps'))} | "
@@ -344,7 +384,8 @@ def oos(root: Path, protocole: F.Protocole, gel: dict[str, Any]) -> dict[str, An
     s = F.simuler(panel, F.rendements(panel), eligible, scores[cellule["signal"]],
                   sens=cellule["sens"], rebalancement=cellule["rebalancement"], protocole=protocole,
                   tampon=cellule.get("tampon"),
-                  beta=F.beta_marche(panel, eligible) if cellule.get("equilibre_beta") else None)
+                  beta=F.beta_marche(panel, eligible) if cellule.get("equilibre_beta") else None,
+                  cout_par_coin=cout_par_coin(gel, panel.coins, protocole), large=bool(cellule.get("large")))
     resultat = {"cellule": cellule, "oos": F.evaluer_oos(s["net"], panel.jours, gel["coupes"], protocole),
                 "periode_oos": [_jour(gel["coupes"]["fin_valid"] + 1), _jour(int(panel.jours.max()))],
                 "empreinte": gel["empreinte"], "paper_read_only": True, "real_execution": False}
@@ -409,6 +450,88 @@ def predictibilite(root: Path, protocole: F.Protocole, gel1: dict[str, Any], *, 
     return verdict
 
 
+def panier(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, tirages: int, ecrire: bool) -> dict[str, Any]:
+    """Panier des cellules positives en TRAIN et en VALIDATION, juge par un placebo de la PROCEDURE entiere."""
+    if gel.get("empreinte_protocole", gel["empreinte"]) != protocole.empreinte():
+        raise SystemExit("le protocole du code ne correspond plus au protocole gele : rien n'est mesure")
+    coupes, cellules = gel["coupes"], gel["cellules"]
+    panel = charger_panel(root, protocole, jusqu_a=coupes["fin_valid"])          # LE VERROU
+    assert int(panel.jours.max()) <= coupes["fin_valid"]
+    eligible = F.univers(panel, protocole)
+    scores = F.signaux(panel, eligible)
+    if any(c["signal"] in M.MODELES for c in cellules):
+        scores = {**scores, **M.scores_modeles(panel, eligible, scores)}
+    r = F.rendements(panel)
+    beta = F.beta_marche(panel, eligible) if any(c.get("equilibre_beta") for c in cellules) else None
+    couts = cout_par_coin(gel, panel.coins, protocole)
+    nets = {c["id"]: F.simuler(panel, r, eligible, scores[c["signal"]], sens=c["sens"],
+                               rebalancement=c["rebalancement"], protocole=protocole, tampon=c.get("tampon"),
+                               beta=beta if c.get("equilibre_beta") else None, cout_par_coin=couts,
+                               large=bool(c.get("large")))["net"] for c in cellules}
+    serie, retenus = F.panier(nets, cellules, panel.jours, coupes)
+    vrai = F.sharpe_de_selection(serie, panel.jours, coupes)
+    t0 = time.time()
+    nul = F.placebo_panier(panel, r, eligible, scores, cellules, coupes, protocole, tirages=tirages, beta=beta,
+                           cout_par_coin=couts)
+    train = (panel.jours >= coupes["debut"]) & (panel.jours <= coupes["fin_train"]) & np.isfinite(serie)
+    valid = (panel.jours > coupes["fin_train"]) & (panel.jours <= coupes["fin_valid"]) & np.isfinite(serie)
+    par_id = {c["id"]: c for c in cellules}
+    resultat = {
+        "vague": gel.get("vague", 1), "empreinte": gel["empreinte"], "dernier_jour_lu": _jour(int(panel.jours.max())),
+        "retenus": [{k: par_id[i].get(k) for k in ("id", "signal", "sens", "rebalancement", "large", "equilibre_beta")}
+                    for i in retenus],
+        "net_bps_jour": float(np.nanmean(serie[train | valid]) * 1e4) if retenus else None,
+        "train_bps": float(serie[train].mean() * 1e4) if retenus else None,
+        "valid_bps": float(serie[valid].mean() * 1e4) if retenus else None,
+        "sharpe_jour": vrai, "sharpe_annualise": vrai * 365 ** 0.5 if retenus else None,
+        "placebo": {"tirages": int(nul.size), "sans_panier": int((nul == float("-inf")).sum()),
+                    "mediane": float(np.median(nul[np.isfinite(nul)])) if np.isfinite(nul).any() else None,
+                    "q95": float(np.quantile(nul[np.isfinite(nul)], 0.95)) if np.isfinite(nul).any() else None,
+                    "secondes": round(time.time() - t0)},
+        "p_placebo": float((1 + int((nul >= vrai).sum())) / (1 + nul.size)),
+        "paper_read_only": True, "real_execution": False}
+    if ecrire:
+        _ecrire(root / RAPPORTS / f"PANIER{_suffixe(int(gel.get('vague', 1)))}.json", resultat)
+        with (root / RAPPORTS / "REGISTRE.ndjson").open("a", encoding="utf-8") as h:
+            h.write(json.dumps({"evenement": "PANIER", "ts": time.time(), "vague": gel.get("vague", 1),
+                                "retenus": retenus, "p_placebo": resultat["p_placebo"]}) + chr(10))
+    return resultat
+
+
+def essais(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, ecrire: bool) -> dict[str, Any]:
+    """Nombre effectif d'essais de la vague et barre du Sharpe correspondante (aucun placebo, aucun OOS)."""
+    coupes = gel["coupes"]
+    panel = charger_panel(root, protocole, jusqu_a=coupes["fin_valid"])          # LE VERROU
+    assert int(panel.jours.max()) <= coupes["fin_valid"]
+    eligible = F.univers(panel, protocole)
+    scores = F.signaux(panel, eligible)
+    if any(c["signal"] in M.MODELES for c in gel["cellules"]):
+        scores = {**scores, **M.scores_modeles(panel, eligible, scores)}
+    r = F.rendements(panel)
+    beta = F.beta_marche(panel, eligible) if any(c.get("equilibre_beta") for c in gel["cellules"]) else None
+    couts = cout_par_coin(gel, panel.coins, protocole)
+    nets = {c["id"]: F.simuler(panel, r, eligible, scores[c["signal"]], sens=c["sens"], rebalancement=c["rebalancement"],
+                               protocole=protocole, tampon=c.get("tampon"), beta=beta if c.get("equilibre_beta") else None,
+                               cout_par_coin=couts, large=bool(c.get("large")))["net"] for c in gel["cellules"]}
+    sel = (panel.jours >= coupes["debut"]) & (panel.jours <= coupes["fin_valid"])
+    e = F.essais_effectifs(nets, sel)
+    an = 365 ** 0.5
+    sortie = {**e, "vague": int(gel.get("vague", 1)),
+              "barre_sharpe_annualise_si_essais_bruts": round(F.sharpe_max_attendu(e["essais"], e["jours"]) * an, 2),
+              "barre_sharpe_annualise_si_essais_effectifs": round(F.sharpe_max_attendu(e["essais_effectifs"], e["jours"]) * an, 2),
+              "note": "esperance du meilleur Sharpe sans aucun avantage ; le placebo du maximum (95e centile) reste le juge",
+              "paper_read_only": True, "real_execution": False}
+    campagne_ecrite = root / RAPPORTS / f"CAMPAGNE{_suffixe(sortie['vague'])}.json"
+    if campagne_ecrite.is_file():
+        pl = json.loads(campagne_ecrite.read_text(encoding="utf-8")).get("placebo") or {}
+        if pl.get("max_median") is not None:
+            sortie["placebo_max_median_annualise"] = round(pl["max_median"] * an, 2)
+            sortie["placebo_max_q95_annualise"] = round(pl["max_q95"] * an, 2)
+    if ecrire:
+        _ecrire(root / RAPPORTS / f"ESSAIS_EFFECTIFS{_suffixe(sortie['vague'])}.json", sortie)
+    return sortie
+
+
 def suivi(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, ecrire: bool) -> dict[str, Any]:
     """Suivi PAPER apres gel : seuls les jours STRICTEMENT posterieurs au jour du gel sortent d'ici (ni TRAIN, ni
     VALIDATION, ni OOS historique). C'est la seule preuve qui restera une fois l'OOS regarde."""
@@ -427,7 +550,8 @@ def suivi(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, ecrire: bo
     for c in gel["cellules"]:
         net = F.simuler(panel, r, eligible, scores[c["signal"]], sens=c["sens"], rebalancement=c["rebalancement"],
                         protocole=protocole, tampon=c.get("tampon"),
-                        beta=beta if c.get("equilibre_beta") else None)["net"]
+                        beta=beta if c.get("equilibre_beta") else None,
+                        cout_par_coin=cout_par_coin(gel, panel.coins, protocole), large=bool(c.get("large")))["net"]
         x = net[apres & np.isfinite(net)] * 1e4
         lignes.append({**c, "suivi": F.resumer(x, protocole) if x.size else {"n_jours": 0}})
     resultat = {"gele_le": _jour(jour_gel), "dernier_jour_de_bougie": _jour(int(panel.jours.max())),
@@ -441,10 +565,11 @@ def suivi(root: Path, protocole: F.Protocole, gel: dict[str, Any], *, ecrire: bo
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT))
-    for nom in ("couverture", "geler", "campagne", "oos", "rapport", "suivi", "predictibilite", "sans-ecriture"):
+    for nom in ("couverture", "geler", "campagne", "oos", "rapport", "suivi", "predictibilite", "panier", "essais",
+                "sans-ecriture"):
         ap.add_argument(f"--{nom}", action="store_true")
     ap.add_argument("--tirages", type=int, default=200)
-    ap.add_argument("--vague", type=int, default=1, choices=(1, 2, 4, 5))
+    ap.add_argument("--vague", type=int, default=1, choices=(1, 2, 4, 5, 6, 7, 8))
     args = ap.parse_args(argv)
     root, protocole = Path(args.root), F.Protocole()
     suffixe = _suffixe(args.vague)
@@ -477,6 +602,13 @@ def main(argv: list[str] | None = None) -> int:
         gel1 = json.loads((root / RAPPORTS / "PROTOCOLE_GELE.json").read_text(encoding="utf-8"))
         v = predictibilite(root, protocole, gel1, tirages=args.tirages, ecrire=not args.sans_ecriture)
         print(json.dumps({"n_essais": v["n_essais"], "predictifs": v["predictifs"], "placebo": v["placebo"]}))
+        return 0
+    if args.panier:
+        print(json.dumps(panier(root, protocole, gel, tirages=args.tirages, ecrire=not args.sans_ecriture),
+                         ensure_ascii=False))
+        return 0
+    if args.essais:
+        print(json.dumps(essais(root, protocole, gel, ecrire=not args.sans_ecriture), ensure_ascii=False))
         return 0
     if args.suivi:
         s = suivi(root, protocole, gel, ecrire=not args.sans_ecriture)

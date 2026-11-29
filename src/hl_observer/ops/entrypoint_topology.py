@@ -35,10 +35,9 @@ ENTRYPOINT_ROLES: dict[str, EntrypointRole] = {
     "RAPPORT-COLLECTEURS.cmd": EntrypointRole.MAINTENANCE,
     "Noeud-HL.cmd": EntrypointRole.MAINTENANCE,
     "Installer Noeud HL.cmd": EntrypointRole.MAINTENANCE,
-    # 16/11/2026 — DEUX .cmd RACINE N'ETAIENT PAS CLASSES, et le test de politique etait donc
-    # ROUGE sur origin/main (pas seulement en local) : CERTIFIER_EN_CONTINU.cmd est publie sur
-    # le HEAD distant sans role declare, et RATTRAPAGE.cmd a ete ajoute le 15/11. La politique
-    # n'interdit pas un lanceur d'appoint a la racine : elle interdit un lanceur NON CLASSE.
+    # Le nom historique CERTIFIER_EN_CONTINU reste un alias manuel de compatibilité, une seule
+    # passe; il n'appartient ni aux collecteurs ni à un planificateur périodique.
+    # RATTRAPAGE.cmd reste un lanceur d'appoint manuel et explicitement classé.
     "CERTIFIER_EN_CONTINU.cmd": EntrypointRole.MAINTENANCE,
     "RATTRAPAGE.cmd": EntrypointRole.MAINTENANCE,
     # 22/11/2026 — ETA_COLLECTE.cmd : combien de temps encore collecter pour que le labo ait ses

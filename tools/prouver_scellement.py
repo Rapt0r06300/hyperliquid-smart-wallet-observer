@@ -86,6 +86,19 @@ def prouver_un(root: Path, rel: str, famille: str, coffre: Coffre, now_ms: int, 
     import sceller_coffre_local as S
 
     chemin = root / rel
+    etat_initial = chemin.stat()
+
+    def etat_stable() -> os.stat_result:
+        etat = chemin.stat()
+        if (
+            etat_initial.st_dev, etat_initial.st_ino, etat_initial.st_size,
+            etat_initial.st_mtime_ns, etat_initial.st_ctime_ns,
+        ) != (
+            etat.st_dev, etat.st_ino, etat.st_size, etat.st_mtime_ns, etat.st_ctime_ns,
+        ):
+            raise OSError(f"SOURCE_CHANGED_DURING_PROOF: {rel}")
+        return etat
+
     lignes: list[tuple[int, bytes, dict]] = []
     bilan: Counter = Counter()
     with _ouvrir(chemin) as f:
@@ -107,6 +120,7 @@ def prouver_un(root: Path, rel: str, famille: str, coffre: Coffre, now_ms: int, 
             ts = S._ts_primaire(norm, famille)
             lignes.append((int(ts) if isinstance(ts, (int, float)) else 0, _emp(C.identite(norm, famille)), rec))
     if not lignes:
+        etat_stable()
         return {"fichier": rel, **bilan, "presentes": 0, "absentes": 0}
     datees = [t for t, _, _ in lignes if t]
     tmin, tmax = (min(datees), max(datees)) if datees else (0, 9e18)
@@ -127,7 +141,7 @@ def prouver_un(root: Path, rel: str, famille: str, coffre: Coffre, now_ms: int, 
                 sortie.write(json.dumps(annoter(rec, "prouve_absent_du_coffre", {
                     "fichier": rel, "outil": "tools/prouver_scellement.py"}),
                     ensure_ascii=False, separators=(",", ":")) + "\n")
-    st = chemin.stat()
+    st = etat_stable()
     return {"fichier": rel, **bilan, "presentes": presentes, "absentes": absentes, "famille": famille,
             "taille": st.st_size, "mtime_ns": st.st_mtime_ns}
 
@@ -190,8 +204,14 @@ def main(argv: list[str] | None = None) -> int:
             sortie = gzip.open(part, "wt", encoding="utf-8", newline="\n")
         try:
             r = prouver_un(root, rel, fam, coffre, now_ms, sortie)
-        finally:
+        except BaseException:
             if sortie is not None:
+                sortie.close()
+            if part is not None:
+                part.unlink(missing_ok=True)
+            raise
+        finally:
+            if sortie is not None and not sortie.closed:
                 sortie.close()
         resultats.append(r)
         print(f"  {rel[:90]:<90} presentes {r['presentes']:>9,} absentes {r['absentes']:>9,}", flush=True)

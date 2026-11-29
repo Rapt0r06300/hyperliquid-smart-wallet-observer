@@ -13,7 +13,7 @@ succès (deny-by-default, comme la porte de promotion du labo).
 CE QUI EST VÉRIFIÉ
 1. Fraîcheur du journal de CHAQUE collecteur attendu, comparée à SA cadence (pas un seuil unique).
 2. Les rubans vitaux grossissent-ils encore (fills des leaders, carnets L2) ?
-3. La certification a-t-elle tourné récemment, et le coffre grossit-il ?
+3. Date du dernier passage manuel de certification et présence du coffre.
 4. Espace disque, avec projection sur la fin de campagne.
 
 PAPER / lecture seule : aucune requête réseau, aucun ordre, aucune écriture hors de son journal.
@@ -43,8 +43,7 @@ PLANCHER_FRAICHEUR_S = 600.0
 DISQUE_MINIMAL_GO = 60.0
 #: Rubans dont l'arrêt condamne la campagne (ce sont EUX que le labo lit).
 RUBANS_VITAUX = ("vault_fills_live.jsonl", "copy_vault_l2_tape.jsonl")
-#: La certification tourne toutes les 30 min ; au-delà de 3 cadences, elle est en panne.
-CERTIFICATION_MAX_S = 5400.0
+#: La certification locale est manuelle ; seul le journal d'une passe certif_* fait foi.
 
 
 def _collecteurs_attendus() -> list[tuple[str, float, str]]:
@@ -239,22 +238,17 @@ def controler(root: Path, *, maintenant: float | None = None) -> dict:
         else:
             mesures.append(f"ruban {nom} : {taille / 1e6:.1f} Mo, ecrit il y a {age:.0f} s")
 
-    # 3) la certification tourne-t-elle ?
+    # 3) dernier passage manuel de certification : un vieux journal du superviseur automatique
+    # n'est pas une preuve d'une passe manuelle et ne doit jamais rafraîchir cet indicateur.
     journaux = sorted((root / "runtime" / "logs" / "coffre_certifie").glob("certif_*.log"),
                       key=lambda p: p.stat().st_mtime, reverse=True) \
         if (root / "runtime" / "logs" / "coffre_certifie").is_dir() else []
-    supervise = root / "runtime" / "logs" / "economic-coffre-certificateur.log"
     ages = [a for a in (_age_s(j, maintenant) for j in journaux[:1]) if a is not None]
-    age_sup = _age_s(supervise, maintenant)
-    if age_sup is not None:
-        ages.append(age_sup)
     if not ages:
-        anomalies.append("certification : AUCUNE trace de passage (le labo ne verra rien)")
-    elif min(ages) > CERTIFICATION_MAX_S:
-        anomalies.append(f"certification : aucun passage depuis {min(ages) / 60:.0f} min "
-                         f"(cadence attendue 30 min)")
+        mesures.append("certification du coffre : manuelle, aucun passage encore enregistré")
     else:
-        mesures.append(f"certification : dernier passage il y a {min(ages) / 60:.0f} min")
+        mesures.append(f"certification du coffre (manuelle) : dernier passage il y a "
+                       f"{min(ages) / 60:.0f} min")
 
     coffre = root / "runtime" / "coffre_certifie"
     if not coffre.is_dir():
