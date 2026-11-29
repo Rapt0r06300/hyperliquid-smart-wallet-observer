@@ -4,7 +4,7 @@ Une ligne par piste mesurée. PAPER uniquement, 100 USDC fictifs. Tous les chiff
 Règle commune : déclarée au registre avant la mesure ; suivi PAPER seulement si le gain net est positif avec t ≥ 3.
 Détail de chaque mesure : `docs/audit/AVANCEMENT_OBJECTIF.md` ; fichiers de résultats : `runtime/reports/copy_vault_quant_lab/facteurs_marche/`.
 
-**En une phrase : sur environ 80 pistes, aucune ne donne un avantage prouvé. Trois pistes modestes sont suivies en PAPER dans un compte unique.**
+**En une phrase : sur environ 85 pistes, aucune ne donne un avantage prouvé. Trois pistes modestes sont suivies en PAPER dans un compte unique, et une quatrième (choisir les leaders sur leur habileté à 24 h) est gelée pour un test en avant.**
 
 ## Ce qui est suivi en PAPER (compte unique de 100 USDC)
 
@@ -16,6 +16,9 @@ Détail de chaque mesure : `docs/audit/AVANCEMENT_OBJECTIF.md` ; fichiers de ré
 | Réserve | 10 % | 0 | — |
 
 Premier relevé du compte : −0,04 USDC (frais du portage provisionnés). Ordre de grandeur attendu : 0,3 USDC par mois.
+
+Règles écrites à l'avance : arrêt total si le compte perd 5 USDC sur 30 jours ; arrêt d'une piste à −10 % ; aucune promotion automatique.
+HLP : pire mois connu −6,0 % (soit −2,4 USDC sur sa part), gain récent +0,06 USDC par mois.
 
 ## Copier les leaders (275 986 décisions, 111 jours)
 
@@ -41,6 +44,8 @@ Premier relevé du compte : −0,04 USDC (frais du portage provisionnés). Ordre
 | 74 | Le prix revient après la poussée d'un leader (vrais prix) | Retour de 5 à 9 bps, coût 11 bps | Réel mais non rentable |
 | 1 | Ordres en attente des leaders | Déjà rejeté par le labo le 24/11 | Rien |
 | 2, 66, 71 | TWAP annoncés | +8,6 bps (t 1,0), placebo +10,8 | Rien (un faux positif écarté) |
+| 41 | Copier quand l'écart achat-vente est bas (écart réel) | −9 bps sous la médiane du coin, −5 au-dessus | Rien |
+| 99 et suivantes | Vraie dispersion d'habileté entre leaders | 4 h : 5,5 bps, aucun au-dessus du coût ; **24 h : 18 bps, 6 leaders au-dessus du coût**, tenue non prouvée (t 1,1) | **Ouverte : test en avant gelé le 29/11, jugement après 30 jours** |
 
 ## Choisir des vaults
 
@@ -69,6 +74,9 @@ Premier relevé du compte : −0,04 USDC (frais du portage provisionnés). Ordre
 | 55, 75 | Dépassements de prix (vrais prix, à la seconde) | −14 bps (t −8) ; le « retour » venait d'un prix noté en retard | Close |
 | 76 | Rafales de liquidations | +23 bps à 60 min (t 0,7), 73 cas | Trop peu de cas |
 | 78, 111, 112 | Se placer en face (ordres passifs) | −1,9 bps à 5 min (t −2,6), borne haute | Rien |
+| 79 | Déséquilibre du carnet | +0,6 bps à 1 min (t 9,1) de milieu à milieu ; −15 bps aux vrais prix | Réel, vingt fois plus petit que le coût |
+| — | Hyperliquid contre Binance à la minute | L'écart se referme de 2 à 4 bps en 15 min (t 3,6), 5 jours | Trop peu |
+| 82 | Portage : quels coins, quand changer | Règle gelée 7,3 % par an sur 52 semaines ; rotation sur 7 jours 5,4 % | On garde la règle gelée |
 | 114 | Coût par coin et par heure | 15 coins sous 2 bps ; l'heure ne change presque rien | Utile : liste blanche de coins |
 
 ## Ce que la journée a appris, en trois lignes
