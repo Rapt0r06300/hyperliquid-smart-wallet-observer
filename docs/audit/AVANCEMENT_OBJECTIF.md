@@ -1030,3 +1030,9 @@ Mesure directe pour toutes les idées « choisir les bons leaders » (99, 100, 1
 - **À 24 h, c'est la première piste de la journée qui ne meurt pas tout de suite** : la dispersion est réelle et survit au contrôle « il vendait pendant la baisse ». Mais 27 leaders seulement permettent de vérifier qu'elle dure, et le résultat (t 1,1) ne suffit pas. Critère déclaré non rempli.
 - **Décision : test en avant, écrit une seule fois aujourd'hui.** `HABILETE_GEL.json` fige le meilleur quart (44 leaders) et le pire quart. Le passage quotidien mesure ce que rend leur copie à 24 h, après coûts, sur les seuls jours postérieurs. Jugement après 30 jours : candidate seulement si le net des meilleurs est positif avec t ≥ 3.
 - **Ce dont ce test a besoin :** que la table des décisions du moteur de découverte continue de grandir (elle s'arrête au 28/11). Tant qu'elle n'est pas reconstruite, le suivi affiche « en attente de données ».
+
+### 29/11, 22:40 — registre des essais et seuil global (idée 119, « Labo » 37) ; liste blanche de coins (« Survie » 3)
+
+- `tools/registre_des_essais.py` (testé) → `REGISTRE_BILAN.json` : le registre compte 87 lignes, dont **46 mesures déclarées avant d'être faites** (71 lignes le 29/11). Chaque mesure porte plusieurs tests : environ 250 au total.
+- **Seuil global** (pour que le risque total de faux positif reste à 5 %) : \|t\| ≥ 3,3 en comptant 46 essais, **≥ 3,7 en comptant 250**. Notre seuil de travail (\|t\| ≥ 3) laisserait passer 0,7 faux positif sur 250 tests. Aucun résultat net positif ne l'a franchi : la question ne se pose pas encore, mais tout futur « t = 3 » isolé sera une indication à contrôler, pas une preuve.
+- **Liste blanche** : `LISTE_BLANCHE_COINS.json`, 15 coins dont le demi-écart d'impact médian est ≤ 2 bps (SOL, BTC, ETH, XRP, HYPE, ZEC, DOGE, BNB, NEAR, PAXG, SUI, AVAX, TRX, UNI, LINK), 29 autres jusqu'à 5 bps. Par défaut, toute piste future qui prend de la liquidité s'y limite. À recalculer chaque mois.
