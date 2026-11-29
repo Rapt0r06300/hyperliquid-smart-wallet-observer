@@ -16118,10 +16118,10 @@
       "sha256": "8ee11759943d669f204c52d379f2bdb48357566303a4b591d7f99e284ddfe82a"
     },
     {
-      "bytes": 8388198,
+      "bytes": 8388212,
       "path": "quarantine-audit-parts/part-000004.json",
       "row_count": 8571,
-      "sha256": "19055a62ca53031aba99b85f540d86244a02cad60fe3a67e8c27c4c59449744c"
+      "sha256": "6cec187ad543bbc801b7d4f289bada294c1b59340572e6668b9eb665fabe6f41"
     },
     {
       "bytes": 8388478,
@@ -16142,10 +16142,10 @@
       "sha256": "692e76a500aaca2d1a2300320c09c4a0e225b2af07b7cf27cd39d492743c373f"
     },
     {
-      "bytes": 3880934,
+      "bytes": 3881690,
       "path": "quarantine-audit-parts/part-000008.json",
       "row_count": 3403,
-      "sha256": "23e3b7f544e1b386b61a1ae1aa2840cd18874c90b083b9c57e8c2648df8a99ff"
+      "sha256": "7c3689191a0f7eacaac35d6fe2fe9337522272d0965d21c0285b7d56c95fccf4"
     }
   ],
   "potential_false_non_safe_count": 0,
@@ -16154,11 +16154,11 @@
   "read_only": true,
   "real_execution": false,
   "reason_record_counts_overlap": true,
-  "receipt_digest": "50b97ef5dabb1067ebfcb7349e9be81e80890689b91813b7ebd5f4dec79171d9",
+  "receipt_digest": "c8286015758a88b7172c673bbd9639fce9be4c6f0c8781c8c99c2af332ddd9eb",
   "rejected_record_count": 37321373,
   "schema": "alina.quarantine_audit_partitioned.v1",
-  "source_index_sha256": "eb8ca0c6fd1f764f16de90cfed5715f166822b09ee56392eedf303dfdc3c4bd1",
-  "source_metrics_sha256": "3204e851f26bb764176c1cb32b5b5859589171a2aa2b2f1e7b8d8feb0edb2f0d",
+  "source_index_sha256": "6280142643d83a89ecd1606b49a4d1e06c825626e013447a6325f112f241a53b",
+  "source_metrics_sha256": "e84358e1cea3c34fecf543ab0ce44de11f7e92eb724741d9cc6604eabde4daef",
   "source_record_count_patch_sha256": "9bf81135968a9ba2699b6e0c6aa8f571dee804a5d8edcc68054c1be85a4f10dd",
   "source_shard_count": 1853164,
   "stale_classification_count": 0,
