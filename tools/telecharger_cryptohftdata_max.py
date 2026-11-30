@@ -25,6 +25,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -54,6 +55,43 @@ PRIORITE = {
 }
 TYPES_CONNUS = ("orderbook", "trades", "ticker", "mark_price", "open_interest", "liquidations")
 SONDES_HEURES = (0, 6, 12, 18)
+
+
+class ErreurFichier(RuntimeError):
+    """Un fichier n'a pas pu etre lu apres plusieurs essais (erreur passagere du site) : consigne, n'arrete rien."""
+
+
+#: 30/11/2026 : la 1re version arretait TOUT le telechargement a la moindre erreur HTTP autre que 404 (un 500 ou un
+#: 400 sur une seule sonde suffisait). Seuls ces codes sont de vrais refus ; 401 = jeton expire, renouvele une fois.
+REFUS_DEFINITIFS = {401, 403, 418}
+
+
+def _code_http(exc: Exception) -> int | None:
+    m = re.search(r"HTTP (\d+)", str(exc))
+    return int(m.group(1)) if m else None
+
+
+def lecteur_robuste(lire_brut: Callable[[str], bytes | None], *, acces=None, dormir: Callable[[float], None] = time.sleep,
+                    essais: int = 4) -> Callable[[str], bytes | None]:
+    """``lire`` qui ne s'arrete que sur un vrai refus. 401 : jeton renouvele une fois. 429 : attente puis reprise.
+    Autre erreur (5xx, 400, delai, coupure reseau) : nouveaux essais, puis ``ErreurFichier`` (consignee par l'appelant)."""
+    def lire(cle: str) -> bytes | None:
+        jeton_renouvele = False
+        for essai in range(essais):
+            try:
+                return lire_brut(cle)
+            except Refus as exc:
+                code = _code_http(exc)
+                if code == 401 and acces is not None and not jeton_renouvele:
+                    acces._jeton, jeton_renouvele = None, True
+                    continue
+                if code in REFUS_DEFINITIFS:
+                    raise
+                dormir(30.0 * (essai + 1) if code == 429 else 2.0 * (essai + 1))
+            except OSError:
+                dormir(2.0 * (essai + 1))
+        raise ErreurFichier(cle)
+    return lire
 
 
 def lire_json(url: str, *, essais: int = 2, timeout_s: float = 20.0) -> dict | None:
@@ -102,7 +140,13 @@ def nom_membre(heure: int, symbole: str, type_: str) -> str:
 
 
 def jour_a_des_donnees(lire: Callable[[str], bytes | None], marche: str, type_: str, symbole: str, jour: dt.date) -> bool:
-    return any(lire(cle_fichier(marche, jour.isoformat(), h, symbole, type_)) for h in SONDES_HEURES)
+    for h in SONDES_HEURES:
+        try:
+            if lire(cle_fichier(marche, jour.isoformat(), h, symbole, type_)):
+                return True
+        except ErreurFichier:
+            continue                              # sonde illisible apres plusieurs essais : on regarde l'heure suivante
+    return False
 
 
 def fenetre_de_cotation(lire, marche: str, type_: str, symbole: str, debut: dt.date, fin: dt.date) -> tuple[str, str] | None:
@@ -245,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     except Refus as exc:
         print(f"le service refuse la cle ({exc}) : genere une nouvelle cle et remplace le contenu du fichier", flush=True)
         return 2
-    lire = lambda f: C.telecharger(f, acces=acces)  # noqa: E731
+    lire = lecteur_robuste(lambda f: C.telecharger(f, acces=acces), acces=acces)
     verifier = garde(dossier, a.reserve_go)
     fen_p = dossier / "FENETRES.json"
     fenetres = json.loads(fen_p.read_text(encoding="utf-8")) if fen_p.is_file() else {}

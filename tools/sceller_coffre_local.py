@@ -43,8 +43,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hl_observer.datasets.coffre_certifie import (  # noqa: E402
-    ORIGINE_EXTERNE,
-    PREFIXE_SOURCE_EXTERNE,
     FAMILLE_BBO,
     FAMILLE_BOOK_L2,
     FAMILLE_FILLS_BACKFILL,
@@ -52,7 +50,9 @@ from hl_observer.datasets.coffre_certifie import (  # noqa: E402
     FAMILLE_POSITION,
     FAMILLE_TRADES,
     FAMILLE_VENUE,
+    ORIGINE_EXTERNE,
     PASS,
+    PREFIXE_SOURCE_EXTERNE,
     QUARANTAINE,
     REPARE,
     StatsCertif,
@@ -1939,7 +1939,8 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
         return {"present": False, "raison": "DATA_INDEX_absent"}
     try:
         from hl_observer.dataset.partitioned_data_index import (  # noqa: WPS433
-            index_file_sha256, iter_index_rows,
+            index_file_sha256,
+            iter_index_rows,
         )
     except Exception:  # pragma: no cover
         try:
@@ -2386,8 +2387,8 @@ def compresser_rubans_figes(root: Path, *, age_min_s: float = 600.0, travailleur
     """Compresse SANS PERTE (gzip par blocs indexe, relecture integrale verifiee) les rubans en clair figes des
     dossiers ``DOSSIERS_COMPRESSIBLES``. Le certificateur relit ces archives (prefixe du flux decompresse) et le
     lecteur de preuves y retrouve chaque ligne a son offset d'origine. Rend un bilan ; n'echoue jamais en silence."""
-    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
     import shutil
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
     from uuid import uuid4
 
     t = time.time() if maintenant is None else maintenant
@@ -2450,7 +2451,6 @@ def compresser_rubans_figes(root: Path, *, age_min_s: float = 600.0, travailleur
         dernier_etat = 0.0
         dernier_travail = -1.0
         total_source = sum(tailles.values())
-        total_travail = float(total_source)
         ordre = sorted(candidats, key=lambda p: -tailles[str(p)])
         try:
             with ProcessPoolExecutor(max_workers=max(1, int(travailleurs))) as pool:

@@ -60,3 +60,51 @@ def test_l_ordre_des_types_va_du_plus_utile_au_plus_lourd():
     assert X.ordre_des_types("hyperliquid_futures", ["orderbook", "trades", "open_interest", "mark_price"]) == [
         "mark_price", "open_interest", "trades", "orderbook"]
     assert X.ordre_des_types("hyperliquid_spot", ["orderbook", "nouveau", "trades"]) == ["trades", "orderbook", "nouveau"]
+
+
+
+# --------------------------------------------------------------------------- 30/11 : ne s'arreter que sur un vrai refus
+
+def _refus(code):
+    from collecter_binance_funding import Refus
+    return Refus(f"HTTP {code}")
+
+
+def test_un_vrai_refus_arrete_mais_une_erreur_passagere_est_reessayee():
+    import pytest
+    from collecter_binance_funding import Refus
+    appels = []
+    def bruit(cle):
+        appels.append(cle)
+        if len(appels) < 3:
+            raise _refus(500)
+        return b"PAR1"
+    assert X.lecteur_robuste(bruit, dormir=lambda _s: None)("k") == b"PAR1" and len(appels) == 3
+    with pytest.raises(Refus):
+        X.lecteur_robuste(lambda c: (_ for _ in ()).throw(_refus(403)), dormir=lambda _s: None)("k")
+
+
+def test_un_jeton_expire_est_renouvele_une_fois():
+    class Acces:
+        _jeton = "vieux"
+    acces, vus = Acces(), []
+    def lire(cle):
+        vus.append(acces._jeton)
+        if acces._jeton == "vieux":
+            raise _refus(401)
+        return b"PAR1"
+    def lire_et_renouveler(cle):
+        if acces._jeton is None:
+            acces._jeton = "neuf"
+        return lire(cle)
+    assert X.lecteur_robuste(lire_et_renouveler, acces=acces, dormir=lambda _s: None)("k") == b"PAR1"
+    assert vus == ["vieux", "neuf"]
+
+
+def test_une_erreur_persistante_devient_une_erreur_de_fichier_et_la_sonde_continue():
+    import pytest
+    lire = X.lecteur_robuste(lambda c: (_ for _ in ()).throw(_refus(500)) if "/00/" in c else b"PAR1",
+                             dormir=lambda _s: None)
+    with pytest.raises(X.ErreurFichier):
+        lire("m/2026-11-28/00/BTC_mark_price.parquet")
+    assert X.jour_a_des_donnees(lire, "m", "mark_price", "BTC", D1) is True     # l'heure 00 illisible, la 06 repond
