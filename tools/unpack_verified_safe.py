@@ -240,6 +240,7 @@ def expand_safe_corpus(
     planned = []
     selected_targets: set[Path] = set()
     reused = 0
+    physical_jsonl_shards = 0
     quarantined_unsealed = 0
     required_bytes = 0
     # UN ECRAN FIGE NE DIT PAS S IL TRAVAILLE (demande de l operateur, 20/11/2026).
@@ -363,6 +364,7 @@ def expand_safe_corpus(
                         or proof.get("jsonl_bytes") != target.stat().st_size):
                     raise SafeUnpackError(f"previous extracted file changed: {target}")
                 reused += 1
+                physical_jsonl_shards += 1
                 continue
         with source.open("rb") as stream:
             stream.seek(-4, 2)
@@ -494,6 +496,8 @@ def expand_safe_corpus(
             raise SafeUnpackError(f"SAFE gzip extraction failed: {source}: {exc}") from exc
         created += 1
         written_bytes += size
+        if not sceaux_seuls:
+            physical_jsonl_shards += 1
         if created == 1 or created % 100 == 0 or created == len(planned):
             print(
                 f"ALINA_UNPACK_PROGRESS={created}/{len(planned)} bytes={written_bytes}",
@@ -503,18 +507,22 @@ def expand_safe_corpus(
         raise SafeUnpackError("RESTORE_REPORT changed during SAFE extraction")
     if _hash(catalog_path) != catalog_sha256:
         raise SafeUnpackError("DATA_INDEX changed during SAFE extraction")
-    physical_jsonl_available = not sceaux_seuls
+    # Count materialized JSONL files separately from gzip sources that were
+    # validated for streaming. A seal-only run can retain some old JSONL
+    # outputs, but it does not promise a complete physical JSONL corpus.
+    unpack_scope_shards = len(sources)
+    physical_jsonl_available = physical_jsonl_shards == unpack_scope_shards
+    physical_mode = physical_jsonl_available
     result = {
         "schema": "alina.safe_unpack_report.v1",
         "status": (
-            "SAFE_SEAL_CERTIFICATION_COMPLETE"
-            if sceaux_seuls
-            else "SAFE_UNPACK_COMPLETE"
+            "SAFE_UNPACK_COMPLETE" if physical_mode
+            else "SAFE_SEAL_CERTIFICATION_COMPLETE"
         ),
-        "mode": "SEAL_ONLY" if sceaux_seuls else "FULL_JSONL",
+        "mode": "FULL_JSONL" if physical_mode else "SEAL_ONLY",
         "physical_jsonl_available": physical_jsonl_available,
         "streamable_gzip_available": True,
-        "replay_read_mode": "GZIP_STREAM" if sceaux_seuls else "JSONL",
+        "replay_read_mode": "JSONL" if physical_mode else "GZIP_STREAM",
         "catalog_index_sha256": catalog_sha256,
         "restore_report_sha256": restore_report_sha256,
         "selection_scope": selection_scope,
@@ -522,7 +530,9 @@ def expand_safe_corpus(
         "certified_shards": expected,
         # perimetre effectivement deballe : le pont ne lit QUE celui-ci
         "unpack_scope": unpack_scope,
-        "unpacked_shards": len(sources),
+        "unpack_scope_shards": unpack_scope_shards,
+        "unpacked_shards": physical_jsonl_shards,
+        "streamable_shards": unpack_scope_shards,
         "created": created,
         "reused_verified": reused,
         "quarantined_stale_outputs": stale_outputs,

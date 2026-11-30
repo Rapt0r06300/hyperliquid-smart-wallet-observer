@@ -503,12 +503,34 @@ def _safe_registry_rows(
     classification = restore.get("classification")
     catalog = binding.get("source_index_sha256") if isinstance(binding, dict) else None
     unpack_mode = unpack.get("mode")
+    selection_scope = unpack.get("selection_scope")
+    unpack_scope = unpack.get("unpack_scope")
+    certified_shards = unpack.get("certified_shards")
+    unpack_scope_shards = unpack.get("unpack_scope_shards")
+    unpacked_shards = unpack.get("unpacked_shards")
+    streamable_shards = unpack.get("streamable_shards")
+    counts_valid = (
+        type(certified_shards) is int and certified_shards > 0
+        and type(unpack_scope_shards) is int and 0 < unpack_scope_shards <= certified_shards
+        and type(unpacked_shards) is int and 0 <= unpacked_shards <= unpack_scope_shards
+        and type(streamable_shards) is int and streamable_shards == unpack_scope_shards
+        and selection_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
+        and unpack_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
+        and (
+            (unpack_scope == "ALL_SAFE_REPLAYABLE"
+             and selection_scope == "ALL_SAFE_REPLAYABLE"
+             and unpack_scope_shards == certified_shards)
+            or unpack_scope == "COPY_VAULT_ONLY"
+        )
+    )
     if unpack_mode == "FULL_JSONL":
         unpack_contract_ok = (
             unpack.get("status") == "SAFE_UNPACK_COMPLETE"
             and unpack.get("physical_jsonl_available") is True
             and unpack.get("streamable_gzip_available") is True
             and unpack.get("replay_read_mode") == "JSONL"
+            and counts_valid
+            and unpacked_shards == unpack_scope_shards
         )
         source_read_mode = "JSONL"
     elif unpack_mode == "SEAL_ONLY":
@@ -517,6 +539,8 @@ def _safe_registry_rows(
             and unpack.get("physical_jsonl_available") is False
             and unpack.get("streamable_gzip_available") is True
             and unpack.get("replay_read_mode") == "GZIP_STREAM"
+            and counts_valid
+            and unpacked_shards < unpack_scope_shards
         )
         source_read_mode = "GZIP_STREAM"
     else:
@@ -628,10 +652,14 @@ def _safe_registry_rows(
     # 23/11/2026 : le deballage se limite aux familles ACTIVES (copy_vault_*) ; le registre complet
     # vient d'etre controle ci-dessus, on ne lit ensuite que ce qui a ete deballe. Avant, le pont
     # parcourait les 1 792 577 shards (deux empreintes chacun) pour en ecarter 99 %.
-    if active_catalog is not None and (
-        len(raw) != len(active_catalog)
-        or type(unpack.get("unpacked_shards")) is not int
-        or unpack.get("unpacked_shards") != len(raw)
+    expected_scope = len(active_catalog) if active_catalog is not None else expected
+    expected_unpack_scope = "COPY_VAULT_ONLY" if active_catalog is not None else "ALL_SAFE_REPLAYABLE"
+    if (
+        len(raw) != expected_scope
+        or unpack_scope != expected_unpack_scope
+        or unpack_scope_shards != expected_scope
+        or (source_read_mode == "JSONL" and unpacked_shards != expected_scope)
+        or (source_read_mode == "GZIP_STREAM" and streamable_shards != expected_scope)
     ):
         raise SafeBridgeError("active-family SAFE shards and their extraction disagree")
     return catalog, [

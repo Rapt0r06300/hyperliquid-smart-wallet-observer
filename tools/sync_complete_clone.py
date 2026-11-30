@@ -863,45 +863,93 @@ def _read_safe_shard_summary(
 
 
 def _unpack_report_contract(unpack_report: object) -> dict[str, object]:
-    """Expose the physical and streamable SAFE-unpack states separately.
+    """Expose full-corpus and active-scope SAFE materialization separately.
 
-    ``SAFE_SEAL_CERTIFICATION_COMPLETE`` proves the compressed bytes and their
-    JSONL digest, but it deliberately does not mean that JSONL files exist on
-    disk.  Keep the legacy ``unpack_complete`` field physical-only and publish
-    explicit flags so callers cannot mistake a seal for materialized JSONL.
+    ``unpack_scope_complete`` means every shard in the declared unpack scope
+    exists as verified JSONL. ``unpack_complete`` is stricter: the entire
+    restored selection is physically materialized. A Copy-Vault-only JSONL
+    extraction over an all-SAFE restore therefore remains certified and
+    scope-complete, while the full-corpus field stays false.
     """
     if not isinstance(unpack_report, dict):
         return {
             "unpack_status": None,
             "unpack_certified": False,
             "unpack_complete": False,
+            "unpack_scope_complete": False,
+            "unpack_selection_scope": None,
+            "unpack_scope": None,
+            "unpack_certified_shards": None,
+            "unpack_scope_shards": None,
+            "unpack_unpacked_shards": None,
+            "unpack_streamable_shards": None,
             "unpack_physical_jsonl_available": False,
             "unpack_streamable_gzip_available": False,
             "unpack_read_mode": None,
         }
     status = unpack_report.get("status")
     mode = unpack_report.get("mode")
+    selection_scope = unpack_report.get("selection_scope")
+    unpack_scope = unpack_report.get("unpack_scope")
+    certified_shards = unpack_report.get("certified_shards")
+    scope_shards = unpack_report.get("unpack_scope_shards")
+    unpacked_shards = unpack_report.get("unpacked_shards")
+    streamable_shards = unpack_report.get("streamable_shards")
     physical = unpack_report.get("physical_jsonl_available") is True
     streamable = unpack_report.get("streamable_gzip_available") is True
     read_mode = unpack_report.get("replay_read_mode")
-    full_jsonl_complete = (
+    valid_counts = all(
+        type(value) is int and value > 0
+        for value in (certified_shards, scope_shards, streamable_shards)
+    ) and type(unpacked_shards) is int and 0 <= unpacked_shards <= scope_shards
+    valid_scope = (
+        selection_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
+        and unpack_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
+        and valid_counts
+        and scope_shards <= certified_shards
+        and streamable_shards == scope_shards
+        and (
+            (unpack_scope == "ALL_SAFE_REPLAYABLE"
+             and selection_scope == "ALL_SAFE_REPLAYABLE"
+             and scope_shards == certified_shards)
+            or unpack_scope == "COPY_VAULT_ONLY"
+        )
+    )
+    physical_scope_complete = valid_scope and unpacked_shards == scope_shards
+    full_jsonl_scope = (
         status == "SAFE_UNPACK_COMPLETE"
         and mode == "FULL_JSONL"
         and physical
         and streamable
         and read_mode == "JSONL"
+        and physical_scope_complete
     )
-    certified = full_jsonl_complete or (
+    seal_only_scope = (
         status == "SAFE_SEAL_CERTIFICATION_COMPLETE"
         and mode == "SEAL_ONLY"
         and not physical
         and streamable
         and read_mode == "GZIP_STREAM"
+        and valid_scope
+        and unpacked_shards < scope_shards
+    )
+    certified = full_jsonl_scope or seal_only_scope
+    full_selection_materialized = (
+        full_jsonl_scope
+        and unpack_scope == selection_scope
+        and scope_shards == certified_shards
     )
     return {
         "unpack_status": status,
         "unpack_certified": certified,
-        "unpack_complete": full_jsonl_complete,
+        "unpack_complete": full_selection_materialized,
+        "unpack_scope_complete": full_jsonl_scope,
+        "unpack_selection_scope": selection_scope,
+        "unpack_scope": unpack_scope,
+        "unpack_certified_shards": certified_shards,
+        "unpack_scope_shards": scope_shards,
+        "unpack_unpacked_shards": unpacked_shards,
+        "unpack_streamable_shards": streamable_shards,
         "unpack_physical_jsonl_available": physical,
         "unpack_streamable_gzip_available": streamable,
         "unpack_read_mode": read_mode,
