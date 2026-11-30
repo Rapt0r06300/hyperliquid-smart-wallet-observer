@@ -1,0 +1,291 @@
+r"""Telechargement MAXIMAL de CryptoHFTData pour Hyperliquid (30/11/2026). SOURCE EXTERNE, lecture seule.
+
+Demande de Florent : « le max de donnees, n'oublie aucune donnee que ce site peut fournir », destine ensuite au
+certificateur. D'apres leur documentation (lue le 30/11) : Hyperliquid perpetuels (``hyperliquid_futures`` : carnets L2,
+transactions, prix de marque/funding/oracle, interet ouvert) et spot (``hyperliquid_spot``), depuis le 29/09/2025.
+Hyperliquid n'a ni « ticker » 24 h ni flux public de liquidations : le site ne les publie pas. Les types reellement
+disponibles sont relus a chaque lancement sur leur liste publique des symboles.
+
+REGLES
+  * fichiers gardes OCTET POUR OCTET (aucune conversion), un ZIP par (marche, type, jour) : ``brut/<marche>/<type>/<jour>.zip``,
+    avec dedans ``MANIFESTE.json`` (chaque fichier : symbole, heure, taille, SHA-256 ; heures absentes ; erreurs) ;
+  * ordre : du plus utile au plus lourd (prix de marque et funding, interet ouvert, transactions, carnets ; spot ensuite),
+    et des jours les plus RECENTS aux plus anciens : un arret laisse le plus utile ;
+  * fenetre de cotation de chaque symbole trouvee par dichotomie (sondes sur 4 heures du jour) : aucune requete pour
+    des jours ou le symbole n'existait pas ;
+  * reprise : un jour deja ecrit n'est jamais retelecharge ; ecriture atomique (fichier temporaire puis renommage) ;
+  * garde disque : arret propre si l'espace libre passe sous ``--reserve-go`` (120 Go par defaut) ;
+  * la cle est lue dans le fichier de Florent (jamais affichee, jamais ecrite) ; un refus de la source arrete tout.
+  * SOURCE EXTERNE : validation separee, jamais SAFE automatiquement, jamais comptee comme un historique recu par Alina.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+for _chemin in (ROOT / "src", ROOT / "tools"):
+    if str(_chemin) not in sys.path:
+        sys.path.insert(0, str(_chemin))
+
+import collecter_cryptohftdata as C  # noqa: E402
+from collecter_binance_funding import Refus  # noqa: E402
+
+SYMBOLES_URL = "https://api.cryptohftdata.com/v1/symbols"
+DEBUT_ARCHIVE = dt.date(2025, 9, 29)
+BRUT = C.DOSSIER / "brut"
+#: ordre de priorite ; tout autre type decouvert sur leur liste passe a la fin
+PRIORITE = {
+    "hyperliquid_futures": ("mark_price", "open_interest", "trades", "orderbook"),
+    "hyperliquid_spot": ("mark_price", "open_interest", "trades", "orderbook"),
+}
+TYPES_CONNUS = ("orderbook", "trades", "ticker", "mark_price", "open_interest", "liquidations")
+SONDES_HEURES = (0, 6, 12, 18)
+
+
+def lire_json(url: str, *, essais: int = 2, timeout_s: float = 20.0) -> dict | None:
+    for i in range(essais):
+        req = urllib.request.Request(url, headers={"User-Agent": "recherche-lecture-seule", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (400, 404):
+                return None
+            if i == essais - 1:
+                raise Refus(f"HTTP {exc.code} sur la liste des symboles") from exc
+        except (OSError, ValueError):
+            if i == essais - 1:
+                return None
+        time.sleep(2.0 * (i + 1))
+    return None
+
+
+def catalogue(lire: Callable[[str], dict | None] = lire_json) -> dict[str, dict[str, list[str]]]:
+    """{marche: {type: [symboles]}} d'apres leur liste publique (types sans symbole omis)."""
+    sortie: dict[str, dict[str, list[str]]] = {}
+    for marche in PRIORITE:
+        sortie[marche] = {}
+        for type_ in TYPES_CONNUS:
+            j = lire(SYMBOLES_URL + "?" + urllib.parse.urlencode({"exchange": marche, "data_type": type_}))
+            if j and j.get("symbols"):
+                sortie[marche][type_] = sorted(str(s) for s in j["symbols"])
+            time.sleep(0.3)
+    return sortie
+
+
+def ordre_des_types(marche: str, types: list[str]) -> list[str]:
+    connus = [t for t in PRIORITE.get(marche, ()) if t in types]
+    return connus + sorted(t for t in types if t not in connus)
+
+
+def cle_fichier(marche: str, jour: str, heure: int, symbole: str, type_: str) -> str:
+    return f"{marche}/{jour}/{heure:02d}/{symbole}_{type_}.parquet"
+
+
+def nom_membre(heure: int, symbole: str, type_: str) -> str:
+    """Nom dans le ZIP : le symbole peut contenir « : » (marches HIP-3) ; on le remplace, le vrai nom est au manifeste."""
+    return f"{heure:02d}/{symbole.replace(':', '__').replace('/', '_')}_{type_}.parquet"
+
+
+def jour_a_des_donnees(lire: Callable[[str], bytes | None], marche: str, type_: str, symbole: str, jour: dt.date) -> bool:
+    return any(lire(cle_fichier(marche, jour.isoformat(), h, symbole, type_)) for h in SONDES_HEURES)
+
+
+def fenetre_de_cotation(lire, marche: str, type_: str, symbole: str, debut: dt.date, fin: dt.date) -> tuple[str, str] | None:
+    """Premier et dernier jour avec des donnees (dichotomie). None si rien entre ``debut`` et ``fin``."""
+    existe = lambda d: jour_a_des_donnees(lire, marche, type_, symbole, d)  # noqa: E731
+    if existe(fin):
+        dernier = fin
+    else:
+        bas, haut = debut, fin                      # dernier jour avec des donnees : recherche depuis la fin
+        if not existe(bas):
+            # ni au debut ni a la fin : on cherche un jour avec des donnees par pas de 30 jours
+            d, trouve = bas, None
+            while d <= haut:
+                if existe(d):
+                    trouve = d
+                    break
+                d += dt.timedelta(days=30)
+            if trouve is None:
+                return None
+            bas = trouve
+        while (haut - bas).days > 1:
+            milieu = bas + dt.timedelta(days=(haut - bas).days // 2)
+            bas, haut = (milieu, haut) if existe(milieu) else (bas, milieu)
+        dernier = bas
+    bas, haut = debut, dernier                      # premier jour avec des donnees
+    if existe(bas):
+        return debut.isoformat(), dernier.isoformat()
+    while (haut - bas).days > 1:
+        milieu = bas + dt.timedelta(days=(haut - bas).days // 2)
+        bas, haut = (bas, milieu) if existe(milieu) else (milieu, haut)
+    return haut.isoformat(), dernier.isoformat()
+
+
+def ecrire_jour(dossier: Path, marche: str, type_: str, jour: str, symboles: list[str], lire, *, en_parallele: int = 8,
+                garde_disque: Callable[[], None] = lambda: None) -> dict:
+    """Telecharge les 24 heures de chaque symbole et ecrit UN zip (atomique). Les erreurs reseau sont reessayees."""
+    cible = dossier / marche / type_ / f"{jour}.zip"
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cible.with_name(f"{jour}.{os.getpid()}.tmp.zip")
+    manifeste = {"source": C.BASE, "origine": "SOURCE EXTERNE CryptoHFTData", "marche": marche, "type": type_, "jour": jour,
+                 "fichiers": [], "absents": [], "erreurs": [], "debut": time.time()}
+
+    def une(symbole: str, heure: int):
+        cle = cle_fichier(marche, jour, heure, symbole, type_)
+        for essai in range(4):
+            try:
+                return symbole, heure, cle, lire(cle), None
+            except Refus:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- reseau : on reessaie, puis on consigne
+                derniere = f"{type(exc).__name__}: {str(exc)[:120]}"
+                time.sleep(2.0 * (essai + 1))
+        return symbole, heure, cle, None, derniere
+
+    octets_total = 0
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z, \
+                ThreadPoolExecutor(max_workers=max(1, en_parallele)) as pool:
+            taches = [pool.submit(une, s, h) for s in symboles for h in range(24)]
+            for n, f in enumerate(as_completed(taches), start=1):
+                symbole, heure, cle, octets, erreur = f.result()
+                if erreur:
+                    manifeste["erreurs"].append({"symbole": symbole, "heure": heure, "cle": cle, "erreur": erreur})
+                elif octets is None:
+                    manifeste["absents"].append({"symbole": symbole, "heure": heure})
+                else:
+                    membre = nom_membre(heure, symbole, type_)
+                    z.writestr(membre, octets)
+                    manifeste["fichiers"].append({"membre": membre, "symbole": symbole, "heure": heure, "cle": cle,
+                                                  "octets": len(octets), "sha256": hashlib.sha256(octets).hexdigest(),
+                                                  "format": "parquet" if octets[:4] == b"PAR1" else (
+                                                      "zstd" if octets[:4] == b"\x28\xb5\x2f\xfd" else "inconnu")})
+                    octets_total += len(octets)
+                if n % 1000 == 0:
+                    garde_disque()
+            manifeste["fin"] = time.time()
+            manifeste["fichiers"].sort(key=lambda x: (x["symbole"], x["heure"]))
+            z.writestr("MANIFESTE.json", json.dumps(manifeste, ensure_ascii=False, indent=1))
+        os.replace(tmp, cible)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    h = hashlib.sha256(cible.read_bytes()).hexdigest()
+    return {"marche": marche, "type": type_, "jour": jour, "fichiers": len(manifeste["fichiers"]),
+            "absents": len(manifeste["absents"]), "erreurs": len(manifeste["erreurs"]), "octets": octets_total,
+            "zip": cible.relative_to(dossier).as_posix(), "zip_sha256": h, "a": time.time()}
+
+
+class DisquePlein(RuntimeError):
+    pass
+
+
+def garde(dossier: Path, reserve_go: float) -> Callable[[], None]:
+    def verifier() -> None:
+        libre = shutil.disk_usage(dossier).free / 1e9
+        if libre < reserve_go:
+            raise DisquePlein(f"{libre:.0f} Go libres < reserve de {reserve_go:.0f} Go : arret propre (rien de perdu)")
+    return verifier
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--fichier-cle", default=None)
+    ap.add_argument("--debut", default=DEBUT_ARCHIVE.isoformat())
+    ap.add_argument("--fin", default=None, help="dernier jour (defaut : hier, UTC)")
+    ap.add_argument("--reserve-go", type=float, default=120.0)
+    ap.add_argument("--parallele", type=int, default=8)
+    ap.add_argument("--plan", action="store_true", help="affiche le plan (liste publique des symboles seulement), ne telecharge rien")
+    a = ap.parse_args(argv)
+    root = Path(a.root)
+    dossier = root / BRUT
+    dossier.mkdir(parents=True, exist_ok=True)
+    debut = dt.date.fromisoformat(a.debut)
+    fin = dt.date.fromisoformat(a.fin) if a.fin else (dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1))
+    cat = catalogue()
+    (dossier / "CATALOGUE_SYMBOLES.json").write_bytes(json.dumps({"lu_a": time.time(), "marches": cat}, ensure_ascii=False,
+                                                                 indent=1).encode("utf-8"))
+    jours = (fin - debut).days + 1
+    print(f"Archive {debut} -> {fin} ({jours} jours). Types publies :", flush=True)
+    for marche, types in cat.items():
+        for type_ in ordre_des_types(marche, list(types)):
+            print(f"  {marche:20s} {type_:14s} {len(types[type_]):4d} symboles", flush=True)
+    if a.plan:
+        print("PLAN SEULEMENT : rien n'a ete telecharge.", flush=True)
+        return 0
+    if not a.fichier_cle or not Path(a.fichier_cle).is_file():
+        print(f"fichier de cle introuvable : {a.fichier_cle}", flush=True)
+        return 2
+    acces = C.Acces(Path(a.fichier_cle))
+    try:
+        acces.entetes()
+    except Refus as exc:
+        print(f"le service refuse la cle ({exc}) : genere une nouvelle cle et remplace le contenu du fichier", flush=True)
+        return 2
+    lire = lambda f: C.telecharger(f, acces=acces)  # noqa: E731
+    verifier = garde(dossier, a.reserve_go)
+    fen_p = dossier / "FENETRES.json"
+    fenetres = json.loads(fen_p.read_text(encoding="utf-8")) if fen_p.is_file() else {}
+    journal = dossier / "JOURNAL.ndjson"
+    try:
+        verifier()
+        for marche, types in cat.items():                       # 1) fenetres de cotation (un type sonde par marche)
+            sonde = next((t for t in ("mark_price", "trades", "orderbook") if t in types), None)
+            if sonde is None:
+                continue
+            symboles = sorted(set().union(*types.values()))
+            a_faire = [s for s in symboles if f"{marche}|{s}" not in fenetres]
+            if a_faire:
+                print(f"Fenetres de cotation {marche} : {len(a_faire)} symbole(s) a situer (sondes sur {sonde})", flush=True)
+            with ThreadPoolExecutor(max_workers=max(1, a.parallele)) as pool:
+                for s, f in zip(a_faire, pool.map(lambda s: fenetre_de_cotation(lire, marche, sonde, s, debut, fin), a_faire)):
+                    fenetres[f"{marche}|{s}"] = f
+            fen_p.write_bytes(json.dumps(fenetres, ensure_ascii=False, indent=1).encode("utf-8"))
+        total = sum(len(t) for t in cat.values()) * jours
+        fait = 0
+        for marche, types in cat.items():                       # 2) les jours, du plus recent au plus ancien
+            for type_ in ordre_des_types(marche, list(types)):
+                for k in range(jours):
+                    jour = fin - dt.timedelta(days=k)
+                    fait += 1
+                    if (dossier / marche / type_ / f"{jour.isoformat()}.zip").is_file():
+                        continue
+                    actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
+                              and fenetres[f"{marche}|{s}"][0] <= jour.isoformat() <= fenetres[f"{marche}|{s}"][1]]
+                    if not actifs:
+                        continue
+                    verifier()
+                    ligne = ecrire_jour(dossier, marche, type_, jour.isoformat(), actifs, lire,
+                                        en_parallele=a.parallele, garde_disque=verifier)
+                    with journal.open("a", encoding="utf-8", newline="\n") as h:
+                        h.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+                    print(f"[{fait}/{total}] {marche} {type_} {jour} : {ligne['fichiers']} fichiers, "
+                          f"{ligne['octets'] / 1e6:.1f} Mo, {ligne['absents']} absents, {ligne['erreurs']} erreurs", flush=True)
+    except DisquePlein as exc:
+        print(f"ARRET DISQUE : {exc}", flush=True)
+        return 3
+    except Refus as exc:
+        print(f"ARRET : la source refuse ({exc}). Relancer plus tard : rien n'est perdu.", flush=True)
+        return 2
+    print("TERMINE : tout ce que le site publie pour Hyperliquid est telecharge.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

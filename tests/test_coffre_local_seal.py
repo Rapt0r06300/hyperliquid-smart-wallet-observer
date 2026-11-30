@@ -394,8 +394,8 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     assert report["alinasync"]["decompression"]["statut"] ==         "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
     assert report["alinasync"]["decompression"]["liaison_restauration"] ==         "RECU_RESTAURATION_LIE_PAR_SHA256"
     sync = report["alinasync"]["synchronisation"]
-    assert sync["statut"] == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
-    assert sync["liaison_synchronisation"] == "RECU_SYNC_COMPATIBLE_CATALOGUE_INVENTAIRE_ET_REÇUS"
+    assert sync["statut"] == "CHAINE_ALINASYNC_INVALIDE"
+    assert sync["liaison_synchronisation"] == "reçus de synchronisation incompatibles ou incomplets"
     assert sync["l2_statut"] == "STALE_OR_INCOMPLETE"
     assert sync["l2_scope_complete"] is False
 
@@ -404,6 +404,7 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     sync_payload["unpack_report_sha256"] = hashlib.sha256(unpack_path.read_bytes()).hexdigest()
     sync_path.write_text(json.dumps(sync_payload), encoding="utf-8")
     report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["synchronisation"]["statut"] == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
     assert report["alinasync"]["synchronisation"]["liaison_synchronisation"] == "RECU_SYNC_LIE_PAR_SHA256"
 
     sync_payload["restore_report_sha256"] = "0" * 64

@@ -1536,7 +1536,62 @@ def repair_stale_index_lock(
     )
 
 
+#: 30/11/2026 : codes de sortie Windows (NTSTATUS) qui veulent dire « le processus n'a pas pu DEMARRER ». Vu le
+#: 30/11 : ``git add`` a rendu 3221225794 (0xC0000142, STATUS_DLL_INIT_FAILED) quand la console a ete coupee ;
+#: le moteur disait seulement « aucun detail Git recupere ». Un processus qui n'a pas demarre n'a rien execute.
+_CODES_DEMARRAGE_IMPOSSIBLE = {
+    3221225794: "0xC0000142 : le processus git n'a pas pu demarrer (STATUS_DLL_INIT_FAILED : console coupee ou "
+                "ressources Windows epuisees)",
+    -1073741502: "0xC0000142 : le processus git n'a pas pu demarrer (STATUS_DLL_INIT_FAILED : console coupee ou "
+                 "ressources Windows epuisees)",
+}
+#: Codes Windows courants, traduits pour l'operateur quand Git n'a rien ecrit.
+_CODES_WINDOWS_EXPLIQUES = {
+    **_CODES_DEMARRAGE_IMPOSSIBLE,
+    3221225786: "0xC000013A : git a ete interrompu (Ctrl+C ou fenetre fermee)",
+    -1073741510: "0xC000013A : git a ete interrompu (Ctrl+C ou fenetre fermee)",
+    3221225477: "0xC0000005 : git s'est arrete sur une violation d'acces",
+    -1073741819: "0xC0000005 : git s'est arrete sur une violation d'acces",
+    3221226505: "0xC0000409 : git s'est arrete (depassement de pile detecte)",
+    -1073740791: "0xC0000409 : git s'est arrete (depassement de pile detecte)",
+}
+
+
+def _explication_code_git(code: int | None) -> str | None:
+    """Texte clair pour un code de sortie Windows connu ; None sinon."""
+    return _CODES_WINDOWS_EXPLIQUES.get(code) if code is not None else None
+
+
+def _demarrage_rate(completed: subprocess.CompletedProcess[bytes], duree_s: float) -> bool:
+    """Vrai seulement si git n'a PAS demarre : code connu, appel tres court, aucune sortie. Reprendre est alors sans
+    risque (aucune commande n'a ete executee)."""
+    return (completed.returncode in _CODES_DEMARRAGE_IMPOSSIBLE and duree_s < 5.0
+            and not completed.stdout and not completed.stderr)
+
+
 def _run_git(
+    root: Path,
+    git: str,
+    args: list[str],
+    *,
+    input_bytes: bytes | None = None,
+    timeout: int = 300,
+    live_stderr: bool = False,
+    on_progress=None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Lance une commande git ; si le processus n'a pas pu DEMARRER (voir ``_demarrage_rate``), une seule reprise
+    apres 3 s. Toute autre issue (code d'erreur de git, delai depasse) remonte telle quelle."""
+    debut = time.monotonic()
+    completed = _run_git_une_fois(root, git, args, input_bytes=input_bytes, timeout=timeout,
+                                  live_stderr=live_stderr, on_progress=on_progress)
+    if _demarrage_rate(completed, time.monotonic() - debut):
+        time.sleep(3.0)
+        completed = _run_git_une_fois(root, git, args, input_bytes=input_bytes, timeout=timeout,
+                                      live_stderr=live_stderr, on_progress=on_progress)
+    return completed
+
+
+def _run_git_une_fois(
     root: Path,
     git: str,
     args: list[str],
@@ -1941,7 +1996,7 @@ class Synchronizer:
             ).strip())
             detail = stderr or stdout
             if not detail:
-                detail = "aucun detail Git recupere"
+                detail = _explication_code_git(completed.returncode) or "aucun detail Git recupere"
             raise SyncBlocked(
                 f"git {git_args[0]} a echoue (code {completed.returncode}): "
                 f"{detail[:1400]}"
@@ -5623,6 +5678,19 @@ class Synchronizer:
         return result_code
 
 
+def _chemin_git(git: str, root: Path) -> str:
+    """30/11/2026 : ``--git tools/git/cmd/git.exe`` (relatif) faisait echouer le moteur sur ``WinError 2`` sans
+    explication. Un chemin relatif qui existe (depuis le dossier courant ou la racine) devient absolu ; un nom nu
+    (``git``) reste cherche dans le PATH."""
+    candidat = Path(git)
+    if candidat.is_absolute() or (len(candidat.parts) == 1 and not candidat.suffix):
+        return git
+    for base in (Path.cwd(), Path(root)):
+        if (base / candidat).is_file():
+            return str((base / candidat).resolve())
+    return git
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -5645,6 +5713,7 @@ def main(argv: list[str] | None = None) -> int:
         help="avance rapide propre vers GitHub main, sans jamais committer ni pousser (AlinaSync)",
     )
     options = parser.parse_args(argv)
+    options.git = _chemin_git(options.git, options.root)
     if options.repair_stale_lock:
         incompatible = (
             options.dry_run or options.wip_only or options.promote_current_to_main

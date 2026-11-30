@@ -1658,3 +1658,49 @@ Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan
 
   Les carnets d'avant le 10/08 ne serviraient à aucune décision.
 - **Recommandation : 111 jours × 100 coins**, environ 11 000 jours-coins et 24 Go en brut (moins sur le disque, une ligne par photo). En attente du choix de Florent ; le téléchargement d'octobre (30 jours × 40 coins) est toujours à 236 sur 1 200.
+
+### 30/11, 21 h — envoi sur GitHub (demande de Florent) et diagnostic de POUSSER-GITHUB
+
+- **Envoi fait avec `POUSSER-GITHUB.cmd`** (lancé comme un double-clic) : `statut=SYNCHRONIZED`. 145 fichiers de code commités et poussés sur `main` sans forcer (`88a988e`, local = GitHub). 62 chemins de données SAFE sont restés en local, hors du commit.
+- Avant l'envoi : le contrôle du dépôt (E9, F63, F7, F82) passait sur les 218 fichiers Python modifiés depuis le 29/11. Le second `return` impossible à atteindre de `sceller_coffre_local.py` (F821) a été passé en commentaire, sans être effacé.
+- **Où passent les 17 minutes** (journal `LAST_SYNC.json`, 160 commandes git) :
+
+  | Étape | Appels | Temps |
+  |---|---|---|
+  | `ls-files` (« Inventaire Git cible ») | ×30 | 243 s |
+  | `diff` (« Comparer les fichiers suivis ») | ×16 | 163 s |
+  | commandes de contrôle | ×23 | 157 s |
+  | push | ×1 | 131 s |
+  | `status` (« Inventaire des modifications locales ») | ×7 | 77 s |
+
+  Cause : l'index suit **1 947 249 fichiers, dont 1 894 887 sous `datasets/`**, contre environ 5 000 fichiers de code. Chaque commande relit les 2 millions d'entrées, soit 5 à 10 s à chaque fois.
+- **Améliorations faites** (`tools/alina_git_code_sync.py`, 143 tests sur 143, dont 5 nouveaux dans `tests/test_alina_git_code_sync_robustesse.py`) :
+  - **Une seule reprise** quand git n'a pas pu démarrer (Windows 0xC0000142, appel de moins de 5 s, aucune sortie). Rien n'a été exécuté, donc la reprise est sans risque. Tout autre échec remonte tel quel.
+  - Les codes Windows connus sont traduits en clair, au lieu de « aucun détail Git récupéré ».
+  - Un chemin `--git` relatif est résolu ; avant, le moteur échouait sur `WinError 2` sans explication.
+- **Amélioration proposée, non faite** (chemin critique de l'envoi) : diviser par environ 3 le nombre de relectures complètes de l'index. Il faudrait un seul `ls-files` par état de l'index, filtré en Python, au lieu de lots de 150 chemins, et regrouper les `diff`. Gain attendu : environ 8 à 10 minutes par envoi. À faire comme un chantier à part, avec ses tests, en vérifiant que la sémantique des chemins (dossiers, motifs) reste exactement la même.
+
+### 30/11, 21 h 30 — CryptoHFTData : téléchargement MAXIMAL et certification EXTERNE (demande de Florent)
+
+- **Ce que le site publie pour Hyperliquid** (leur liste publique `api.cryptohftdata.com/v1/symbols`, relue à chaque lancement) :
+
+  | Marché | Types publiés | Symboles |
+  |---|---|---|
+  | `hyperliquid_futures` | prix de marque, funding et oracle (`mark_price`) ; intérêt ouvert ; transactions ; carnets L2 complets | 470 chacun |
+  | `hyperliquid_spot` | `mark_price` | 368 |
+  | | transactions | 352 |
+  | | carnets | 367 |
+
+  Pas de « ticker » ni de liquidations : Hyperliquid n'a pas de flux public pour ça. Archive depuis le 29/09/2025, soit 427 jours au 29/11/2026. Compte gratuit : aucune limite de débit.
+- **`TELECHARGER_TOUT_HYPERLIQUID_CRYPTOHFTDATA.cmd`** (Bureau ; validé comme un double-clic en mode `--plan`, qui ne lit pas la clé et ne télécharge aucune donnée) → `tools/telecharger_cryptohftdata_max.py`.
+  - **Rangement :** fichiers gardés octet pour octet, un ZIP par (marché, type, jour) sous `externe_cryptohftdata/brut/`, avec un `MANIFESTE.json` (SHA-256 et taille de chaque fichier, heures absentes, erreurs réseau consignées et jamais prises pour des absences).
+  - **Ordre :** `mark_price` → intérêt ouvert → transactions → carnets ; spot ensuite. Toujours des jours récents aux anciens.
+  - **Fenêtre de cotation** de chaque symbole trouvée par dichotomie : aucune requête pour les jours où il n'existait pas.
+  - **Sécurité :** reprise sans rien refaire ; écriture atomique ; arrêt propre sous 120 Go libres ; arrêt au premier refus de la source.
+  - **Volume :** plusieurs centaines de Go, sans doute plus que les 395 Go disponibles au-dessus de la réserve. La garde arrête proprement et garde le plus utile.
+- **Certification EXTERNE** (`tools/certifier_externe_cryptohftdata.py`, appelée automatiquement à la fin du `.cmd`).
+  - Vérifie l'intégrité du ZIP, la SHA-256 et la taille de chaque fichier, sa lecture en Parquet (zstd compris pour les objets d'avant le 19/08/2026), des horodatages dans leur heure (unité reconnue s/ms/µs/ns), un symbole conforme, et consigne le schéma par type.
+  - Verdict `CERTIFIE_EXTERNE` ou `ANOMALIES`, palier **EXTERNE**, `jamais_safe: true`. Règle de Florent : une source externe se valide à part et n'est jamais comptée comme un historique reçu par Alina.
+  - 9 tests (`tests/test_telecharger_cryptohftdata_max.py`, `tests/test_certifier_externe_cryptohftdata.py`) sur de vrais fichiers Parquet : sain, altéré, hors de l'heure, mauvais symbole, zstd.
+  - Pour l'intégrer au certificateur principal avec une étiquette EXTERNE, il faudra une décision et un chantier à part : le coffre d'Alina ne doit jamais mélanger les deux.
+- **Test très lent vérifié :** `test_dynamic_cli_and_argparse_paths_are_finite_and_offline` est **vert**, mais met 52 min sous la charge des collecteurs. À alléger (amélioration notée).

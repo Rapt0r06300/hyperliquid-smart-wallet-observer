@@ -1745,7 +1745,16 @@ def main(argv: list[str] | None = None) -> int:
             _log(log, f"  AlinaSync — JSONL : {unpack.get('statut', 'INCONNU')} "
                       f"({unpack.get('shards_unpack_rapportes', 'inconnu')} shards rapportés, "
                       f"scope {unpack.get('scope_unpack', 'inconnu')})")
-            if restore.get("statut") != "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH" or \
+            if restore.get("empreinte_assets_catalogue_alignee") is not True:
+                absents = restore.get("assets_actifs_non_couverts_par_recu")
+                differents = restore.get("assets_actifs_sha_ou_taille_differents")
+                _log(log, "  DONNÉES ALINASYNC À CERTIFIER : le dernier reçu ne couvre pas tous les assets SAFE "
+                          "actifs (asset nouveau ou reçu incomplet). Le laboratoire reste fail-closed ; "
+                          "relance AlinaSync puis le Certificateur manuellement. Rien n'est supprimé.")
+                if type(absents) is int or type(differents) is int:
+                    _log(log, f"     Non couverts : {absents if type(absents) is int else 'inconnu'} ; "
+                              f"taille/SHA différents : {differents if type(differents) is int else 'inconnu'}.")
+            elif restore.get("statut") != "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH" or \
                     unpack.get("statut") != "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH":
                 if restore.get("empreinte_assets_catalogue_alignee") is True:
                     _log(log, "  ATTENTION : les assets correspondent au manifeste actif, mais le SHA racine du reçu "
@@ -2104,8 +2113,7 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                     or not isinstance(source_inventory_sha, str)
                     or re.fullmatch(r"[0-9a-f]{64}", source_inventory_sha) is None
                     or source_inventory_sha != restore_payload.get("source_inventory_sha256")
-                    or (payload.get("restore_report_sha256") is not None
-                        and payload.get("restore_report_sha256") != expected_restore_sha)
+                    or payload.get("restore_report_sha256") != expected_restore_sha
                 ):
                     raise ValueError("SYNC_REPORT incompatible avec RESTORE_REPORT courant")
 
@@ -2147,8 +2155,7 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                         or payload.get("unpack_read_mode") != unpack_read_mode
                         or unpack_payload.get("catalog_index_sha256") != catalog_sha
                         or unpack_payload.get("restore_report_sha256") != expected_restore_sha
-                        or (payload.get("unpack_report_sha256") is not None
-                            and payload.get("unpack_report_sha256") != expected_unpack_sha)
+                        or payload.get("unpack_report_sha256") != expected_unpack_sha
                     ):
                         raise ValueError("SYNC_REPORT incompatible avec UNPACK_REPORT courant")
                 has_exact_links = (
