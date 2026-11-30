@@ -31,7 +31,9 @@ def test_sortie_certifiable_marche_le_book_stresse_et_mesure_le_slippage():
         },
         {
             "ts_ms": 361_000, "bid": 109.0, "ask": 111.0, "capacity_usd": 1_000.0,
-            "bids5": [[109.0, 0.5], [108.0, 2.0]],
+            # 30/11/2026 : position de 50 $ (contrat de 100 USDC) = 0,49 unite ; le 1er niveau descend a 0,2 pour
+            # que la sortie MARCHE toujours le carnet stresse (avant : 0,5, assez pour une position plus grosse).
+            "bids5": [[109.0, 0.2], [108.0, 2.0]],
             "asks5": [[111.0, 0.5], [113.0, 2.0]],
             "source_line": 3,
         },

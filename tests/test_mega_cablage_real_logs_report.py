@@ -37,7 +37,8 @@ def test_report_reel_logs_melanges_fills_et_no_trade(tmp_path):
     lignes = [json.dumps(_tick_row(i)) for i in range(12)] + [json.dumps(_AUDIT) for _ in range(4)]
     f.write_text("\n".join(lignes), encoding="utf-8")
     rap = driver_depuis_logs(f, leader_equity_defaut=100000.0)
-    assert rap["verdict"]["note"] == "REEL" and rap["reconcilie_partout"] is True
+    # 29/11/2026 : un rejeu de logs reels n'est jamais une preuve forward -> HISTORICAL_REPLAY_ONLY (etait « REEL »)
+    assert rap["verdict"]["note"] == "HISTORICAL_REPLAY_ONLY" and rap["reconcilie_partout"] is True
     assert _somme(rap, "fills") > 0        # les ticks normalisés produisent de vrais fills
     assert _somme(rap, "rejets") > 0       # les rows d'audit sans prix -> NO_TRADE honnête
 
@@ -55,4 +56,4 @@ def test_separation_reel_vs_synthetique(tmp_path):
     reel = driver_depuis_logs(f, leader_equity_defaut=100000.0)
     synth = rejouer_is_oos_forward([_tick_row(i) for i in range(6)], source="SYNTHETIQUE",
                                    leader_equity_defaut=100000.0)
-    assert reel["verdict"]["note"] == "REEL" and synth["verdict"]["note"] == "SYNTHETIQUE_DEMO"
+    assert reel["verdict"]["note"] == "HISTORICAL_REPLAY_ONLY" and synth["verdict"]["note"] == "SYNTHETIC_REPLAY_ONLY"

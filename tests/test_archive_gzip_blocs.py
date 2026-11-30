@@ -158,7 +158,9 @@ def test_aiguillage_garde_un_statut_vivant_pendant_toute_la_compression(tmp_path
         assert statuts[-1]["active"] is True and statuts[-1]["termine"] is False
         return {"conserves_en_clair": [], "compresses": 1, "candidats": 1}
     monkeypatch.setattr(S, "compresser_rubans_figes", compresser)
-    assert S._aiguiller(["--root", str(tmp_path)], 0) == 0
+    # 30/11/2026 : `_aiguiller` ne prend plus qu'un argument (signature commitee, deja utilisee par
+    # test_certification_en_continu) ; le second argument d'une version anterieure est retire.
+    assert S._aiguiller(["--root", str(tmp_path)]) == 0
     assert statuts[-1]["active"] is False and statuts[-1]["termine"] is True
 
 

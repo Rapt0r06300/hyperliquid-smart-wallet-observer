@@ -1,0 +1,59 @@
+{
+ "pires_journees_pct": {
+  "hlp": [
+   -0.313,
+   0.0066
+  ],
+  "portage_couvert": [
+   -0.1758,
+   -0.1482
+  ],
+  "surprise_de_volume_4h": [
+   -2.9272,
+   -2.773
+  ]
+ },
+ "ecarts_types_quotidiens_pct": {
+  "hlp": 0.2836,
+  "portage_couvert": 0.0472,
+  "surprise_de_volume_4h": 0.9091
+ },
+ "detail": {
+  "hlp": {
+   "journees": 22,
+   "pires_pct": [
+    -0.313,
+    0.0066
+   ],
+   "ecart_type_pct": 0.2836
+  },
+  "portage_couvert": {
+   "journees": 66,
+   "pires_pct": [
+    -0.1758,
+    -0.1482
+   ],
+   "ecart_type_pct": 0.0472,
+   "limite": "funding seul : l'ecart de prix entre comptant et contrat n'est pas mesure"
+  },
+  "surprise_de_volume_4h": {
+   "journees": 479,
+   "pires_pct": [
+    -2.9272,
+    -2.773
+   ],
+   "ecart_type_pct": 0.9091,
+   "periode": "selection seulement (avant le verrou du 25/02/2026)"
+  }
+ },
+ "coins_du_portage": [
+  "HYPE",
+  "ZEC",
+  "BTC"
+ ],
+ "avant_le_gel_du": "2026-11-29",
+ "usage": "mesure de risque rejouee par le compte PAPER ; aucune selection",
+ "calcule_a": 1796041322.951836,
+ "paper_read_only": true,
+ "real_execution": false
+}

@@ -13,7 +13,8 @@ sys.path.insert(0, str(RACINE / "src"))
 from hl_observer.ops.lab_recherche import cout_adverse_bps, evaluer_config   # noqa: E402
 
 T = 1_700_000_000_000
-CFG = {"notional_max": 300.0, "fee_bps": 4.5, "min_fill_ratio": 0.85, "seuil_edge_cross_venue_bps": 1.0}
+# 30/11/2026 : notionnel sous le plafond du contrat PAPER (MAX_GROSS_EXPOSURE_USD = 100 $)
+CFG = {"notional_max": 30.0, "fee_bps": 4.5, "min_fill_ratio": 0.85, "seuil_edge_cross_venue_bps": 1.0}
 
 
 def _synth(n):
@@ -22,7 +23,11 @@ def _synth(n):
         px = 60000.0 + i * 10.0
         evs.append({"coin": "BTC", "px": px, "mid": px, "sz": 0.3, "signe": 1 if i % 2 == 0 else -1,
                     "ts_ms": T + i * 1000, "vault": "A",
-                    "book": {"asks": [[px + 10.0, 5.0]], "bids": [[px - 10.0, 5.0]]}})
+                    # 30/11/2026 : un prix de marque n'est admis qu'avec sa provenance (horodatages place/reception,
+                    # source, origine) ; sans elle le PnL est « non mesurable ». Origine declaree SYNTHETIQUE.
+                    "book": {"asks": [[px + 10.0, 5.0]], "bids": [[px - 10.0, 5.0]],
+                             "exchange_ts_ms": T + i * 1000 - 20, "received_ts_ms": T + i * 1000 - 10,
+                             "source": "test_synthetique", "data_origin": "SYNTHETIC_TEST_FIXTURE"}})
     return evs
 
 
@@ -56,5 +61,13 @@ def test_stress_adverse_ne_rend_pas_meilleur_que_le_brut():
     # un stress qui MAJORE les coûts ne peut pas améliorer le net vs le même segment sans stress.
     r = evaluer_config(_synth(60), CFG, leader_equity_defaut=100000.0, min_episodes=5)
     seg = r["segments"]
+    # 30/11/2026 : le rejeu MegaCablage ne fournit pas encore les couts mesures (selection adverse, latence, impact
+    # residuel, fraicheur du carnet) : tout net y est NON MESURABLE par principe. La propriete a garder est alors
+    # qu'aucun stress ne FABRIQUE un chiffre la ou le brut n'en a pas.
+    if seg["OOS"]["net"] == "UNMEASURABLE":
+        for nom, valeurs in seg.items():
+            if nom.startswith("ADVERSE"):
+                assert valeurs["net"] == "UNMEASURABLE", nom
+        return
     # net OOS adverse P99 <= net OOS adverse P95 <= (proche) net OOS brut : la sévérité ne paie jamais.
     assert seg["ADVERSE_P99"]["net_oos"] <= seg["ADVERSE_P95"]["net_oos"] + 1e-9

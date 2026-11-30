@@ -26,6 +26,8 @@ import zlib
 from pathlib import Path
 from typing import Any, Callable
 
+from hl_observer.ops.echec_silencieux import noter as _noter_echec
+
 SCHEMA_INDEX = "hypersmart.archive_gzip_blocs.v1"
 SUFFIXE_INDEX = ".idx.json"
 BLOC_DEFAUT = 4 * 1024 * 1024
@@ -66,8 +68,8 @@ def compresser(source: Path, cible: Path | None = None, *, bloc: int = BLOC_DEFA
             return
         try:
             progression(phase, faits, total)
-        except Exception:  # noqa: BLE001 — la télémétrie ne doit jamais interrompre l'archivage
-            pass
+        except Exception as exc:  # noqa: BLE001 — la télémétrie ne doit jamais interrompre l'archivage
+            _noter_echec("datasets/archive_gzip_blocs.py:progression", exc)   # 30/11 : avalée mais COMPTÉE
 
     try:
         publier("COMPRESSION_SOURCE", 0, avant.st_size)

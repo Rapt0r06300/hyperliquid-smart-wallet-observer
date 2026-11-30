@@ -352,6 +352,7 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     restore = {
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
         "status": "REPLAY_READY_COMPLETE",
+        "source_inventory_sha256": "b" * 64,
         "classification": {"materialization_complete": True, "failures": []},
         "catalog_verification": {"source_index_sha256": active},
     }
@@ -362,12 +363,53 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
         "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
         "catalog_index_sha256": active, "restore_report_sha256": hashlib.sha256(
             restore_path.read_bytes()).hexdigest(),
-        "physical_jsonl_available": True, "replay_read_mode": "JSONL",
+        "physical_jsonl_available": True, "streamable_gzip_available": True,
+        "replay_read_mode": "JSONL",
+    }), encoding="utf-8")
+    sync_path = recovery / "SYNC_REPORT.json"
+    sync_path.write_text(json.dumps({
+        "schema": "alina.main_sync.v1",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "branch": "main", "status": "REPLAY_READY_COMPLETE",
+        "catalog_index_sha256": active,
+        "source_inventory_sha256": "b" * 64,
+        "restore_exit_code": 0,
+        "restore_report": "RESTORE_REPORT.json",
+        "restore_report_status": "REPLAY_READY_COMPLETE",
+        "unpack_requested": True,
+        "unpack_report": "UNPACK_REPORT.json",
+        "unpack_certified": True,
+        "unpack_complete": True,
+        "unpack_status": "SAFE_UNPACK_COMPLETE",
+        "unpack_physical_jsonl_available": True,
+        "unpack_streamable_gzip_available": True,
+        "unpack_read_mode": "JSONL",
+        "l2_certification_status": "STALE_OR_INCOMPLETE",
+        "l2_scope_complete": False,
+        "l2_audited_shards": 0,
+        "l2_indexed_shards": 0,
     }), encoding="utf-8")
 
     report = scl._inventaire_safe(tmp_path)
     assert report["alinasync"]["decompression"]["statut"] ==         "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
     assert report["alinasync"]["decompression"]["liaison_restauration"] ==         "RECU_RESTAURATION_LIE_PAR_SHA256"
+    sync = report["alinasync"]["synchronisation"]
+    assert sync["statut"] == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
+    assert sync["liaison_synchronisation"] == "RECU_SYNC_COMPATIBLE_CATALOGUE_INVENTAIRE_ET_REÇUS"
+    assert sync["l2_statut"] == "STALE_OR_INCOMPLETE"
+    assert sync["l2_scope_complete"] is False
+
+    sync_payload = json.loads(sync_path.read_text(encoding="utf-8"))
+    sync_payload["restore_report_sha256"] = hashlib.sha256(restore_path.read_bytes()).hexdigest()
+    sync_payload["unpack_report_sha256"] = hashlib.sha256(unpack_path.read_bytes()).hexdigest()
+    sync_path.write_text(json.dumps(sync_payload), encoding="utf-8")
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["synchronisation"]["liaison_synchronisation"] == "RECU_SYNC_LIE_PAR_SHA256"
+
+    sync_payload["restore_report_sha256"] = "0" * 64
+    sync_path.write_text(json.dumps(sync_payload), encoding="utf-8")
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["synchronisation"]["statut"] == "CHAINE_ALINASYNC_INVALIDE"
 
     restore_path.write_bytes(restore_path.read_bytes() + b" ")
     report = scl._inventaire_safe(tmp_path)

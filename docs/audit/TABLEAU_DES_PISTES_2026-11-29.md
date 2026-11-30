@@ -4,7 +4,7 @@ Une ligne par piste mesurée. PAPER uniquement, 100 USDC fictifs. Tous les chiff
 Règle commune : déclarée au registre avant la mesure ; suivi PAPER seulement si le gain net est positif avec t ≥ 3.
 Détail de chaque mesure : `docs/audit/AVANCEMENT_OBJECTIF.md` ; fichiers de résultats : `runtime/reports/copy_vault_quant_lab/facteurs_marche/`.
 
-**En une phrase : sur environ 85 pistes, aucune ne donne un avantage prouvé. Trois pistes modestes sont suivies en PAPER dans un compte unique, et une quatrième (choisir les leaders sur leur habileté à 24 h) est gelée pour un test en avant.**
+**En une phrase : sur environ 85 pistes, aucune ne donne un avantage prouvé. Trois pistes modestes sont suivies en PAPER dans un compte unique. La dernière piste ouverte (choisir les leaders sur leur habileté) a été jugée sur le long historique : négative.**
 
 ## Ce qui est suivi en PAPER (compte unique de 100 USDC)
 
@@ -45,7 +45,8 @@ HLP : pire mois connu −6,0 % (soit −2,4 USDC sur sa part), gain récent +0,0
 | 1 | Ordres en attente des leaders | Déjà rejeté par le labo le 24/11 | Rien |
 | 2, 66, 71 | TWAP annoncés | +8,6 bps (t 1,0), placebo +10,8 | Rien (un faux positif écarté) |
 | 41 | Copier quand l'écart achat-vente est bas (écart réel) | −9 bps sous la médiane du coin, −5 au-dessus | Rien |
-| 99 et suivantes | Vraie dispersion d'habileté entre leaders | 4 h : 5,5 bps, aucun au-dessus du coût ; **24 h : 18 bps, 6 leaders au-dessus du coût**, tenue non prouvée (t 1,1) | **Ouverte : test en avant gelé le 29/11, jugement après 30 jours** |
+| 99 et suivantes | Vraie dispersion d'habileté entre leaders | 4 h : 5,5 bps, aucun au-dessus du coût ; **24 h : 18 bps, 6 leaders au-dessus du coût**, tenue non prouvée (t 1,1) | Jugée sur le long historique, ligne suivante |
+| 7 | **Recopier chaque jour les positions des meilleurs leaders, en marche avant (753 jours)** | Meilleur quart ~~−10,7 bps par jour (−3,20 USDC par mois sur 100) ; pire quart +0,2~~ **corrigé le 30/11 : −5,2 bps par jour (−1,55 USDC par mois), pire quart −2,3** (le tri retombait sur l'ordre du fichier quand toutes les notes étaient égales) | **Close : les mieux notés font ensuite pire** |
 
 ## Choisir des vaults
 
@@ -79,8 +80,46 @@ HLP : pire mois connu −6,0 % (soit −2,4 USDC sur sa part), gain récent +0,0
 | 82 | Portage : quels coins, quand changer | Règle gelée 7,3 % par an sur 52 semaines ; rotation sur 7 jours 5,4 % | On garde la règle gelée |
 | 114 | Coût par coin et par heure | 15 coins sous 2 bps ; l'heure ne change presque rien | Utile : liste blanche de coins |
 
+## Hors copie de vaults (autorisé par Florent le 29/11)
+
+| N° | Piste | Chiffre clé | Verdict |
+|---|---|---|---|
+| 83 | Funding entre Hyperliquid et Binance, petits coins en tension | Une semaine : +198 bps sur 5 coins. **Rejoué sur deux ans (30/11, 173 contrats, archive officielle Binance)** : +10,2 bps par semaine, t = 2,81 ; 2024 +12,7, 2025 +23,3, **2026 −6,1** ; tous les candidats −0,8 bps | **CLOSE : critère déclaré non atteint** (t < 3 et 2026 négatif) ; ≈ 0,44 USDC par mois sur 100 en moyenne, négatif cette année |
+| 83 | Même chose sur les grands coins | Écart de 0 à 5 % par an | Rien |
+| — | Levier sur la jambe vendeuse du portage | 3,7 % → 4,9 % par an sur le capital | Petit gain, risque de liquidation à surveiller |
+| 86-89 | Contrats d'actions d'Hyperliquid : funding payé par les acheteurs | 13,8 % par an en semaine, 3,3 % le week-end (131 marchés) | Rendement possible ≈ 10 % par an en vendant le contrat face à la vraie action ; demande un compte de Bourse ; pas encore rejoué avec les prix |
+| 58, 17 | Volume inhabituel ; flux des 15 minutes avant la décision d'un leader | −49 bps ; −28 bps | Rien |
+
 ## Ce que la journée a appris, en trois lignes
 
 1. **Le coût décide de tout.** Les effets réels trouvés (retour après une poussée, retour vers l'oracle) font 5 à 15 bps ; un aller-retour coûte 11 bps sur les meilleurs coins et 30 à 60 sur les autres.
 2. **Trois faux positifs ont été évités par un contrôle** : TWAP (+43 bps), ordres non servis (+56 bps), dépassements (+15 bps). Chaque fois, l'information utilisée n'était pas connue à l'entrée, ou le prix n'était pas un prix auquel on traite.
 3. **Le magasin de données existe** (`tools/magasin_barres.py`) : transactions, carnets à la minute et à la seconde, intérêt ouvert, écart avec Binance, sources externes rangées à part.
+
+
+## Ajouts du 30/11/2026
+
+| N° | Idée | Résultat mesuré | Verdict |
+|---|---|---|---|
+| 30, 104 | Leaders notés sur gain rapporté à la pire journée | +0,5 bps/jour, t 0,05 | **Close** |
+| 31 | Leaders aux jours gagnants les plus fréquents | −10,3 bps/jour, t −0,98 | **Close** |
+| 33 | Écarter un leader qui change de coins | −4,1 bps/jour, t −0,44 | **Close** |
+| 34 | Un seul leader par groupe corrélé | −5,4 bps/jour, t −0,62 | **Close** |
+| 103 | Les plus gros comptes | **−23,3 bps/jour, t −2,22** : nettement pire que les autres | **Close** |
+| 51 | HLP selon le jour de la semaine | 22 journées quotidiennes seulement | **Il faut plus de données** (≥ 90 j, fin février 2027) |
+| 85 | Fermeture d'office de la jambe courte du portage | 3 cas en 14 mois, tous le 10/10/2025, aucun sur HYPE/ZEC/BTC/ETH | **Close** : risque rare, coût borné ; recouvrir aussitôt |
+| 44 | Chaque mois, HLP ou les vaults réguliers selon les 3 derniers mois | +1,08 %/mois (t 2,65) contre **HLP seul +1,28 %/mois (t 3,65)** sur 31 mois | **Close** : HLP seul fait mieux |
+| 47 | Vaults calmes contre vaults agités | calmes −1,02 %/mois, agités −7,96 %/mois | **Close** : les calmes perdent aussi (fuir les agités, déjà dans la règle) |
+| 50 | Vaults actifs sur les nouveaux marchés | 2 mois exploitables seulement | **Non concluant** |
+| 46 | Vaults où le leader a beaucoup de son propre argent | la part du leader n'est pas collectée (seule sa commission l'est) | **Non mesurable** sans changer la collecte |
+| 83 bis | **Écart de funding Hyperliquid–Binance en position FIXE, 10 grandes cryptos** | **+6,7 bps/semaine, t 5,42**, 87 % de semaines gagnantes ; 2024 +8,2, 2025 +10,0, 2026 +2,1 ; BTC+ETH +7,6 (t 7,95) | **Critère déclaré atteint : suivi PAPER gelé** (petit : ≈ 3,5 %/an ; compte Binance nécessaire) |
+| Labo 22 | Copier quand le leader avait déjà une forte position (≥ 20 % du vault) | suivre 4 h −2,7 bps (t −0,37) ; contrer 4 h −20,8 | **Close** |
+| Labo 21 | Copier quand le leader a des ordres en attente dans le même sens | suivre 24 h −129,9 (t −2,01) ; contrer 24 h +102 (t 1,58, 16 j) | **Close** (trop peu de jours) |
+| Labo 19 | Copier après plus de 50 000 $ de liquidations sur le coin dans l'heure | suivre 24 h +130 (t 1,39, 13 j) | **Close** pour l'instant ; à revoir avec plus de jours |
+| 77 | Indicateur de stress des carnets | heure calme + carnets élargis → heure suivante 103,5 bps contre 62,6 (t 3,55) | **Validé comme alerte de risque** (pas un gain) |
+| Labo 49 | Recherche automatique de signaux (8 signaux, procédure déclarée) | aucun signal à \|t\| ≥ 3 sur 12 jours de choix | **Aucun candidat** |
+| 86 | Dérive du week-end sur les contrats d'actions (suivre ou contrer, dimanche 22 h → lundi 15 h UTC) | 1 seul week-end complet (13-16/11, 56 contrats) : suivre +263 bps net | **Il faut plus de données** |
+| 87 | Suivre les vrais contrats à terme américains à leur réouverture | nos relevés n'ont pas les contrats à terme du CME | **Non mesurable** sans source externe |
+| 89 | Écart après des résultats d'entreprise hors séance | il faut le calendrier des résultats | **Non mesurable** sans source externe |
+| Labo 25 | Copie en ordres passifs : plafond (aucun coût agressif, 1,5 bps par côté, toujours servie) | 4 h : +1,3 bps (t 0,6) ; 12 h : −3,0 ; 24 h : +1,9 (t 0,4) ; 48 h : −3,3 — 110 jours | **Close** : même gratuite, elle ne rend pas la copie rentable |
+| Chantier 7 | Décroissance de l'avantage du leader après notre entrée (corrigée le 30/11 : l'instant n'est plus pris pour un prix) | avant notre entrée : −11,1 bps (t −5,3) dans le sens du leader ; après : ≈ 0 à 5, 15, 30, 60 et 240 min (253 677 décisions, 35 jours) | **Close** : aucun horizon court ne couvre 12,4 bps de coût |

@@ -442,13 +442,17 @@ def _adapter():
 
 
 class _EtatFactice:
-    """Le minimum que `_portfolio_open_refusal` lit sur l'UiState."""
+    """Le minimum que `_portfolio_open_refusal` lit sur l'UiState.
 
-    def __init__(self, positions, equity=1000.0, ledger=None, realized=0.0):
+    30/11/2026 : capital = contrat PAPER (100 USD) et positions de 30 USD. Depuis le 28/11, la porte refuse tout autre
+    capital (PAPER_CAPITAL_CONTRACT_MISMATCH), plafonne l'exposition a la valeur du compte, et exige une photo de valeur
+    complete des qu'une position est ouverte (PAPER_EQUITY_UNAVAILABLE). Chaque garde reste testee comme avant."""
+
+    def __init__(self, positions, equity=100.0, ledger=None, realized=0.0):
         self.simulation_virtual_positions = positions
         self.simulation_starting_equity_usdt = equity
         self.simulation_ledger_events = ledger or []
-        self.simulation_realized_pnl_usdt = realized
+        self.simulation_realized_pnl_usdc = realized          # 30/11 : meme orthographe que le vrai etat (``_usdc``)
 
 
 def test_PREUVE_le_garde_fou_de_CORRELATION_est_appele_par_le_chemin_de_refus(monkeypatch):
@@ -466,16 +470,20 @@ def test_PREUVE_le_garde_fou_de_CORRELATION_est_appele_par_le_chemin_de_refus(mo
     monkeypatch.setenv("HYPERSMART_MAX_NET_EXPOSURE_PCT", "100000")
     monkeypatch.setenv("HYPERSMART_MAX_COIN_EXPOSURE_PCT", "100000")
     monkeypatch.setenv("HYPERSMART_MAX_TRADES_PER_DAY", "0")      # 0 = pas de plafond
-    monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "80")   # 80 % de 1000 = 800 $
+    monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "80")   # 80 % de 100 = 80 $ ; 3 x 30 = 90 $ le depasse
 
     positions = {
-        "w|SOL|short": {"coin": "SOL", "side": "short", "notional_usdt": 500.0},
-        "w|AVAX|short": {"coin": "AVAX", "side": "short", "notional_usdt": 500.0},
+        "w|SOL|short": {"coin": "SOL", "side": "short", "notional_usdt": 30.0},
+        "w|AVAX|short": {"coin": "AVAX", "side": "short", "notional_usdt": 30.0},
     }
-    etat = _EtatFactice(positions, equity=1000.0)
+    etat = _EtatFactice(positions, equity=100.0)
+    maintenant = 1_796_000_000_000
+    photo = {"timestamp_ms": maintenant, "current_equity_usdt": 100.0, "open_exposure_usdt": 60.0, "marks_used": 2, "marks_missing": 0,
+             "positions": [{"market_mark_available": True, "pnl_accounting_status": "STRICT_ROUND_TRIP_COSTS_KNOWN",
+                            "unrealized_pnl_usdc": 0.0} for _ in positions]}
 
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="NEAR", side="short", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="NEAR", side="short", strategy_mode="", current_ms=maintenant, equity_snapshot=photo,
     )
     assert raison.startswith("CORR_"), (
         "le garde-fou de correlation n'a PAS ete appele (ou n'a pas mordu) : raison=%r. "
@@ -489,7 +497,7 @@ def test_le_garde_fou_de_correlation_LAISSE_PASSER_un_pari_non_correle(monkeypat
     Un garde-fou qui refuse TOUT est pire qu'un garde-fou absent : il rend un PnL de zero et
     on croit etre prudent. C'est le bug « 0 trade GARANTI par arithmetique » du 11/07, et le
     defaut d'usine de ce module (`max_group_net_exposure_usdt = 120 $`) l'aurait rejoue :
-    notre notionnel est de 500 $ par trade, donc UNE position l'aurait deja depasse.
+    notre notionnel est de 30 $ par trade, donc UNE position l'aurait deja depasse.
     """
     fpa = _adapter()
     monkeypatch.setenv("HYPERSMART_MAX_OPEN_POSITIONS", "50")
@@ -499,12 +507,12 @@ def test_le_garde_fou_de_correlation_LAISSE_PASSER_un_pari_non_correle(monkeypat
     monkeypatch.setenv("HYPERSMART_MAX_TRADES_PER_DAY", "0")
     monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "80")
 
-    etat = _EtatFactice({}, equity=1000.0)
+    etat = _EtatFactice({}, equity=100.0)
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="long", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="long", strategy_mode="",
     )
     assert raison == "", (
-        "une PREMIERE position de 500 $ sur un portefeuille VIDE a ete refusee (%r). "
+        "une PREMIERE position de 30 $ sur un portefeuille VIDE a ete refusee (%r). "
         "Le garde-fou refuserait 100 %% des entrees : c'est une porte morte, pas une protection."
         % raison
     )
@@ -528,10 +536,10 @@ def test_PREUVE_le_budget_de_trades_est_appele_par_le_chemin_de_refus(monkeypatc
 
     maintenant_ms = int(_t.time() * 1000)
     ledger = [{"event": "OPEN", "ts_ms": maintenant_ms} for _ in range(2)]
-    etat = _EtatFactice({}, equity=1000.0, ledger=ledger)
+    etat = _EtatFactice({}, equity=100.0, ledger=ledger)
 
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="long", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="long", strategy_mode="",
     )
     assert raison.startswith("TRADE_BUDGET_"), (
         "le budget de trades n'a PAS ete appele : raison=%r (2 ouvertures aujourd'hui, "
@@ -554,10 +562,10 @@ def test_le_budget_de_trades_ne_compte_QUE_les_ouvertures_DU_JOUR(monkeypatch):
 
     hier_ms = int((_t.time() - 2 * 86_400) * 1000)
     ledger = [{"event": "OPEN", "ts_ms": hier_ms} for _ in range(9)]
-    etat = _EtatFactice({}, equity=1000.0, ledger=ledger)
+    etat = _EtatFactice({}, equity=100.0, ledger=ledger)
 
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="long", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="long", strategy_mode="",
     )
     assert raison == "", "les ouvertures d'avant-hier bloquent aujourd'hui : %r" % raison
 
@@ -572,9 +580,9 @@ def test_un_sens_indechiffrable_bloque_fail_closed(monkeypatch):
     monkeypatch.setenv("HYPERSMART_MAX_GROUP_NET_EXPOSURE_PCT", "80")
     monkeypatch.setenv("HYPERSMART_MAX_TRADES_PER_DAY", "0")
 
-    etat = _EtatFactice({}, equity=1000.0)
+    etat = _EtatFactice({}, equity=100.0)
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="???", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="???", strategy_mode="",
     )
     assert raison == "INVALID_EXPOSURE_SIDE"
     assert fpa._normaliser_sens("buy") == "LONG"
@@ -617,9 +625,9 @@ def test_PREUVE_une_structure_de_sortie_a_PERTE_GARANTIE_est_REFUSEE(monkeypatch
     fpa = _adapter()
     _env_barrieres(monkeypatch, tp="30", sl="40", cout="12")     # -> breakeven 74 %
 
-    etat = _EtatFactice({}, equity=1000.0)
+    etat = _EtatFactice({}, equity=100.0)
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="long", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="long", strategy_mode="",
     )
     assert raison.startswith("BARRIERS_BREAKEVEN_WINRATE_IMPOSSIBLE"), (
         "une structure de sortie exigeant 74 %% de winrate a ete ACCEPTEE : raison=%r. "
@@ -638,9 +646,9 @@ def test_la_CONFIG_REELLE_DU_LANCEUR_passe_le_garde_fou(monkeypatch):
     fpa = _adapter()
     _env_barrieres(monkeypatch, tp="110", sl="60", cout="12")    # -> breakeven 42 %
 
-    etat = _EtatFactice({}, equity=1000.0)
+    etat = _EtatFactice({}, equity=100.0)
     raison = fpa._portfolio_open_refusal(
-        etat, new_notional_usdt=500.0, coin="BTC", side="long", strategy_mode="",
+        etat, new_notional_usdt=30.0, coin="BTC", side="long", strategy_mode="",
     )
     assert raison == "", (
         "la config REELLE du lanceur (TP=110/SL=60, breakeven 42 %%) a ete refusee : %r. "
@@ -687,12 +695,15 @@ def test_le_compte_tombe_juste():
                  vivant). `journal` passe de TOMBE a BRANCHE : le carry y ecrit ses OPEN/CLOSE
                  -> paper_trading tombe de 10 a 9. Ces nombres sont un CLIQUET : on les met a
                  jour quand on DECIDE, jamais pour faire taire un test.
+    2026-11-30 : +1 tombe paper_trading (cross_venue_execution, realisme d'execution appele seulement
+                 par l'etage de recherche mega_cablage.cross_venue_paper_stage) -> 10 ; total 46.
+                 Decision ecrite dans tombstones.py, avec l'accord de Florent (« Oui, tout »).
     """
     # 2026-11-10: the duplicate CopyVault audit helper was explicitly buried.
     assert "copy_vault_safety_controls" in modules_enterres("risk")
     assert len(modules_enterres("risk")) == 29
-    assert len(modules_enterres("paper_trading")) == 9
+    assert len(modules_enterres("paper_trading")) == 10
     assert len(modules_enterres("exits")) == 7
-    assert len(TOMBES) == 45, "attendu 45 tombes au total, trouve %d" % len(TOMBES)
+    assert len(TOMBES) == 46, "attendu 46 tombes au total, trouve %d" % len(TOMBES)
     assert len(BRANCHES) == 4, "attendu 4 branchements, trouve %d" % len(BRANCHES)
     assert len(modules_enterres() & modules_branches()) == 0, "un module ne peut pas etre les deux"

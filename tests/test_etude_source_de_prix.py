@@ -99,7 +99,8 @@ def test_le_CLI_ne_RENIFLE_plus_la_ligne_de_commande():
 
     # On inspecte le DISPATCH, pas tout le module : le docstring du correctif cite volontairement
     # la ligne fautive, et un test qui confond la prose et le code n'atteste rien.
-    dispatch = inspect.getsource(EC.main)
+    # 30/11/2026 : le dispatch vit dans ``_main`` ; ``main`` ne fait que l'envelopper (arret propre si la memoire manque)
+    dispatch = inspect.getsource(getattr(EC, "_main", EC.main))
     assert '"--prix" in (argv or sys.argv)' not in dispatch, (
         "la provenance des prix ne doit pas dependre de la presence d'un argument")
     assert dispatch.count("price=args.prix") >= 2, (

@@ -281,6 +281,25 @@ def _fills_parser_fingerprint(version: str, numpy_version: str, pandas_version: 
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+class MemoireInsuffisante(RuntimeError):
+    """30/11/2026 : l'etude s'arrete PROPREMENT avant d'affamer les collecteurs (« ouvertures » chargeait 44,6 M de
+    fills et depassait la memoire de la machine). Rien n'est ecrit : les rapports ne s'ecrivent qu'a la fin."""
+
+
+def _garde_memoire(etape: str) -> None:
+    """Leve ``MemoireInsuffisante`` si la machine a moins de ``ALINA_RESERVE_MEMOIRE_GO`` Go libres (1,2 par defaut)."""
+    try:
+        import psutil
+
+        libre = psutil.virtual_memory().available / 1e9
+    except Exception:  # noqa: BLE001 -- sans mesure, on ne coupe pas
+        return
+    reserve = float(os.environ.get("ALINA_RESERVE_MEMOIRE_GO", "1.2"))
+    if libre < reserve:
+        raise MemoireInsuffisante(f"{etape} : {libre:.1f} Go libres < reserve {reserve:.1f} Go ; etude arretee proprement, "
+                                  "les collecteurs passent avant (rien n'a ete ecrit)")
+
+
 def load_fills(
     shards: list[dict[str, Any]], cache_dir: Path, workers: int, *, assumed_lag_ms: int | None = None
 ) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -296,6 +315,7 @@ def load_fills(
             frames.append(frame)
             for reason, count in shard_rejects.items():
                 rejects[reason] = rejects.get(reason, 0) + count
+            _garde_memoire("chargement des fills")
     if not frames:
         return pd.DataFrame(columns=list(cop.FILL_COLUMNS)), rejects
     return pd.concat(frames, ignore_index=True), rejects
@@ -1293,9 +1313,11 @@ def run_ouvertures(root: Path, *, lag_s: float, workers: int, write: bool = True
         raw, rejets_famille = load_fills(shards[famille], root / CACHE_DIR, workers, assumed_lag_ms=retard)
         dans = (raw["time"] >= debut_prix) & (raw["time"] <= fin_prix)
         raw = filtrer_observations_entre_bornes(raw, dans)
+        _garde_memoire(f"ouvertures, {famille} charges")
         prepare, rejets_preparation = cop.prepare_fills(raw, cop.CopiabilityConfig())
         del raw
         prepares.append(prepare)
+        _garde_memoire(f"ouvertures, {famille} prepares")
         for reason, count in (*rejets_famille.items(), *rejets_preparation.items()):
             rejects[reason] = rejects.get(reason, 0) + count
     # observé en direct (délai réel <= 5 min) ou reconstruit (instant d'observation supposé : fill + retard)
@@ -2322,6 +2344,14 @@ def _sortie_utf8() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except MemoireInsuffisante as exc:
+        print(f"[MEMOIRE] {exc}", flush=True)
+        return 3
+
+
+def _main(argv: list[str] | None = None) -> int:
     _sortie_utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=ROOT)

@@ -756,6 +756,53 @@ def _write_gzip(path: Path, row: dict) -> tuple[int, str]:
     return len(payload), hashlib.sha256(payload).hexdigest()
 
 
+def _write_current_certificate_index(root: Path) -> None:
+    catalog_path = root / "catalog" / "DATA_INDEX.json"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    safe_rows = [
+        row for row in catalog.get("shards", [])
+        if str(row.get("family") or "").startswith("copy_vault_")
+        and row.get("quality_status") == "SAFE"
+    ]
+    family_counts = Counter(str(row["family"]) for row in safe_rows)
+    family_bytes = Counter()
+    for row in safe_rows:
+        family_bytes[str(row["family"])] += int(row.get("bytes") or 0)
+    counts = dict(sorted(family_counts.items()))
+    total_bytes = sum(family_bytes.values())
+    safe_family_rows = {
+        family: {
+            "shards": count,
+            "octets": family_bytes[family],
+            "tailles_inconnues": 0,
+        }
+        for family, count in counts.items()
+    }
+    safe_cloud = {
+        "present": True,
+        "catalogue_statut": "PARTITIONS_VERIFIEES",
+        "catalog_sha256": hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
+        "catalogue_lignes_verifiees": len(catalog.get("shards", [])),
+        "catalogue_safe_shards": len(safe_rows),
+        "catalogue_safe_octets_logiques": total_bytes,
+        "catalogue_safe_tailles_inconnues": 0,
+        "catalogue_safe_par_famille": safe_family_rows,
+        "shards_safe": len(safe_rows),
+        "par_famille": counts,
+        "copy_vault": {
+            "shards_safe": len(safe_rows),
+            "octets_logiques": total_bytes,
+            "par_famille": counts,
+        },
+    }
+    path = root / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schema": "hypersmart.coffre_certifie.index.v1",
+        "tiers": {"SAFE_CLOUD": safe_cloud},
+    }), encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     "bids,asks",
     [
@@ -1163,6 +1210,7 @@ def test_campagne_e2e_materialisee_separe_snapshot_historique_du_flux_live(
             for row in rows
         ],
     }), encoding="utf-8")
+    _write_current_certificate_index(recovery.parents[2])
 
     workspace = tmp_path / "workspace"
     manifest = materialize_safe_workspace(recovery, workspace)
@@ -1292,6 +1340,7 @@ def test_safe_hash_cache_never_accepts_one_byte_mutation(tmp_path: Path) -> None
             "sha256": sha,
         }],
     }), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
 
     selected, first_audit = local_lab._verified_assets(recovery)
     assert len(selected) == 1
@@ -1316,6 +1365,155 @@ def test_safe_hash_cache_never_accepts_one_byte_mutation(tmp_path: Path) -> None
         "dataset_id": dataset_id,
         "reason": "LOCAL_SIZE_OR_SHA256_MISMATCH",
     }]
+
+
+def test_verified_assets_rejects_catalog_without_current_certificate_index(tmp_path: Path) -> None:
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    (recovery / "usable" / "shards").mkdir(parents=True)
+    catalog_file = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog_file.parent.mkdir(parents=True)
+    catalog_file.write_text(json.dumps({
+        "schema": "alina.data_index.v2",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "shards": [],
+    }), encoding="utf-8")
+
+    assets, audit = local_lab._verified_assets(recovery)
+
+    assert assets == []
+    assert audit["status"] == "UNMEASURABLE"
+    assert audit["reason"] == "CERTIFICATE_INDEX_MISSING"
+
+
+@pytest.mark.parametrize(
+    ("corruption", "expected_reason"),
+    [
+        ("catalog_sha256", "CERTIFICATE_INDEX_NOT_BOUND_TO_ACTIVE_CATALOG"),
+        ("copy_vault_count", "CERTIFICATE_COPY_VAULT_COUNTS_MISMATCH"),
+    ],
+)
+def test_verified_assets_rejects_stale_or_inconsistent_certificate_index(
+    tmp_path: Path, corruption: str, expected_reason: str,
+) -> None:
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    (recovery / "usable" / "shards").mkdir(parents=True)
+    catalog_file = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog_file.parent.mkdir(parents=True)
+    catalog_file.write_text(json.dumps({
+        "schema": "alina.data_index.v2",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "shards": [{
+            "dataset_id": "cv-certificate-test",
+            "family": "copy_vault_l2",
+            "quality_status": "SAFE",
+            "bytes": 1,
+            "sha256": "a" * 64,
+        }],
+    }), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
+    certificate_path = tmp_path / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json"
+    certificate = json.loads(certificate_path.read_text(encoding="utf-8"))
+    safe_cloud = certificate["tiers"]["SAFE_CLOUD"]
+    if corruption == "catalog_sha256":
+        safe_cloud["catalog_sha256"] = "0" * 64
+    else:
+        safe_cloud["copy_vault"]["shards_safe"] = 0
+    certificate_path.write_text(json.dumps(certificate), encoding="utf-8")
+
+    assets, audit = local_lab._verified_assets(recovery)
+
+    assert assets == []
+    assert audit["status"] == "UNMEASURABLE"
+    assert audit["reason"] == expected_reason
+
+
+def test_auxiliary_safe_shards_are_hashed_but_never_admitted_as_pnl_inputs(
+    tmp_path: Path,
+) -> None:
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    asset_name = "positions.jsonl.gz"
+    tag = "release-positions"
+    dataset_id = "cv-positions-test"
+    shard = recovery / "usable" / "shards" / tag / asset_name
+    size, sha = _write_gzip(shard, {
+        "read_only": True,
+        "real_execution": False,
+        "received_ts_ms": 2_000,
+    })
+    manifest_path = "datasets/safe/cv-positions-test.manifest.json"
+    manifest = {
+        "schema": "alina.shard_manifest.v2",
+        "quality_status": "SAFE",
+        "replay_compatible": False,
+        "asset_verified": True,
+        "validation_allowed": True,
+        "proof_of_pnl_allowed": False,
+        "dataset_id": dataset_id,
+        "family": "copy_vault_positions",
+        "release_tag": tag,
+        "release_asset": asset_name,
+        "bytes": size,
+        "sha256": sha,
+        "provenance": {
+            "transports": ["https"],
+            "historical_only": True,
+            "forward_evidence_allowed": False,
+        },
+    }
+    manifest_file = tmp_path / manifest_path
+    manifest_file.parent.mkdir(parents=True)
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+    catalog_file = tmp_path / "catalog" / "DATA_INDEX.json"
+    catalog_file.parent.mkdir(parents=True)
+    catalog_file.write_text(json.dumps({
+        "schema": "alina.data_index.v2",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "shards": [{
+            "dataset_id": dataset_id,
+            "family": "copy_vault_positions",
+            "quality_status": "SAFE",
+            "replay_compatible": False,
+            "validation_allowed": True,
+            "release_tag": tag,
+            "release_asset": asset_name,
+            "manifest_path": manifest_path,
+            "bytes": size,
+            "sha256": sha,
+        }],
+    }), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
+
+    selected, audit = local_lab._verified_assets(recovery)
+
+    assert selected == []
+    assert audit["status"] == "SAFE_COMPLETE", (
+        audit.get("reason"), audit.get("rejected_sample"), audit.get("missing_sample"),
+        audit.get("verified_auxiliary_shards"), audit.get("expected_auxiliary_shards"),
+    )
+    assert audit["expected_safe_shards"] == 0
+    assert audit["expected_catalog_safe_shards"] == 1
+    assert audit["verified_catalog_safe_shards"] == 1
+    assert audit["verified_safe_shards"] == 0
+    assert audit["verified_replay_safe_shards"] == 0
+    assert audit["verified_auxiliary_shards"] == 1
+    auxiliary_inventory = audit[
+        "safe_copy_vault_shards_not_used_for_pnl_inventory_by_family"
+    ]["copy_vault_positions"]
+    assert auxiliary_inventory["local_files_missing"] == 0
+    assert auxiliary_inventory["local_files_present_unverified"] == 0
+    assert auxiliary_inventory["local_files_sha256_verified"] == 1
+    assert audit["safe_copy_vault_shards_not_used_for_pnl_reason_by_family"] == {
+        "copy_vault_positions": "RECEIVE_TIME_HTTP_SNAPSHOT_NOT_PER_FILL_PNL_INPUT",
+    }
+
+    damaged = bytearray(shard.read_bytes())
+    damaged[len(damaged) // 2] ^= 1
+    shard.write_bytes(damaged)
+    rejected, damaged_audit = local_lab._verified_assets(recovery)
+    assert rejected == []
+    assert damaged_audit["status"] == "SAFE_PARTIAL"
+    assert damaged_audit["verified_auxiliary_shards"] == 0
+    assert damaged_audit["rejected_count"] == 1
 
 
 def test_auxiliary_safe_inventory_distinguishes_local_presence_from_hash_verification(
@@ -1352,6 +1550,34 @@ def test_auxiliary_safe_inventory_distinguishes_local_presence_from_hash_verific
             "local_files_unsafe": 0,
         },
     }
+
+
+def test_auxiliary_safe_inventory_uses_windows_long_path_adapter(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    recovery = tmp_path / "runtime" / "recovery" / "full"
+    path = recovery / "usable" / "shards" / "release" / "positions.jsonl.gz"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"verified by the later exact-hash pass")
+    calls: list[Path] = []
+    original = local_lab._windows_io_path
+
+    def observe_windows_path(value: Path) -> Path:
+        calls.append(Path(value))
+        return original(Path(value))
+
+    monkeypatch.setattr(local_lab, "_windows_io_path", observe_windows_path)
+    inventory = local_lab._copy_vault_auxiliary_inventory(
+        [{
+            "family": "copy_vault_positions", "quality_status": "SAFE",
+            "release_tag": "release", "release_asset": "positions.jsonl.gz",
+        }],
+        recovery,
+    )
+
+    assert calls == [path]
+    assert inventory["copy_vault_positions"]["local_files_present_unverified"] == 1
+    assert inventory["copy_vault_positions"]["local_files_missing"] == 0
 
 
 def test_local_campaign_explains_insufficient_signal_days_before_search(
@@ -1750,6 +1976,7 @@ def test_materialize_safe_workspace_unwraps_verified_copy_vault_assets(
     catalog_file = tmp_path / "catalog" / "DATA_INDEX.json"
     catalog_file.parent.mkdir(parents=True, exist_ok=True)
     catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
     report = {
         "status": report_status,
         "request_audit_status": "COMPLETE",
@@ -1840,6 +2067,7 @@ def test_materialize_safe_workspace_unwraps_verified_copy_vault_assets(
 
     catalog["shards"][0].pop("validation_allowed")
     catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
     selected, catalog_fallback_audit = local_lab._verified_assets(recovery)
     assert len(selected) == 2
     assert catalog_fallback_audit["rejected_count"] == 0
@@ -1847,6 +2075,7 @@ def test_materialize_safe_workspace_unwraps_verified_copy_vault_assets(
 
     catalog["shards"][0]["validation_allowed"] = False
     catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
     selected, explicit_catalog_denial = local_lab._verified_assets(recovery)
     assert len(selected) == 1
     assert explicit_catalog_denial["rejected_count"] == 1
@@ -1857,6 +2086,7 @@ def test_materialize_safe_workspace_unwraps_verified_copy_vault_assets(
 
     catalog["shards"][0]["validation_allowed"] = True
     catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    _write_current_certificate_index(tmp_path)
     manifest.pop("validation_allowed")
     manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
     selected, rejected_manifest_audit = local_lab._verified_assets(recovery)

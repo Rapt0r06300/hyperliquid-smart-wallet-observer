@@ -188,12 +188,90 @@ def remapper(partie: Mapping[str, np.ndarray], codes: Codes, *, depuis_ms: int |
 COLONNES_GROUPE = ("unit", "coin", "signe", "action", "t", "usd", "tid", "obs", "crossed")
 
 
+# =========================================================================== cloture observee (30/11/2026)
+# Le juge n'admet une decision en preuve directe que si sa CLOTURE a ete observee (``aggregation_closed_at_ms``) :
+# rien ne l'ecrivait, la population de preuve etait vide. La seule preuve honnete qu'aucun fill n'a rejoint le groupe
+# dans les ``gap_ms`` suivant son dernier fill est un releve REST COMPLET du leader (``userFillsByTime``, pagination
+# complete) dont la fenetre couvre [dernier fill, dernier fill + gap_ms] : ce releve rend TOUS les fills de cette
+# periode. La cloture est connue a la fin de la fenetre (l'instant du releve), jamais avant. Le collecteur ecrit la
+# fenetre sur chaque fill depuis le 29/11 (``poll_window_start_ms`` / ``poll_window_end_ms``) ; les releves sans fill
+# ne laissent aucune trace : la cloture prouvee peut donc etre plus TARDIVE que la vraie, jamais plus precoce.
+
+def _entier(valeur: Any) -> int | None:
+    if isinstance(valeur, bool) or valeur is None:
+        return None
+    try:
+        return int(str(valeur).strip())
+    except ValueError:
+        return None
+
+
+def fenetres_depuis_lignes(lignes: Iterable[Mapping[str, Any]]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Fenetres de releve COMPLETES par vault : (debuts, fins) triees par fin croissante, doublons fusionnes."""
+    par_vault: dict[str, set[tuple[int, int]]] = {}
+    for r in lignes:
+        if not isinstance(r, Mapping) or str(r.get("poll_pagination_complete")).strip().lower() != "true":
+            continue
+        debut, fin = _entier(r.get("poll_window_start_ms")), _entier(r.get("poll_window_end_ms"))
+        vault = str(r.get("vault") or "").strip().lower()
+        if not vault or debut is None or fin is None or debut <= 0 or fin <= debut:
+            continue
+        par_vault.setdefault(vault, set()).add((debut, fin))
+    return {v: _trier(s) for v, s in par_vault.items()}
+
+
+def _trier(paires: Iterable[tuple[int, int]]) -> tuple[np.ndarray, np.ndarray]:
+    ordre = sorted(set(paires), key=lambda x: (x[1], x[0]))
+    return (np.array([d for d, _ in ordre], dtype=np.int64), np.array([f for _, f in ordre], dtype=np.int64))
+
+
+def fusionner_fenetres(morceaux: Iterable[Mapping[str, tuple[np.ndarray, np.ndarray]]]
+                       ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Reunit les fenetres de plusieurs shards (un meme releve peut apparaitre dans deux shards)."""
+    par_vault: dict[str, set[tuple[int, int]]] = {}
+    for m in morceaux:
+        for v, (debut, fin) in m.items():
+            par_vault.setdefault(str(v).lower(), set()).update(zip(debut.tolist(), fin.tolist()))
+    return {v: _trier(s) for v, s in par_vault.items()}
+
+
+def clotures_observees(unite: np.ndarray, t_last: np.ndarray,
+                       fenetres_par_unite: Mapping[int, tuple[np.ndarray, np.ndarray]], gap_ms: int,
+                       *, essais: int = 16) -> np.ndarray:
+    """Instant de cloture OBSERVEE de chaque decision (-1 si aucune preuve) : la plus petite fin de fenetre >= dernier
+    fill + gap_ms parmi les fenetres qui commencent au plus tard au dernier fill. Au-dela de ``essais`` fenetres
+    candidates, on renonce (prudent : pas de cloture, jamais une cloture inventee)."""
+    sortie = np.full(np.asarray(unite).size, -1, dtype=np.int64)
+    for code, (debut, fin) in fenetres_par_unite.items():
+        m = np.flatnonzero(unite == code)
+        if not m.size or not fin.size:
+            continue
+        dernier = t_last[m].astype(np.int64)
+        j = np.searchsorted(fin, dernier + int(gap_ms), "left")
+        res = np.full(m.size, -1, dtype=np.int64)
+        reste = np.ones(m.size, dtype=bool)
+        for k in range(essais):
+            jj = j + k
+            dans = reste & (jj < fin.size)
+            if not dans.any():
+                break
+            jc = np.minimum(jj, fin.size - 1)
+            couvre = dans & (debut[jc] <= dernier)
+            res[couvre] = fin[jc][couvre]
+            reste &= ~couvre
+        sortie[m] = res
+    return sortie
+
+
 def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, entree_suivi_ms: Mapping[str, int],
-                              config: D.DecouverteConfig | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Colonnes d'un groupe -> decisions (le dictionnaire est CONSOMME colonne par colonne pour borner la memoire)."""
+                              config: D.DecouverteConfig | None = None,
+                              fenetres: Mapping[str, tuple[np.ndarray, np.ndarray]] | None = None,
+                              ) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Colonnes d'un groupe -> decisions (le dictionnaire est CONSOMME colonne par colonne pour borner la memoire).
+    ``fenetres`` (vault -> debuts, fins des releves REST complets) : produit la cloture observee de chaque decision."""
     config = config or D.DecouverteConfig()
     rejets: dict[str, int] = {}
-    sortie = [*D.COLONNES_DECISIONS, "obs", "crossed", "observe_en_direct"]
+    sortie = [*D.COLONNES_DECISIONS, "obs", "crossed", "observe_en_direct", "aggregation_closed_at_ms"]
     if not colonnes or not len(colonnes.get("t", ())):
         return pd.DataFrame(columns=sortie), rejets
     u, tid = colonnes.pop("unit").astype(np.int64), colonnes.pop("tid")
@@ -240,6 +318,15 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
     # seule une clôture effectivement observée peut autoriser la validation directe.
     delai = max(0, int(config.retard_observation_ms))
     t_available = np.maximum(obs_max, t_last + config.gap_ms + delai).astype(np.int64)
+    cloture = np.full(t_last.size, -1, dtype=np.int64)
+    if fenetres:
+        par_code = {codes.index_vault[str(v).lower()]: f for v, f in fenetres.items()
+                    if str(v).lower() in codes.index_vault}
+        cloture = clotures_observees(u[p], t_last, par_code, config.gap_ms)
+    # cloture observee : la decision est disponible a la cloture (ou a la reception du dernier fill si elle est
+    # posterieure), plus a l'estimation « dernier fill + gap + retard suppose »
+    t_available = np.where(cloture > 0, np.maximum(obs_max, cloture), t_available).astype(np.int64)
+    rejets["cloture_observee"] = int((cloture > 0).sum())
     vaults, noms_coins = np.array(codes.vaults, dtype=object), np.array(codes.coins, dtype=object)
     croise = crossed[p].astype(float)
     croise[croise < 0] = np.nan
@@ -248,6 +335,7 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
         "action": np.array(D.ACTIONS, dtype=object)[action[p]], "t0": t[p], "t_last": t_last,
         "t_available": t_available, "notional": np.bincount(ident, weights=usd), "n_fills": n_fills,
         "obs": obs_groupe, "crossed": croise, "observe_en_direct": direct_group,
+        "aggregation_closed_at_ms": cloture,
     })
     petites = dec["notional"] < config.min_decision_usd
     rejets["decision_sous_le_seuil"] = int(petites.sum())
@@ -258,7 +346,9 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
 
 def decisions_depuis_parties(parties: Iterable[Mapping[str, np.ndarray]], vaults: Iterable[str], *,
                              entree_suivi_ms: Mapping[str, int], depuis_ms: int | None = None,
-                             config: D.DecouverteConfig | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
+                             config: D.DecouverteConfig | None = None,
+                             fenetres: Mapping[str, tuple[np.ndarray, np.ndarray]] | None = None,
+                             ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Raccourci pour UN groupe : remappe chaque partie compacte, reunit, puis rend les decisions."""
     codes = Codes(vaults)
     listes: dict[str, list[np.ndarray]] = {c: [] for c in COLONNES_GROUPE}
@@ -268,12 +358,13 @@ def decisions_depuis_parties(parties: Iterable[Mapping[str, np.ndarray]], vaults
             for c in COLONNES_GROUPE:
                 listes[c].append(r[c])
     if not listes["t"]:
-        return decisions_depuis_colonnes({}, codes, entree_suivi_ms=entree_suivi_ms, config=config)
+        return decisions_depuis_colonnes({}, codes, entree_suivi_ms=entree_suivi_ms, config=config, fenetres=fenetres)
     reunies = {}
     for c in COLONNES_GROUPE:
         reunies[c] = np.concatenate(listes.pop(c))
-    return decisions_depuis_colonnes(reunies, codes, entree_suivi_ms=entree_suivi_ms, config=config)
+    return decisions_depuis_colonnes(reunies, codes, entree_suivi_ms=entree_suivi_ms, config=config, fenetres=fenetres)
 
 
 __all__ = ["COLONNES", "COLONNES_GROUPE", "Codes", "MAX_DELAI_OBSERVATION_DIRECTE_MS", "VERSION_COMPACT", "action_du_fill",
-           "compacter_cadre", "compacter_episodes", "decisions_depuis_colonnes", "decisions_depuis_parties", "remapper"]
+           "clotures_observees", "compacter_cadre", "compacter_episodes", "decisions_depuis_colonnes",
+           "decisions_depuis_parties", "fenetres_depuis_lignes", "fusionner_fenetres", "remapper"]

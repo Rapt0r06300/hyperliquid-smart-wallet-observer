@@ -341,6 +341,22 @@ def test_catalogue_safe_complet_verifie_toutes_les_partitions_et_identites(tmp_p
     assert catalogue.is_file()
 
 
+def test_recensement_annonce_immediatement_le_parcours_local(tmp_path):
+    progress = []
+
+    R.recenser(tmp_path, progress_callback=progress.append)
+
+    parcours = [item for item in progress if item.get("stage") == "PARCOURS_PROJET"]
+    assert parcours
+    assert parcours[0]["entrees_vues"] == 0
+    assert parcours[0]["chemin"] == "."
+
+
+def test_progression_rattrapage_est_classee_comme_fichier_de_controle():
+    assert R.est_fichier_controle("rattrapage_progression.json")
+    assert not R.est_donnee("rattrapage_progression.json")
+
+
 def test_catalogue_safe_corrompu_ne_peut_pas_etre_declare_complet(tmp_path):
     catalogue = _catalogue_partitionne(tmp_path)
     index = json.loads(catalogue.read_text(encoding="utf-8"))

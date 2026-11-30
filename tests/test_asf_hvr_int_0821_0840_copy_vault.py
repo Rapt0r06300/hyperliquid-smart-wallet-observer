@@ -12,7 +12,7 @@ def _freeze(**overrides):
         "data_sha256": "d" * 64,
         "config_sha256": "c" * 64,
         "frozen_at_ms": 100,
-        "parameters_sha256": "p" * 64,
+        "parameters_sha256": "e" * 64,   # 30/11/2026 : une empreinte doit etre HEXADECIMALE (« p » ne l'est pas)
         "paper_only": True,
         "real_execution": False,
     }

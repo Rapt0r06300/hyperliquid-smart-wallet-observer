@@ -208,6 +208,14 @@ TOMBES: tuple[Tombe, ...] = (
           "Le runtime de la politique morte ci-dessus. Mort par construction.",
           paquet="exits"),
 
+    # ---- realisme d'execution, recherche (30/11/2026, decision ecrite avec l'accord de Florent) ----
+    Tombe("cross_venue_execution", "REALISME_PAS_GARDE_FOU",
+          "mega_cablage.cross_venue_paper_stage (etage de recherche qui l'appelle) ; le suivi PAPER de l'ecart de "
+          "funding Hyperliquid-Binance est tools/portage_entre_places_fixe.py",
+          "Seul appelant : src/hl_observer/mega_cablage/cross_venue_paper_stage.py (audit du 30/11). Executeur PAPER "
+          "des deux jambes d'un arbitrage entre places : du realisme, pas une protection ; aucun chemin de production.",
+          paquet="paper_trading"),
+
     # ---- doublons de l'etat vivant ----
     Tombe("position_tracking", "DOUBLON",
           "l'etat vivant : state.simulation_virtual_positions + paper_trading.paper_engine",

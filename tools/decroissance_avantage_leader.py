@@ -52,15 +52,24 @@ def bougies_5m(root: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
             for coin, d in brut.items() if len(d) >= 100}
 
 
-def marquer(clotures: np.ndarray, prix: np.ndarray, t_connu: np.ndarray, signe: np.ndarray, entree_leader: np.ndarray,
+def marquer(clotures: np.ndarray, prix: np.ndarray, t_connu: np.ndarray, signe: np.ndarray, t_leader: np.ndarray,
             horizons_min: tuple[int, ...] = HORIZONS_MIN) -> dict[str, np.ndarray]:
-    """Pour chaque decision : rendement du copieur a chaque horizon et mouvement deja fait avant son entree (bps)."""
+    """Pour chaque decision : rendement du copieur a chaque horizon et mouvement deja fait avant son entree (bps),
+    mesure depuis le prix de marche a l'instant du DERNIER FILL du leader (``t_leader``, en ms).
+
+    30/11/2026 : la version precedente recevait la colonne ``entree`` de la table -- un INSTANT en millisecondes, pas
+    un prix -- et la divisait comme un prix : d'ou les « centaines de bps » absurdes notees le 29/11. La table du
+    moteur n'a pas de colonne de prix du leader ; elle n'etait pas fausse."""
     i = np.searchsorted(clotures, t_connu, "left")                          # premiere cloture >= instant connu
     ok = (i < clotures.size)
     i = np.minimum(i, clotures.size - 1)
     ok &= clotures[i] - t_connu <= PAS_MS                                   # pas de trou : la bougie suivante existe
     p0 = prix[i]
-    sortie = {"avant_entree": np.where(ok, signe * (p0 / entree_leader - 1.0) * 1e4, np.nan)}
+    k = np.searchsorted(clotures, t_leader, "right") - 1                    # derniere cloture <= dernier fill du leader
+    ok_l = (k >= 0)
+    k = np.maximum(k, 0)
+    ok_l &= t_leader - clotures[k] <= PAS_MS
+    sortie = {"avant_entree": np.where(ok & ok_l, signe * (p0 / prix[k] - 1.0) * 1e4, np.nan)}
     for h in horizons_min:
         cible = clotures[i] + h * 60_000
         j = np.searchsorted(clotures, cible, "left")
@@ -88,7 +97,7 @@ def mesurer(root: Path, *, ecrire: bool) -> dict:
     tables = sorted((root / CACHE).glob("table_*.parquet"), key=lambda p: p.stat().st_mtime)
     if not tables:
         raise SystemExit("aucune table de decisions en cache : rien n'est mesure")
-    table = pd.read_parquet(tables[-1], columns=["coin", "signe", "action", "t_available", "entree", "jour",
+    table = pd.read_parquet(tables[-1], columns=["coin", "signe", "action", "t_available", "t_last", "entree", "jour",
                                                  "observe_en_direct", "agressif", "consensus", "cout_bps", "notional"]
                             + [f"net_suivre_{h}h" for h in HORIZONS_NETS_H])
     bougies = bougies_5m(root)
@@ -97,7 +106,7 @@ def mesurer(root: Path, *, ecrire: bool) -> dict:
         if coin not in bougies:
             continue
         g = table.iloc[idx]
-        m = marquer(*bougies[coin], g["t_available"].to_numpy(np.int64), g["signe"].to_numpy(float), g["entree"].to_numpy(float))
+        m = marquer(*bougies[coin], g["t_available"].to_numpy(np.int64), g["signe"].to_numpy(float), g["t_last"].to_numpy(np.int64))
         for k, v in m.items():
             marques[k][idx] = v
     jours = table["jour"].to_numpy()

@@ -20,6 +20,7 @@ les deux intentions perdues, en le disant.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -81,6 +82,9 @@ def test_cli_aide_est_disponible_sans_executer_la_moindre_campagne(tmp_path: Pat
     issue = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "run_economic_objective_campaigns.py"), "--help"],
         capture_output=True, text=True, cwd=ROOT, timeout=300,
+        # 30/11/2026 : l'aide contient des accents ; encodage impose des deux cotes, sinon ``stdout`` vaut None quand
+        # pytest tourne en mode UTF-8 et que l'enfant ecrit en cp1252.
+        encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
     assert issue.returncode == 0, issue.stderr[-400:]
     assert "usage:" in issue.stdout

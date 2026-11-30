@@ -1,7 +1,6 @@
 """Compte PAPER unique : un seul chiffre, aucune piste supposée, gel écrit une seule fois."""
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -16,23 +15,23 @@ import compte_paper_unique as U  # noqa: E402
 def test_le_pnl_additionne_les_pistes_et_signale_celles_qui_ne_sont_pas_mesurees():
     pistes = {"hlp": {"rendement_pct": 1.0}, "portage_couvert": {"rendement_pct": -0.5}, "surprise_de_volume_4h": {"rendement_pct": None},
               "reserve": {"rendement_pct": 0.0}}
-    e = U.calculer(U.REPARTITION, pistes, 100.0)
-    assert abs(sum(U.REPARTITION.values()) - 1.0) < 1e-12
+    e = U.calculer(U.REPARTITION_V1, pistes, 100.0)                      # la V1 (archive) se calcule toujours pareil
+    assert abs(sum(U.REPARTITION_V1.values()) - 1.0) < 1e-12 and abs(sum(U.REPARTITION.values()) - 1.0) < 1e-12
     assert e["pnl_usdc"] == round(40 * 0.01 - 30 * 0.005, 4) == 0.25
     assert e["pistes_non_mesurees"] == ["surprise_de_volume_4h"]
     assert e["pistes"]["surprise_de_volume_4h"]["gain_usdc"] == 0.0 and e["pistes"]["surprise_de_volume_4h"]["rendement_pct"] is None
 
 
 def test_le_gel_s_ecrit_une_fois_et_le_trente_jours_attend_trente_jours(tmp_path, monkeypatch):
-    monkeypatch.setattr(U, "rendements_des_pistes", lambda root: {"hlp": {"rendement_pct": 2.0}, "portage_couvert": {"rendement_pct": 1.0},
+    monkeypatch.setattr(U, "rendements_des_pistes", lambda root, coins=None: {"hlp": {"rendement_pct": 2.0}, "portage_couvert": {"rendement_pct": 1.0},
                                                                   "surprise_de_volume_4h": {"rendement_pct": 0.0}, "reserve": {"rendement_pct": 0.0}})
     jour = 86_400.0
     e1 = U.mettre_a_jour(tmp_path, now=1000 * jour)
-    assert e1["pnl_usdc"] == 1.1 and e1["pnl_30_jours_usdc"] is None and e1["capital_usdc"] == 100.0
+    assert e1["pnl_usdc"] == 1.4 and e1["pnl_30_jours_usdc"] is None and e1["capital_usdc"] == 100.0     # 50 x 2 % + 40 x 1 %
     gel = (tmp_path / U.GEL).read_text(encoding="utf-8")
     monkeypatch.setattr(U, "REPARTITION", {"hlp": 1.0})                   # changer la répartition après coup ne change rien
     e2 = U.mettre_a_jour(tmp_path, now=1031 * jour)
-    assert (tmp_path / U.GEL).read_text(encoding="utf-8") == gel and e2["pnl_usdc"] == 1.1
+    assert (tmp_path / U.GEL).read_text(encoding="utf-8") == gel and e2["pnl_usdc"] == 1.4
     assert e2["pnl_30_jours_usdc"] == 0.0 and e2["jours_depuis_le_gel"] == 31.0
     assert len((tmp_path / U.JOURNAL).read_text(encoding="utf-8").splitlines()) == 2
     assert U.mettre_a_jour(tmp_path / "vide", ecrire=False) == {"gel": "ABSENT"}
@@ -70,3 +69,60 @@ def test_les_alertes_suivent_les_regles_ecrites_a_l_avance_et_ne_font_rien_d_aut
     etat["variations"] = {"30 j": None}
     etat["pistes"]["surprise_de_volume_4h"]["rendement_pct"] = None                           # piste non mesurée : aucune alerte inventée
     assert C.alertes(etat, C.REGLES_DE_RISQUE) == []
+
+
+def test_les_regles_de_survie_donnent_des_constats_sans_rien_inventer(tmp_path):
+    import compte_paper_unique as CU
+
+    etat = {"capital_usdc": 100.0, "pnl_usdc": -0.04, "jours_depuis_le_gel": 1.0,
+            "pistes": {"hlp": {"part": 0.4, "capital_usdc": 40.0, "gain_usdc": 0.0}, "portage_couvert": {"part": 0.3, "capital_usdc": 30.0, "gain_usdc": -0.04},
+                       "reserve": {"part": 0.1, "capital_usdc": 10.0, "gain_usdc": 0.0}}}
+    s = CU.survie(tmp_path, etat, [], 1_796_000_000.0, ecrire=True)
+    assert (tmp_path / CU.REGLES_SURVIE).is_file()                                  # écrites une fois, avant le résultat
+    assert s["tests_sequentiels"]["total"]["verdict"] == "TROP_COURT"
+    assert s["pire_jour"]["etat"] == "TROP_COURT"
+    assert s["stress_pires_journees"].startswith("PAS ENCORE MESURE")              # jamais un chiffre supposé
+    assert len(s["sources_en_retard"]) == 3                                         # aucun suivi dans ce dossier vide
+    assert all(a.startswith("SOURCE EN RETARD") for a in s["alertes"])
+    assert s["au_dessus_du_placement_sans_risque_usdc"] == round(-0.04 - 100 * 0.04 / 365, 4)
+
+
+def test_la_revue_hebdomadaire_classe_par_preuve_une_fois_par_semaine(tmp_path):
+    import compte_paper_unique as CU
+
+    etat = {"pnl_usdc": 0.1, "alertes": ["x"], "survie": {"tests_sequentiels": {
+        "total": {"verdict": "EN_COURS", "jours": 9, "moyenne": 0.01, "borne_basse": -0.2},
+        "a": {"verdict": "EN_COURS", "jours": 9, "moyenne": 0.02, "borne_basse": -0.1},
+        "b": {"verdict": "EN_COURS", "jours": 9, "moyenne": 0.05, "borne_basse": -0.3},
+        "c": {"verdict": "TROP_COURT", "jours": 2, "moyenne": 0.9, "borne_basse": None}}}}
+    r = CU.revue_hebdomadaire(tmp_path, etat, 1_000_000.0, ecrire=True)
+    assert [x["piste"] for x in r["classement_par_preuve"]] == ["a", "b", "c"]          # la preuve passe avant la moyenne
+    assert CU.revue_hebdomadaire(tmp_path, etat, 1_000_000.0 + 6 * 86_400, ecrire=True) is None
+    assert CU.revue_hebdomadaire(tmp_path, etat, 1_000_000.0 + 7 * 86_400, ecrire=True) is not None
+
+
+def test_une_source_recalculee_sur_des_donnees_arretees_reste_en_retard(tmp_path):
+    import json
+
+    import compte_paper_unique as CU
+
+    f = tmp_path / "s.json"
+    t = 1_796_040_000.0                                                                 # 2026-11-30 vers 12 h UTC
+    f.write_text(json.dumps({"calcule_a": t - 60, "derniere_barre": "2026-11-28"}), encoding="utf-8")
+    assert CU._age_h(f, t) > 30                                                          # données du 28/11 : en retard
+    f.write_text(json.dumps({"calcule_a": t - 60}), encoding="utf-8")
+    assert CU._age_h(f, t) < 1
+
+
+def test_le_portage_v2_ne_compte_que_ses_deux_coins(tmp_path):
+    import json
+
+    import portage_couvert_suivi as PC
+
+    (tmp_path / PC.SUIVI).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / PC.SUIVI).write_text(json.dumps({"etat": "MESURE", "net_pct_du_capital": -0.5, "positions": {
+        "HYPE": {"net_pct_du_notionnel": 1.0}, "ZEC": {"net_pct_du_notionnel": -0.2}, "BTC": {"net_pct_du_notionnel": -5.0}}}), encoding="utf-8")
+    r = U.rendements_des_pistes(tmp_path, ("HYPE", "ZEC"))["portage_couvert"]
+    assert r["rendement_pct"] == 0.2 and r["coins"] == ["HYPE", "ZEC"]           # (1,0 - 0,2) / 2 coins / 2 ; BTC ignoré
+    assert U.rendements_des_pistes(tmp_path)["portage_couvert"]["rendement_pct"] == -0.5   # sans coins : la V1
+    assert U.rendements_des_pistes(tmp_path, ("HYPE", "SOL"))["portage_couvert"]["rendement_pct"] is None   # coin absent : jamais supposé

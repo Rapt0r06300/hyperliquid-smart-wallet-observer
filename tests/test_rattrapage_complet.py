@@ -385,6 +385,110 @@ def test_affichage_rattrapage_signale_metadata_symlinks_et_preuves_alinasync(cap
     assert "1 preuve(s) illisible(s) ou invalide(s)" in out
 
 
+def test_audit_affiche_la_progression_du_parcours_local(tmp_path, monkeypatch, capsys):
+    from hl_observer.datasets import recensement_donnees as RD
+
+    def faux_recensement(root, *, progress_callback):
+        progress_callback({
+            "stage": "PARCOURS_PROJET", "dossiers_vus": 12, "entrees_vues": 345,
+            "fichiers_de_donnees": 67, "fichiers_de_controle": 8, "chemin": "runtime/data",
+        })
+        return {"schema": "hypersmart.recensement_donnees.v2"}
+
+    monkeypatch.setattr(RD, "recenser", faux_recensement)
+
+    RC.auditer_coffre_complet(tmp_path)
+
+    out = capsys.readouterr().out
+    assert "345 entrées" in out
+    assert "67 fichiers de données" in out
+    assert "runtime/data" in out
+    progression = json.loads((tmp_path / RC.PROGRESSION_LIVE).read_text(encoding="utf-8"))
+    assert progression["schema"] == RC.SCHEMA_PROGRESSION_LIVE
+    assert progression["active"] is False
+    assert progression["stage"] == "AUDIT_TERMINE"
+    assert progression["entrees_vues"] == 345
+
+
+def test_audit_interrompu_publie_un_etat_non_actif_et_les_derniers_compteurs(tmp_path, monkeypatch):
+    import pytest
+
+    from hl_observer.datasets import recensement_donnees as RD
+
+    def recensement_interrompu(root, *, progress_callback):
+        progress_callback({"stage": "PARCOURS_PROJET", "entrees_vues": 345,
+                           "fichiers_de_donnees": 67, "dossiers_vus": 12})
+        raise RuntimeError("interruption simulée")
+
+    monkeypatch.setattr(RD, "recenser", recensement_interrompu)
+
+    with pytest.raises(RuntimeError, match="interruption simulée"):
+        RC.auditer_coffre_complet(tmp_path)
+
+    progression = json.loads((tmp_path / RC.PROGRESSION_LIVE).read_text(encoding="utf-8"))
+    assert progression["active"] is False
+    assert progression["stage"] == "AUDIT_INTERROMPU"
+    assert progression["entrees_vues"] == 345
+    assert progression["fichiers_de_donnees"] == 67
+
+
+def test_progression_live_est_atomique_et_ne_laisse_pas_de_temporaire(tmp_path):
+    RC.ecrire_progression_live(tmp_path, active=True, stage="PARCOURS_PROJET")
+
+    chemin = tmp_path / RC.PROGRESSION_LIVE
+    progression = json.loads(chemin.read_text(encoding="utf-8"))
+    assert progression["schema"] == RC.SCHEMA_PROGRESSION_LIVE
+    assert progression["active"] is True
+    assert progression["stage"] == "PARCOURS_PROJET"
+    assert not list(chemin.parent.glob(chemin.name + ".*.tmp"))
+
+
+def test_executer_emet_un_battement_pendant_qu_un_sous_processus_est_silencieux(
+        tmp_path, monkeypatch, capsys):
+    class ProcessusFactice:
+        pid = 321
+        returncode = 0
+
+        def __init__(self):
+            self.actif = True
+
+        @property
+        def stdout(self):
+            def lignes():
+                import time
+                time.sleep(1.2)
+                yield "une ligne\n"
+            return lignes()
+
+        def poll(self):
+            return None if self.actif else self.returncode
+
+        def wait(self, timeout=None):
+            self.actif = False
+            return self.returncode
+
+        def terminate(self):
+            self.actif = False
+
+        def kill(self):
+            self.actif = False
+
+    processus = ProcessusFactice()
+    monkeypatch.setattr(RC.subprocess, "Popen", lambda *args, **kwargs: processus)
+    evenements = []
+
+    bilan = RC.executer(
+        ["commande-factice"], root=tmp_path, surveiller_memoire=False,
+        progression_callback=evenements.append,
+        progression_contexte={"tache": "bougies-1d", "rang": 2, "total": 4},
+    )
+
+    assert bilan["code"] == 0
+    assert any(e["active"] and e["stage"] == "TACHE_RATTRAPAGE" for e in evenements)
+    assert evenements[-1]["active"] is False
+    assert evenements[-1]["stage"] == "TACHE_TERMINEE"
+
+
 def test_audit_coffre_complet_est_ecrit_atomiquement_avec_empreinte(tmp_path):
     import hashlib
 
@@ -425,15 +529,22 @@ def test_rattrapage_ne_declare_pas_tout_a_jour_si_le_coffre_global_est_incomplet
                                                 "recu_statut": "CATALOGUE_NON_PROUVE_COURANT"}},
         "preuves_non_relues": 0, "erreurs_parcours": {"count": 0},
     }
-    monkeypatch.setattr(RC, "auditer_coffre_complet", lambda root: audit)
+    appels_audit = []
+
+    def faux_audit(root, *, appele_par_certificateur=False):
+        appels_audit.append(appele_par_certificateur)
+        return audit
+
+    monkeypatch.setattr(RC, "auditer_coffre_complet", faux_audit)
     monkeypatch.setattr(RC, "coins_du_livre", lambda root: ["BTC"])
     monkeypatch.setattr(RC, "charger_etat_collecteurs", lambda root: {})
     monkeypatch.setattr(RC, "afficher_alignement", lambda bilan: None)
     monkeypatch.setattr(RP, "manques", lambda **kwargs: {})
 
-    code = RC.main(["--root", str(tmp_path), "--budget-s", "1"])
+    code = RC.main(["--root", str(tmp_path), "--budget-s", "1", "--appel-par-certificateur"])
 
     assert code == 0
+    assert appels_audit == [True]
     out = capsys.readouterr().out
     assert "Couverture globale : NON PROUVÉE" in out
     assert "bougies et funding : aucune requete manquante" in out

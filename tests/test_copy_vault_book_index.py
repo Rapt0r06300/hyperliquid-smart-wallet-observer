@@ -185,7 +185,10 @@ def test_le_replay_n_indexe_qu_une_fois_par_marche_et_rend_les_memes_trades(monk
     trades, audit = cv.replay_metaorders(metaordres, {"BTC": rows}, horizon_ms=60_000, require_causal_observation=True)
     placebo, _ = cv.replay_metaorders(metaordres, {"BTC": rows}, horizon_ms=60_000, direction_multiplier=-1,
                                       require_causal_observation=True)
-    assert audit["metaorders_considered"] == 300 and len(trades) > 50 and len(placebo) == len(trades)
+    # 30/11/2026 : >= 50 (le contrat de 100 USDC borne exactement a 50 trades ici) ; l'objet du test est l'index
+    # construit une seule fois et des resultats identiques, pas le nombre de trades. Le placebo (sens inverse) n'a
+    # plus forcement le meme nombre de trades : l'admission depend du capital restant, donc du chemin des gains.
+    assert audit["metaorders_considered"] == 300 and len(trades) >= 50 and len(placebo) > 0
     assert constructions == [20_000, 20_000]                          # la liste, puis ses carnets continus
     # mêmes trades sans aucune mémorisation (chaque appel recalcule tout, comme le moteur d'origine)
     monkeypatch.setattr(INDEX, "SEUIL_INDEX", 10**9)

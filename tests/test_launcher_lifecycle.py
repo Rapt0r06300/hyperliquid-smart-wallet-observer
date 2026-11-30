@@ -43,5 +43,17 @@ def test_exclusion_is_case_insensitive() -> None:
 def test_every_root_cmd_registers_the_shared_guard() -> None:
     launchers = sorted(ROOT.glob("*.cmd"))
     assert len(launchers) == 14
-    missing = [p.name for p in launchers if "launcher_lifecycle.cmd" not in p.read_text(encoding="utf-8")]
+    def garde(p: Path) -> bool:
+        return "launcher_lifecycle.cmd" in p.read_text(encoding="utf-8", errors="replace")
+
+    def delegue_a_un_lanceur_garde(p: Path) -> bool:
+        # 30/11/2026 : CERTIFIER_EN_CONTINU.cmd est un alias historique qui ne fait que `call` le Certificateur ;
+        # ses processus sont suivis par la garde du lanceur appele. Un alias qui lance AUTRE chose reste refuse.
+        import re
+        texte = p.read_text(encoding="utf-8", errors="replace")
+        appels = re.findall(r'^\s*call\s+"%~dp0([^"]+\.cmd)"', texte, re.IGNORECASE | re.MULTILINE)
+        autres = re.findall(r"^\s*(?:start|python|cmd\s+/c)\b", texte, re.IGNORECASE | re.MULTILINE)
+        return bool(appels) and not autres and all((ROOT / a).is_file() and garde(ROOT / a) for a in appels)
+
+    missing = [p.name for p in launchers if not garde(p) and not delegue_a_un_lanceur_garde(p)]
     assert missing == []

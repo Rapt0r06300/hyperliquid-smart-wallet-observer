@@ -870,7 +870,7 @@ def test_ui_simulation_refuses_entries_when_expected_dollar_edge_is_too_small(tm
     state = UiState()
     base_ms = now_ms()
     state.simulation_started_at_ms = base_ms - 1_000
-    state.simulation_starting_equity_usdt = 10_000.0
+    state.simulation_starting_equity_usdt = 100.0          # 30/11/2026 : contrat PAPER de 100 USDC (sinon refus d'ouverture)
     client = TestClient(create_ui_app(settings, state))
 
     from hl_observer.storage.database import create_session_factory, create_sqlite_engine
@@ -941,7 +941,7 @@ def test_ui_simulation_entry_cost_guard_blocks_fee_dominated_session(tmp_path: P
     state = UiState()
     base_ms = now_ms()
     state.simulation_started_at_ms = base_ms - 1_000
-    state.simulation_starting_equity_usdt = 1_000.0
+    state.simulation_starting_equity_usdt = 100.0          # 30/11/2026 : contrat PAPER de 100 USDC (sinon refus d'ouverture)
     state.simulation_realized_pnl_usdc = -0.10
     state.simulation_entry_costs_paid_usdc = 1.00
     state.simulation_ledger_events = [

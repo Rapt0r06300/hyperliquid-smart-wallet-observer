@@ -1282,6 +1282,7 @@ def main(argv: list[str] | None = None) -> int:
                    fichier_debit_mo_s=None, eta_s=None, eta_updated_ms=None, debit_mo_s=0.0,
                    progression_ms=int(time.time() * 1000),
                    scan_entrees_vues=0, scan_donnees_trouvees=0, scan_dossiers_vus=0,
+                   scan_fichiers_controle=0, scan_liens_non_suivis=0,
                    termine=False, code=None, resume=None)
 
     log_dir = root / LOG_RELDIR
@@ -1350,7 +1351,58 @@ def main(argv: list[str] | None = None) -> int:
             # zone de collecte, de famille connue et absent du coffre (« A_SCELLER ») rejoint CE passage. Les
             # sessions anterieures a la regle de l'archiveur (« A_PROUVER ») ne sont jamais rescellees a l'aveugle.
             from hl_observer.datasets import recensement_donnees as RD
-            recensement_avant = RD.recenser(root)
+            dernier_log_catalogue = 0
+            dernier_log_recensement = 0.0
+
+            def progres_audit(evenement: dict[str, Any]) -> None:
+                nonlocal dernier_log_catalogue, dernier_log_recensement
+                maintenant = time.monotonic()
+                stage = evenement.get("stage")
+                if stage == "PARCOURS_PROJET":
+                    entrees = int(evenement.get("entrees_vues") or 0)
+                    dossiers = int(evenement.get("dossiers_vus") or 0)
+                    donnees = int(evenement.get("fichiers_de_donnees") or 0)
+                    controles = int(evenement.get("fichiers_de_controle") or 0)
+                    liens = int(evenement.get("liens_symboliques_non_suivis") or 0)
+                    chemin = str(evenement.get("chemin") or ".")
+                    _ecrire_statut(root, active=True, stage="AUDIT_RECENSEMENT_LOCAL",
+                                   scan_entrees_vues=entrees, scan_donnees_trouvees=donnees,
+                                   scan_dossiers_vus=dossiers, scan_chemin=chemin,
+                                   scan_fichiers_controle=controles, scan_liens_non_suivis=liens,
+                                   progression_ms=int(time.time() * 1000))
+                    if entrees == 0 or maintenant - dernier_log_recensement >= 2.0:
+                        _log(log, f"  Audit local en direct : {entrees:,} entrées, {donnees:,} données, "
+                                  f"{dossiers:,} dossiers | {chemin[-100:]}".replace(",", " "))
+                        dernier_log_recensement = maintenant
+                elif stage == "CATALOGUE_SAFE":
+                    fait = int(evenement.get("partitions_faites") or 0)
+                    total_partitions = int(evenement.get("partitions_total") or 0)
+                    lignes = int(evenement.get("lignes_vérifiées") or 0)
+                    _ecrire_statut(root, active=True, stage="AUDIT_CATALOGUE_SAFE",
+                                   scan_catalog_partitions_faites=fait,
+                                   scan_catalog_partitions_total=total_partitions,
+                                   scan_catalog_lignes=lignes,
+                                   progression_ms=int(time.time() * 1000))
+                    if fait and (fait == total_partitions or fait - dernier_log_catalogue >= 10):
+                        _log(log, f"  Catalogue SAFE : {fait}/{total_partitions} partitions vérifiées ; "
+                                  f"{lignes:,} lignes lues.".replace(",", " "))
+                        dernier_log_catalogue = fait
+                elif stage == "PARCOURS_MAGASINS":
+                    magasin = str(evenement.get("magasin") or "INCONNU")
+                    dossiers = int(evenement.get("dossiers") or 0)
+                    fichiers = int(evenement.get("fichiers") or 0)
+                    chemin = str(evenement.get("chemin") or "")
+                    _ecrire_statut(root, active=True, stage="AUDIT_MAGASINS",
+                                   scan_magasin=magasin, scan_magasin_dossiers=dossiers,
+                                   scan_magasin_fichiers=fichiers, scan_chemin=chemin,
+                                   progression_ms=int(time.time() * 1000))
+                    if maintenant - dernier_log_recensement >= 2.0:
+                        _log(log, f"  Audit magasin {magasin} : {fichiers:,} fichiers, "
+                                  f"{dossiers:,} dossiers | {chemin[-100:]}".replace(",", " "))
+                        dernier_log_recensement = maintenant
+
+            _log(log, "  Audit indépendant du dépôt : le parcours local démarre (compteurs actualisés en direct).")
+            recensement_avant = RD.recenser(root, progress_callback=progres_audit)
             deja = {_cle_fichier(f[0]) for f in fichiers}
             ajoutes = 0
             # 23/11 : les archives .gz « à prouver » aussi -- ce passage précharge les identités du coffre sur leur
@@ -1710,29 +1762,6 @@ def main(argv: list[str] | None = None) -> int:
             # couverture APRES ce passage : ce qui vient d'etre scelle n'est plus « oublie »
             from hl_observer.datasets import recensement_donnees as RD
 
-            dernier_log_catalogue = 0
-
-            def progres_audit(evenement: dict[str, Any]) -> None:
-                nonlocal dernier_log_catalogue
-                if evenement.get("stage") == "CATALOGUE_SAFE":
-                    fait = int(evenement.get("partitions_faites") or 0)
-                    total = int(evenement.get("partitions_total") or 0)
-                    _ecrire_statut(root, active=True, stage="AUDIT_CATALOGUE_SAFE",
-                                   scan_catalog_partitions_faites=fait,
-                                   scan_catalog_partitions_total=total,
-                                   scan_catalog_lignes=int(evenement.get("lignes_vérifiées") or 0),
-                                   progression_ms=int(time.time() * 1000))
-                    if fait and (fait == total or fait - dernier_log_catalogue >= 50):
-                        _log(log, f"  Catalogue SAFE : {fait}/{total} partitions vérifiées ; "
-                                  f"{int(evenement.get('lignes_vérifiées') or 0):,} lignes lues.")
-                        dernier_log_catalogue = fait
-                elif evenement.get("stage") == "PARCOURS_MAGASINS":
-                    _ecrire_statut(root, active=True, stage="AUDIT_MAGASINS",
-                                   scan_magasin=evenement.get("magasin"),
-                                   scan_magasin_dossiers=int(evenement.get("dossiers") or 0),
-                                   scan_magasin_fichiers=int(evenement.get("fichiers") or 0),
-                                   progression_ms=int(time.time() * 1000))
-
             apres = RD.recenser(root, progress_callback=progres_audit)
             apres["avant_ce_passage"] = {k: recensement_avant[k] for k in ("couverture_pct", "totaux")}                 if recensement_avant else None
             RD.ecrire_rapport(root, apres)
@@ -1996,6 +2025,8 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
             receipt_bytes = path.read_bytes()
             payload = json.loads(receipt_bytes.decode("utf-8"))
             receipt_sha256 = hashlib.sha256(receipt_bytes).hexdigest()
+        except FileNotFoundError:
+            return {"statut": "RECU_ABSENT"}
         except Exception as exc:  # pragma: no cover - fail-soft du rapport local
             return {"statut": "RECU_ILLISIBLE", "raison": type(exc).__name__}
         if not isinstance(payload, dict):
@@ -2010,6 +2041,7 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
         else:
             binding_status = "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
         liaison_restauration = None
+        liaison_synchronisation = None
         if (name == "RESTORE_REPORT.json"
                 and binding_status == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"):
             classification = payload.get("classification")
@@ -2049,6 +2081,89 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
             except (OSError, UnicodeError, ValueError, AttributeError, TypeError):
                 binding_status = "CHAINE_ALINASYNC_INVALIDE"
                 liaison_restauration = "reçu de restauration absent, illisible ou invalide"
+        elif name == "SYNC_REPORT.json" and binding_status == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH":
+            try:
+                restore_path = recovery / "RESTORE_REPORT.json"
+                if restore_path.is_symlink() or not restore_path.is_file():
+                    raise OSError("RESTORE_REPORT absent ou symbolique")
+                restore_bytes = restore_path.read_bytes()
+                restore_payload = json.loads(restore_bytes.decode("utf-8"))
+                expected_restore_sha = hashlib.sha256(restore_bytes).hexdigest()
+                source_inventory_sha = payload.get("source_inventory_sha256")
+                if (
+                    payload.get("schema") != "alina.main_sync.v1"
+                    or payload.get("repository") != "Rapt0r06300/hyperliquid-smart-wallet-observer"
+                    or payload.get("branch") != "main"
+                    or payload.get("status") != "REPLAY_READY_COMPLETE"
+                    or payload.get("restore_exit_code") != 0
+                    or payload.get("restore_report") != "RESTORE_REPORT.json"
+                    or payload.get("restore_report_status") != "REPLAY_READY_COMPLETE"
+                    or restore_payload.get("status") != "REPLAY_READY_COMPLETE"
+                    or restore_payload.get("repository") != payload.get("repository")
+                    or restore_payload.get("catalog_verification", {}).get("source_index_sha256") != catalog_sha
+                    or not isinstance(source_inventory_sha, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", source_inventory_sha) is None
+                    or source_inventory_sha != restore_payload.get("source_inventory_sha256")
+                    or (payload.get("restore_report_sha256") is not None
+                        and payload.get("restore_report_sha256") != expected_restore_sha)
+                ):
+                    raise ValueError("SYNC_REPORT incompatible avec RESTORE_REPORT courant")
+
+                unpack_requested = payload.get("unpack_requested") is True
+                if unpack_requested:
+                    unpack_path = recovery / "UNPACK_REPORT.json"
+                    if unpack_path.is_symlink() or not unpack_path.is_file():
+                        raise OSError("UNPACK_REPORT absent ou symbolique")
+                    unpack_bytes = unpack_path.read_bytes()
+                    unpack_payload = json.loads(unpack_bytes.decode("utf-8"))
+                    expected_unpack_sha = hashlib.sha256(unpack_bytes).hexdigest()
+                    unpack_status = unpack_payload.get("status")
+                    unpack_mode = unpack_payload.get("mode")
+                    unpack_physical = unpack_payload.get("physical_jsonl_available") is True
+                    unpack_streamable = unpack_payload.get("streamable_gzip_available") is True
+                    unpack_read_mode = unpack_payload.get("replay_read_mode")
+                    unpack_contract_ok = (
+                        unpack_status == "SAFE_UNPACK_COMPLETE"
+                        and unpack_mode == "FULL_JSONL"
+                        and unpack_physical
+                        and unpack_streamable
+                        and unpack_read_mode == "JSONL"
+                    ) or (
+                        unpack_status == "SAFE_SEAL_CERTIFICATION_COMPLETE"
+                        and unpack_mode == "SEAL_ONLY"
+                        and not unpack_physical
+                        and unpack_streamable
+                        and unpack_read_mode == "GZIP_STREAM"
+                    )
+                    if (
+                        payload.get("unpack_report") != "UNPACK_REPORT.json"
+                        or payload.get("unpack_certified") is not True
+                        or not unpack_contract_ok
+                        or payload.get("unpack_status") != unpack_status
+                        or payload.get("unpack_complete")
+                        is not (unpack_status == "SAFE_UNPACK_COMPLETE")
+                        or payload.get("unpack_physical_jsonl_available") is not unpack_physical
+                        or payload.get("unpack_streamable_gzip_available") is not unpack_streamable
+                        or payload.get("unpack_read_mode") != unpack_read_mode
+                        or unpack_payload.get("catalog_index_sha256") != catalog_sha
+                        or unpack_payload.get("restore_report_sha256") != expected_restore_sha
+                        or (payload.get("unpack_report_sha256") is not None
+                            and payload.get("unpack_report_sha256") != expected_unpack_sha)
+                    ):
+                        raise ValueError("SYNC_REPORT incompatible avec UNPACK_REPORT courant")
+                has_exact_links = (
+                    payload.get("restore_report_sha256") == expected_restore_sha
+                    and (not unpack_requested
+                         or payload.get("unpack_report_sha256") == expected_unpack_sha)
+                )
+                liaison_synchronisation = (
+                    "RECU_SYNC_LIE_PAR_SHA256"
+                    if has_exact_links
+                    else "RECU_SYNC_COMPATIBLE_CATALOGUE_INVENTAIRE_ET_REÇUS"
+                )
+            except (OSError, UnicodeError, ValueError, AttributeError, TypeError):
+                binding_status = "CHAINE_ALINASYNC_INVALIDE"
+                liaison_synchronisation = "reçus de synchronisation incompatibles ou incomplets"
         summary = {
             "statut": binding_status,
             "sha_catalogue_recu": observed,
@@ -2058,6 +2173,8 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
         }
         if liaison_restauration is not None:
             summary["liaison_restauration"] = liaison_restauration
+        if liaison_synchronisation is not None:
+            summary["liaison_synchronisation"] = liaison_synchronisation
         if name == "RESTORE_REPORT.json":
             summary.update({
                 "assets_verifies_rapportes": payload.get("verified_asset_count"),
@@ -2099,12 +2216,25 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                 ),
                 "comparaison_recu_uniquement_pas_de_reshash": True,
             })
-        else:
+        elif name == "UNPACK_REPORT.json":
             summary.update({
                 "shards_unpack_rapportes": payload.get("unpacked_shards"),
                 "shards_certifies_rapportes": payload.get("certified_shards"),
                 "scope_unpack": payload.get("unpack_scope"),
                 "jsonl_physique_rapporte": payload.get("physical_jsonl_available"),
+            })
+        else:
+            summary.update({
+                "branche": payload.get("branch"),
+                "git_head": payload.get("git_head"),
+                "sha256_inventaire_releases": payload.get("source_inventory_sha256"),
+                "sha256_recu_restauration": payload.get("restore_report_sha256"),
+                "sha256_recu_decompression": payload.get("unpack_report_sha256"),
+                "l2_statut": payload.get("l2_certification_status"),
+                "l2_sha_catalogue": payload.get("l2_catalog_sha256"),
+                "l2_scope_complete": payload.get("l2_scope_complete"),
+                "l2_shards_audites": payload.get("l2_audited_shards"),
+                "l2_shards_indexes": payload.get("l2_indexed_shards"),
             })
         return summary
 
@@ -2141,13 +2271,16 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
         "alinasync": {
             "restauration": receipt("RESTORE_REPORT.json", "source_index_sha256"),
             "decompression": receipt("UNPACK_REPORT.json", "catalog_index_sha256"),
+            "synchronisation": receipt("SYNC_REPORT.json", "catalog_index_sha256"),
             "note": "Les reçus périmés restent historiques et ne prouvent pas la présence locale actuelle.",
         },
     }
-    return {
-        "present": True, "shards_safe": n_safe, "par_famille": familles,
-        "n_releases": len(tags), "derniers_tags": sorted(tags)[-5:],
-    }
+    # 30/11/2026 : ancien second `return`, INATTEIGNABLE (place apres le precedent) et citant `n_safe` et
+    # `familles`, jamais definis (ruff F821, que le controle du depot refuse). Garde en commentaire, pas efface :
+    # return {
+    #     "present": True, "shards_safe": n_safe, "par_famille": familles,
+    #     "n_releases": len(tags), "derniers_tags": sorted(tags)[-5:],
+    # }
 
 
 def _journaliser(coffre: Path, manifeste: dict[str, Any]) -> None:

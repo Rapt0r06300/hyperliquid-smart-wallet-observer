@@ -73,7 +73,10 @@ HYPOTHESES_DECLAREES = (
 COST_MODEL = "taker4.5+demi_ecart_mesure_ou_8+glissement1+funding_porte.v1"
 EXEC_MODEL = "aggregate_gap_plus_observation_delay_exploratory|explicit_aggregate_close_receipt_for_validation|reaction_60s|bougie_1h.v4"
 #: Sources de la table de decisions : un challenger gele sur d'autres sources est perime puis re-gele (garde).
-SOURCES_VERSION = "sources-v4:aggregate_gap_close_estimate|explicit_close_receipt_required|operateurs|direct_fill_observation"
+# 30/11/2026 : v5 -- la cloture d'une decision est OBSERVEE par un releve REST complet qui couvre [dernier fill,
+# dernier fill + gap] (fenetres ecrites par le collecteur depuis le 29/11) ; sans releve couvrant, rien ne change.
+SOURCES_VERSION = ("sources-v5:aggregate_gap_close_estimate|explicit_close_receipt_required|operateurs|"
+                   "direct_fill_observation|observed_close_from_poll_window")
 TABLE_CACHE_SCHEMA = "copy-vault-decision-table.v2"
 N_GROUPES = 4                                   # vaults traites par groupes : ~1 Go au lieu de 6 a 11
 
@@ -127,6 +130,12 @@ def _modules_locaux_table() -> dict[str, str]:
             continue
         if chemin.suffix != ".py" or not chemin.is_file():
             continue
+        # 30/11/2026 : l'interpreteur embarque vit SOUS la racine (tools/python) ; ses bibliotheques entraient dans
+        # l'empreinte selon ce qui etait DEJA importe (pyarrow ne l'est qu'a la 1re ecriture de parquet) : deux passages
+        # identiques donnaient deux cles et la campagne n'etait jamais « rien de neuf ». Leurs versions sont suivies dans
+        # ``runtime`` ; seul le code du projet entre ici.
+        if relatif.startswith("tools/python/"):
+            continue
         fichiers[relatif] = E._sha256_file(chemin)
         for valeur in vars(module).values():
             dependance = valeur if isinstance(valeur, ModuleType) else None
@@ -138,6 +147,15 @@ def _modules_locaux_table() -> dict[str, str]:
     chemin_outil = Path(__file__).resolve()
     fichiers[chemin_outil.relative_to(RACINE).as_posix()] = E._sha256_file(chemin_outil)
     return dict(sorted(fichiers.items()))
+
+
+def _version_pyarrow() -> str | None:
+    try:
+        import pyarrow
+
+        return str(pyarrow.__version__)
+    except ImportError:
+        return None
 
 
 def _identite_table_cache(materiel: dict[str, list[str]], entrees: dict[str, int],
@@ -153,7 +171,8 @@ def _identite_table_cache(materiel: dict[str, list[str]], entrees: dict[str, int
         "execution_model": EXEC_MODEL,
         "ecarts_mesures": ecarts_mesures,
         "code_sha256": _modules_locaux_table(),
-        "runtime": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__},
+        "runtime": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
+                    "pyarrow": _version_pyarrow()},
     }
 
 
@@ -303,6 +322,26 @@ def _empreinte_compacteur() -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+FENETRES_VERSION = "fenetres-releve-v1"
+
+
+def _fenetres_du_shard(root: Path, item: dict[str, Any]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Fenetres des releves REST complets d'un shard de sondage, en cache par SHA (le shard certifie est immuable).
+    Les lignes sans fenetre (collecteur lance avant le 29/11) sont sautees sans etre decodees."""
+    chemin = root / CACHE_DIR / f"{FENETRES_VERSION}-{item['sha256']}.json"
+    if chemin.is_file():
+        brut = _lire_json(chemin, None)
+        if isinstance(brut, dict) and brut.get("schema") == FENETRES_VERSION and isinstance(brut.get("fenetres"), dict):
+            return {v: (np.asarray(x[0], dtype=np.int64), np.asarray(x[1], dtype=np.int64))
+                    for v, x in brut["fenetres"].items()}
+    with gzip.open(item["path"], "rt", encoding="utf-8") as h:
+        fenetres = S.fenetres_depuis_lignes(json.loads(ligne) for ligne in h if "poll_window_start_ms" in ligne)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    _ecrire_recu_cache(chemin, {"schema": FENETRES_VERSION, "sha256_shard": item["sha256"],
+                                "fenetres": {v: [d.tolist(), f.tolist()] for v, (d, f) in fenetres.items()}})
+    return fenetres
+
+
 def _ecrire_recu_cache(chemin: Path, recu: dict[str, Any]) -> None:
     tmp = chemin.with_name(f".{chemin.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
@@ -359,11 +398,16 @@ def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], e
     fin_shard = {s["shard"]: int(s.get("ts_max_ms") or 0) for s in json.loads(
         (root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8")).get("shards", [])}
     chemins: list[Path] = []
+    morceaux_fenetres: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
     if plancher is not None:
         for item in shards.get("fills_forward", []):
             nom = item["shard"]
             if ("vault_fills_poll" in nom or "vault_fills_live" in nom) and fin_shard.get(nom, 0) >= plancher:
                 chemins.append(_compact_du_shard(root, item))
+                if "vault_fills_poll" in nom:
+                    morceaux_fenetres.append(_fenetres_du_shard(root, item))
+    fenetres = S.fusionner_fenetres(morceaux_fenetres)
+    del morceaux_fenetres
     t_compact = time.time() - t
     episodes = S.compacter_episodes(_lire_gz(shards["fills_backfill"]))
     vaults = sorted(entrees)
@@ -372,7 +416,8 @@ def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], e
         _garde_ram()
         groupe = set(vaults[g::N_GROUPES])
         dec, rej = S.decisions_depuis_parties(_parties_du_groupe(chemins, episodes, groupe), groupe,
-                                              entree_suivi_ms=entrees, depuis_ms=None, config=config)
+                                              entree_suivi_ms=entrees, depuis_ms=None, config=config,
+                                              fenetres=fenetres)   # les vaults hors du groupe sont ignores
         morceaux.append(dec)
         for k, v in rej.items():
             rejets[k] = rejets.get(k, 0) + v

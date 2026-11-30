@@ -57,6 +57,18 @@ def _write_bundle(
                 "safe_count": safe_count,
                 "partial_count": partial_count,
                 "reject_count": reject_count,
+                # 30/11/2026 : la publication exige un rapprochement des trames et un bilan d'admission des sources
+                # (1 manifeste, 1 enregistrement, rien d'exclu) ; sans eux, tout paquet reste PARTIAL.
+                "frame_reconciliation": {
+                    "schema": "alina.collection_frame_reconciliation.v1", "status": "MATCHED",
+                    "record_count_unit": "valid_jsonl_records", "all_shard_count": 1, "published_shard_count": 1,
+                    "excluded_shard_count": 0, "all_shard_record_count": 1, "published_record_count": 1,
+                    "excluded_record_count": 0, "accepted_frames": 1, "persisted_frames": 1,
+                },
+                "source_admission": {
+                    "excluded_shards": 0, "excluded_record_count": 0, "excluded_record_count_exact": True,
+                    "no_rejected_payload_published": True,
+                },
             }
         ),
         encoding="utf-8",

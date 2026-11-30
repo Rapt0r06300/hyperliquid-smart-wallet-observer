@@ -136,7 +136,9 @@ def test_effet_de_latence_appaire_uniquement_les_signaux_communs(monkeypatch):
     assert by_delay[5_000]["signaux_executes"] == 2
     assert by_delay[5_000]["couverture_execution_pct"] == pytest.approx(200 / 3)
     assert res["signaux_apparies_delai_extremes"] == 1
-    assert res["gain_bps_en_copiant_plus_vite"] == pytest.approx(10.0)
+    # 30/11/2026 : 0,10 $ rapportes au notionnel du protocole (100 $ avant, 50 $ depuis le contrat de 100 USDC)
+    from hl_observer.backtesting.copy_vault_protocol import NOTIONAL_USD
+    assert res["gain_bps_en_copiant_plus_vite"] == pytest.approx(0.1 / NOTIONAL_USD * 1e4)
 
 
 def test_etude_refuse_parametres_de_delai_ambigus():

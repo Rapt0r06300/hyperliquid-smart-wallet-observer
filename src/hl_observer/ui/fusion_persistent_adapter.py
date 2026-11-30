@@ -1489,7 +1489,9 @@ def _day_pnl_pct(state: UiState) -> float:
     equity0 = abs(_safe_float(getattr(state, "simulation_starting_equity_usdt", PAPER_EQUITY_USD)) or PAPER_EQUITY_USD)
     if equity0 <= 0:
         return 0.0
-    realized = _safe_float(getattr(state, "simulation_realized_pnl_usdt", 0.0)) or 0.0
+    # 30/11/2026 : lisait ``simulation_realized_pnl_usdt``, un attribut qui n'existe pas (l'etat porte ``_usdc``) :
+    # le PnL du jour valait toujours 0 et le verrou de gain journalier ne pouvait jamais mordre.
+    realized = _safe_float(getattr(state, "simulation_realized_pnl_usdc", 0.0)) or 0.0
     return float(realized) / equity0 * 100.0
 
 

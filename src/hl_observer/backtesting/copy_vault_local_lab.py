@@ -114,6 +114,10 @@ _SAFE_FAMILIES = {
     "copy_vault_bbo", "copy_vault_trades", "copy_vault_active_asset_ctx",
     "copy_vault_funding", "copy_vault_ledger",
 }
+_SAFE_AUXILIARY_FAMILIES = {
+    # Certified receive-time context is auditable, but is not per-fill replay/PnL input.
+    "copy_vault_positions", "copy_vault_selection",
+}
 _CANONICAL_REPOSITORY = "Rapt0r06300/hyperliquid-smart-wallet-observer"
 _MATERIALIZED_TAPE_NAMES = (
     "vault_fills.jsonl", "vault_fills_live.jsonl", "copy_vault_l2_tape.jsonl",
@@ -524,13 +528,14 @@ def _copy_vault_auxiliary_inventory(
             family_counts["local_files_unsafe"] += 1
             continue
         path = usable_root / tag / asset_name
+        io_path = _windows_io_path(path)
         if any(part.is_symlink() for part in (
-            recovery / "usable", usable_root, usable_root / tag, path,
+            recovery / "usable", usable_root, usable_root / tag, io_path,
         )):
             family_counts["local_files_unsafe"] += 1
             continue
         try:
-            if path.is_file() and path.resolve().is_relative_to(usable_root.resolve()):
+            if io_path.is_file() and path.resolve().is_relative_to(usable_root.resolve()):
                 family_counts["local_files_present_unverified"] += 1
             else:
                 family_counts["local_files_missing"] += 1
@@ -571,6 +576,143 @@ def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
         encoding="utf-8",
     )
     os.replace(temporary, path)
+
+
+def _certificate_index_binding(
+    root: Path,
+    *,
+    catalog_sha256: str,
+    safe_copy_vault_rows: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], str | None]:
+    """Bind the Copy-Vault admission audit to the Certificateur's current catalog view.
+
+    The Certificateur index is a projection, not shard-payload proof. This check only
+    reconciles its current catalog identity and Copy-Vault counts; `_verified_assets`
+    still hashes every physical shard before it can enter the lab.
+    """
+    path = root / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json"
+    base: dict[str, Any] = {
+        "certificate_index_status": "MISSING",
+        "certificate_index_sha256": None,
+        "certificate_catalog_sha256": None,
+        "certificate_catalog_status": None,
+        "certificate_catalog_safe_shards": None,
+        "certificate_copy_vault_safe_shards": None,
+        "certificate_alinasync_restore_status": None,
+        "certificate_alinasync_unpack_status": None,
+    }
+    if path.is_symlink() or not path.is_file():
+        return base, "CERTIFICATE_INDEX_MISSING"
+    try:
+        index_sha256 = _sha256(path)
+        index = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {**base, "certificate_index_status": "INVALID"}, "CERTIFICATE_INDEX_INVALID"
+    if not isinstance(index, Mapping) or index.get("schema") != "hypersmart.coffre_certifie.index.v1":
+        return {**base, "certificate_index_status": "INVALID"}, "CERTIFICATE_INDEX_INVALID"
+    tiers = index.get("tiers")
+    safe = tiers.get("SAFE_CLOUD") if isinstance(tiers, Mapping) else None
+    if not isinstance(safe, Mapping):
+        return {**base, "certificate_index_status": "INVALID"}, "CERTIFICATE_SAFE_CLOUD_TIER_MISSING"
+    alinasync = safe.get("alinasync")
+    alinasync = alinasync if isinstance(alinasync, Mapping) else {}
+    restore = alinasync.get("restauration")
+    restore = restore if isinstance(restore, Mapping) else {}
+    unpack = alinasync.get("decompression")
+    unpack = unpack if isinstance(unpack, Mapping) else {}
+    details = {
+        **base,
+        "certificate_index_status": "READ",
+        "certificate_index_sha256": index_sha256,
+        "certificate_catalog_sha256": safe.get("catalog_sha256"),
+        "certificate_catalog_status": safe.get("catalogue_statut"),
+        "certificate_catalog_safe_shards": safe.get("catalogue_safe_shards"),
+        "certificate_copy_vault_safe_shards": safe.get("shards_safe"),
+        "certificate_alinasync_restore_status": restore.get("statut"),
+        "certificate_alinasync_unpack_status": unpack.get("statut"),
+    }
+    if (
+        safe.get("present") is not True
+        or safe.get("catalogue_statut") != "PARTITIONS_VERIFIEES"
+        or safe.get("catalog_sha256") != catalog_sha256
+    ):
+        return details, "CERTIFICATE_INDEX_NOT_BOUND_TO_ACTIVE_CATALOG"
+
+    global_families = safe.get("catalogue_safe_par_famille")
+    if not isinstance(global_families, Mapping) or not global_families:
+        return details, "CERTIFICATE_SAFE_FAMILY_COUNTS_MISSING"
+    global_shards = 0
+    global_bytes = 0
+    global_unknown_sizes = 0
+    try:
+        for family, counts in global_families.items():
+            if not isinstance(family, str) or not isinstance(counts, Mapping):
+                raise ValueError("invalid family count entry")
+            shards = counts.get("shards")
+            byte_count = counts.get("octets")
+            unknown_sizes = counts.get("tailles_inconnues")
+            if any(type(value) is not int or value < 0 for value in (shards, byte_count, unknown_sizes)):
+                raise ValueError("invalid family count value")
+            global_shards += shards
+            global_bytes += byte_count
+            global_unknown_sizes += unknown_sizes
+    except (TypeError, ValueError):
+        return details, "CERTIFICATE_SAFE_FAMILY_COUNTS_INVALID"
+    if (
+        global_shards != safe.get("catalogue_safe_shards")
+        or global_bytes != safe.get("catalogue_safe_octets_logiques")
+        or global_unknown_sizes != safe.get("catalogue_safe_tailles_inconnues")
+    ):
+        return details, "CERTIFICATE_SAFE_GLOBAL_COUNTS_INCONSISTENT"
+
+    expected_by_family = Counter(str(row.get("family") or "") for row in safe_copy_vault_rows)
+    expected_bytes_by_family: Counter[str] = Counter()
+    try:
+        for row in safe_copy_vault_rows:
+            family = str(row.get("family") or "")
+            byte_count = row.get("bytes")
+            if type(byte_count) is not int or byte_count <= 0:
+                raise ValueError("invalid Copy-Vault shard size")
+            expected_bytes_by_family[family] += byte_count
+    except (TypeError, ValueError):
+        return details, "COPY_VAULT_CATALOG_COUNTS_INVALID"
+    supported_copy_vault_families = _SAFE_FAMILIES | _SAFE_AUXILIARY_FAMILIES
+    unsupported = sorted(set(expected_by_family) - supported_copy_vault_families)
+    if unsupported:
+        return details, "CERTIFICATE_COPY_VAULT_FAMILY_UNSUPPORTED:" + ",".join(unsupported)
+    expected_count = len(safe_copy_vault_rows)
+    expected_bytes = sum(expected_bytes_by_family.values())
+    expected_counts = dict(sorted(expected_by_family.items()))
+    expected_family_bytes = dict(sorted(expected_bytes_by_family.items()))
+    cv_summary = safe.get("copy_vault")
+    cv_summary = cv_summary if isinstance(cv_summary, Mapping) else {}
+    summary_counts = safe.get("par_famille")
+    cv_counts = cv_summary.get("par_famille")
+    if not isinstance(summary_counts, Mapping) or not isinstance(cv_counts, Mapping):
+        return details, "CERTIFICATE_COPY_VAULT_FAMILY_COUNTS_MISSING"
+    certified_global_cv = {
+        family: counts.get("shards")
+        for family, counts in global_families.items()
+        if isinstance(family, str) and family.startswith("copy_vault_")
+        and isinstance(counts, Mapping)
+    }
+    certified_family_bytes = {
+        family: counts.get("octets")
+        for family, counts in global_families.items()
+        if isinstance(family, str) and family.startswith("copy_vault_")
+        and isinstance(counts, Mapping)
+    }
+    if (
+        safe.get("shards_safe") != expected_count
+        or cv_summary.get("shards_safe") != expected_count
+        or cv_summary.get("octets_logiques") != expected_bytes
+        or dict(summary_counts) != expected_counts
+        or dict(cv_counts) != expected_counts
+        or certified_global_cv != expected_counts
+        or certified_family_bytes != expected_family_bytes
+    ):
+        return details, "CERTIFICATE_COPY_VAULT_COUNTS_MISMATCH"
+    return {**details, "certificate_index_status": "CURRENT_CATALOG_AND_COPY_VAULT_COUNTS"}, None
 
 
 def _verify_materialized_tapes(
@@ -661,7 +803,8 @@ def _verified_assets(
         return [], {
             "status": "UNMEASURABLE", "reason": f"ACTIVE_DATA_INDEX_INVALID:{type(exc).__name__}",
         }
-    selected_rows = [row for row in all_rows if row.get("family") in _SAFE_FAMILIES]
+    supported_families = _SAFE_FAMILIES | _SAFE_AUXILIARY_FAMILIES
+    selected_rows = [row for row in all_rows if row.get("family") in supported_families]
     copy_vault_release_tags = sorted({
         str(row.get("release_tag"))
         for row in all_rows
@@ -669,11 +812,42 @@ def _verified_assets(
         and row.get("quality_status") == "SAFE"
         and isinstance(row.get("release_tag"), str)
     })
-    safe_rows = [row for row in selected_rows if row.get("quality_status") == "SAFE"]
-    family_expected = Counter(str(row.get("family")) for row in safe_rows)
+    replay_safe_rows = [
+        row for row in selected_rows
+        if row.get("quality_status") == "SAFE" and row.get("family") in _SAFE_FAMILIES
+    ]
+    auxiliary_safe_rows = [
+        row for row in selected_rows
+        if row.get("quality_status") == "SAFE"
+        and row.get("family") in _SAFE_AUXILIARY_FAMILIES
+    ]
+    safe_rows = [*replay_safe_rows, *auxiliary_safe_rows]
+    safe_copy_vault_rows = [
+        row for row in all_rows
+        if str(row.get("family") or "").startswith("copy_vault_")
+        and row.get("quality_status") == "SAFE"
+    ]
+    certificate_binding, certificate_error = _certificate_index_binding(
+        root,
+        catalog_sha256=catalog_sha,
+        safe_copy_vault_rows=safe_copy_vault_rows,
+    )
+    if certificate_error is not None:
+        return [], {
+            "schema": "hypersmart.copy_vault_local_safe_audit.v1",
+            "status": "UNMEASURABLE",
+            "reason": certificate_error,
+            "source_index_sha256": catalog_sha,
+            **certificate_binding,
+            "no_downloads": True,
+            "paper_read_only": True,
+            "real_execution": False,
+        }
+    family_expected = Counter(str(row.get("family")) for row in replay_safe_rows)
+    auxiliary_expected = Counter(str(row.get("family")) for row in auxiliary_safe_rows)
     expected_material = [
         f"{row.get('dataset_id')}\0{row.get('family')}\0{row.get('bytes')}\0{row.get('sha256')}"
-        for row in sorted(safe_rows, key=lambda item: str(item.get("dataset_id") or ""))
+        for row in sorted(replay_safe_rows, key=lambda item: str(item.get("dataset_id") or ""))
     ]
     expected_digest = hashlib.sha256(
         (catalog_sha + "\n" + "\n".join(expected_material)).encode("utf-8")
@@ -693,6 +867,7 @@ def _verified_assets(
         cache_load_error = type(exc).__name__
 
     selected: list[tuple[Path, dict[str, Any]]] = []
+    verified_auxiliary: list[dict[str, Any]] = []
     pending_hashes: list[dict[str, Any]] = []
     missing: list[str] = []
     rejected: list[dict[str, str]] = []
@@ -707,10 +882,14 @@ def _verified_assets(
     auxiliary_inventory = _copy_vault_auxiliary_inventory(all_rows, recovery)
     for row_number, row in enumerate(ordered_safe_rows, 1):
         dataset_id = str(row.get("dataset_id") or "")
-        if progress is not None:
+        if progress is not None and (
+            row_number == 1
+            or row_number % 256 == 0
+            or row_number == len(ordered_safe_rows)
+        ):
             progress(
-                f"Audit SAFE {row_number:,}/{len(ordered_safe_rows):,} · "
-                f"{len(selected):,} vérifiés · shard {dataset_id or 'sans identifiant'}"
+                f"Préparation SAFE · manifestes {row_number:,}/"
+                f"{len(ordered_safe_rows):,}"
             )
         if not dataset_id or dataset_id in expected_ids:
             rejected.append({"dataset_id": dataset_id, "reason": "DUPLICATE_OR_MISSING_DATASET_ID"})
@@ -723,7 +902,12 @@ def _verified_assets(
         asset_name = str(row.get("release_asset") or "")
         try:
             if (
-                family not in _SAFE_FAMILIES or row.get("replay_compatible") is not True
+                family not in (_SAFE_FAMILIES | _SAFE_AUXILIARY_FAMILIES)
+                or type(row.get("replay_compatible")) is not bool
+                or (
+                    family in _SAFE_FAMILIES
+                    and row.get("replay_compatible") is not True
+                )
                 or (
                     row.get("validation_allowed") is not None
                     and row.get("validation_allowed") is not True
@@ -780,7 +964,7 @@ def _verified_assets(
             if (
                 manifest.get("schema") != "alina.shard_manifest.v2"
                 or manifest.get("quality_status") != "SAFE"
-                or manifest.get("replay_compatible") is not True
+                or manifest.get("replay_compatible") != row.get("replay_compatible")
                 or manifest.get("asset_verified") is not True
                 or manifest.get("proof_of_pnl_allowed") is not False
                 or manifest.get("dataset_id") != dataset_id
@@ -873,18 +1057,50 @@ def _verified_assets(
                 "sha256": item["expected_sha"], "identity": item["identity"],
             }
             selected_asset = {**dict(item["row"]), "manifest": item["manifest"]}
-            if item["heartbeat_unproven"]:
-                heartbeat_evidence_missing.append(dataset_id)
-                selected_asset["_heartbeat_evidence_missing"] = True
-            selected.append((io_path, selected_asset))
+            if item["row"].get("family") in _SAFE_AUXILIARY_FAMILIES:
+                verified_auxiliary.append(selected_asset)
+            else:
+                if item["heartbeat_unproven"]:
+                    heartbeat_evidence_missing.append(dataset_id)
+                    selected_asset["_heartbeat_evidence_missing"] = True
+                selected.append((io_path, selected_asset))
             if progress is not None and (
                 item["row_number"] == len(ordered_safe_rows)
-                or len(selected) % 256 == 0
+                or (len(selected) + len(verified_auxiliary)) % 256 == 0
             ):
                 progress(
-                    f"SHA-256 SAFE exact · {len(selected):,}/{len(pending_hashes):,} "
-                    f"shards vérifiés"
+                    f"Audit SAFE exact · {len(selected) + len(verified_auxiliary):,}/"
+                    f"{len(ordered_safe_rows):,} shards vérifiés par SHA-256"
                 )
+
+    try:
+        catalog_sha_after = _sha256(catalog_path)
+        certificate_sha_after = _sha256(
+            root / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json"
+        )
+    except OSError:
+        catalog_sha_after = None
+        certificate_sha_after = None
+    if catalog_sha_after != catalog_sha or certificate_sha_after != certificate_binding.get(
+        "certificate_index_sha256"
+    ):
+        changed_reason = (
+            "DATA_INDEX_CHANGED_DURING_AUDIT"
+            if catalog_sha_after != catalog_sha
+            else "CERTIFICATE_INDEX_CHANGED_DURING_AUDIT"
+        )
+        return [], {
+            "schema": "hypersmart.copy_vault_local_safe_audit.v1",
+            "status": "UNMEASURABLE",
+            "reason": changed_reason,
+            "source_index_sha256": catalog_sha,
+            "source_index_sha256_after": catalog_sha_after,
+            "certificate_index_sha256_after": certificate_sha_after,
+            **certificate_binding,
+            "no_downloads": True,
+            "paper_read_only": True,
+            "real_execution": False,
+        }
 
     selection_digest = hashlib.sha256(
         (catalog_sha + "\n" + "\n".join(
@@ -892,11 +1108,42 @@ def _verified_assets(
             for _path, asset in sorted(selected, key=lambda pair: str(pair[1].get("dataset_id") or ""))
         )).encode("utf-8")
     ).hexdigest()
+    verified_auxiliary_by_family = Counter(
+        str(asset.get("family") or "") for asset in verified_auxiliary
+    )
+    for family, count in verified_auxiliary_by_family.items():
+        inventory = auxiliary_inventory.setdefault(family, {
+            "catalogue_shards": auxiliary_expected[family],
+            "local_files_present_unverified": 0,
+            "local_files_missing": 0,
+            "local_files_unsafe": 0,
+        })
+        inventory["local_files_present_unverified"] = max(
+            0, inventory["local_files_present_unverified"] - count
+        )
+        inventory["local_files_sha256_verified"] = count
+    for family, expected_count in auxiliary_expected.items():
+        inventory = auxiliary_inventory.setdefault(family, {
+            "catalogue_shards": expected_count,
+            "local_files_present_unverified": 0,
+            "local_files_missing": 0,
+            "local_files_unsafe": 0,
+        })
+        inventory.setdefault("local_files_sha256_verified", 0)
+    verified_catalog_safe_shards = len(selected) + len(verified_auxiliary)
     audit_status = "SAFE_COMPLETE" if (
-        len(selected) == len(safe_rows) and not missing and not rejected
+        len(selected) == len(replay_safe_rows)
+        and len(verified_auxiliary) == len(auxiliary_safe_rows)
+        and not missing and not rejected
     ) else "SAFE_PARTIAL"
+    if progress is not None:
+        progress(
+            f"Audit SAFE exact · {verified_catalog_safe_shards:,}/"
+            f"{len(ordered_safe_rows):,} shards vérifiés par SHA-256"
+        )
     audit = {
         "schema": "hypersmart.copy_vault_local_safe_audit.v1",
+        **certificate_binding,
         **_copy_vault_catalog_audit(all_rows),
         "safe_copy_vault_shards_not_used_for_pnl_inventory_by_family": auxiliary_inventory,
         "status": audit_status,
@@ -904,10 +1151,17 @@ def _verified_assets(
         "source_index_sha256": catalog_sha,
         "expected_selection_sha256": expected_digest,
         "selection_digest": selection_digest,
-        "expected_safe_shards": len(safe_rows),
+        "expected_safe_shards": len(replay_safe_rows),
+        "expected_catalog_safe_shards": len(safe_rows),
+        "verified_catalog_safe_shards": verified_catalog_safe_shards,
+        "expected_auxiliary_shards": len(auxiliary_safe_rows),
+        "verified_auxiliary_shards": len(verified_auxiliary),
+        "verified_auxiliary_by_family": dict(sorted(verified_auxiliary_by_family.items())),
         "copy_vault_release_tags": copy_vault_release_tags,
         "verified_safe_shards": len(selected),
+        "verified_replay_safe_shards": len(selected),
         "expected_by_family": dict(sorted(family_expected.items())),
+        "expected_auxiliary_by_family": dict(sorted(auxiliary_expected.items())),
         "quality_counts_by_family": dict(sorted(
             (f"{family}:{quality}", count)
             for (family, quality), count in Counter(

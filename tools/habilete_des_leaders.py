@@ -142,7 +142,7 @@ def classer(table) -> dict:
     v = np.where(entree, table["brut_24h"].to_numpy(float), np.nan)
     noms, m, e, n = par_leader(v, table["unit"].to_numpy(str), table["jour"].to_numpy(np.int64), sens=table["signe"].to_numpy(float))
     r = effets_aleatoires(m, e)
-    ordre = np.argsort(r["retrecies"])
+    ordre = np.lexsort((m, r["retrecies"]))                     # 30/11 : a note egale (tau = 0), la moyenne brute departage
     quart = max(1, noms.size // 4)
     return {"leaders_notes": int(noms.size), "tau_bps": round(r["tau"], 2),
             "meilleurs": [str(x) for x in noms[ordre[-quart:]][::-1]], "pires": [str(x) for x in noms[ordre[:quart]]],

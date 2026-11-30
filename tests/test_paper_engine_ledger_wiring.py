@@ -99,7 +99,15 @@ def test_status_paper_ledger_projection_reconciles_and_flags_large_jumps() -> No
         "unrealized_pnl_usdc": 0.7,
         "current_equity_usdt": 1001.1,
         "positions": [{"coin": "HYPE"}],
+        # 30/11/2026 : depuis le 28/11, la projection ne rapproche que si la valeur est declaree COMPLETE (toutes les
+        # positions marquees) ; sinon elle refuse de conclure (verifie ci-dessous).
+        "equity_complete": True,
     }
+
+    incomplet = _paper_ledger_projection_from_status_state(
+        state=state, starting_equity_usdt=1000.0, marked={k: v for k, v in marked.items() if k != "equity_complete"}, current_ms=3,
+    )
+    assert not (isinstance(incomplet.get("reconciliation"), dict) and incomplet["reconciliation"].get("ok") is True)
 
     projection = _paper_ledger_projection_from_status_state(
         state=state,

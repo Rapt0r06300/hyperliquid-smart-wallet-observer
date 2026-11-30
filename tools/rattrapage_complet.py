@@ -41,7 +41,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -52,8 +54,10 @@ sys.path.insert(0, str(RACINE / "tools"))
 
 ETAT_SORTIE = Path("runtime") / "data" / "rattrapage_etat.json"
 AUDIT_COFFRE = Path("runtime") / "data" / "rattrapage_audit_coffre.json"
+PROGRESSION_LIVE = Path("runtime") / "data" / "rattrapage_progression.json"
 VERROU = Path("runtime") / "data" / "rattrapage_complet.lock"
 SCHEMA = "hypersmart.rattrapage_complet.v1"
+SCHEMA_PROGRESSION_LIVE = "hypersmart.rattrapage_progression.v1"
 #: Au-dela, un verrou est considere comme le reste d'un passage tue (le PC coupe les runs longs).
 VERROU_PERIME_S = 6 * 3600.0
 
@@ -118,6 +122,35 @@ def ecrire_avancement(root: Path, **champs: Any) -> None:
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
+
+
+def ecrire_progression_live(root: Path, **champs: Any) -> None:
+    """Expose un battement lisible par SUIVI_COFFRE, sans toucher au statut du certificateur."""
+    chemin = Path(root) / PROGRESSION_LIVE
+    temporaire: Path | None = None
+    try:
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        if chemin.is_symlink():
+            raise OSError("le fichier de progression est un lien symbolique")
+        contenu = json.dumps({
+            "schema": SCHEMA_PROGRESSION_LIVE,
+            "pid": os.getpid(),
+            "updated_ms": int(time.time() * 1000),
+            **champs,
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with tempfile.NamedTemporaryFile(mode="wb", dir=chemin.parent,
+                                         prefix=chemin.name + ".", suffix=".tmp", delete=False) as flux:
+            temporaire = Path(flux.name)
+            flux.write(contenu)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except OSError as exc:
+        print(f"[rattrapage] progression SUIVI_COFFRE non publiée ({type(exc).__name__})", flush=True)
+    finally:
+        if temporaire is not None:
+            with contextlib.suppress(OSError):
+                temporaire.unlink(missing_ok=True)
 
 
 def commande_pour(tache_nom: str, serie: str, *, root: Path, budget_s: float,
@@ -198,7 +231,9 @@ def decider_sous_pression(*, niveau: str, arbre_octets: int, dispo_octets: int,
 
 
 def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
-             journal: Path | None = None) -> dict[str, Any]:
+             journal: Path | None = None,
+             progression_callback: Callable[[dict[str, Any]], None] | None = None,
+             progression_contexte: dict[str, Any] | None = None) -> dict[str, Any]:
     """Lance UNE tache, relaie sa sortie ligne par ligne, et s'arrete si la memoire devient critique.
 
     S'arreter soi-meme plutot que se faire tuer n'est pas un detail : un processus tue par l'OS ne
@@ -237,6 +272,56 @@ def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
         if sortie_journal is not None:
             sortie_journal.close()
         raise
+    arret_battement = threading.Event()
+    battement_indisponible = threading.Event()
+    verrou_battement = threading.Lock()
+    progression_tache: dict[str, int] = {
+        "lignes_sortie": 0, "derniere_sortie_ms": int(time.time() * 1000),
+    }
+
+    def publier_battement(actif: bool) -> None:
+        if progression_callback is None or battement_indisponible.is_set():
+            return
+        with verrou_battement:
+            mesures = dict(progression_tache)
+        evenement = {
+            **(progression_contexte or {}), **mesures,
+            "active": actif,
+            "stage": "TACHE_RATTRAPAGE" if actif else "TACHE_TERMINEE",
+            "pid_tache": proc.pid,
+            "code": proc.poll(),
+        }
+        try:
+            progression_callback(evenement)
+        except Exception as exc:  # noqa: BLE001 — le tableau de bord ne doit jamais interrompre la collecte
+            battement_indisponible.set()
+            print(f"[rattrapage] battement SUIVI_COFFRE indisponible ({type(exc).__name__})",
+                  flush=True)
+
+    def battre() -> None:
+        dernier_message_console = time.monotonic()
+        while not arret_battement.wait(1.0):
+            actif = proc.poll() is None
+            publier_battement(actif)
+            maintenant = time.monotonic()
+            if actif and maintenant - dernier_message_console >= 15.0:
+                with verrou_battement:
+                    lignes = progression_tache["lignes_sortie"]
+                    dernier_octet = progression_tache["derniere_sortie_ms"]
+                silence = max(0, int(time.time() * 1000 - dernier_octet) // 1000)
+                tache = (progression_contexte or {}).get("tache", "tâche")
+                print(f"[rattrapage] toujours actif : {tache} | {lignes} ligne(s) reçue(s) | "
+                      f"aucune nouvelle sortie depuis {silence} s", flush=True)
+                dernier_message_console = maintenant
+            if not actif:
+                break
+
+    if progression_callback is not None:
+        publier_battement(True)
+        thread_battement = threading.Thread(target=battre, name="rattrapage-heartbeat", daemon=True)
+        thread_battement.start()
+    else:
+        thread_battement = None
     try:
         for ligne in proc.stdout or ():
             texte = ligne.rstrip("\n")
@@ -245,6 +330,9 @@ def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
                 sortie_journal.write(texte + "\n")
                 sortie_journal.flush()
             lignes_vues += 1
+            with verrou_battement:
+                progression_tache["lignes_sortie"] = lignes_vues
+                progression_tache["derniere_sortie_ms"] = int(time.time() * 1000)
             if not surveiller_memoire or lignes_vues % 5:
                 continue
             dispo = BR.memoire_disponible_octets()
@@ -290,6 +378,10 @@ def executer(commande: list[str], *, root: Path, surveiller_memoire=True,
             proc.kill()
             code = proc.wait()
         code = proc.returncode
+        arret_battement.set()
+        if thread_battement is not None:
+            thread_battement.join(timeout=2.0)
+        publier_battement(False)
         if sortie_journal is not None:
             sortie_journal.close()
     return {"code": code, "duree_s": time.time() - debut, "lignes": lignes_vues,
@@ -381,15 +473,47 @@ def afficher_plan(plan: list[dict[str, Any]], *, debit: float) -> None:
     print()
 
 
-def auditer_coffre_complet(root: Path) -> dict[str, Any]:
+def auditer_coffre_complet(root: Path, *, appele_par_certificateur: bool = False) -> dict[str, Any]:
     """Mesure fraîche du dépôt, du catalogue SAFE complet et des magasins physiques."""
     from hl_observer.datasets import recensement_donnees as RD
 
     dernier_catalogue = 0
+    dernier_projet = 0.0
+    dernier_etat: dict[str, Any] = {
+        "entrees_vues": 0, "fichiers_de_donnees": 0, "dossiers_vus": 0,
+    }
+    started_ms = int(time.time() * 1000)
+    suite = "SCELLEMENT_DANS_CE_LANCEMENT" if appele_par_certificateur else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE"
+
+    print("  [audit] Démarrage du parcours local et des magasins de données…", flush=True)
+    ecrire_progression_live(root, active=True, stage="PARCOURS_PROJET", started_ms=started_ms,
+                            suite=suite, entrees_vues=0, fichiers_de_donnees=0,
+                            dossiers_vus=0, chemin=".")
 
     def progression(etat: dict[str, Any]) -> None:
-        nonlocal dernier_catalogue
-        if etat.get("stage") == "CATALOGUE_SAFE":
+        nonlocal dernier_catalogue, dernier_projet
+        dernier_etat.update(etat)
+        if etat.get("stage") == "PARCOURS_PROJET":
+            maintenant = time.monotonic()
+            if etat.get("entrees_vues") == 0 or maintenant - dernier_projet >= 2.0:
+                chemin = str(etat.get("chemin") or ".")
+                if len(chemin) > 100:
+                    chemin = "…" + chemin[-99:]
+                print(f"  [audit] dépôt local : {int(etat.get('entrees_vues') or 0):,} entrées, "
+                      f"{int(etat.get('fichiers_de_donnees') or 0):,} fichiers de données, "
+                      f"{int(etat.get('dossiers_vus') or 0):,} dossiers | {chemin}".replace(",", " "),
+                      flush=True)
+                dernier_projet = maintenant
+            ecrire_progression_live(
+                root, active=True, stage="PARCOURS_PROJET", started_ms=started_ms, suite=suite,
+                entrees_vues=int(etat.get("entrees_vues") or 0),
+                fichiers_de_donnees=int(etat.get("fichiers_de_donnees") or 0),
+                fichiers_de_controle=int(etat.get("fichiers_de_controle") or 0),
+                liens_symboliques_non_suivis=int(etat.get("liens_symboliques_non_suivis") or 0),
+                dossiers_vus=int(etat.get("dossiers_vus") or 0),
+                chemin=str(etat.get("chemin") or "."),
+            )
+        elif etat.get("stage") == "CATALOGUE_SAFE":
             fait = int(etat.get("partitions_faites") or 0)
             total = int(etat.get("partitions_total") or 0)
             if fait and (fait == total or fait - dernier_catalogue >= 50):
@@ -397,13 +521,41 @@ def auditer_coffre_complet(root: Path) -> dict[str, Any]:
                 print(f"  [audit] catalogue SAFE : {fait}/{total} partitions, "
                       f"{lignes:,} lignes vérifiées".replace(",", " "), flush=True)
                 dernier_catalogue = fait
+            ecrire_progression_live(
+                root, active=True, stage="CATALOGUE_SAFE", started_ms=started_ms, suite=suite,
+                partitions_faites=fait, partitions_total=total,
+                lignes_verifiees=int(etat.get("lignes_vérifiées") or 0),
+            )
         elif etat.get("stage") == "PARCOURS_MAGASINS":
             print(f"  [audit] magasin {etat.get('magasin')} : "
                   f"{int(etat.get('fichiers') or 0):,} fichiers / "
-                  f"{int(etat.get('dossiers') or 0):,} dossiers parcourus".replace(",", " "),
+                  f"{int(etat.get('dossiers') or 0):,} dossiers parcourus | "
+                  f"{str(etat.get('chemin') or '')[-80:]}".replace(",", " "),
                   flush=True)
+            ecrire_progression_live(
+                root, active=True, stage="PARCOURS_MAGASINS", started_ms=started_ms, suite=suite,
+                magasin=str(etat.get("magasin") or ""),
+                fichiers=int(etat.get("fichiers") or 0), dossiers=int(etat.get("dossiers") or 0),
+                chemin=str(etat.get("chemin") or ""),
+            )
 
-    return RD.recenser(Path(root), progress_callback=progression)
+    try:
+        rapport = RD.recenser(Path(root), progress_callback=progression)
+    except BaseException:
+        ecrire_progression_live(root, active=False, stage="AUDIT_INTERROMPU", started_ms=started_ms,
+                                suite=suite,
+                                entrees_vues=int(dernier_etat.get("entrees_vues") or 0),
+                                fichiers_de_donnees=int(dernier_etat.get("fichiers_de_donnees") or 0),
+                                dossiers_vus=int(dernier_etat.get("dossiers_vus") or 0))
+        raise
+    ecrire_progression_live(
+        root, active=False, stage="AUDIT_TERMINE", started_ms=started_ms, suite=suite,
+        entrees_vues=int(rapport.get("entrees_parcourues", dernier_etat.get("entrees_vues")) or 0),
+        fichiers_de_donnees=int(rapport.get("fichiers_de_donnees", dernier_etat.get("fichiers_de_donnees")) or 0),
+        dossiers_vus=int(rapport.get("dossiers_parcourus", dernier_etat.get("dossiers_vus")) or 0),
+        cent_pour_cent_global=rapport.get("cent_pour_cent") is True,
+    )
+    return rapport
 
 
 def ecrire_audit_coffre(root: Path, rapport: dict[str, Any]) -> dict[str, str]:
@@ -602,7 +754,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {BR.journal_memoire('memoire')}")
 
     try:
-        audit_coffre = auditer_coffre_complet(root)
+        audit_coffre = auditer_coffre_complet(
+            root, appele_par_certificateur=a.appel_par_certificateur)
         reference_audit = ecrire_audit_coffre(root, audit_coffre)
     except OSError as exc:
         print(f"[NO_GO] audit complet du coffre non conservé ({type(exc).__name__}); aucune requête de rattrapage lancée.")
@@ -722,8 +875,17 @@ def main(argv: list[str] | None = None) -> int:
             commande = commande_pour(ligne["nom"], tache.serie, root=root,
                                      budget_s=ligne["budget_s"],
                                      profondeur_jours=a.profondeur_jours)
-            bilan = executer(commande, root=root, journal=journal,
-                             surveiller_memoire=not a.sans_garde_memoire)
+            debut_tache_ms = int(time.time() * 1000)
+            suite_rattrapage = ("SCELLEMENT_DANS_CE_LANCEMENT" if a.appel_par_certificateur
+                                else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE")
+            bilan = executer(
+                commande, root=root, journal=journal,
+                surveiller_memoire=not a.sans_garde_memoire,
+                progression_callback=lambda evenement: ecrire_progression_live(root, **evenement),
+                progression_contexte={"tache": ligne["nom"], "rang": rang,
+                                      "total": len(reparti), "started_ms": debut_tache_ms,
+                                      "suite": suite_rattrapage},
+            )
             faits.append({"nom": ligne["nom"], "serie": tache.serie, "servie": True,
                           "duree_s": bilan["duree_s"], "code": bilan["code"],
                           "arret_memoire": bilan["arret_memoire"]})
@@ -789,6 +951,13 @@ def main(argv: list[str] | None = None) -> int:
     ecrire_avancement(root, etat=(arret or "FINI"), coins=len(coins), taches=faits,
                       gagnes_jours_coins=gagnes, restant_jours_coins=restant,
                       scellement=scellement, journal=str(journal), audit_coffre=resume_coffre)
+    ecrire_progression_live(
+        root, active=False, stage="RATTRAPAGE_TERMINE",
+        suite=("SCELLEMENT_DANS_CE_LANCEMENT" if a.appel_par_certificateur
+               else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE"),
+        taches_reussies=sum(1 for resultat in faits if resultat.get("servie") and resultat.get("code") == 0),
+        etat=arret or "FINI",
+    )
     print(f"  journal : {journal}")
     return 130 if arret == "CTRL_C" else 0
 

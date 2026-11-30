@@ -15,7 +15,8 @@ sys.path.insert(0, str(RACINE / "src"))
 import hl_observer.ops.lab_recherche as L   # noqa: E402
 
 T = 1_700_000_000_000
-CFG = {"notional_max": 300.0, "fee_bps": 4.5, "min_fill_ratio": 0.85, "seuil_edge_cross_venue_bps": 1.0}
+# 30/11/2026 : notionnel sous le plafond du contrat PAPER (MAX_GROSS_EXPOSURE_USD = 100 $)
+CFG = {"notional_max": 30.0, "fee_bps": 4.5, "min_fill_ratio": 0.85, "seuil_edge_cross_venue_bps": 1.0}
 
 
 def _evs(px=60000.0, sz=0.3, n=8):

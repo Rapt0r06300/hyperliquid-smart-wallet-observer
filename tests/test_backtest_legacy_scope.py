@@ -13,6 +13,11 @@ def test_legacy_backtest_cli_refuses_scope_without_touching_data(tmp_path):
         cwd=project,
         capture_output=True,
         text=True,
+        # 30/11/2026 : le message contient « exécuté » ; sans encodage impose des deux cotes, l'enfant ecrit en cp1252,
+        # le parent (mode UTF-8) n'arrive pas a decoder et ``stdout`` revient a None.
+        encoding="utf-8",
+        errors="replace",
+        env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
         check=False,
         timeout=20,
     )

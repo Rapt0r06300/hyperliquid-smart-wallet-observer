@@ -15,6 +15,13 @@ def _client():
 
 def test_endpoint_v2_carry_forme_et_read_only():
     d = _client().get("/v2/carry").json()
+    # 30/11/2026 : le carry est DESACTIVE par le perimetre (CopyVault seul) : l'ecran le DIT, ne montre aucun chiffre
+    # (jamais un faux zero) et garde l'historique ; il reste en lecture seule.
+    if d.get("status") == "DISABLED_BY_SCOPE":
+        assert d["family"] == "carry" and d["actif"] is False and d["legacy_data_preserved"] is True
+        assert d["positions"] is None and d["realized_net_pnl_usdc"] is None
+        assert d["read_only"] is True and d["paper_only"] is True and d["real_execution"] is False
+        return
     for k in ("positions_ouvertes", "realized_net_pnl_usdc", "funding_accru_usdt",
               "opens", "closes", "positions", "viables"):
         assert k in d, k
@@ -57,6 +64,9 @@ def test_endpoint_carry_expose_la_marge_cible_et_l_allocation(tmp_path, monkeypa
     app = FastAPI()
     app.include_router(dv2.create_dashboard_v2_router())
     r = TestClient(app).get("/v2/carry").json()
+    if r.get("status") == "DISABLED_BY_SCOPE":                  # 30/11/2026 : carry hors perimetre (CopyVault seul)
+        assert r["positions"] is None and r["real_execution"] is False and r["legacy_data_preserved"] is True
+        return
 
     pos = {p["coin"]: p for p in r.get("positions", [])}
     assert pos["BTC"]["marge_cible_usdt"] == 240.36     # la cible est DITE

@@ -3568,6 +3568,51 @@ def test_staged_receipt_verification_uses_bounded_parallel_workers(
     assert 1 < maximum_active <= module.VERIFY_WORKERS
 
 
+def test_exact_asset_sha_scan_uses_bounded_parallel_workers(
+    tmp_path, monkeypatch, capsys,
+):
+    import threading
+    import time
+
+    module = _module()
+    # Fix the worker budget so the test proves concurrency on low-core CI too.
+    monkeypatch.setattr(module, "VERIFY_WORKERS", 4)
+    active = 0
+    maximum_active = 0
+    calls = 0
+    lock = threading.Lock()
+
+    def slow_asset_check(_path, _asset):
+        nonlocal active, maximum_active, calls
+        with lock:
+            active += 1
+            calls += 1
+            maximum_active = max(maximum_active, active)
+        time.sleep(0.02)
+        with lock:
+            active -= 1
+        return True
+
+    monkeypatch.setattr(module, "_asset_ok", slow_asset_check)
+    assets = [
+        _asset(f"asset-{index}.jsonl.gz", f"https://example.invalid/{index}", b"x")
+        for index in range(12)
+    ]
+    monkeypatch.setattr(
+        module, "iter_releases",
+        lambda *_args, **_kwargs: iter([{"tag_name": "data-v2-scan", "assets": assets}]),
+    )
+
+    module.restore_everything(
+        "owner/repo", tmp_path / "restore", preflight_only=True,
+    )
+
+    output = capsys.readouterr().err
+    assert calls == len(assets)
+    assert 1 < maximum_active <= module.VERIFY_WORKERS
+    assert "ALINA_RESTORE_PHASE=EXACT_SHA_SCAN_COMPLETE assets=12" in output
+
+
 
 def test_replay_ready_mixed_zip_materializes_only_safe_and_never_non_safe(
     tmp_path, monkeypatch,

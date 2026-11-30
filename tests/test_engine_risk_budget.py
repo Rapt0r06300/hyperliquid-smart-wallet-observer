@@ -107,30 +107,34 @@ def test_an_unidentified_engine_is_not_cut():
 
 # ------------------------------------------------------------- le garde-fou est CÂBLÉ
 
+CAPITAL_PAPER = 100.0   # 30/11/2026 : la vraie porte exige le contrat PAPER (100) ; montants divises par 10 ci-dessous
+
+
 class _State:
     def __init__(self, events: list[dict]) -> None:
         self.simulation_ledger_events = events
         self.simulation_virtual_positions: dict = {}
-        self.simulation_starting_equity_usdt = CAPITAL
+        self.simulation_starting_equity_usdt = CAPITAL_PAPER
+        self.simulation_realized_pnl_usdc = sum(float(e.get("estimated_net_pnl_usdc") or 0.0) for e in events)
 
 
 def test_the_real_open_gate_refuses_the_bleeding_engine_only():
     """LE CÂBLAGE. Un garde-fou testé mais jamais appelé ne protège personne."""
-    state = _State([_close(SNIPER, -200.0)])
+    state = _State([_close(SNIPER, -20.0)])                    # dur = 15 % de 100 = 15 $ : depasse
     refus_sniper = _portfolio_open_refusal(
-        state, new_notional_usdt=500.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
+        state, new_notional_usdt=30.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
     )
     refus_grinder = _portfolio_open_refusal(
-        state, new_notional_usdt=500.0, coin="BTC", side="LONG", strategy_mode=GRINDER,
+        state, new_notional_usdt=30.0, coin="BTC", side="LONG", strategy_mode=GRINDER,
     )
     assert refus_sniper == "SNIPER_HARD_LOSS_BUDGET_EXCEEDED"
     assert refus_grinder == "", "le Grinder a été bloqué par les pertes du Sniper, en LIVE"
 
 
 def test_the_open_gate_still_lets_a_healthy_engine_through():
-    state = _State([_close(SNIPER, -2.0)])
+    state = _State([_close(SNIPER, -0.2)])
     assert _portfolio_open_refusal(
-        state, new_notional_usdt=500.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
+        state, new_notional_usdt=30.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
     ) == ""
 
 

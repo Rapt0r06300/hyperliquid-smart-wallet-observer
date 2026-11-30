@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 RACINE_REPO = str(Path(__file__).resolve().parents[1])
@@ -12,8 +13,7 @@ def run_cli(*args: str):
         cwd=RACINE_REPO,
         text=True,
         capture_output=True,
-        check=False,
-    )
+        check=False, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
 
 def test_simulate_magic_bot_cli_reports_no_money_no_order() -> None:

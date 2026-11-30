@@ -1,0 +1,20 @@
+{
+ "gele_a": 1796041695.5257227,
+ "capital_usdc": 100.0,
+ "repartition": {
+  "hlp": 0.5,
+  "portage_couvert": 0.4,
+  "reserve": 0.1
+ },
+ "portage_coins": [
+  "HYPE",
+  "ZEC"
+ ],
+ "version": 2,
+ "decide_par": "Florent, 30/11/2026 (choix « 50 HLP + 40 portage »)",
+ "remplace": "COMPTE_PAPER_UNIQUE_GEL.json du 29/11 (archive) : portage a 5 USDC par jambe et volume 4 h a 0,41 USDC par position, sous le minimum de 10 $ par ordre",
+ "definition": "gain net apres frais d'un compte fictif, mesure apres le gel de chaque piste ; positif = sur 30 jours glissants",
+ "note": "ecrit une seule fois ; jamais modifie",
+ "paper_read_only": true,
+ "real_execution": false
+}

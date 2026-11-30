@@ -68,6 +68,118 @@ def test_rendu_sans_statut():
     assert "En attente" in out
 
 
+def test_rendu_rattrapage_affiche_les_compteurs_locaux_en_direct():
+    now = 1_790_000_000_000
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "PARCOURS_PROJET", "updated_ms": now, "started_ms": now - 5_000,
+        "entrees_vues": 1_234, "fichiers_de_donnees": 67, "dossiers_vus": 12,
+        "fichiers_de_controle": 8, "liens_symboliques_non_suivis": 1,
+        "chemin": "runtime/data",
+    }
+
+    out = "\n".join(sc.rendre(None, maintenant_ms=now,
+                              rattrapage_progression=progression))
+
+    assert "RATTRAPAGE EN COURS" in out
+    assert "1 234 entrées" in out
+    assert "67 fichiers de données" in out
+    assert "Fichiers de contrôle séparés : 8 ; liens non suivis : 1" in out
+    assert "runtime/data" in out
+    assert "ETA non calculée" in out
+
+
+def test_rattrapage_frais_remplace_le_statut_certificateur_perime():
+    now = 1_790_000_000_000
+    statut_ancien = {"stage": "CERTIFICATION", "termine": False,
+                     "updated_ms": now - 60_000, "pct": 15}
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "PARCOURS_PROJET", "updated_ms": now,
+        "started_ms": now - 5_000, "entrees_vues": 1, "fichiers_de_donnees": 0,
+        "dossiers_vus": 1, "chemin": ".",
+    }
+
+    out = "\n".join(sc.rendre(statut_ancien, maintenant_ms=now,
+                              rattrapage_progression=progression))
+
+    assert "RATTRAPAGE EN COURS" in out
+    assert "INACTIF" not in out
+    assert "15.0%" not in out
+
+
+def test_rendu_rattrapage_perime_ne_confirme_pas_une_activite():
+    now = 1_790_000_000_000
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "PARCOURS_PROJET", "updated_ms": now - int((sc.PERIME_S + 5) * 1000),
+        "started_ms": now - 90_000, "entrees_vues": 1_234,
+        "fichiers_de_donnees": 67, "dossiers_vus": 12, "chemin": "runtime/data",
+    }
+
+    out = "\n".join(sc.rendre(None, maintenant_ms=now,
+                              rattrapage_progression=progression))
+
+    assert "RATTRAPAGE SANS BATTEMENT RÉCENT" in out
+    assert "activité non confirmée" in out
+    assert "RATTRAPAGE EN COURS" not in out
+
+
+def test_lire_rattrapage_progression_valide_le_schema_et_les_champs(tmp_path):
+    chemin = tmp_path / sc.PROGRESSION_RATTRAPAGE
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text(json.dumps({
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "PARCOURS_PROJET", "updated_ms": 1_790_000_000_000,
+    }), encoding="utf-8")
+
+    assert sc.lire_rattrapage_progression(tmp_path)["stage"] == "PARCOURS_PROJET"
+
+    chemin.write_text('{"schema":"invalide"}', encoding="utf-8")
+    assert sc.lire_rattrapage_progression(tmp_path) is None
+
+
+def test_rendu_tache_rattrapage_affiche_le_processus_et_le_silence_sans_fausse_eta():
+    now = 1_790_000_000_000
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "TACHE_RATTRAPAGE", "updated_ms": now, "started_ms": now - 42_000,
+        "tache": "bougies-1d", "rang": 2, "total": 4, "pid_tache": 321,
+        "lignes_sortie": 7, "derniere_sortie_ms": now - 25_000,
+    }
+
+    out = "\n".join(sc.rendre(None, maintenant_ms=now,
+                              rattrapage_progression=progression))
+
+    assert "PROCESSUS DE RATTRAPAGE VIVANT" in out
+    assert "bougies-1d" in out and "2/4" in out
+    assert "PID 321" in out
+    assert "aucune nouvelle sortie" not in out
+    assert "SANS SORTIE RÉCENTE" in out
+    assert "activité métier non confirmée" in out
+    assert "Dernière ligne reçue : il y a 25s" in out
+    assert "ETA non calculée" in out
+
+
+def test_rendu_audit_recensement_certificateur_affiche_compteurs_et_chemin():
+    now = 1_790_000_000_000
+    statut = {
+        "stage": "AUDIT_RECENSEMENT_LOCAL", "termine": False, "updated_ms": now,
+        "scan_entrees_vues": 1_234, "scan_donnees_trouvees": 67,
+        "scan_dossiers_vus": 12, "scan_fichiers_controle": 8,
+        "scan_liens_non_suivis": 1, "scan_chemin": "runtime/data",
+    }
+
+    out = "\n".join(sc.rendre(statut, maintenant_ms=now))
+
+    assert "inventaire du dépôt local" in out
+    assert "1 234 entrées" in out
+    assert "67 fichiers de données" in out
+    assert "Fichiers de contrôle séparés : 8 ; liens non suivis : 1" in out
+    assert "runtime/data" in out
+    assert "ETA non calculée" in out
+
+
 def test_couverture_est_visible_des_l_ouverture_sans_certificateur_actif(tmp_path):
     rapport = {"schema": "hypersmart.recensement_donnees.v2", "genere_ms": 1_000_000,
                "complet": True, "cent_pour_cent": False, "fichiers_de_donnees": 52_983,

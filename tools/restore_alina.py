@@ -3727,72 +3727,86 @@ def restore_everything(
         )
         print(
             f"ALINA_RESTORE_PHASE=EXACT_SHA_SCAN releases={len(releases)} "
-            f"assets={_total_assets_scan}",
+            f"assets={_total_assets_scan} workers={VERIFY_WORKERS}",
             file=sys.stderr, flush=True,
         )
+
+        def _scan_candidates() -> Iterator[tuple[str, Path, Any]]:
+            for release in releases:
+                tag = str(release.get("tag_name") or "")
+                if not tag:
+                    continue
+                release_dir = releases_root / _safe_component(tag)
+                if release_dir.is_symlink():
+                    raise RestoreError(f"symlinked Release directory: {tag}")
+                assets = release.get("assets")
+                for asset in assets if isinstance(assets, list) else []:
+                    yield tag, release_dir, asset
+
+        def _pending_for_asset(candidate: tuple[str, Path, Any]) -> tuple[int, int, int]:
+            tag, release_dir, asset = candidate
+            if not isinstance(asset, Mapping):
+                return 0, 0, 0
+            name = str(asset.get("name") or "")
+            if not name:
+                return 0, 0, 0
+            target = release_dir / _safe_component(name)
+            partial = target.with_suffix(target.suffix + ".partial")
+            if target.is_symlink() or partial.is_symlink():
+                raise RestoreError(
+                    f"symlinked Release asset during preflight: {tag}/{name}"
+                )
+            if recover_verifiable and (
+                not _source_asset_eligible(asset, salvage=recover_verifiable)
+            ):
+                return 0, 0, 0
+            if _asset_ok(target, asset):
+                return 0, 0, 0
+
+            raw_rows = raw_rows_by_asset.get((tag, name), [])
+            if raw_rows and _staged_materialized_asset_ok(
+                destination, repository, tag, asset, raw_rows
+            ):
+                return 0, 0, 0
+            source = clone_sources.get((tag, name))
+            if (
+                source is not None
+                and source.stat().st_dev == releases_root.stat().st_dev
+            ):
+                return 0, 0, 0
+
+            expected_size = max(0, int(asset.get("size") or 0))
+            if raw_rows:
+                partial = (
+                    staging_releases_root / _safe_component(tag)
+                    / _safe_component(name)
+                ).with_suffix(Path(name).suffix + ".partial")
+            partial_size = partial.stat().st_size if partial.is_file() else 0
+            remaining = max(0, expected_size - partial_size)
+            return (
+                remaining,
+                0 if raw_rows else remaining,
+                remaining if raw_rows else 0,
+            )
+
         _assets_vus = 0
-        for release in releases:
-            tag = str(release.get("tag_name") or "")
-            if not tag:
-                continue
-            release_dir = releases_root / _safe_component(tag)
-            if release_dir.is_symlink():
-                raise RestoreError(f"symlinked Release directory: {tag}")
-            assets = release.get("assets")
-            for asset in assets if isinstance(assets, list) else []:
-                _assets_vus += 1
-                if _assets_vus % 100 == 0 or _assets_vus == _total_assets_scan:
-                    print(
-                        f"ALINA_RESTORE_PROGRESS=EXACT_SHA_SCAN "
-                        f"{_assets_vus}/{_total_assets_scan} "
-                        f"pending_bytes={pending_download_bytes}",
-                        file=sys.stderr, flush=True,
-                    )
-                if not isinstance(asset, Mapping):
-                    continue
-                name = str(asset.get("name") or "")
-                if not name:
-                    continue
-                target = release_dir / _safe_component(name)
-                partial = target.with_suffix(target.suffix + ".partial")
-                if target.is_symlink() or partial.is_symlink():
-                    raise RestoreError(
-                        f"symlinked Release asset during preflight: {tag}/{name}"
-                    )
-                if recover_verifiable and (
-                    not _source_asset_eligible(asset, salvage=recover_verifiable)
-                ):
-                    continue
-                if not _asset_ok(target, asset):
-                    raw_rows = raw_rows_by_asset.get((tag, name), [])
-                    if raw_rows and _staged_materialized_asset_ok(
-                        destination, repository, tag, asset, raw_rows
-                    ):
-                        continue
-                    source = clone_sources.get((tag, name))
-                    if (
-                        source is not None
-                        and source.stat().st_dev == releases_root.stat().st_dev
-                    ):
-                        continue
-                    expected_size = max(0, int(asset.get("size") or 0))
-                    if raw_rows:
-                        staged_target = (
-                            staging_releases_root / _safe_component(tag)
-                            / _safe_component(name)
-                        )
-                        partial = staged_target.with_suffix(
-                            staged_target.suffix + ".partial"
-                        )
-                    partial_size = partial.stat().st_size if partial.is_file() else 0
-                    remaining = max(0, expected_size - partial_size)
-                    pending_download_bytes += remaining
-                    if raw_rows:
-                        peak_staged_asset_bytes = max(
-                            peak_staged_asset_bytes, remaining,
-                        )
-                    else:
-                        pending_retained_download_bytes += remaining
+        for _assets_vus, (pending, retained, staged_peak) in enumerate(
+            _bounded_parallel_map(
+                _pending_for_asset, _scan_candidates(),
+                max_workers=VERIFY_WORKERS,
+            ),
+            1,
+        ):
+            pending_download_bytes += pending
+            pending_retained_download_bytes += retained
+            peak_staged_asset_bytes = max(peak_staged_asset_bytes, staged_peak)
+            if _assets_vus % 100 == 0 or _assets_vus == _total_assets_scan:
+                print(
+                    f"ALINA_RESTORE_PROGRESS=EXACT_SHA_SCAN "
+                    f"{_assets_vus}/{_total_assets_scan} "
+                    f"pending_bytes={pending_download_bytes}",
+                    file=sys.stderr, flush=True,
+                )
 
         print(
             f"ALINA_RESTORE_PHASE=EXACT_SHA_SCAN_COMPLETE assets={_assets_vus} "

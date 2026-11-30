@@ -37,7 +37,7 @@ def test_empreinte_stable_et_deterministe():
 def test_empreinte_change_si_espace_change():
     base = L.empreinte_espace_defaut()
     modifie = {k: list(v) for k, v in L.ESPACE_DEFAUT.items()}
-    modifie["notional_max"] = modifie["notional_max"] + [999.0]    # espace modifié EN MÉMOIRE
+    modifie["notional_max"] = modifie["notional_max"] + [99.5]   # 30/11 : sous le plafond de 100 $    # espace modifié EN MÉMOIRE
     assert L.empreinte_espace_defaut(modifie) != base              # l'empreinte périme
 
 

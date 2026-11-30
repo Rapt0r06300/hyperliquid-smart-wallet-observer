@@ -32,6 +32,13 @@ APPEL = re.compile(
 
 #: Prefixes de variables `cmd` qu'on retire avant de resoudre le chemin. Les plus longs
 #: d'abord : `%~dp0` doit etre essaye avant `%~1`.
+#: 30/11/2026 : `call "%~dp0Certificateur Coffre Fort.cmd"` -- un nom ENTRE GUILLEMETS peut contenir des espaces ;
+#: le motif APPEL n'en gardait que la fin (`Fort.cmd`) et accusait un lanceur juste.
+APPEL_GUILLEMETS = re.compile(
+    r'^\s*(?:@)?(?:call|start|cmd\s+/c)\b[^\r\n]*?"([^"\r\n]*\.(?:cmd|bat|py))"',
+    re.IGNORECASE | re.MULTILINE,
+)
+
 PREFIXES = ("%~dp0", "%ROOT%", "%CD%", "%~1", ".\\", "./")
 
 
@@ -70,7 +77,10 @@ def test_aucun_lanceur_n_APPELLE_une_cible_absente():
     manquantes: list[str] = []
     for lanceur in _lanceurs():
         texte = lanceur.read_bytes().decode("cp1252", errors="replace")
-        for brut in sorted(set(APPEL.findall(texte))):
+        entre_guillemets = set(APPEL_GUILLEMETS.findall(texte))
+        cites = {b for b in APPEL.findall(texte)
+                 if not any(g != b and g.endswith(" " + b) for g in entre_guillemets)}   # fin d'un nom a espaces
+        for brut in sorted(entre_guillemets | cites):
             if not _cible_existe(brut):
                 manquantes.append(f"{lanceur.name} -> {brut}")
     assert not manquantes, "appel(s) vers une cible absente : " + "; ".join(manquantes)

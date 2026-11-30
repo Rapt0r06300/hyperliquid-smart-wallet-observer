@@ -502,6 +502,156 @@ def charger_etats(root: Path, famille: str, pas_minutes: int = 60, *, externes: 
     return d.groupby(["coin", "periode"], sort=True).last().reset_index()
 
 
+# --------------------------------------------------------------------------- evenements (« Labo » 4, 10, 11, 12 ; 30/11)
+#
+# Quatre familles qui ne sont pas des series par coin et par minute mais des EVENEMENTS : une table par famille, une ligne
+# par evenement, un fichier parquet par shard (reprise : un shard deja range n'est jamais relu). Aucun champ absent ne
+# devient zero : il reste vide (NaN).
+
+def _f(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else float("nan")
+
+
+def _profondeur(niveaux) -> float:
+    try:
+        return float(sum(float(px) * float(sz) for px, sz in niveaux))
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _carnet_signal(r: dict) -> list[dict]:
+    """book_l2 (carnet a 5 niveaux au moment de chaque signal de leader) -> profondeur en dollars de chaque cote."""
+    if not isinstance(r.get("coin"), str):
+        return []
+    return [{"coin": r["coin"], "vault": str(r.get("vault") or ""), "ts": _f(r.get("exchange_ts_ms") or r.get("received_at_ms")),
+             "signal_ts": _f(r.get("signal_ts_ms")), "action": str(r.get("signal_action") or ""), "direction": _f(r.get("direction")),
+             "bid": _f(r.get("bid")), "ask": _f(r.get("ask")), "prof_achat_usd": _profondeur(r.get("bids5") or []),
+             "prof_vente_usd": _profondeur(r.get("asks5") or []), "capacite_usd": _f(r.get("capacity_usd"))}]
+
+
+def _ordres_leaders(r: dict) -> list[dict]:
+    """leader_orders (photo des ordres en attente d'un vault) -> une ligne par (vault, coin) : dollars a l'achat, a la vente."""
+    par_coin = r.get("notionnel_par_coin")
+    if not isinstance(par_coin, dict):
+        return []
+    return [{"vault": str(r.get("vault") or ""), "ts": _f(r.get("ts_ms")), "coin": str(c), "achat_usd": _f((v or {}).get("B")),
+             "vente_usd": _f((v or {}).get("A")), "ordres_du_vault": _f(r.get("n_orders"))} for c, v in par_coin.items()]
+
+
+def _positions_vaults(r: dict) -> list[dict]:
+    """snapshot (photo d'un vault) -> une ligne par position, avec l'etat du vault entier."""
+    positions = r.get("positions")
+    if not isinstance(positions, list):
+        return []
+    base = {"vault": str(r.get("vault") or ""), "ts": _f(r.get("ts_ms")), "nav_usd": _f(r.get("nav_usd")),
+            "levier_vault": _f(r.get("levier")), "drawdown_pct": _f(r.get("drawdown_pct"))}
+    return [{**base, "coin": str(x.get("coin")), "szi": _f(x.get("szi")), "prix_entree": _f(x.get("entryPx")),
+             "levier_position": _f(x.get("levier")), "pnl_latent_usd": _f(x.get("uPnl"))} for x in positions if isinstance(x, dict)]
+
+
+def _mouvements_vaults(r: dict) -> list[dict]:
+    """vault_ledger -> depots, retraits et transferts ; montant vide quand il est inconnu (jamais un zero suppose)."""
+    if not r.get("vault"):
+        return []
+    return [{"vault": str(r["vault"]), "ts": _f(r.get("ts_ms")), "type": str(r.get("type") or ""), "hash": str(r.get("hash") or ""),
+             "delta_usd": _f(r.get("delta_usd")) if r.get("montant_connu", True) else float("nan"),
+             "retrait": bool(r.get("est_retrait"))}]
+
+
+TAILLE_PAQUET = 100_000
+
+#: brique -> (famille du coffre, extracteur)
+EVENEMENTS = {"carnet_signal": ("book_l2", _carnet_signal), "ordres_leaders": ("leader_orders", _ordres_leaders),
+              "positions_vaults": ("snapshot", _positions_vaults), "mouvements_vaults": ("vault_ledger", _mouvements_vaults)}
+
+
+def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5, maximum: int | None = None) -> dict:
+    import pandas as pd
+    import psutil
+
+    famille, extraire = EVENEMENTS[brique]
+    lire = _charger_json()
+    sortie = root / MAGASIN / f"evenements_{brique}"
+    sortie.mkdir(parents=True, exist_ok=True)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "lignes": 0, "rejets": 0, "debut": time.time()}
+    for s in _shards(root, famille):
+        bilan["shards"] += 1
+        cible = sortie / f"{s['sha256']}.parquet"
+        if cible.is_file():
+            bilan["deja_faits"] += 1
+            continue
+        if maximum is not None and bilan["nouveaux"] >= maximum:
+            break
+        if psutil.virtual_memory().available / 1e9 < memoire_min_go:
+            bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
+            break
+        # 30/11 : ecriture PAR PAQUETS (un shard de carnets peut faire des millions de lignes : tout garder en memoire avant
+        # d'ecrire avait atteint 8 Go) et controle de la memoire a chaque paquet ; un shard interrompu ne laisse rien.
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        tmp = cible.with_name(cible.stem + ".tmp.parquet")
+        ecrivain, schema, paquet, n_shard, interrompu = None, None, [], 0, False
+
+        def vider():
+            nonlocal ecrivain, schema, paquet
+            if not paquet:
+                return
+            table = pa.Table.from_pandas(pd.DataFrame(paquet), preserve_index=False)
+            if ecrivain is None:
+                schema = table.schema
+                ecrivain = pq.ParquetWriter(tmp, schema)
+            ecrivain.write_table(table.cast(schema))
+            paquet = []
+
+        with gzip.open(root / s["shard"], "rb") as h:
+            for brut in h:
+                try:
+                    r = lire(brut)
+                except ValueError:
+                    bilan["rejets"] += 1
+                    continue
+                if not isinstance(r, dict):
+                    bilan["rejets"] += 1
+                    continue
+                nouvelles = extraire(r)
+                paquet.extend(nouvelles)
+                n_shard += len(nouvelles)
+                if len(paquet) >= TAILLE_PAQUET:
+                    vider()
+                    if psutil.virtual_memory().available / 1e9 < memoire_min_go:
+                        interrompu = True
+                        break
+        if not interrompu:
+            vider()
+        if ecrivain is not None:
+            ecrivain.close()
+        if interrompu:
+            tmp.unlink(missing_ok=True)
+            bilan["arret"] = "memoire insuffisante en cours de shard : rien d'ecrit pour ce shard, reprise au prochain passage"
+            break
+        if ecrivain is None:
+            pd.DataFrame().to_parquet(tmp, index=False)
+        tmp.replace(cible)
+        bilan["nouveaux"] += 1
+        bilan["lignes"] += n_shard
+    bilan["secondes"] = round(time.time() - bilan.pop("debut"))
+    return bilan
+
+
+def charger_evenements(root: Path, brique: str, colonnes: list[str] | None = None):
+    """Toutes les lignes d'une brique, triees par instant ; les doublons exacts (meme evenement range deux fois par deux
+    shards qui se recouvrent) sont retires."""
+    import pandas as pd
+
+    blocs = [pd.read_parquet(f, columns=colonnes) for f in sorted((root / MAGASIN / f"evenements_{brique}").glob("*.parquet"))
+             if not f.name.endswith(".tmp.parquet")]
+    blocs = [b for b in blocs if len(b)]
+    if not blocs:
+        return pd.DataFrame(columns=colonnes or [])
+    return pd.concat(blocs, ignore_index=True).drop_duplicates().sort_values("ts", kind="stable").reset_index(drop=True)
+
+
 # --------------------------------------------------------------------------- qui lit quoi : couverture du coffre
 #
 # « Labo » 14 et 45 : chaque famille du coffre doit alimenter quelque chose, ou etre nommee comme non lue avec sa raison.
@@ -518,18 +668,18 @@ LECTEURS = {
     "fills_forward": "moteur de decouverte (table des decisions des leaders)",
     "fills_backfill": "moteur de decouverte (table des decisions des leaders)",
     "vault_portfolio": "regle de selection des vaults, pistes sur les vaults, HLP",
-    "snapshot": "pistes_copie_contexte (levier et perte en cours des vaults)",
+    "snapshot": "pistes_copie_contexte + magasin evenements_positions_vaults (positions, levier, prix d'entree)",
     "liquidation": "pistes_liquidations (rafales de liquidations)",
     "overshoot": "pistes_liquidations -- ATTENTION : prix releves en retard, ne jamais y mesurer un retour sans les vraies cotations",
-    "leader_orders": "etude des ordres en attente (labo, 24/11)",
+    "leader_orders": "etude des ordres en attente (labo, 24/11) + magasin evenements_ordres_leaders (dollars par coin et par cote)",
     "explorer_tx": "collecter_twap (adresses utilisant des TWAP)",
-    "book_l2": "PARTIEL : sert au demi-ecart median par coin ; pas encore de brique de profondeur",
+    "book_l2": "magasin evenements_carnet_signal (profondeur a 5 niveaux au moment de chaque signal) + demi-ecart median par coin",
     "micro_l2": "PAS ENCORE LU : profondeur a la seconde (24 coins) ; aucune piste ne la demande aujourd'hui",
     "micro_trades": "PAS ENCORE LU : memes coins que trades_marche, a la seconde ; aucun usage aujourd'hui",
     "allmids": "PAS ENCORE LU : prix milieu par sondage (en retard sur le carnet, voir overshoot)",
     "venue_book": "PAS ENCORE LU : les cotations Binance de bbo, plus fines, sont deja dans carnet_bbo",
     "position": "PAS ENCORE LU : positions des leaders (snapshot couvre deja levier et perte)",
-    "vault_ledger": "PAS ENCORE LU : depots et retraits des vaults, montants souvent inconnus",
+    "vault_ledger": "magasin evenements_mouvements_vaults (depots, retraits ; montant vide s'il est inconnu)",
 }
 
 
@@ -565,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--etats", default=None, help="famille d'etats a traiter (asset_ctx, venue_dispersion)")
     ap.add_argument("--externes", action="store_true", help="avec --etats : traite les seuls shards EXTERNES, dans un dossier a part")
     ap.add_argument("--couverture", action="store_true", help="qui lit quoi dans le coffre (rapport COUVERTURE_DU_COFFRE.json)")
+    ap.add_argument("--evenements", default=None, help="brique d'evenements a construire (carnet_signal, ordres_leaders, positions_vaults, mouvements_vaults)")
     ap.add_argument("--ranger-externes", action="store_true", help="deplace vers *_externe les fichiers issus de shards externes")
     a = ap.parse_args(argv)
     if a.couverture:
@@ -584,6 +735,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.etats:
         print(json.dumps(produire_etats(Path(a.root), a.etats, externes=a.externes, maximum=a.max), ensure_ascii=False))
+        return 0
+    if a.evenements:
+        print(json.dumps(produire_evenements(Path(a.root), a.evenements, maximum=a.max), ensure_ascii=False))
         return 0
     if a.carnet:
         print(json.dumps(produire_carnet(Path(a.root), famille=a.carnet, maximum=a.max), ensure_ascii=False))

@@ -497,7 +497,7 @@
       "correction_or_improvement": "Aucun format ni catalogue n’a été modifié. L’inventaire canonique existant est vérifié; la disponibilité physique des assets sous-jacents reste une vérification distincte.",
       "tests": [
         "load_partitioned_index(Path('catalog/DATA_INDEX.json')) sur le dépôt local: 1 853 164 lignes retournées sans erreur",
-        "tests/test_partitioned_data_index.py tests/test_dataset_metrics.py tests/test_build_replay_compatibility_reasons.py: 45 passed, 3 skipped"
+        "tests/test_partitioned_data_index.py", "tests/test_dataset_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
       ],
       "evidence": [
         "Index SHA-256 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; 222/222 partitions présentes, 1 855 263 378 octets déclarés et mesurés; sommes des row_count = 1 853 164.",
@@ -4939,8 +4939,8 @@
       "existing_implementation": "Le profiler trie périodiquement jusqu’à 500 éléments puis conserve les 250 plus grands avant de produire les 200 premiers.",
       "correction_or_improvement": "Heapq top-200 mesuré puis rejeté et retiré: sur le même manifeste de 200 000 lignes, le rapport complet restait exactement égal, mais le temps médian est passé de 2.104 s à 2.232 s (+6.1 %). L’algorithme initial a été restauré. Un test d’ordre stable, y compris doublons et tailles égales, est conservé. Deux alertes Ruff préexistantes de ce module ont aussi été corrigées (collections.abc.Mapping et variable de boucle inutilisée).",
       "tests": [
-        "tests/test_dataset_catalog_profiler.py: 3 passed",
-        "tests/test_collection_metrics.py tests/test_build_replay_compatibility_reasons.py: suite groupée totale 24 passed",
+        "tests/test_dataset_catalog_profiler.py", "resultat : 3 passed (references separees le 30/11/2026)",
+        "tests/test_collection_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat : suite groupée totale 24 passed (references separees le 30/11/2026)",
         "ruff check src/hl_observer/datasets/catalog_profiler.py tests/test_dataset_catalog_profiler.py: All checks passed",
         "git -c core.whitespace=cr-at-eol diff --check sur les deux fichiers: exit 0"
       ],
@@ -4967,7 +4967,7 @@
       "correction_or_improvement": "Aucune modification aux données. Vérification read-only de l’index réel et correction de l’interprétation du chemin relatif: les partitions sont relatives à catalog/, pas à la racine du dépôt.",
       "tests": [
         "Chargement réel de catalog/DATA_INDEX.json: 1 853 164 lignes",
-        "tests/test_partitioned_data_index.py tests/test_dataset_metrics.py tests/test_build_replay_compatibility_reasons.py: 45 passed, 3 skipped"
+        "tests/test_partitioned_data_index.py", "tests/test_dataset_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
       ],
       "evidence": [
         "Index SHA-256 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; 222/222 partitions disponibles et cohérentes; 1 855 263 378 octets.",
@@ -4990,8 +4990,8 @@
       "existing_implementation": "Le producteur et les tests contiennent un contrôle qui refuse un COLLECTION_METRICS lié à un ancien SHA d’index.",
       "correction_or_improvement": "Aucun fichier de métriques n’a été modifié par cette mission. COLLECTION_METRICS.json est actuellement modifié par le travail concurrent de Claude; le snapshot observé y référence bc1c682f… alors que l’index vérifié vaut 95edfd41…. Réévaluer uniquement après stabilisation du diff concurrent.",
       "tests": [
-        "tests/test_collection_metrics.py: inclus dans la suite ciblée à 24 passed",
-        "tests/test_collection_metrics.py::test_collection_metrics_binds_index_and_rejects_stale_derived_view: comportement de refus couvert par fixture"
+        "tests/test_collection_metrics.py", "resultat : inclus dans la suite ciblée à 24 passed (references separees le 30/11/2026)",
+        "tests/test_collection_metrics.py::test_collection_metrics_binds_index_and_rejects_stale_derived_view", "resultat : comportement de refus couvert par fixture (references separees le 30/11/2026)"
       ],
       "evidence": [
         "La base Git de COLLECTION_METRICS référence 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; le diff local concurrent référence bc1c682f34d2e38d5d4123aa6031f269c60073ceaa5db3978e8ee66be49ac2cf.",
@@ -5035,7 +5035,7 @@
       "existing_implementation": "Le panneau mesure déjà séparément l’activité des fichiers locaux et l’état des collecteurs; le rendu compact utilisait toutefois la formule ambiguë « fichiers de flux » et dépassait la limite de lignes testée.",
       "correction_or_improvement": "Le panneau compact nomme les fichiers observés, précise que le dénominateur est un ensemble de fichiers locaux et non des collecteurs, sépare la provenance des estimations et garde l’état de supervision des collecteurs sur sa ligne dédiée. L’aide de sortie est ramenée dans l’en-tête.",
       "tests": [
-        "tests/test_eta_donnees_labo.py: 55 passed",
+        "tests/test_eta_donnees_labo.py", "resultat : 55 passed (references separees le 30/11/2026)",
         "test_dashboard_court_affiche_separement_processus_et_croissance_fichiers: passed",
         "Ruff ciblé: passed",
         "py_compile ciblé: passed"
@@ -5062,7 +5062,7 @@
       "tests": [
         "test_eta_par_etude_decompte_depuis_la_date_fixe_et_non_depuis_maintenant: prouve une baisse de 2 secondes et une échéance inchangée",
         "test_eta_sans_date_de_reference_ne_fabrique_pas_un_compte_a_rebours: passed",
-        "tests/test_eta_donnees_labo.py: 57 passed",
+        "tests/test_eta_donnees_labo.py", "resultat : 57 passed (references separees le 30/11/2026)",
         "Ruff ciblé et py_compile: passed"
       ],
       "evidence": [
@@ -5088,7 +5088,7 @@
       "tests": [
         "test_verdict_promising_hors_scope_est_converti_en_historique_non_admissible: passed",
         "test_hypotheses_hors_scope_de_l_eta_sont_synchronisees_avec_le_planificateur: passed",
-        "tests/test_eta_donnees_labo.py: 59 passed",
+        "tests/test_eta_donnees_labo.py", "resultat : 59 passed (references separees le 30/11/2026)",
         "Lecture ponctuelle réelle `python tools/eta_donnees_labo.py --racine . --une-fois`: passed, sans écriture ni action collecteur"
       ],
       "evidence": [
@@ -5116,7 +5116,7 @@
       "existing_implementation": "ETA separe croissance des fichiers locaux, suivi des collecteurs, compte SAFE issu du restore AlinaSync lie au DATA_INDEX, decompaction physique ou lecture gzip, compte d'assets du recu GitHub, et couverture du coffre. Les sources et leurs unites ne sont pas additionnees comme s'il s'agissait d'un meme nombre de flux.",
       "correction_or_improvement": "Aucun chiffre global de disponibilite n'est emis quand le recu restore/unpack n'est pas lie au SHA courant. Le releve local observe un ancien SHA pour les recus; le nombre de shards effectivement utilisables demeure INCONNU. La reconciliation physique courante ne peut pas etre certifiee sans un recu AlinaSync a jour et valide; ne pas lancer une restauration concurrente pendant la collecte active.",
       "tests": [
-        "tests/test_eta_donnees_labo.py: 59 passed",
+        "tests/test_eta_donnees_labo.py", "resultat : 59 passed (references separees le 30/11/2026)",
         "Tests couvrant le lien du catalogue, distinction SEAL_ONLY/FULL_JSONL et affichage explicite des assets tels que declares par le recu",
         "Lecture reelle en mode une fois: recu restore/unpack non lie au catalogue courant, affichage SAFE utilisable INCONNU"
       ],

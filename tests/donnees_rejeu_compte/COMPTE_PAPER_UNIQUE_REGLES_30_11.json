@@ -1,0 +1,76 @@
+{
+ "ecrites_a": 1796040475.684616,
+ "ordres": "passifs par defaut ; un ordre agressif n'est simule que pour une piste mesuree avec les frais preneur (Survie 2)",
+ "frais_max_part_du_gain_brut": 0.5,
+ "perte_max_par_position_pct_du_capital": 0.5,
+ "plafond_par_coin_pct_du_capital": 30.0,
+ "plafond_par_groupe_pct_du_capital": 50.0,
+ "groupes_de_coins_lies": {
+  "majeurs": [
+   "BTC",
+   "ETH",
+   "SOL"
+  ],
+  "ecosysteme_hyperliquid": [
+   "HYPE",
+   "PURR",
+   "HFUN"
+  ],
+  "vie_privee": [
+   "ZEC",
+   "XMR"
+  ],
+  "memes": [
+   "DOGE",
+   "kPEPE",
+   "kSHIB",
+   "kBONK",
+   "WIF",
+   "FARTCOIN",
+   "POPCAT",
+   "MOODENG",
+   "PUMP"
+  ]
+ },
+ "pires_journees_a_rejouer": 2,
+ "source_en_retard_heures": 30.0,
+ "moments_a_risque": "aucune nouvelle position dans les 4 h qui precedent une annonce du calendrier (Survie 18)",
+ "fenetre_avant_annonce_heures": 4.0,
+ "pire_jour_max_en_jours_de_gain_moyen": 3.0,
+ "cout_du_capital_pct_par_an": 4.0,
+ "test_sequentiel": "sequence de confiance a 95 % sur le gain journalier (melange normal de Robbins) : on peut la regarder chaque jour sans fausser le risque d'erreur (idee 116, Labo 38)",
+ "niveau_sequentiel": 0.05,
+ "jours_de_reglage": 30,
+ "jours_minimum": 5,
+ "mise": "proportionnelle a la borne basse de la sequence de confiance ; zero tant qu'elle est <= 0 (idee 117) ; constat seulement : la repartition gelee ne change que sur decision de l'utilisateur",
+ "methode": {
+  "une_question_par_semaine": "une seule question de recherche par semaine, mesuree a fond, declaree avant (Survie 35)",
+  "trois_meilleures_pistes": "le temps de calcul va d'abord aux 3 pistes les mieux classees du tableau (Survie 36)",
+  "qui_perd_en_face": "aucune piste nouvelle sans une phrase qui dit qui paie le gain et pourquoi il continuera (Survie 39)",
+  "vitesse": "preferer les avantages qui survivent a 6 minutes de retard ; nous ne sommes pas rapides (Survie 40)",
+  "second_regard": "aucune promotion sans une relecture contradictoire ecrite qui cherche a tuer la piste (Survie 50)"
+ },
+ "calendrier_a_risque": [
+  [
+   "2026-12-09T19:00",
+   "decision de la Fed (FOMC)"
+  ],
+  [
+   "2026-12-10T13:30",
+   "inflation americaine (CPI de novembre)"
+  ],
+  [
+   "2027-01-13T13:30",
+   "inflation americaine (CPI de decembre)"
+  ],
+  [
+   "2027-01-27T19:00",
+   "decision de la Fed (FOMC)"
+  ],
+  [
+   "2027-02-11T13:30",
+   "inflation americaine (CPI de janvier)"
+  ]
+ ],
+ "note": "ecrites une seule fois, avant le resultat ; constats seulement, aucune action automatique"
+}

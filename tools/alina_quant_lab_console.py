@@ -992,24 +992,61 @@ def _safe_copy_vault_exclusion_summary(inputs: Mapping[str, Any]) -> str:
     by_family = raw_by_family if isinstance(raw_by_family, Mapping) else {}
     raw_inventory = inputs.get("safe_copy_vault_shards_not_used_for_pnl_inventory_by_family")
     inventory = raw_inventory if isinstance(raw_inventory, Mapping) else {}
-    details = [
-        (
-            f"{int(evidence.get('local_files_present_unverified') or 0):,}/"
-            f"{int(evidence.get('catalogue_shards') or value):,} "
-            f"{labels.get(str(family), str(family))} fichiers locaux repérés "
-            f"({int(evidence.get('local_files_missing') or 0):,} absents)"
-        ).replace(",", " ")
-        if isinstance(evidence := inventory.get(family), Mapping)
-        else f"{value:,} {labels.get(str(family), str(family))} au catalogue; présence locale non vérifiée".replace(",", " ")
-        for family, value in sorted(by_family.items())
-        if type(value) is int and value > 0
-    ]
+    details: list[str] = []
+    for family, value in sorted(by_family.items()):
+        if type(value) is not int or value <= 0:
+            continue
+        label = labels.get(str(family), str(family))
+        evidence = inventory.get(family)
+        if not isinstance(evidence, Mapping):
+            details.append(
+                f"{value:,} {label} au catalogue; présence locale non vérifiée"
+            )
+            continue
+        total = evidence.get("catalogue_shards")
+        total = total if type(total) is int and total >= 0 else value
+        verified = evidence.get("local_files_sha256_verified")
+        present = evidence.get("local_files_present_unverified")
+        missing = evidence.get("local_files_missing")
+        unsafe = evidence.get("local_files_unsafe")
+        if type(verified) is int and verified >= 0:
+            detail = (
+                f"{verified:,}/{total:,} {label} shards locaux vérifiés par SHA-256"
+            )
+            if type(present) is int and present > 0:
+                detail += f"; {present:,} présents non vérifiés"
+            if type(missing) is int and missing > 0:
+                detail += f"; {missing:,} absents"
+            if type(unsafe) is int and unsafe > 0:
+                detail += f"; {unsafe:,} chemins refusés"
+        else:
+            local_present = present if type(present) is int and present >= 0 else 0
+            absent = missing if type(missing) is int and missing >= 0 else 0
+            detail = (
+                f"{local_present:,}/{total:,} {label} fichiers locaux repérés "
+                f"({absent:,} absents; SHA-256 non vérifié)"
+            )
+        details.append(detail)
+    details = [detail.replace(",", " ") for detail in details]
     suffix = f" ({', '.join(details)})" if details else ""
     return (
         f"{count:,} shards SAFE du catalogue hors replay économique{suffix}"
         .replace(",", " ")
         + "; snapshots HTTP horodatés à réception, pas des événements PnL"
     )
+
+
+def _safe_scan_progress_counts(message: str) -> dict[str, int] | None:
+    """Parse only completed exact-hash progress, never manifest preparation counts."""
+    if not message.startswith("Audit SAFE exact"):
+        return None
+    numbers = [int(value.replace(",", "")) for value in re.findall(r"\d[\d,]*", message)]
+    if len(numbers) < 2:
+        return None
+    verified, expected = numbers[:2]
+    if verified < 0 or expected < 0 or verified > expected:
+        return None
+    return {"safe_verified_assets": verified, "safe_expected_assets": expected}
 
 
 def _historical_coverage_text(inputs: Mapping[str, Any]) -> str:
@@ -1979,14 +2016,11 @@ def _run_continuous_safe_lab(
     def on_scan_progress(message: str) -> None:
         nonlocal last_scan_dashboard, last_scan_console
         live_update: dict[str, Any] = {
-            "stage": "VÉRIFICATION / RECONSTRUCTION DES SHARDS SAFE", "message": message,
+            "stage": "VÉRIFICATION DES SHARDS SAFE COPY-VAULT", "message": message,
         }
+        live_update.update(_safe_scan_progress_counts(message) or {})
         numbers = [int(value.replace(",", "")) for value in re.findall(r"\d[\d,]*", message)]
-        if message.startswith("Audit SAFE") and len(numbers) >= 3:
-            live_update.update({
-                "safe_verified_assets": numbers[2], "safe_expected_assets": numbers[1],
-            })
-        elif message.startswith("Reconstruction SAFE") and len(numbers) >= 5:
+        if message.startswith("Reconstruction SAFE") and len(numbers) >= 5:
             live_update.update({
                 "safe_reconstructed_assets": numbers[0], "safe_expected_assets": numbers[1],
                 "safe_raw_frames": numbers[2], "safe_unique_fills": numbers[3],

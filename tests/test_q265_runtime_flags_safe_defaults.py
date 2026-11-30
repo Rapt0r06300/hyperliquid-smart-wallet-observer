@@ -33,7 +33,8 @@ def test_sizing_defaults_conservative():
     sz = load_sizing()
     from hl_observer.contrat_paper import PAPER_EQUITY_USD
     assert sz.capital_usd == PAPER_EQUITY_USD == 100.0
-    assert sz.leverage == 5
+    from hl_observer.contrat_paper import PAPER_LEVERAGE
+    assert sz.leverage == PAPER_LEVERAGE == 1.0          # 30/11/2026 : contrat PAPER « aucun levier » (etait 5)
     assert sz.max_open_positions == 2
     assert sz.kelly_sizing_enabled is True
     assert sz.kelly_fraction == 0.25

@@ -315,6 +315,8 @@ def test_explicit_safe_download_has_bounded_default_and_never_prunes(monkeypatch
 
 
 def test_successful_sync_writes_valid_sha_bound_checkpoint(monkeypatch, tmp_path):
+    import tools.unpack_verified_safe as unpacker
+
     module = _module()
     mock_script = tmp_path / "tools" / "sync_complete_clone.py"
     monkeypatch.setattr(module, "__file__", str(mock_script))
@@ -347,13 +349,36 @@ def test_successful_sync_writes_valid_sha_bound_checkpoint(monkeypatch, tmp_path
         report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         return 0
     monkeypatch.setattr(module, "restore_published", fresh_restore)
-    assert module.main(["--download-safe"]) == 0
+
+    def fake_unpack(destination, *, catalog_sha256, catalog_path):
+        restore_sha = hashlib.sha256((destination / "RESTORE_REPORT.json").read_bytes()).hexdigest()
+        result = {
+            "schema": "alina.safe_unpack_report.v1",
+            "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
+            "catalog_index_sha256": catalog_sha256,
+            "restore_report_sha256": restore_sha,
+            "physical_jsonl_available": True,
+            "streamable_gzip_available": True,
+            "replay_read_mode": "JSONL",
+        }
+        (destination / "UNPACK_REPORT.json").write_text(json.dumps(result), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(unpacker, "expand_safe_corpus", fake_unpack)
+    assert module.main(["--download-safe", "--unpack-safe"]) == 0
     path = tmp_path / "runtime" / "recovery" / "full" / "SYNC_REPORT.json"
     result = json.loads(path.read_text(encoding="utf-8"))
     assert result["git_head"] == "a" * 40
     assert result["status"] == "REPLAY_READY_COMPLETE"
     assert result["restore_exit_code"] == 0
     assert result["restore_report"] == "RESTORE_REPORT.json"
+    assert result["restore_report_sha256"] == hashlib.sha256(
+        (report_dir / "RESTORE_REPORT.json").read_bytes()
+    ).hexdigest()
+    assert result["unpack_report_sha256"] == hashlib.sha256(
+        (report_dir / "UNPACK_REPORT.json").read_bytes()
+    ).hexdigest()
+    assert result["unpack_certified"] is True
     assert result["source_inventory_sha256"] == "c" * 64
     assert result["catalog_index_sha256"] == catalog_sha
     assert result["safe_shard_database"] == "SAFE_SHARDS.sqlite3"

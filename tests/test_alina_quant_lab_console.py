@@ -163,14 +163,16 @@ def test_dashboard_explains_missing_signal_days_and_safe_payload_rejections(
             "safe_copy_vault_shards_not_used_for_pnl_inventory_by_family": {
                 "copy_vault_positions": {
                     "catalogue_shards": 100,
-                    "local_files_present_unverified": 0,
-                    "local_files_missing": 100,
+                    "local_files_present_unverified": 2,
+                    "local_files_sha256_verified": 96,
+                    "local_files_missing": 2,
                     "local_files_unsafe": 0,
                 },
                 "copy_vault_selection": {
                     "catalogue_shards": 100,
                     "local_files_present_unverified": 0,
-                    "local_files_missing": 100,
+                    "local_files_sha256_verified": 100,
+                    "local_files_missing": 0,
                     "local_files_unsafe": 0,
                 },
             },
@@ -202,8 +204,17 @@ def test_dashboard_explains_missing_signal_days_and_safe_payload_rejections(
     assert "shards PARTIAL exclus : 10" in dashboard
     assert "200 shards SAFE du catalogue hors replay économique" in dashboard
     assert "100 positions" in dashboard and "100 sélection" in dashboard
-    assert "0/100 positions fichiers locaux repérés (100 absents)" in dashboard
-    assert "0/100 sélection fichiers locaux repérés (100 absents)" in dashboard
+    assert "96/100 positions shards locaux vérifiés par SHA-256" in dashboard
+    assert "2 présents non vérifiés" in dashboard
+    assert "2 absents" in dashboard
+    assert "100/100 sélection shards locaux vérifiés par SHA-256" in dashboard
+
+
+def test_live_safe_progress_counts_only_completed_hashes() -> None:
+    assert lab._safe_scan_progress_counts("Préparation SAFE · manifestes 256/15 456") is None
+    assert lab._safe_scan_progress_counts(
+        "Audit SAFE exact · 15,256/15,456 shards vérifiés par SHA-256"
+    ) == {"safe_verified_assets": 15_256, "safe_expected_assets": 15_456}
 
 
 def test_dashboard_separates_missing_backfill_audit_from_missing_shards(tmp_path: Path) -> None:

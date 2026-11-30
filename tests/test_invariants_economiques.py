@@ -25,6 +25,7 @@ from hl_observer.funding.arb_dislocation_paper import (
     ECART_MAX_ENTREE_BPS,
     COUT_AR_BPS, NOTIONAL_USD, SEUIL_OUVERTURE_BPS, tick)
 from hl_observer.funding.carry_position_lifecycle import pnl_realise
+from hl_observer.strategies.active_scope import strategy_can_materialize
 from hl_observer.ui.dashboard_v2 import base_mtm_usd
 
 try:                                    # property-based si dispo, grille dense sinon
@@ -108,6 +109,12 @@ def _venue(root, ecart, ts=1000.0):
 @pytest.mark.parametrize("ecart", [0.0, 1.0, 10.0, 14.9, -14.9, -0.5])
 def test_L5_jamais_d_ouverture_sous_le_seuil(tmp_path, ecart):
     _venue(tmp_path, ecart)
+    # 30/11/2026 : la famille d'arbitrage entre places est DESACTIVEE par le perimetre (CopyVault seul) ; le tick
+    # refuse alors fail-closed (DISABLED_BY_SCOPE). Un refus est la forme la plus forte de « jamais d'ouverture ».
+    if not strategy_can_materialize("cross_venue_dislocation"):
+        with pytest.raises(ValueError, match="DISABLED_BY_SCOPE"):
+            tick(tmp_path, now=1010.0)
+        return
     assert tick(tmp_path, now=1010.0) == [], "une ouverture sous %s bps = porte percee" % \
         SEUIL_OUVERTURE_BPS
 
@@ -123,6 +130,8 @@ def test_L5_jamais_d_ouverture_sous_le_seuil(tmp_path, ecart):
 @pytest.mark.parametrize("ecart", [SEUIL_OUVERTURE_BPS + 1.0, 60.0,
                                    -(SEUIL_OUVERTURE_BPS + 1.0), -(ECART_MAX_ENTREE_BPS - 1.0)])
 def test_L6_un_aller_retour_SANS_convergence_est_toujours_perdant(tmp_path, ecart):
+    if not strategy_can_materialize("cross_venue_dislocation"):
+        pytest.skip("30/11/2026 : famille desactivee par le perimetre CopyVault seul -- aucun aller-retour possible")
     _venue(tmp_path, ecart)
     tick(tmp_path, now=1010.0, session_id="S")
     _venue(tmp_path, ecart, ts=1010.0 + 5 * 3600)          # meme ecart, 5 h plus tard

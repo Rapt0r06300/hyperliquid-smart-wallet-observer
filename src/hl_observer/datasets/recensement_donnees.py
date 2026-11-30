@@ -48,7 +48,7 @@ NOMS_CONTROLE = {
     "data_metrics.json", "data_quality_registry.json", "local_index.json", "manifeste.json",
     "market_ticks_index.json", "preuves_scellement.json", "replay_compatibility.json",
     "replay_compatibility_reasons.json", "restore_preflight.json", "restore_report.json",
-    "sources_traitees.json", "sync_report.json", "unpack_report.json",
+    "rattrapage_progression.json", "sources_traitees.json", "sync_report.json", "unpack_report.json",
 }
 RAPPORT = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 ETAT_COFFRE = Path("runtime") / "coffre_certifie" / "SOURCES_TRAITEES.json"
@@ -588,8 +588,8 @@ def _auditer_magasins_physiques(
                                             safe_shard_relative = Path(entry.path).relative_to(
                                                 safe_shards_root
                                             ).as_posix()
-                                        except ValueError:
-                                            pass
+                                        except ValueError as exc:
+                                            _noter_echec("datasets/recensement_donnees.py:relatif_hors_racine_1", exc)   # 30/11 : avalee mais COMPTEE
                                         else:
                                             if safe_shard_relative.lower().endswith(".jsonl.gz"):
                                                 safe_gzip_shards += 1
@@ -598,8 +598,8 @@ def _auditer_magasins_physiques(
                                                 safe_gzip_partials += 1
                                         try:
                                             unpack_relative = Path(entry.path).relative_to(unpacked_root).as_posix()
-                                        except ValueError:
-                                            pass
+                                        except ValueError as exc:
+                                            _noter_echec("datasets/recensement_donnees.py:relatif_hors_racine_2", exc)   # 30/11 : avalee mais COMPTEE
                                         else:
                                             lower_name = unpack_relative.lower()
                                             if lower_name.endswith(".jsonl.alina.json"):
@@ -661,6 +661,12 @@ def _auditer_magasins_physiques(
                                 if len(inventaire["exemples_erreurs"]) < max_listes:
                                     inventaire["exemples_erreurs"].append(
                                         Path(entry.path).relative_to(root).as_posix())
+                            if progress_callback is not None and time.monotonic() - dernier_signal >= 1.0:
+                                progress_callback({"stage": "PARCOURS_MAGASINS", "magasin": rel,
+                                                   "dossiers": inventaire["dossiers"],
+                                                   "fichiers": inventaire["fichiers"],
+                                                   "chemin": Path(entry.path).relative_to(root).as_posix()})
+                                dernier_signal = time.monotonic()
                 except OSError:
                     inventaire["erreurs_parcours"] += 1
                     if len(inventaire["exemples_erreurs"]) < max_listes:
@@ -811,8 +817,8 @@ def verdict_scellement(chemin: Path, rel: str, taille: int, coffre: Coffre, *, v
                 try:
                     if _sha256_contenu_gzip(chemin) == attendu:
                         return "SCELLE", "archive scellée : SHA-256 du JSONL vérifié"
-                except (OSError, EOFError, ValueError, zlib.error):
-                    pass
+                except (OSError, EOFError, ValueError, zlib.error) as exc:
+                    _noter_echec("datasets/recensement_donnees.py:archive_illisible", exc)   # 30/11 : avalee mais COMPTEE
             return "A_PROUVER", "taille identique à l'état, SHA-256 du contenu absent ou différent"
         if e:
             return "EN_COURS", "archive modifiée depuis son scellement"
@@ -836,8 +842,8 @@ def verdict_scellement(chemin: Path, rel: str, taille: int, coffre: Coffre, *, v
             try:
                 if _sha256_fichier(chemin) == attendu:
                     return "SCELLE", "SHA-256 du ruban courant vérifié"
-            except OSError:
-                pass
+            except OSError as exc:
+                _noter_echec("datasets/recensement_donnees.py:ruban_illisible", exc)   # 30/11 : avalee mais COMPTEE
             return "A_PROUVER", "contenu courant absent, illisible ou différent de l'état"
         return "EN_COURS", f"{taille - scelle:,} octets attendent le prochain passage"
     connus = {n for n, _ in coffre.prefixes.get(_tronc(nom), set())}
@@ -920,7 +926,11 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
     fichiers_de_controle = 0
     octets_de_controle = 0
     echantillons_de_controle: list[str] = []
-    fichiers_vus = dossiers_vus = 0
+    fichiers_vus = dossiers_vus = entrees_vues = 0
+    dernier_signal_projet = time.monotonic()
+    if progress_callback is not None:
+        progress_callback({"stage": "PARCOURS_PROJET", "dossiers_vus": 0, "entrees_vues": 0,
+                           "fichiers_de_donnees": 0, "fichiers_de_controle": 0, "chemin": "."})
 
     def noter_erreur_parcours(rel: str, operation: str, exc: OSError) -> None:
         nonlocal erreurs_parcours_count
@@ -997,6 +1007,16 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
         dossiers_vus += 1
         with ParcoursDossier(root / rel_d if rel_d else root, rel_d) as it:
             for e in it:
+                entrees_vues += 1
+                maintenant = time.monotonic()
+                if progress_callback is not None and maintenant - dernier_signal_projet >= 1.0:
+                    progress_callback({"stage": "PARCOURS_PROJET", "dossiers_vus": dossiers_vus,
+                                       "entrees_vues": entrees_vues,
+                                       "fichiers_de_donnees": fichiers_vus,
+                                       "fichiers_de_controle": fichiers_de_controle,
+                                       "liens_symboliques_non_suivis": liens_symboliques_non_suivis,
+                                       "chemin": rel_d or "."})
+                    dernier_signal_projet = maintenant
                 rel = f"{rel_d}/{e.name}" if rel_d else e.name
                 try:
                     if e.is_symlink():
@@ -1107,7 +1127,8 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
     )
     return {
         "schema": "hypersmart.recensement_donnees.v2", "genere_ms": int(time.time() * 1000),
-        "duree_s": round(time.time() - t0, 1), "dossiers_parcourus": dossiers_vus, "fichiers_de_donnees": n,
+        "duree_s": round(time.time() - t0, 1), "dossiers_parcourus": dossiers_vus,
+        "entrees_parcourues": entrees_vues, "fichiers_de_donnees": n,
         "complet": parcours_complet,
         "couverture_pct": couverture_parcours,
         "perimetre_couverture_pct": "fichiers de données; reçus et sidecars comptés séparément",

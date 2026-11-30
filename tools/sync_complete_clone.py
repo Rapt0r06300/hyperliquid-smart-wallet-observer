@@ -117,6 +117,20 @@ def _git(root: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+def _sha256_file(path: Path) -> str | None:
+    """Stream a receipt digest without loading the complete report into RAM."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                digest.update(block)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
 def _code_pathspecs(root: Path) -> list[str]:
     """Pathspecs top-level de CODE uniquement (mêmes règles que POUSSER).
 
@@ -1072,6 +1086,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ALINA_UNPACK_FAIL: {report_error}", file=sys.stderr, flush=True)
                 effective_code = 3
                 certified = False
+        restore_receipt_sha256 = _sha256_file(report_dir / report_name)
+        unpack_receipt_sha256 = (
+            _sha256_file(report_dir / "UNPACK_REPORT.json")
+            if unpack_report is not None else None
+        )
+        if certified and restore_receipt_sha256 is None:
+            report_error = "missing or unsafe restore receipt bytes"
+            effective_code = 2
+            certified = False
+        if certified and args.unpack_safe and unpack_receipt_sha256 is None:
+            report_error = "missing or unsafe unpack receipt bytes"
+            effective_code = 3
+            certified = False
         checkpoint = {
             "schema": "alina.main_sync.v1",
             "repository": REPOSITORY,
@@ -1087,11 +1114,13 @@ def main(argv: list[str] | None = None) -> int:
             "status": "REPLAY_READY_COMPLETE" if certified else "RESTORE_INCOMPLETE",
             "restore_report": report_name,
             "restore_report_status": restore_status,
+            "restore_report_sha256": restore_receipt_sha256,
             "source_inventory_sha256": inventory_sha,
             "report_validation_error": report_error,
             "unpack_requested": bool(args.unpack_safe),
             **_unpack_report_contract(unpack_report),
             "unpack_report": "UNPACK_REPORT.json" if unpack_report else None,
+            "unpack_report_sha256": unpack_receipt_sha256,
             **safe_shard_summary,
         }
         path = report_dir / "SYNC_REPORT.json"

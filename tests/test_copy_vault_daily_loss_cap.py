@@ -23,6 +23,15 @@ def _losing_execute(_metaorder, _books, *, notional_usd, **_kwargs):
             "entry_price": 100.0,
             "notional_usd": notional_usd,
             "net_pnl_usd": -0.12 * float(notional_usd),
+            # 30/11/2026 : depuis les portes du 28/11, le moteur n'admet qu'un trade a la comptabilite COMPLETE
+            # (brut - couts = net, reserve de frais exacte) ; la perte nette reste -12 % du notionnel.
+            "gross_pnl_usd": -0.10 * float(notional_usd),
+            "fees_usd": 0.02 * float(notional_usd),
+            "spread_cost_usd": 0.0,
+            "slippage_cost_usd": 0.0,
+            "latency_cost_usd": 0.0,
+            "entry_fee_reserve_usd": 0.01 * float(notional_usd),
+            "entry_fee_reserve_usd_exact_decimal": str(0.01 * float(notional_usd)),
         },
         "LIQUIDATABLE_NET",
     )

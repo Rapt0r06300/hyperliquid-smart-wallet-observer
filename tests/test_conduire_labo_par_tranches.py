@@ -14,6 +14,19 @@ import pytest
 from hl_observer.backtesting import agregation_tranches as AG
 from tools import conduire_labo_par_tranches as CD
 
+
+@pytest.fixture(autouse=True)
+def _ram_saine_par_defaut(monkeypatch, request):
+    """30/11/2026 : sans gouverneur injecte, ``conduire`` lisait la VRAIE memoire de la machine. Sous charge (suite en
+    parallele, collecteurs), il mettait en pause et ces tests rougissaient selon l'etat du PC. Par defaut : RAM saine ;
+    les tests de la garde memoire injectent toujours leur propre gouverneur, inchange."""
+    if request.node.name == "test_le_gouverneur_REEL_est_le_defaut":
+        return                                    # ce test verifie justement le VRAI defaut
+    from hl_observer.ops import budget_ram as _RAM
+    monkeypatch.setitem(CD.conduire.__kwdefaults__, "gouverneur",
+                        lambda **_k: {"action": _RAM.CONTINUER, "niveau": "VERT", "facteur": 1.0, "raison": "test"})
+    monkeypatch.setitem(CD.conduire.__kwdefaults__, "respirer", lambda: {})
+
 HEURE = 3_600_000
 
 

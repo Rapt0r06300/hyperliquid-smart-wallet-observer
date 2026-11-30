@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""SUIVI COFFRE — écran de suivi en direct de la certification -> coffre.
+"""SUIVI COFFRE — écran en lecture seule pour le Certificateur et RATTRAPAGE.
 
-Lit le statut live écrit par ``tools/sceller_coffre_local.py``
-(``runtime/coffre_certifie/SUIVI_COFFRE.json``) et affiche, en continu :
-avancement (%), barre, fichier en cours, i/N, débit (Mo/s), ETA (temps restant),
-et l'état final (bilan). Fonctionne même quand la certification tourne détachée
-(lancée automatiquement à l'arrêt des collecteurs). Lecture seule, q pour quitter.
+Lit le statut du Certificateur, la progression atomique du rattrapage et le dernier
+rapport de couverture. Affiche les compteurs et chemins réellement observés; les
+ETA sont omises quand le total ou un débit fiable sont inconnus. Ne démarre ni
+n'arrête aucun processus. Appuyer sur q pour quitter.
 """
 from __future__ import annotations
 
@@ -22,7 +21,9 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 STATUT = RACINE / "runtime" / "coffre_certifie" / "SUIVI_COFFRE.json"
 COUVERTURE = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
+PROGRESSION_RATTRAPAGE = Path("runtime") / "data" / "rattrapage_progression.json"
 PERIME_S = 20.0  # suivi sans battement; l'état du PID verrouillé prime sur cette ancienneté
+SORTIE_TACHE_PERIMEE_S = 15.0
 VERROU_CERTIFICATEUR = Path("runtime") / "data" / "coffre_certificateur.lock"
 
 
@@ -269,6 +270,135 @@ def lire_couverture(racine: Path) -> dict | None:
     return rapport if isinstance(rapport, dict) else None
 
 
+def lire_rattrapage_progression(racine: Path) -> dict | None:
+    """Lit le battement du rattrapage sans accepter un reçu substitué ou mal formé."""
+    chemin = Path(racine) / PROGRESSION_RATTRAPAGE
+    try:
+        if chemin.is_symlink():
+            return None
+        progression = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(progression, dict) or \
+            progression.get("schema") != "hypersmart.rattrapage_progression.v1" or \
+            type(progression.get("active")) is not bool or \
+            type(progression.get("updated_ms")) is not int or progression["updated_ms"] <= 0 or \
+            not isinstance(progression.get("stage"), str):
+        return None
+    return progression
+
+
+def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float) -> list[str]:
+    """Rend les compteurs réellement observés, sans ETA extrapolée."""
+    if not isinstance(progression, dict) or \
+            progression.get("schema") != "hypersmart.rattrapage_progression.v1" or \
+            type(progression.get("active")) is not bool or \
+            type(progression.get("updated_ms")) is not int:
+        return []
+
+    age_s = (maintenant_ms - progression["updated_ms"]) / 1000.0
+    stage = progression.get("stage")
+    if age_s < -5:
+        etat = "RATTRAPAGE — horloge incohérente, activité non confirmée"
+    elif progression["active"] and stage == "TACHE_RATTRAPAGE" and age_s <= PERIME_S:
+        sortie_ms = progression.get("derniere_sortie_ms")
+        age_sortie = ((maintenant_ms - sortie_ms) / 1000.0
+                      if type(sortie_ms) is int and sortie_ms <= maintenant_ms else float("inf"))
+        if age_sortie > SORTIE_TACHE_PERIMEE_S:
+            etat = ("PROCESSUS DE RATTRAPAGE VIVANT — SANS SORTIE RÉCENTE, "
+                    "activité métier non confirmée")
+        else:
+            etat = "PROCESSUS DE RATTRAPAGE VIVANT — sortie récente"
+    elif progression["active"] and age_s <= PERIME_S:
+        etat = "RATTRAPAGE EN COURS — battement récent"
+    elif progression["active"]:
+        etat = f"RATTRAPAGE SANS BATTEMENT RÉCENT — activité non confirmée ({_fmt_duree(age_s)})"
+    elif stage == "AUDIT_TERMINE":
+        etat = "DERNIER AUDIT DU COFFRE TERMINÉ"
+    elif stage == "AUDIT_INTERROMPU":
+        etat = "DERNIER AUDIT DU COFFRE INTERROMPU"
+    elif stage == "TACHE_TERMINEE":
+        etat = "DERNIÈRE TÂCHE DU RATTRAPAGE TERMINÉE"
+    else:
+        etat = "DERNIER ÉTAT DU RATTRAPAGE — aucun processus déclaré actif"
+
+    def compteur(nom: str) -> int:
+        valeur = progression.get(nom)
+        return max(0, valeur) if type(valeur) is int else 0
+
+    def chemin_court(valeur: object) -> str:
+        chemin = str(valeur or ".")
+        return chemin if len(chemin) <= 88 else "…" + chemin[-87:]
+
+    L = [f"  {etat}"]
+    if stage == "PARCOURS_PROJET":
+        L.append("  Étape : inventaire du dépôt local")
+        L.append(f"  Parcours observé : {compteur('entrees_vues'):,} entrées ; "
+                 f"{compteur('fichiers_de_donnees'):,} fichiers de données ; "
+                 f"{compteur('dossiers_vus'):,} dossiers".replace(",", " "))
+        L.append(f"  Fichiers de contrôle séparés : {compteur('fichiers_de_controle'):,} ; "
+                 f"liens non suivis : {compteur('liens_symboliques_non_suivis'):,}".replace(",", " "))
+        L.append(f"  Dossier en cours : {chemin_court(progression.get('chemin'))}")
+        L.append("  ETA non calculée : total d’entrées inconnu avant la fin du parcours")
+    elif stage == "CATALOGUE_SAFE":
+        L.append("  Étape : vérification des partitions du catalogue SAFE")
+        L.append(f"  Avancement vérifié : {compteur('partitions_faites'):,}/"
+                 f"{compteur('partitions_total'):,} partitions, "
+                 f"{compteur('lignes_verifiees'):,} lignes".replace(",", " "))
+        L.append("  ETA non calculée : aucun débit stable de vérification n’est établi")
+    elif stage == "PARCOURS_MAGASINS":
+        magasin = str(progression.get("magasin") or "magasin de données")
+        L.append(f"  Étape : inventaire physique de {magasin}")
+        L.append(f"  Parcours observé : {compteur('fichiers'):,} fichiers, "
+                 f"{compteur('dossiers'):,} dossiers".replace(",", " "))
+        L.append(f"  Élément en cours : {chemin_court(progression.get('chemin') or magasin)}")
+        L.append("  ETA non calculée : total de fichiers inconnu")
+    elif stage == "TACHE_RATTRAPAGE":
+        nom = str(progression.get("tache") or "rattrapage")
+        rang, total = compteur("rang"), compteur("total")
+        lignes = compteur("lignes_sortie")
+        L.append(f"  Étape : tâche de collecte publique {rang}/{total} — {nom}")
+        pid = compteur("pid_tache")
+        confiance = ("confirmé au dernier battement" if progression["active"] and age_s <= PERIME_S
+                     else "activité non confirmée")
+        L.append(f"  Sous-processus : {'PID ' + str(pid) if pid else 'identité non disponible'} ; {confiance}")
+        L.append(f"  Sortie observée : {lignes:,} ligne(s) reçue(s)".replace(",", " "))
+        derniere_sortie = progression.get("derniere_sortie_ms")
+        if type(derniere_sortie) is int and 0 < derniere_sortie <= maintenant_ms:
+            age_sortie = (maintenant_ms - derniere_sortie) / 1000.0
+            if lignes:
+                L.append(f"  Dernière ligne reçue : il y a {_fmt_duree(age_sortie)}")
+            else:
+                L.append("  En attente de la première ligne de sortie")
+        L.append("  ETA non calculée : l’attente/réponse de l’API ne fournit pas de débit fiable")
+    elif stage == "TACHE_TERMINEE":
+        nom = str(progression.get("tache") or "rattrapage")
+        code = progression.get("code")
+        L.append(f"  Dernière tâche terminée : {nom} (code {code if type(code) is int else 'inconnu'})")
+        L.append(f"  Sortie observée : {compteur('lignes_sortie'):,} ligne(s) reçue(s)".replace(",", " "))
+    elif stage == "RATTRAPAGE_TERMINE":
+        L.append(f"  Tâches réussies pendant ce passage : {compteur('taches_reussies')}")
+    elif stage == "AUDIT_TERMINE":
+        L.append(f"  Résultat : {compteur('entrees_vues'):,} entrées ; "
+                 f"{compteur('fichiers_de_donnees'):,} fichiers de données".replace(",", " "))
+        verdict = "PROUVÉ" if progression.get("cent_pour_cent_global") is True else "NON PROUVÉ"
+        L.append(f"  Couverture globale du dernier audit : {verdict}")
+    else:
+        L.append(f"  Étape : {stage or 'inconnue'}")
+
+    suite = progression.get("suite")
+    if suite == "SCELLEMENT_DANS_CE_LANCEMENT":
+        L.append("  Suite prévue : le scellement continue dans ce lancement manuel du Certificateur")
+    elif suite == "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE":
+        L.append("  Suite : lancement manuel du Certificateur requis pour examiner les données")
+    if age_s >= 0:
+        L.append(f"  Dernier battement : il y a {_fmt_duree(age_s)}")
+    if progression["active"] and age_s <= PERIME_S and type(progression.get("started_ms")) is int:
+        duree = max(0.0, (maintenant_ms - progression["started_ms"]) / 1000.0)
+        L.append(f"  Durée observée depuis le début : {_fmt_duree(duree)}")
+    return L
+
+
 def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
     if not rapport:
         return ["  Couverture des données : rapport absent ou illisible"]
@@ -341,7 +471,8 @@ def lignes_du_plan(plan: dict | None) -> list[str]:
 def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
            certificateur_actif: bool | None = None,
            lecture_processus: dict | None = None,
-           progression_lot: dict | None = None, couverture: dict | None = None) -> list[str]:
+           progression_lot: dict | None = None, couverture: dict | None = None,
+           rattrapage_progression: dict | None = None) -> list[str]:
     """Construit les lignes de l'écran — FONCTION PURE (testable).
 
     ``plan`` est PASSE, jamais lu ici : c'est ce qui garde cette fonction testable sans fichier.
@@ -350,12 +481,32 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     L.append("=" * 64)
     L.append("  ALINA - SUIVI COFFRE : certification -> coffre (temps reel)")
     L.append("=" * 64)
+    progression_rattrapage = lignes_progression_rattrapage(rattrapage_progression, maintenant_ms)
+    horodatage_rattrapage = (rattrapage_progression.get("updated_ms")
+                             if isinstance(rattrapage_progression, dict) else None)
+    rattrapage_frais = (
+        isinstance(rattrapage_progression, dict)
+        and bool(progression_rattrapage)
+        and rattrapage_progression.get("active") is True
+        and type(horodatage_rattrapage) is int
+        and -5 <= (maintenant_ms - horodatage_rattrapage) / 1000.0 <= PERIME_S
+    )
+    if rattrapage_frais:
+        L.extend(progression_rattrapage)
+        L.extend(lignes_couverture(couverture, maintenant_ms))
+        L.extend(lignes_du_plan(plan))
+        L.append("=" * 64)
+        L.append("  q = quitter")
+        return L
     if not st:
-        if certificateur_actif is True:
+        if progression_rattrapage:
+            L.extend(progression_rattrapage)
+        elif certificateur_actif is True:
             L.append("  CERTIFICATEUR ACTIF — initialisation du premier suivi")
         else:
             L.append("  En attente d'une certification...")
-        L.append("  (lance 'Certificateur Coffre Fort.cmd' ou arrete les collecteurs)")
+        if not progression_rattrapage:
+            L.append("  Pour démarrer manuellement : double-cliquer sur Certificateur Coffre Fort.cmd")
         L.append("  " + "-" * 60)
         L.extend(lignes_couverture(couverture, maintenant_ms))
         L.extend(lignes_du_plan(plan))
@@ -384,6 +535,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         etat = "EN COURS"
     L.append(f"  Etat   : {etat}")
     L.append(f"  Etape  : {stage}")
+    if progression_rattrapage:
+        L.extend(progression_rattrapage)
     if stage == "SCAN":
         entrees = int(st.get("scan_entrees_vues") or 0)
         donnees = int(st.get("scan_donnees_trouvees") or 0)
@@ -438,6 +591,20 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         debit_comp = st.get("compression_debit_mo_s")
         if isinstance(debit_comp, (int, float)):
             L.append(f"  Débit de travail estimé : {float(debit_comp):.1f} Mo-traitement/s")
+    elif stage == "AUDIT_RECENSEMENT_LOCAL":
+        entrees = int(st.get("scan_entrees_vues") or 0)
+        donnees = int(st.get("scan_donnees_trouvees") or 0)
+        dossiers = int(st.get("scan_dossiers_vus") or 0)
+        controles = int(st.get("scan_fichiers_controle") or 0)
+        liens = int(st.get("scan_liens_non_suivis") or 0)
+        chemin = str(st.get("scan_chemin") or ".")
+        L.append("  Étape : inventaire du dépôt local")
+        L.append(f"  Parcours observé : {entrees:,} entrées ; {donnees:,} fichiers de données ; "
+                 f"{dossiers:,} dossiers".replace(",", " "))
+        L.append(f"  Fichiers de contrôle séparés : {controles:,} ; liens non suivis : {liens:,}".
+                 replace(",", " "))
+        L.append(f"  Dossier en cours : {chemin if len(chemin) <= 88 else '…' + chemin[-87:]}")
+        L.append("  ETA non calculée : total d’entrées inconnu avant la fin du parcours")
     elif stage == "SCAN":
         pass  # le volume total est inconnu jusqu'à la fin de l'inventaire
     else:
@@ -516,6 +683,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
                 L.append("  ETA estimée : projection dépassée — attente de la prochaine mesure")
             else:
                 L.append(f"  ETA estimée : ~{_fmt_duree(eta_restant)} (décompte depuis la dernière mesure)")
+        elif stage == "AUDIT_RECENSEMENT_LOCAL":
+            pass  # ETA inconnue déjà indiquée avec les compteurs du parcours
         elif stage in ("SCAN", "COMPRESSION_SCAN"):
             L.append("  ETA estimée : indisponible pendant l'inventaire (volume total inconnu)")
         else:
@@ -571,6 +740,7 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None)
         st = lire_statut(chemin)
         plan = lire_le_plan(racine)
         couverture = lire_couverture(racine)
+        rattrapage_progression = lire_rattrapage_progression(racine)
         certificateur_actif, io_brut = _inspecter_processus_verrou(racine)
         lecture = sonde.actualiser(io_brut)
         progression = sonde_progression.actualiser(st)
@@ -578,7 +748,8 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None)
         print("\n".join(rendre(st, maintenant_ms=time.time() * 1000, plan=plan,
                               certificateur_actif=certificateur_actif,
                               lecture_processus=lecture, progression_lot=progression,
-                              couverture=couverture)),
+                              couverture=couverture,
+                              rattrapage_progression=rattrapage_progression)),
               flush=True)
         # Une fois terminé, on garde l'écran quelques cycles puis on sort.
         if st and st.get("termine") and certificateur_actif is not True:

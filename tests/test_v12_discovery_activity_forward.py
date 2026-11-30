@@ -67,7 +67,9 @@ def test_verified_public_trade_activity_and_recency_are_scored_from_event_times(
 
     assert fresh.activity_score == 100.0
     assert fresh.recency_score == 100.0
-    assert stale.activity_score == fresh.activity_score
+    # 30/11/2026 : regle du code (26/11) -- un releve PERIME ne garde pas ses points d'activite indefiniment
+    assert stale.activity_score == 0.0
+    assert "public_trade_activity_stale_at_or_beyond_admission_window" in stale.reasons
     assert stale.recency_score == 0.0
     assert fresh.final_discovery_score > stale.final_discovery_score
 

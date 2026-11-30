@@ -324,7 +324,7 @@ def test_truth_chain_open_add_reduce_close_and_reconcile(tmp_path) -> None:
             position_side="LONG",
             action="OPEN",
             signal_observable_at_ms=1_000,
-            requested_notional_usdc=100,
+            requested_notional_usdc=40,   # 30/11/2026 : sous le capital de 100 USDC (frais compris)
             latency_ms=0,
         ),
         [_book(event_id="open-book", at_ms=1_000, bid=100, ask=101)],
@@ -342,7 +342,7 @@ def test_truth_chain_open_add_reduce_close_and_reconcile(tmp_path) -> None:
             position_side="LONG",
             action="ADD",
             signal_observable_at_ms=2_000,
-            requested_notional_usdc=50,
+            requested_notional_usdc=20,
             latency_ms=0,
         ),
         [_book(event_id="add-book", at_ms=2_000, bid=101, ask=102)],

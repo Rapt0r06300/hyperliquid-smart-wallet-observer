@@ -29,10 +29,10 @@ def _snapshot_state(state: UiState) -> dict[str, object]:
 def test_status_get_100x_is_pure_and_network_free(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERSMART_DISABLE_ECONOMIC_WRITER", "1")
     state = UiState()
-    state.simulation_starting_equity_usdt = 1000.0
+    state.simulation_starting_equity_usdt = 100.0          # 30/11/2026 : contrat PAPER de 100 USDC
     state.simulation_realized_pnl_usdc = 3.0
     state.simulation_equity_history = [
-        {"timestamp_ms": 123, "current_equity_usdt": 1004.25, "current_pnl_usdc": 4.25}
+        {"timestamp_ms": 123, "current_equity_usdt": 104.25, "current_pnl_usdc": 4.25}
     ]
     state.simulation_virtual_positions = {
         "leader|HYPE|SHORT": {
@@ -61,7 +61,9 @@ def test_status_get_100x_is_pure_and_network_free(tmp_path, monkeypatch):
         assert payload["read_only"] is True
         assert payload["status_projection_pure"] is True
         assert payload["network_reads_from_status"] is False
-        assert payload["equity_usdt"] == 1003.0
+        # 30/11/2026 : une position ouverte SANS prix de marque frais rend la valeur INCOMPLETE ; depuis les
+        # portes du 28/11 le statut ne publie alors aucune valeur (fail-closed) au lieu de 100 + 3 realises.
+        assert payload["equity_usdt"] is None
         assert payload["mark_to_market"]["read_status"] in {
             "LOCAL_BBO_MISSING",
             "LOCAL_BBO_NO_FRESH_MARK",

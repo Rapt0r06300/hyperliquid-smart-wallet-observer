@@ -247,7 +247,7 @@ echo   et vaults depuis Hyperliquid + venues secondaires (Binance,
 echo   Bybit, OKX, Gate, Bitget) pour alimenter les backtests et
 echo   replays du laboratoire quant Copy-Vault.
 echo.
-if /I "%CV_PROFILE%"=="copy-vault-seul" (echo   13 collecteurs actifs ^(profil %CV_PROFILE% : CopyVault et ses soutiens^)) else (echo   20 collecteurs actifs ^(profil %CV_PROFILE%^))
+if /I "%CV_PROFILE%"=="copy-vault-seul" (echo   13 collecteurs actifs ^(profil %CV_PROFILE% : CopyVault et ses soutiens^)) else (echo   19 collecteurs actifs ^(profil %CV_PROFILE%^))
 echo   + poll causal des leaders (REST) : casse le cap WebSocket ~10/IP
 echo   + explorer autonome : decouvre les traders ACTIFS (suivi adaptatif)
 echo   Securite : PAPER / READ-ONLY / FAIL-CLOSED

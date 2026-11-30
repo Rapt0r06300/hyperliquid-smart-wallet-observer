@@ -469,7 +469,7 @@ Mesure déclarée avant calcul, sur les meilleurs prix enregistrés en direct (`
 
 **Chantier 24, échelle 4 heures (`tools/facteurs_marche_4h.py`, `ECHELLE_4H.json`).** 24 cellules déclarées, bougies 4 h du 02/11/2024 au 25/02/2026, OOS non lu. Meilleure : surprise de volume, rotation quotidienne : +8,6 bps/jour net, Sharpe 1,83, TRAIN +10,5 / VALIDATION +5,8, **placebo p = 0,059 avec 100 tirages** (seuil 0,05). Toutes les rotations à chaque barre perdent (les coûts mangent tout). Un placebo à 500 tirages, déclaré au registre, tournait en arrière-plan à l'arrêt : il réécrit `ECHELLE_4H.json` (la version à 100 tirages est gardée dans `ECHELLE_4H_100_tirages.json`). **À LIRE À LA REPRISE**, résultat retenu quel qu'il soit.
 
-**Chantier 7, décroissance de l'avantage du leader (`tools/decroissance_avantage_leader.py`, `DECROISSANCE_AVANTAGE_LEADER.json`).** 253 677 décisions sur 35 jours, entrée du copieur à la première clôture de 5 min après l'instant connu. Après l'entrée, le gain dans le sens du leader est nul à tous les horizons : +1,1 bps à 5 min (t 1,2), +0,9 à 15 min, +1,0 à 30 min, −0,9 à 60 min, −1,5 à 4 h, pour un coût aller-retour médian de 12,4 bps. Les ouvertures seules sont même négatives à 60 min (−22,9 bps, t −2,8). Aucun horizon court ne rend la copie rentable. ⚠ La colonne « mouvement avant l'entrée » donne des valeurs absurdes (centaines de bps) : le prix d'entrée du leader lu dans la table n'est pas comparable tel quel ; cette colonne est À NE PAS UTILISER tant que ce n'est pas compris.
+**Chantier 7, décroissance de l'avantage du leader (`tools/decroissance_avantage_leader.py`, `DECROISSANCE_AVANTAGE_LEADER.json`).** 253 677 décisions sur 35 jours, entrée du copieur à la première clôture de 5 min après l'instant connu. Après l'entrée, le gain dans le sens du leader est nul à tous les horizons : +1,1 bps à 5 min (t 1,2), +0,9 à 15 min, +1,0 à 30 min, −0,9 à 60 min, −1,5 à 4 h, pour un coût aller-retour médian de 12,4 bps. Les ouvertures seules sont même négatives à 60 min (−22,9 bps, t −2,8). Aucun horizon court ne rend la copie rentable. ⚠ La colonne « mouvement avant l'entrée » donne des valeurs absurdes (centaines de bps) : le prix d'entrée du leader lu dans la table n'est pas comparable tel quel ; cette colonne est À NE PAS UTILISER tant que ce n'est pas compris. **→ Compris le 30/11 :** l'étude divisait un instant (ms) par un prix ; corrigé, voir la section du 30/11 « moteur ».
 
 **Restent à faire :** 3 (filtre de la copie), 4 (portage couvert et collecte des prix au comptant), 5 (alléger l'étude lourde), 28 (intégration au lanceur, recensement), 29 (Codex : 2 tests rouges, marqueur de clôture), 30 (pousser sur « pousse »). Suite complète des tests non rejouée après les derniers ajouts (tests unitaires de chaque outil : verts).
 
@@ -1036,3 +1036,625 @@ Mesure directe pour toutes les idées « choisir les bons leaders » (99, 100, 1
 - `tools/registre_des_essais.py` (testé) → `REGISTRE_BILAN.json` : le registre compte 87 lignes, dont **46 mesures déclarées avant d'être faites** (71 lignes le 29/11). Chaque mesure porte plusieurs tests : environ 250 au total.
 - **Seuil global** (pour que le risque total de faux positif reste à 5 %) : \|t\| ≥ 3,3 en comptant 46 essais, **≥ 3,7 en comptant 250**. Notre seuil de travail (\|t\| ≥ 3) laisserait passer 0,7 faux positif sur 250 tests. Aucun résultat net positif ne l'a franchi : la question ne se pose pas encore, mais tout futur « t = 3 » isolé sera une indication à contrôler, pas une preuve.
 - **Liste blanche** : `LISTE_BLANCHE_COINS.json`, 15 coins dont le demi-écart d'impact médian est ≤ 2 bps (SOL, BTC, ETH, XRP, HYPE, ZEC, DOGE, BNB, NEAR, PAXG, SUI, AVAX, TRX, UNI, LINK), 29 autres jusqu'à 5 bps. Par défaut, toute piste future qui prend de la liquidité s'y limite. À recalculer chaque mois.
+
+### 29/11, 22:42 — pourquoi le compte PAPER « en direct » du moteur ne traite jamais (« Labo » 39 et 42) (`tools/diagnostic_paper_direct.py`, `DIAGNOSTIC_PAPER_DIRECT.json`)
+
+Lecture seule, rien n'est modifié dans le moteur. État relevé ce soir :
+
+| Cohorte | Positions | Événements | Ce que disent ses fichiers |
+|---|---:|---:|---|
+| ALPHA_PAPER | 0 | 1 (ouverture de session) | Aucun journal : elle n'a jamais écrit un seul événement |
+| DISCOVERY_PROBE | 0 | 1 | Idem |
+| RAW_PROBE | 0 | 1 | 5 refus, tous le 25/11 |
+
+**Trois causes, toutes lisibles :**
+1. **Pas de table d'avantage fraîche.** ALPHA et PROBE n'ouvrent que sur un coin qui figure dans une table d'avantage mesuré. `copy_prelim_gele_v1.json` est absente ; `copy_prelim_edge.json` et `copy_prelim_probe.json` datent du 02/11 (28 jours).
+2. **La grille de contrôle du moteur lui-même est négative partout** : 21 cases, de −69 à −147 bps net à une heure. C'est le même constat que mes mesures.
+3. **Motifs écrits par le moteur quand un candidat arrive** : avantage non mesurable (5), note du compte non mesurable (5), écart non sûr (5), signal trop vieux (3), avantage restant négatif (2).
+
+- **Ce n'est pas une panne : la garde fait son travail.** Elle refuse de traiter sans avantage mesuré, et il n'y en a pas. La desserrer fabriquerait des trades perdants.
+- Défaut d'observation réel : ALPHA et PROBE n'écrivent **aucun motif** quand elles ne traitent pas ; seul RAW_PROBE le fait. L'ajouter demande de toucher `cohortes.py`, qui est à une ligne de son plafond : à faire avec Codex.
+- Le budget affiché d'ALPHA est encore 300 : le passage à 100 USDC prendra effet au prochain lancement des collecteurs (déjà noté).
+- Le diagnostic est refait à chaque passage quotidien.
+
+### 29/11, 22:56 — le test le plus sérieux : recopier chaque jour les positions des meilleurs leaders, en marche avant → NÉGATIF (`tools/replication_quotidienne.py`, `REPLICATION_QUOTIDIENNE.json`)
+
+Demande de Florent : « il faut trouver un vrai gain ». C'était la dernière piste ouverte (habileté des leaders à 24 h). Jugée sur tout l'historique de leurs transactions au lieu d'attendre 30 jours. Règle et critère déclarés au registre avant la mesure ; aucun paramètre réglé après coup.
+
+- **Données :** 4,95 M de transactions de 633 leaders (famille `fills_backfill`, nos enregistrements, 0 rejet, lues en 21 s) → positions de fin de jour (`magasin_barres/positions_leaders.npz`). 119 leaders ont au moins 60 jours connus. L'historique dense fait 218 jours, avec une traîne mince depuis 2023 (j'avais annoncé 956 jours à tort).
+- **Règle :** chaque jour à 00 h UTC on recopie le portefeuille du leader (exposition brute ramenée à 1), on tient un jour ; prix, funding et frais sur ce qui change. Tous les 30 jours, les leaders sont notés sur leurs 90 jours passés et on copie le meilleur quart pendant les 30 jours suivants.
+
+| Hors échantillon, 753 jours | Net par jour | t | Par an | Sur 100 USDC, par mois |
+|---|---:|---:|---:|---:|
+| **Meilleur quart (ceux qu'on aurait copiés)** | **−10,7 bps** | −1,1 | −39 % | **−3,20 USDC** |
+| Pire quart | +0,2 bps | 0,0 | +1 % | +0,05 USDC |
+| Tous les leaders notés | −3,8 bps | −0,5 | −14 % | −1,15 USDC |
+
+- **Les leaders les mieux notés font ensuite pire que les moins bien notés** (écart −10,9 bps par jour, t −1,3). C'est le même signe que les idées 98 et 105 : un bon passé n'annonce pas un bon futur, plutôt l'inverse. 48 % des leaders seulement ont un net positif sur toute la période, moyenne −3 bps par jour.
+- **Critère déclaré non rempli → piste close.** Le suivi en avant gelé (`HABILETE_GEL.json`) reste en place pour mémoire, mais l'attente est désormais négative.
+- **Conclusion sur la copie de vaults, toutes mesures confondues :** choisir les leaders, choisir le moment, choisir la sortie, changer l'exécution, ajouter le contexte du marché — rien ne fait apparaître un gain après frais dans nos données. Ce n'est pas un réglage qui manque.
+- La petite mesure « flux d'ordres au moment où un leader agit » (idée 58, « Labo » 17) est écrite et déclarée mais n'a pas tourné (interrompue deux fois) : `tools/pistes_copie_flux.py`.
+
+### 29/11, 22:59 — DÉCISION de Florent : chercher aussi hors de la copie de vaults
+
+Après le résultat négatif de la réplication quotidienne, je lui ai proposé deux suites. Sa réponse, mot pour mot : « 1 et aussi ne pas oublier de Finir les task ». L'option 1 était : chercher hors de la copie de vaults (jusque-là interdit par ses règles, « à valider »).
+- **Ce que ça autorise :** la recherche et la mesure, en PAPER et en lecture seule, de familles hors CopyVault (funding entre places, portage, marchés d'actions d'Hyperliquid…).
+- **Ce que ça ne change pas :** aucun ordre réel, aucune clé, aucune dépense, aucun push sans son accord ; rien n'est branché au moteur ni promu automatiquement ; les collecteurs passent avant.
+
+### 29/11, 23:04 — hors copie de vaults : funding entre Hyperliquid et Binance → PREMIÈRE PISTE POSITIVE, une seule semaine de données (`tools/portage_entre_places.py`, `PORTAGE_ENTRE_PLACES.json`)
+
+Déclaré au registre avant mesure. Idée 83, autorisée par Florent le 29/11.
+
+**Le principe.** Quand le funding d'un contrat est très différent entre les deux places, on prend le contrat sur la place où il rapporte et l'inverse sur l'autre : le prix du coin ne compte plus, on encaisse l'écart de funding.
+
+**Ce que disent nos relevés (famille `venue_dispersion`, 208 coins).**
+- Sur les grands coins, l'écart est minuscule : BTC +1 % par an, ETH +0,3, SOL +0,3, HYPE +5, XRP −2,5, DOGE −3,5. Rien à prendre là.
+- Sur quelques petits coins en tension, il est énorme. Semaine du 16/11 → semaine suivante :
+
+| Coin | Funding Hyperliquid / Binance (par an) | Funding encaissé en une semaine | Écart de prix entre places : entrée → sortie | Total de la semaine |
+|---|---|---:|---|---:|
+| INIT | −722 % / −91 % | +619 bps | −4,1 % → +0,4 % (gain +454 bps) | **+1 072 bps** |
+| SOPH | −242 % / −34 % | +204 bps | −0,5 % → +0,2 % (+69) | +272 bps |
+| SKR | −255 % / −147 % | +105 bps | −0,8 % → 0 (+79) | +184 bps |
+| BERA | −32 % / −24 % | +7 bps | stable | +5 bps |
+| CYBER | — | — | écart de 158 % : deux jetons différents sous le même nom | **à exclure (erreur de données)** |
+
+- **Les 5 coins retenus par la règle : +198 bps sur la semaine** (environ +2 USDC pour 100 USDC), contrôle « le prix mange-t-il le funding ? » inclus : non, sur cette semaine le prix a même aidé.
+- **Tous les 34 coins au-delà de 10 % par an : +50 bps en moyenne, médiane +12 bps**, 35 % seulement gagnent après 22 bps de frais. Le gain est concentré sur deux ou trois coins extrêmes ; l'écart garde le même signe la semaine suivante dans 88 % des cas.
+
+**Ce que ça vaut aujourd'hui : une piste, pas une preuve.**
+- **Une seule semaine exploitable** (les trois autres ont moins de 51 % de relevés). Un coin (INIT) fait la moitié du résultat.
+- Risques réels : l'écart de prix peut s'élargir avant de se refermer (INIT était à −4 %), petits coins peu liquides, marge à déplacer d'une place à l'autre, et il faut un compte de contrats sur Binance (disponibilité depuis la France à vérifier par Florent).
+- **Pour trancher il faut l'historique long** : le funding et les prix de Binance sont publics et gratuits ; avec notre historique Hyperliquid (2023-2026), la même règle peut être rejouée sur un à trois ans. Cela demande un téléchargement → accord de Florent.
+
+### 29/11, 23:04 — levier sur la jambe vendeuse du portage (« Survie » 10) : petit gain, par coin seulement
+
+Pire bond en un jour (plus haut du jour contre la clôture de la veille) : BTC +36 %, ETH +32 %, HYPE +29 %, SOL +63 %. En gardant la liquidation à 1,5 fois ce pire bond : levier 1,7 sur BTC, 1,9 sur ETH, 2,1 sur HYPE, aucun sur SOL.
+- Capital immobilisé : environ 1,5 fois le notionnel au lieu de 2 sur BTC, ETH et HYPE. Le portage passerait de **3,7 % à environ 4,9 % par an sur le capital** au rythme récent (7,9 % → 10,5 % sur l'historique). Gain réel mais modeste, contre un risque de liquidation si un bond dépasse tout ce qu'on a vu. La marge de maintien de 5 % est une hypothèse prudente à vérifier par coin.
+
+### 29/11, 23:10 — flux d'ordres au moment où un leader agit (idée 58, « Labo » 17) : rien (`tools/pistes_copie_flux.py`, `PISTES_COPIE_FLUX.json`)
+
+Mesure interrompue trois fois, terminée sur accord de Florent. 100 747 entrées avec flux connu.
+
+| Idée | Mesure (net, suivre à 4 h) | Verdict |
+|---|---|---|
+| 58 — volume de l'heure ≥ 3 fois l'habituel | −49 bps (t −1,7) ; calme : −9 (t −2,6) | Rien |
+| 17 — le marché pousse dans le sens du leader depuis 15 min | −28 bps (t −2,3) ; à contre-sens −5 ; flux équilibré +2 | Rien |
+
+### 29/11, 23:10 — téléchargement de l'historique Binance : REFUSÉ par la place, arrêté sans insister
+
+- Florent a dit oui au téléchargement (« Oui tu as tous les droits »). `tools/collecter_binance_funding.py` (testé : pagination, reprise, arrêt au premier refus) a reçu un **refus (HTTP 418) dès sa première requête** et s'est arrêté : 0 fichier écrit, seul un manifeste vide existe sous `externe_binance/`.
+- Vérifié : nos collecteurs continuent d'écrire leurs relevés Binance (dernier à 23 h 08) ; l'adresse n'est donc pas bannie pour eux. Une requête simple de contrôle a répondu normalement.
+- **Je n'ai pas cherché à contourner ce refus** (changer la façon de se présenter à la place serait le contourner). Voie propre : l'archive publique officielle de Binance (`data.binance.vision`), prévue pour les historiques. C'est une autre source que celle approuvée → accord de Florent à redemander.
+- L'outil de rejeu sur l'historique long est écrit et testé (`tools/portage_entre_places_long.py`) ; il attend les données.
+
+### 29/11, 23:11 — hors copie : funding des contrats d'actions d'Hyperliquid (idées 86 à 89, première description) (`FUNDING_WEEKEND_ACTIONS.json`)
+
+Funding horaire relevé par nous, 131 marchés d'actions, d'indices et de matières premières, du 13/10/2025 au 29/11/2026. Description seule, déclarée au registre.
+
+| | Lun | Mar | Mer | Jeu | Ven | Sam | Dim |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Funding moyen, % par an | 15,1 | 13,8 | 13,3 | 11,5 | 9,9 | 4,1 | 6,8 |
+
+- **En semaine, les acheteurs de ces contrats paient en médiane 13,8 % par an aux vendeurs** ; le week-end 3,3 %. Exemples (semaine / week-end) : NVDA 13,1 / 3,3 ; GOOGL 13,1 / 3,7 ; AMZN 10,8 / 2,6 ; META 9,6 / 1,4 ; MSFT 8,3 / 3,4.
+- Lecture : vendre le contrat et détenir la vraie action en face rapporterait de l'ordre de **10 % par an sur le notionnel** (environ 5 à 7 % sur le capital), plus que le portage sur BTC ou ETH aujourd'hui. Mais il faut un compte de Bourse en plus d'Hyperliquid, les frais de ces marchés sont doublés, et le contrat bouge le week-end pendant que l'action est fermée.
+- Pas encore un test de gain : il faudrait rejouer la position avec les prix (écart contrat / action). Piste de rendement modeste, pas une piste de gros gain.
+
+### 30/11, 01:32 — archive publique de Binance : téléchargement commencé, coupé deux fois par le manque de mémoire du PC
+
+- Florent a confirmé (« Va s'y ») : téléchargement depuis l'archive officielle `data.binance.vision` (funding et clôture du jour, un zip par contrat et par mois, lus en mémoire comme du texte), `tools/collecter_binance_archive.py` (testé, 4 fichiers à la fois, reprise par contrat, arrêt au premier refus).
+- **État : 30 contrats reçus sur environ 300** (de 0G à BRETT, 100 877 règlements de funding, 6 Mo), 1 absent de Binance. Rangés à part sous `externe_binance/`.
+- Le téléchargement a été **arrêté par Claude Code faute de mémoire** (4,5 Go libres sur 34 ; WSL en occupe 4,2). Ce n'est pas une panne de l'outil. Il reprend où il s'est arrêté : `tools/python/python.exe -I -X utf8 tools/collecter_binance_archive.py`. Je ne le relance pas sans accord.
+- La mesure sur deux ans est déclarée au registre (`DECLARATION_PORTAGE_ENTRE_PLACES_LONG`) et son outil est prêt (`tools/portage_entre_places_long.py`) ; elle n'a pas encore tourné.
+- Recherche de sources pour ne pas attendre le 6/12 (journées entières de carnets) : 0xArchive (30 derniers jours gratuits, compte à créer), CryptoHFTData (carnets gratuits depuis le 29/09/2025, clé à créer), archive S3 officielle d'Hyperliquid (transfert Amazon gratuit jusqu'à 100 Go par mois, compte Amazon avec carte). Rien d'installé ; création de compte = Florent.
+
+### 30/11, 01:34 — recherche : sources GRATUITES avec plusieurs mois complets de données Hyperliquid (demande de Florent, pour ne pas attendre le 6/12)
+
+Recherche web (Tavily, TinyFish), pages des fournisseurs lues. Rien n'est installé ni téléchargé. Informations tirées de leurs sites, à vérifier à l'usage.
+
+| Source | Ce qu'elle donne | Depuis | Gratuit ? | Ce qu'il faut |
+|---|---|---|---|---|
+| **CryptoHFTData** | Carnets complets (20 niveaux), transactions, intérêt ouvert, funding ; un fichier par coin et par heure ; 466 contrats | 29/09/2025 (14 mois) | Oui, sans carte | Compte gratuit (clé) ; fichiers isolés possibles sans clé, à débit limité |
+| **Hydromancer « Reservoir »** | Bougies à la SECONDE de tous les coins ; tous les fills PAR PORTEFEUILLE ; photo quotidienne de toutes les positions ouvertes ; carnets (20 niveaux) chaque minute | 28-31/07/2025 (16 mois) ; carnets depuis le 15/12/2025 | Données gratuites ; transfert Amazon gratuit jusqu'à 100 Go par mois, puis ~0,11 $ par Go | Compte Amazon (carte) |
+| **Archive officielle Hyperliquid (S3)** | Carnets deux fois par seconde, par coin et par heure | Avril 2023 | Idem (0,09 $ par Go au-delà de 100 Go par mois) ; mise à jour environ mensuelle | Compte Amazon (carte) |
+| **Zenodo, « An Open Book »** (jeu de données universitaire) | Toutes les transactions de 250+ contrats ; carnet ordre par ordre de BTC, ETH, SOL | Transactions oct. 2025 → janv. 2026 ; carnets déc. 2025 | Oui, sans compte | 195 Go à télécharger |
+| 0xArchive | Carnets depuis 2023 | 30 derniers jours gratuits (+ une semaine d'essai sur Hugging Face) | Partiel | Compte gratuit |
+| Bitquery, Tardis, Imbalance Labs, datastore.sh | — | 30 jours glissants / 1er du mois / échantillons | Non pour plusieurs mois | — |
+
+- **Ce que ça changerait.** Nos fills de leaders couvrent 218 jours denses. Avec les carnets de CryptoHFTData (14 mois), l'étude qui attend 30 journées complètes en aurait environ 200 tout de suite — en source EXTERNE, donc validation séparée, jamais mêlée à nos enregistrements.
+- **Le plus intéressant pour chercher un gain :** Hydromancer donne les fills de TOUS les portefeuilles depuis 16 mois, pas seulement ceux de nos 633 leaders. Tester si l'habileté dure sur des dizaines de milliers de comptes aurait une puissance sans commune mesure avec nos 119 leaders (idée 35).
+- Limites : je ne crée pas de compte et je ne manipule pas de clé ou de carte ; c'est à Florent. Une clé se range dans un fichier local qu'il remplit lui-même.
+
+### 30/11, 01:37 — CryptoHFTData testé sans compte (choix de Florent : « La 1 ») : ça marche
+
+- Un seul fichier téléchargé, sans compte ni clé : carnet de BTC, 20/11/2026, 12 h UTC → **93 Ko, reçu en 1 seconde** (`externe_cryptohftdata/`, dossier à part). Adresse : `api.cryptohftdata.com/v1/download?file=hyperliquid_futures/<jour>/<heure>/<COIN>_orderbook.parquet`.
+- Contenu vérifié : **292 photos complètes du carnet dans l'heure, soit une toutes les 12 secondes**, 20 niveaux de chaque côté, avec le nombre d'ordres. Assez fin pour la règle du labo (un carnet de moins de 30 secondes avant chaque signal).
+- D'après leur site : sans compte, 60 fichiers par minute et par adresse ; avec un compte gratuit (sans carte), aucune limite.
+- **Ordres de grandeur :** un fichier par coin et par heure, environ 90 Ko. 30 jours pleins × 40 coins = 28 800 fichiers, 2,6 Go, environ 8 heures sans compte. 200 jours × 60 coins = 288 000 fichiers, 26 Go, plus de 3 jours sans compte.
+- Reste une source EXTERNE : elle sert à une validation séparée ; le compteur officiel du labo (journées de NOS enregistrements) ne change pas.
+
+### 30/11, 01:42 — deux téléchargements en cours (accords de Florent) et deux études prêtes, déclarées avant mesure
+
+| Téléchargement | Source | Quoi | État |
+|---|---|---|---|
+| Funding et prix Binance | archive officielle `data.binance.vision` | un zip par contrat et par mois, août 2024 → octobre 2026 | en cours, repris après une coupure mémoire |
+| Carnets Hyperliquid | CryptoHFTData, sans compte | 30 jours d'octobre 2026 × 40 coins × 24 h = 28 800 fichiers, réduits à une ligne par photo du carnet | lancé (« Oui pour le téléchargement »), environ 8 heures |
+
+- Les 40 coins : ceux où les leaders ont été le plus souvent actifs en octobre (BTC, HYPE, ETH, SOL, NEAR, XRP, LINK, ZEC…), liste figée dans `externe_cryptohftdata/MANIFESTE.json`.
+- **Étude 1, prête :** `tools/portage_entre_places_long.py` — la règle du funding entre places rejouée sur deux ans (`DECLARATION_PORTAGE_ENTRE_PLACES_LONG`).
+- **Étude 2, prête :** `tools/copie_vrais_prix_externe.py` — la copie des leaders aux vrais prix du carnet sur les 30 journées (`DECLARATION_COPIE_VRAIS_PRIX_EXTERNE`), validation séparée.
+- Les deux sources sont EXTERNES, rangées à part ; les fichiers sont lus en mémoire comme des données, jamais exécutés.
+- Si la mémoire du PC manque, Claude Code coupe ces téléchargements ; ils reprennent où ils en étaient (`tools/collecter_binance_archive.py`, `tools/collecter_cryptohftdata.py`).
+
+### 30/11, 12:56 — funding entre Hyperliquid et Binance rejoué sur deux ans : CLOSE
+
+Données : 173 contrats présents des deux côtés, funding et prix quotidiens Binance tirés de l'archive officielle (`data.binance.vision`, source externe), funding et bougies Hyperliquid de nos relevés. Règle déclarée avant la mesure (`DECLARATION_PORTAGE_ENTRE_PLACES_LONG`) : chaque semaine, les 5 coins où l'écart de funding dépasse 10 %/an, écart de prix plafonné à 10 %, frais aux tarifs publics.
+
+| Période | Semaines investies | Net par semaine | t | Sur 100 USDC par mois |
+|---|---|---|---|---|
+| Deux ans | 117 sur 159 | +10,2 bps | 2,81 | +0,44 |
+| 2024 | 21 | +12,7 bps | 2,79 | +0,54 |
+| 2025 | 53 | +23,3 bps | 2,64 | +1,00 |
+| **2026** | 43 | **−6,1 bps** | −1,46 | **−0,26** |
+| Tous les candidats à parts égales | 117 | −0,8 bps | −0,24 | −0,03 |
+
+- Le funding rapporte 32 bps par semaine, les frais en mangent 23 : la rotation hebdomadaire coûte trop cher.
+- Le gain est réparti (MOVE, MELANIA, TRB… ; le premier coin pèse 13 %), mais il a **disparu en 2026**.
+- La semaine du 16/11 (+198 bps) était une bonne semaine isolée, pas la règle.
+- **Verdict : critère déclaré non atteint (t 2,81 < 3, 2026 négatif) → piste CLOSE, aucun suivi PAPER.** Registre : `RESULTAT_PORTAGE_ENTRE_PLACES_LONG`.
+- Couverture : seulement 20 % des fenêtres de 8 h connues des deux côtés (notre historique de funding Hyperliquid est troué avant août 2024).
+
+### 30/11, 12:56 — téléchargement des carnets : avec le compte de Florent
+
+- Florent a créé un compte gratuit CryptoHFTData et rangé lui-même sa clé dans `C:\Users\flo\.alina_secrets\cryptohftdata_cle.txt` (hors du projet, jamais poussée).
+- `tools/collecter_cryptohftdata.py --fichier-cle` : la clé est lue dans ce fichier, échangée contre un jeton de 4 h par un en-tête (jamais dans une adresse), jamais affichée ni écrite. Sans limite de débit : 4 fichiers à la fois.
+- **C'est Florent qui lance** : `TELECHARGER_CARNETS_AVEC_MON_COMPTE.cmd` sur son Bureau (testé par une copie pointant vers un fichier absent : message clair, rien téléchargé).
+- Le téléchargement sans compte (60 fichiers/min) a été coupé une fois par le manque de mémoire, puis relancé sur sa demande (« finis ce que tu faisais ») ; les deux peuvent tourner ensemble, un coin-jour déjà écrit n'est jamais refait.
+
+### 30/11, 13:05 — règles de survie du compte PAPER, pires journées, puissance des tests
+
+**Règles écrites avant tout résultat** (le compte a un jour) dans `COMPTE_PAPER_UNIQUE_REGLES_30_11.json`, à côté de celles du 29/11 qui restent en vigueur. Module `tools/regles_de_survie.py`, branché sur `tools/compte_paper_unique.py`. Chaque règle produit un **constat** dans la ligne du jour, jamais une action ni un changement de répartition.
+
+| Règle | Chantier | Ce qui est vérifié chaque jour |
+|---|---|---|
+| Test séquentiel à 95 % (mélange normal de Robbins), regardable chaque jour sans fausser l'erreur | idée 116, Labo 38 | verdict TROP_COURT / EN_COURS / PROUVÉ POSITIF / PROUVÉ NÉGATIF, par piste et au total (fausse alarme mesurée ≤ 8 % sur 300 séries nulles regardées 24 fois) |
+| Mise selon la borne basse | idée 117 | part que mériterait chaque piste ; zéro tant que la borne basse est ≤ 0 |
+| Perte max 0,5 % du capital par position | Survie 14 | positions du portage en USDC contre −0,50 |
+| Plafond 30 % par coin, 50 % par groupe lié | Survie 15 | portage mesuré ; volume 4 h non mesurable (le suivi ne garde pas les positions par coin) — dit tel quel |
+| Rejouer les deux pires journées connues | Survie 16 | `tools/pires_journees_des_pistes.py` → `PIRES_JOURNEES_DES_PISTES.json` |
+| Source en retard > 30 h → aucune nouvelle position | Survie 17 | âge du dernier calcul de chaque suivi |
+| Annonces à risque (Fed 9/12 et 27/01, inflation US 10/12, 13/01, 11/02 ; calendriers officiels) | Survie 18 | alerte 4 h avant |
+| Pire jour ≤ 3 jours de gain moyen | Survie 20 | dès 5 jours de journal |
+| Frais ≤ moitié du gain brut ; ordres passifs par défaut | Survie 4 et 2 | règle écrite |
+| Coût du capital : 4 %/an (hypothèse, dépôt USDC sans risque de marché) | Survie 34 | « au-dessus du placement sans risque » en USDC |
+| Méthode : une question par semaine, calcul aux 3 meilleures pistes, qui paie en face, pas de vitesse, second regard avant promotion | Survie 35, 36, 39, 40, 50 | écrites dans le fichier de règles |
+
+**Pires journées connues avant le gel** (en % de la part de chaque piste) :
+
+| Piste | Journées lues | Deux pires | Sur la répartition d'aujourd'hui |
+|---|---|---|---|
+| HLP | 22 (courbe quotidienne seulement depuis novembre) | −0,31 %, +0,01 % | −0,13 USDC |
+| Portage couvert (funding seul ; écart comptant-contrat non mesuré) | 66 | −0,18 %, −0,15 % | −0,05 USDC |
+| Volume 4 h (période de sélection seulement) | 479 | −2,93 %, −2,77 % | −0,59 USDC |
+| **Les trois le même jour** | | | **≈ −0,77 USDC**, loin de l'arrêt à −5 |
+
+**Puissance (idée 118, `tools/puissance_des_tests.py`)** — la piste volume 4 h a un bruit d'environ 78 bps par jour :
+
+| Si elle gagne vraiment… | Chance de le prouver en 30 jours | Jours nécessaires (80 % de chances) |
+|---|---|---|
+| 8,6 bps/jour (ce qu'elle promettait à la sélection) | 1 % | ≈ 1 200 jours (3,3 ans) |
+| 1,4 bps/jour (ce qu'elle a fait hors échantillon) | 0 % | jamais (plus de 10 ans) |
+
+**Conséquence honnête :** 30 jours de PAPER ne peuvent ni prouver ni réfuter ces pistes ; seule une piste à gros effet (plusieurs fois son bruit quotidien) serait prouvable en un mois. Le compte PAPER reste utile pour attraper les **pannes et les pertes**, pas pour prouver un petit gain.
+
+### 30/11, 13:16 — idée 85 (fermeture d'office de la jambe courte) et idée 51 (HLP selon le jour)
+
+**Idée 85.** Nos relevés de liquidations (leaders suivis, 10/10/2025 → 29/11/2026, 523 fichiers) contiennent 369 lignes « Auto-Deleveraging » qui ne font que **3 fermetures d'office distinctes**, toutes le **10/10/2025** (le krach), sur POPCAT, VIRTUAL et AI16Z (600 à 2 500 USD). **Aucune sur HYPE, ZEC, BTC ou ETH.** Limite : ce sont les comptes que nous suivons, pas tout le marché.
+- Conséquence pour le portage couvert : une fermeture d'office ferme la jambe courte au prix de marque, **le gain reste acquis**, mais la jambe longue reste seule tant qu'on n'a pas recouvert.
+- Coût borné : un aller-retour de plus (≈ 11 bps) plus le mouvement pendant la recouverture.
+- Règle ajoutée au registre : recouvrir immédiatement après une fermeture d'office. **Risque rare, coût borné : idée close, rien à changer au portage.**
+
+**Idée 51.** La courbe quotidienne de HLP n'a que **22 journées** lisibles dans nos relevés (points espacés d'un jour seulement depuis novembre), donc environ 3 par jour de la semaine. **Non mesurable : il faut plus de données.** Il faudrait au moins 90 journées, soit vers fin février 2027.
+
+### 30/11, 13:20 — six façons de choisir les leaders : toutes closes ; un défaut corrigé dans la réplication quotidienne
+
+**Défaut trouvé et corrigé.** Quand le modèle à rétrécissement estime qu'aucun leader n'a plus d'habileté qu'un autre (dispersion nulle), toutes les notes sont égales. Le « meilleur quart » retombait alors sur **l'ordre des leaders dans le fichier** : un choix arbitraire. Correction : à note égale, la moyenne brute départage (`replication_quotidienne`, `leaders_variantes`, et `habilete_des_leaders.classer` pour les futurs gels). Le gel du 29/11 n'est pas touché : sa dispersion était de 18 bps, donc sans égalités.
+
+| Réplication quotidienne (753 jours, 119 leaders) | Avant | Après correction |
+|---|---|---|
+| Meilleur quart | −10,7 bps/jour | **−5,2 bps/jour** (t −0,50), soit −1,55 USDC par mois sur 100 |
+| Pire quart | +0,2 | −2,3 |
+| Tous | −3,8 | −3,8 (inchangé) |
+
+Conclusion inchangée : copier les leaders les mieux notés ne rapporte rien. L'ancien fichier est gardé (`REPLICATION_QUOTIDIENNE.avant_correction_egalites_2026-11-30.json`).
+
+**Six variantes déclarées avant mesure** (`tools/leaders_variantes.py`, `DECLARATION_LEADERS_VARIANTES`), toutes sur le même cadre :
+
+| Note utilisée pour choisir | Idée | Meilleur quart | t | Verdict |
+|---|---|---|---|---|
+| Moyenne rétrécie (témoin) | — | −5,2 bps/jour | −0,50 | — |
+| Gain / pire journée | 30, 104 | +0,5 | 0,05 | close |
+| Part de jours gagnants | 31 | −10,3 | −0,98 | close |
+| Sans les leaders qui changent de coins | 33 | −4,1 | −0,44 | close |
+| Un seul par groupe corrélé | 34 | −5,4 | −0,62 | close |
+| Plus gros comptes | 103 | **−23,3** | **−2,22** | close (nettement pire) |
+
+Avant la correction, la variante « un par groupe » affichait +5,7 bps/jour : c'était le même effet d'ordre du fichier. **Leçon : avec un modèle à rétrécissement, vérifier la dispersion ; à dispersion nulle, un classement n'est qu'un ordre arbitraire.**
+
+### 30/11, 13:21 — dépôts en vault : trois variantes (idées 44, 47, 50) et une non mesurable (46)
+
+Même matrice que la règle de sélection des vaults (1 121 vaults, 43 mois, rendement de Dietz, 10 % de part du leader retirée), marche avant mensuelle, déclarée avant mesure (`DECLARATION_VAULTS_VARIANTES`, `tools/vaults_variantes.py`).
+
+| Règle | 31 mois | t | Verdict |
+|---|---|---|---|
+| **HLP seul** (référence) | **+1,28 %/mois**, 90 % de mois gagnants, pire mois −0,86 % | 3,65 | — |
+| Rotation HLP / vaults réguliers (idée 44) | +1,08 %/mois, pire mois −5,7 % | 2,65 | close : moins bien que HLP seul |
+| Quart le plus calme (idée 47) | −1,02 %/mois | −1,39 | close : perd aussi |
+| Quart le plus agité | −7,96 %/mois | −1,73 | à fuir (déjà dans la règle) |
+| Actifs sur les nouveaux marchés (idée 50) | 2 mois exploitables | — | non concluant |
+
+- **Ce qui ressort :** HLP seul reste, de loin, la meilleure série mesurée (+1,28 %/mois en moyenne sur 31 mois, t 3,65). Mais il ne fait qu'environ **+0,15 %/mois** ces six derniers mois : la moyenne longue vient surtout de 2024-2025.
+- **Idée 46 non mesurable :** nos collecteurs enregistrent la commission du leader, pas la part de son propre argent dans le vault. Il faudrait ajouter ce champ à la collecte, et je ne touche pas aux collecteurs pendant qu'ils tournent.
+
+### 30/11, 13:23 — répartition entre pistes (idées 61, 64, 65) et idées non mesurables avec la collecte actuelle
+
+**Répartition** (constats ajoutés au compte PAPER, la répartition gelée ne change pas) :
+- Idée 61 (taille selon la force mesurée) = idée 117, déjà en place : part proportionnelle à la borne basse ; **zéro partout aujourd'hui**, aucune piste n'étant prouvée.
+- Idée 64 (risque égal) : bruit quotidien mesuré avant le gel : HLP 0,28 % (22 jours seulement), portage 0,05 % (funding seul), volume 4 h 0,91 %. À risque égal, la part investie irait à **82 % portage, 14 % HLP, 4 % volume 4 h**, contre 30/40/20 aujourd'hui. Le volume 4 h porte l'essentiel du risque du compte.
+- Idée 65 (baisser l'exposition quand le bruit monte) : réglage calculé chaque jour dès 10 jours de suivi.
+
+**Non mesurables avec ce que nous collectons :**
+
+| Idée | Pourquoi | Ce qu'il faudrait |
+|---|---|---|
+| 20 — HLP contre les leaders | Les positions de HLP sont dans ses sous-vaults, absents de nos relevés | Collecter les positions des sous-vaults de HLP |
+| 106, 107 — dépôts sur le pont | L'explorateur ne couvre que 18 jours (11/11 → 29/11) ; un vote de dépôt ne donne ni déposant ni montant | Historique des mouvements de compte de chaque leader (`userNonFundingLedgerUpdates`) |
+| 108, 109 — staking et rachats de HYPE | Aucune action de staking dans nos relevés ; achats du fonds d'assistance non suivis | Historique des délégations et des fills du fonds |
+| 110 — retraits de HLP | HLP n'est pas dans le registre des dépôts-retraits | Suivre les mouvements de HLP |
+
+**Couverte ailleurs :** idée 93 (prime de saut). C'est l'effet « loterie » de la vague 3 : les coins qui viennent de faire un grand saut font ensuite **moins** bien (établi en TRAIN et en VALIDATION), mais le portefeuille qui en est tiré ne gagne pas de façon stable après coûts.
+
+### 30/11, 13:26 — à 100 USDC, deux des trois pistes gelées ne sont pas exécutables
+
+Règles officielles d'Hyperliquid (documentation et messages d'erreur) : **10 $ minimum par ordre** sur les contrats, 10 USDC au comptant, 100 $ pour un TWAP ; prix à 5 chiffres significatifs ; tailles au pas du marché. Outil : `tools/executabilite_petit_compte.py`, branché sur le compte PAPER (alerte « NON EXÉCUTABLE »).
+
+| Piste | Ce que le suivi simule | Règle | Verdict |
+|---|---|---|---|
+| Portage couvert (30 USDC) | 3 coins, **5 USDC par jambe** | 10 minimum par jambe | **non exécutable** ; 1 coin possible (15 par jambe), 3 coins demandent 60 USDC |
+| Volume 4 h (20 USDC) | ≈ 48 positions, **0,41 USDC en moyenne** | 10 minimum par ordre | **non exécutable** ; au moins 483 USDC à parts égales, plusieurs milliers en pratique |
+| HLP (40 USDC) | un dépôt | — | exécutable |
+
+**Conséquence :** le compte PAPER mesure en partie des positions qu'aucun compte de 100 USDC ne peut tenir. Une répartition exécutable doit être gelée à nouveau ; c'est la décision de Florent.
+
+### 30/11, 13:28 — **nouvelle répartition du compte PAPER (V2), décidée par Florent**
+
+Florent : « Chaque centime est bon à prendre », puis choix « 50 HLP + 40 portage » (la répartition recommandée).
+
+| Part | Piste | Ordre le plus petit |
+|---|---|---|
+| 50 USDC | Dépôt HLP | un dépôt |
+| 40 USDC | Portage couvert sur **HYPE et ZEC** (comptant acheté, contrat vendu) | **10 USDC par jambe**, pile au minimum |
+| 10 USDC | Réserve | — |
+
+- Tout est exécutable : le compte ne signale plus rien de « non exécutable ».
+- La piste volume 4 h sort du compte ; son propre suivi PAPER continue pour la recherche.
+- Gel : `COMPTE_PAPER_UNIQUE_GEL_V2.json`, état `COMPTE_PAPER_UNIQUE_V2.json`, journal `COMPTE_PAPER_UNIQUE_V2.ndjson`. La V1 reste intacte, marquée périmée (`COMPTE_PAPER_UNIQUE.V1_PERIME.txt`). Registre : `GEL_COMPTE_PAPER_V2`.
+- Prudence : à 10 USDC pile, une jambe qui baisse passe sous le minimum, donc aucun ajustement partiel n'est possible ; on garde la position ou on la ferme.
+- **Ordre de grandeur attendu :** ≈ 0,2 USDC par mois au rythme récent de HLP, jusqu'à ≈ 0,7 si HLP revient à sa moyenne longue. Aucune garantie, et ce n'est **pas un revenu** : c'est un compte fictif.
+
+### 30/11, 13:30 — remises de frais (Survie 12), chiffrées sur le compte V2
+
+Barème officiel lu le 30/11 (documentation Hyperliquid, page « Fees ») : contrats 4,5 bps preneur / 1,5 bps passif ; comptant 7 / 4 ; paliers de volume à partir de 5 M$ sur 14 jours ; réduction par staking de HYPE à partir de plus de 10 HYPE (−5 %) ; remise passive négative seulement au-delà de 0,5 % du volume passif de toute la place.
+
+| Portage V2 (2 coins, 20 USDC de notionnel) | Par aller-retour | Sur un an (≈ 15 changements, rythme de la règle gelée) |
+|---|---|---|
+| Ordres preneurs (frais du gel : 27 bps) | 0,054 USDC | 0,81 USDC |
+| **Ordres passifs (11 bps)** | **0,022 USDC** | **0,33 USDC** |
+| Staking de plus de 10 HYPE (−5 %) | — | 0,04 USDC de moins, mais il faut immobiliser ≈ 650 $ de HYPE : sans intérêt à 100 USDC |
+
+**Ce qui compte : passer en ordres passifs (règle Survie 8, déjà écrite) économise ≈ 0,5 USDC par an**, soit à peu près deux mois du gain attendu du compte. Les paliers de volume et les remises sont hors de portée d'un compte de 100 USDC.
+
+### 30/11, 13:38 — une seule source par paramètre (Survie 46) et familles qui ont servi à un gain (Survie 47)
+
+**Survie 46.** La source unique existe : `src/hl_observer/fees/hyperliquid_fees.py` (`nos_frais()`, `MIN_ORDER_VALUE_USD`). Relue contre le barème officiel du 30/11 : **identique** (paliers 0 à 6, contrats et comptant, remises de staking). Un test la fige désormais (`tests/test_executabilite_petit_compte.py`).
+- Mais **36 fichiers** d'outils ou de rejeu recopient leurs propres frais en dur (souvent « 9 », « 11 », « 12 » ou « 19 » bps aller-retour, écart du carnet compris). Ce sont des études closes : les modifier changerait des résultats archivés, donc je les laisse et je les signale.
+- **Règle pour tout nouvel outil : lire `nos_frais()` et `MIN_ORDER_VALUE_USD`, ne jamais recopier un chiffre.** Appliquée aujourd'hui à `tools/executabilite_petit_compte.py`.
+
+**Survie 47.** Aucune piste n'a de gain prouvé, donc aucune famille de données n'a « servi à un gain ». Les deux pistes du compte V2 lisent :
+- HLP : `vault_portfolio` (courbes publiées du vault) ;
+- portage : `funding_history` et les prix comptant et contrat lus en direct (API publique, lecture seule).
+
+Les familles fines (carnets, transactions, liquidations, ordres des leaders, explorateur) ont servi à **réfuter** plus de 80 idées, ce qui est aussi leur utilité.
+
+### 30/11, 13:39 — battement de cœur par composant (Survie 43) : le certificateur ne tourne plus depuis 22 h
+
+`tools/battements.py` (lecture seule) donne, pour chaque morceau du bot, l'âge de sa dernière écriture comparé à son rythme normal. Premier passage :
+- Collecteurs, passage quotidien, compte PAPER V2, suivis, compteur d'erreurs, revue : **OK**.
+- **Certificateur du coffre : EN RETARD**. Dernière passe terminée normalement le 29/11 vers 15 h 30 (code 0, 99,98 % de couverture), aucun certificateur en marche depuis.
+- **Conséquence :** le labo lit le coffre certifié, donc tout ce qui a été collecté depuis 22 h n'y est pas encore. C'est pourquoi le suivi volume 4 h s'arrête au 28/11 et pourquoi HLP n'a pas encore de point après son gel.
+- **À faire par Florent :** lancer `CERTIFIER_EN_CONTINU.cmd`. Je ne lance pas moi-même les programmes de collecte ou de certification.
+
+### 30/11, 13:40 — Survie 45 : tests du grand livre et du risque, 362 verts, 11 rouges (moteur PAPER, non modifié)
+
+53 fichiers de tests dont le nom contient ledger, risk ou risque, en un seul passage : **362 verts, 11 rouges**. Aucun ne touche les fichiers modifiés aujourd'hui (outils de recherche et compte PAPER unique seulement).
+
+| Tests rouges | Cause lue dans l'erreur |
+|---|---|
+| `test_engine_risk_budget` (2), `test_risk_guards_no_limbo` (6 sur 7) | La garde **PAPER_CAPITAL_CONTRACT_MISMATCH** refuse d'abord : les montages de test utilisent un capital différent du contrat PAPER de 100 USDC. Les gardes qu'ils veulent prouver (corrélation, budget de trades, sortie à perte garantie) ne sont donc jamais atteintes. |
+| `test_risk_guards_no_limbo[paper_trading]` | Le module `cross_venue_execution` n'est ni appelé en production ni déclaré mort : il faut le brancher ou l'enterrer. |
+| `test_paper_engine_ledger_wiring` | `TypeError: 'NoneType' object is not subscriptable` dans la projection du grand livre PAPER. |
+
+Ces fichiers sont dans le moteur PAPER, où Codex écrit aussi : **je ne les modifie pas sans accord.** Le premier groupe se répare probablement en alignant le capital des montages de test sur le contrat, mais il faut le décider en connaissant l'intention de ces tests.
+
+### 30/11, 13:48 — ⭐ **écart de funding Hyperliquid–Binance en position FIXE : le critère déclaré est atteint**
+
+Piste issue de la veille (Lau, SSRN 6993978), lancée sur « Fini tous les chantiers ». Règle déclarée avant mesure (`DECLARATION_PORTAGE_ENTRE_PLACES_FIXE`, `tools/portage_entre_places_fixe.py`) : **toujours vendeur du contrat sur Hyperliquid, acheteur du contrat sur Binance**, parts égales, univers figé d'avance (BTC, ETH, SOL, XRP, DOGE, BNB, ADA, LINK, AVAX, LTC), sans rotation, frais seulement quand un coin entre ou sort. Mêmes données que la règle close du matin (funding et prix Hyperliquid de nos relevés, Binance de l'archive officielle).
+
+| Règle | Net par semaine | t | 2024 | 2025 | 2026 | Par an (notionnel) | Sur 100 USDC par mois |
+|---|---|---|---|---|---|---|---|
+| **10 grandes, fixe** | **+6,7 bps** | **5,42** | +8,2 (t 3,47) | +10,0 (t 5,8) | +2,1 (t 0,87) | 3,5 % | ≈ 0,29 USDC |
+| BTC + ETH seuls | +7,6 bps | 7,95 | +7,7 | +10,8 | **+5,1 (t 4,61)** | 3,9 % | ≈ 0,32 USDC |
+| Tous les coins communs | −15,2 bps | −0,76 | +6,9 | +6,1 | −67 | perd | — |
+
+- 116 semaines investies (depuis août 2024), **87 % de semaines gagnantes**, pire recul **1,04 %**, aucun coin au-dessus de 14 % du gain.
+- **Critère déclaré atteint** : net > 0 avec t ≥ 3, positif en 2025 et en 2026, gain réparti. Le t de 5,4 passe aussi le seuil global d'environ 3,7.
+- Pourquoi ça marche quand la règle du matin échouait : position **fixe** sur les **grandes** cryptos, donc presque aucun frais (0,7 bps par semaine contre 23). Sur les petits coins, des jetons différents sous un même nom et les changements font tout perdre.
+- **Les limites, honnêtement :**
+  - c'est petit (environ 3,5 % par an), du même ordre que le portage couvert, et **plus faible en 2026** (+1,1 % par an pour les 10 grandes, +2,6 % pour BTC + ETH) ;
+  - c'est sous l'hypothèse de coût du capital de 4 % par an (Survie 34) ;
+  - il faut un **compte Binance pour les contrats** en plus d'Hyperliquid ; leur disponibilité pour un particulier en France est à vérifier ;
+  - à 100 USDC, il faut 10 USDC par jambe : 10 coins prennent tout le compte, BTC + ETH demandent 20 USDC.
+- **Suivi PAPER gelé** (`PORTAGE_ENTRE_PLACES_FIXE_GEL.json`), calculé chaque jour dans le passage quotidien sur **nos propres relevés** (`venue_dispersion`), frais d'entrée et de sortie compris. **Séparé du compte V2** : aucune part de capital sans décision de Florent. Il démarre dès que le certificateur aura rangé les données après le 29/11 à 14 h.
+
+### 30/11, 13:51 — Labo 29 et 30 : essais effectifs (déjà là) et puissance à côté des rapports du moteur
+
+- **Labo 29 :** le juge du moteur sait déjà estimer le nombre effectif d'essais (méthode de Li et Ji, `copy_vault_decouverte_stats.essais_effectifs_li_ji`), en option que le banc peut adopter. Rien à ajouter.
+- **Labo 30 :** `tools/puissance_du_moteur.py` lit le dernier rapport du moteur **sans toucher au moteur** et écrit `decouverte/PUISSANCE_DU_DERNIER_RAPPORT.json`, chaque jour dans le passage quotidien.
+- **Premier constat (rapport du 28/11, 232 cellules) : 48 cellules ont une moyenne positive, aucune n'est prouvable dans les 30 jours de suivi que le moteur exige.**
+  - La meilleure (« suivre » à 12 h, fermetures contre la tendance : +45 bps par jour, bruit 210) n'a que 3,5 % de chances d'être prouvée en 30 jours ; il faudrait **317 jours**.
+  - Les suivantes demandent de 347 à plus de 1 000 jours.
+- Même leçon que pour les pistes du compte PAPER : à ce niveau de bruit, un suivi d'un mois ne tranche rien.
+
+### 30/11, 14:04 — magasin : quatre tables d'événements (Labo 4, 10, 11, 12), et deux excès de mémoire arrêtés à temps
+
+`tools/magasin_barres.py --evenements <brique>` range quatre familles du coffre en tables, une ligne par événement, avec reprise et sans zéro inventé. Les quatre briques sont aussi complétées chaque jour par le passage quotidien.
+
+| Brique | Famille | Contenu | Lignes |
+|---|---|---|---|
+| `carnet_signal` | book_l2 | carnet à 5 niveaux au moment de chaque signal de leader : profondeur en dollars de chaque côté | en cours |
+| `ordres_leaders` | leader_orders | ordres en attente de chaque vault, dollars par coin et par côté | 350 238 |
+| `positions_vaults` | snapshot | positions de chaque vault (taille, prix d'entrée, levier) et état du vault | 16 297 439 |
+| `mouvements_vaults` | vault_ledger | dépôts, retraits, transferts ; montant vide quand il est inconnu | 56 969 |
+
+**Deux excès de mémoire, arrêtés avant de gêner les collecteurs :**
+1. La brique des carnets gardait tout un gros fichier en mémoire avant d'écrire (8,2 Go). Elle écrit maintenant **par paquets de 100 000 lignes** et contrôle la mémoire à chaque paquet. Le défaut est corrigé **avant** que le passage quotidien ne le lance.
+2. L'indicateur de stress chargeait tout le magasin des carnets d'un coup (8 Go). Il agrège maintenant **fichier par fichier**, avec un point de contrôle à chaque fichier ; un test vérifie que le résultat est le même.
+
+Le garde mémoire (`tools/budget_memoire.py`) a aussi arrêté proprement une étude quand la machine est descendue sous 1,5 Go libres. **Leçon : un garde qui ne vérifie qu'entre deux étapes ne protège pas d'une seule étape énorme ; il faut des points de contrôle à l'intérieur des boucles.**
+
+### 30/11, 14:06 — indicateur de stress (idée 77) validé comme alerte ; recherche automatique (Labo 49) : rien
+
+**Indicateur de stress** (`tools/indicateur_de_stress.py`, déclaré avant mesure). Chaque heure, on prend la médiane, sur les coins d'Hyperliquid, de l'écart achat-vente rapporté à l'écart habituel du coin. On l'a mesuré sur 322 heures (14 jours) :
+
+| Cas | Agitation de l'heure suivante | t (jours) |
+|---|---|---|
+| **Heure calme mais carnets élargis partout** | **103,5 bps contre 62,6** | **3,55** |
+| Stress haut, toutes heures | 102,3 contre 62,2 | 2,45 |
+| Témoin : heure déjà agitée | 92,3 contre 62,8 | 1,29 |
+
+- **Critère déclaré atteint, comme alerte de risque, pas comme source de gain** : quand les carnets s'élargissent partout alors que les prix sont calmes, l'heure suivante est beaucoup plus agitée. C'est utile pour ne pas ouvrir de position à ce moment-là.
+- Prudence : 10 à 14 jours seulement, à revoir chaque mois. Pic de mémoire : 0,26 Go.
+
+**Recherche automatique** (`tools/recherche_automatique.py`, procédure déclarée avant de tourner). 8 signaux horaires (prime, funding, intérêt ouvert, retours, écart d'impact, surprise de volume), choisis sur les deux premiers tiers des jours puis testés une seule fois sur le dernier tiers :
+- 19 jours (12 de choix, 7 de test) ;
+- **aucun signal n'atteint |t| ≥ 3 au choix, donc aucun candidat** ;
+- à relancer avec une nouvelle déclaration quand l'historique sera plus long. Pas chaque jour : ce serait regarder plusieurs fois le même test.
+
+### 30/11, 14:14 — tests rouges du grand livre et du risque : cause trouvée, fichiers laissés intacts
+
+- **Cause (lecture du code) :** le 28/11, la porte d'ouverture du moteur PAPER (`src/hl_observer/ui/fusion_persistent_adapter.py`, `_portfolio_open_refusal`) a reçu de nouvelles gardes, dans cet ordre :
+  1. **PAPER_CAPITAL_CONTRACT_MISMATCH** : le capital de départ doit être exactement 100 USD, le contrat PAPER ;
+  2. **PAPER_EQUITY_UNAVAILABLE** : une photo de la valeur du compte est exigée.
+- Les tests `test_risk_guards_no_limbo` et `test_engine_risk_budget` montent encore un faux portefeuille de 1 000 USD sans photo de valeur : ils sont refusés **avant** d'atteindre ce qu'ils veulent prouver (corrélation, budget de trades, sortie à perte garantie, budgets par moteur).
+- **Essai :** mettre ces montages à 100 USD, en gardant les proportions, lève la première garde mais pas la seconde. J'ai remis les deux fichiers **à l'identique** (vérifié octet par octet) : c'est la zone où Codex travaille, et la réparation demande de connaître l'intention de toute sa chaîne de gardes.
+- **Pour réparer :** dans ces montages, capital = `PAPER_EQUITY_USD`, une photo de valeur fournie, et les montants divisés par 10.
+- Restent aussi `cross_venue_execution` (module ni appelé ni enterré) et un `TypeError` dans `test_paper_engine_ledger_wiring`.
+- **Les gardes sont justes ; ce sont les tests qui sont en retard. Aucun risque réel : rien ne trade.**
+
+**Magasin :** la table `evenements_carnet_signal` est complète (1 024 fichiers ; dernier passage 109 s avec 0,23 Go de mémoire). `micro_l2` reste non lu : aucune piste ne le demande.
+
+### 30/11, 14:18 — Labo 19, 21, 22 : trois contextes de plus pour chaque décision de leader, aucun ne passe
+
+`tools/pistes_copie_evenements.py` (déclaré avant mesure, budget mémoire 5 Go, pic réel 1,7 Go). Chaque entrée de leader de la table du moteur reçoit le **dernier relevé antérieur** des nouvelles tables d'événements.
+
+| Contexte | Meilleure lecture | t | Verdict |
+|---|---|---|---|
+| Position du leader déjà forte (≥ 20 % du vault, même sens) | suivre 4 h −2,7 bps ; contrer 4 h −20,8 | −0,37 / −2,84 | clos |
+| Position nulle avant | — | — | non observable : les photos ne listent que les positions ouvertes |
+| Ordres en attente du leader dans le même sens | contrer 24 h +102 bps | 1,58 (16 jours) | clos |
+| Plus de 50 000 $ liquidés sur le coin dans l'heure | suivre 24 h +130 bps | 1,39 (13 jours) | clos pour l'instant ; trop peu de jours |
+
+Aucune catégorie n'a un gain positif avec t ≥ 3. **La copie des leaders reste sans gain mesurable**, même avec ces contextes. Deux corrections de mémoire en chemin : les positions sont réduites sur leurs changements de **taille**, et les fichiers sont filtrés à la lecture.
+
+### 30/11, 14:27 — idées 86, 87, 89 (contrats d'actions)
+
+- **Idée 86, dérive du week-end** (`tools/derive_week_end_actions.py`, déclarée avant mesure). On utilise nos bougies à la minute des contrats `xyz`. Le mouvement du contrat entre le vendredi 21 h et le dimanche 22 h UTC se prolonge-t-il jusqu'au lundi 15 h, après l'ouverture de Wall Street ? Un seul week-end est complet dans nos données (13-16/11, 56 contrats) : suivre ce mouvement aurait fait **+263 bps net**. **Un week-end ne prouve rien : il faut plus de données.** Chaque nouveau week-end certifié s'ajoutera.
+- **Idée 87, contrats à terme américains à leur réouverture :** nos relevés n'ont pas les contrats à terme du CME. **Non mesurable** sans source externe.
+- **Idée 89, résultats d'entreprise hors séance :** il faut un calendrier des résultats. **Non mesurable** sans source externe.
+
+### 30/11, 14:33 — idées 35 et 68 : listes publiques d'Hyperliquid (accord de Florent : « Oui, les deux »)
+
+`tools/listes_publiques_hl.py`, chaque jour dans le passage quotidien, en lecture seule. Le classement public (environ 39 Mo) et la liste de tous les vaults (environ 14 Mo) sont rangés compressés dans `listes_publiques/<jour>/`, soit 5,7 Mo par jour.
+
+- **Idée 68, tous les vaults :** un tableau quotidien de **9 480 vaults** (3 042 ouverts) : valeur, rendement affiché, fermé ou non, leader. Nos courbes n'en couvraient que 1 121. Les études de dépôt pourront s'étendre à tous les vaults à mesure que les jours s'accumulent.
+- **Idée 35, meilleurs comptes hors vaults :** 20 comptes gelés aujourd'hui (`COMPTES_PUBLICS_GEL.json`). Ce sont ceux au meilleur gain du mois rapporté au capital, avec au moins 100 000 $ de capital et une rotation entre 1 et 200 : on écarte ceux qui n'échangent pas et les teneurs de marché. Chaque ouverture **après le gel** est copiée 6 minutes plus tard, tenue 4 h et 24 h, avec 11 bps de frais. Le test séquentiel tranchera après au moins 30 jours. Premier passage : l'API répond, une ouverture depuis le gel.
+- **Défaut corrigé avant toute mesure :** le « rendement » publié par Hyperliquid est faussé par les dépôts (82 000 % pour un compte parti de presque rien puis alimenté), et des comptes sans aucun échange étaient retenus. Le premier gel est gardé, marqué périmé ; registre : `CORRECTION_COMPTES_PUBLICS_AVANT_MESURE`.
+- **Prudence :** le classement est un palmarès du passé. Seul le suivi après le gel dira si ces comptes continuent de gagner, et la recherche publique montre que leur avantage se joue en secondes, pas en minutes.
+
+### 30/11, fin d'après-midi — moteur (accord de Florent : « Oui, tout ») : grand livre, risque, prix du leader, clôture
+
+- **Bug du moteur PAPER corrigé** (`src/hl_observer/ui/fusion_persistent_adapter.py`, `_day_pnl_pct`) : le verrou de gain journalier lisait `simulation_realized_pnl_usdt`, un attribut qui n'existe pas (l'état porte `_usdc`). Le PnL du jour valait toujours 0 : **le verrou ne pouvait jamais se déclencher**. Corrigé ; copie de l'ancien fichier gardée hors du dépôt.
+- **Tests du risque remis d'aplomb** (`tests/test_risk_guards_no_limbo.py`, `tests/test_engine_risk_budget.py`, `tests/test_paper_engine_ledger_wiring.py`). Leurs données dataient d'avant les portes du 28/11 : capital de 1 000 au lieu de 100, aucune photo de valeur entièrement marquée, valeur non déclarée complète. Les données suivent maintenant le contrat PAPER de 100 USDC. Un test vérifie en plus que la projection **refuse de conclure** quand la valeur n'est pas complète.
+- **`cross_venue_execution` déclaré** dans `src/hl_observer/risk/tombstones.py` (motif `REALISME_PAS_GARDE_FOU`). Ce module exécute en PAPER les deux jambes d'un arbitrage entre places. Il n'est appelé que par l'étage de recherche `mega_cablage.cross_venue_paper_stage` : c'est du réalisme, pas une protection. Le cliquet du test est daté : `paper_trading` passe à 10 tombes, 46 au total.
+- **Résultat : 373 tests sur 373** passent pour le grand livre et le risque (53 fichiers). Zéro rouge (Survie 45).
+- **Labo 27, « prix d'entrée du leader incohérent » : ce n'était pas la table.** `tools/decroissance_avantage_leader.py` divisait la colonne `entree`, un **instant en millisecondes** et non un prix, comme si c'était un prix : d'où les « centaines de bps ». La table du moteur n'a pas de colonne de prix du leader. Le mouvement avant l'entrée se mesure désormais depuis le prix de marché au dernier fill du leader (`t_last`). Les trois tests sont adaptés. La colonne « mouvement avant l'entrée » du 29/11 reste fausse : à refaire en relançant l'étude.
+- **Labo 28, marqueur de clôture produit par les sources** (`copy_vault_decouverte_sources.py` : `fenetres_depuis_lignes`, `clotures_observees`, `fusionner_fenetres` ; `tools/decouverte_copyvault.py` : `_fenetres_du_shard`, sources v5).
+  - Le juge n'admet une décision en preuve directe que si sa clôture a été observée. Rien ne l'écrivait, d'où une population de preuve vide depuis le 28/11.
+  - **Seule preuve honnête :** un relevé REST complet du même leader, dont la fenêtre couvre [dernier fill, dernier fill + 5 min]. Ce relevé rend tous les fills de cette période. La clôture est datée à la fin de la fenêtre, jamais avant.
+  - Les relevés vides ne laissent aucune trace. La clôture prouvée peut donc être plus tardive que la vraie, jamais plus tôt.
+  - 4 tests (`tests/test_decouverte_sources_cloture.py`).
+  - **⚠ Limite : effet nul aujourd'hui.** Le collecteur REST écrit la fenêtre sur chaque fill depuis le code du 29/11 (`5fbebcb`), mais celui qui tourne a été lancé avant : ni le ruban en direct ni les shards n'ont encore ce champ. Il faut **relancer le collecteur REST** (c'est Florent qui lance les collecteurs) pour que les clôtures apparaissent et que la preuve directe se remplisse.
+- **Rouge hérité du moteur réparé : la campagne ne disait jamais « rien de neuf ».** L'empreinte de code de la table (`_modules_locaux_table`) prenait aussi les bibliothèques de l'interpréteur embarqué (`tools/python/`). Or celles-ci n'étaient comptées que si elles étaient déjà importées, et pyarrow ne l'est qu'à la première écriture de parquet. Deux passages identiques donnaient donc deux clés : la table était recalculée et la campagne relancée.
+  - Seul le code du projet entre désormais dans l'empreinte ; les bibliothèques sont suivies par leur version (pyarrow ajoutée).
+  - `tests/test_decouverte_copyvault_outil.py` : 24 tests sur 24.
+  - Signe du défaut : **39 tables en cache (0,5 Go), dont des séries de copies au même nombre de lignes**. Rien n'est supprimé.
+- **Labo 47, index des tables du moteur** (`tools/index_tables_moteur.py`, branché dans le passage quotidien). Il lit seulement les métadonnées parquet : lignes, colonnes, jours couverts, taille, reçu. Il désigne la table la plus récente qui soit lisible ; une table cassée est signalée, pas ignorée. Aujourd'hui : 39 tables, la courante a 275 986 décisions (jours 20675 à 20785). `table_courante()` est prête pour les 13 études qui trient encore les fichiers par date.
+- **Survie 30, délai réseau et traitement : déjà dans chaque décision, mesuré sur la table courante** (275 986 décisions).
+  - Réception réelle du dernier fill du leader : 10 / 88 / 284 / 513 s (p10 / p50 / p90 / p99).
+  - Décision disponible : dernier fill + 360 s (5 min de regroupement + 60 s de retard supposé).
+  - Puis **60 s de réaction** (réseau et traitement, `reaction_ms`), et l'entrée à la clôture de la **bougie d'une heure** suivante.
+  - Au total, l'entrée simulée arrive **2 650 s (44 min) en médiane** après le dernier fill, dont 38 min dues à la seule granularité horaire. C'est très prudent : avec les barres à la minute du magasin, l'entrée pourrait avoir lieu vers 7 min.
+  - Garde-fous : le test existant (`test_entree_du_replay_ne_precede_jamais_la_reception_du_groupe`) et un nouveau pour la clôture observée (l'entrée n'est jamais avant clôture + 60 s).
+- **Labo 25, exécution passive dans le moteur : close par son plafond** (`tools/plafond_execution_passive.py`, déclarée au registre avant la mesure, `PLAFOND_EXECUTION_PASSIVE.json`).
+  - Hypothèse la plus favorable : on retire tout le coût agressif (12,4 bps en médiane aller-retour) et on ne paie que 2 × 1,5 bps, comme si chaque ordre passif était servi sans sélection adverse.
+  - Table courante, 275 986 décisions, statistique par jour (110 jours) :
+
+    | Horizon | Copie agressive | Plafond passif |
+    |---|---|---|
+    | 4 h | −8,8 bps (t −4,1) | **+1,3 bps (t 0,6)** |
+    | 12 h | −13,1 | −3,0 |
+    | 24 h | −8,3 | +1,9 (t 0,4) |
+    | 48 h | −13,6 | −3,3 |
+
+  - Sur les seules décisions observées en direct (22 jours), le plafond est négatif partout.
+  - **Verdict : même gratuite et toujours servie, l'exécution passive ne rend pas la copie rentable.** Le modèle passif (file d'attente, sélection adverse) n'est pas construit dans le moteur : il ne pourrait que baisser ce plafond.
+- **Étude de décroissance relancée avec la correction** (`DECROISSANCE_AVANTAGE_LEADER.json` ; l'ancien résultat est gardé sous `…avant_correction_instant_pris_pour_un_prix_2026-11-30.json`). Colonne « avant » : mouvement du prix entre le dernier fill du leader et notre entrée, compté dans le sens du leader.
+  - Toutes décisions (253 677) : **−11,1 bps (t −5,3)**. Le prix revient contre le leader avant qu'on entre : copier plus tard donne un meilleur prix que le sien.
+  - Ouvertures agressives (3 055) : +5,2 bps (t 2,3). Là, le prix part dans son sens et on paie le mouvement.
+  - Les horizons après l'entrée sont inchangés : environ 0 à tous les horizons, toujours sous le coût de 12,4 bps.
+- **Labo 31 et 32 (réécrire « ouvertures », copiabilité, ordres et rétrospective en flux) : NON faits, par prudence.**
+  - Ces études vivent dans `tools/etude_copiabilite.py` (2 455 lignes, zone de Codex).
+  - Leur version actuelle ne peut pas tourner en entier sur cette machine : une réécriture ne pourrait pas être vérifiée contre elle sur toutes les données, seulement sur un sous-ensemble.
+  - Garder les colonnes en catégories ne suffit pas : `prepare_fills` les reconvertit et trie dessus.
+  - La bonne méthode : profiler la mémoire, filtrer les lignes par shard, et un banc d'égalité ancien/nouveau sur une semaine.
+  - Leur question (la copie garde-t-elle de la valeur après observation ?) est déjà tranchée ailleurs. Le moteur la traite sur les mêmes 32,6 M de fills avec un pic de 1,6 Go, et la décroissance ci-dessus aussi.
+- **Labo 40 et Survie 41, PAPER en direct :**
+  - Les pistes gelées tournent en PAPER chaque jour dans le passage quotidien : compte V2 (50 HLP + 40 portage HYPE/ZEC, gelé le 30/11 à 13 h 28 ; premier relevé −0,04 USDC sur le portage, HLP non mesuré tant que le certificateur est arrêté), écart de funding entre places, comptes publics.
+  - Faire traiter le compte du **moteur** avec le portage ou HLP contredirait la règle « CopyVault SEUL, jamais câblé à `CANONICAL_FAMILIES` ». Le moteur refuse d'ouvrir car aucun avantage n'est prouvé (Labo 39) : c'est le comportement voulu.
+  - La piste la plus sûre est donc traitée en PAPER dans le compte unique, hors du moteur.
+- **Labo 31 et 32, mis à jour le même soir (objectif « finir toutes les tâches ») : réglés autrement qu'en réécrivant.**
+  - **Garde mémoire** dans `tools/etude_copiabilite.py` (`_garde_memoire`, réserve 1,2 Go, réglable par `ALINA_RESERVE_MEMOIRE_GO`). Elle est vérifiée à chaque shard chargé et entre les étapes d'« ouvertures ». En dessous de la réserve, l'étude s'arrête proprement avec le code 3, sans rien écrire, et ne peut plus affamer les collecteurs. 2 tests.
+  - **Les quatre questions posées à la table du moteur** (`tools/etudes_copie_legeres.py`, règle déclarée au registre, `ETUDES_COPIE_LEGERES.json`, chaque jour dans le passage quotidien) : 20 Mo lus au lieu de 44,6 M de fills.
+    - **Ouvertures agressives observées en direct** (2 880, environ 20 jours) : 4 h −14,4 bps (t −1,1) ; 12 h −14,4 ; 24 h −78 ; 48 h +21 (t 0,5). **Il faut plus de données.**
+    - **Copiabilité, toutes les décisions observées en direct** (207 085, 21 à 23 jours) : 4 h −11,2 (t −8,4) ; 12 h −12,0 ; 24 h −19,1 (t −4,4) ; 48 h −38,3. **Pas d'avantage.**
+    - **Rétrospective, décisions reconstruites** (68 901, 110 jours) : négative à tous les horizons. Sans verdict par principe : ces décisions sont flatteuses.
+    - **Ordres en attente :** relu depuis `PISTES_COPIE_EVENEMENTS.json` (Labo 21, clos).
+- **Suite complète du 30/11** (2 processus, 55 min) : **51 rouges, 18 547 verts**, 34 sautés. Le 29/11 : 67 rouges.
+  - Un processus de test est tombé (« node down ») et pytest n'a pas pu écrire les noms des rouges à la fin.
+  - Relance en mode détaillé (`suite_complete_v.log`) pour les trier un par un (Labo 43).
+- **Relance détaillée de la suite :** arrêtée par Claude Code dès le départ, faute de mémoire sur la machine. Aucun résultat écrit. Elle ne sera relancée que sur le feu vert de Florent. Le tri des 51 rouges (Labo 43) attend donc cette relance.
+- **Téléchargement d'octobre sans compte :** arrêté par Claude Code le 30/11 au soir, faute de mémoire sur la machine. Les fichiers déjà reçus sont gardés et la reprise repart de là. Il ne sera relancé que sur le feu vert de Florent, ou par lui avec sa clé (`TELECHARGER_CARNETS_AVEC_MON_COMPTE.cmd`).
+
+### 30/11, soir — Labo 43 : tri des tests rouges (fait au premier plan, sans relancer la suite)
+
+Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan, en petits lots. Peu de mémoire, et l'arrêt automatique ne vise que l'arrière-plan.
+
+- **23 sont déjà verts** : corrections du 29 et du 30/11.
+- **14 sont réglés ce soir** : les tests sont mis en accord avec deux décisions déjà prises.
+  - *Arbitrage entre places désactivé par le périmètre « CopyVault seul »* : `test_invariants_economiques`. L5 vérifie que le refus `DISABLED_BY_SCOPE` a bien lieu, ce qui est la forme la plus forte de « jamais d'ouverture ». Les 4 cas de L6 sont sautés avec un motif écrit : aucun aller-retour n'est possible.
+  - *Notionnel plafonné à 100 $* : `test_cache_invalidation_complete` (2), `test_espace_versionne`, `test_lab_adverse_reel` (1 sur 2). Les valeurs de 300 et 999 $ passent à 30 et 99,5 $.
+- **30 restent rouges, classés par cause** (aucun ne vient du code modifié aujourd'hui) :
+
+  | Cause | Tests | Correction à faire |
+  |---|---|---|
+  | **Données de test d'avant les portes du 28/11 et le contrat de 100 USDC** (moteur PAPER) | `test_copy_vault_daily_loss_cap` (3), `test_grinder_preset`, `test_q265_runtime_flags_safe_defaults` (1,0 attendu 5), `test_status_get_is_pure_read_only` (valeur attendue 1 003 : époque 1 000 $), `test_ui_simulation_persistence` (2), `test_dashboard_v2_carry` (2), `test_lab_adverse_reel` (données jugées « non mesurables »), `test_copy_vault_latency_study`, `test_copy_vault_stressed_exit_slippage`, `test_copy_vault_book_index`, `test_v12_discovery_activity_forward` — **15** | Même réparation que pour le risque : capital de 100, photo de valeur entièrement marquée, valeur déclarée complète |
+  | **Lanceurs `.cmd`** | `test_lanceurs_cibles_existantes` et `test_launcher_lifecycle` (`CERTIFIER_EN_CONTINU.cmd` appelle `Certificateur Coffre Fort.cmd`, nom à espaces, et n'enregistre pas la garde partagée), `test_lanceur_6_jours_couvre_le_registre` (le `.cmd` doit annoncer 19 collecteurs) — **3** | Corriger les `.cmd` puis les valider comme un double-clic |
+  | **Hygiène du code** | `test_echec_silencieux` (5 `except: pass` dans `datasets/recensement_donnees.py`, modifié non commité, et `archive_gzip_blocs.py`), `test_invariants_architecture` (fichiers qui ont grossi : `copy_vault_decouverte` 899, `copy_vault_local_lab` 5 575…), `test_archive_gzip_blocs` (la signature de `_aiguiller` a changé) — **3** | Tracer les exceptions ; découper les gros fichiers ; aligner l'appel |
+  | **État local des reçus et des données** (pas du code) | `test_asf_hvr_int_0821_0840` (2, REJECTED au lieu de PROVEN), `test_asf_rig_001_020` (rig_020, connu : il rougit sur l'état LOCAL), `test_campaign_adapter_diagnostics` (2, PARTIAL au lieu de COMPLETE), `test_lab_quant_matrix` (preuve Q021), `test_market_truth_pipeline`, `test_mega_cablage_real_logs_report` (2, HISTORICAL_REPLAY_ONLY au lieu de REEL) — **9** | Rejouer puis réécrire les reçus (méthode de [[receipts_rig020_et_catalogue_local]]) ; jamais en forçant le test |
+
+- La suite du 30/11 comptait 51 rouges : environ 7 sont nouveaux et hors de la liste du 29/11. Leurs noms ont été perdus avec le processus tombé ; ils sortiront à la prochaine suite complète.
+- **Labo 46, téléchargement d'octobre : décision de Florent (30/11 au soir), « je lance avec ma clé ».**
+  - Il double-clique sur `TELECHARGER_CARNETS_AVEC_MON_COMPTE.cmd` (Bureau). Le fichier de clé est présent ; je ne l'ai pas lu.
+  - Les 236 jours-coins déjà reçus sont gardés, la reprise repart de là.
+  - Une fois le téléchargement fini : lancer l'étude déjà déclarée `tools/copie_vrais_prix_externe.py` (copie aux vrais prix des carnets externes).
+- **Suite du tri, même soir : 14 rouges de plus réparés** (catégorie « données de test d'avant le 28/11 »). Chaque test est mis en accord avec une règle déjà en vigueur, sans affaiblir ce qu'il vérifie.
+  - `test_copy_vault_daily_loss_cap` (3) : le faux exécuteur fournit une comptabilité complète (brut, frais, coûts, réserve) ; la perte nette reste −12 %.
+  - `test_q265_runtime_flags_safe_defaults` : levier 1,0, comme le contrat « aucun levier » (le test attendait 5).
+  - `test_grinder_preset` : 3 entrées de 30 $ sans levier (avant : 40 $ × 10).
+  - `test_status_get_is_pure_read_only` : capital 100 ; une position sans prix de marque frais ne publie aucune valeur (fail-closed).
+  - `test_ui_simulation_persistence` (2) : capital 100 (avant : 1 000 et 10 000, refusés à l'ouverture).
+  - `test_dashboard_v2_carry` (2) : l'écran dit « carry désactivé par le périmètre », sans faux zéro.
+  - `test_copy_vault_stressed_exit_slippage` : premier niveau du carnet aminci pour que la position de 50 $ marche toujours le carnet stressé.
+  - `test_copy_vault_latency_study` : bps rapportés au notionnel du protocole.
+  - `test_copy_vault_book_index` : le placebo n'a plus forcément le même nombre de trades, car l'admission dépend du capital restant.
+  - `test_v12_discovery_activity_forward` : un relevé périmé perd ses points d'activité, règle du code du 26/11.
+  - Un `except: pass` silencieux de `archive_gzip_blocs.py` est désormais compté (`_noter_echec`).
+  - Les 15 fichiers repassés ensemble : 133 verts, 4 sautés (motif écrit), 2 rouges attendus.
+- **Il reste 16 rouges, tous classés, aucun ne vient du code d'aujourd'hui :**
+  - **1, données de test :** `test_lab_adverse_reel::test_stress_adverse…` demande des reçus de coûts mesurés (sélection adverse, latence, impact résiduel, fraîcheur du carnet). Les événements synthétiques ont maintenant la provenance des prix de marque, mais pas ces reçus.
+  - **3, lanceurs `.cmd` :** à corriger puis valider par un double-clic, ce qui lancerait le certificateur (c'est Florent qui le lance).
+  - **3, hygiène :**
+    - 4 `except: pass` dans `recensement_donnees.py` ;
+    - `_aiguiller` dans `sceller_coffre_local.py`. Ces deux fichiers sont en cours de modification par quelqu'un d'autre et non commités : je n'y touche pas.
+    - Fichiers géants à découper.
+  - **9, état local des reçus :** à rejouer puis réécrire, jamais en forçant le test.
+- **Tri, suite (30/11 au soir) : 5 rouges de plus réglés.**
+  - **Lanceurs (3).**
+    - `LANCER_COLLECTEURS_COPY_VAULT.cmd` affichait « 20 collecteurs actifs » alors que le gardien en lance 19. Seuls 2 octets changent (« 20 » devient « 19 ») ; fins de ligne Windows et encodage intacts, vérifiés par comparaison d'octets. ⚠ Pas validé par un double-clic : il lancerait les collecteurs, c'est Florent qui les lance.
+    - `CERTIFIER_EN_CONTINU.cmd` était correct. Le test lisait mal un nom entre guillemets avec espaces (« Fort.cmd »), et il ne connaissait pas un alias qui ne fait qu'appeler un lanceur gardé. Les deux tests ont été corrigés. 18 tests sur 18.
+  - **Étude adverse (1).** Le carnet synthétique porte maintenant la provenance des prix de marque. Le test vérifie qu'aucun stress ne fabrique un chiffre quand le brut n'est pas mesurable.
+    - ⚠ **Constat :** le rejeu MegaCablage ne fournit jamais les coûts mesurés (sélection adverse, latence, impact résiduel, fraîcheur du carnet). **Le labo de recherche `lab_recherche` rend donc « non mesurable » sur toute donnée**, réelle comprise, tant que ces coûts n'y sont pas branchés. C'est voulu (fail-closed), mais aucun chiffre ne peut en sortir aujourd'hui.
+  - **Faux rouges :** une suite complète au premier plan, en lots de moins de 10 minutes, avance trop lentement (20 % d'un lot en 9 min, collecteurs actifs). Les 2 « nouveaux » rouges qu'elle a sortis passent seuls : ils avaient été coupés net par la limite de temps.
+- **Reçus (9 rouges) :** `tools/revalider_receipts.py` est lancé. 392 reçus sont périmés, en 70 groupes de tests. Le registre est sauvegardé avant tout. Un reçu n'est rafraîchi que si ses tests passent ; sinon il est marqué `REVALIDATION_FAILED`.
+- **Tri, fin (30/11 au soir) : les 9 rouges « reçus » sont réglés.** Ma première classification était fausse pour 8 d'entre eux : ce n'était pas l'état des reçus.
+  - **Reçus :** `tools/revalider_receipts.py` a rejoué les tests de 392 reçus périmés : 391 rafraîchis, 1 échec ; puis, après mes dernières retouches de tests, 21 rafraîchis et 0 échec. Registre sauvegardé dans `runtime/roadmap/backups/`. **rig_020 passe.**
+  - `test_mega_cablage_real_logs_report` (2) : renommage voulu du 29/11, un rejeu de logs réels est `HISTORICAL_REPLAY_ONLY` et jamais une preuve.
+  - `test_market_truth_pipeline` : 100 $ plus les frais dépassaient le capital de 100 USDC (`CAPITAL_AVAILABLE_EXCEEDED`). Montants passés à 40 et 20 $.
+  - `test_asf_hvr_int_0821_0840` (2) : l'empreinte de test `"p" * 64` n'est pas hexadécimale (contrôle durci), remplacée par `"e" * 64`.
+  - `test_campaign_adapter_diagnostics` (2) : le paquet de test reçoit le rapprochement des trames et le bilan d'admission que la publication exige maintenant.
+  - `test_lab_quant_matrix` : 7 références de tests collées à leur résultat (« fichier : 45 passed ») dans `LAB_QUANT_120_CHANTIERS.json`, découpées en chemins plus une note. Rien n'est perdu.
+- **Un rouge causé par moi, corrigé :** `test_etude_source_de_prix` lisait le code de `main()` dans `etude_copiabilite.py`. Ce code vit maintenant dans `_main()` depuis l'ajout de la garde mémoire ; le test lit `_main`.
+- **Suite complète :** au premier plan, en lots, elle n'avance pas assez vite (tests de 3 à 8 minutes sous la charge des collecteurs). Les rouges qu'elle sortait (`test_conduire_labo_par_tranches`, `test_capacite_parallele`, `test_audit_perimetre_et_horloges`, `test_decouverte_copyvault_outil`, `test_pas_de_nouvel_orphelin`, …) passent tous seuls, ou ne font que dépasser le temps. Ce sont des coupures sous charge, pas des défauts. C'est sans doute l'origine des environ 7 rouges sans nom.
+- **Bilan des 67 rouges du 29/11 : 64 réglés. Il en reste 3, d'hygiène,** et aucun n'est réglable sans toucher au travail d'un autre :
+  - `test_echec_silencieux` : 4 `except: pass` dans `datasets/recensement_donnees.py`, en cours de modification et non commité par un autre agent ;
+  - `test_archive_gzip_blocs::test_aiguillage…` : `_aiguiller` dans `tools/sceller_coffre_local.py`, même situation, avec le code mort F821 déjà signalé ;
+  - `test_invariants_architecture::test_pas_de_nouveau_fichier_geant` : des modules du moteur ont dépassé leur plafond de lignes. Il faut les découper ; remonter le plafond pour faire taire le test est interdit.
+- **2 rouges d'hygiène de plus réglés (30/11, tard).**
+  - Les 4 `except: pass` de `recensement_donnees.py` étaient dans le code **commité**, pas dans les modifications en cours d'un autre agent. Ils sont désormais comptés (`_noter_echec`), sans toucher aux lignes non commitées. `test_echec_silencieux` : vert.
+  - `test_archive_gzip_blocs` appelait `_aiguiller(args, 0)` : la signature commitée ne prend qu'un argument, et `test_certification_en_continu` l'appelle déjà ainsi. Appel aligné, 25 tests sur 25.
+- **Reste 1 rouge sur les 67 : `test_pas_de_nouveau_fichier_geant`.** 15 modules dépassent leur plafond de lignes, pour environ 2 500 lignes en trop au total (`copy_vault_local_lab` +631, `copy_vault_executable` +503, `copy_vault_v21_frozen` +457, `recensement_donnees` +383, `copy_vault_decouverte` +99…).
+  - La seule correction honnête est de **découper ces modules**, en préservant chaque point que les tests remplacent par des faux (par exemple `V21.cv.execute_metaorder`).
+  - C'est un chantier à part entière, à faire module par module avec la suite verte entre chaque étape. Ni ce soir, ni sous la charge des collecteurs.
+- **Décisions de Florent (30/11, tard) :**
+  - **Suite complète : relancée maintenant**, en mode détaillé pour que les noms des rouges soient écrits au fil de l'eau, avec 2 processus et une limite de 600 s par test (au lieu de 300 : les tests lents ne seront plus coupés à tort sous la charge).
+  - **Modules trop longs : on garde ce rouge.** Le découpage est un chantier à part, dans la zone de Codex.
+  - **Téléchargement d'octobre :** Florent le lance avec sa clé. Une attente surveille `MANIFESTE.json` (champ `dernier_bilan`). Une fois le téléchargement fini, lancer l'étude déclarée `tools/copie_vrais_prix_externe.py`.
+- **30/11, tard :** la suite complète relancée et l'attente de fin du téléchargement ont été **arrêtées toutes les deux par Claude Code faute de mémoire**, avant le moindre résultat. Ni l'une ni l'autre ne sera relancée sans un nouveau feu vert. Le téléchargement n'a pas commencé : toujours 236 fichiers sur 1 200.
+
+### 30/11, nuit — suite complète vérifiée, au premier plan (feu vert de Florent : « Maintenant »)
+
+- **Méthode.** La suite en arrière-plan était coupée par Claude Code dès que la mémoire baissait. Elle a donc tourné **au premier plan, par tranches de moins de 10 minutes**, avec trois pilotes en parallèle (`pilote_suite.py`, dans le dossier temporaire de la session). Chaque pilote a sa file de fichiers, reprend là où il s'est arrêté, et écrit le statut de chaque test au fil de l'eau. Un fichier qui bloque seul une tranche est mis de côté puis rejoué seul.
+- **Résultat : 21 324 tests verts, 57 sautés, 1 « échec attendu » (xfail), 11 rouges.** Parmi ces 11 :
+  - 7 dans `test_conduire_labo_par_tranches`. Sans gouverneur injecté, la conduite lisait la **vraie** mémoire de la machine : sous charge, elle mettait en pause et les tests rougissaient selon l'état du PC. Un fixture leur donne désormais une RAM saine par défaut, sauf au test qui vérifie justement le vrai gouverneur. 45 tests sur 45.
+  - 3 d'encodage (`test_backtest_legacy_scope`, `test_copy_vault_campaign_scope`, `test_hypersmart_code_first_cli`) : sous-processus Python dont la sortie contient des accents. Sans encodage imposé, `stdout` revient à `None` quand pytest tourne en mode UTF-8. UTF-8 imposé des deux côtés ; verts dans les deux modes. 37 autres fichiers ont des appels du même type, mais leur sortie est en ASCII : non modifiés.
+  - 1 gardé, `test_pas_de_nouveau_fichier_geant` (choix de Florent : pas de découpage des 15 modules).
+- **Tests très lents** rejoués seuls : `test_quality_gates_report_is_safe` et `test_quality_gates_cli` (7 min 22 chacun), `test_explain_decision_commands`, `test_dynamic_async_callables…`, `test_dynamic_literal_branches…` : verts. `test_dynamic_cli_and_argparse_paths…` dépasse 10 min sous la charge et tourne seul avec 30 min de marge.
+- **Erreur de ma part, réparée :** mes scripts écrivaient avec `Path.write_text`, qui met des fins de ligne CRLF sous Windows. 52 fichiers étaient passés de LF à CRLF (`core.autocrlf=false`, donc tels quels dans Git). Ils sont remis en LF, avec une copie de sauvegarde ; leurs diffs ne montrent plus que les vraies modifications. Leçon en mémoire.
+- **Reçus :** 71 périmés par ces corrections, rejoués : 71 rafraîchis, 0 échec, 0 restant.
+- **Dernier test très lent** (`test_dynamic_cli_and_argparse_paths_are_finite_and_offline`, plus de 10 min sous charge) : lancé seul en arrière-plan avec 30 min de marge, puis **arrêté par Claude Code faute de mémoire** avant la fin. Pas de verdict ; il ne sera relancé que sur le feu vert de Florent. Les autres tests lents de son fichier sont verts.
+
+### 30/11, nuit — CryptoHFTData : le maximum du site et le maximum utile
+
+- **Site** (documentation officielle, lue le 30/11) : Hyperliquid, perpétuels et spot, **depuis le 29/09/2025** jusqu'à l'heure close la plus récente, soit environ 427 jours. Chaque heure est publiée environ 15 min après sa clôture. **Compte gratuit : aucune limite de débit**, plus un accès direct à leur stockage ; sans compte : 60 fichiers par minute et par adresse IP.
+- **Maximum utile pour nos études :** la table du moteur a des décisions de leaders sur **111 jours (10/08 → 28/11/2026) et 315 coins**. Part des décisions couvertes selon les coins gardés (les plus actifs) :
+
+  | Coins gardés | Part des décisions |
+  |---|---|
+  | 40 | 53,9 % |
+  | 60 | 66,8 % |
+  | 100 | 82,5 % |
+  | 150 | 91,8 % |
+  | 200 | 96,4 % |
+
+  Les carnets d'avant le 10/08 ne serviraient à aucune décision.
+- **Recommandation : 111 jours × 100 coins**, environ 11 000 jours-coins et 24 Go en brut (moins sur le disque, une ligne par photo). En attente du choix de Florent ; le téléchargement d'octobre (30 jours × 40 coins) est toujours à 236 sur 1 200.

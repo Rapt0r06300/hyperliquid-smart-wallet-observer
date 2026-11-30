@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -247,13 +248,31 @@ def expand_safe_corpus(
     # impossible de distinguer « ca verifie » de « c est plante ». On a passe la nuit sur
     # cette ambiguite. Un battement regulier coute trois lignes et la supprime.
     _total_a_planifier = len(sources)
+    _plan_started_at = time.monotonic()
+    _last_plan_report_at = _plan_started_at
+    _plan_report_interval = max(1, (_total_a_planifier + 99) // 100)
     for _rang, source in enumerate(sources, 1):
-        if _rang == 1 or _rang % 25_000 == 0 or _rang == _total_a_planifier:
+        _now = time.monotonic()
+        _deja_verifies = _rang - 1
+        if (
+            _rang == 1
+            or _deja_verifies % _plan_report_interval == 0
+            or _now - _last_plan_report_at >= 5.0
+        ):
+            _ecoule = max(0.0, _now - _plan_started_at)
+            _debit = _deja_verifies / _ecoule if _ecoule > 0 else 0.0
+            _eta = (
+                f"{(_total_a_planifier - _deja_verifies) / _debit:.0f}"
+                if _debit > 0 else "INCONNU"
+            )
             print(
-                f"ALINA_UNPACK_PLANNING={_rang}/{_total_a_planifier} "
-                f"deja_scelles={reused} (verification des empreintes, aucune ecriture)",
+                f"ALINA_UNPACK_PLANNING verified={_deja_verifies}/{_total_a_planifier} "
+                f"next={_rang} elapsed_s={_ecoule:.1f} "
+                f"rate_shards_s={_debit:.2f} eta_est_s={_eta} "
+                f"already_verified={reused}",
                 file=sys.stderr, flush=True,
             )
+            _last_plan_report_at = _now
         if source.is_symlink() or source.parent.is_symlink() or not source.is_file():
             raise SafeUnpackError(f"unsafe source: {source}")
         catalog_identity = expected_gz.get(source)
@@ -352,6 +371,14 @@ def expand_safe_corpus(
             raise SafeUnpackError(f"invalid or ambiguous gzip ISIZE: {source}")
         required_bytes += announced_bytes
         planned.append((source, target, seal, announced_bytes, compressed_sha, existing_seal_only))
+    _plan_elapsed = max(0.0, time.monotonic() - _plan_started_at)
+    _plan_rate = _total_a_planifier / _plan_elapsed if _plan_elapsed > 0 else 0.0
+    print(
+        f"ALINA_UNPACK_PLANNED verified={_total_a_planifier}/{_total_a_planifier} "
+        f"elapsed_s={_plan_elapsed:.1f} rate_shards_s={_plan_rate:.2f} "
+        f"already_verified={reused} to_materialize={len(planned)}",
+        file=sys.stderr, flush=True,
+    )
     # Old previously-expanded SAFE files must never pollute a changed working
     # set. Quarantine only sealed byte-identical outputs; never destroy them.
     stale_outputs = 0

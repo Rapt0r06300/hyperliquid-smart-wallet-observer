@@ -105,6 +105,31 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
     if (root / PC.GEL).exists():                                      # portage couvert : vrais prix des deux jambes
         s = PC.suivre(root, ecrire=True)
         bilan["etapes"]["suivi_portage"] = f"{s['etat']} ; net {s.get('net_pct_du_capital')} % du capital"
+    import portage_entre_places_fixe as PF
+
+    if (root / PF.GEL).exists():                                      # 30/11 : ecart de funding entre places, position fixe
+        try:
+            s = PF.suivre(root, ecrire=True)
+            bilan["etapes"]["suivi_portage_entre_places"] = (f"{s['heures_suivies']} h suivies, net {s['net_bps_du_notionnel']} bps "
+                                                             f"du notionnel (frais d'entree et de sortie compris)")
+        except (OSError, KeyError, ValueError) as exc:
+            bilan["etapes"]["suivi_portage_entre_places"] = f"ECHEC {type(exc).__name__}"
+    import puissance_du_moteur as PM
+
+    try:                                                              # « Labo » 30 : puissance a cote du dernier rapport du moteur
+        pm = PM.mesurer(root, ecrire=True)
+        bilan["etapes"]["puissance_moteur"] = (f"{pm['cellules_a_moyenne_positive']} cellules positives, "
+                                               f"{pm['prouvables_en_30_jours_a_80_pct']} prouvables en 30 jours")
+    except (OSError, ValueError, KeyError, SystemExit) as exc:
+        bilan["etapes"]["puissance_moteur"] = f"ECHEC {type(exc).__name__}"
+    import compteur_erreurs as CE
+
+    try:                                                              # « Survie » 27 : octets nouveaux des journaux seulement
+        ce = CE.compter(root, ecrire=True)
+        bilan["etapes"]["erreurs"] = ("point de depart pose" if ce["premier_passage"] else
+                                      ", ".join(f"{k} {v}" for k, v in sorted(ce["total"].items())) or "aucune")
+    except OSError as exc:
+        bilan["etapes"]["erreurs"] = f"ECHEC {type(exc).__name__}"
     import compte_paper_unique as CU
 
     e = CU.mettre_a_jour(root)                                        # le chiffre unique : PnL du bot depuis le gel
@@ -116,7 +141,62 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
         s = HL.suivre(root, ecrire=True)
         bilan["etapes"]["suivi_habilete"] = (f"{s['jours_depuis_le_gel']} j depuis le gel ; meilleurs {s['meilleurs'].get('moyenne_bps')} bps, "
                                              f"pires {s['pires'].get('moyenne_bps')} bps ; {s['etat']}")
+    import diagnostic_paper_direct as DP
+
+    try:                                                              # lecture seule : pourquoi le compte PAPER en direct ne traite pas
+        dp = DP.diagnostiquer(root)
+        (root / DP.SORTIE).write_text(json.dumps(dp, ensure_ascii=False, indent=1), encoding="utf-8")
+        bilan["etapes"]["paper_direct"] = " ; ".join(dp["pourquoi_aucun_trade"])[:300]
+    except OSError as exc:
+        bilan["etapes"]["paper_direct"] = f"ECHEC {type(exc).__name__}"
+    import verifier_prix_paper as VP
+
+    try:                                                              # « Survie » 26 : prix d'entree PAPER contre notre carnet
+        vp = VP.mesurer(root, ecrire=True)
+        etats = [x["etat"] for x in vp["portage_couvert_jambe_contrat"].values()]
+        bilan["etapes"]["prix_paper"] = ", ".join(f"{e} x{etats.count(e)}" for e in sorted(set(etats)))
+    except (OSError, ValueError, KeyError) as exc:
+        bilan["etapes"]["prix_paper"] = f"ECHEC {type(exc).__name__}"
+    import listes_publiques_hl as LP
+
+    try:                                                              # idees 35 et 68 (accord du 30/11) : listes publiques
+        ph = LP.photo_du_jour(root)
+        msg = f"{ph['vaults']} vaults ({ph['vaults_ouverts']} ouverts)"
+        if (root / LP.GEL).exists():
+            sc = LP.suivre(root, ecrire=True)
+            msg += f" ; comptes geles : {sc['ouvertures']} ouvertures depuis le gel"
+        bilan["etapes"]["listes_publiques"] = msg
+    except (OSError, ValueError, KeyError) as exc:
+        bilan["etapes"]["listes_publiques"] = f"ECHEC {type(exc).__name__}"
+    import verdicts_du_jour as VJ
+
+    try:                                                              # « Labo » 34 : chaque verdict vivant, avec sa date
+        lignes = VJ.tableau(root)
+        (root / VJ.SORTIE).write_text(json.dumps({"calcule_a": time.time(), "verdicts": lignes}, ensure_ascii=False, indent=1), encoding="utf-8")
+        bilan["etapes"]["verdicts_du_jour"] = f"{len(lignes)} suivis, {sum(1 for x in lignes if x['verdict'] == 'ABSENT')} absents"
+    except OSError as exc:
+        bilan["etapes"]["verdicts_du_jour"] = f"ECHEC {type(exc).__name__}"
     bilan["etapes"]["magasin"] = completer_le_magasin(root)             # en dernier : le plus long, jamais bloquant
+    import index_tables_moteur as ITM                       # metadonnees parquet seulement : quelques secondes
+    try:
+        it = ITM.indexer(root)
+        bilan["etapes"]["index_tables_moteur"] = f"{len(it['tables'])} tables, courante {it['courante']}"
+    except Exception as exc:  # noqa: BLE001
+        bilan["etapes"]["index_tables_moteur"] = f"ECHEC {type(exc).__name__}"
+    import etudes_copie_legeres as ECL                      # Labo 31-32 : les 4 etudes lourdes, sur la table (20 Mo)
+    try:
+        el = ECL.mesurer(root, ecrire=True)
+        bilan["etapes"]["etudes_copie_legeres"] = ", ".join(f"{k} {v.get('verdict', 'relu')}" for k, v in el["etudes"].items())
+    except (OSError, ValueError, KeyError, SystemExit) as exc:
+        bilan["etapes"]["etudes_copie_legeres"] = f"ECHEC {type(exc).__name__}"
+    import suite_du_jour as SJ
+
+    try:                                                              # « Labo » 44 : tests du labo, du grand livre et du risque
+        sj = SJ.lancer(root)
+        bilan["etapes"]["suite_du_jour"] = (sj["etat"] if sj["etat"] != "FAIT" else
+                                            f"{sj['verts']} verts, {sj['rouges']} rouges ({sj['secondes']} s)")
+    except (OSError, ValueError) as exc:
+        bilan["etapes"]["suite_du_jour"] = f"ECHEC {type(exc).__name__}"
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
     return bilan
 
@@ -131,7 +211,8 @@ def completer_le_magasin(root: Path, *, plafond: int = 150) -> str:
                "etat_asset_ctx": lambda: MB.produire_etats(root, "asset_ctx", maximum=plafond),
                "etat_venue_dispersion": lambda: MB.produire_etats(root, "venue_dispersion", maximum=plafond),
                "secondes": lambda: MB.produire_secondes(root, maximum=plafond),
-               "carnet_bbo": lambda: MB.produire_carnet(root, maximum=plafond)}
+               "carnet_bbo": lambda: MB.produire_carnet(root, maximum=plafond),
+               **{f"evenements_{b}": (lambda b=b: MB.produire_evenements(root, b, maximum=plafond)) for b in MB.EVENEMENTS}}
     morceaux = []
     for nom, faire in briques.items():
         try:

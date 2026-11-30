@@ -68,11 +68,12 @@ def test_grinder_env_enables_multiple_small_entries(monkeypatch):
     monkeypatch.setenv("HYPERSMART_DISTILLED_MAX_PAPER_ENTRIES", "3")
     monkeypatch.setenv("HYPERSMART_WHALE_CONSENSUS_SIZING", "1")
     # MAX_POSITION_USDT = MARGE par position (fix "centimes"), pas le notional.
-    # Notional max = marge x levier = 40 x 10 = 400. Le sizing proportionnel doit rester SOUS ce max.
-    monkeypatch.setenv("HYPERSMART_MAX_POSITION_USDT", "40")
-    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "10")
+    # 30/11/2026 : contrat PAPER de 100 USDC SANS levier (exposition brute <= 100 $) : 3 entrees de 30 $ au plus.
+    # Avant : marge 40 x levier 10 = 400 $, au-dela du capital, refuse depuis le contrat.
+    monkeypatch.setenv("HYPERSMART_MAX_POSITION_USDT", "30")
+    monkeypatch.setenv("HYPERSMART_SIMULATION_LEVERAGE", "1")
     _install_recorded_books(monkeypatch, PRICES)
-    max_notional = 40.0 * 10.0
+    max_notional = 30.0 * 1.0 + 1e-9
     summary = run_distilled_opportunities_through_paper_engine(
         tuple(_opportunity(c) for c in PRICES),
         market_prices=PRICES,

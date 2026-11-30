@@ -19,7 +19,8 @@ def test_le_copieur_entre_a_la_premiere_cloture_apres_l_instant_connu():
     clotures = np.arange(1, 101, dtype=np.int64) * pas                    # clôtures à 5, 10, 15... minutes
     prix = 100.0 + np.arange(100, dtype=float)                            # +1 par bougie
     t_connu = np.array([3 * pas + 1, 3 * pas, 99 * pas + 1, 200 * pas], dtype=np.int64)
-    m = D.marquer(clotures, prix, t_connu, np.array([1.0, -1.0, 1.0, 1.0]), np.array([100.0, 100.0, 100.0, 100.0]))
+    # 30/11 : le 5e argument est l'INSTANT du dernier fill du leader (ici la 1re cloture, prix 100), plus un prix
+    m = D.marquer(clotures, prix, t_connu, np.array([1.0, -1.0, 1.0, 1.0]), np.full(4, pas, dtype=np.int64))
     # décision connue juste après la 3e clôture : entrée à la 4e (prix 103), jamais à la 3e
     np.testing.assert_allclose(m["avant_entree"][0], (103.0 / 100.0 - 1.0) * 1e4)
     np.testing.assert_allclose(m["apres_5"][0], (104.0 / 103.0 - 1.0) * 1e4)
@@ -34,7 +35,7 @@ def test_un_trou_de_bougies_rend_la_decision_inconnue():
     pas = D.PAS_MS
     clotures = np.array([1, 2, 3, 10, 11, 12], dtype=np.int64) * pas      # trou entre la 3e et la 10e
     prix = np.array([100.0, 101.0, 102.0, 110.0, 111.0, 112.0])
-    m = D.marquer(clotures, prix, np.array([3 * pas + 1], dtype=np.int64), np.array([1.0]), np.array([100.0]))
+    m = D.marquer(clotures, prix, np.array([3 * pas + 1], dtype=np.int64), np.array([1.0]), np.array([pas], dtype=np.int64))
     assert np.isnan(m["avant_entree"][0])                                 # la bougie suivante manque : pas de prix inventé
 
 

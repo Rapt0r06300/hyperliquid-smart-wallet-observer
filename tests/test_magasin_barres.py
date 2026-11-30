@@ -158,3 +158,37 @@ def test_le_chargeur_de_carnets_fusionne_deux_shards_et_garde_la_cotation_la_plu
     ecarts = [(0.1 / 100.05), (0.2 / 101.1), (0.1 / 102.05)]
     np.testing.assert_allclose(btc["ecart_bps"], np.mean(ecarts) * 1e4)          # moyenne pondérée par le nombre de mises à jour
     assert M.charger_carnet(tmp_path, places=("BIN",))["coin"].tolist() == ["ETH"]
+
+
+def test_les_evenements_se_rangent_une_ligne_par_evenement_sans_zero_invente(tmp_path, monkeypatch):
+    import gzip
+    import json
+
+    import magasin_barres as MB
+
+    lignes = {"book_l2": [{"coin": "BTC", "vault": "0xa", "exchange_ts_ms": 5, "signal_ts_ms": 1, "signal_action": "ADD", "direction": 1,
+                           "bid": 100.0, "ask": 101.0, "bids5": [[100.0, 2.0], [99.0, 1.0]], "asks5": [[101.0, 1.0]], "capacity_usd": 50.0}],
+              "leader_orders": [{"vault": "0xa", "ts_ms": 7, "n_orders": 3, "notionnel_par_coin": {"ETH": {"B": 10.0}, "SOL": {"A": 4.0}}}],
+              "snapshot": [{"vault": "0xb", "ts_ms": 9, "nav_usd": 1000.0, "levier": 2.0, "positions": [{"coin": "BTC", "szi": -0.1, "entryPx": 60000.0}]}],
+              "vault_ledger": [{"vault": "0xc", "ts_ms": 11, "type": "vaultWithdraw", "delta_usd": 5.0, "est_retrait": True, "montant_connu": False,
+                                "hash": "0x1"}]}
+    shards = {}
+    for famille, rows in lignes.items():
+        f = tmp_path / f"{famille}.jsonl.gz"
+        with gzip.open(f, "wt", encoding="utf-8") as h:
+            for r in rows:
+                h.write(json.dumps(r) + "\n")
+            h.write("pas du json\n")
+        shards[famille] = [{"shard": f.name, "sha256": famille * 2, "famille": famille}]
+    monkeypatch.setattr(MB, "_shards", lambda root, famille, externes=False: shards.get(famille, []))
+    for b in MB.EVENEMENTS:
+        r = MB.produire_evenements(tmp_path, b)
+        assert r["nouveaux"] == 1 and r["rejets"] == 1
+        assert MB.produire_evenements(tmp_path, b)["deja_faits"] == 1                 # jamais relu
+    c = MB.charger_evenements(tmp_path, "carnet_signal")
+    assert c.loc[0, "prof_achat_usd"] == 299.0 and c.loc[0, "prof_vente_usd"] == 101.0
+    o = MB.charger_evenements(tmp_path, "ordres_leaders").set_index("coin")
+    assert o.loc["ETH", "achat_usd"] == 10.0 and o.loc["ETH", "vente_usd"] != o.loc["ETH", "vente_usd"]   # absent -> vide, pas 0
+    assert MB.charger_evenements(tmp_path, "positions_vaults").loc[0, "levier_vault"] == 2.0
+    m = MB.charger_evenements(tmp_path, "mouvements_vaults")
+    assert m.loc[0, "retrait"] and m.loc[0, "delta_usd"] != m.loc[0, "delta_usd"]                    # montant inconnu -> vide

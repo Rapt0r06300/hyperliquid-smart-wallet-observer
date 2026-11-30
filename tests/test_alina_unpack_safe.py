@@ -25,25 +25,32 @@ def _digest(root):
 
 
 def _bind_catalog(root, source, dataset_id):
+    _bind_catalog_entries(root, [(source, dataset_id)])
+
+
+def _bind_catalog_entries(root, entries, *, family="trades"):
     index = root / "catalog" / "DATA_INDEX.json"
     index.parent.mkdir(parents=True, exist_ok=True)
-    canonical_windows_io_path(index).write_text(json.dumps({
-        "schema": "alina.data_index.v2",
-        "shards": [{
+    rows = []
+    for source, dataset_id in entries:
+        rows.append({
             "dataset_id": dataset_id,
-            "family": "trades",
+            "family": family,
             "release_tag": source.parent.name,
             "release_asset": source.name,
             "quality_status": "SAFE",
             "replay_compatible": True,
             "sha256": hashlib.sha256(canonical_windows_io_path(source).read_bytes()).hexdigest(),
             "bytes": canonical_windows_io_path(source).stat().st_size,
-        }],
+        })
+    canonical_windows_io_path(index).write_text(json.dumps({
+        "schema": "alina.data_index.v2",
+        "shards": rows,
     }), encoding="utf-8")
     canonical_windows_io_path(root / "RESTORE_REPORT.json").write_text(json.dumps({
         "status": "REPLAY_READY_COMPLETE",
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-        "classification": {"materialization_complete": True, "usable_shards": 1},
+        "classification": {"materialization_complete": True, "usable_shards": len(rows)},
         "catalog_verification": {"source_index_sha256": _digest(root)},
     }), encoding="utf-8")
 
@@ -129,6 +136,27 @@ def _expand(root, *, catalog_sha256=None):
         catalog_sha256=catalog_sha256 if catalog_sha256 is not None else _digest(root),
         catalog_path=root / "catalog" / "DATA_INDEX.json",
     )
+
+
+def test_planning_progress_is_truthful_and_regular(tmp_path, capsys):
+    entries = []
+    for number in range(1, 4):
+        source = tmp_path / "usable" / "shards" / f"release-{number}" / f"safe-{number}.jsonl.gz"
+        source.parent.mkdir(parents=True)
+        canonical_windows_io_path(source).write_bytes(
+            gzip.compress(f'{{"row":{number}}}\n'.encode(), mtime=0)
+        )
+        entries.append((source, f"safe-{number}"))
+    _bind_catalog_entries(tmp_path, entries, family="copy_vault_fills")
+
+    report = _expand(tmp_path)
+
+    output = capsys.readouterr().err
+    assert report["status"] == "SAFE_UNPACK_COMPLETE"
+    assert "ALINA_UNPACK_PLANNING verified=0/3 next=1" in output
+    assert "ALINA_UNPACK_PLANNING verified=1/3 next=2" in output
+    assert "ALINA_UNPACK_PLANNED verified=3/3" in output
+    assert "eta_est_s=" in output
 
 
 def test_unpacked_safe_is_verified_and_resumable(tmp_path):
