@@ -562,3 +562,37 @@ def test_la_reprise_ne_touche_ni_une_lease_vivante_ni_un_autre_motif():
     autre_motif = _row_abandonnee(epoch=8, status="STUCK")
     autre_motif["stuck_reason"] = "LEASE_EXPIRED_REQUIRES_RECONCILIATION"
     assert _reconcile_retry_current_epoch(autre_motif, _phase_courante(8), _maintenant()) is False
+
+
+def test_une_campagne_expiree_n_est_pas_remise_en_pending():
+    """Une campagne STUCK dont expires_at <= now serait refusee en boucle (EXPIRED) par les workers."""
+    row = _row_abandonnee(epoch=8, status="STUCK")
+    row["expires_at"] = "2026-11-14T02:44:42.748610+00:00"
+    assert _reconcile_retry_current_epoch(row, _phase_courante(8), _maintenant()) is True
+    assert row["status"] == "FAILED"
+    assert row["status_reason"] == "EXPIRED_BEFORE_WATCHDOG_RETRY"
+    assert row["stuck_reason"] is None
+    assert row["history"][-1]["event"] == "WATCHDOG_EXPIRED_UNEXECUTABLE"
+    assert len(row["terminal_evidence_digest"]) == 64
+
+
+def test_une_campagne_pending_reprise_et_expiree_est_cloturee_en_preservant_le_progres():
+    """Corrige le cas copy-vault-e8-broad-2026110702-v8 : deja remise en PENDING apres expiration."""
+    row = _row_abandonnee(epoch=8, status="PENDING", completed={"u0": {"shards": 3}})
+    row["status_reason"] = "RETRY_AFTER_OWNER_RUN_DEATH"
+    row["stuck_reason"] = None
+    row["expires_at"] = "2026-11-14T02:44:42.748610+00:00"
+    assert _reconcile_retry_current_epoch(row, _phase_courante(8), _maintenant()) is True
+    assert row["status"] == "PARTIAL"
+    assert row["status_reason"] == "EXPIRED_BEFORE_WATCHDOG_RETRY"
+    assert row["completed_units"] == {"u0": {"shards": 3}}
+    assert row["history"][-1]["event"] == "WATCHDOG_EXPIRED_UNEXECUTABLE"
+
+
+def test_une_campagne_pending_reprise_non_expiree_reste_intacte():
+    row = _row_abandonnee(epoch=8, status="PENDING")
+    row["status_reason"] = "RETRY_AFTER_OWNER_RUN_DEATH"
+    row["stuck_reason"] = None
+    row["expires_at"] = "2026-11-28T02:44:42.748610+00:00"
+    assert _reconcile_retry_current_epoch(row, _phase_courante(8), _maintenant()) is False
+    assert row["status"] == "PENDING"

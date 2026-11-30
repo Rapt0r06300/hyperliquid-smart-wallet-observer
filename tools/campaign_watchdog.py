@@ -762,14 +762,32 @@ def _reconcile_retry_current_epoch(row: dict, phase: dict, now: datetime) -> boo
         return False
     if row.get("lease") is not None:
         return False
-    if str(row.get("status") or "") != "STUCK":
-        return False
-    if str(row.get("stuck_reason") or "") != "OWNER_RUN_COMPLETED_WITH_ACTIVE_LEASE":
+    status = str(row.get("status") or "")
+    stuck_reason = str(row.get("stuck_reason") or "")
+    status_reason = str(row.get("status_reason") or "")
+    is_stuck_dead_owner = (
+        status == "STUCK" and stuck_reason == "OWNER_RUN_COMPLETED_WITH_ACTIVE_LEASE"
+    )
+    is_pending_watchdog_retry = (
+        status == "PENDING" and status_reason == "RETRY_AFTER_OWNER_RUN_DEATH"
+    )
+    if not (is_stuck_dead_owner or is_pending_watchdog_retry):
         return False
     try:
         if int(row.get("phase_epoch")) != int(phase.get("epoch")):
             return False
     except (TypeError, ValueError):
+        return False
+
+    expires_raw = row.get("expires_at")
+    is_expired = False
+    if isinstance(expires_raw, str) and expires_raw.strip():
+        try:
+            is_expired = parse(expires_raw) <= now
+        except ValueError:
+            is_expired = False
+
+    if is_pending_watchdog_retry and not is_expired:
         return False
 
     try:
@@ -779,6 +797,31 @@ def _reconcile_retry_current_epoch(row: dict, phase: dict, now: datetime) -> boo
     completed = row.get("completed_units") if isinstance(row.get("completed_units"), dict) else {}
     campaign_id = str(row.get("campaign_id") or "")
     timestamp = now.isoformat().replace("+00:00", "Z")
+
+    if is_expired:
+        terminal_status = "PARTIAL" if completed else "FAILED"
+        reason = "EXPIRED_BEFORE_WATCHDOG_RETRY"
+        row["status"] = terminal_status
+        row["status_reason"] = reason
+        row["stuck_reason"] = None
+        row["updated_at"] = timestamp
+        row.setdefault("history", []).append({
+            "at_utc": timestamp,
+            "event": "WATCHDOG_EXPIRED_UNEXECUTABLE",
+            "previous_status": status,
+            "terminal_status": terminal_status,
+            "reason": reason,
+            "expires_at": expires_raw,
+            "preserved_completed_units": sorted(completed) if completed else [],
+        })
+        row["terminal_evidence_digest"] = hashlib.sha256(json.dumps({
+            "campaign_id": campaign_id,
+            "terminal_status": terminal_status,
+            "reason": reason,
+            "expires_at": expires_raw,
+            "completed_units": completed,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        return True
 
     if deja >= MAX_REPRISES_APRES_RUN_MORT:
         terminal_status = "PARTIAL" if completed else "FAILED"
