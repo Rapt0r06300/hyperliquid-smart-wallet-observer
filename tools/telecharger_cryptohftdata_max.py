@@ -57,6 +57,107 @@ TYPES_CONNUS = ("orderbook", "trades", "ticker", "mark_price", "open_interest", 
 SONDES_HEURES = (0, 6, 12, 18)
 
 
+def duree_lisible(secondes: float | None) -> str:
+    """« 45 s », « 12 min », « 3 h 05 », « 2 j 4 h » ; « ? » tant qu'on ne peut pas estimer."""
+    if secondes is None or secondes != secondes or secondes < 0:
+        return "?"
+    s = int(secondes)
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min"
+    if s < 86400:
+        return f"{s // 3600} h {s % 3600 // 60:02d}"
+    return f"{s // 86400} j {s % 86400 // 3600} h"
+
+
+def barre(fraction: float, largeur: int = 24) -> str:
+    plein = int(max(0.0, min(1.0, fraction)) * largeur)
+    return "[" + "#" * plein + "-" * (largeur - plein) + "]"
+
+
+class Progression:
+    """Suivi d'une etape : fait / total, debit glissant (2 dernieres minutes), temps restant, ligne vivante.
+
+    Dans une console, la ligne se met a jour sur place ; sinon une ligne toutes les 15 s. L'etat est aussi ecrit dans
+    ``ETAT_TELECHARGEMENT.json`` (lisible sans voir la fenetre)."""
+
+    def __init__(self, etape: str, total: int, unite: str, *, etat: Path | None = None, disque: Path | None = None,
+                 horloge: Callable[[], float] = time.time, sortie=None, en_direct: bool | None = None) -> None:
+        self.etape, self.total, self.unite, self.etat, self.disque = etape, max(0, int(total)), unite, etat, disque
+        self.horloge, self.sortie = horloge, (sortie or sys.stdout)
+        self.en_direct = (self.sortie.isatty() if hasattr(self.sortie, "isatty") else False) if en_direct is None else en_direct
+        self.fait = self.octets = self.absents = self.erreurs = 0
+        self.debut = self.horloge()
+        self.points: list[tuple[float, int]] = [(self.debut, 0)]
+        self.dernier_affichage = 0.0
+        self.detail = ""
+
+    def avancer(self, n: int = 1, *, octets: int = 0, absent: bool = False, erreur: bool = False, detail: str | None = None) -> None:
+        self.fait += n
+        self.octets += octets
+        self.absents += int(absent)
+        self.erreurs += int(erreur)
+        if detail is not None:
+            self.detail = detail
+        maintenant = self.horloge()
+        self.points.append((maintenant, self.fait))
+        while len(self.points) > 2 and maintenant - self.points[0][0] > 120:
+            self.points.pop(0)
+        if maintenant - self.dernier_affichage >= (1.0 if self.en_direct else 15.0):
+            self.montrer()
+
+    def debit(self) -> float | None:
+        (t0, f0), (t1, f1) = self.points[0], self.points[-1]
+        return (f1 - f0) / (t1 - t0) if t1 - t0 >= 3 and f1 > f0 else None
+
+    def restant_s(self) -> float | None:
+        d = self.debit()
+        return (self.total - self.fait) / d if d and self.total else None
+
+    def ligne(self) -> str:
+        frac = self.fait / self.total if self.total else 0.0
+        morceaux = [f"{self.etape} {barre(frac)} {100 * frac:5.1f} %",
+                    f"{self.fait:,}/{self.total:,} {self.unite}".replace(",", " ")]
+        if self.octets:
+            morceaux.append(f"{self.octets / 1e9:.2f} Go")
+        d = self.debit()
+        morceaux.append(f"{d:.1f} {self.unite}/s" if d else "debit en mesure...")
+        morceaux.append(f"reste ~ {duree_lisible(self.restant_s())}")
+        if self.disque is not None:
+            try:
+                morceaux.append(f"disque libre {shutil.disk_usage(self.disque).free / 1e9:.0f} Go")
+            except OSError:
+                pass
+        if self.erreurs:
+            morceaux.append(f"{self.erreurs} erreur(s) notee(s)")
+        if self.detail:
+            morceaux.append(self.detail)
+        return " | ".join(morceaux)
+
+    def montrer(self, *, fin: bool = False) -> None:
+        self.dernier_affichage = self.horloge()
+        texte = self.ligne()
+        if self.en_direct and not fin:
+            self.sortie.write("\r" + texte[:200].ljust(200))
+        else:
+            self.sortie.write(("\r" if self.en_direct else "") + texte + "\n")
+        self.sortie.flush()
+        if self.etat is not None:
+            try:
+                self.etat.write_bytes(json.dumps({
+                    "etape": self.etape, "fait": self.fait, "total": self.total, "unite": self.unite,
+                    "pourcentage": round(100 * self.fait / self.total, 2) if self.total else None,
+                    "octets": self.octets, "debit_par_s": self.debit(), "reste_s": self.restant_s(),
+                    "reste_lisible": duree_lisible(self.restant_s()), "erreurs": self.erreurs, "detail": self.detail,
+                    "mis_a_jour": self.horloge()}, ensure_ascii=False, indent=1).encode("utf-8"))
+            except OSError:
+                pass
+
+    def terminer(self) -> None:
+        self.montrer(fin=True)
+
+
 class ErreurFichier(RuntimeError):
     """Un fichier n'a pas pu etre lu apres plusieurs essais (erreur passagere du site) : consigne, n'arrete rien."""
 
@@ -118,9 +219,15 @@ def catalogue(lire: Callable[[str], dict | None] = lire_json) -> dict[str, dict[
     for marche in PRIORITE:
         sortie[marche] = {}
         for type_ in TYPES_CONNUS:
+            # 30/11/2026 : cette etape etait MUETTE (2 a 3 min : les types inexistants font attendre le site) et Florent a
+            # cru le lanceur bloque. On dit ce qu'on lit, ligne par ligne, et ce qu'on trouve.
+            print(f"  lecture : {marche} / {type_} ...", end="", flush=True)
             j = lire(SYMBOLES_URL + "?" + urllib.parse.urlencode({"exchange": marche, "data_type": type_}))
             if j and j.get("symbols"):
                 sortie[marche][type_] = sorted(str(s) for s in j["symbols"])
+                print(f" {len(sortie[marche][type_])} symboles", flush=True)
+            else:
+                print(" non publie (Hyperliquid n'a pas ce flux)", flush=True)
             time.sleep(0.3)
     return sortie
 
@@ -181,7 +288,7 @@ def fenetre_de_cotation(lire, marche: str, type_: str, symbole: str, debut: dt.d
 
 
 def ecrire_jour(dossier: Path, marche: str, type_: str, jour: str, symboles: list[str], lire, *, en_parallele: int = 8,
-                garde_disque: Callable[[], None] = lambda: None) -> dict:
+                garde_disque: Callable[[], None] = lambda: None, suivi: Progression | None = None) -> dict:
     """Telecharge les 24 heures de chaque symbole et ecrit UN zip (atomique). Les erreurs reseau sont reessayees."""
     cible = dossier / marche / type_ / f"{jour}.zip"
     cible.parent.mkdir(parents=True, exist_ok=True)
@@ -208,6 +315,9 @@ def ecrire_jour(dossier: Path, marche: str, type_: str, jour: str, symboles: lis
             taches = [pool.submit(une, s, h) for s in symboles for h in range(24)]
             for n, f in enumerate(as_completed(taches), start=1):
                 symbole, heure, cle, octets, erreur = f.result()
+                if suivi is not None:
+                    suivi.avancer(1, octets=len(octets) if octets else 0, absent=(octets is None and not erreur),
+                                  erreur=bool(erreur), detail=f"{type_} {jour}")
                 if erreur:
                     manifeste["erreurs"].append({"symbole": symbole, "heure": heure, "cle": cle, "erreur": erreur})
                 elif octets is None:
@@ -247,6 +357,24 @@ def garde(dossier: Path, reserve_go: float) -> Callable[[], None]:
     return verifier
 
 
+def plan_des_jours(cat: dict, fenetres: dict, debut: dt.date, fin: dt.date, dossier: Path) -> list[tuple[str, str, str, list[str]]]:
+    """(marche, type, jour, symboles actifs) restant a telecharger, dans l'ordre : type le plus utile d'abord, jours
+    du plus recent au plus ancien. Les jours deja ecrits sont exclus."""
+    jours = (fin - debut).days + 1
+    plan = []
+    for marche, types in cat.items():
+        for type_ in ordre_des_types(marche, list(types)):
+            for k in range(jours):
+                jour = (fin - dt.timedelta(days=k)).isoformat()
+                if (dossier / marche / type_ / f"{jour}.zip").is_file():
+                    continue
+                actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
+                          and fenetres[f"{marche}|{s}"][0] <= jour <= fenetres[f"{marche}|{s}"][1]]
+                if actifs:
+                    plan.append((marche, type_, jour, actifs))
+    return plan
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT))
@@ -261,22 +389,29 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.root)
     dossier = root / BRUT
     dossier.mkdir(parents=True, exist_ok=True)
+    etat = dossier / "ETAT_TELECHARGEMENT.json"
     debut = dt.date.fromisoformat(a.debut)
     fin = dt.date.fromisoformat(a.fin) if a.fin else (dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1))
+    print("=" * 78, flush=True)
+    print(f" CryptoHFTData -> Hyperliquid : tout l'historique publie, du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}", flush=True)
+    print(" 3 etapes : (1) liste des symboles  (2) periode de cotation de chaque symbole  (3) telechargement", flush=True)
+    print(" Tu peux fermer la fenetre a tout moment : au prochain lancement, tout reprend ou ca s'etait arrete.", flush=True)
+    print("=" * 78, flush=True)
     cat_p = dossier / "CATALOGUE_SYMBOLES.json"
     if a.hors_ligne:
         if not cat_p.is_file():
             print("catalogue absent : lancer une fois sans --hors-ligne", flush=True)
             return 0
         cat = json.loads(cat_p.read_text(encoding="utf-8"))["marches"]
+        print("ETAPE 1/3 - liste des symboles : relue depuis le catalogue enregistre (hors ligne).", flush=True)
     else:
+        print("ETAPE 1/3 - liste des symboles (12 lectures ; les types qui n'existent pas font attendre le site, "
+              "2 a 3 minutes au total) :", flush=True)
         cat = catalogue()
         cat_p.write_bytes(json.dumps({"lu_a": time.time(), "marches": cat}, ensure_ascii=False, indent=1).encode("utf-8"))
-    jours = (fin - debut).days + 1
-    print(f"Archive {debut} -> {fin} ({jours} jours). Types publies :", flush=True)
     for marche, types in cat.items():
         for type_ in ordre_des_types(marche, list(types)):
-            print(f"  {marche:20s} {type_:14s} {len(types[type_]):4d} symboles", flush=True)
+            print(f"   {marche:20s} {type_:14s} {len(types[type_]):4d} symboles", flush=True)
     if a.plan:
         print("PLAN SEULEMENT : rien n'a ete telecharge.", flush=True)
         return 0
@@ -289,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     except Refus as exc:
         print(f"le service refuse la cle ({exc}) : genere une nouvelle cle et remplace le contenu du fichier", flush=True)
         return 2
+    print("   cle acceptee : compte gratuit, sans limite de debit.", flush=True)
     lire = lecteur_robuste(lambda f: C.telecharger(f, acces=acces), acces=acces)
     verifier = garde(dossier, a.reserve_go)
     fen_p = dossier / "FENETRES.json"
@@ -296,48 +432,47 @@ def main(argv: list[str] | None = None) -> int:
     journal = dossier / "JOURNAL.ndjson"
     try:
         verifier()
-        for marche, types in cat.items():                       # 1) fenetres de cotation (un type sonde par marche)
+        a_situer = []
+        for marche, types in cat.items():
             sonde = next((t for t in ("mark_price", "trades", "orderbook") if t in types), None)
-            if sonde is None:
-                continue
-            symboles = sorted(set().union(*types.values()))
-            a_faire = [s for s in symboles if f"{marche}|{s}" not in fenetres]
-            if a_faire:
-                print(f"Fenetres de cotation {marche} : {len(a_faire)} symbole(s) a situer (sondes sur {sonde})", flush=True)
+            if sonde is not None:
+                a_situer += [(marche, sonde, s) for s in sorted(set().union(*types.values())) if f"{marche}|{s}" not in fenetres]
+        deja = len(fenetres)
+        print(f"ETAPE 2/3 - periode de cotation : {deja} symbole(s) deja situe(s), {len(a_situer)} a situer "
+              "(quelques sondes par symbole, pour ne rien demander les jours ou il n'existait pas).", flush=True)
+        if a_situer:
+            suivi2 = Progression("ETAPE 2/3", len(a_situer), "symboles", etat=etat, disque=dossier)
             with ThreadPoolExecutor(max_workers=max(1, a.parallele)) as pool:
-                for n, (s, f) in enumerate(zip(a_faire, pool.map(
-                        lambda s: fenetre_de_cotation(lire, marche, sonde, s, debut, fin), a_faire)), start=1):
+                for n, ((marche, sonde, s), f) in enumerate(zip(a_situer, pool.map(
+                        lambda x: fenetre_de_cotation(lire, x[0], x[1], x[2], debut, fin), a_situer)), start=1):
                     fenetres[f"{marche}|{s}"] = f
-                    if n % 20 == 0 or n == len(a_faire):            # au fil de l'eau : une coupure ne perd que 20 symboles
+                    suivi2.avancer(1, detail=f"{marche.replace('hyperliquid_', '')} {s}")
+                    if n % 20 == 0 or n == len(a_situer):
                         fen_p.write_bytes(json.dumps(fenetres, ensure_ascii=False, indent=1).encode("utf-8"))
-                        print(f"  {marche} : {n}/{len(a_faire)} symboles situes", flush=True)
-        total = sum(len(t) for t in cat.values()) * jours
-        fait = 0
-        for marche, types in cat.items():                       # 2) les jours, du plus recent au plus ancien
-            for type_ in ordre_des_types(marche, list(types)):
-                for k in range(jours):
-                    jour = fin - dt.timedelta(days=k)
-                    fait += 1
-                    if (dossier / marche / type_ / f"{jour.isoformat()}.zip").is_file():
-                        continue
-                    actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
-                              and fenetres[f"{marche}|{s}"][0] <= jour.isoformat() <= fenetres[f"{marche}|{s}"][1]]
-                    if not actifs:
-                        continue
-                    verifier()
-                    ligne = ecrire_jour(dossier, marche, type_, jour.isoformat(), actifs, lire,
-                                        en_parallele=a.parallele, garde_disque=verifier)
-                    with journal.open("a", encoding="utf-8", newline="\n") as h:
-                        h.write(json.dumps(ligne, ensure_ascii=False) + "\n")
-                    print(f"[{fait}/{total}] {marche} {type_} {jour} : {ligne['fichiers']} fichiers, "
-                          f"{ligne['octets'] / 1e6:.1f} Mo, {ligne['absents']} absents, {ligne['erreurs']} erreurs", flush=True)
+            suivi2.terminer()
+        plan = plan_des_jours(cat, fenetres, debut, fin, dossier)
+        total_fichiers = sum(len(actifs) * 24 for *_, actifs in plan)
+        faits = sum(1 for l in journal.read_text(encoding="utf-8").splitlines() if l.strip()) if journal.is_file() else 0
+        print(f"ETAPE 3/3 - telechargement : {len(plan)} jour(s) x type a faire ({faits} deja faits), "
+              f"{total_fichiers:,} fichiers horaires au plus".replace(",", " ")
+              + f" ; arret propre sous {a.reserve_go:.0f} Go libres.", flush=True)
+        print("   ordre : prix de marque et funding -> interet ouvert -> transactions -> carnets ; "
+              "jours recents d'abord. Le temps restant s'affine en marchant.", flush=True)
+        suivi3 = Progression("ETAPE 3/3", total_fichiers, "fichiers", etat=etat, disque=dossier)
+        for marche, type_, jour, actifs in plan:
+            verifier()
+            ligne = ecrire_jour(dossier, marche, type_, jour, actifs, lire, en_parallele=a.parallele,
+                                garde_disque=verifier, suivi=suivi3)
+            with journal.open("a", encoding="utf-8", newline="\n") as h:
+                h.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+        suivi3.terminer()
     except DisquePlein as exc:
-        print(f"ARRET DISQUE : {exc}", flush=True)
+        print(f"\nARRET DISQUE : {exc}", flush=True)
         return 3
     except Refus as exc:
-        print(f"ARRET : la source refuse ({exc}). Relancer plus tard : rien n'est perdu.", flush=True)
+        print(f"\nARRET : la source refuse ({exc}). Relancer plus tard : rien n'est perdu.", flush=True)
         return 2
-    print("TERMINE : tout ce que le site publie pour Hyperliquid est telecharge.", flush=True)
+    print("\nTERMINE : tout ce que le site publie pour Hyperliquid est telecharge.", flush=True)
     return 0
 
 

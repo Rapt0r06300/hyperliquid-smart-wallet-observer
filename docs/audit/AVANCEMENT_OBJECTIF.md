@@ -1728,3 +1728,7 @@ Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan
   - Fragilité trouvée et corrigée : **la moindre erreur HTTP autre que 404 sur une seule sonde arrêtait tout**, comme un refus.
   - Désormais (`lecteur_robuste`) : seuls 401, 403 et 418 arrêtent, et sur 401 le jeton est d'abord renouvelé une fois. 429 : attente puis reprise. 5xx, 400, délais et coupures réseau : nouveaux essais, puis erreur consignée pour ce seul fichier (`ErreurFichier`) ; la recherche de la période de cotation passe à l'heure suivante. 12 tests.
   - Vérifié en direct, une requête par cas : les 270 symboles à deux-points (marchés d'actions et de matières premières, préfixes CASH, FLX, HYNA, IO, KM, MKTS, PARA, VNTL, XYZ) se téléchargent sous leur nom exact, et le préfixe est accepté dans les deux casses. Les « absents » sont des heures sans données, pas un bug de nommage.
+- **1/12, 0 h — affichage du téléchargement refait** (remarque de Florent : « on ne sait pas ce qu'il se passe, pas d'ETA »).
+  - En-tête et 3 étapes annoncées : (1) liste des symboles, chaque lecture et son résultat ; (2) période de cotation ; (3) téléchargement.
+  - Pour les étapes 2 et 3, une ligne vivante : barre, pourcentage, fait/total, Go reçus, débit glissant sur 2 min, **temps restant**, disque libre, type et jour en cours.
+  - État écrit dans `brut/ETAT_TELECHARGEMENT.json`, lisible sans voir la fenêtre. Plan des jours calculé d'avance (`plan_des_jours`), ce qui donne le total à faire. 15 tests.

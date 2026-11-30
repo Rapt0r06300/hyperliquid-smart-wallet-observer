@@ -108,3 +108,38 @@ def test_une_erreur_persistante_devient_une_erreur_de_fichier_et_la_sonde_contin
     with pytest.raises(X.ErreurFichier):
         lire("m/2026-11-28/00/BTC_mark_price.parquet")
     assert X.jour_a_des_donnees(lire, "m", "mark_price", "BTC", D1) is True     # l'heure 00 illisible, la 06 repond
+
+
+
+# --------------------------------------------------------------------------- 1/12 : un affichage qu'on comprend
+
+def test_le_temps_restant_se_lit_comme_un_humain():
+    assert X.duree_lisible(None) == "?" and X.duree_lisible(42) == "42 s" and X.duree_lisible(12 * 60) == "12 min"
+    assert X.duree_lisible(3 * 3600 + 5 * 60) == "3 h 05" and X.duree_lisible(2 * 86400 + 4 * 3600) == "2 j 4 h"
+
+
+def test_la_progression_donne_pourcentage_debit_reste_et_ecrit_son_etat(tmp_path):
+    import io
+    horloge = iter(range(0, 10_000, 10))
+    sortie = io.StringIO()
+    etat = tmp_path / "ETAT.json"
+    suivi = X.Progression("ETAPE 3/3", 1000, "fichiers", etat=etat, horloge=lambda: next(horloge), sortie=sortie,
+                          en_direct=False)
+    for _ in range(4):
+        suivi.avancer(100, octets=1_000_000, detail="trades 2026-11-29")
+    suivi.terminer()
+    texte = sortie.getvalue()
+    assert "40.0 %" in texte and "400/1 000 fichiers" in texte and "reste ~" in texte and "trades 2026-11-29" in texte
+    e = json.loads(etat.read_text(encoding="utf-8"))
+    assert e["fait"] == 400 and e["total"] == 1000 and e["pourcentage"] == 40.0 and e["reste_s"] > 0
+
+
+def test_le_plan_saute_les_jours_deja_ecrits_et_les_symboles_hors_cotation(tmp_path):
+    cat = {"hyperliquid_futures": {"trades": ["BTC", "NEUF"], "mark_price": ["BTC", "NEUF"]}}
+    fen = {"hyperliquid_futures|BTC": ["2026-11-01", "2026-11-29"], "hyperliquid_futures|NEUF": ["2026-11-29", "2026-11-29"]}
+    (tmp_path / "hyperliquid_futures" / "mark_price").mkdir(parents=True)
+    (tmp_path / "hyperliquid_futures" / "mark_price" / "2026-11-29.zip").write_bytes(b"x")
+    plan = X.plan_des_jours(cat, fen, dt.date(2026, 11, 28), dt.date(2026, 11, 29), tmp_path)
+    assert [(ty, j, s) for _, ty, j, s in plan] == [
+        ("mark_price", "2026-11-28", ["BTC"]),                       # le 29 deja ecrit ; NEUF n'existait pas le 28
+        ("trades", "2026-11-29", ["BTC", "NEUF"]), ("trades", "2026-11-28", ["BTC"])]
