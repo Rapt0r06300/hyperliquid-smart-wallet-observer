@@ -90,6 +90,8 @@ class FusionRuntimeInput:
     # Optional authoritative evaluation clock. Replays/tests inject it; live
     # callers may omit it and fall back to the local wall clock.
     evaluation_time_ms: int | None = None
+    forward_receipt_root: str | Path | None = None
+    forward_candidate_binding: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +115,7 @@ class FusionRuntimeResult:
     external_profile_priority: tuple[dict[str, object], ...] = field(default_factory=tuple)
     funding_arb: dict[str, object] = field(default_factory=dict)
     external_profile_executions: tuple[ExternalProfileExecution, ...] = field(default_factory=tuple)
+    forward_observation_receipt: dict[str, object] | None = None
     external_profile_execution_summary: dict[str, object] = field(default_factory=dict)
     paper_only: bool = True
     real_execution: bool = False
@@ -236,6 +239,7 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
     # Si on ne lisait ses refus qu'a la fin, on perdrait ceux du moteur COPY -- justement ceux
     # qu'on veut rendre visibles. On les capture donc a la source.
     _refus_moteur_copy: tuple[str, ...] = ()
+    _forward_receipt: dict[str, object] | None = None
     paper_orders: list[PaperOrderResult] = []
     paper_order_strategy_ids: list[str] = []
     delta_neutral: list[DeltaNeutralPosition] = []
@@ -280,6 +284,21 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
             starting_cash_usdt=float(payload.current_equity),
             admission_floor_power=_adm_floor,
         )
+        if payload.forward_receipt_root is not None and paper_engine.decisions:
+            try:
+                from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+                    maybe_emit_direct_live_paper_receipt_for_runtime,
+                )
+                _forward_receipt = maybe_emit_direct_live_paper_receipt_for_runtime(
+                    payload.forward_receipt_root,
+                    paper_summary=paper_engine,
+                    observed_at_ms=conflict_context_ms,
+                    binding=payload.forward_candidate_binding,
+                    now_ms=evaluation_now_ms,
+                )
+            except Exception:
+                from hl_observer.ops.echec_silencieux import noter as _noter_echec
+                _noter_echec("hl_observer/strategies/fusion_runtime.py:forward_receipt")
         # Capture AVANT toute reassignation par le chemin distille (cf. plus bas).
         _refus_moteur_copy = tuple(paper_engine.refusal_reasons)
         # ---------------------------------------------------------------------------------
@@ -543,6 +562,7 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
         external_profile_executions=external_profile_executions,
         external_profile_execution_summary=summarize_external_profile_executions(external_profile_executions),
         funding_arb=funding_arb_payload,
+        forward_observation_receipt=_forward_receipt,
     )
 
 

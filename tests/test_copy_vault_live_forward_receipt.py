@@ -450,3 +450,79 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
     tampered_line = ledger_path.read_text(encoding="utf-8").replace("cand-exp", "cand-tampered")
     ledger_path.write_text(tampered_line, encoding="utf-8")
     assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=now_ms + 1_000) is False
+
+
+def test_fusion_runtime_auto_emits_direct_live_paper_receipt_from_active_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        load_active_forward_candidate_binding,
+        write_active_forward_candidate_binding,
+    )
+    from hl_observer.strategies.fusion_runtime import FusionRuntimeInput, PriceEvent, run_fusion_strategy_runtime
+
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    frozen_at_ms = now_ms - 60_000
+    obs_ts = now_ms - 2_000
+    engine_sha = local_lab._campaign_engine_source_sha256(local_lab._load_pipeline())
+
+    write_active_forward_candidate_binding(
+        tmp_path,
+        candidate_id="cand-runtime-1",
+        parameters_sha256=_sha("p-rt"),
+        engine_source_sha256=engine_sha,
+        campaign_config_sha256=_sha("c-rt"),
+        selection_digest=_sha("s-rt"),
+        source_asset_inventory_sha256=_sha("i-rt"),
+        source_catalog_sha256=_sha("k-rt"),
+        frozen_at_ms=frozen_at_ms,
+    )
+    assert load_active_forward_candidate_binding(tmp_path) is not None
+
+    monkeypatch.setattr(
+        "hl_observer.strategies.fusion_runtime.run_copy_votes_through_paper_engine",
+        lambda *args, **kwargs: _fake_paper_summary(),
+    )
+
+    votes = (
+        LeaderVote(wallet="0xaaa", coin="BTC", side="LONG", score=1.0, observed_at_ms=obs_ts),
+        LeaderVote(wallet="0xbbb", coin="BTC", side="LONG", score=1.0, observed_at_ms=obs_ts),
+    )
+    prices = (
+        PriceEvent(source="hyperliquid", coin="BTC", bid=95000.0, ask=95002.0, event_time_ms=obs_ts),
+    )
+
+    res = run_fusion_strategy_runtime(
+        FusionRuntimeInput(
+            session_id="live-forward-session-1",
+            leader_votes=votes,
+            price_events=prices,
+            funding_rows=(),
+            triangular_edges=(),
+            evaluation_time_ms=now_ms,
+            forward_receipt_root=tmp_path,
+        )
+    )
+    assert res.forward_observation_receipt is not None
+    assert res.forward_observation_receipt["candidate_id"] == "cand-runtime-1"
+    assert res.forward_observation_receipt["observation_mode"] == "DIRECT_LIVE_PAPER"
+    assert tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH).exists()
+
+    # Pre-freeze observation must fail closed without crashing the runtime
+    pre_ts = frozen_at_ms - 1_000
+    res_pre = run_fusion_strategy_runtime(
+        FusionRuntimeInput(
+            session_id="live-forward-session-pre",
+            leader_votes=(
+                LeaderVote(wallet="0xaaa", coin="BTC", side="LONG", score=1.0, observed_at_ms=pre_ts),
+            ),
+            price_events=(
+                PriceEvent(source="hyperliquid", coin="BTC", bid=95000.0, ask=95002.0, event_time_ms=pre_ts),
+            ),
+            funding_rows=(),
+            triangular_edges=(),
+            evaluation_time_ms=now_ms,
+            forward_receipt_root=tmp_path,
+        )
+    )
+    assert res_pre.forward_observation_receipt is None

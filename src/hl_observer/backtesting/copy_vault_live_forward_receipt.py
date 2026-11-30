@@ -389,12 +389,151 @@ def verify_direct_live_paper_receipt(
         return False
 
 
+
+ACTIVE_CANDIDATE_BINDING_RELPATH = ("runtime", "paper_forward", "ACTIVE_CANDIDATE_BINDING.json")
+ACTIVE_CANDIDATE_BINDING_SCHEMA = "hypersmart.copy_vault_live_forward_binding.v1"
+
+
+def write_active_forward_candidate_binding(
+    root: str | Path,
+    *,
+    candidate_id: str,
+    parameters_sha256: str,
+    engine_source_sha256: str,
+    campaign_config_sha256: str,
+    selection_digest: str,
+    source_asset_inventory_sha256: str,
+    source_catalog_sha256: str,
+    frozen_at_ms: int,
+    ttl_ms: int = 86_400_000,
+) -> Path:
+    """Atomically write the active frozen candidate binding for the live PAPER loop."""
+    import tempfile
+
+    base = Path(root)
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
+        raise ValueError("LIVE_FORWARD_CANDIDATE_ID_REQUIRED")
+    if not _is_strict_int(frozen_at_ms) or frozen_at_ms <= 0:
+        raise ValueError("LIVE_FORWARD_FROZEN_AT_MS_INVALID")
+    if not _is_strict_int(ttl_ms) or ttl_ms <= 0:
+        raise ValueError("LIVE_FORWARD_TTL_MS_INVALID")
+    digests = {
+        "parameters_sha256": parameters_sha256,
+        "selection_digest": selection_digest,
+        "source_asset_inventory_sha256": source_asset_inventory_sha256,
+        "source_catalog_sha256": source_catalog_sha256,
+        "engine_source_sha256": engine_source_sha256,
+        "campaign_config_sha256": campaign_config_sha256,
+    }
+    for field_name, val in digests.items():
+        if not _is_sha256_hex(val):
+            raise ValueError(f"LIVE_FORWARD_DIGEST_INVALID:{field_name}")
+
+    binding_path = base.joinpath(*ACTIVE_CANDIDATE_BINDING_RELPATH)
+    if _has_symlink_component(base, (binding_path,)):
+        raise OSError("LIVE_FORWARD_BINDING_SYMLINKED")
+    binding_path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_symlink_component(base, (binding_path,)):
+        raise OSError("LIVE_FORWARD_BINDING_SYMLINKED")
+
+    payload: dict[str, Any] = {
+        "schema_version": ACTIVE_CANDIDATE_BINDING_SCHEMA,
+        "paper_read_only": True,
+        "real_execution": False,
+        "candidate_id": candidate_id.strip(),
+        "frozen_at_ms": frozen_at_ms,
+        "ttl_ms": ttl_ms,
+        **digests,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
+    fd, tmp_name = tempfile.mkstemp(prefix=".ACTIVE_CANDIDATE_BINDING.", suffix=".tmp", dir=binding_path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(encoded + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, binding_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    return binding_path
+
+
+def load_active_forward_candidate_binding(root: str | Path) -> dict[str, Any] | None:
+    """Read and validate ACTIVE_CANDIDATE_BINDING.json fail-closed."""
+    try:
+        base = Path(root)
+        binding_path = base.joinpath(*ACTIVE_CANDIDATE_BINDING_RELPATH)
+        if _has_symlink_component(base, (binding_path,)) or not binding_path.exists():
+            return None
+        parsed = json.loads(binding_path.read_text(encoding="utf-8"))
+        if not isinstance(parsed, Mapping):
+            return None
+        if (
+            parsed.get("schema_version") != ACTIVE_CANDIDATE_BINDING_SCHEMA
+            or parsed.get("paper_read_only") is not True
+            or parsed.get("real_execution") is not False
+            or not isinstance(parsed.get("candidate_id"), str)
+            or not parsed["candidate_id"].strip()
+            or not _is_strict_int(parsed.get("frozen_at_ms"))
+            or int(parsed["frozen_at_ms"]) <= 0
+            or not _is_strict_int(parsed.get("ttl_ms"))
+            or int(parsed["ttl_ms"]) <= 0
+        ):
+            return None
+        if any(not _is_sha256_hex(parsed.get(f)) for f in _REQUIRED_DIGEST_FIELDS):
+            return None
+        return dict(parsed)
+    except Exception:
+        return None
+
+
+def maybe_emit_direct_live_paper_receipt_for_runtime(
+    root: str | Path,
+    *,
+    paper_summary: FusionPaperEngineSummary,
+    observed_at_ms: int,
+    binding: Mapping[str, Any] | None = None,
+    now_ms: int | None = None,
+) -> dict[str, Any] | None:
+    """Emit a DIRECT_LIVE_PAPER receipt when a live PAPER runtime has an active frozen binding."""
+    if not getattr(paper_summary, "decisions", None):
+        return None
+    active = dict(binding) if isinstance(binding, Mapping) else load_active_forward_candidate_binding(root)
+    if not active:
+        return None
+    return emit_direct_live_paper_receipt(
+        root,
+        candidate_id=str(active["candidate_id"]),
+        parameters_sha256=str(active["parameters_sha256"]),
+        engine_source_sha256=str(active["engine_source_sha256"]),
+        campaign_config_sha256=str(active["campaign_config_sha256"]),
+        selection_digest=str(active["selection_digest"]),
+        source_asset_inventory_sha256=str(active["source_asset_inventory_sha256"]),
+        source_catalog_sha256=str(active["source_catalog_sha256"]),
+        frozen_at_ms=int(active["frozen_at_ms"]),
+        paper_summary=paper_summary,
+        observation_timestamps_ms=(int(observed_at_ms),),
+        ttl_ms=int(active.get("ttl_ms", 86_400_000)),
+        now_ms=now_ms,
+    )
+
+
 __all__ = [
+    "ACTIVE_CANDIDATE_BINDING_RELPATH",
+    "ACTIVE_CANDIDATE_BINDING_SCHEMA",
     "LIVE_FORWARD_LEDGER_ENTRY_SCHEMA",
     "LIVE_FORWARD_LEDGER_RELPATH",
     "LIVE_FORWARD_OBSERVATION_MODE",
     "LIVE_FORWARD_RECEIPT_SCHEMA",
     "LIVE_FORWARD_SOURCE",
     "emit_direct_live_paper_receipt",
+    "load_active_forward_candidate_binding",
+    "maybe_emit_direct_live_paper_receipt_for_runtime",
     "verify_direct_live_paper_receipt",
+    "write_active_forward_candidate_binding",
 ]
