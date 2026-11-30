@@ -86,6 +86,9 @@ def test_sans_place_on_bascule_en_SCEAU_SEUL_au_lieu_de_refuser(tmp_path, monkey
     contrat = _unpack_report_contract(publie)
     assert contrat["unpack_certified"] is True
     assert contrat["unpack_complete"] is False
+    assert contrat["unpack_unpacked_shards"] == 0
+    assert contrat["unpack_scope_shards"] == 1
+    assert contrat["unpack_streamable_shards"] == 1
     assert "ALINA_UNPACK_SEAL_ONLY_FALLBACK" in capsys.readouterr().err
 
 
@@ -227,9 +230,62 @@ def test_copy_vault_only_unpack_ignores_and_preserves_other_safe_families(tmp_pa
     assert report["selection_scope"] == "COPY_VAULT_ONLY"
     assert report["selection_families"] == ["copy_vault_fills"]
     assert report["certified_shards"] == 1
+    assert report["unpack_scope_shards"] == 1
+    assert report["unpacked_shards"] == 1
+    assert report["streamable_shards"] == 1
     assert (tmp_path / "usable" / "unpacked" / "cv-release" / "cv.jsonl").is_file()
     assert not (tmp_path / "usable" / "unpacked" / "other-release" / "trades.jsonl").exists()
     assert unrelated.is_file()
+
+
+def test_full_jsonl_reports_copy_vault_subset_without_claiming_all_safe_was_unpacked(tmp_path):
+    entries = []
+    for dataset_id, family in (
+        ("cv-fill", "copy_vault_fills"),
+        ("cv-l2", "copy_vault_l2"),
+        ("context-trades", "trades"),
+    ):
+        source = tmp_path / "usable" / "shards" / "release-mixed" / f"{dataset_id}.jsonl.gz"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        canonical_windows_io_path(source).write_bytes(
+            gzip.compress((json.dumps({"id": dataset_id}) + "\n").encode(), mtime=0)
+        )
+        entries.append((source, dataset_id, family))
+
+    index = tmp_path / "catalog" / "DATA_INDEX.json"
+    index.parent.mkdir(parents=True)
+    rows = [{
+        "dataset_id": dataset_id,
+        "family": family,
+        "release_tag": source.parent.name,
+        "release_asset": source.name,
+        "quality_status": "SAFE",
+        "replay_compatible": True,
+        "sha256": hashlib.sha256(canonical_windows_io_path(source).read_bytes()).hexdigest(),
+        "bytes": canonical_windows_io_path(source).stat().st_size,
+    } for source, dataset_id, family in entries]
+    canonical_windows_io_path(index).write_text(json.dumps({"schema": "alina.data_index.v2", "shards": rows}))
+    canonical_windows_io_path(tmp_path / "RESTORE_REPORT.json").write_text(json.dumps({
+        "status": "REPLAY_READY_COMPLETE",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "classification": {"materialization_complete": True, "usable_shards": 3},
+        "catalog_verification": {"source_index_sha256": _digest(tmp_path)},
+    }))
+
+    report = _expand(tmp_path)
+    from tools.sync_complete_clone import _unpack_report_contract
+
+    contract = _unpack_report_contract(report)
+    assert report["status"] == "SAFE_UNPACK_COMPLETE"
+    assert report["selection_scope"] == "ALL_SAFE_REPLAYABLE"
+    assert report["unpack_scope"] == "COPY_VAULT_ONLY"
+    assert report["certified_shards"] == 3
+    assert report["unpack_scope_shards"] == 2
+    assert report["unpacked_shards"] == 2
+    assert report["streamable_shards"] == 2
+    assert contract["unpack_certified"] is True
+    assert contract["unpack_scope_complete"] is True
+    assert contract["unpack_complete"] is False
 
 
 def test_unpack_binds_report_to_exact_restore_receipt_bytes(tmp_path):

@@ -394,12 +394,21 @@ def test_unpack_contract_distinguishes_seal_from_physical_jsonl():
     seal_only = module._unpack_report_contract({
         "status": "SAFE_SEAL_CERTIFICATION_COMPLETE",
         "mode": "SEAL_ONLY",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "COPY_VAULT_ONLY",
+        "certified_shards": 100,
+        "unpack_scope_shards": 5,
+        "unpacked_shards": 0,
+        "streamable_shards": 5,
         "physical_jsonl_available": False,
         "streamable_gzip_available": True,
         "replay_read_mode": "GZIP_STREAM",
     })
     assert seal_only["unpack_certified"] is True
     assert seal_only["unpack_complete"] is False
+    assert seal_only["unpack_scope_complete"] is False
+    assert seal_only["unpack_unpacked_shards"] == 0
+    assert seal_only["unpack_streamable_shards"] == 5
     assert seal_only["unpack_physical_jsonl_available"] is False
     assert seal_only["unpack_streamable_gzip_available"] is True
     assert seal_only["unpack_read_mode"] == "GZIP_STREAM"
@@ -407,13 +416,60 @@ def test_unpack_contract_distinguishes_seal_from_physical_jsonl():
     full = module._unpack_report_contract({
         "status": "SAFE_UNPACK_COMPLETE",
         "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
+        "certified_shards": 3,
+        "unpack_scope_shards": 3,
+        "unpacked_shards": 3,
+        "streamable_shards": 3,
         "physical_jsonl_available": True,
         "streamable_gzip_available": True,
         "replay_read_mode": "JSONL",
     })
     assert full["unpack_certified"] is True
     assert full["unpack_complete"] is True
+    assert full["unpack_scope_complete"] is True
     assert full["unpack_physical_jsonl_available"] is True
+
+
+def test_unpack_contract_reports_active_scope_without_claiming_full_corpus_materialization():
+    contract = _module()._unpack_report_contract({
+        "status": "SAFE_UNPACK_COMPLETE",
+        "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "COPY_VAULT_ONLY",
+        "certified_shards": 1_792_577,
+        "unpack_scope_shards": 15_456,
+        "unpacked_shards": 15_456,
+        "streamable_shards": 15_456,
+        "physical_jsonl_available": True,
+        "streamable_gzip_available": True,
+        "replay_read_mode": "JSONL",
+    })
+
+    assert contract["unpack_certified"] is True
+    assert contract["unpack_scope_complete"] is True
+    assert contract["unpack_complete"] is False
+
+
+def test_unpack_contract_rejects_physically_complete_flag_with_missing_shards():
+    contract = _module()._unpack_report_contract({
+        "status": "SAFE_UNPACK_COMPLETE",
+        "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
+        "certified_shards": 10,
+        "unpack_scope_shards": 10,
+        "unpacked_shards": 9,
+        "streamable_shards": 10,
+        "physical_jsonl_available": True,
+        "streamable_gzip_available": True,
+        "replay_read_mode": "JSONL",
+    })
+
+    assert contract["unpack_certified"] is False
+    assert contract["unpack_scope_complete"] is False
+    assert contract["unpack_complete"] is False
 
 
 def test_unpack_contract_rejects_in_progress_report():

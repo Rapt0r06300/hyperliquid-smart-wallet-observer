@@ -192,11 +192,15 @@ def _corpus(
     (recovery / "UNPACK_REPORT.json").write_text(json.dumps({
         "status": "SAFE_UNPACK_COMPLETE",
         "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
         "physical_jsonl_available": True,
         "streamable_gzip_available": True,
         "replay_read_mode": "JSONL",
         "certified_shards": len(envelopes),
+        "unpack_scope_shards": len(envelopes),
         "unpacked_shards": len(envelopes),
+        "streamable_shards": len(envelopes),
         "catalog_index_sha256": catalog,
         "restore_report_sha256": _sha(restore_path.read_bytes()),
     }), encoding="utf-8")
@@ -356,8 +360,11 @@ def test_copy_vault_scope_keeps_only_active_registry_rows_in_memory(
     unpack_path = recovery / "UNPACK_REPORT.json"
     unpack = json.loads(unpack_path.read_text(encoding="utf-8"))
     unpack.update({
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
         "unpack_scope": "COPY_VAULT_ONLY",
+        "unpack_scope_shards": 2,
         "unpacked_shards": 2,
+        "streamable_shards": 2,
     })
     unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
 
@@ -855,7 +862,13 @@ def _perimetre_copy_vault(tmp_path: Path, monkeypatch, unpacked_shards: int) -> 
 
     recovery = _corpus(tmp_path, [_envelope("copy_vault_fills"), _envelope("copy_vault_l2"), _envelope("copy_vault_fills")])
     rapport = json.loads((recovery / "UNPACK_REPORT.json").read_text())
-    rapport.update({"unpack_scope": "COPY_VAULT_ONLY", "unpacked_shards": unpacked_shards})
+    rapport.update({
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "COPY_VAULT_ONLY",
+        "unpack_scope_shards": 2,
+        "unpacked_shards": unpacked_shards,
+        "streamable_shards": 2,
+    })
     (recovery / "UNPACK_REPORT.json").write_text(json.dumps(rapport), encoding="utf-8")
     actifs = {}
     for n, family in ((0, "copy_vault_fills"), (1, "copy_vault_l2")):
