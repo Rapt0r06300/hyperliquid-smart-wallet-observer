@@ -186,9 +186,24 @@ compressed-byte seal. `SAFE_UNPACK_COMPLETE` is valid only with
 `SAFE_SEAL_CERTIFICATION_COMPLETE` mode is valid only with
 `physical_jsonl_available=false`, `streamable_gzip_available=true` and
 `replay_read_mode=GZIP_STREAM`. A seal certifies the compressed source and its
-JSONL digest; it never claims that JSONL files exist on disk. Consumers must
-use `unpack_certified` for either admissible proof and `unpack_complete` only
-for physical JSONL availability.
+JSONL digest; it never claims that JSONL files exist on disk. `UNPACK_REPORT`
+must bind `selection_scope` and `certified_shards` to the complete SHA-bound
+restore selection, and separately declare `unpack_scope`,
+`unpack_scope_shards`, `unpacked_shards` (verified JSONL files physically
+present), and `streamable_shards` (verified compressed inputs readable by
+streaming). The counts must be internally consistent and non-empty; the
+consumer must also match `certified_shards` to the restore receipt. A
+Copy-Vault-only extraction may be complete for its active scope while leaving
+other SAFE families compressed. In that case `unpack_scope_complete=true`
+but `unpack_complete=false`; the latter is true only when every shard in the
+entire restored selection is physically materialized. `unpack_certified`
+accepts either a physically complete active scope or a verified streamable
+seal-only scope, never a stale or count-inconsistent receipt. Consumers require
+`schema=alina.safe_unpack_report.v1`; `SYNC_REPORT` must itself use
+`alina.main_sync.v1`, link the exact RESTORE/UNPACK byte hashes, catalog SHA,
+selected scope and normalized unpack counts. The ETA, recensement, Certificateur
+and Copy-Vault bridge fail closed on missing or stale links, schema mismatches,
+or disagreement between these receipts.
 
 The local Certificateur is an operator-triggered, single-pass tool, never a
 continuous collector. Collector campaigns and external-data import may stage

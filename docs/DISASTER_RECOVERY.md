@@ -231,9 +231,13 @@ Les JSONL se trouvent dans `runtime/recovery/full/usable/unpacked/`.
 Les fichiers compressés sont conservés. L'espace brut peut être de plusieurs
 **téraoctets**. Si le disque est insuffisant, le moteur bascule explicitement
 en `SAFE_SEAL_CERTIFICATION_COMPLETE` : les archives SAFE restent vérifiées et
-le pont les lit en streaming `GZIP_STREAM`, mais aucun JSONL physique n'est
-annoncé. Seul `SAFE_UNPACK_COMPLETE` avec `physical_jsonl_available=true`
-certifie une décompression physique. Dans les deux cas, les résultats
+le pont lit le périmètre en streaming `GZIP_STREAM`. Des JSONL vérifiés d'un
+passage antérieur peuvent subsister partiellement; `physical_jsonl_available=false`
+signifie que tout le périmètre déclaré n'est pas matérialisé. Seul
+`SAFE_UNPACK_COMPLETE` avec `physical_jsonl_available=true` certifie la
+matérialisation physique complète du périmètre. `unpack_complete` signifie que
+toute la sélection SAFE restaurée est physiquement matérialisée;
+`unpack_scope_complete` ne porte que sur le périmètre déballé. Dans les deux cas, les résultats
 économiques restent non prouvés tant qu'un replay paper causal complet ne les
 valide pas.
 

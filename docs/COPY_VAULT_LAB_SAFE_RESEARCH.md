@@ -55,11 +55,14 @@ runtime/recovery/full/usable/unpacked/<release_tag>/<dataset_id>.jsonl
 runtime/recovery/full/usable/unpacked/<release_tag>/<dataset_id>.jsonl.alina.json
 ```
 
-Si `UNPACK_REPORT.json` porte `SAFE_SEAL_CERTIFICATION_COMPLETE`, le JSONL
-physique n'existe volontairement pas : `physical_jsonl_available=false` et le
-pont doit lire l'archive certifiée en `GZIP_STREAM`. La présence d'un sceau ne
-doit jamais être interprétée comme une décompression complète ; cette dernière
-est réservée à `SAFE_UNPACK_COMPLETE` avec `replay_read_mode=JSONL`.
+Si `UNPACK_REPORT.json` porte `SAFE_SEAL_CERTIFICATION_COMPLETE`, le périmètre
+n'est pas entièrement matérialisé en JSONL : `physical_jsonl_available=false`
+et le pont lit tous ses shards depuis les archives certifiées en `GZIP_STREAM`.
+Des JSONL vérifiés d'un passage antérieur peuvent subsister; ils ne remplacent
+pas le flux gzip et ne sont pas comptés comme décompression complète. `FULL_JSONL`
+avec `replay_read_mode=JSONL` signifie que le périmètre déclaré est matérialisé;
+`unpack_complete` exige en plus que toute la sélection SAFE restaurée soit
+physiquement disponible.
 
 The bridge checks the final catalog SHA on restore, unpack and the active
 SQLite registry; exact active shard count; registered compressed stat and

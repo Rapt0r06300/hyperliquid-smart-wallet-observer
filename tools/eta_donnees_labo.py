@@ -757,18 +757,26 @@ def lire_sources_alinasync(racine: Path) -> dict:
         "repository": None,
         "catalog_sha256": None,
         "current_catalog_sha256": None,
+        "restore_report_sha256": None,
         "selection_scope": None,
         "families": [],
         "unpack_status": "INCONNU",
         "unpack_mode": "INCONNU",
         "unpack_certified": False,
+        "unpack_complete": False,
+        "unpack_scope_complete": False,
         "unpack_physical_jsonl_available": False,
         "unpack_streamable_gzip_available": False,
         "unpack_read_mode": None,
+        "unpack_scope": None,
         "certified_shards": None,
         "reported_certified_shards": None,
         "unpacked_shards": None,
         "reported_unpacked_shards": None,
+        "unpack_scope_shards": None,
+        "reported_unpack_scope_shards": None,
+        "streamable_shards": None,
+        "reported_streamable_shards": None,
         "unpack_issue": "REPORT_ABSENT",
         "sync_status": "INCONNU",
         "sync_report_status": None,
@@ -804,7 +812,8 @@ def lire_sources_alinasync(racine: Path) -> dict:
             ):
                 return _RESTORE_REPORT_CACHE[2]
 
-            charge = json.loads(chemin.read_text(encoding="utf-8"))
+            raw = chemin.read_bytes()
+            charge = json.loads(raw.decode("utf-8"))
             apres = chemin.stat()
             signature_apres = (
                 int(apres.st_dev),
@@ -826,6 +835,7 @@ def lire_sources_alinasync(racine: Path) -> dict:
                 "repository": charge.get("repository"),
                 "selection_scope": charge.get("selection_scope"),
                 "source_inventory_sha256": charge.get("source_inventory_sha256"),
+                "restore_report_sha256": hashlib.sha256(raw).hexdigest(),
             }
         else:
             resume = {
@@ -833,6 +843,7 @@ def lire_sources_alinasync(racine: Path) -> dict:
                 "repository": charge.get("repository"),
                 "selection_scope": charge.get("selection_scope"),
                 "source_inventory_sha256": charge.get("source_inventory_sha256"),
+                "restore_report_sha256": hashlib.sha256(raw).hexdigest(),
                 "classification": {
                     key: classification.get(key)
                     for key in (
@@ -869,6 +880,30 @@ def lire_sources_alinasync(racine: Path) -> dict:
         except (OSError, ValueError, UnicodeDecodeError):
             return None
         return charge if isinstance(charge, dict) else None
+
+    def charger_avec_sha(nom: str, parent: Path) -> tuple[dict, str] | None:
+        """Read one small receipt as stable bytes and return its exact SHA-256."""
+        chemin = parent / nom
+        try:
+            if chemin.is_symlink() or not chemin.is_file():
+                return None
+            avant = chemin.stat()
+            brut = chemin.read_bytes()
+            apres = chemin.stat()
+            identite_avant = (
+                avant.st_dev, getattr(avant, "st_ino", 0), avant.st_size,
+                avant.st_mtime_ns, avant.st_ctime_ns,
+            )
+            identite_apres = (
+                apres.st_dev, getattr(apres, "st_ino", 0), apres.st_size,
+                apres.st_mtime_ns, apres.st_ctime_ns,
+            )
+            charge = json.loads(brut.decode("utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            return None
+        if identite_avant != identite_apres or not isinstance(charge, dict):
+            return None
+        return charge, hashlib.sha256(brut).hexdigest()
 
     index_path = Path(racine) / "catalog" / "DATA_INDEX.json"
     try:
@@ -945,8 +980,17 @@ def lire_sources_alinasync(racine: Path) -> dict:
                 if isinstance(families, list):
                     resultat["families"] = [str(f) for f in families if str(f).strip()]
 
-    unpack = charger("UNPACK_REPORT.json")
+    unpack_recu = charger_avec_sha("UNPACK_REPORT.json", dossier)
+    unpack = unpack_recu[0] if unpack_recu else None
+    sync_recu = charger_avec_sha("SYNC_REPORT.json", dossier)
+    sync = sync_recu[0] if sync_recu else None
     if unpack is not None:
+        from hl_observer.datasets.alina_unpack_contract import (
+            sync_report_matches_alinasync_chain,
+            unpack_report_contract,
+        )
+
+        contrat = unpack_report_contract(unpack)
         resultat["unpack_status"] = str(unpack.get("status") or "INCONNU")
         resultat["unpack_mode"] = str(unpack.get("mode") or "INCONNU")
         resultat["unpack_physical_jsonl_available"] = (
@@ -956,6 +1000,9 @@ def lire_sources_alinasync(racine: Path) -> dict:
             unpack.get("streamable_gzip_available") is True
         )
         resultat["unpack_read_mode"] = unpack.get("replay_read_mode")
+        resultat["unpack_scope"] = contrat["unpack_scope"]
+        resultat["unpack_complete"] = contrat["unpack_complete"] is True
+        resultat["unpack_scope_complete"] = contrat["unpack_scope_complete"] is True
         unpack_sha = unpack.get("catalog_index_sha256")
         catalog_bound = (
             isinstance(resultat["catalog_sha256"], str)
@@ -963,26 +1010,38 @@ def lire_sources_alinasync(racine: Path) -> dict:
             and unpack_sha == resultat["current_catalog_sha256"]
             and resultat["restore_issue"] is None
         )
-        physical = (
-            unpack.get("status") == "SAFE_UNPACK_COMPLETE"
-            and resultat["unpack_mode"] == "FULL_JSONL"
-            and resultat["unpack_physical_jsonl_available"]
-            and resultat["unpack_read_mode"] == "JSONL"
+        restore_sha = restore.get("restore_report_sha256") if restore else None
+        sync_ok = sync_report_matches_alinasync_chain(
+            sync,
+            restore,
+            unpack,
+            restore_sha256=restore_sha or "",
+            unpack_sha256=unpack_recu[1],
+            catalog_sha256=str(resultat["current_catalog_sha256"] or ""),
         )
-        seal_only = (
-            unpack.get("status") == "SAFE_SEAL_CERTIFICATION_COMPLETE"
-            and resultat["unpack_mode"] == "SEAL_ONLY"
-            and not resultat["unpack_physical_jsonl_available"]
-            and resultat["unpack_streamable_gzip_available"]
-            and resultat["unpack_read_mode"] == "GZIP_STREAM"
+        restore_scope = resultat.get("selection_scope")
+        expected_certified = resultat.get("safe_shards")
+        valid_binding = (
+            sync is not None
+            and unpack.get("restore_report_sha256") == restore_sha
+            and contrat["unpack_selection_scope"] == restore_scope
+            and sync.get("selection_scope") == restore_scope
+            and contrat["unpack_certified_shards"] == expected_certified
+            and contrat["unpack_certified"] is True
         )
-        resultat["unpack_certified"] = catalog_bound and (physical or seal_only)
-        resultat["unpack_verified"] = catalog_bound and physical
+        resultat["unpack_certified"] = catalog_bound and sync_ok and valid_binding
+        resultat["unpack_verified"] = (
+            resultat["unpack_certified"] and contrat["unpack_scope_complete"] is True
+        )
         if not catalog_bound:
             resultat["unpack_issue"] = (
                 resultat["restore_issue"] or "CATALOG_SHA_MISMATCH"
             )
-        elif not (physical or seal_only):
+        elif not valid_binding:
+            resultat["unpack_issue"] = "UNPACK_RECEIPT_OR_COUNTS_MISMATCH"
+        elif not sync_ok:
+            resultat["unpack_issue"] = "SYNC_RECEIPT_MISSING_STALE_OR_INCONSISTENT"
+        elif not contrat["unpack_certified"]:
             resultat["unpack_issue"] = "UNPACK_CONTRACT_INCONSISTENT"
         else:
             resultat["unpack_issue"] = None
@@ -995,10 +1054,19 @@ def lire_sources_alinasync(racine: Path) -> dict:
         unpacked = unpack.get("unpacked_shards")
         if type(unpacked) is int and unpacked >= 0:
             resultat["reported_unpacked_shards"] = unpacked
+            scope_shards = unpack.get("unpack_scope_shards")
+            streamable_shards = unpack.get("streamable_shards")
+            if type(scope_shards) is int and scope_shards >= 0:
+                resultat["reported_unpack_scope_shards"] = scope_shards
+                if resultat["unpack_certified"]:
+                    resultat["unpack_scope_shards"] = scope_shards
+            if type(streamable_shards) is int and streamable_shards >= 0:
+                resultat["reported_streamable_shards"] = streamable_shards
+                if resultat["unpack_certified"]:
+                    resultat["streamable_shards"] = streamable_shards
             if resultat["unpack_verified"]:
                 resultat["unpacked_shards"] = unpacked
 
-    sync = charger("SYNC_REPORT.json")
     if sync is not None:
         resultat["sync_status"] = str(sync.get("status") or "INCONNU")
         resultat["sync_report_status"] = sync.get("restore_report_status")

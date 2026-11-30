@@ -333,10 +333,10 @@ def test_successful_sync_writes_valid_sha_bound_checkpoint(monkeypatch, tmp_path
         "source_inventory_sha256": "c" * 64,
         "catalog_verification": {"source_index_sha256": catalog_sha},
         "classification": {
-            "expected_usable_shards": 0,
-            "usable_shards": 0,
-            "expected_usable_bytes": 0,
-            "usable_bytes": 0,
+            "expected_usable_shards": 1,
+        "usable_shards": 1,
+            "expected_usable_bytes": 1,
+        "usable_bytes": 1,
             "materialization_complete": True,
             "failures": [],
             "safe_shard_database": str(report_dir / "SAFE_SHARDS.sqlite3"),
@@ -350,13 +350,22 @@ def test_successful_sync_writes_valid_sha_bound_checkpoint(monkeypatch, tmp_path
         return 0
     monkeypatch.setattr(module, "restore_published", fresh_restore)
 
+    mismatch_unpack_count = False
+
     def fake_unpack(destination, *, catalog_sha256, catalog_path):
         restore_sha = hashlib.sha256((destination / "RESTORE_REPORT.json").read_bytes()).hexdigest()
+        count = 2 if mismatch_unpack_count else 1
         result = {
             "schema": "alina.safe_unpack_report.v1",
             "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
             "catalog_index_sha256": catalog_sha256,
             "restore_report_sha256": restore_sha,
+            "selection_scope": "ALL_SAFE_REPLAYABLE",
+            "unpack_scope": "ALL_SAFE_REPLAYABLE",
+            "certified_shards": count,
+            "unpack_scope_shards": count,
+            "unpacked_shards": count,
+            "streamable_shards": count,
             "physical_jsonl_available": True,
             "streamable_gzip_available": True,
             "replay_read_mode": "JSONL",
@@ -382,16 +391,25 @@ def test_successful_sync_writes_valid_sha_bound_checkpoint(monkeypatch, tmp_path
     assert result["source_inventory_sha256"] == "c" * 64
     assert result["catalog_index_sha256"] == catalog_sha
     assert result["safe_shard_database"] == "SAFE_SHARDS.sqlite3"
-    assert result["safe_replayable_shards"] == 0
-    assert result["safe_backtestable_shards"] == 0
+    assert result["safe_replayable_shards"] == 1
+    assert result["safe_backtestable_shards"] == 1
     assert result["registry_reused_shards"] == 7
     assert result["registry_recorded_shards"] == 3
+
+    mismatch_unpack_count = True
+    assert module.main(["--download-safe", "--unpack-safe"]) == 3
+    rejected = json.loads(path.read_text(encoding="utf-8"))
+    assert rejected["status"] == "RESTORE_INCOMPLETE"
+    assert rejected["unpack_certified"] is False
+    assert rejected["unpack_report"] is None
+    assert "do not match the SHA-bound SAFE restore" in rejected["report_validation_error"]
 
 
 def test_unpack_contract_distinguishes_seal_from_physical_jsonl():
     module = _module()
 
     seal_only = module._unpack_report_contract({
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_SEAL_CERTIFICATION_COMPLETE",
         "mode": "SEAL_ONLY",
         "selection_scope": "ALL_SAFE_REPLAYABLE",
@@ -414,6 +432,7 @@ def test_unpack_contract_distinguishes_seal_from_physical_jsonl():
     assert seal_only["unpack_read_mode"] == "GZIP_STREAM"
 
     full = module._unpack_report_contract({
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_UNPACK_COMPLETE",
         "mode": "FULL_JSONL",
         "selection_scope": "ALL_SAFE_REPLAYABLE",
@@ -434,6 +453,7 @@ def test_unpack_contract_distinguishes_seal_from_physical_jsonl():
 
 def test_unpack_contract_reports_active_scope_without_claiming_full_corpus_materialization():
     contract = _module()._unpack_report_contract({
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_UNPACK_COMPLETE",
         "mode": "FULL_JSONL",
         "selection_scope": "ALL_SAFE_REPLAYABLE",
@@ -481,6 +501,26 @@ def test_unpack_contract_rejects_in_progress_report():
     })
     assert report["unpack_certified"] is False
     assert report["unpack_complete"] is False
+
+
+def test_unpack_contract_rejects_missing_or_unknown_schema():
+    module = _module()
+    report = {
+        "status": "SAFE_SEAL_CERTIFICATION_COMPLETE",
+        "mode": "SEAL_ONLY",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
+        "certified_shards": 1,
+        "unpack_scope_shards": 1,
+        "unpacked_shards": 0,
+        "streamable_shards": 1,
+        "physical_jsonl_available": False,
+        "streamable_gzip_available": True,
+        "replay_read_mode": "GZIP_STREAM",
+    }
+    assert module._unpack_report_contract(report)["unpack_certified"] is False
+    report["schema"] = "alina.safe_unpack_report.v0"
+    assert module._unpack_report_contract(report)["unpack_certified"] is False
 
 
 @pytest.mark.parametrize(

@@ -183,6 +183,8 @@ def _corpus(
     restore_path.write_text(json.dumps({
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
         "status": "REPLAY_READY_COMPLETE",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "source_inventory_sha256": "c" * 64,
         "catalog_verification": {"source_index_sha256": catalog},
         "classification": {
             "materialization_complete": True, "usable_shards": len(envelopes),
@@ -190,6 +192,7 @@ def _corpus(
         },
     }), encoding="utf-8")
     (recovery / "UNPACK_REPORT.json").write_text(json.dumps({
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_UNPACK_COMPLETE",
         "mode": "FULL_JSONL",
         "selection_scope": "ALL_SAFE_REPLAYABLE",
@@ -204,7 +207,34 @@ def _corpus(
         "catalog_index_sha256": catalog,
         "restore_report_sha256": _sha(restore_path.read_bytes()),
     }), encoding="utf-8")
+    _write_sync_report(recovery)
     return recovery
+
+
+def _write_sync_report(recovery: Path) -> None:
+    from hl_observer.datasets.alina_unpack_contract import unpack_report_contract
+
+    restore_bytes = (recovery / "RESTORE_REPORT.json").read_bytes()
+    unpack_bytes = (recovery / "UNPACK_REPORT.json").read_bytes()
+    restore = json.loads(restore_bytes)
+    unpack = json.loads(unpack_bytes)
+    sync = {
+        "schema": "alina.main_sync.v1",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "branch": "main", "status": "REPLAY_READY_COMPLETE",
+        "restore_report_status": "REPLAY_READY_COMPLETE",
+        "restore_report": "RESTORE_REPORT.json",
+        "restore_report_sha256": _sha(restore_bytes),
+        "source_inventory_sha256": restore["source_inventory_sha256"],
+        "catalog_index_sha256": restore["catalog_verification"]["source_index_sha256"],
+        "selection_scope": restore["selection_scope"],
+        "safe_replayable_shards": restore["classification"]["usable_shards"],
+        "unpack_requested": True,
+        "unpack_report": "UNPACK_REPORT.json",
+        "unpack_report_sha256": _sha(unpack_bytes),
+        **unpack_report_contract(unpack),
+    }
+    (recovery / "SYNC_REPORT.json").write_text(json.dumps(sync), encoding="utf-8")
 
 
 def test_bridge_rejects_restore_receipt_changed_after_unpack(tmp_path: Path) -> None:
@@ -213,6 +243,17 @@ def test_bridge_rejects_restore_receipt_changed_after_unpack(tmp_path: Path) -> 
     # Même sens JSON et même SHA catalogue, mais l'identité des octets a changé.
     restore.write_text(json.dumps(json.loads(restore.read_text()) | {"extra": "changed"}), encoding="utf-8")
     with pytest.raises(SafeBridgeError, match="restoration and extraction are not certified"):
+        build_safe_copy_workspace(tmp_path)
+
+
+def test_bridge_rejects_stale_sync_receipt_even_when_unpack_is_valid(tmp_path: Path) -> None:
+    recovery = _corpus(tmp_path, [_envelope("copy_vault_fills")])
+    sync_path = recovery / "SYNC_REPORT.json"
+    sync = json.loads(sync_path.read_text(encoding="utf-8"))
+    sync["unpack_unpacked_shards"] = 0
+    sync_path.write_text(json.dumps(sync), encoding="utf-8")
+
+    with pytest.raises(SafeBridgeError, match="SYNC_REPORT is missing, stale or inconsistent"):
         build_safe_copy_workspace(tmp_path)
 
 
@@ -297,8 +338,10 @@ def test_bridge_streams_seal_only_archives_without_claiming_physical_unpack(
         "physical_jsonl_available": False,
         "streamable_gzip_available": True,
         "replay_read_mode": "GZIP_STREAM",
+        "unpacked_shards": 0,
     })
     report_path.write_text(json.dumps(report), encoding="utf-8")
+    _write_sync_report(recovery)
     for plain in (recovery / "usable" / "unpacked" / "test-release").glob("*.jsonl"):
         plain.unlink()
 
@@ -367,6 +410,7 @@ def test_copy_vault_scope_keeps_only_active_registry_rows_in_memory(
         "streamable_shards": 2,
     })
     unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
+    _write_sync_report(recovery)
 
     shard_paths = sorted((recovery / "usable" / "shards" / "test-release").glob("*.gz"))
     active = {
@@ -870,6 +914,7 @@ def _perimetre_copy_vault(tmp_path: Path, monkeypatch, unpacked_shards: int) -> 
         "streamable_shards": 2,
     })
     (recovery / "UNPACK_REPORT.json").write_text(json.dumps(rapport), encoding="utf-8")
+    _write_sync_report(recovery)
     actifs = {}
     for n, family in ((0, "copy_vault_fills"), (1, "copy_vault_l2")):
         archive = recovery / "usable" / "shards" / "test-release" / f"safe-{n}.jsonl.gz"

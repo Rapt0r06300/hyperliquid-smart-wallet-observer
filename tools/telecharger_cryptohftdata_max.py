@@ -212,15 +212,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reserve-go", type=float, default=120.0)
     ap.add_argument("--parallele", type=int, default=8)
     ap.add_argument("--plan", action="store_true", help="affiche le plan (liste publique des symboles seulement), ne telecharge rien")
+    ap.add_argument("--hors-ligne", action="store_true", help="avec --plan : relit le catalogue deja enregistre, aucun reseau")
     a = ap.parse_args(argv)
     root = Path(a.root)
     dossier = root / BRUT
     dossier.mkdir(parents=True, exist_ok=True)
     debut = dt.date.fromisoformat(a.debut)
     fin = dt.date.fromisoformat(a.fin) if a.fin else (dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1))
-    cat = catalogue()
-    (dossier / "CATALOGUE_SYMBOLES.json").write_bytes(json.dumps({"lu_a": time.time(), "marches": cat}, ensure_ascii=False,
-                                                                 indent=1).encode("utf-8"))
+    cat_p = dossier / "CATALOGUE_SYMBOLES.json"
+    if a.hors_ligne:
+        if not cat_p.is_file():
+            print("catalogue absent : lancer une fois sans --hors-ligne", flush=True)
+            return 0
+        cat = json.loads(cat_p.read_text(encoding="utf-8"))["marches"]
+    else:
+        cat = catalogue()
+        cat_p.write_bytes(json.dumps({"lu_a": time.time(), "marches": cat}, ensure_ascii=False, indent=1).encode("utf-8"))
     jours = (fin - debut).days + 1
     print(f"Archive {debut} -> {fin} ({jours} jours). Types publies :", flush=True)
     for marche, types in cat.items():
@@ -254,9 +261,12 @@ def main(argv: list[str] | None = None) -> int:
             if a_faire:
                 print(f"Fenetres de cotation {marche} : {len(a_faire)} symbole(s) a situer (sondes sur {sonde})", flush=True)
             with ThreadPoolExecutor(max_workers=max(1, a.parallele)) as pool:
-                for s, f in zip(a_faire, pool.map(lambda s: fenetre_de_cotation(lire, marche, sonde, s, debut, fin), a_faire)):
+                for n, (s, f) in enumerate(zip(a_faire, pool.map(
+                        lambda s: fenetre_de_cotation(lire, marche, sonde, s, debut, fin), a_faire)), start=1):
                     fenetres[f"{marche}|{s}"] = f
-            fen_p.write_bytes(json.dumps(fenetres, ensure_ascii=False, indent=1).encode("utf-8"))
+                    if n % 20 == 0 or n == len(a_faire):            # au fil de l'eau : une coupure ne perd que 20 symboles
+                        fen_p.write_bytes(json.dumps(fenetres, ensure_ascii=False, indent=1).encode("utf-8"))
+                        print(f"  {marche} : {n}/{len(a_faire)} symboles situes", flush=True)
         total = sum(len(t) for t in cat.values()) * jours
         fait = 0
         for marche, types in cat.items():                       # 2) les jours, du plus recent au plus ancien

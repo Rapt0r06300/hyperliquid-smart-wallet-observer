@@ -70,6 +70,56 @@ def _ecrire_restore_courant(
     return digest, recovery
 
 
+def _ecrire_unpack_courant(
+    recovery: Path, catalog_sha: str, *, mode: str = "FULL_JSONL",
+    scope: str = "COPY_VAULT_ONLY", certified: int = 12,
+    unpack_scope_shards: int = 2, unpacked: int = 2,
+) -> dict:
+    import hl_observer.datasets.alina_unpack_contract as contract_module
+
+    restore_path = recovery / "RESTORE_REPORT.json"
+    restore_bytes = restore_path.read_bytes()
+    unpack = {
+        "schema": "alina.safe_unpack_report.v1",
+        "status": "SAFE_UNPACK_COMPLETE" if mode == "FULL_JSONL"
+            else "SAFE_SEAL_CERTIFICATION_COMPLETE",
+        "mode": mode,
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": scope,
+        "certified_shards": certified,
+        "unpack_scope_shards": unpack_scope_shards,
+        "unpacked_shards": unpacked,
+        "streamable_shards": unpack_scope_shards,
+        "physical_jsonl_available": mode == "FULL_JSONL",
+        "streamable_gzip_available": True,
+        "replay_read_mode": "JSONL" if mode == "FULL_JSONL" else "GZIP_STREAM",
+        "catalog_index_sha256": catalog_sha,
+        "restore_report_sha256": hashlib.sha256(restore_bytes).hexdigest(),
+    }
+    unpack_path = recovery / "UNPACK_REPORT.json"
+    unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
+    unpack_sha = hashlib.sha256(unpack_path.read_bytes()).hexdigest()
+    sync = {
+        "schema": "alina.main_sync.v1",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "branch": "main",
+        "status": "REPLAY_READY_COMPLETE",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "restore_report_status": "REPLAY_READY_COMPLETE",
+        "restore_report": "RESTORE_REPORT.json",
+        "restore_report_sha256": hashlib.sha256(restore_bytes).hexdigest(),
+        "source_inventory_sha256": json.loads(restore_bytes)["source_inventory_sha256"],
+        "catalog_index_sha256": catalog_sha,
+        "safe_replayable_shards": json.loads(restore_bytes)["classification"]["usable_shards"],
+        "unpack_requested": True,
+        "unpack_report": "UNPACK_REPORT.json",
+        "unpack_report_sha256": unpack_sha,
+        **contract_module.unpack_report_contract(unpack),
+    }
+    (recovery / "SYNC_REPORT.json").write_text(json.dumps(sync), encoding="utf-8")
+    return unpack
+
+
 def _cas(**ecarts):
     base = {
         "denses_acquis": 3, "requis": 6, "signaux_aujourdhui": 0,
@@ -262,19 +312,7 @@ def test_hypotheses_hors_scope_de_l_eta_sont_synchronisees_avec_le_planificateur
 
 def test_l_eta_lit_separement_alinasync_github_et_coffre(tmp_path):
     catalog_sha, recovery = _ecrire_restore_courant(tmp_path, release_assets=3)
-    (recovery / "UNPACK_REPORT.json").write_text(json.dumps({
-        "status": "SAFE_UNPACK_COMPLETE",
-        "mode": "FULL_JSONL",
-        "physical_jsonl_available": True,
-        "streamable_gzip_available": True,
-        "replay_read_mode": "JSONL",
-        "catalog_index_sha256": catalog_sha,
-        "certified_shards": 12,
-        "unpacked_shards": 2,
-    }), encoding="utf-8")
-    (recovery / "SYNC_REPORT.json").write_text(json.dumps({
-        "status": "REPLAY_READY_COMPLETE",
-    }), encoding="utf-8")
+    _ecrire_unpack_courant(recovery, catalog_sha)
     coffre = tmp_path / "runtime" / "coffre_certifie"
     coffre.mkdir(parents=True)
     (coffre / "COUVERTURE_PROJET.json").write_text(json.dumps({
@@ -288,12 +326,24 @@ def test_l_eta_lit_separement_alinasync_github_et_coffre(tmp_path):
     assert sources["restore_verified"] is True
     assert sources["safe_shards"] == 12
     assert sources["unpacked_shards"] == 2
+    assert sources["unpack_scope_complete"] is True
+    assert sources["unpack_complete"] is False
+    assert sources["unpack_scope_shards"] == 2
     assert sources["github_release_bound"] is True
     assert sources["coffre_genere_ms"] == 123_456
     assert "3 assets" in lignes
     assert "PARTIEL / À COMPLÉTER" in lignes
     assert "92.500 %" in lignes
     assert "ne deviennent des jours denses" in lignes
+
+    sync_path = recovery / "SYNC_REPORT.json"
+    sync = json.loads(sync_path.read_text(encoding="utf-8"))
+    sync["unpack_unpacked_shards"] = 1
+    sync_path.write_text(json.dumps(sync), encoding="utf-8")
+    stale = ETA.lire_sources_alinasync(tmp_path)
+    assert stale["unpack_certified"] is False
+    assert stale["unpack_verified"] is False
+    assert stale["unpack_issue"] == "SYNC_RECEIPT_MISSING_STALE_OR_INCONSISTENT"
 
 
 def test_coffre_scan_incomplet_est_affiche_explicitement(tmp_path):
@@ -367,22 +417,21 @@ def test_eta_affiche_les_magasins_hors_parcours_sans_certifier_100_pour_cent(tmp
     assert "zones parcourues 100.000 %" in lignes
     assert "CERTIFIÉ 100 %" not in lignes
 
-
 def test_eta_ne_reparse_pas_le_gros_recu_restore_inchange_et_invalide_les_modifs(
     tmp_path, monkeypatch
 ):
     _ecrire_restore_courant(tmp_path)
     restore_path = tmp_path / "runtime" / "recovery" / "full" / "RESTORE_REPORT.json"
-    original_read_text = Path.read_text
+    original_read_bytes = Path.read_bytes
     restore_reads = 0
 
     def compter_lecture(path, *args, **kwargs):
         nonlocal restore_reads
         if path == restore_path:
             restore_reads += 1
-        return original_read_text(path, *args, **kwargs)
+        return original_read_bytes(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", compter_lecture)
+    monkeypatch.setattr(Path, "read_bytes", compter_lecture)
 
     premier = ETA.lire_sources_alinasync(tmp_path)
     second = ETA.lire_sources_alinasync(tmp_path)
@@ -390,7 +439,7 @@ def test_eta_ne_reparse_pas_le_gros_recu_restore_inchange_et_invalide_les_modifs
     assert second["safe_shards"] == 12
     assert restore_reads == 1
 
-    report = json.loads(original_read_text(restore_path, encoding="utf-8"))
+    report = json.loads(original_read_bytes(restore_path).decode("utf-8"))
     report["classification"]["expected_usable_shards"] = 5
     report["classification"]["usable_shards"] = 5
     report["catalog_verification"]["safe_catalog_shards"] = 5
@@ -429,16 +478,10 @@ def test_un_rapport_seal_only_ne_compte_pas_comme_jsonl_deballe(tmp_path):
 
 def test_un_recu_seal_only_courant_est_compte_comme_certifie_en_flux(tmp_path):
     catalog_sha, recovery = _ecrire_restore_courant(tmp_path)
-    (recovery / "UNPACK_REPORT.json").write_text(json.dumps({
-        "status": "SAFE_SEAL_CERTIFICATION_COMPLETE",
-        "mode": "SEAL_ONLY",
-        "physical_jsonl_available": False,
-        "streamable_gzip_available": True,
-        "replay_read_mode": "GZIP_STREAM",
-        "catalog_index_sha256": catalog_sha,
-        "certified_shards": 12,
-        "unpacked_shards": 12,
-    }), encoding="utf-8")
+    _ecrire_unpack_courant(
+        recovery, catalog_sha, mode="SEAL_ONLY", scope="ALL_SAFE_REPLAYABLE",
+        unpack_scope_shards=12, unpacked=0,
+    )
 
     sources = ETA.lire_sources_alinasync(tmp_path)
     texte = "\n".join(ETA.lignes_sources_live(sources))

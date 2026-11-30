@@ -27,8 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hl_observer.backtesting.copy_vault_book_loader import MAX_TARGET_LAG_MS  # noqa: E402
-from hl_observer.collection.userfills_live import parser_message_userfills  # noqa: E402
 from hl_observer.collection.portefeuille_compte import construire_portefeuille  # noqa: E402
+from hl_observer.collection.userfills_live import parser_message_userfills  # noqa: E402
+from hl_observer.datasets.alina_unpack_contract import (  # noqa: E402
+    sync_report_matches_alinasync_chain,
+    unpack_report_contract,
+)
 from hl_observer.normalization.instrument_identity import (  # noqa: E402
     preserve_native_instrument_symbol as canonical_copy_vault_coin,
 )
@@ -498,49 +502,30 @@ def _safe_registry_rows(
     restore, restore_report_sha256 = _read_json_with_digest(
         recovery / "RESTORE_REPORT.json"
     )
-    unpack = _read_json(recovery / "UNPACK_REPORT.json")
+    unpack, unpack_report_sha256 = _read_json_with_digest(
+        recovery / "UNPACK_REPORT.json"
+    )
     binding = restore.get("catalog_verification")
     classification = restore.get("classification")
     catalog = binding.get("source_index_sha256") if isinstance(binding, dict) else None
+    unpack_contract = unpack_report_contract(unpack)
     unpack_mode = unpack.get("mode")
-    selection_scope = unpack.get("selection_scope")
-    unpack_scope = unpack.get("unpack_scope")
-    certified_shards = unpack.get("certified_shards")
-    unpack_scope_shards = unpack.get("unpack_scope_shards")
-    unpacked_shards = unpack.get("unpacked_shards")
-    streamable_shards = unpack.get("streamable_shards")
-    counts_valid = (
-        type(certified_shards) is int and certified_shards > 0
-        and type(unpack_scope_shards) is int and 0 < unpack_scope_shards <= certified_shards
-        and type(unpacked_shards) is int and 0 <= unpacked_shards <= unpack_scope_shards
-        and type(streamable_shards) is int and streamable_shards == unpack_scope_shards
-        and selection_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
-        and unpack_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
-        and (
-            (unpack_scope == "ALL_SAFE_REPLAYABLE"
-             and selection_scope == "ALL_SAFE_REPLAYABLE"
-             and unpack_scope_shards == certified_shards)
-            or unpack_scope == "COPY_VAULT_ONLY"
+    unpack_scope = unpack_contract["unpack_scope"]
+    unpack_scope_shards = unpack_contract["unpack_scope_shards"]
+    unpacked_shards = unpack_contract["unpack_unpacked_shards"]
+    streamable_shards = unpack_contract["unpack_streamable_shards"]
+    if unpack_contract["unpack_certified"] is not True:
+        raise SafeBridgeError(
+            "AlinaSync SAFE restoration and extraction are not certified: "
+            "reported counts disagree with the declared unpack scope"
         )
-    )
     if unpack_mode == "FULL_JSONL":
-        unpack_contract_ok = (
-            unpack.get("status") == "SAFE_UNPACK_COMPLETE"
-            and unpack.get("physical_jsonl_available") is True
-            and unpack.get("streamable_gzip_available") is True
-            and unpack.get("replay_read_mode") == "JSONL"
-            and counts_valid
-            and unpacked_shards == unpack_scope_shards
-        )
+        unpack_contract_ok = unpack_contract["unpack_scope_complete"] is True
         source_read_mode = "JSONL"
     elif unpack_mode == "SEAL_ONLY":
         unpack_contract_ok = (
-            unpack.get("status") == "SAFE_SEAL_CERTIFICATION_COMPLETE"
-            and unpack.get("physical_jsonl_available") is False
-            and unpack.get("streamable_gzip_available") is True
-            and unpack.get("replay_read_mode") == "GZIP_STREAM"
-            and counts_valid
-            and unpacked_shards < unpack_scope_shards
+            unpack_contract["unpack_certified"] is True
+            and unpack_contract["unpack_read_mode"] == "GZIP_STREAM"
         )
         source_read_mode = "GZIP_STREAM"
     else:
@@ -583,6 +568,20 @@ def _safe_registry_rows(
         or _digest(catalog_path) != catalog
     ):
         raise SafeBridgeError("active DATA_INDEX changed; synchronize AlinaSync before research")
+    sync, _sync_report_sha256 = _read_json_with_digest(
+        recovery / "SYNC_REPORT.json"
+    )
+    if not sync_report_matches_alinasync_chain(
+        sync,
+        restore,
+        unpack,
+        restore_sha256=restore_report_sha256,
+        unpack_sha256=unpack_report_sha256,
+        catalog_sha256=str(catalog),
+    ):
+        raise SafeBridgeError(
+            "AlinaSync SYNC_REPORT is missing, stale or inconsistent with the SAFE receipts"
+        )
     db_path = recovery / "SAFE_SHARDS.sqlite3"
     if db_path.is_symlink() or not db_path.is_file():
         raise SafeBridgeError("missing SAFE_SHARDS registry")

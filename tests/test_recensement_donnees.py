@@ -412,6 +412,8 @@ def _reçus_alinasync_fixture(root, catalog_sha):
     restore = {
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
         "status": "REPLAY_READY_COMPLETE",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "source_inventory_sha256": "c" * 64,
         "classification": {
             "materialization_complete": True, "failures": [],
             "usable_shards": 2, "usable_bytes": 200,
@@ -421,18 +423,51 @@ def _reçus_alinasync_fixture(root, catalog_sha):
     restore_bytes = json.dumps(restore, sort_keys=True).encode()
     (recovery / "RESTORE_REPORT.json").write_bytes(restore_bytes)
     unpack = {
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
         "physical_jsonl_available": True, "replay_read_mode": "JSONL",
+        "streamable_gzip_available": True,
         "catalog_index_sha256": catalog_sha, "certified_shards": 2,
         "unpacked_shards": 2, "unpack_scope": "COPY_VAULT_ONLY",
+        "unpack_scope_shards": 2, "streamable_shards": 2,
         "restore_report_sha256": hashlib.sha256(restore_bytes).hexdigest(),
     }
     (recovery / "UNPACK_REPORT.json").write_text(json.dumps(unpack), encoding="utf-8")
+    _ecrire_sync_alinasync(recovery)
     return {
         "safe_gzip_fichiers": 2, "safe_gzip_octets": 200, "safe_gzip_partiels": 0,
         "jsonl_fichiers": 2, "preuves_fichiers": 2, "jsonl_sans_preuve": 0,
         "preuves_sans_jsonl": 0, "fichiers_partiels": 0,
     }
+
+
+def _ecrire_sync_alinasync(recovery):
+    import hashlib
+
+    from hl_observer.datasets.alina_unpack_contract import unpack_report_contract
+
+    restore_bytes = (recovery / "RESTORE_REPORT.json").read_bytes()
+    unpack_bytes = (recovery / "UNPACK_REPORT.json").read_bytes()
+    restore = json.loads(restore_bytes)
+    unpack = json.loads(unpack_bytes)
+    sync = {
+        "schema": "alina.main_sync.v1",
+        "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+        "branch": "main", "status": "REPLAY_READY_COMPLETE",
+        "restore_report_status": "REPLAY_READY_COMPLETE",
+        "restore_report": "RESTORE_REPORT.json",
+        "restore_report_sha256": hashlib.sha256(restore_bytes).hexdigest(),
+        "source_inventory_sha256": restore["source_inventory_sha256"],
+        "catalog_index_sha256": restore["catalog_verification"]["source_index_sha256"],
+        "selection_scope": restore["selection_scope"],
+        "safe_replayable_shards": restore["classification"]["usable_shards"],
+        "unpack_requested": True,
+        "unpack_report": "UNPACK_REPORT.json",
+        "unpack_report_sha256": hashlib.sha256(unpack_bytes).hexdigest(),
+        **unpack_report_contract(unpack),
+    }
+    (recovery / "SYNC_REPORT.json").write_text(json.dumps(sync), encoding="utf-8")
 
 
 def test_alinasync_reçus_sont_lies_au_catalogue_et_entre_eux(tmp_path):
@@ -445,6 +480,22 @@ def test_alinasync_reçus_sont_lies_au_catalogue_et_entre_eux(tmp_path):
     restore = tmp_path / "runtime/recovery/full/RESTORE_REPORT.json"
     restore.write_bytes(restore.read_bytes() + b" ")
     assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_CHAINE_DE_RECUS_ROMPUE"
+
+
+def test_alinasync_refuse_un_sync_report_perime_ou_desaccorde(tmp_path):
+    catalog_sha = "a" * 64
+    physical = _reçus_alinasync_fixture(tmp_path, catalog_sha)
+    catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+               "sha256_data_index": catalog_sha}
+    sync_path = tmp_path / "runtime/recovery/full/SYNC_REPORT.json"
+    sync = json.loads(sync_path.read_text(encoding="utf-8"))
+    sync["unpack_unpacked_shards"] = 1
+    sync_path.write_text(json.dumps(sync), encoding="utf-8")
+
+    result = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
+
+    assert result["statut"] == "ALINASYNC_CHAINE_DE_RECUS_ROMPUE"
+    assert "SYNC_REPORT absent, périmé ou incohérent" in result["raison"]
 
 
 def test_alinasync_refuse_reçu_catalogue_perime_et_sorties_non_paritaires(tmp_path):
@@ -467,8 +518,10 @@ def test_alinasync_seal_only_ne_confond_pas_sceaux_et_jsonl_physiques(tmp_path):
     unpack.update({
         "status": "SAFE_SEAL_CERTIFICATION_COMPLETE", "mode": "SEAL_ONLY",
         "physical_jsonl_available": False, "replay_read_mode": "GZIP_STREAM",
+        "unpacked_shards": 0,
     })
     unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
+    _ecrire_sync_alinasync(unpack_path.parent)
     catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
                "sha256_data_index": catalog_sha}
     physical = {
@@ -480,7 +533,16 @@ def test_alinasync_seal_only_ne_confond_pas_sceaux_et_jsonl_physiques(tmp_path):
     report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
     assert report["statut"] == "ALINASYNC_LIE_GZIP_EN_FLUX"
 
+    unpack["unpacked_shards"] = 1
+    unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
+    _ecrire_sync_alinasync(unpack_path.parent)
     physical["jsonl_fichiers"] = 1
+    physical["preuves_sans_jsonl"] = 1
+    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] == \
+        "ALINASYNC_LIE_GZIP_EN_FLUX"
+
+    physical["jsonl_fichiers"] = 2
+    physical["preuves_sans_jsonl"] = 0
     assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] == \
         "ALINASYNC_SORTIES_PHYSIQUES_NON_RECONCILIEES"
 

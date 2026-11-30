@@ -91,6 +91,10 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # tests/test_coffre_donnees_externes.py::test_le_plan_n_ecrit_rien) : categorie `sur`.
     ("COFFRE_EXTERNE_plan",   "COFFRE_DONNEES_EXTERNES.cmd",       ["--plan"],    90,   "sur"),
     ("COFFRE_EXTERNE",        "COFFRE_DONNEES_EXTERNES.cmd",       [],          3600,   "lourd"),
+    # 30/11/2026 — TELECHARGER_TOUT_CRYPTOHFTDATA : `--plan --hors-ligne` relit le catalogue enregistre, sans reseau, sans
+    # cle, sans rien telecharger : `sur`. Le telechargement lui-meme (cle de Florent, des centaines de Go) : `danger`.
+    ("CRYPTOHFTDATA_plan",    "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd", ["--plan", "--hors-ligne"], 120, "sur"),
+    ("CRYPTOHFTDATA",         "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd", [],          0,   "danger"),
     # 26/11/2026 — OPTIMISE : `--plan` fait les controles et affiche le plan, RIEN n est lance : `sur`.
     # Le passage complet pousse sur GitHub (effet externe) : `danger`, jamais en auto.
     # RETIRE : OPTIMISE.cmd mis a la corbeille par Florent le 26/11/2026 a 22:07 (« laisse tomber ») ; tools/optimise.py garde, non branche.

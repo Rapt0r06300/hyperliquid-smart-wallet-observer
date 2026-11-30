@@ -2067,22 +2067,30 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                 restore_bytes = restore_path.read_bytes()
                 restore_payload = json.loads(restore_bytes.decode("utf-8"))
                 expected_restore_sha = hashlib.sha256(restore_bytes).hexdigest()
-                mode = payload.get("mode")
-                mode_ok = (
-                    mode == "FULL_JSONL"
-                    and payload.get("status") == "SAFE_UNPACK_COMPLETE"
-                    and payload.get("physical_jsonl_available") is True
-                    and payload.get("replay_read_mode") == "JSONL"
-                ) or (
-                    mode == "SEAL_ONLY"
-                    and payload.get("status") == "SAFE_SEAL_CERTIFICATION_COMPLETE"
-                    and payload.get("physical_jsonl_available") is False
-                    and payload.get("replay_read_mode") == "GZIP_STREAM"
+                try:
+                    from hl_observer.datasets.alina_unpack_contract import unpack_report_contract
+                except ImportError as exc:
+                    raise ValueError("contrat AlinaSync indisponible") from exc
+                unpack_contract = unpack_report_contract(payload)
+                restore_scope = restore_payload.get("selection_scope")
+                expected_certified = (
+                    copy_vault_shards if restore_scope == "COPY_VAULT_ONLY"
+                    else safe_shards if restore_scope == "ALL_SAFE_REPLAYABLE"
+                    else None
+                )
+                unpack_scope = unpack_contract["unpack_scope"]
+                expected_unpack_scope = (
+                    copy_vault_shards if unpack_scope == "COPY_VAULT_ONLY"
+                    else expected_certified if unpack_scope == "ALL_SAFE_REPLAYABLE"
+                    else None
                 )
                 if (payload.get("restore_report_sha256") != expected_restore_sha
                         or restore_payload.get("status") != "REPLAY_READY_COMPLETE"
                         or restore_payload.get("catalog_verification", {}).get("source_index_sha256") != catalog_sha
-                        or not mode_ok):
+                        or unpack_contract["unpack_certified"] is not True
+                        or unpack_contract["unpack_selection_scope"] != restore_scope
+                        or unpack_contract["unpack_certified_shards"] != expected_certified
+                        or unpack_contract["unpack_scope_shards"] != expected_unpack_scope):
                     binding_status = "CHAINE_ALINASYNC_INVALIDE"
                     liaison_restauration = "empreinte ou contrat de reçu incohérent"
                 else:
@@ -2125,34 +2133,49 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                     unpack_bytes = unpack_path.read_bytes()
                     unpack_payload = json.loads(unpack_bytes.decode("utf-8"))
                     expected_unpack_sha = hashlib.sha256(unpack_bytes).hexdigest()
-                    unpack_status = unpack_payload.get("status")
-                    unpack_mode = unpack_payload.get("mode")
-                    unpack_physical = unpack_payload.get("physical_jsonl_available") is True
-                    unpack_streamable = unpack_payload.get("streamable_gzip_available") is True
-                    unpack_read_mode = unpack_payload.get("replay_read_mode")
-                    unpack_contract_ok = (
-                        unpack_status == "SAFE_UNPACK_COMPLETE"
-                        and unpack_mode == "FULL_JSONL"
-                        and unpack_physical
-                        and unpack_streamable
-                        and unpack_read_mode == "JSONL"
-                    ) or (
-                        unpack_status == "SAFE_SEAL_CERTIFICATION_COMPLETE"
-                        and unpack_mode == "SEAL_ONLY"
-                        and not unpack_physical
-                        and unpack_streamable
-                        and unpack_read_mode == "GZIP_STREAM"
+                    try:
+                        from hl_observer.datasets.alina_unpack_contract import unpack_report_contract
+                    except ImportError as exc:
+                        raise ValueError("contrat AlinaSync indisponible") from exc
+                    unpack_contract = unpack_report_contract(unpack_payload)
+                    unpack_contract_fields = {
+                        "unpack_status": "unpack_status",
+                        "unpack_certified": "unpack_certified",
+                        "unpack_complete": "unpack_complete",
+                        "unpack_scope_complete": "unpack_scope_complete",
+                        "unpack_selection_scope": "unpack_selection_scope",
+                        "unpack_scope": "unpack_scope",
+                        "unpack_certified_shards": "unpack_certified_shards",
+                        "unpack_scope_shards": "unpack_scope_shards",
+                        "unpack_unpacked_shards": "unpack_unpacked_shards",
+                        "unpack_streamable_shards": "unpack_streamable_shards",
+                        "unpack_physical_jsonl_available": "unpack_physical_jsonl_available",
+                        "unpack_streamable_gzip_available": "unpack_streamable_gzip_available",
+                        "unpack_read_mode": "unpack_read_mode",
+                    }
+                    restore_scope = restore_payload.get("selection_scope")
+                    expected_certified = (
+                        copy_vault_shards if restore_scope == "COPY_VAULT_ONLY"
+                        else safe_shards if restore_scope == "ALL_SAFE_REPLAYABLE"
+                        else None
+                    )
+                    unpack_scope = unpack_contract["unpack_scope"]
+                    expected_unpack_scope = (
+                        copy_vault_shards if unpack_scope == "COPY_VAULT_ONLY"
+                        else expected_certified if unpack_scope == "ALL_SAFE_REPLAYABLE"
+                        else None
+                    )
+                    receipt_fields_match = all(
+                        payload.get(field) == unpack_contract[contract_field]
+                        for field, contract_field in unpack_contract_fields.items()
                     )
                     if (
                         payload.get("unpack_report") != "UNPACK_REPORT.json"
-                        or payload.get("unpack_certified") is not True
-                        or not unpack_contract_ok
-                        or payload.get("unpack_status") != unpack_status
-                        or payload.get("unpack_complete")
-                        is not (unpack_status == "SAFE_UNPACK_COMPLETE")
-                        or payload.get("unpack_physical_jsonl_available") is not unpack_physical
-                        or payload.get("unpack_streamable_gzip_available") is not unpack_streamable
-                        or payload.get("unpack_read_mode") != unpack_read_mode
+                        or unpack_contract["unpack_certified"] is not True
+                        or not receipt_fields_match
+                        or unpack_contract["unpack_selection_scope"] != restore_scope
+                        or unpack_contract["unpack_certified_shards"] != expected_certified
+                        or unpack_contract["unpack_scope_shards"] != expected_unpack_scope
                         or unpack_payload.get("catalog_index_sha256") != catalog_sha
                         or unpack_payload.get("restore_report_sha256") != expected_restore_sha
                         or payload.get("unpack_report_sha256") != expected_unpack_sha
@@ -2228,6 +2251,8 @@ def _inventaire_safe(root: Path) -> dict[str, Any]:
                 "shards_unpack_rapportes": payload.get("unpacked_shards"),
                 "shards_certifies_rapportes": payload.get("certified_shards"),
                 "scope_unpack": payload.get("unpack_scope"),
+                "shards_dans_scope_unpack": payload.get("unpack_scope_shards"),
+                "shards_lisibles_en_flux": payload.get("streamable_shards"),
                 "jsonl_physique_rapporte": payload.get("physical_jsonl_available"),
             })
         else:

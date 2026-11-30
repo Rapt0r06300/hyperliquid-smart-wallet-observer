@@ -19,6 +19,10 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 
+_SRC_ROOT = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC_ROOT not in sys.path:
+    sys.path.insert(0, _SRC_ROOT)
+
 REPOSITORY = "Rapt0r06300/hyperliquid-smart-wallet-observer"
 TRUSTED_ORIGINS = {
     f"https://github.com/{REPOSITORY}",
@@ -863,97 +867,10 @@ def _read_safe_shard_summary(
 
 
 def _unpack_report_contract(unpack_report: object) -> dict[str, object]:
-    """Expose full-corpus and active-scope SAFE materialization separately.
+    """Backward-compatible entry point for the shared AlinaSync receipt contract."""
+    from hl_observer.datasets.alina_unpack_contract import unpack_report_contract
 
-    ``unpack_scope_complete`` means every shard in the declared unpack scope
-    exists as verified JSONL. ``unpack_complete`` is stricter: the entire
-    restored selection is physically materialized. A Copy-Vault-only JSONL
-    extraction over an all-SAFE restore therefore remains certified and
-    scope-complete, while the full-corpus field stays false.
-    """
-    if not isinstance(unpack_report, dict):
-        return {
-            "unpack_status": None,
-            "unpack_certified": False,
-            "unpack_complete": False,
-            "unpack_scope_complete": False,
-            "unpack_selection_scope": None,
-            "unpack_scope": None,
-            "unpack_certified_shards": None,
-            "unpack_scope_shards": None,
-            "unpack_unpacked_shards": None,
-            "unpack_streamable_shards": None,
-            "unpack_physical_jsonl_available": False,
-            "unpack_streamable_gzip_available": False,
-            "unpack_read_mode": None,
-        }
-    status = unpack_report.get("status")
-    mode = unpack_report.get("mode")
-    selection_scope = unpack_report.get("selection_scope")
-    unpack_scope = unpack_report.get("unpack_scope")
-    certified_shards = unpack_report.get("certified_shards")
-    scope_shards = unpack_report.get("unpack_scope_shards")
-    unpacked_shards = unpack_report.get("unpacked_shards")
-    streamable_shards = unpack_report.get("streamable_shards")
-    physical = unpack_report.get("physical_jsonl_available") is True
-    streamable = unpack_report.get("streamable_gzip_available") is True
-    read_mode = unpack_report.get("replay_read_mode")
-    valid_counts = all(
-        type(value) is int and value > 0
-        for value in (certified_shards, scope_shards, streamable_shards)
-    ) and type(unpacked_shards) is int and 0 <= unpacked_shards <= scope_shards
-    valid_scope = (
-        selection_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
-        and unpack_scope in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}
-        and valid_counts
-        and scope_shards <= certified_shards
-        and streamable_shards == scope_shards
-        and (
-            (unpack_scope == "ALL_SAFE_REPLAYABLE"
-             and selection_scope == "ALL_SAFE_REPLAYABLE"
-             and scope_shards == certified_shards)
-            or unpack_scope == "COPY_VAULT_ONLY"
-        )
-    )
-    physical_scope_complete = valid_scope and unpacked_shards == scope_shards
-    full_jsonl_scope = (
-        status == "SAFE_UNPACK_COMPLETE"
-        and mode == "FULL_JSONL"
-        and physical
-        and streamable
-        and read_mode == "JSONL"
-        and physical_scope_complete
-    )
-    seal_only_scope = (
-        status == "SAFE_SEAL_CERTIFICATION_COMPLETE"
-        and mode == "SEAL_ONLY"
-        and not physical
-        and streamable
-        and read_mode == "GZIP_STREAM"
-        and valid_scope
-        and unpacked_shards < scope_shards
-    )
-    certified = full_jsonl_scope or seal_only_scope
-    full_selection_materialized = (
-        full_jsonl_scope
-        and unpack_scope == selection_scope
-        and scope_shards == certified_shards
-    )
-    return {
-        "unpack_status": status,
-        "unpack_certified": certified,
-        "unpack_complete": full_selection_materialized,
-        "unpack_scope_complete": full_jsonl_scope,
-        "unpack_selection_scope": selection_scope,
-        "unpack_scope": unpack_scope,
-        "unpack_certified_shards": certified_shards,
-        "unpack_scope_shards": scope_shards,
-        "unpack_unpacked_shards": unpacked_shards,
-        "unpack_streamable_shards": streamable_shards,
-        "unpack_physical_jsonl_available": physical,
-        "unpack_streamable_gzip_available": streamable,
-        "unpack_read_mode": read_mode,
-    }
+    return unpack_report_contract(unpack_report)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1129,11 +1046,28 @@ def main(argv: list[str] | None = None) -> int:
                     report_dir, catalog_sha256=catalog_sha256,
                     catalog_path=index_file,
                 )
+                unpack_contract = _unpack_report_contract(unpack_report)
+                restored_shards = safe_shard_summary.get("safe_replayable_shards")
+                requested_scope = (
+                    "COPY_VAULT_ONLY" if args.copy_vault_only
+                    else "ALL_SAFE_REPLAYABLE"
+                )
+                if (
+                    unpack_contract["unpack_certified"] is not True
+                    or unpack_contract["unpack_selection_scope"] != requested_scope
+                    or type(restored_shards) is not int
+                    or unpack_contract["unpack_certified_shards"] != restored_shards
+                ):
+                    raise SyncError(
+                        "UNPACK_REPORT counts or physical/streaming state do not "
+                        "match the SHA-bound SAFE restore"
+                    )
             except (OSError, ValueError, RuntimeError) as exc:
                 report_error = f"SAFE_UNPACK_INCOMPLETE: {exc}"[:700]
                 print(f"ALINA_UNPACK_FAIL: {report_error}", file=sys.stderr, flush=True)
                 effective_code = 3
                 certified = False
+                unpack_report = None
         restore_receipt_sha256 = _sha256_file(report_dir / report_name)
         unpack_receipt_sha256 = (
             _sha256_file(report_dir / "UNPACK_REPORT.json")

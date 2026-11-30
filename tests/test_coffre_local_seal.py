@@ -346,12 +346,18 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     catalog.write_text("{}", encoding="utf-8")
     active = "a" * 64
     monkeypatch.setattr(partitioned, "index_file_sha256", lambda _path: active)
-    monkeypatch.setattr(partitioned, "iter_index_rows", lambda _path: iter(()))
+    monkeypatch.setattr(partitioned, "iter_index_rows", lambda _path: iter(({
+        "dataset_id": "copy-vault-1", "quality_status": "SAFE",
+        "family": "copy_vault_fills", "bytes": 10,
+        "release_tag": "release-a", "release_asset": "fills.jsonl.gz",
+        "sha256": "c" * 64,
+    },)))
     recovery = tmp_path / "runtime/recovery/full"
     recovery.mkdir(parents=True)
     restore = {
         "repository": "Rapt0r06300/hyperliquid-smart-wallet-observer",
         "status": "REPLAY_READY_COMPLETE",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
         "source_inventory_sha256": "b" * 64,
         "classification": {"materialization_complete": True, "failures": []},
         "catalog_verification": {"source_index_sha256": active},
@@ -360,7 +366,12 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     restore_path.write_text(json.dumps(restore), encoding="utf-8")
     unpack_path = recovery / "UNPACK_REPORT.json"
     unpack_path.write_text(json.dumps({
+        "schema": "alina.safe_unpack_report.v1",
         "status": "SAFE_UNPACK_COMPLETE", "mode": "FULL_JSONL",
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
+        "certified_shards": 1, "unpack_scope_shards": 1,
+        "unpacked_shards": 1, "streamable_shards": 1,
         "catalog_index_sha256": active, "restore_report_sha256": hashlib.sha256(
             restore_path.read_bytes()).hexdigest(),
         "physical_jsonl_available": True, "streamable_gzip_available": True,
@@ -380,6 +391,11 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
         "unpack_report": "UNPACK_REPORT.json",
         "unpack_certified": True,
         "unpack_complete": True,
+        "unpack_scope_complete": True,
+        "unpack_selection_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_scope": "ALL_SAFE_REPLAYABLE",
+        "unpack_certified_shards": 1, "unpack_scope_shards": 1,
+        "unpack_unpacked_shards": 1, "unpack_streamable_shards": 1,
         "unpack_status": "SAFE_UNPACK_COMPLETE",
         "unpack_physical_jsonl_available": True,
         "unpack_streamable_gzip_available": True,
@@ -407,6 +423,20 @@ def test_inventaire_safe_exige_la_liaison_exacte_des_reçus_alinasync(tmp_path, 
     assert report["alinasync"]["synchronisation"]["statut"] == "LIE_AU_CATALOGUE_ACTIF_SANS_REHASH"
     assert report["alinasync"]["synchronisation"]["liaison_synchronisation"] == "RECU_SYNC_LIE_PAR_SHA256"
 
+    unpack_bytes = unpack_path.read_bytes()
+    unpack_payload = json.loads(unpack_bytes)
+    unpack_payload["unpacked_shards"] = 0
+    unpack_path.write_text(json.dumps(unpack_payload), encoding="utf-8")
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["decompression"]["statut"] == "CHAINE_ALINASYNC_INVALIDE"
+    unpack_path.write_bytes(unpack_bytes)
+
+    sync_payload["unpack_unpacked_shards"] = 0
+    sync_path.write_text(json.dumps(sync_payload), encoding="utf-8")
+    report = scl._inventaire_safe(tmp_path)
+    assert report["alinasync"]["synchronisation"]["statut"] == "CHAINE_ALINASYNC_INVALIDE"
+
+    sync_payload["unpack_unpacked_shards"] = 1
     sync_payload["restore_report_sha256"] = "0" * 64
     sync_path.write_text(json.dumps(sync_payload), encoding="utf-8")
     report = scl._inventaire_safe(tmp_path)

@@ -33,6 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from hl_observer.datasets.alina_unpack_contract import (
+    sync_report_matches_alinasync_chain,
+    unpack_report_contract,
+)
 from hl_observer.datasets.coffre_certifie import detecter_famille, motif_non_certifie, sniffer_famille
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
@@ -413,16 +417,21 @@ def _auditer_chaine_alinasync(
 
     try:
         restore, restore_bytes = read_receipt("RESTORE_REPORT.json")
-        unpack, _unpack_bytes = read_receipt("UNPACK_REPORT.json")
+        unpack, unpack_bytes = read_receipt("UNPACK_REPORT.json")
+        sync, sync_bytes = read_receipt("SYNC_REPORT.json")
     except (OSError, UnicodeError, ValueError) as exc:
         result["raison"] = f"reçus AlinaSync illisibles: {type(exc).__name__}"
         return result
     restore_sha = hashlib.sha256(restore_bytes).hexdigest()
+    unpack_sha = hashlib.sha256(unpack_bytes).hexdigest()
+    sync_sha = hashlib.sha256(sync_bytes).hexdigest()
     binding = restore.get("catalog_verification")
     classification = restore.get("classification")
     restore_catalog = binding.get("source_index_sha256") if isinstance(binding, dict) else None
     result.update({
         "sha256_restore_report": restore_sha,
+        "sha256_unpack_report": unpack_sha,
+        "sha256_sync_report": sync_sha,
         "sha_catalogue_restore": restore_catalog,
         "sha256_restore_lie_dans_unpack": unpack.get("restore_report_sha256"),
         "mode": unpack.get("mode"),
@@ -435,6 +444,10 @@ def _auditer_chaine_alinasync(
         "octets_safe_gzip_physiques": physical.get("safe_gzip_octets"),
         "shards_safe_gzip_partiels": physical.get("safe_gzip_partiels"),
         "shards_unpack_rapportes": unpack.get("unpacked_shards"),
+        "shards_scope_unpack_rapportes": unpack.get("unpack_scope_shards"),
+        "shards_streamables_rapportes": unpack.get("streamable_shards"),
+        "unpack_complete": False,
+        "unpack_scope_complete": False,
     })
     if (restore.get("repository") != "Rapt0r06300/hyperliquid-smart-wallet-observer"
             or restore.get("status") != "REPLAY_READY_COMPLETE"
@@ -462,30 +475,47 @@ def _auditer_chaine_alinasync(
                     "incohérents avec la restauration"),
         )
         return result
+    unpack_contract = unpack_report_contract(unpack)
+    result["unpack_complete"] = unpack_contract["unpack_complete"] is True
+    result["unpack_scope_complete"] = unpack_contract["unpack_scope_complete"] is True
     if unpack.get("restore_report_sha256") != restore_sha:
         result.update(statut="ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
                       raison="UNPACK_REPORT ne référence pas les octets exacts du RESTORE_REPORT")
         return result
     if (unpack.get("catalog_index_sha256") != expected_catalog
-            or unpack.get("certified_shards") != classification.get("usable_shards")):
+            or unpack_contract["unpack_certified_shards"] != classification.get("usable_shards")
+            or unpack_contract["unpack_selection_scope"] != restore.get("selection_scope")):
         result.update(statut="ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
                       raison="catalogue ou nombre de shards différent entre restauration et extraction")
         return result
     mode = unpack.get("mode")
-    scope = unpack.get("unpack_scope")
-    count = unpack.get("unpacked_shards")
-    if (type(count) is not int or count < 0
-            or scope not in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}):
+    count = unpack_contract["unpack_unpacked_shards"]
+    scope_count = unpack_contract["unpack_scope_shards"]
+    streamable_count = unpack_contract["unpack_streamable_shards"]
+    if unpack_contract["unpack_certified"] is not True:
         result.update(statut="ALINASYNC_CONTRAT_EXTRACTION_INVALIDE",
-                      raison="mode, périmètre ou compteur de décompression invalide")
+                      raison="mode, portée, compteurs ou état physique/streaming incohérents")
+        return result
+    sync_chain_ok = sync_report_matches_alinasync_chain(
+        sync,
+        restore,
+        unpack,
+        restore_sha256=restore_sha,
+        unpack_sha256=unpack_sha,
+        catalog_sha256=expected_catalog,
+    )
+    if not sync_chain_ok:
+        result.update(
+            statut="ALINASYNC_CHAINE_DE_RECUS_ROMPUE",
+            raison="SYNC_REPORT absent, périmé ou incohérent avec RESTORE/UNPACK",
+        )
         return result
     if mode == "FULL_JSONL":
-        mode_ok = (unpack.get("status") == "SAFE_UNPACK_COMPLETE"
-                   and unpack.get("physical_jsonl_available") is True
-                   and unpack.get("replay_read_mode") == "JSONL")
+        mode_ok = unpack_contract["unpack_scope_complete"] is True
         physical_ok = (
             physical.get("jsonl_fichiers") == count
-            and physical.get("preuves_fichiers") == count
+            and count == scope_count
+            and physical.get("preuves_fichiers") == streamable_count
             and physical.get("jsonl_sans_preuve") == 0
             and physical.get("preuves_sans_jsonl") == 0
             and physical.get("fichiers_partiels") == 0
@@ -506,10 +536,11 @@ def _auditer_chaine_alinasync(
                    and unpack.get("physical_jsonl_available") is False
                    and unpack.get("replay_read_mode") == "GZIP_STREAM")
         physical_ok = (
-            physical.get("jsonl_fichiers") == 0
+            physical.get("jsonl_fichiers") == count
             and physical.get("fichiers_partiels") == 0
-            and physical.get("preuves_fichiers") == count
-            and physical.get("preuves_sans_jsonl") == count
+            and physical.get("preuves_fichiers") == streamable_count
+            and physical.get("jsonl_sans_preuve") == 0
+            and physical.get("preuves_sans_jsonl") == streamable_count - count
             and physical.get("preuves_invalides", 0) == 0
         )
         if mode_ok and physical_ok:
