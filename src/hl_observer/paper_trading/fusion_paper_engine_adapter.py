@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 
 from hl_observer.backtesting.copy_vault_protocol import (
     MAX_GROSS_EXPOSURE_USD,
@@ -686,8 +688,76 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
+def run_copy_votes_and_emit_forward_receipt(
+    votes: tuple[LeaderVote, ...],
+    *,
+    root: str | Path,
+    candidate_id: str,
+    parameters_sha256: str,
+    engine_source_sha256: str,
+    campaign_config_sha256: str,
+    selection_digest: str,
+    source_asset_inventory_sha256: str,
+    source_catalog_sha256: str,
+    frozen_at_ms: int,
+    market_price: float,
+    observed_at_ms: int,
+    observation_timestamps_ms: tuple[int, ...] | None = None,
+    ttl_ms: int = 86_400_000,
+    now_ms: int | None = None,
+    starting_cash_usdt: float = PAPER_EQUITY_USD,
+    min_consensus_wallets: int | None = None,
+    max_signal_age_ms: int | None = None,
+    min_dominance_ratio: float | None = None,
+    admission_floor_power: float | None = None,
+    ledger_dir: str | Path | None = None,
+    journal_path: str | Path | None = None,
+    engine: PaperEngine | None = None,
+) -> tuple[FusionPaperEngineSummary, dict[str, Any]]:
+    """Run live Copy-Vault votes through PaperEngine and persist a DIRECT_LIVE_PAPER receipt."""
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        emit_direct_live_paper_receipt,
+    )
+
+    summary = run_copy_votes_through_paper_engine(
+        votes,
+        market_price=market_price,
+        observed_at_ms=observed_at_ms,
+        starting_cash_usdt=starting_cash_usdt,
+        min_consensus_wallets=min_consensus_wallets,
+        max_signal_age_ms=max_signal_age_ms,
+        min_dominance_ratio=min_dominance_ratio,
+        admission_floor_power=admission_floor_power,
+        ledger_dir=ledger_dir,
+        journal_path=journal_path,
+        engine=engine,
+    )
+    timestamps = (
+        observation_timestamps_ms
+        if observation_timestamps_ms is not None
+        else (int(observed_at_ms),)
+    )
+    receipt = emit_direct_live_paper_receipt(
+        root,
+        candidate_id=candidate_id,
+        parameters_sha256=parameters_sha256,
+        engine_source_sha256=engine_source_sha256,
+        campaign_config_sha256=campaign_config_sha256,
+        selection_digest=selection_digest,
+        source_asset_inventory_sha256=source_asset_inventory_sha256,
+        source_catalog_sha256=source_catalog_sha256,
+        frozen_at_ms=frozen_at_ms,
+        paper_summary=summary,
+        observation_timestamps_ms=timestamps,
+        ttl_ms=ttl_ms,
+        now_ms=now_ms,
+    )
+    return summary, receipt
+
+
 __all__ = [
     "FusionPaperEngineSummary",
+    "run_copy_votes_and_emit_forward_receipt",
     "run_copy_votes_through_paper_engine",
     "run_distilled_opportunities_through_paper_engine",
 ]

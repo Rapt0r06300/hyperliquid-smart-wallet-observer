@@ -4812,20 +4812,21 @@ def _restoration_artifacts_from_train(
     return artifacts
 
 
-def _has_live_forward_observation_receipt(result: Mapping[str, Any]) -> bool:
-    """Reject caller-supplied forward claims until an authoritative producer is wired.
+def _has_live_forward_observation_receipt(
+    result: Mapping[str, Any], *, root: Path | None = None
+) -> bool:
+    """Verify an authoritative DIRECT_LIVE_PAPER receipt against the PAPER ledger."""
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        verify_direct_live_paper_receipt,
+    )
+    return verify_direct_live_paper_receipt(
+        result, root=root, expected_engine_source_sha256=_campaign_engine_source_sha256(_load_pipeline()),
+    )
 
-    A self-computed digest detects accidental edits; it does not authenticate the
-    collector, the observation stream, or the PAPER engine. The active local lab
-    currently has no producer that binds those observations to the frozen
-    candidate and canonical PAPER ledger, so accepting any mapping here would
-    allow a fabricated report to promote a runtime champion.
-    """
-    del result
-    return False
 
-
-def _has_complete_economic_proof(result: Mapping[str, Any]) -> bool:
+def _has_complete_economic_proof(
+    result: Mapping[str, Any], *, root: Path | None = None
+) -> bool:
     if (
         result.get("economically_proven") is not True
         or result.get("status") != "PROVEN"
@@ -4834,7 +4835,7 @@ def _has_complete_economic_proof(result: Mapping[str, Any]) -> bool:
         or result.get("real_execution") is not False
         or result.get("data_complete") is not True
         or decimal_value(result.get("paper_capital_usd")) != Decimal(str(PAPER_CAPITAL_USD))
-        or not _has_live_forward_observation_receipt(result)
+        or not _has_live_forward_observation_receipt(result, root=root)
     ):
         return False
     for segment_name in ("validation", "oos", "forward"):
@@ -4892,7 +4893,7 @@ def record_frozen_candidate(
     if registry.is_symlink() or entries.is_symlink() or ledger.is_symlink() or lock_path.is_symlink():
         raise OSError("COPY_VAULT_IMPROVEMENT_HISTORY_SYMLINKED")
     paired_comparison = _paired_daily_comparison_receipt(
-        current_copy_vault, economic_result
+        current_copy_vault, economic_result, root=root
     )
     comparison_segment = paired_comparison.get("segment")
     baseline_exact = decimal_value(
@@ -4932,7 +4933,7 @@ def record_frozen_candidate(
         dict(economic_result.get("comparison"))
         if isinstance(economic_result.get("comparison"), Mapping) else {}
     )
-    complete_proof_claim = _has_complete_economic_proof(economic_result)
+    complete_proof_claim = _has_complete_economic_proof(economic_result, root=root)
     economic_proven = (
         complete_proof_claim
         and comparable
@@ -5021,7 +5022,7 @@ def record_frozen_candidate(
             None
             if economic_proven
             else "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
-            if not _has_live_forward_observation_receipt(economic_result)
+            if not _has_live_forward_observation_receipt(economic_result, root=root)
             else "CHALLENGER_COMPARISON_NOT_PROMOTION_ELIGIBLE"
             if paired_comparison.get("promotion_eligible") is not True
             else "ECONOMIC_PROOF_GATES_NOT_SATISFIED"

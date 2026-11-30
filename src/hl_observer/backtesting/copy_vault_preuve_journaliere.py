@@ -211,7 +211,7 @@ def _segment_commun_le_plus_profond(
 
 
 def _paired_daily_comparison_receipt(
-    baseline: Mapping[str, Any], candidat: Mapping[str, Any],
+    baseline: Mapping[str, Any], candidat: Mapping[str, Any], *, root: Any = None,
 ) -> dict[str, Any]:
     """Compare exact UTC-day PnL only under one shared, explicit model contract.
 
@@ -331,11 +331,15 @@ def _paired_daily_comparison_receipt(
         ):
             mismatch_reason = "MATCHED_COMPARISON_HELDOUT_INVALID"
             continue
+        forward_authenticated = False
         if segment_name == "forward":
-            # This comparison helper cannot authenticate the collector/PAPER-ledger
-            # authority. A caller-supplied receipt digest alone is not proof.
-            mismatch_reason = "MATCHED_COMPARISON_FORWARD_NOT_AUTHENTICATED"
-            continue
+            from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+                verify_direct_live_paper_receipt,
+            )
+            if not verify_direct_live_paper_receipt(candidat, root=root):
+                mismatch_reason = "MATCHED_COMPARISON_FORWARD_NOT_AUTHENTICATED"
+                continue
+            forward_authenticated = True
         strategy_hashes = (
             baseline.get("comparison_strategy_parameters_sha256"),
             candidat.get("comparison_strategy_parameters_sha256"),
@@ -496,8 +500,16 @@ def _paired_daily_comparison_receipt(
             "same_dataset_costs_execution_and_window": True,
             "paper_capital_usd": contract["paper_capital_usd"],
             "paper_leverage": contract["paper_leverage"],
-            "promotion_eligible": False,
-            "promotion_block_reason": "AUTHENTICATED_FROZEN_FORWARD_RECEIPT_REQUIRED",
+            "promotion_eligible": bool(
+                forward_authenticated and mean_difference > 0 and (lcb is None or lcb > 0)
+            ),
+            "promotion_block_reason": (
+                None
+                if (forward_authenticated and mean_difference > 0 and (lcb is None or lcb > 0))
+                else "FORWARD_IMPROVEMENT_NOT_POSITIVE"
+                if forward_authenticated
+                else "AUTHENTICATED_FROZEN_FORWARD_RECEIPT_REQUIRED"
+            ),
             "paper_read_only": True,
             "real_execution": False,
         }

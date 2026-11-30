@@ -87,7 +87,7 @@ def _record_proves_current_champion(
         )
 
         if (
-            not _has_complete_economic_proof(proof_view)
+            not _has_complete_economic_proof(proof_view, root=root)
             or proof.get("engine_source_sha256")
             != _campaign_engine_source_sha256(_load_pipeline())
         ):
