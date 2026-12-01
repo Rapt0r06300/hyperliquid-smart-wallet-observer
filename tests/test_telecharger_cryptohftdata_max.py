@@ -143,3 +143,320 @@ def test_le_plan_saute_les_jours_deja_ecrits_et_les_symboles_hors_cotation(tmp_p
     assert [(ty, j, s) for _, ty, j, s in plan] == [
         ("mark_price", "2026-11-28", ["BTC"]),                       # le 29 deja ecrit ; NEUF n'existait pas le 28
         ("trades", "2026-11-29", ["BTC", "NEUF"]), ("trades", "2026-11-28", ["BTC"])]
+
+
+def test_la_ligne_vivante_ne_deborde_jamais_de_la_fenetre(monkeypatch):
+    import io
+    import os
+    import shutil as sh
+    monkeypatch.setattr(sh, "get_terminal_size", lambda *_a, **_k: os.terminal_size((80, 25)))
+    sortie = io.StringIO()
+    horloge = iter(range(0, 10_000, 10))
+    suivi = X.Progression("ETAPE 3/3", 10_000_000, "fichiers", horloge=lambda: next(horloge), sortie=sortie,
+                          en_direct=True)
+    for _ in range(5):
+        suivi.avancer(123_456, octets=10**9, detail="hyperliquid_futures orderbook 2026-11-29 un detail tres long")
+    morceaux = sortie.getvalue().split("\r")[1:]
+    assert morceaux and all(len(m) == 79 for m in morceaux)          # 80 colonnes - 1 : jamais de retour a la ligne
+    assert "reste ~" in morceaux[-1] and "%" in morceaux[-1]
+
+
+def test_une_relance_reprend_la_liste_de_moins_de_24_h(tmp_path):
+    p = tmp_path / "CATALOGUE_SYMBOLES.json"
+    p.write_text(json.dumps({"lu_a": 1000.0, "marches": {"hyperliquid_futures": {"trades": ["BTC"]}}}), encoding="utf-8")
+    assert X.catalogue_recent(p, maintenant=1000.0 + 3600)[0] == {"hyperliquid_futures": {"trades": ["BTC"]}}
+    assert X.catalogue_recent(p, maintenant=1000.0 + 25 * 3600) is None          # trop vieille : on relit
+    p.write_text("pas du json", encoding="utf-8")
+    assert X.catalogue_recent(p) is None
+    assert X.catalogue_recent(tmp_path / "absent.json") is None
+
+
+
+# --------------------------------------------------------------------------- 1/12 : reseau reecrit (redirection, regulateur)
+
+import threading  # noqa: E402
+import urllib.parse  # noqa: E402
+
+import pytest  # noqa: E402
+from collecter_binance_funding import Refus  # noqa: E402
+
+
+class _Rep:
+    def __init__(self, code, headers=None, content=b""):
+        self.status_code, self.headers, self.content = code, dict(headers or {}), content
+
+    def close(self):
+        pass
+
+
+class _Acces:
+    """Faux acces : donne les jetons dans l'ordre ; un jeton efface (401) est redemande."""
+    def __init__(self, jetons=("t",)):
+        self._suite, self._jeton, self.demandes = list(jetons), None, 0
+
+    def entetes(self):
+        if self._jeton is None:
+            self.demandes += 1
+            self._jeton = self._suite.pop(0) if self._suite else "t"
+        return {"User-Agent": "x", "Authorization": "Bearer " + self._jeton}
+
+
+class _Site:
+    """Faux site : l'API (jeton « t » obligatoire) redirige vers le stockage ; le stockage REFUSE tout en-tete
+    Authorization (HTTP 400), exactement comme Cloudflare R2. ``pannes`` / ``pannes_stockage`` : codes a renvoyer
+    d'abord pour une cle donnee."""
+    def __init__(self, existe, *, pannes=None, pannes_stockage=None):
+        self.existe = existe
+        self.pannes, self.pannes_stockage = dict(pannes or {}), dict(pannes_stockage or {})
+        self.vus_api, self.vus_stockage, self.jetons_au_stockage = [], [], 0
+        self._verrou = threading.Lock()
+
+    def session(self):
+        site = self
+
+        class S:
+            def get(self, url, params=None, headers=None, allow_redirects=True, timeout=None):
+                return site.repondre(url, params or {}, headers or {})
+        return S()
+
+    def repondre(self, url, params, headers):
+        with self._verrou:
+            if url == X.C.BASE:
+                cle = params["file"]
+                self.vus_api.append(cle)
+                if headers.get("Authorization") != "Bearer t":
+                    return _Rep(401)
+                if self.pannes.get(cle):
+                    return _Rep(self.pannes[cle].pop(0), {"Retry-After": "0"})
+                if not self.existe(cle):
+                    return _Rep(404)
+                return _Rep(302, {"Location": "https://r2.exemple/" + urllib.parse.quote(cle, safe="")})
+            self.vus_stockage.append(url)
+            if any(k.lower() == "authorization" for k in headers):
+                self.jetons_au_stockage += 1
+                return _Rep(400, content=b"<Error>double authentification</Error>")
+            cle = urllib.parse.unquote(url.split("https://r2.exemple/", 1)[1])
+            if self.pannes_stockage.get(cle):
+                return _Rep(self.pannes_stockage[cle].pop(0))
+            octets = b"PAR1" + cle.encode()
+            if headers.get("Range") == "bytes=0-0":
+                return _Rep(206, {"Content-Range": f"bytes 0-0/{len(octets)}"}, octets[:1])
+            return _Rep(200, content=octets)
+
+
+def _client(site, acces=None, **kw):
+    return X.ClientCHD(acces or _Acces(), regulateur=X.Regulateur(depart=4, maximum=8), session=site.session,
+                       dormir=lambda _s: None, **kw)
+
+
+def test_le_stockage_est_lu_sans_jeton_et_un_absent_reste_un_absent():
+    site = _Site(lambda cle: "BTC" in cle)
+    c = _client(site)
+    cle = "m/2026-11-29/00/BTC_trades.parquet"
+    assert c.lire(cle) == b"PAR1" + cle.encode()
+    assert c.lire("m/2026-11-29/00/ETH_trades.parquet") is None
+    assert c.taille(cle) == len(b"PAR1" + cle.encode())             # 1 octet lu, taille par Content-Range
+    assert site.jetons_au_stockage == 0 and len(site.vus_stockage) == 2
+
+
+def test_jeton_expire_renouvele_refus_du_stockage_reessaye_refus_de_l_api_definitif(tmp_path):
+    acces = _Acces(("vieux", "t"))
+    assert _client(_Site(lambda c: True), acces).lire("k") == b"PAR1k" and acces.demandes == 2
+    site = _Site(lambda c: True, pannes_stockage={"k": [403, 503]})
+    journal = tmp_path / "ERREURS.ndjson"
+    assert _client(site, journal=journal).lire("k") == b"PAR1k"     # le stockage n'arrete jamais tout : nouveau lien
+    lignes = [json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines()]
+    assert [x["code"] for x in lignes] == [403, 503] and all(x["fichier"] == "k" for x in lignes)
+    with pytest.raises(Refus):
+        _client(_Site(lambda c: True, pannes={"k": [403]})).lire("k")
+    with pytest.raises(X.ErreurFichier):                             # panne qui dure : erreur de fichier, pas d'arret
+        _client(_Site(lambda c: True, pannes={"k": [500] * 10})).lire("k")
+
+
+def test_le_regulateur_monte_quand_ca_va_et_freine_a_la_saturation():
+    t = [0.0]
+    r = X.Regulateur(depart=4, maximum=6, minimum=1, horloge=lambda: t[0])
+    for _ in range(4):
+        r.entrer()
+        r.sortir("ok")
+    assert r.limite == 5                                             # +1 apres 4 reussites d'affilee
+    r.entrer()
+    r.sortir("429", attente_s=7)
+    assert r.limite == 2 and r.etat()["pause_s"] == 7 and "429" in r.etat()["raison"]
+    r.sortir("5xx")                                                  # meme instant : pas de second freinage
+    assert r.limite == 2
+    t[0] = 8.0
+    r.entrer()
+    r.sortir("delai")
+    assert r.limite == 1                                             # 8 s plus tard : nouveau freinage
+    t[0] = 20.0
+    r.entrer()
+    r.sortir("coupure")
+    assert r.limite == 1                                             # jamais sous le minimum
+    t[0] = 100.0
+    r.noter_quota(0, 30.0)                                           # quota annonce epuise : pause jusqu'a la remise
+    assert r.etat()["pause_s"] == 30.5 and "quota" in r.etat()["raison"]
+    r2 = X.Regulateur(depart=4, maximum=50, minimum=1, horloge=lambda: t[0])
+    for _ in range(40):
+        r2.entrer()
+        r2.sortir("ok", latence_s=1.0)
+    haut = r2.limite
+    for _ in range(40):
+        t[0] += 3.0
+        r2.entrer()
+        r2.sortir("ok", latence_s=6.0)
+    assert haut > 4 and r2.limite < haut                             # le site ralentit : on redescend
+
+
+def test_le_regulateur_ne_laisse_jamais_passer_plus_que_sa_limite():
+    r = X.Regulateur(depart=3, maximum=3)
+    en_cours, pic, verrou = [0], [0], threading.Lock()
+
+    def travail():
+        for _ in range(20):
+            r.entrer()
+            with verrou:
+                en_cours[0] += 1
+                pic[0] = max(pic[0], en_cours[0])
+            with verrou:
+                en_cours[0] -= 1
+            r.sortir("ok")
+
+    fils = [threading.Thread(target=travail) for _ in range(10)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join(10)
+    assert pic[0] <= 3 and r.en_vol == 0 and r.compteurs["ok"] == 200
+
+
+def test_une_periode_trouvee_avec_une_sonde_en_erreur_est_signalee():
+    def lire(cle):
+        if "/2026-11-29/00/" in cle:
+            raise X.ErreurFichier(cle)
+        return b"PAR1"
+    assert X.situer(lire, "m", "mark_price", "BTC", D0, D1) == ((D0.isoformat(), D1.isoformat()), 1)
+    assert X.situer(lambda c: b"PAR1", "m", "mark_price", "BTC", D0, D1)[1] == 0
+
+
+def test_chaque_symbole_est_sonde_sur_le_premier_type_qui_le_publie():
+    cat = {"hyperliquid_futures": {"mark_price": ["BTC"], "trades": ["BTC", "SEUL"], "orderbook": ["CARNET"]}}
+    assert X.a_situer(cat, {"hyperliquid_futures|BTC": ["2026-01-01", "2026-01-02"]}) == [
+        ("hyperliquid_futures", "orderbook", "CARNET"), ("hyperliquid_futures", "trades", "SEUL")]
+
+
+def test_un_jour_incomplet_est_repare_sans_retelecharger_le_reste(tmp_path, monkeypatch):
+    monkeypatch.setattr(X.time, "sleep", lambda _s: None)
+
+    def en_panne(cle):
+        if "/03/" in cle:
+            raise TimeoutError("lent")
+        return None if "/05/" in cle else b"PAR1" + cle.encode()
+
+    l1 = X.ecrire_jour(tmp_path, "m", "trades", "2026-11-29", ["BTC"], en_panne, en_parallele=2)
+    assert (l1["fichiers"], l1["absents"], l1["erreurs"]) == (22, 1, 1)
+    journal = tmp_path / "JOURNAL.ndjson"
+    journal.write_text(json.dumps(l1) + "\n", encoding="utf-8")
+    assert X.jours_incomplets(journal) == {"m/trades/2026-11-29.zip"}
+    plan = X.plan_des_jours({"m": {"trades": ["BTC"]}}, {"m|BTC": ["2026-11-28", "2026-11-29"]}, dt.date(2026, 11, 28),
+                            dt.date(2026, 11, 29), tmp_path, X.jours_incomplets(journal))
+    assert [j for _, _, j, _ in plan] == ["2026-11-29", "2026-11-28"]   # le jour incomplet revient dans le plan
+    demandes = []
+
+    def repare(cle):
+        demandes.append(cle)
+        return b"PAR1" + cle.encode()
+
+    l2 = X.ecrire_jour(tmp_path, "m", "trades", "2026-11-29", ["BTC"], repare, en_parallele=2)
+    assert demandes == ["m/2026-11-29/03/BTC_trades.parquet"]          # seule l'heure en erreur est redemandee
+    assert (l2["fichiers"], l2["absents"], l2["erreurs"]) == (23, 1, 0)
+    with zipfile.ZipFile(tmp_path / "m" / "trades" / "2026-11-29.zip") as z:
+        m = json.loads(z.read("MANIFESTE.json"))
+        assert m["repris_du_zip_precedent"] == 22
+        for f in m["fichiers"]:
+            assert hashlib.sha256(z.read(f["membre"])).hexdigest() == f["sha256"]
+    journal.write_text(json.dumps(l1) + "\n" + json.dumps(l2) + "\n", encoding="utf-8")
+    assert X.jours_incomplets(journal) == set()
+
+
+def test_le_telechargement_complet_de_bout_en_bout_sans_jamais_envoyer_le_jeton_au_stockage(tmp_path, monkeypatch, capsys):
+    publie = {("BTC", "mark_price"): "2026-11-27", ("BTC", "trades"): "2026-11-27", ("NEUF", "mark_price"): "2026-11-29",
+              ("NEUF", "trades"): "2026-11-29", ("SEUL", "trades"): "2026-11-27"}
+
+    def existe(cle):
+        _, jour, _, reste = cle.split("/")
+        return any(reste == f"{s}_{t}.parquet" and jour >= premier for (s, t), premier in publie.items())
+
+    site = _Site(existe)
+    monkeypatch.setattr(X.C, "Acces", lambda _chemin: _Acces())
+    monkeypatch.setattr(X.ClientCHD, "_nouvelle_session", staticmethod(site.session))
+    brut = tmp_path / X.BRUT
+    brut.mkdir(parents=True)
+    cat = {"hyperliquid_futures": {"mark_price": ["BTC", "NEUF"], "trades": ["BTC", "NEUF", "SEUL"]}}
+    (brut / "CATALOGUE_SYMBOLES.json").write_text(json.dumps({"lu_a": X.time.time(), "marches": cat}), encoding="utf-8")
+    cle = tmp_path / "cle.txt"
+    cle.write_text("cle-de-test", encoding="utf-8")
+    code = X.main(["--root", str(tmp_path), "--fichier-cle", str(cle), "--debut", "2026-11-27", "--fin", "2026-11-29",
+                   "--reserve-go", "0", "--parallele", "8"])
+    sortie = capsys.readouterr().out
+    assert code == 0 and "TERMINE" in sortie and "ETAPE 3/3" in sortie, sortie[-2000:]
+    assert site.jetons_au_stockage == 0
+    assert json.loads((brut / "FENETRES.json").read_text(encoding="utf-8")) == {
+        "hyperliquid_futures|BTC": ["2026-11-27", "2026-11-29"], "hyperliquid_futures|NEUF": ["2026-11-29", "2026-11-29"],
+        "hyperliquid_futures|SEUL": ["2026-11-27", "2026-11-29"]}
+    with zipfile.ZipFile(brut / "hyperliquid_futures" / "trades" / "2026-11-28.zip") as z:
+        m = json.loads(z.read("MANIFESTE.json"))
+        assert sorted({f["symbole"] for f in m["fichiers"]}) == ["BTC", "SEUL"] and len(m["fichiers"]) == 48
+    lignes = [json.loads(x) for x in (brut / "JOURNAL.ndjson").read_text(encoding="utf-8").splitlines()]
+    assert len(lignes) == 6 and all(x["erreurs"] == 0 for x in lignes)
+    assert json.loads((brut / "ETAT_TELECHARGEMENT.json").read_text(encoding="utf-8"))["fait"] == 24 * 11      # 4 symboles-jours de prix + 7 de transactions
+    # relance : tout est deja fait, rien n'est redemande
+    avant = len(site.vus_api)
+    assert X.main(["--root", str(tmp_path), "--fichier-cle", str(cle), "--debut", "2026-11-27", "--fin", "2026-11-29",
+                   "--reserve-go", "0", "--parallele", "8"]) == 0
+    assert len(site.vus_api) == avant
+
+
+def test_l_ordre_final_prend_tous_les_petits_types_des_deux_marches_avant_les_carnets():
+    plan = [("hyperliquid_futures", t, j, ["BTC"]) for t in ("mark_price", "open_interest", "trades", "orderbook")
+            for j in ("2026-11-29", "2026-11-28")]
+    plan += [("hyperliquid_spot", t, j, ["HYPE"]) for t in ("mark_price", "trades", "orderbook") for j in ("2026-11-29", "2026-11-28")]
+    moyennes = {("hyperliquid_futures", "mark_price"): 5e3, ("hyperliquid_spot", "mark_price"): 4e4,
+                ("hyperliquid_futures", "open_interest"): 4e3, ("hyperliquid_futures", "trades"): 9e3,
+                ("hyperliquid_spot", "trades"): 1e3, ("hyperliquid_futures", "orderbook"): 2e5,
+                ("hyperliquid_spot", "orderbook"): 8e3}
+    ordre = X.ordonner_plan(plan, moyennes)
+    groupes = list(dict.fromkeys((m[-4:], t) for m, t, _j, _a in ordre))
+    assert groupes == [("ures", "mark_price"), ("spot", "mark_price"), ("ures", "open_interest"), ("spot", "trades"),
+                       ("ures", "trades"), ("spot", "orderbook"), ("ures", "orderbook")]
+    assert [j for m, t, j, _ in ordre if t == "orderbook" and m.endswith("spot")] == ["2026-11-29", "2026-11-28"]
+
+
+def test_seuls_les_temporaires_d_un_processus_mort_sont_retires(tmp_path):
+    import os
+    (tmp_path / "m" / "trades").mkdir(parents=True)
+    mort = tmp_path / "m" / "trades" / "2026-11-29.999999.tmp.zip"
+    vivant = tmp_path / "m" / "trades" / f"2026-11-28.{os.getpid()}.tmp.zip"
+    vrai = tmp_path / "m" / "trades" / "2026-11-27.zip"
+    for f in (mort, vivant, vrai):
+        f.write_bytes(b"x")
+    assert X.nettoyer_temporaires(tmp_path) == 1
+    assert not mort.exists() and vivant.exists() and vrai.exists()
+
+
+def test_un_seul_telechargement_a_la_fois_et_les_tests_ne_comptent_pas(monkeypatch):
+    import os
+    import types
+
+    class P:
+        def __init__(self, pid, name, cmdline):
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline}
+
+    procs = [P(os.getpid(), "python.exe", ["python", "tools/telecharger_cryptohftdata_max.py"]),     # moi
+             P(11, "python.exe", ["python", "-m", "pytest", "tests/test_telecharger_cryptohftdata_max.py"]),
+             P(12, "cmd.exe", ["cmd", "/c", r"tools\telecharger_cryptohftdata_max.py"])]
+    faux = types.SimpleNamespace(process_iter=lambda _champs: iter(procs), Error=Exception)
+    monkeypatch.setitem(sys.modules, "psutil", faux)
+    assert X.autre_telechargement_en_cours() is None
+    procs.append(P(13, "python.exe", [r"C:\p\python.exe", "-I", r"C:\Projet\tools\telecharger_cryptohftdata_max.py", "--root", "."]))
+    assert X.autre_telechargement_en_cours() == 13

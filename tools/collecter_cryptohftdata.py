@@ -87,12 +87,29 @@ class Acces:
         return e
 
 
+class _RedirectionSansJeton(urllib.request.HTTPRedirectHandler):
+    """1/12/2026 : l'API repond 302 vers un lien signe du stockage (Cloudflare R2). urllib recopiait l'en-tete
+    Authorization (le jeton) en suivant la redirection, et R2 refuse une requete authentifiee deux fois (HTTP 400) : avec
+    une cle, CHAQUE fichier present echouait. Le jeton est retire des que la redirection change d'hote."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        nouvelle = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if nouvelle is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            for entetes in (nouvelle.headers, nouvelle.unredirected_hdrs):
+                for nom in [k for k in entetes if k.lower() == "authorization"]:
+                    del entetes[nom]
+        return nouvelle
+
+
+_OUVREUR = urllib.request.build_opener(_RedirectionSansJeton)
+
+
 def telecharger(fichier: str, *, timeout_s: float = 60.0, acces: Acces | None = None) -> bytes | None:
     """Octets du fichier, ``None`` s'il n'existe pas (404). Tout autre refus arrete la collecte."""
     url = BASE + "?" + urllib.parse.urlencode({"file": fichier})
     requete = urllib.request.Request(url, headers=(acces.entetes() if acces is not None else {"User-Agent": "recherche-lecture-seule"}))
     try:
-        with urllib.request.urlopen(requete, timeout=timeout_s) as r:
+        with _OUVREUR.open(requete, timeout=timeout_s) as r:
             return r.read()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

@@ -154,4 +154,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # 1/12 : jamais pendant un telechargement (des zips s'ecrivent encore) ; le lanceur du telechargement en cours
+    # certifiera tout a sa fin.
+    _en_cours = X.autre_telechargement_en_cours()
+    if _en_cours:
+        print(f"Certification reportee : un telechargement est en cours (processus {_en_cours}) ; elle se fera a sa fin.",
+              flush=True)
+        raise SystemExit(0)
     raise SystemExit(main())

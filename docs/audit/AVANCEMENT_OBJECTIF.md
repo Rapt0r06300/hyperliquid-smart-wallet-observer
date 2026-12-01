@@ -1732,3 +1732,27 @@ Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan
   - En-tête et 3 étapes annoncées : (1) liste des symboles, chaque lecture et son résultat ; (2) période de cotation ; (3) téléchargement.
   - Pour les étapes 2 et 3, une ligne vivante : barre, pourcentage, fait/total, Go reçus, débit glissant sur 2 min, **temps restant**, disque libre, type et jour en cours.
   - État écrit dans `brut/ETAT_TELECHARGEMENT.json`, lisible sans voir la fenêtre. Plan des jours calculé d'avance (`plan_des_jours`), ce qui donne le total à faire. 15 tests.
+- **1/12, 0 h 55 — téléchargement CryptoHFTData : la vraie cause de l'arrêt trouvée, réseau réécrit, relancé et surveillé.**
+  - **Cause** (prouvée sans la clé) : l'API répond 302 vers un lien signé du stockage Cloudflare R2. urllib recopiait l'en-tête Authorization (le jeton) en suivant la redirection, et R2 refuse une double authentification (HTTP 400). Avec la clé, **chaque fichier présent échouait**, et seuls les absents (404) répondaient. D'où l'arrêt du 30/11 à 22 h 20, les tâches endormies et l'étape 2 muette.
+  - **Preuve** : le lien signé lu sans en-tête renvoie 200 (Parquet), le même avec `Authorization` renvoie 400 `InvalidRequest`. Le même défaut existait dans `collecter_cryptohftdata.telecharger` : corrigé (`_RedirectionSansJeton`, qui retire le jeton quand l'hôte change).
+  - **Mesures** (1/12) : fichiers horaires petits (prix de marque ~5 Ko, transactions 10 à 216 Ko, carnets 41 à 92 Ko). L'API met ~0,9 s à préparer chaque lien, le stockage répond en 0,05 à 0,1 s, un absent répond en 0,1 s. La vitesse vient donc du parallélisme. Les accès S3 directs ne se créent que dans le tableau de bord et expirent en 4 h : écartés pour un téléchargement de plusieurs jours sans surveillance.
+  - **Nouveau réseau** (`ClientCHD`, `Regulateur`) :
+    - redirection suivie à la main, stockage lu sans jeton, une session gardée ouverte par fil ;
+    - parallélisme réglé seul, de 16 à 160 : il monte tant que le site suit, se divise par 2 avec une pause commune à la moindre saturation, respecte `Retry-After` et `RateLimit-*`, et ralentit si le site devient lent ;
+    - erreurs notées dans `brut/ERREURS_RESEAU.ndjson`.
+  - **Complétude** :
+    - une période de cotation n'est enregistrée que si sa recherche n'a eu aucune erreur ;
+    - chaque symbole est sondé sur le premier type qui le publie : l'ancienne version sondait tout sur les prix de marque, et un symbole publié seulement en transactions n'aurait jamais été pris ;
+    - un jour écrit avec des heures en erreur est réparé au lancement suivant : fichiers recopiés du zip existant, seules les heures manquantes sont redemandées.
+  - **Disque** : volume estimé ~687 Go pour ~420 Go utilisables, donc arrêt propre vers ~61 %. L'ordre est maintenant par type, les deux marchés ensemble, le plus léger d'abord. Avant, aucune donnée du comptant n'aurait été prise.
+  - **Garde-fous** : un seul téléchargement à la fois (les tests ne comptent pas). La certification se reporte tant qu'un téléchargement tourne. Les temporaires d'une fenêtre fermée en pleine écriture sont nettoyés. La liste des symboles de moins de 24 h est reprise, et ses 12 lectures se font en parallèle.
+  - **Affichage** : ligne vivante rafraîchie chaque seconde, jamais plus large que la fenêtre, avec barre, %, temps restant, compte, pause éventuelle et sa raison, débit et parallélisme. Une ligne s'affiche au début de chaque type. Le tableau du volume estimé par type est affiché au départ.
+  - **Résultat en vrai** (relancé à 0 h 51 dans une fenêtre visible) :
+    - étape 2 en ~1 min 30 : 839 symboles situés, 834 avec des données ;
+    - étape 3 : 17,95 millions de fichiers horaires, environ 100 à 130 fichiers/s, temps de réponse 1,0 s, **0 erreur réseau**, processeur ~80 % d'un cœur, ~530 Mo de mémoire.
+  - **Tests** : 32 au vert, dont un test de bout en bout sur un faux site qui, comme R2, refuse tout jeton envoyé au stockage.
+- **1/12, 3 h 40 — suite complète repassée proprement** après la réécriture du téléchargeur. Trois pilotes au premier plan, en **priorité basse** : à 100 % des 16 cœurs, le téléchargement était tombé de 152 à 79 fichiers/s ; en priorité basse il est remonté à ~155/s.
+  - Files : **21 299 verts**, 57 ignorés, 1 xfail, **0 rouge**.
+  - Fichiers lents passés seuls : tombes (6), ui_routes (2), audit_cablage_modules (3), capacite_parallele (14), invariants_architecture (2 verts plus le rouge connu « fichier géant » dans `src/`, gardé par choix de Florent). Total **21 326 verts, 0 rouge nouveau**.
+  - **Non passés, pour protéger les collecteurs** : `test_metagraph_and_quality_gates` (le garde l'a arrêté quand la mémoire libre est tombée à 1,5 Go) et `test_coverage_closure_dynamic_edges`. Ils demandent plusieurs Go libres ; à repasser quand la mémoire le permet, avec le même garde (il connaît le PID de son enfant et n'arrête que lui).
+  - Découpe : `tools/cryptohftdata_reseau.py` (308 lignes) sorti du téléchargeur (794 lignes), pour respecter la règle n°13 des 800 lignes.
