@@ -78,6 +78,8 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     ("MOTEUR_HYPERSMART",     "LANCER_HYPERSMART.cmd",             [],          1800,   "long"),
     # 16/11/2026 — ajoutes : ils existaient a la racine sans etre testes par personne.
     # RATTRAPAGE en `--plan` est strictement sur : il mesure et affiche, zero requete reseau.
+    # 1/12/2026 : RATTRAPAGE.cmd est fusionne dans le Certificateur (simple renvoi) ; `--plan` y reste sur :
+    # le Certificateur sort apres le plan, avant tout scellement.
     ("RATTRAPAGE_plan",       "RATTRAPAGE.cmd",                    ["--plan"],    240,   "sur"),
     # Nom historique : alias d'aide du certificat manuel. Le test ne lance jamais le scellage.
     ("CERTIFIER_EN_CONTINU",  "CERTIFIER_EN_CONTINU.cmd",          ["--help"],   120,   "sur"),

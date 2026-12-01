@@ -38,6 +38,8 @@ ENTRYPOINT_ROLES: dict[str, EntrypointRole] = {
     # Le nom historique CERTIFIER_EN_CONTINU reste un alias manuel de compatibilité, une seule
     # passe; il n'appartient ni aux collecteurs ni à un planificateur périodique.
     # RATTRAPAGE.cmd reste un lanceur d'appoint manuel et explicitement classé.
+    # 1/12/2026 : FUSIONNÉ dans le Certificateur (demande de Florent) ; ce n'est plus qu'un renvoi qui lance
+    # le rattrapage PUIS la certification, dans le bon ordre. Le nom et le rôle sont conservés.
     "CERTIFIER_EN_CONTINU.cmd": EntrypointRole.MAINTENANCE,
     "RATTRAPAGE.cmd": EntrypointRole.MAINTENANCE,
     # 22/11/2026 — ETA_COLLECTE.cmd : combien de temps encore collecter pour que le labo ait ses

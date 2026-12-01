@@ -53,6 +53,12 @@ if not defined ALINA_LAB_PYTHON (
   goto :done
 )
 
+rem --- GARDE MEMOIRE (1/12/2026). Mesure : en mode once, a cote des collecteurs, la premiere etude a pris 4,65 Go
+rem     en 45 s et la memoire libre de la machine est tombee a 0,0 Go. Le garde surveille CETTE fenetre : sous son
+rem     seuil de memoire libre, il arrete l'etape lourde du labo, jamais autre chose, et le lanceur le dit a la fin.
+set "ALINA_LAB_GARDE_MARQUEUR=%TEMP%\alina_lab_garde_%RANDOM%%RANDOM%.txt"
+call "%~dp0tools\garde_memoire_labo.cmd" "%ALINA_LAB_GARDE_MARQUEUR%"
+
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" START mode-dispatch "dispatching-lab-mode" ""
 
 "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\cmd_progress.py" start > "%TEMP%\alina_cmd_start.tmp" 2>nul
@@ -163,6 +169,7 @@ if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
 )
 set "RC=%ERRORLEVEL%"
 :done
+if defined ALINA_LAB_GARDE_MARQUEUR call "%~dp0tools\garde_memoire_labo.cmd" rapport "%ALINA_LAB_GARDE_MARQUEUR%"
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" EXIT completion "launcher-finished" "%RC%"
 echo.
 "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\cmd_progress.py" elapsed

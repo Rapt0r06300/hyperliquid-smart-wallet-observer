@@ -39,6 +39,18 @@ rem     RATTRAPAGE (15/11/2026) : par defaut, le certificateur COMPLETE les donn
 rem     sceller. Scelle-t-on un coffre a moitie rempli alors qu'une requete publique suffisait a
 rem     le remplir ? Non : certifier n'est pas qu'un tampon, c'est la garantie que le labo lira
 rem     TOUT ce qui etait disponible. --sans-rattrapage retrouve l'ancien comportement.
+rem
+rem     FUSION DU 1/12/2026 (Florent : « le fusionner, mettre rattrapage dans certificateur ») : RATTRAPAGE.cmd n'est
+rem     plus qu'un renvoi vers ce lanceur. UN SEUL lanceur, UN SEUL ordre, toujours le meme :
+rem       1/5 COMPLETER    bougies et funding manquants (requetes publiques, une tache a la fois, garde memoire)
+rem       2/5 CERTIFIER    verifier, sceller dans le coffre, compresser les rubans figes (sans perte, verifie)
+rem       3/5 EXTERNES     CryptoHFTData : certification EXTERNE et compression sans perte (jamais SAFE)
+rem       4/5 CATALOGUE    ou est chaque donnee du coffre et comment le labo la lit
+rem       5/5 PLAN         decoupage du prochain rejeu du labo (lu dans l'index, le labo n'est PAS lance)
+rem     Pourquoi cet ordre : on ne scelle pas avant d'avoir complete (sinon le coffre fige un trou), on ne catalogue
+rem     pas avant d'avoir scelle (le scellement reconstruit l'index), on n'annonce pas un plan sur un coffre perime.
+rem     Avant la fusion, un rattrapage lance seul laissait ses donnees dans runtime\data « jusqu'a leur certification
+rem     manuelle » : le 1/12, les bougies du coffre s'arretaient au 28/11 et le suivi du compte PAPER n'avancait plus.
 set "MODE=--tout"
 set "ARCHIVES=--archives"
 set "RESET="
@@ -53,6 +65,7 @@ for %%A in (%*) do (
   if /I "%%~A"=="--reset" set "RESET=--reset-affichage"
   if /I "%%~A"=="--sans-rattrapage" set "RATTRAPAGE="
   if /I "%%~A"=="--rattrapage-long" set "RATTRAPAGE_BUDGET=21600"
+  if /I "%%~A"=="--rattrapage-tres-long" set "RATTRAPAGE_BUDGET=43200"
   if /I "%%~A"=="--plan" set "PLAN_SEUL=--plan"
   if /I "%%~A"=="--help" goto :help
   if /I "%%~A"=="-h" goto :help
@@ -68,6 +81,7 @@ if defined RATTRAPAGE (
   echo   Rattrapage : non ^(--sans-rattrapage^) - on scelle ce qui est deja la
 )
 echo   PAPER / LECTURE SEULE - les seules requetes sont candleSnapshot et fundingHistory, publics.
+echo   Ordre : 1 completer - 2 certifier et sceller - 3 sources externes - 4 catalogue du labo - 5 plan du labo
 echo.
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START preflight "certification-request" ""
 
@@ -89,13 +103,21 @@ rem --- ETAPE 1 : COMPLETER. Une tache a la fois, garde memoire active, une lign
 rem     l'ecran. L'ordre est calcule (jours-coins gagnes par seconde de requete), pas devine. ---
 if defined RATTRAPAGE (
   if exist "%CV_ROOT%tools\rattrapage_complet.py" (
-    echo === ETAPE 1/2 : completer les donnees manquantes ===
+    echo === ETAPE 1/5 : completer les donnees manquantes - bougies et funding ===
     "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --budget-s %RATTRAPAGE_BUDGET% --sans-scellement --appel-par-certificateur %PLAN_SEUL%
     set "RC_RATT=!ERRORLEVEL!"
     call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT rattrapage "rattrapage_complet.py" "!RC_RATT!"
     rem Un rattrapage incomplet n'empeche PAS de certifier : il reprendra au passage suivant, et
     rem sceller ce qui est deja la vaut toujours mieux que de ne rien sceller.
-    if not "!RC_RATT!"=="0" echo [AVERTISSEMENT] Rattrapage interrompu ^(code !RC_RATT!^) : on certifie quand meme ce qui est deja la.
+    if "!RC_RATT!"=="130" (
+      echo [CTRL+C] Rattrapage arrete a ta demande. AUCUNE DONNEE PERDUE : chaque page est ecrite en lignes
+      echo          entieres et l'etat est sauve apres chacune ; le prochain lancement reprend exactement ici.
+      echo          On certifie maintenant ce qui est deja la.
+    ) else if "!RC_RATT!"=="3" (
+      echo [DEJA EN COURS] Un autre rattrapage tourne : rien n'a ete relance ici. On certifie ce qui est deja la.
+    ) else if not "!RC_RATT!"=="0" (
+      echo [AVERTISSEMENT] Rattrapage interrompu, code !RC_RATT! : on certifie quand meme ce qui est deja la.
+    )
     echo.
   ) else (
     echo [AVERTISSEMENT] tools\rattrapage_complet.py introuvable : certification sans rattrapage.
@@ -107,31 +129,31 @@ if defined PLAN_SEUL (
   endlocal & exit /b 0
 )
 
-echo === ETAPE 2/2 : certifier et sceller ===
+echo === ETAPE 2/5 : certifier et sceller ===
 rem --recensement = zones parcourues controlees + magasins hors parcours declares (COUVERTURE_PROJET.json) ;
 rem             --compresser  = rubans figes des sessions compresses SANS PERTE (gzip par blocs, verifie).
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser
 set "RC=%ERRORLEVEL%"
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT certification "sceller_coffre_local.py" "%RC%"
-rem --- ETAPE 2bis (1/12/2026) : Florent : « toutes nos donnees doivent etre compressees, et ca passera via le
+rem --- ETAPE 3/5 (1/12/2026) : Florent : « toutes nos donnees doivent etre compressees, et ca passera via le
 rem     certificateur ». Sources EXTERNES CryptoHFTData : chaque jour telecharge est certifie EXTERNE (jamais SAFE),
 rem     compresse SANS PERTE au reglage maximal mesure, RELU et compare a l'identique avant le retrait de l'original ;
 rem     un original deja le plus compact est garde INTACT. Si la compression tourne deja (fenetre du telechargement),
 rem     elle s'en charge : rien n'est fait deux fois. N'echoue jamais la certification du coffre.
 if exist "%CV_ROOT%tools\cryptohftdata_compacteur.py" (
-  echo === ETAPE 2bis : sources externes CryptoHFTData - certification EXTERNE et compression sans perte ===
+  echo === ETAPE 3/5 : sources externes CryptoHFTData - certification EXTERNE et compression sans perte ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\cryptohftdata_compacteur.py" --root "%CV_ROOT%."
   set "RC_EXT=!ERRORLEVEL!"
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT externes "cryptohftdata_compacteur.py" "!RC_EXT!"
   if not "!RC_EXT!"=="0" echo [AVERTISSEMENT] Compression externe interrompue ^(code !RC_EXT!^) : elle reprendra au passage suivant.
   echo.
 )
-rem --- ETAPE 2ter (1/12/2026) : Florent : « le certificateur doit devenir le fichier maitre des donnees [...] un vrai
+rem --- ETAPE 4/5 (1/12/2026) : Florent : « le certificateur doit devenir le fichier maitre des donnees [...] un vrai
 rem     rangement specialise pour le labo ». CATALOGUE DU LABO : pour chaque famille du coffre (SAFE, LOCAL, ticks,
 rem     EXTERNE), ou elle est, son format, sa periode, son volume et son lecteur ; tiroir EXTERNE inscrit dans
 rem     COFFRE_INDEX.json APRES le scellement (qui reconstruit l'index). Lecture seule sur les donnees.
 if exist "%CV_ROOT%tools\catalogue_labo.py" (
-  echo === ETAPE 2ter : catalogue du labo - ou est chaque donnee et comment la lire ===
+  echo === ETAPE 4/5 : catalogue du labo - ou est chaque donnee et comment la lire ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
   set "RC_CAT=!ERRORLEVEL!"
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT catalogue "catalogue_labo.py" "!RC_CAT!"
@@ -149,7 +171,7 @@ if "%RC%"=="0" (
   rem     un rejeu dure des heures et demande de la memoire ; le plan dit ce qui sera fait.
   rem     N'echoue JAMAIS la certification : un coffre bien scelle ne doit pas etre declare
   rem     en echec parce qu'un affichage a manque.
-  echo === PLAN DU PROCHAIN REJEU DU LABO ===
+  echo === ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\conduire_labo_par_tranches.py" "%CV_ROOT%." --depuis-le-coffre --sortie "%CV_ROOT%runtime\reports\plan_tranches.json"
   set "RC_PLAN=!ERRORLEVEL!"
   if not "!RC_PLAN!"=="0" echo   [INFO] Plan indisponible pour l instant : la certification reste valide.
@@ -162,12 +184,15 @@ endlocal & exit /b %RC%
 
 :help
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START help "usage-request" "0"
-echo Usage : Certificateur Coffre Fort.cmd [--data] [--reset] [--sans-rattrapage] [--rattrapage-long] [--plan]
+echo Usage : Certificateur Coffre Fort.cmd [--data] [--reset] [--sans-rattrapage] [--rattrapage-long] [--rattrapage-tres-long] [--plan]
+echo   Un seul lanceur, toujours dans cet ordre : 1 completer, 2 certifier et sceller, 3 sources externes,
+echo   4 catalogue du labo, 5 plan du labo. RATTRAPAGE.cmd est fusionne ici ^(il renvoie vers ce lanceur^).
 echo   (defaut)            une passe manuelle sur le projet et ses archives, puis arret
 echo   --data              limite la certification a runtime\data (collecte courante)
 echo   --reset             vide les rubans vivants apres scellage verifie ; ce n'est PAS un simple reset d'affichage
 echo   --sans-rattrapage   ne complete rien : scelle uniquement ce qui est deja la
 echo   --rattrapage-long   6 h de rattrapage au lieu de 40 min (pour creuser la profondeur)
+echo   --rattrapage-tres-long   12 h de rattrapage
 echo   --plan              AFFICHE ce qui manque et ce que ca couterait, puis s'arrete (0 requete)
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT help "usage-returned" "0"
 endlocal & exit /b 0

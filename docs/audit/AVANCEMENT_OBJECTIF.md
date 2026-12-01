@@ -1808,3 +1808,91 @@ Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan
     - EXTERNE (CryptoHFTData) : 3 jeux, 129,8 Go ;
     - LOCAL / EXTERNE (IRONFLOW, à part) : 5 familles, 0,24 Go.
   - **Mémoire :** compression ramenée à 2 jours à la fois, avec pause sous 4 Go libres (il en restait 2,9 Go sur 34 ; les collecteurs passent d'abord).
+- **1/12, 16 h 45 — le labo utilisé pour de bon : trois expériences sur les données neuves, et la fusion du rattrapage dans le certificateur.**
+  - **Problème vu en utilisant le labo.** Le passage quotidien léger (`suivi_quotidien_labo.py`) a tourné, mais « 0 jour de suivi possible » : les bougies du coffre s'arrêtent au 28/11 alors que le gel du compte PAPER date du 29/11. Compte PAPER V2 : −0,05 USDC après 1 jour (coût d'entrée du portage ; preuve « trop tôt »). La cause n'est pas dans le labo : le coffre n'avait pas été rafraîchi (rattrapage puis certification).
+  - **FUSION (demande de Florent : « le fusionner, mettre rattrapage dans certificateur », « dans le bon ordre »).**
+    - `Certificateur Coffre Fort.cmd` est le seul lanceur, étapes numérotées : **1/5 compléter** (bougies et funding, `rattrapage_complet.py`) → **2/5 certifier et sceller** → **3/5 sources externes** (CryptoHFTData) → **4/5 catalogue du labo** → **5/5 plan du prochain rejeu**. Pourquoi cet ordre : on ne scelle pas un trou qu'une requête publique comble, on ne catalogue pas avant que le scellement ait reconstruit l'index, on n'annonce pas un plan sur un coffre périmé.
+    - Nouveau : option `--rattrapage-tres-long` (12 h) ; un Ctrl+C ou un rattrapage déjà en cours sont expliqués à l'écran au lieu d'un avertissement vague.
+    - `RATTRAPAGE.cmd` n'est plus qu'un renvoi vers le certificateur (texte d'origine conservé en commentaire, rien n'est effacé). Correspondance : défaut 6 h → `--rattrapage-long` ; `--court` → budget par défaut ; `--long` → `--rattrapage-tres-long` ; `--plan` → `--plan`. Un plan n'est jamais annoncé comme une certification.
+    - Le certificateur ne lance toujours PAS le labo (test existant respecté).
+    - Tests : `tests/test_fusion_rattrapage_certificateur.py` (9, dont l'exécution réelle du renvoi avec ses 5 combinaisons d'options) ; 206 tests des lanceurs, du certificateur et du rattrapage au vert. Validé en vrai : aide des deux lanceurs, puis `RATTRAPAGE.cmd --plan` dans une fenêtre visible.
+  - **Expérience 1 — Labo 50, écart de funding entre deux bourses HIP-3 sur la même action** (`tools/etude_hip3_funding.py`) : 47 paires, 228 jours, 12 réglages, découpage 50/25/25. Test : +0,20 bps/jour à 10 bps de coût (t 0,55). **Close.**
+  - **Expérience 2 — piste 86, dérive du week-end**, rejouée avec l'outil du labo (`derive_week_end_actions.py --externe`, règle et frais inchangés) sur **32 week-ends** au lieu d'un : suivre −51,7 bps (t −1,67), contrer +1,7 bps (t 0,05). **Réfutée.** Vérifié avant : le prix de marque reste à moins de 10 bps de l'oracle le week-end (pas de faux « retour » par prix en retard).
+  - **Expérience 3 — portage couvert élargi** (`tools/etude_portage_elargi.py`), en cours :
+    - recensement sur 7 dates : 123 paires « comptant + contrat » (84 jetons, 62 contrats), dont des actions tokenisées (`EQNVDA`, `EQMU`, `EQMETA`, `EQGOOG`…) face à des contrats HIP-3 ;
+    - persistance du funding payé par les acheteurs : `xyz` 6 à 25 %/an, positif chaque mois depuis avril (91 à 93 % des heures positives sur GOOGL, META, AMZN) ; `io` 13 à 29 %/an ; `para` 18 à 26 %/an ;
+    - règle déclarée avant de regarder le test : 4 places, signal = funding moyen des L jours précédents, coûts des deux jambes, capital 2 unités par place, référence HYPE + ZEC.
+- **1/12, 17 h 20 — le labo utilisé PAR SON LANCEUR (`LANCER_LAB_QUANT_COPY_VAULT.cmd`), et ce qu'il a montré.**
+  - **Shells vérifiés d'abord** (demande de Florent) : 10 surveillances `tail | grep` orphelines de mes sessions (1 à 8 jours) et 10 processus de calcul orphelins (29 et 30/11) fermés un par un, après vérification de leur appartenance (variable `CLAUDE_JOB_DIR`). Aucun collecteur touché.
+  - **`preflight`** (2 s) : « AUCUNE STRATÉGIE MEILLEURE N'EST PROUVÉE GELÉE ». Le gel physique `COPY_V21` est REJETÉ (`COPY_V21_PAPER_GROSS_EXPOSURE_LIMIT_EXCEEDED`) : il est réglé pour 600 $ de notionnel plus 75 $ de sonde, alors que la limite vaut le capital PAPER sans levier, soit 100 $. Le cache CopyVault local est lié à un ancien catalogue (non admis). Il n'existe donc aucune stratégie de copie gelée valide pour un compte de 100 $.
+  - **Historique du labo** : 17/11, passage complet en 15 min (81 920 scénarios rejoués, rien de mieux, `MORE_DATA`) ; 27/11, deux passages jamais finis (38 min à « mémoire toujours tendue », 0 shard vérifié sur 15 256).
+  - **`once`, premier essai** : l'étape de copiabilité (`etude_copiabilite.py`) a pris 4,65 Go en 45 s et la mémoire libre de la machine est tombée à **0,0 Go**. Arrêt immédiat de mon passage. Les collecteurs ont survécu (mêmes PID, Windows a paginé leur mémoire), mais le lanceur n'a AUCUNE garde mémoire sur cette étape.
+  - **Nouveau : `tools/garde_memoire_labo.py`** (3 tests) : on lui donne le PID de la fenêtre du lanceur ; sous le seuil de mémoire libre, il n'arrête que les processus Python descendants de cette fenêtre (il ne cherche personne par son nom).
+  - **`once`, second essai, sous garde (seuil 2,5 Go)** :
+    - copiabilité : 6,9 Go plus 8 processus de calcul ; mémoire libre à 1,32 Go → arrêtée par le garde ;
+    - moteur principal (`labo_materialiser_safe.py`) : 2 878 262 fills chargés, 6,73 Go stables, environ 4 000 shards lus ; mémoire libre à 2,46 Go → arrêté par le garde après 8 min ; le lanceur rend « NO_GO, code 15 ».
+    - collecteurs vérifiés vivants après coup, mémoire revenue à la normale.
+  - **Conclusion mesurée** : à côté des collecteurs (34 Go de RAM), le labo principal ne peut pas finir un passage. Le blocage est la mémoire : environ 2,3 Ko par fill gardé en mémoire, soit 6,7 Go avant même le rejeu. Ce qu'il faut améliorer, dans l'ordre :
+    1. brancher le garde dans le lanceur du labo (il doit continuer à veiller après une intervention) ;
+    2. faire passer le mode `once` par les tranches (`conduire_labo_par_tranches.py`), prévues pour cette limite ;
+    3. regeler un candidat de copie compatible avec 100 $ — sachant que la copie n'a montré aucun avantage (mission 2).
+- **1/12, 17 h 55 — portage couvert élargi : résultat (partiel, jusqu'au 18/10) et preuve hors échantillon préparée.**
+  - **État des données.** L'extraction a été arrêtée par Claude Code (mémoire de la machine au plus bas) à 385 jours de contrats sur 427. Je ne l'ai pas relancée. L'analyse tourne sur le cache seul (`--cache-seulement`, 1 minute, peu de mémoire) et écrit `RESULTAT_PARTIEL.json` (un partiel n'écrase jamais un complet).
+  - **Trois défauts de MON étude, trouvés et corrigés avant de conclure (un test par défaut, 28 tests au vert) :**
+    1. prix fictifs d'un jeton pas encore ouvert (SPYX à 1,00, puis 428,50, puis 30, avant de coter 776) : cela donnait un « gain » de 45 000 %. La couverture se mesure maintenant entre deux fins de journée, et une paire n'est admise que si elle a réellement suivi son contrat les 30 jours précédents ;
+    2. référence fausse : « HYPE + ZEC » ramassait 5 paires (HYPE coté en USDT0 et en USDE, KHYPE) rapportées au capital de 4, donc gonflée de 25 %. C'est maintenant exactement `@107|HYPE` et `@272|ZEC`, rapportées à leur propre capital ;
+    3. « mieux que la référence » durci avant de relire le résultat : écart apparié positif ET t ≥ 2.
+  - **Test principal (règle gelée du labo, aucun réglage, 38 semaines).** Univers du labo : +2,30 %/an du capital (t 4,73, pire baisse −0,125 %). Univers élargi (43 paires) : +2,09 %/an (t 2,31), −0,61 %/an à coûts doublés. Écart : −0,21 %/an (t −0,28). **Élargir n'apporte rien.**
+  - **Test secondaire (9 réglages choisis sur la première moitié ; TEST = 09/08 → 18/10/2026, 71 jours, regardé une fois).**
+
+    | Sur les 71 jours de TEST, net de coûts | %/an du capital | t |
+    |---|---|---|
+    | Tenir HYPE + ZEC (ce que fait le compte PAPER V2) | +6,06 | 5,85 |
+    | Rotation choisie (14 jours, seuil 12 %/an, 4 places, 43 paires) | +5,88 | 4,47 |
+    | La même à coûts doublés | +4,49 | 2,61 |
+    | Règle hebdomadaire « 3 meilleurs » du labo | +4,60 | 4,70 |
+
+    Rotation moins référence : −0,18 %/an (t −0,16). Verdict écrit : `POSITIF_HORS_ECHANTILLON_PAS_MIEUX_QUE_LA_REFERENCE`.
+  - **Lecture.** Le portage couvert est positif hors échantillon, net de coûts, avec les prix réels des DEUX jambes (mesure neuve : l'étude du 26/11 n'avait pas la jambe au comptant). Mais aucune amélioration : ni l'univers élargi ni la rotation ne battent « tenir HYPE + ZEC », déjà dans le compte PAPER V2. La règle hebdomadaire « 3 meilleurs » perd environ 1,5 point par an face à la simple détention (36 changements par an).
+  - **En dollars.** 6 %/an du capital, c'est environ 2,4 $ par an sur les 40 $ de portage du compte PAPER. Positif, robuste, petit.
+  - **Limites.** Prix de marque (pas des prix exécutés) et écarts de carnet mesurés un seul jour (1/12) ; univers retenu d'après les carnets d'aujourd'hui ; référence non mesurable avant juin (prix fictifs de ZEC au comptant avant son ouverture : pire baisse apparente de −16,6 %).
+  - **Preuve hors échantillon préparée : le gel.** `runtime/reports/copy_vault_quant_lab/facteurs_marche/portage_elargi/PORTAGE_ELARGI_GEL.json`, écrit une seule fois (empreinte `b303afbb5c88f03801f1ddcb08c5dd18446da3fe2dc0759d06b962be94ab8501`) :
+    - règle : funding moyen des 14 jours précédents > 12 %/an, 4 places, sortie sous 6 %/an ;
+    - univers : 75 paires avec leurs coûts mesurés, dont 27 sur actions, indices et or tokenisés (`EQNVDA`, `EQMU`, `EQMETA`, `NVDAX`, `SPYX`…) ;
+    - référence : HYPE + ZEC ;
+    - fenêtre **jamais regardée** : du 19/10/2026 à la fin des données ;
+    - critère : net total > 0 aux coûts mesurés ET doublés, départ à plat, entrée et sortie payées ; au moins 28 jours ;
+    - le premier jugement sera consigné une seule fois (`PORTAGE_ELARGI_VERDICT_FENETRE.json`).
+  - **Pour juger la fenêtre** (42 jours à extraire, environ 8 minutes ; à lancer avec l'accord de Florent, la mémoire étant tendue) : `tools\python\python.exe -X utf8 tools\etude_portage_elargi.py --root . --paires runtime\reports\copy_vault_quant_lab\facteurs_marche\portage_elargi\PAIRES_CANDIDATES.json`. Ne pas modifier `tools/etude_portage_elargi.py` avant : le gel garde l'empreinte du code qui jugera.
+- **1/12, 18 h 30 — la fenêtre jamais regardée est jugée : le portage couvert est CONFIRMÉ hors échantillon. Petite piste nouvelle : DRV.**
+  - **Décisions prises pour Florent** (« je te laisse gérer, choisis pour moi ») : relancer l'extraction des 42 jours (faite, 2 minutes) ; brancher le garde mémoire au lanceur du labo (fait) ; pousser (à la fin).
+  - **Jugement** (`PORTAGE_ELARGI_VERDICT_FENETRE.json`, consigné une seule fois à 18 h 20 ; code identique au gel) — fenêtre du 19/10 au 29/11/2026, 42 jours, départ à plat, entrée et sortie payées :
+
+    | Sur 42 jours jamais regardés | Net total (% du capital) | Annualisé |
+    |---|---|---|
+    | Règle gelée, coûts mesurés | +0,400 | +3,5 %/an |
+    | Règle gelée, coûts doublés | +0,010 | +0,1 %/an |
+    | Tenir HYPE + ZEC (compte PAPER V2) | +0,509 | +4,4 %/an |
+
+    Critère déclaré avant de regarder (net > 0 aux coûts mesurés ET doublés) : **atteint**. Verdict : `CONFIRME_SUR_FENETRE_JAMAIS_REGARDEE`.
+  - **Lecture honnête.** C'est une vraie validation hors échantillon d'un PnL net positif. Elle confirme ce que fait déjà le compte PAPER (tenir HYPE + ZEC fait un peu mieux que la rotation : +0,51 contre +0,40). Elle est petite : environ 0,20 $ en 42 jours sur les 40 $ de portage, soit 4 à 5 $ par an si les 100 $ étaient en portage. À coûts doublés, la rotation passe de justesse.
+  - **Historique complet (44 semaines).** Règle gelée du labo : +2,63 %/an du capital (t 5,97). Univers élargi : +3,04 %/an (t 2,83) ; écart +0,42 (t 0,43) : toujours pas d'avantage prouvé à élargir.
+  - **Paires tenues par la règle dans la fenêtre :** FARTCOIN 42 j, HYPE 30 j, XPL 16 j, HYPE/USDE 15 j, PURR 8 j, DRV 7 j, NVDA tokenisée 7 j. Les actions tokenisées suivent bien leur contrat (rapport 0,999 à 1,002, 94 à 100 % de jours calmes), avec un funding de 5 à 16 %/an.
+  - **Piste nouvelle, vue APRÈS COUP (donc PAS une preuve) : DRV** (jeton `@700` acheté, contrat `para:DRV` vendu).
+    - Funding réellement payé, lu dans l'historique officiel d'Hyperliquid (`RECOUPEMENT_FUNDING_OFFICIEL_2026-12-01.json`) : 96 %/an en moyenne du 20/10 au 1/12, 90 % des heures positives. La donnée externe disait 91 % : les deux sources concordent.
+    - Tenir la paire sur la fenêtre (41 jours, aller-retour payé) : **+4,83 % du capital**, pire baisse −0,34 %. HYPE sur la même période : +0,52 %.
+    - Réserves : 6 semaines d'existence seulement ; très irrégulier (de 7 % à 260 %/an selon la semaine ; 6,6 %/an à l'instant de la mesure) ; marché à marge isolée d'une bourse HIP-3 (`para`) ; carnet mince (76 $ au meilleur prix, écarts de 31 et 18 bps).
+  - **Suivi EN AVANT déclaré aujourd'hui** (`PISTES_A_SUIVRE_EN_AVANT_2026-12-01.json`, prix d'entrée capturés dans les carnets le 1/12 vers 18 h 25 : comptant acheté au prix vendeur, contrat vendu au prix acheteur) :
+    - quatre portages : DRV, NVDA par `EQNVDA`, NVDA par `NVDAX`, et HYPE comme référence ;
+    - mesure : funding officiel payé depuis la capture + variation du rapport comptant/contrat − aller-retour complet (frais et écarts) ;
+    - critère : au bout de 28 jours au moins, net > 0 ET supérieur à celui de HYPE ; sinon la piste est close ;
+    - aucune entrée dans le compte PAPER avant ce jugement.
+- **1/12, 18 h 30 — labo par son lanceur, avec le garde branché.**
+  - `LANCER_LAB_QUANT_COPY_VAULT.cmd` démarre maintenant `tools\garde_memoire_labo.cmd` (garde `tools/garde_memoire_labo.py --parent`, seuil 3 Go, lecture chaque seconde) et affiche à la fin ce que le garde a arrêté. Le garde identifie la fenêtre par son numéro ET son instant de création, n'arrête que l'étape lourde du labo avec son arbre, jamais lui-même ni le surveillant de fermeture, et s'arrête avec la fenêtre.
+  - Tests : 16 pour le garde et son branchement (dont 2 exécutions réelles du fichier d'aide), 133 tests des lanceurs au vert à 18 h 05. Les tests de portabilité n'ont pas été rejoués après la modification (deux séries interrompues par Florent) : à rejouer avant de pousser.
+  - Validé en vrai : `preflight` (affichage normal, garde lié à la fenêtre 28780, arrêté seul à la fermeture) ; puis `once` sans l'étude consultative (option `ALINA_LAB_COPIABILITE=0`), compression en pause : le moteur a chargé 2,2 M de fills (4 Go) puis le garde l'a arrêté à 2,7 Go libres après 2 min 50. Le lanceur a affiché « [MEMOIRE] Le labo a ete arrete pour proteger les collecteurs… Rien n'est casse ».
+  - **Pourquoi le labo ne finit pas aujourd'hui :** la machine garde ~26 Go occupés alors que les programmes n'en tiennent que ~12. Le reste est pris par le système, très probablement à cause des millions de petits fichiers du téléchargement en cours. Un passage complet du moteur (≥ 7 Go) sera possible quand le téléchargement et la compression seront finis.
+- **1/12, 18 h 03 — incident à signaler : un collecteur a redémarré.**
+  - `collecter_userfills_vaults` (en marche depuis 3 jours) s'est arrêté à 18:03:53 sur `COLLECTOR_LEASE_UNREADABLE` (son fichier de bail illisible un instant) et son superviseur l'a relancé dans la même seconde. Tous les autres collecteurs ont gardé leur ancienneté.
+  - Cause exacte non prouvée. Coïncidence à dire : une série de 133 tests venait de démarrer 11 secondes plus tôt, en plus du téléchargement et de la compression. La charge de la machine a pu élargir une course sur ce fichier.
+  - À faire (non fait) : rendre la lecture du bail tolérante (quelques essais sur une demi-seconde avant de conclure « illisible »).

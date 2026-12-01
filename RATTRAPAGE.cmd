@@ -1,21 +1,34 @@
 @echo off
-setlocal enableextensions enabledelayedexpansion
-call "%~dp0tools\launcher_lifecycle.cmd" --scope "RATTRAPAGE" --launcher "%~f0"
+setlocal enableextensions
 chcp 65001 >nul
-title ALINA SMART FLOW - RATTRAPAGE DES DONNEES
-set "CV_ROOT=%~dp0"
-set "PYTHONUNBUFFERED=1"
-set "PYTHONUTF8=1"
-
+title ALINA SMART FLOW - RATTRAPAGE (FUSIONNE DANS LE CERTIFICATEUR)
 rem ===================================================================================
-rem  RATTRAPAGE DES DONNEES — PAPER / LECTURE SEULE
+rem  FUSIONNE LE 1/12/2026 DANS « Certificateur Coffre Fort.cmd »
+rem  (Florent : « le fusionner, mettre rattrapage dans certificateur »).
+rem
+rem  Ce lanceur ne lance plus le rattrapage seul : il RENVOIE vers le Certificateur, qui
+rem  fait tout, toujours dans le meme ordre :
+rem     1/5 completer les donnees (ce rattrapage)   2/5 certifier et sceller
+rem     3/5 sources externes   4/5 catalogue du labo   5/5 plan du prochain rejeu
+rem  Avant, les donnees recuperees restaient dans runtime\data « jusqu'a leur
+rem  certification manuelle » : un oubli laissait le coffre, donc le labo, sans donnees
+rem  fraiches. Le nom est garde pour qui a l'habitude de double-cliquer ici.
+rem
+rem  Correspondance des options (rien ne change pour l'operateur) :
+rem     (defaut)  6 h    devient  Certificateur --rattrapage-long
+rem     --court   40 min devient  Certificateur (son budget par defaut)
+rem     --long    12 h   devient  Certificateur --rattrapage-tres-long
+rem     --plan           devient  Certificateur --plan (0 requete, rien n'est scelle)
+rem ===================================================================================
+rem  [TEXTE D'ORIGINE, CONSERVE - 15/11/2026]
+rem  RATTRAPAGE DES DONNEES - PAPER / LECTURE SEULE
 rem
 rem  A QUOI CA SERT. Le nombre d'observations INDEPENDANTES vaut
 rem  `historique / duree_de_detention`. A 211 jours d'historique et 96 h de detention,
 rem  cela fait 26 observations : c'est trop peu pour distinguer une strategie d'une
 rem  serie chanceuse, et c'est la vraie raison pour laquelle le `t` honnete plafonne a
 rem  0,54 quand il en faut 1,96. Le `t` croit en racine de `n`, donc x4 d'historique
-rem  donne x2 sur le `t` — si l'effet tient sur les regimes plus anciens.
+rem  donne x2 sur le `t` - si l'effet tient sur les regimes plus anciens.
 rem
 rem  CE QU'IL FAIT. Il mesure ce qui manque, classe les taches par jours-coins gagnes
 rem  par seconde de requete, et les execute UNE A LA FOIS avec une garde memoire.
@@ -25,78 +38,46 @@ rem  s'etait arrete. Un verrou interdit deux rattrapages simultanes.
 rem
 rem  Les seules requetes sont `candleSnapshot` et `fundingHistory`, publics et en
 rem  lecture seule. Aucun ordre, aucune cle, aucune signature.
+rem
+rem  [ANCIENNE COMMANDE, PERIMEE - remplacee par l'etape 1/5 du Certificateur]
+rem     tools\rattrapage_complet.py --root . --budget-s BUDGET [--plan]
 rem ===================================================================================
-
-rem --- Resolution de Python (meme ordre que les autres lanceurs) ---
-set "CV_PYTHON="
-set "CV_PY_ARGS="
-if exist "%CV_ROOT%tools\python\python.exe" set "CV_PYTHON=%CV_ROOT%tools\python\python.exe"
-if not defined CV_PYTHON if exist "%CV_ROOT%.venv\Scripts\python.exe" set "CV_PYTHON=%CV_ROOT%.venv\Scripts\python.exe"
-if not defined CV_PYTHON (
-  where py >nul 2>nul
-  if not errorlevel 1 (
-    set "CV_PYTHON=py"
-    set "CV_PY_ARGS=-3"
-  )
-)
-if not defined CV_PYTHON (
-  where python >nul 2>nul
-  if not errorlevel 1 set "CV_PYTHON=python"
-)
-if not defined CV_PYTHON (
-  echo [NO_GO] Python 3 introuvable. Aucun rattrapage n'a ete lance.
-  endlocal & exit /b 30
-)
-
-rem --- Arguments : (defaut) 6 h ; --plan n'execute rien ; --court tient en 40 min ---
-set "BUDGET=21600"
-set "SUITE="
+set "A_BUDGET=--rattrapage-long"
+set "A_PLAN="
 for %%A in (%*) do (
-  if /I "%%~A"=="--plan" set "SUITE=--plan"
-  if /I "%%~A"=="--court" set "BUDGET=2400"
-  if /I "%%~A"=="--long" set "BUDGET=43200"
+  if /I "%%~A"=="--plan" set "A_PLAN=--plan"
+  if /I "%%~A"=="--court" set "A_BUDGET="
+  if /I "%%~A"=="--long" set "A_BUDGET=--rattrapage-tres-long"
   if /I "%%~A"=="--help" goto :help
   if /I "%%~A"=="-h" goto :help
 )
-
 echo.
-echo === RATTRAPAGE DES DONNEES (PAPER / LECTURE SEULE) ===
-if defined SUITE (
-  echo   Mode : PLAN SEUL - rien ne sera demande au reseau.
-) else (
-  echo   Budget de ce passage : %BUDGET% s. Interrompre avec Ctrl+C ne perd RIEN :
-  echo   l'etat est sauve apres chaque page et le passage suivant reprend ici.
-)
+echo === RATTRAPAGE : fusionne dans le Certificateur (PAPER / LECTURE SEULE) ===
+echo   Ce lanceur complete les donnees PUIS les certifie et les scelle, dans le bon ordre.
 echo.
-
-"%CV_PYTHON%" %CV_PY_ARGS% -X utf8 "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --budget-s %BUDGET% %SUITE%
+call "%~dp0Certificateur Coffre Fort.cmd" %A_BUDGET% %A_PLAN%
 set "RC=%ERRORLEVEL%"
 echo.
-if "%RC%"=="0" (
-  echo [OK] Passage termine. Audit complet : runtime\data\rattrapage_audit_coffre.json
-  echo      Son empreinte SHA-256 est liee a runtime\data\rattrapage_etat.json.
-  echo [INFO] Les donnees recuperees restent sur disque dans runtime\data jusqu'a leur certification manuelle.
-echo        Le bilan vérifie le catalogue SAFE, inventorie les magasins et rapproche chaque shard LOCAL de son index.
-echo        AlinaSync : liaison des reçus au catalogue, contrôle des preuves et tailles JSONL ; SHA complet non relu par défaut.
-  echo        Les trous d'autres familles restent visibles ; ce rattrapage telecharge seulement bougies et funding.
+if defined A_PLAN (
+  echo [PLAN] Rien n'a ete demande au reseau et rien n'a ete scelle. Code %RC%.
+) else if "%RC%"=="0" (
+  echo [OK] Termine : les donnees completees sont certifiees et rangees dans le coffre.
 ) else if "%RC%"=="130" (
-  echo [CTRL+C] Arret demande. AUCUNE DONNEE PERDUE : chaque page est ecrite en lignes entieres
-  echo          et l'etat est sauve apres chacune. Relancer reprend exactement ici.
-) else if "%RC%"=="3" (
-  echo [DEJA EN COURS] Un autre rattrapage tourne : rien n'a ete lance.
+  echo [CTRL+C] Arret demande. AUCUNE DONNEE PERDUE : le rattrapage sauve son etat apres chaque
+  echo          page et les lots deja scelles restent valides. Relancer reprend exactement ici.
 ) else (
   echo [ARRET] Code %RC%. L'etat est sauve : relancer reprend ou on s'est arrete.
 )
 echo.
 echo Fermez cette fenetre, ou relancez pour continuer a creuser.
-pause >nul
+if /I not "%CV_NO_PAUSE%"=="1" pause >nul
 endlocal & exit /b %RC%
 
 :help
 echo Usage : RATTRAPAGE.cmd [--plan] [--court] [--long]
-echo   (defaut)  6 h de requetes, une tache a la fois, garde memoire active
-echo   --plan    audit complet du coffre + plan des requetes, puis arret (0 requete)
-echo             inclut AlinaSync, SAFE logique, magasins locaux, écarts d'index et reçus physiques.
-echo   --court   40 min (le meme budget que celui du certificateur)
-echo   --long    12 h
+echo   Fusionne dans « Certificateur Coffre Fort.cmd » : complete les donnees PUIS certifie.
+echo   (defaut)  6 h de rattrapage, puis certification
+echo   --plan    affiche ce qui manque et ce que ca couterait, puis s'arrete (0 requete, rien de scelle)
+echo   --court   40 min de rattrapage (le budget par defaut du Certificateur), puis certification
+echo   --long    12 h de rattrapage, puis certification
 endlocal & exit /b 0

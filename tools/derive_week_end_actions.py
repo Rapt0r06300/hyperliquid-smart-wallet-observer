@@ -96,21 +96,46 @@ def lire_prix(root: Path) -> dict[str, dict[int, float]]:
     return prix
 
 
-def mesurer(root: Path, *, ecrire: bool) -> dict:
-    prix = lire_prix(root)
+#: 1/12/2026 : SOURCE EXTERNE (CryptoHFTData), rangee a part. Nos bougies ne couvraient qu'un week-end complet ; leurs
+#: prix de marque (une valeur toutes les ~30 s) couvrent les contrats ``xyz`` depuis le 9/04/2026. Meme regle, memes
+#: frais, meme critere : seule la source des prix change. Jamais presentee comme un historique recu par Alina.
+SORTIE_EXTERNE = SORTIE.with_name("DERIVE_WEEK_END_ACTIONS_EXTERNE.json")
+CACHE_EXTERNE = SORTIE.parent / "hip3_funding" / "horaire"
+MESURES_MIN_PAR_HEURE = 100                  # ~120 a 240 attendues : en dessous, la derniere valeur peut dater
+
+
+def lire_prix_externe(root: Path) -> dict[str, dict[int, float]]:
+    """Dernier prix de marque de chaque heure des contrats ``xyz`` (cache horaire de ``etude_hip3_funding.py``), pose a
+    la derniere minute de l'heure : ``prix_avant`` le retrouve a l'heure ronde suivante (fenetre de 10 minutes)."""
+    import pandas as pd
+
+    prix: dict[str, dict[int, float]] = {}
+    for f in sorted((root / CACHE_EXTERNE).glob("*.parquet")):
+        d = pd.read_parquet(f, columns=["symbol", "heure", "mark", "n"])
+        d = d[d["symbol"].str.startswith("xyz:") & (d["n"] >= MESURES_MIN_PAR_HEURE) & (d["mark"] > 0)]
+        for coin, heure, mark in zip(d["symbol"], d["heure"], d["mark"]):
+            prix.setdefault(coin, {})[(int(heure) + 1) * 60 - 1] = float(mark)
+    return prix
+
+
+def mesurer(root: Path, *, ecrire: bool, externe: bool = False, frais_bps: float = FRAIS_BPS) -> dict:
+    prix = lire_prix_externe(root) if externe else lire_prix(root)
     minutes = [m for p in prix.values() for m in p]
     if not minutes:
         raise SystemExit("aucune bougie de contrat d'action")
     d0 = dt.datetime.fromtimestamp(min(minutes) * 60, dt.timezone.utc).date()
     d1 = dt.datetime.fromtimestamp(max(minutes) * 60, dt.timezone.utc).date()
     vendredis = [d0 + dt.timedelta(days=k) for k in range((d1 - d0).days + 1) if (d0 + dt.timedelta(days=k)).weekday() == 4]
-    r = mesurer_week_ends(prix, vendredis)
+    r = mesurer_week_ends(prix, vendredis, frais_bps)
     sortie = {**{k: v for k, v in r.items() if k != "detail"}, "du": d0.isoformat(), "au": d1.isoformat(),
-              "vendredis": [v.isoformat() for v in vendredis], "frais_bps": FRAIS_BPS,
+              "vendredis": [v.isoformat() for v in vendredis], "frais_bps": frais_bps,
               "critere_declare": "une regle n'est candidate que si son net moyen par week-end est > 0 avec t >= 3",
               "detail": r["detail"], "paper_read_only": True, "real_execution": False, "calcule_a": time.time()}
+    if externe:
+        sortie["source"] = "EXTERNE CryptoHFTData : prix de MARQUE (pas des prix echanges), jamais SAFE"
     if ecrire:
-        (root / SORTIE).write_text(json.dumps(sortie, ensure_ascii=False, indent=1), encoding="utf-8")
+        (root / (SORTIE_EXTERNE if externe else SORTIE)).write_text(json.dumps(sortie, ensure_ascii=False, indent=1),
+                                                                     encoding="utf-8")
     return sortie
 
 
@@ -118,8 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--sans-ecriture", action="store_true")
+    ap.add_argument("--externe", action="store_true",
+                    help="prix de marque CryptoHFTData (source EXTERNE, plus longue) au lieu de nos bougies")
+    ap.add_argument("--frais-bps", type=float, default=FRAIS_BPS, help="aller-retour ; 25 = regle declaree")
     a = ap.parse_args(argv)
-    s = mesurer(Path(a.root), ecrire=not a.sans_ecriture)
+    s = mesurer(Path(a.root), ecrire=not a.sans_ecriture, externe=a.externe, frais_bps=a.frais_bps)
     print(json.dumps({k: v for k, v in s.items() if k != "detail"}, ensure_ascii=False, indent=1))
     return 0
 
