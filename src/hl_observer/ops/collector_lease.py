@@ -65,6 +65,29 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
             time.sleep(0.05)
 
 
+def _read_lease_text(path: Path) -> str:
+    """Read the lease, retrying only a transient Windows lock.
+
+    The atomic writer above already retries the replacement when a collector has
+    the lease open. The reader met the symmetric case on 2026-12-01 18:03:53 : under
+    load, one validation read collided with the replacement and a collector alive for
+    three days was stopped on ``COLLECTOR_LEASE_UNREADABLE``. Retry the same Windows
+    codes, for half a second at most. A missing lease or any other error is NOT
+    retried : the caller still fails closed, at once.
+    """
+
+    for attempt in range(10):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in {5, 32, 33}:
+                raise
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
+    raise AssertionError("unreachable")
+
+
 def create_lease(
     root: str | Path,
     *,
@@ -112,7 +135,7 @@ def validate_lease(
         return False, "COLLECTOR_LEASE_MISSING", None
     try:
         path = Path(lease_file).resolve()
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(_read_lease_text(path))
     except (OSError, ValueError, TypeError):
         return False, "COLLECTOR_LEASE_UNREADABLE", None
     if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:

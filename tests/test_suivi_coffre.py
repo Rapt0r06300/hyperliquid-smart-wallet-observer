@@ -198,6 +198,37 @@ def test_couverture_est_visible_des_l_ouverture_sans_certificateur_actif(tmp_pat
     assert "Magasins séparés : 1 ; global : NON PROUVÉ" in out
 
 
+def test_couverture_affiche_portee_et_verdict_alinasync_par_shard():
+    now = 1_790_000_000_000
+    report = {
+        "schema": "hypersmart.recensement_donnees.v2", "genere_ms": now,
+        "complet": True, "cent_pour_cent": False, "fichiers_de_donnees": 1,
+        "couverture_pct": 100.0, "preuves_non_relues": 0,
+        "totaux": {"A_PROUVER": {"fichiers": 0}}, "magasins_non_verifies": {},
+        "alinasync": {
+            "statut": "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
+            "reconciliation_identites_par_shard": {
+                "selection_scope": "ALL_SAFE_REPLAYABLE",
+                "shards_identites_reconciliees": 1_234,
+                "shards_attendus": 1_234,
+            },
+        },
+    }
+
+    lines = sc.lignes_couverture(report, now)
+
+    assert "AlinaSync : 1 234/1 234 shards SAFE" in lines[-1]
+    assert "tous les SAFE rejouables | preuve vérifiée au dernier scan" in lines[-1]
+
+    report["alinasync"]["statut"] = "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES"
+    report["alinasync"]["reconciliation_identites_par_shard"].update(
+        selection_scope="COPY_VAULT_ONLY", shards_identites_reconciliees=1_000,
+    )
+    lines = sc.lignes_couverture(report, now)
+    assert "1 000/1 234 shards SAFE" in lines[-1]
+    assert "Copy-Vault seulement | preuve à revérifier" in lines[-1]
+
+
 def test_ancien_rapport_ne_devient_pas_preuve_globale_dans_le_suivi():
     out = "\n".join(sc.rendre({"stage": "TERMINE", "termine": True, "code": 0},
                               maintenant_ms=1_000_000, couverture={"cent_pour_cent": True}))

@@ -420,11 +420,37 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
            if type(genere) is int and 0 < genere <= maintenant_ms else "date inconnue")
     global_prouve = (rapport.get("cent_pour_cent") is True and rapport.get("complet") is True
                     and n > 0 and pct == 100 and a_prouver == 0 and not magasins and non_relus == 0)
-    return [
+    lignes = [
         f"  Données parcourues : {pct:.3f} % de {n:,} fichiers ({age})".replace(",", " "),
         f"  À prouver : {a_prouver:,} fichiers ; reçus non relus : {non_relus:,}".replace(",", " "),
         f"  Magasins séparés : {len(magasins)} ; global : {'PROUVÉ' if global_prouve else 'NON PROUVÉ'}",
     ]
+    alinasync = rapport.get("alinasync")
+    if not isinstance(alinasync, dict):
+        lignes.append("  AlinaSync : preuve par shard indisponible")
+        return lignes
+    identity = alinasync.get("reconciliation_identites_par_shard")
+    identity = identity if isinstance(identity, dict) else {}
+    verified = identity.get("shards_identites_reconciliees")
+    expected = identity.get("shards_attendus")
+    if type(verified) is int and verified >= 0 and type(expected) is int and expected >= 0:
+        compte = f"{verified:,}/{expected:,} shards SAFE".replace(",", " ")
+    else:
+        compte = "nombre inconnu"
+    scope = identity.get("selection_scope")
+    scope_label = {
+        "ALL_SAFE_REPLAYABLE": "tous les SAFE rejouables",
+        "COPY_VAULT_ONLY": "Copy-Vault seulement",
+    }.get(scope, "périmètre inconnu")
+    status = alinasync.get("statut")
+    if status == "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES":
+        verdict = "preuve vérifiée au dernier scan"
+    elif status == "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES":
+        verdict = "preuve à revérifier"
+    else:
+        verdict = "état non vérifié"
+    lignes.append(f"  AlinaSync : {compte} | {scope_label} | {verdict}")
+    return lignes
 
 
 #: Le plan ecrit par le certificateur apres chaque scellement reussi.

@@ -57,3 +57,13 @@ def test_le_magasin_se_complete_brique_par_brique_et_une_brique_en_echec_n_arret
     assert appels == [("flux", 5)]                                    # le plafond par passage est transmis
     assert "flux +3" in texte and "etat_asset_ctx +0 (memoire : reporte)" in texte
     assert "secondes ECHEC OSError" in texte and "carnet_bbo +7" in texte          # l'échec d'une brique n'arrête pas la suivante
+
+
+def test_le_passage_quotidien_suit_les_pistes_en_avant_avant_le_tableau_des_verdicts():
+    """1/12 : les pistes declarees (DRV, NVDA) sont jugees EN AVANT ; le labo doit les suivre tout seul, chaque jour."""
+    source = Path(S.__file__).read_text(encoding="utf-8")
+    suivi = source.index("PA.suivre_tout(root, ecrire=True)")
+    tableau = source.index("import verdicts_du_jour as VJ")
+    assert "if PA.captures(root):" in source[:suivi], "sans capture, aucune requete n'est faite"
+    assert suivi < tableau, "le tableau des verdicts doit lire le suivi du jour"
+    assert 'bilan["etapes"]["suivi_pistes_en_avant"] = f"ECHEC' in source[suivi:tableau], "une panne n'arrete pas le passage"

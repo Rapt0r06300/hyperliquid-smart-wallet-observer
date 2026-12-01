@@ -107,3 +107,60 @@ def test_une_source_illisible_est_dite_et_ne_fabrique_aucun_chiffre(tmp_path):
     assert "erreur" in r["pistes"]["HYPE (reference)"] and "net_pct_du_capital" not in r["pistes"]["HYPE (reference)"]
     assert r["pistes"]["DRV"]["etat"] == "NON_MESURABLE"           # sans reference, aucun verdict
     assert r["etat"] == "NON_MESURABLE" and not (tmp_path / P.VERDICT).exists()
+
+
+# --------------------------------------------------------------------------- branchement au labo (1/12 au soir)
+
+def test_sans_source_donnee_l_outil_lit_l_api_publique_du_labo(tmp_path, monkeypatch):
+    _capture(tmp_path)
+    import collecter_spot_ctx as S
+    monkeypatch.setattr(S, "_post_info", _poster({"para:DRV": 1e-4, "HYPE": 1e-5}, CARNETS, heures=24))
+    r = P.suivre(tmp_path, maintenant_ms=T0 + JOUR, dormir=lambda _s: None, ecrire=False)
+    assert r["pistes"]["DRV"]["heures_de_funding"] == 24
+
+
+def test_le_resume_tient_en_une_ligne_lisible(tmp_path):
+    _capture(tmp_path)
+    poster = _poster({"para:DRV": 1e-4, "HYPE": 1.25e-5}, CARNETS, heures=720)
+    r = P.suivre(tmp_path, poster=poster, maintenant_ms=T0 + 30 * JOUR, dormir=lambda _s: None, ecrire=False)
+    ligne = P.resume(r)
+    assert ligne.startswith("JUGE") and "DRV CANDIDAT +3.19 %" in ligne and "HYPE (reference) REFERENCE +0.34 %" in ligne
+    panne = P.suivre(tmp_path, poster=_poster({"para:DRV": 1e-4, "HYPE": 1e-5}, CARNETS, heures=720, panne="para:DRV"),
+                     maintenant_ms=T0 + 30 * JOUR, dormir=lambda _s: None, ecrire=False)
+    assert "DRV illisible" in P.resume(panne)
+
+
+# --------------------------------------------------------------------------- plusieurs lots de pistes (PURR, 1/12 au soir)
+
+def test_chaque_lot_de_pistes_a_ses_propres_fichiers_et_son_propre_jugement(tmp_path):
+    _capture(tmp_path)                                               # lot d'origine, capture a T0
+    lot2 = tmp_path / P.SORTIE / "PISTES_A_SUIVRE_EN_AVANT_2026-12-01-PURR.json"
+    lot2.write_text(json.dumps({"capture_pour_suivi_en_avant": {
+        "PURR": {"comptant": "PURR/USDC", "contrat": "PURR", "achat_comptant_au_vendeur": 0.08,
+                 "vente_contrat_a_l_acheteur": 0.08, "frais_aller_retour_pct": 0.23, "lu_a_ms": T0 + 5 * JOUR},
+        "HYPE (reference)": {"comptant": "@107", "contrat": "HYPE", "achat_comptant_au_vendeur": 68.0,
+                             "vente_contrat_a_l_acheteur": 68.0, "frais_aller_retour_pct": 0.23, "lu_a_ms": T0 + 5 * JOUR}}}),
+        encoding="utf-8")
+    assert [c.name for c in P.captures(tmp_path)] == [P.CAPTURE.name, lot2.name]
+    carnets = {**CARNETS, "PURR/USDC": (0.08, 0.08), "PURR": (0.08, 0.08)}
+    poster = _poster({"para:DRV": 1e-4, "HYPE": 1.25e-5, "PURR": 3e-5}, carnets, heures=720)
+    r = P.suivre_tout(tmp_path, poster=poster, maintenant_ms=T0 + 30 * JOUR, dormir=lambda _s: None, ecrire=True)
+    assert sorted(r) == ["2026-12-01", "2026-12-01-PURR"]
+    assert r["2026-12-01"]["etat"] == "JUGE" and r["2026-12-01-PURR"]["etat"] == "TROP_COURT"      # 30 jours contre 25
+    assert (tmp_path / P.VERDICT).is_file()                                                       # le lot d'origine garde ses noms
+    assert (tmp_path / P.SORTIE / "SUIVI_PISTES_EN_AVANT_2026-12-01-PURR.json").is_file()
+    assert not (tmp_path / P.SORTIE / "VERDICT_PISTES_EN_AVANT_2026-12-01-PURR.json").exists()
+    assert r["2026-12-01-PURR"]["pistes"]["PURR"]["heures_de_funding"] == 600                      # depuis SA capture, pas celle du lot 1
+    ligne = P.resume_tout(r)
+    assert "2026-12-01 : JUGE" in ligne and "2026-12-01-PURR : TROP_COURT" in ligne and "PURR TROP_COURT" in ligne
+
+
+def test_les_requetes_sont_espacees_pour_laisser_le_debit_aux_collecteurs(tmp_path):
+    """L'adresse IP est partagee avec les collecteurs (1 200 unites par minute en tout) : une page de funding en coute 45."""
+    _capture(tmp_path)
+    pauses: list[float] = []
+    appels: list = []
+    P.suivre(tmp_path, poster=_poster({"para:DRV": 1e-4, "HYPE": 1e-5}, CARNETS, heures=24, appels=appels),
+             maintenant_ms=T0 + JOUR, dormir=pauses.append, ecrire=False)
+    assert len(pauses) == len(appels) and set(pauses) == {P.PAUSE_S}       # une pause avant CHAQUE requete
+    assert P.PAUSE_S >= 2.0

@@ -715,3 +715,74 @@ def test_ensure_restarts_one_dead_requested_collector_without_stopping_survivor(
     assert len(spawned) == 1
     assert "collecter_allmids.py" in " ".join(spawned[0])
     assert lease_path.read_bytes() == lease_before
+
+
+def test_lease_read_retries_transient_windows_file_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1/12/2026, 18:03:53 : a collector alive for three days stopped on
+    ``COLLECTOR_LEASE_UNREADABLE`` while the machine was loaded. The writer already
+    retried a transient Windows lock; the reader did not. It now retries the same codes."""
+    lease_file, payload = create_lease(tmp_path, duration_s=60.0, now=100.0, token="read-retry")
+    real_read_text = Path.read_text
+    attempts = 0
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        nonlocal attempts
+        if self.name == lease_file.name:
+            attempts += 1
+            if attempts < 3:
+                error = PermissionError("temporary sharing violation")
+                error.winerror = 32
+                raise error
+        return real_read_text(self, *args, **kwargs)
+
+    pauses: list[float] = []
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    monkeypatch.setattr(collector_lease.time, "sleep", pauses.append)
+
+    valid, reason, validated = validate_lease(lease_file, "read-retry", tmp_path, now=101.0)
+
+    assert valid is True and reason == ""
+    assert validated is not None and validated["lease_id"] == payload["lease_id"]
+    assert attempts == 3 and len(pauses) == 2
+
+
+def test_lease_read_fails_closed_after_bounded_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lease_file, _payload = create_lease(tmp_path, duration_s=60.0, now=100.0, token="still-locked")
+
+    def locked_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        error = PermissionError("access denied")
+        error.winerror = 5
+        raise error
+
+    pauses: list[float] = []
+    monkeypatch.setattr(Path, "read_text", locked_read_text)
+    monkeypatch.setattr(collector_lease.time, "sleep", pauses.append)
+
+    assert validate_lease(lease_file, "still-locked", tmp_path, now=101.0) == (
+        False, "COLLECTOR_LEASE_UNREADABLE", None)
+    assert 1 <= len(pauses) <= 20 and sum(pauses) <= 1.0      # bounded : never waits more than a second
+
+
+def test_lease_read_does_not_wait_for_a_missing_or_foreign_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr(collector_lease.time, "sleep", pauses.append)
+
+    # a deleted lease must stop its collectors at once : no retry
+    assert validate_lease(tmp_path / "absent.json", "token", tmp_path, now=1.0) == (
+        False, "COLLECTOR_LEASE_UNREADABLE", None)
+
+    lease_file, _payload = create_lease(tmp_path, duration_s=60.0, now=100.0, token="foreign")
+
+    def denied_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        raise PermissionError("not a transient Windows lock")      # no winerror : not retried
+
+    monkeypatch.setattr(Path, "read_text", denied_read_text)
+    assert validate_lease(lease_file, "foreign", tmp_path, now=101.0) == (
+        False, "COLLECTOR_LEASE_UNREADABLE", None)
+    assert pauses == []

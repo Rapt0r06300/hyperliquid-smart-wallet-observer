@@ -244,6 +244,72 @@ PROVENANCE_LOCALE = "LOCAL_CERTIFIED"
 
 
 
+def _actifs_du_corpus(racine: Path, corpus: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """L'inventaire des actifs d'un corpus prepare, MESURE sur le disque, et la liste de ses rubans vides."""
+    # L'INVENTAIRE DES ACTIFS, declare sur ce qui existe VRAIMENT. La porte du labo exige, par
+    # actif : un `dataset_id` unique, une `family` connue, une taille en octets, une empreinte
+    # SHA-256, une `release_tag`, une `release_asset` et un `manifest_path`.
+    #
+    # `release_tag` et `release_asset` designent normalement une release GitHub de la chaine SAFE.
+    # Un corpus local n'en a pas. Plutot que d'inventer un numero de release -- ce qui ferait
+    # passer du LOCAL pour du SAFE -- l'etiquette DIT ce qu'elle est : `LOCAL-COFFRE-SCELLE`.
+    # Tout le reste est mesure sur le fichier : taille reelle, empreinte reelle, chemin reel.
+    actifs: list[dict[str, Any]] = []
+    vides: list[str] = []
+    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        chemin_manifeste = dossier / MANIFESTE
+        if not chemin_manifeste.exists():
+            continue
+        m = _lire_jsonl(chemin_manifeste)[0]
+        for fichier, famille, cle in (
+            (FICHIER_METAORDRES, "copy_vault_fills", "sha256_metaordres"),
+            (FICHIER_CARNETS, "copy_vault_l2", "sha256_carnets"),
+        ):
+            chemin = dossier / fichier
+            if not chemin.exists():
+                continue
+            if chemin.stat().st_size == 0:
+                # UN FICHIER VIDE N'EST PAS UN ACTIF. Une tranche sans aucun signal produit un
+                # ruban de zero octet -- c'est legitime, mais le declarer comme un actif de
+                # donnees serait faux, et la porte du labo le refuse a juste titre (`bytes > 0`).
+                # On le compte pour que son absence se VOIE dans le manifeste.
+                vides.append(f"{dossier.name}/{fichier}")
+                continue
+            actifs.append({
+                "dataset_id": f"{dossier.name}/{fichier}",
+                "family": famille,
+                "bytes": chemin.stat().st_size,
+                "sha256": str(m.get(cle, "")),
+                "release_tag": "LOCAL-COFFRE-SCELLE",
+                "release_asset": f"{dossier.name}-{fichier}",
+                "manifest_path": str(chemin_manifeste.relative_to(racine))
+                if chemin_manifeste.is_relative_to(racine) else str(chemin_manifeste),
+            })
+    return actifs, vides
+
+
+def ecart_avec_le_manifeste(
+    manifeste: Mapping[str, Any], racine: str | Path, corpus: str | Path
+) -> str | None:
+    """`None` si `manifeste` decrit `corpus` tel qu'il est SUR LE DISQUE ; sinon le motif du refus.
+
+    POURQUOI (1/12/2026). Le labo verifie chaque ruban contre le manifeste de SA tranche, mais ne compare jamais
+    le corpus au `SAFE_INPUT_MANIFEST.json` qu'on lui donne. Mesure : le manifeste de la racine datait du 19/11 a
+    01:08 (8 708 metaordres, 513 204 carnets) ; le corpus avait ete re-prepare ensuite (18 602 et 331 484). La
+    phase 2 explorait un corpus sous l'empreinte d'un autre, et rangeait ses essais dans la campagne de l'ancien.
+    L'inventaire est recalcule par la fonction du labo lui-meme : c'est la seule empreinte qu'il reconnait.
+    """
+    from hl_observer.backtesting.copy_vault_local_lab import _source_asset_inventory_sha256
+
+    actifs, _vides = _actifs_du_corpus(Path(racine), Path(corpus))
+    declare = str(manifeste.get("source_asset_inventory_sha256") or "")
+    reel = _source_asset_inventory_sha256(actifs)
+    if declare == reel:
+        return None
+    return (f"MANIFESTE_ETRANGER_AU_CORPUS: inventaire declare {declare[:12] or 'absent'}, "
+            f"sur le disque {reel[:12]} ({len(actifs)} actif(s))")
+
+
 def manifeste_de_provenance_locale(
     racine: str | Path,
     *,
@@ -285,45 +351,7 @@ def manifeste_de_provenance_locale(
         livres += int(manifeste.get("audit_carnets", {}).get("carnets_gardes") or 0)
         tranches += 1
 
-    # L'INVENTAIRE DES ACTIFS, declare sur ce qui existe VRAIMENT. La porte du labo exige, par
-    # actif : un `dataset_id` unique, une `family` connue, une taille en octets, une empreinte
-    # SHA-256, une `release_tag`, une `release_asset` et un `manifest_path`.
-    #
-    # `release_tag` et `release_asset` designent normalement une release GitHub de la chaine SAFE.
-    # Un corpus local n'en a pas. Plutot que d'inventer un numero de release -- ce qui ferait
-    # passer du LOCAL pour du SAFE -- l'etiquette DIT ce qu'elle est : `LOCAL-COFFRE-SCELLE`.
-    # Tout le reste est mesure sur le fichier : taille reelle, empreinte reelle, chemin reel.
-    actifs: list[dict[str, Any]] = []
-    vides: list[str] = []
-    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
-        chemin_manifeste = dossier / MANIFESTE
-        if not chemin_manifeste.exists():
-            continue
-        m = _lire_jsonl(chemin_manifeste)[0]
-        for fichier, famille, cle in (
-            (FICHIER_METAORDRES, "copy_vault_fills", "sha256_metaordres"),
-            (FICHIER_CARNETS, "copy_vault_l2", "sha256_carnets"),
-        ):
-            chemin = dossier / fichier
-            if not chemin.exists():
-                continue
-            if chemin.stat().st_size == 0:
-                # UN FICHIER VIDE N'EST PAS UN ACTIF. Une tranche sans aucun signal produit un
-                # ruban de zero octet -- c'est legitime, mais le declarer comme un actif de
-                # donnees serait faux, et la porte du labo le refuse a juste titre (`bytes > 0`).
-                # On le compte pour que son absence se VOIE dans le manifeste.
-                vides.append(f"{dossier.name}/{fichier}")
-                continue
-            actifs.append({
-                "dataset_id": f"{dossier.name}/{fichier}",
-                "family": famille,
-                "bytes": chemin.stat().st_size,
-                "sha256": str(m.get(cle, "")),
-                "release_tag": "LOCAL-COFFRE-SCELLE",
-                "release_asset": f"{dossier.name}-{fichier}",
-                "manifest_path": str(chemin_manifeste.relative_to(racine))
-                if chemin_manifeste.is_relative_to(racine) else str(chemin_manifeste),
-            })
+    actifs, vides = _actifs_du_corpus(racine, corpus)
 
     # LES DEUX DIGESTS SONT CALCULES PAR LE LABO LUI-MEME, jamais recopies : il les recalcule a la
     # lecture et refuse s'ils ne concordent pas. Les emprunter a leur source unique est la seule
@@ -369,8 +397,8 @@ def manifeste_de_provenance_locale(
         **({"min_notionnel_leader_usd": float(min_notionnel_leader)}
            if min_notionnel_leader else {}),
         "provenance_note": (
-            "Corpus LOCAL certifie (coffre scelle 153/153, code 0, 18/11/2026), prepare en deux "
-            "phases. PAS passe par la chaine SAFE cloud : tout resultat est EXPLORATOIRE et ne "
+            f"Corpus LOCAL prepare en deux phases depuis le coffre local (index {index_sha[:12]}). "
+            "PAS passe par la chaine SAFE cloud : tout resultat est EXPLORATOIRE et ne "
             "peut pas devenir champion."
         ),
         "tranches": tranches,

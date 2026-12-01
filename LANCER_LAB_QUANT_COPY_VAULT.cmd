@@ -29,7 +29,8 @@ echo ================================================================
 echo   ALINA SMART FLOW - COPY-VAULT LAB
 echo   Double clic : shards SAFE locaux, replays/backtests en continu
 echo   Arret propre : CTRL+C dans cette fenetre
-echo   Modes : safe (continu) / once (un passage) / copiabilite / tests / preflight / research / legacy
+echo   Modes : safe (continu) / once (un passage) / tranches / tranches-plan / copiabilite / tests / preflight / research / legacy
+echo   tranches : le meme moteur, tranche par tranche - peu de memoire, tourne a cote des collecteurs, reprend par son journal
 echo   copiabilite : que reste-t-il au copieur apres observation et couts ? [coffre LOCAL, exploratoire]
 echo   PAPER / READ-ONLY - aucun ordre, aucune collecte
 echo ================================================================
@@ -153,6 +154,12 @@ if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
 set "STEP_RC=!ERRORLEVEL!"
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" RESULT lab-step "copiabilite-plan" "!STEP_RC!"
 if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
+) else if /I "%ALINA_LAB_MODE%"=="tranches" (
+  call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "sliced-replay" ""
+  call :sliced_replay
+) else if /I "%ALINA_LAB_MODE%"=="tranches-plan" (
+  call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "sliced-replay-plan-only" ""
+  call :sliced_replay --plan-seulement
 ) else if /I "%ALINA_LAB_MODE%"=="safe" (
   call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "safe-research" ""
   rem Etude consultative : son resultat est journalise sans masquer le resultat du moteur principal.
@@ -163,7 +170,7 @@ if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
   call :optional_copiability
   "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\alina_quant_lab_console.py" --safe-research --once
 ) else (
-  echo [ERREUR] Mode inconnu: %ALINA_LAB_MODE% [safe, once, copiabilite, tests, preflight, research, legacy]
+  echo [ERREUR] Mode inconnu: %ALINA_LAB_MODE% [safe, once, tranches, tranches-plan, copiabilite, tests, preflight, research, legacy]
   set "RC=2"
   goto :done
 )
@@ -193,3 +200,21 @@ call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-step "
 set "OPTIONAL_RC=%ERRORLEVEL%"
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" RESULT lab-step "optional-copiability-study" "%OPTIONAL_RC%"
 exit /b %OPTIONAL_RC%
+
+:sliced_replay
+rem --- REJEU PAR TRANCHES - 1/12/2026. Le mode once charge tout le corpus d'un bloc, 16 Go de pic : a cote des
+rem     collecteurs, le garde memoire l'arrete. Ce mode fait tourner le MEME moteur tranche par tranche avec
+rem     conduire_labo_par_tranches.py - 0,4 Go mesures - sur le dernier espace de travail materialise, et reprend
+rem     ou il s'etait arrete grace a son journal. Sans espace de travail : MORE_DATA, jamais un succes.
+set "ALINA_LAB_WS="
+for /f "delims=" %%D in ('dir /b /ad /o-n "%~dp0runtime\labo_tranches_*" 2^>nul') do if not defined ALINA_LAB_WS set "ALINA_LAB_WS=%~dp0runtime\%%D\workspace"
+if not defined ALINA_LAB_WS (
+  echo [MORE_DATA] Aucun espace de travail materialise sous runtime\labo_tranches_* : rien a rejouer par tranches.
+  exit /b 3
+)
+set "ALINA_LAB_TRANCHES=%~dp0runtime\reports\copy_vault_quant_lab\tranches"
+if not exist "%ALINA_LAB_TRANCHES%" mkdir "%ALINA_LAB_TRANCHES%"
+echo Espace de travail  : %ALINA_LAB_WS%
+echo Journal de reprise : %ALINA_LAB_TRANCHES%\JOURNAL.jsonl
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\conduire_labo_par_tranches.py" "%ALINA_LAB_WS%" --budget 300000 %~1 --journal "%ALINA_LAB_TRANCHES%\JOURNAL.jsonl" --sortie "%ALINA_LAB_TRANCHES%\AGREGAT.json"
+exit /b %ERRORLEVEL%

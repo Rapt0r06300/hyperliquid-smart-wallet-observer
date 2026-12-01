@@ -32,6 +32,7 @@ import argparse
 import gc
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,8 @@ from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
 )
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
     MANIFESTE,
+    ecart_avec_le_manifeste,
+    manifeste_de_provenance_locale,
     preparer_tranche,
 )
 
@@ -90,6 +93,19 @@ def _tranches_du_plan(chemin: Path) -> list[tuple[int, int]]:
     return tranches
 
 
+def _nom_de_tranche(index: int, debut: int, fin: int) -> str:
+    """Le nom du dossier d'une tranche : son rang dans le plan et ses deux bornes. UN plan, UN jeu de noms."""
+    return f"t{index:03d}_{debut}_{fin}"
+
+
+def _garder_resultat(chemin: Path, ligne: dict[str, Any]) -> None:
+    """AJOUTE le resultat d'un passage de phase 2 a son journal. Avant le 1/12/2026 il n'etait qu'affiche : la
+    fenetre fermee, le statut, la raison et le nombre de candidats essayes etaient perdus."""
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    with chemin.open("a", encoding="utf-8", newline="\n") as h:
+        h.write(json.dumps(ligne, ensure_ascii=False, sort_keys=True, default=str) + "\n")
+
+
 def _nombre(valeur: Any) -> float | None:
     try:
         return float(valeur)
@@ -99,9 +115,12 @@ def _nombre(valeur: Any) -> float | None:
 
 def phase_1(
     workspace: Path, tranches: list[tuple[int, int]], sortie: Path, *, reprendre: bool = True,
-    min_notionnel: float | None = None,
+    min_notionnel: float | None = None, premier_rang: int = 1,
 ) -> dict[str, Any]:
-    """Prepare chaque tranche sur disque. Reprend ou elle s'est arretee."""
+    """Prepare chaque tranche sur disque. Reprend ou elle s'est arretee.
+
+    `premier_rang` est le rang, DANS LE PLAN ENTIER, de la premiere tranche recue : deux fenetres qui se partagent
+    le plan (`--rangs`) ecrivent ainsi exactement les dossiers qu'une seule aurait ecrits."""
     from hl_observer.backtesting import copy_vault_executable as cv
     from hl_observer.backtesting.copy_vault_local_lab import _load_pipeline
 
@@ -111,8 +130,9 @@ def phase_1(
     sautees = 0
     arret: str | None = None
 
-    for index, (debut, fin) in enumerate(tranches, start=1):
-        nom = f"t{index:03d}_{debut}_{fin}"
+    dernier_rang = premier_rang + len(tranches) - 1
+    for index, (debut, fin) in enumerate(tranches, start=premier_rang):
+        nom = _nom_de_tranche(index, debut, fin)
         dossier = sortie / nom
         if reprendre and (dossier / MANIFESTE).exists():
             sautees += 1
@@ -122,10 +142,10 @@ def phase_1(
         if libre is not None and libre < RAM_LIBRE_MINIMALE_GO:
             # On s'arrete AVANT de charger, pas pendant : la collecte tourne a cote.
             arret = f"RAM_INSUFFISANTE ({libre:.1f} Go libres < {RAM_LIBRE_MINIMALE_GO})"
-            print(f"   [ARRET] {arret} — {len(tranches) - index + 1} tranche(s) restante(s)")
+            print(f"   [ARRET] {arret} — {dernier_rang - index + 1} tranche(s) restante(s)")
             break
 
-        print(f"   [{index}/{len(tranches)}] {nom} — reconstruction", flush=True)
+        print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
         # LES FILLS VIENNENT DU COFFRE. Le pipeline lit `runtime/data/vault_fills_live.jsonl`, qui
         # ne retient que la source `LIVE_WS` (demarree le 17/11 19:10) : 2 journees. Le coffre
         # porte `fills_forward` -- 21,6 M de lignes sur 23 journees -- avec en plus `LIVE_POLL`,
@@ -297,6 +317,22 @@ def phase_2(
     )
 
 
+class _Double:
+    """Ecrit a l'ecran ET dans le journal : ce que la fenetre affiche (lignes lues, doublons, positions inconnues,
+    motifs de rejet) reste lisible apres sa fermeture. Avant le 1/12/2026, ces comptes n'etaient ecrits nulle part."""
+
+    def __init__(self, ecran: Any, fichier: Any) -> None:
+        self._ecran, self._fichier = ecran, fichier
+
+    def write(self, texte: str) -> int:
+        self._fichier.write(texte)
+        return self._ecran.write(texte)
+
+    def flush(self) -> None:
+        self._fichier.flush()
+        self._ecran.flush()
+
+
 def main(argv: list[str] | None = None) -> int:
     parseur = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parseur.add_argument("workspace", type=Path)
@@ -313,8 +349,33 @@ def main(argv: list[str] | None = None) -> int:
                          help="notionnel minimum du leader, applique DES la phase 1")
     parseur.add_argument("--sans-reprise", action="store_true",
                          help="refait les tranches deja preparees")
+    parseur.add_argument("--rangs", default="",
+                         help="DEBUT-FIN : ne preparer que ces rangs du plan (deux fenetres se partagent le travail)")
+    parseur.add_argument("--espace", type=Path, default=None,
+                         help="dossier du rejeu : le manifeste de provenance de CE corpus y est ecrit, puis le "
+                              "moteur y travaille (defaut : le workspace, dont le manifeste doit decrire le corpus)")
+    parseur.add_argument("--max-leaders", type=int, default=None,
+                         help="avec --espace : ne garder que les N leaders les plus actifs (declare au manifeste)")
+    parseur.add_argument("--resultats", type=Path, default=None,
+                         help="journal (JSONL, en ajout) du resultat de chaque passage de phase 2")
+    parseur.add_argument("--journal", type=Path, default=None,
+                         help="recopie dans ce fichier, en ajout, tout ce qui s'affiche")
     args = parseur.parse_args(argv)
+    if args.journal is None:
+        return _conduire(args)
+    args.journal.parent.mkdir(parents=True, exist_ok=True)
+    ecran = sys.stdout
+    with args.journal.open("a", encoding="utf-8", newline="\n") as fichier:
+        sys.stdout = _Double(ecran, fichier)
+        try:
+            print(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} labo_deux_phases "
+                  f"{' '.join(sys.argv[1:] if argv is None else argv)} ===", flush=True)
+            return _conduire(args)
+        finally:
+            sys.stdout = ecran
 
+
+def _conduire(args: argparse.Namespace) -> int:
     workspace = args.workspace.resolve()
     sortie = (args.sortie or workspace / "runtime/labo_phase1").resolve()
     plan = (args.plan or workspace / "runtime/reports/plan_tranches.json").resolve()
@@ -326,6 +387,32 @@ def main(argv: list[str] | None = None) -> int:
                   ". --depuis-le-coffre --sortie <plan>")
             return 2
         tranches = _tranches_du_plan(plan)
+        # UN DOSSIER, UN SEUL PLAN (1/12/2026). La phase 2 fusionne TOUS les dossiers du corpus : si un plan plus
+        # recent decoupe autrement, ses tranches s'ajoutent aux anciennes et deux decoupages sont explores a la fois.
+        # Les noms se comparent au plan ENTIER, avant `--max-tranches` : un essai court ne rend pas etrangeres les
+        # tranches deja preparees plus loin.
+        du_plan = {_nom_de_tranche(i, d, f) for i, (d, f) in enumerate(tranches, start=1)}
+        etrangeres = (sorted(p.name for p in sortie.iterdir() if p.is_dir() and p.name not in du_plan)
+                      if sortie.is_dir() else [])
+        if etrangeres:
+            print(f"[REFUS] {sortie} porte {len(etrangeres)} tranche(s) d'un AUTRE plan (ex. {etrangeres[0]}).")
+            print("        Les melanger ferait explorer deux decoupages a la fois : donner un dossier neuf (--sortie).")
+            return 2
+        premier_rang = 1
+        if args.rangs:
+            # UNE PART DU PLAN, pour le preparer dans deux fenetres (1/12/2026 : 3 min 30 par tranche, 92 tranches).
+            try:
+                premier_rang, dernier = (int(x) for x in args.rangs.split("-", 1))
+            except ValueError:
+                premier_rang, dernier = 0, 0
+            if not 1 <= premier_rang <= dernier <= len(tranches):
+                print(f"[REFUS] --rangs {args.rangs} : attendu DEBUT-FIN entre 1 et {len(tranches)}.")
+                return 2
+            if args.phase == "tout":
+                print("[REFUS] --rangs ne prepare qu'une part du plan : la phase 2 se lance a part (--phase 2),")
+                print("        quand TOUTES les tranches sont preparees.")
+                return 2
+            tranches = tranches[premier_rang - 1:dernier]
         if args.max_tranches:
             tranches = tranches[: args.max_tranches]
         if not tranches:
@@ -333,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"=== PHASE 1 : preparer {len(tranches)} tranche(s) -> {sortie} ===")
         bilan = phase_1(workspace, tranches, sortie, reprendre=not args.sans_reprise,
-                        min_notionnel=args.min_notionnel)
+                        min_notionnel=args.min_notionnel, premier_rang=premier_rang)
         allegement = bilan["allegement"]
         print(f"=== PHASE 1 terminee : {bilan['tranches_preparees']} preparee(s), "
               f"{bilan['tranches_deja_faites']} deja faite(s) ===")
@@ -348,9 +435,37 @@ def main(argv: list[str] | None = None) -> int:
                 return 3
 
     if args.phase in ("2", "tout"):
+        # LE MANIFESTE DOIT DECRIRE LE CORPUS QU'ON EXPLORE (1/12/2026). Avec `--espace`, celui de CE corpus est ecrit
+        # dans le dossier du rejeu et le moteur y travaille : le manifeste de la racine, suivi par Git, n'est pas touche.
+        espace = (args.espace or workspace).resolve()
+        if args.espace is not None:
+            espace.mkdir(parents=True, exist_ok=True)
+            manifeste_de_provenance_locale(
+                workspace, corpus=sortie, sortie=espace / "SAFE_INPUT_MANIFEST.json",
+                max_leaders=args.max_leaders, min_notionnel_leader=args.min_notionnel)
+        try:
+            manifeste = json.loads((espace / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifeste = {}
+        refus = ecart_avec_le_manifeste(manifeste, workspace, sortie) if isinstance(manifeste, dict) else "ILLISIBLE"
+        if refus:
+            print(f"[REFUS] {refus}")
+            print(f"        Le manifeste de {espace} ne decrit pas le corpus {sortie} : l'explorer rangerait ses")
+            print("        essais sous l'empreinte d'un autre corpus. Donner un dossier de rejeu : --espace <dossier>")
+            print("        (le manifeste de CE corpus y est ecrit ; celui de la racine n'est pas touche).")
+            return 2
         print(f"=== PHASE 2 : explorer le corpus fusionne ({sortie}) ===")
-        resultat = phase_2(workspace, sortie, max_trials=args.max_trials,
+        resultat = phase_2(espace, sortie, max_trials=args.max_trials,
                            continu=args.continu)
+        if args.resultats is not None:
+            _garder_resultat(args.resultats, {
+                "schema": "hypersmart.labo_deux_phases.resultat.v1",
+                "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "corpus": str(sortie), "espace": str(espace),
+                "selection_digest": manifeste.get("selection_digest"),
+                "max_trials": args.max_trials, "continu": bool(args.continu),
+                "resultat": resultat,
+            })
         print(f"    statut            : {resultat.get('status')}")
         print(f"    raison            : {resultat.get('reason')}")
         print(f"    candidats essayes : {resultat.get('candidates_tested')}")

@@ -16,6 +16,20 @@ BASE = Path("runtime") / "reports" / "copy_vault_quant_lab"
 FM = BASE / "facteurs_marche"
 SORTIE = BASE / "VERDICTS_DU_JOUR.json"
 
+def _portage_prouve(d: dict) -> str:
+    """Le jugement consigne une seule fois sur la fenetre jamais regardee (1/12/2026) : il reste au tableau pour toujours."""
+    regle, reference = d.get("regle") or {}, d.get("reference") or {}
+    return (f"{d.get('verdict')} ; regle {(regle.get('couts_mesures') or {}).get('net_total_pct'):+.2f} % ; "
+            f"couts doubles {(regle.get('couts_doubles') or {}).get('net_total_pct'):+.2f} % ; "
+            f"HYPE + ZEC {reference.get('net_total_pct'):+.2f} % du capital sur {d.get('jours')} j")
+
+
+def _pistes_en_avant(d: dict) -> str:
+    morceaux = [f"{nom} illisible" if "erreur" in p else f"{nom} {p.get('net_pct_du_capital'):+.2f} %"
+                for nom, p in (d.get("pistes") or {}).items()]
+    return f"{d.get('etat')} ; " + " ; ".join(morceaux)
+
+
 #: (nom, fichier, extracteur du verdict)
 SUIVIS = (
     ("compte PAPER V2", BASE / "COMPTE_PAPER_UNIQUE_V2.json",
@@ -31,6 +45,10 @@ SUIVIS = (
      lambda d: f"{d.get('ouvertures')} ouvertures ; 4 h : {((d.get('horizons') or {}).get('4 h') or {}).get('suivre', {}).get('verdict')}"),
     ("moteur de decouverte (puissance)", BASE / "decouverte" / "PUISSANCE_DU_DERNIER_RAPPORT.json",
      lambda d: f"{d.get('prouvables_en_30_jours_a_80_pct')} cellule(s) prouvable(s) en 30 j sur {d.get('cellules_a_moyenne_positive')}"),
+    # 1/12/2026 (« garder tous les bons resultats ») : le resultat PROUVE reste au tableau, les pistes y sont suivies
+    ("portage juge hors echantillon", FM / "portage_elargi" / "PORTAGE_ELARGI_VERDICT_FENETRE.json", _portage_prouve),
+    ("pistes de portage en avant", FM / "portage_elargi" / "SUIVI_PISTES_EN_AVANT.json", _pistes_en_avant),
+    ("portage PURR en avant", FM / "portage_elargi" / "SUIVI_PISTES_EN_AVANT_2026-12-01-PURR.json", _pistes_en_avant),
 )
 
 
@@ -52,10 +70,12 @@ def tableau(root: Path, now: float | None = None, suivis=SUIVIS) -> list[dict]:
         except (OSError, ValueError, AttributeError, TypeError) as exc:
             lignes.append({"suivi": nom, "verdict": f"ILLISIBLE ({type(exc).__name__})", "calcule_le": None, "donnees_jusqu_au": None})
             continue
-        calc = d.get("calcule_a")
+        # un jugement consigne une fois porte « consigne_a » ; « calcule_a » peut valoir 0, qui est une date valable
+        calc = d.get("calcule_a") if d.get("calcule_a") is not None else d.get("consigne_a")
         lignes.append({"suivi": nom, "verdict": verdict, "calcule_le": _jour(calc),
                        "age_du_calcul_h": round((t - float(calc)) / 3600, 1) if isinstance(calc, (int, float)) else None,
-                       "donnees_jusqu_au": d.get("derniere_barre") or d.get("derniere_heure") or d.get("dernier_jour_de_bougie")})
+                       "donnees_jusqu_au": (d.get("derniere_barre") or d.get("derniere_heure") or d.get("dernier_jour_de_bougie")
+                                            or d.get("au"))})
     return lignes
 
 

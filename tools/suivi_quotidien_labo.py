@@ -168,6 +168,14 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
         bilan["etapes"]["listes_publiques"] = msg
     except (OSError, ValueError, KeyError) as exc:
         bilan["etapes"]["listes_publiques"] = f"ECHEC {type(exc).__name__}"
+    import portage_suivi_en_avant as PA
+
+    if PA.captures(root):                                             # 1/12 : lots de pistes (DRV, NVDA, PURR), juges EN AVANT
+        try:
+            s = PA.suivre_tout(root, ecrire=True)
+            bilan["etapes"]["suivi_pistes_en_avant"] = PA.resume_tout(s)
+        except (OSError, KeyError, ValueError) as exc:
+            bilan["etapes"]["suivi_pistes_en_avant"] = f"ECHEC {type(exc).__name__}"
     import verdicts_du_jour as VJ
 
     try:                                                              # « Labo » 34 : chaque verdict vivant, avec sa date

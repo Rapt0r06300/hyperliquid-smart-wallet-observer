@@ -476,7 +476,9 @@ def test_alinasync_reçus_sont_lies_au_catalogue_et_entre_eux(tmp_path):
     catalog = {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
                "sha256_data_index": catalog_sha}
 
-    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_LIE_PRESENCE_SEULEMENT"
+    report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
+    assert report["statut"] == "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES"
+    assert report["statut_presence_physique"] == "ALINASYNC_LIE_PRESENCE_SEULEMENT"
     restore = tmp_path / "runtime/recovery/full/RESTORE_REPORT.json"
     restore.write_bytes(restore.read_bytes() + b" ")
     assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] ==         "ALINASYNC_CHAINE_DE_RECUS_ROMPUE"
@@ -531,15 +533,17 @@ def test_alinasync_seal_only_ne_confond_pas_sceaux_et_jsonl_physiques(tmp_path):
     }
 
     report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
-    assert report["statut"] == "ALINASYNC_LIE_GZIP_EN_FLUX"
+    assert report["statut"] == "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES"
+    assert report["statut_presence_physique"] == "ALINASYNC_LIE_GZIP_EN_FLUX"
 
     unpack["unpacked_shards"] = 1
     unpack_path.write_text(json.dumps(unpack), encoding="utf-8")
     _ecrire_sync_alinasync(unpack_path.parent)
     physical["jsonl_fichiers"] = 1
     physical["preuves_sans_jsonl"] = 1
-    assert R._auditer_chaine_alinasync(tmp_path, catalog, physical)["statut"] == \
-        "ALINASYNC_LIE_GZIP_EN_FLUX"
+    report = R._auditer_chaine_alinasync(tmp_path, catalog, physical)
+    assert report["statut"] == "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES"
+    assert report["statut_presence_physique"] == "ALINASYNC_LIE_GZIP_EN_FLUX"
 
     physical["jsonl_fichiers"] = 2
     physical["preuves_sans_jsonl"] = 0

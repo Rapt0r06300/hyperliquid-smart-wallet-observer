@@ -80,14 +80,15 @@ class _AuditRegistreAlinaSync:
         self.expected_shards: int | None = None
         self.expected_bytes: int | None = None
         self.checked = 0
+        self.matched = 0
         self.checked_bytes = 0
         self.missing = 0
         self.registry_mismatches = 0
         self.physical_mismatches = 0
         self.examples: list[str] = []
         self.reason = ""
-        self._safe_component = None
-        self._windows_io_path = None
+        self._safe_component: Callable[[str], str] | None = None
+        self._windows_io_path: Callable[[Path], Path] | None = None
         self._open()
 
     def _fail(self, reason: str) -> None:
@@ -143,6 +144,8 @@ class _AuditRegistreAlinaSync:
             self.connection = connection
             self.cursor = connection.cursor()
             connection.execute("PRAGMA query_only=ON")
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 3:
+                raise ValueError("version du registre SAFE non prise en charge")
             columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(safe_shards)")}
             required = {
                 "dataset_id", "release_tag", "relative_path", "bytes", "sha256",
@@ -254,7 +257,9 @@ class _AuditRegistreAlinaSync:
             if (physical.st_size != size or stat_record != tuple(str(x) for x in record[3:7])):
                 self.physical_mismatches += 1
                 self._sample(dataset_id)
-        except (OSError, ValueError, TypeError) as exc:
+            else:
+                self.matched += 1
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
             self.physical_mismatches += 1
             self._sample(f"{dataset_id} ({type(exc).__name__})")
 
@@ -283,6 +288,7 @@ class _AuditRegistreAlinaSync:
         parity_ok = (
             self.checked == self.expected_shards
             and self.checked_bytes == self.expected_bytes
+            and self.matched == self.expected_shards
         )
         ok = (parity_ok and self.missing == 0 and self.registry_mismatches == 0
               and self.physical_mismatches == 0)
@@ -290,7 +296,8 @@ class _AuditRegistreAlinaSync:
             "statut": "IDENTITES_PAR_SHARD_RECONCILIEES" if ok else "IDENTITES_PAR_SHARD_NON_RECONCILIEES",
             "raison": "" if ok else "catalogue, registre SAFE ou identité physique en désaccord",
             "selection_scope": self.scope,
-            "shards_catalogue_verifies": self.checked,
+            "shards_catalogue_examines": self.checked,
+            "shards_identites_reconciliees": self.matched,
             "octets_catalogue_verifies": self.checked_bytes,
             "shards_attendus": self.expected_shards,
             "octets_attendus": self.expected_bytes,
@@ -814,17 +821,26 @@ def _auditer_chaine_alinasync(
                       raison="mode d'extraction inconnu")
     shard_identity = catalogue_safe.get("alinasync_identites_par_shard")
     result["reconciliation_identites_par_shard"] = shard_identity
-    if (result.get("statut") in {"ALINASYNC_LIE_PRESENCE_SEULEMENT", "ALINASYNC_LIE_GZIP_EN_FLUX"}
-            and isinstance(shard_identity, dict)):
-        if shard_identity.get("statut") == "IDENTITES_PAR_SHARD_RECONCILIEES":
+    presence_status = result.get("statut")
+    if presence_status in {"ALINASYNC_LIE_PRESENCE_SEULEMENT", "ALINASYNC_LIE_GZIP_EN_FLUX"}:
+        result["statut_presence_physique"] = presence_status
+        if (isinstance(shard_identity, dict)
+                and shard_identity.get("statut") == "IDENTITES_PAR_SHARD_RECONCILIEES"):
             result.update(
                 statut="ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
                 raison=("chaîne de reçus courante; chaque shard SAFE du catalogue est lié au registre "
                         "AlinaSync et à son identité physique; SHA du contenu non rehashée pendant ce scan"),
             )
         else:
-            detail = str(shard_identity.get("raison") or shard_identity.get("statut") or "audit absent")
-            result["raison"] += f"; identité individuelle non prouvée: {detail}"
+            detail = (
+                str(shard_identity.get("raison") or shard_identity.get("statut") or "audit absent")
+                if isinstance(shard_identity, dict) else "audit d'identité par shard absent"
+            )
+            result.update(
+                statut="ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES",
+                raison=(f"reçus et présence physique cohérents ({presence_status}), "
+                        f"mais identité de chaque shard non prouvée: {detail}"),
+            )
     return result
 
 
