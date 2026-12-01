@@ -459,7 +459,8 @@ def write_active_forward_candidate_binding(
             try:
                 tmp_path.unlink()
             except OSError:
-                pass
+                from hl_observer.ops.echec_silencieux import noter as _noter_echec
+                _noter_echec("hl_observer/backtesting/copy_vault_live_forward_receipt.py:binding_tmp_unlink")
     return binding_path
 
 
