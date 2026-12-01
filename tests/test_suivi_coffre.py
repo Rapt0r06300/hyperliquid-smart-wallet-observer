@@ -205,6 +205,7 @@ def test_couverture_affiche_portee_et_verdict_alinasync_par_shard():
         "complet": True, "cent_pour_cent": False, "fichiers_de_donnees": 1,
         "couverture_pct": 100.0, "preuves_non_relues": 0,
         "totaux": {"A_PROUVER": {"fichiers": 0}}, "magasins_non_verifies": {},
+        "fraicheur_recensement": {"statut": "AUCUN_CHANGEMENT_DETECTE", "sources_modifiees": []},
         "alinasync": {
             "statut": "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
             "reconciliation_identites_par_shard": {
@@ -227,6 +228,53 @@ def test_couverture_affiche_portee_et_verdict_alinasync_par_shard():
     lines = sc.lignes_couverture(report, now)
     assert "1 000/1 234 shards SAFE" in lines[-1]
     assert "Copy-Vault seulement | preuve à revérifier" in lines[-1]
+
+
+def test_couverture_est_marquee_perimee_apres_mise_a_jour_catalogue_et_recus(tmp_path):
+    now_ms = int(time.time() * 1000)
+    generated_ms = now_ms - 120_000
+    for relative in (
+        "catalog/DATA_INDEX.json",
+        "runtime/recovery/full/RESTORE_REPORT.json",
+        "runtime/recovery/full/UNPACK_REPORT.json",
+        "runtime/recovery/full/SYNC_REPORT.json",
+    ):
+        source = tmp_path / relative
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("{}", encoding="utf-8")
+    report = {
+        "schema": "hypersmart.recensement_donnees.v2", "genere_ms": generated_ms,
+        "complet": True, "cent_pour_cent": True, "fichiers_de_donnees": 1,
+        "couverture_pct": 100.0, "preuves_non_relues": 0,
+        "totaux": {"A_PROUVER": {"fichiers": 0}}, "magasins_non_verifies": {},
+        "catalogue_safe": {"sha256_data_index": "a" * 64},
+        "alinasync": {
+            "statut": "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
+            "sha256_restore_report": "b" * 64,
+            "sha256_unpack_report": "c" * 64,
+            "sha256_sync_report": "d" * 64,
+            "reconciliation_identites_par_shard": {
+                "selection_scope": "ALL_SAFE_REPLAYABLE",
+                "shards_identites_reconciliees": 1, "shards_attendus": 1,
+            },
+        },
+    }
+    report_path = tmp_path / sc.COUVERTURE
+    report_path.parent.mkdir(parents=True)
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    loaded = sc.lire_couverture(tmp_path)
+
+    assert loaded is not None
+    assert loaded["fraicheur_recensement"]["statut"] == "PERIME"
+    assert set(loaded["fraicheur_recensement"]["sources_modifiees"]) == {
+        "DATA_INDEX", "RESTORE_REPORT", "UNPACK_REPORT", "SYNC_REPORT",
+    }
+    lines = sc.lignes_couverture(loaded, now_ms)
+    assert "RAPPORT PÉRIMÉ" in lines[0]
+    assert "relancez le Certificateur manuellement" in lines[3]
+    assert "global : PROUVÉ" not in "\n".join(lines)
+    assert "données modifiées après le scan" in lines[-1]
 
 
 def test_ancien_rapport_ne_devient_pas_preuve_globale_dans_le_suivi():
