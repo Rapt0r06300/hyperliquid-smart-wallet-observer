@@ -14,6 +14,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import stat
 import time
 from collections import deque
 from pathlib import Path
@@ -267,7 +268,56 @@ def lire_couverture(racine: Path) -> dict | None:
         rapport = json.loads(chemin.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return None
-    return rapport if isinstance(rapport, dict) else None
+    if not isinstance(rapport, dict):
+        return None
+    genere_ms = rapport.get("genere_ms")
+    if type(genere_ms) is not int or genere_ms <= 0 or genere_ms > int(time.time() * 1000) + 60_000:
+        rapport["fraicheur_recensement"] = {"statut": "INCONNUE", "sources_modifiees": []}
+        return rapport
+
+    catalogue = rapport.get("catalogue_safe")
+    catalogue = catalogue if isinstance(catalogue, dict) else {}
+    alinasync = rapport.get("alinasync")
+    alinasync = alinasync if isinstance(alinasync, dict) else {}
+    expect_receipts = any(
+        isinstance(alinasync.get(key), str) and alinasync.get(key)
+        for key in ("sha256_restore_report", "sha256_unpack_report", "sha256_sync_report")
+    ) or alinasync.get("statut") in {
+        "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
+        "ALINASYNC_IDENTITES_PAR_SHARD_NON_VERIFIEES",
+    }
+    inputs = (
+        ("DATA_INDEX", Path(racine) / "catalog" / "DATA_INDEX.json",
+         bool(catalogue.get("sha256_data_index"))),
+        ("RESTORE_REPORT", Path(racine) / "runtime" / "recovery" / "full" / "RESTORE_REPORT.json",
+         expect_receipts),
+        ("UNPACK_REPORT", Path(racine) / "runtime" / "recovery" / "full" / "UNPACK_REPORT.json",
+         expect_receipts),
+        ("SYNC_REPORT", Path(racine) / "runtime" / "recovery" / "full" / "SYNC_REPORT.json",
+         expect_receipts),
+    )
+    scan_cutoff_ns = genere_ms * 1_000_000 + 1_000_000_000
+    changed: list[str] = []
+    for label, source, expected in inputs:
+        try:
+            source_stat = source.lstat()
+        except FileNotFoundError:
+            if expected:
+                changed.append(label + " absent")
+            continue
+        except OSError:
+            changed.append(label + " illisible")
+            continue
+        if (stat.S_ISLNK(source_stat.st_mode) or not stat.S_ISREG(source_stat.st_mode)
+                or source_stat.st_mtime_ns > scan_cutoff_ns
+                or source_stat.st_ctime_ns > scan_cutoff_ns):
+            changed.append(label)
+    rapport["fraicheur_recensement"] = {
+        "statut": "PERIME" if changed else "AUCUN_CHANGEMENT_DETECTE",
+        "sources_modifiees": changed,
+        "methode": "comparaison des dates système du dernier scan et de ses entrées",
+    }
+    return rapport
 
 
 def lire_rattrapage_progression(racine: Path) -> dict | None:
@@ -418,13 +468,25 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
     genere = rapport.get("genere_ms")
     age = (f"il y a {_fmt_duree((maintenant_ms - genere) / 1000)}"
            if type(genere) is int and 0 < genere <= maintenant_ms else "date inconnue")
+    fraicheur = rapport.get("fraicheur_recensement")
+    fraicheur = fraicheur if isinstance(fraicheur, dict) else {}
+    fraicheur_statut = fraicheur.get("statut")
     global_prouve = (rapport.get("cent_pour_cent") is True and rapport.get("complet") is True
-                    and n > 0 and pct == 100 and a_prouver == 0 and not magasins and non_relus == 0)
+                    and n > 0 and pct == 100 and a_prouver == 0 and not magasins and non_relus == 0
+                    and fraicheur_statut == "AUCUN_CHANGEMENT_DETECTE")
     lignes = [
         f"  Données parcourues : {pct:.3f} % de {n:,} fichiers ({age})".replace(",", " "),
         f"  À prouver : {a_prouver:,} fichiers ; reçus non relus : {non_relus:,}".replace(",", " "),
         f"  Magasins séparés : {len(magasins)} ; global : {'PROUVÉ' if global_prouve else 'NON PROUVÉ'}",
     ]
+    if fraicheur_statut == "PERIME":
+        lignes[0] += " — RAPPORT PÉRIMÉ"
+        sources = fraicheur.get("sources_modifiees")
+        sources = sources if isinstance(sources, list) else []
+        detail = ", ".join(str(source) for source in sources[:4]) or "source de données"
+        lignes.append(f"  Mise à jour après le scan : {detail} ; relancez le Certificateur manuellement")
+    elif fraicheur_statut != "AUCUN_CHANGEMENT_DETECTE":
+        lignes[0] += " — fraîcheur non vérifiée"
     alinasync = rapport.get("alinasync")
     if not isinstance(alinasync, dict):
         lignes.append("  AlinaSync : preuve par shard indisponible")
@@ -449,6 +511,10 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
         verdict = "preuve à revérifier"
     else:
         verdict = "état non vérifié"
+    if fraicheur_statut == "PERIME":
+        verdict = "données modifiées après le scan"
+    elif fraicheur_statut != "AUCUN_CHANGEMENT_DETECTE":
+        verdict = "fraîcheur du scan inconnue"
     lignes.append(f"  AlinaSync : {compte} | {scope_label} | {verdict}")
     return lignes
 
