@@ -113,6 +113,30 @@ rem             --compresser  = rubans figes des sessions compresses SANS PERTE 
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser
 set "RC=%ERRORLEVEL%"
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT certification "sceller_coffre_local.py" "%RC%"
+rem --- ETAPE 2bis (1/12/2026) : Florent : « toutes nos donnees doivent etre compressees, et ca passera via le
+rem     certificateur ». Sources EXTERNES CryptoHFTData : chaque jour telecharge est certifie EXTERNE (jamais SAFE),
+rem     compresse SANS PERTE au reglage maximal mesure, RELU et compare a l'identique avant le retrait de l'original ;
+rem     un original deja le plus compact est garde INTACT. Si la compression tourne deja (fenetre du telechargement),
+rem     elle s'en charge : rien n'est fait deux fois. N'echoue jamais la certification du coffre.
+if exist "%CV_ROOT%tools\cryptohftdata_compacteur.py" (
+  echo === ETAPE 2bis : sources externes CryptoHFTData - certification EXTERNE et compression sans perte ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\cryptohftdata_compacteur.py" --root "%CV_ROOT%."
+  set "RC_EXT=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT externes "cryptohftdata_compacteur.py" "!RC_EXT!"
+  if not "!RC_EXT!"=="0" echo [AVERTISSEMENT] Compression externe interrompue ^(code !RC_EXT!^) : elle reprendra au passage suivant.
+  echo.
+)
+rem --- ETAPE 2ter (1/12/2026) : Florent : « le certificateur doit devenir le fichier maitre des donnees [...] un vrai
+rem     rangement specialise pour le labo ». CATALOGUE DU LABO : pour chaque famille du coffre (SAFE, LOCAL, ticks,
+rem     EXTERNE), ou elle est, son format, sa periode, son volume et son lecteur ; tiroir EXTERNE inscrit dans
+rem     COFFRE_INDEX.json APRES le scellement (qui reconstruit l'index). Lecture seule sur les donnees.
+if exist "%CV_ROOT%tools\catalogue_labo.py" (
+  echo === ETAPE 2ter : catalogue du labo - ou est chaque donnee et comment la lire ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
+  set "RC_CAT=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT catalogue "catalogue_labo.py" "!RC_CAT!"
+  echo.
+)
 echo.
 if "%RC%"=="0" (
   echo [OK] Passe de certification locale terminee.

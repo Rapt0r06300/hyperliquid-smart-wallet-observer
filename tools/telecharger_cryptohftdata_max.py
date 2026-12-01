@@ -48,7 +48,6 @@ import json
 import os
 import shutil
 import sys
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -65,6 +64,8 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
 
 import collecter_cryptohftdata as C  # noqa: E402
 from collecter_binance_funding import Refus  # noqa: E402
+from cryptohftdata_affichage import Progression, barre, duree_lisible, nombre  # noqa: E402,F401 -- reexportes
+from cryptohftdata_compacteur import autre_telechargement_en_cours, chemin_compacte, compacteur_en_cours  # noqa: E402,F401
 from cryptohftdata_reseau import (  # noqa: E402,F401 -- reexportes : tests, certificateur
     PARALLELE_DEPART, PARALLELE_MAX, REFUS_DEFINITIFS, SATURATION, ClientCHD, ErreurFichier, Regulateur, _code_http,
     _entier, _est_un_delai, _secondes, lecteur_robuste)
@@ -82,160 +83,6 @@ SONDES_HEURES = (0, 6, 12, 18)
 NOMS_TYPES = {"mark_price": "prix de marque", "open_interest": "interet ouvert", "trades": "transactions",
               "orderbook": "carnets d'ordres", "ticker": "ticker", "liquidations": "liquidations"}
 NOMS_MARCHES = {"hyperliquid_futures": "perpetuels", "hyperliquid_spot": "comptant"}
-
-
-# --------------------------------------------------------------------------- affichage
-
-def duree_lisible(secondes: float | None) -> str:
-    """« 45 s », « 12 min », « 3 h 05 », « 2 j 4 h » ; « ? » tant qu'on ne peut pas estimer."""
-    if secondes is None or secondes != secondes or secondes < 0:
-        return "?"
-    s = int(secondes)
-    if s < 60:
-        return f"{s} s"
-    if s < 3600:
-        return f"{s // 60} min"
-    if s < 86400:
-        return f"{s // 3600} h {s % 3600 // 60:02d}"
-    return f"{s // 86400} j {s % 86400 // 3600} h"
-
-
-def barre(fraction: float, largeur: int = 24) -> str:
-    plein = int(max(0.0, min(1.0, fraction)) * largeur)
-    return "[" + "#" * plein + "-" * (largeur - plein) + "]"
-
-
-def nombre(n: int) -> str:
-    return f"{n:,}".replace(",", " ")
-
-
-class Progression:
-    """Suivi d'une etape : fait / total, debit glissant (2 dernieres minutes), temps restant, ligne vivante.
-
-    Dans une console, la ligne se met a jour sur place chaque seconde (meme pendant une pause du site, ``demarrer``),
-    sans jamais depasser la largeur de la fenetre (1/12 : la 1re version debordait et l'ecran defilait) ; sinon une
-    ligne toutes les 15 s. L'etat est aussi ecrit dans ``ETAT_TELECHARGEMENT.json`` (lisible sans voir la fenetre)."""
-
-    def __init__(self, etape: str, total: int, unite: str, *, etat: Path | None = None, disque: Path | None = None,
-                 horloge: Callable[[], float] = time.time, sortie=None, en_direct: bool | None = None,
-                 regulateur: Regulateur | None = None) -> None:
-        self.etape, self.total, self.unite, self.etat, self.disque = etape, max(0, int(total)), unite, etat, disque
-        self.horloge, self.sortie, self.regulateur = horloge, (sortie or sys.stdout), regulateur
-        self.en_direct = (self.sortie.isatty() if hasattr(self.sortie, "isatty") else False) if en_direct is None else en_direct
-        self.fait = self.octets = self.absents = self.erreurs = 0
-        self.debut = self.horloge()
-        self.points: list[tuple[float, int]] = [(self.debut, 0)]
-        self.dernier_affichage = 0.0
-        self.detail = ""
-        self._verrou = threading.RLock()
-        self._arret = threading.Event()
-        self._veille: threading.Thread | None = None
-
-    def demarrer(self) -> Progression:
-        """Affiche tout de suite, puis rafraichit seul (chaque seconde en console, 15 s sinon) : jamais d'ecran muet."""
-        self.montrer()
-        if self._veille is None:
-            periode = 1.0 if self.en_direct else 15.0
-
-            def veiller() -> None:
-                while not self._arret.wait(periode):
-                    self.montrer()
-
-            self._veille = threading.Thread(target=veiller, daemon=True, name="affichage")
-            self._veille.start()
-        return self
-
-    def avancer(self, n: int = 1, *, octets: int = 0, absent: bool = False, erreur: bool = False, detail: str | None = None) -> None:
-        with self._verrou:
-            self.fait += n
-            self.octets += octets
-            self.absents += int(absent)
-            self.erreurs += int(erreur)
-            if detail is not None:
-                self.detail = detail
-            maintenant = self.horloge()
-            self.points.append((maintenant, self.fait))
-            while len(self.points) > 2 and maintenant - self.points[0][0] > 120:
-                self.points.pop(0)
-            if maintenant - self.dernier_affichage >= (1.0 if self.en_direct else 15.0):
-                self.montrer()
-
-    def debit(self) -> float | None:
-        (t0, f0), (t1, f1) = self.points[0], self.points[-1]
-        return (f1 - f0) / (t1 - t0) if t1 - t0 >= 3 and f1 > f0 else None
-
-    def restant_s(self) -> float | None:
-        d = self.debit()
-        return max(0.0, self.total - self.fait) / d if d and self.total else None
-
-    def ligne(self) -> str:
-        """Le plus important d'abord (si la fenetre est etroite, c'est la fin qui est coupee) : etape, barre, %, pause
-        eventuelle, temps restant, compte, erreurs, ce qui passe, volume, debit, parallelisme, disque libre."""
-        frac = self.fait / self.total if self.total else 0.0
-        reste = self.restant_s()
-        morceaux = [f"{self.etape} {barre(frac, 20)} {100 * frac:5.1f} %"]
-        r = self.regulateur.etat() if self.regulateur is not None else None
-        if r and r["pause_s"] > 0:
-            morceaux.append(f"PAUSE {r['pause_s']:.0f} s : {r['raison']}")
-        morceaux.append(f"reste ~ {duree_lisible(reste)}" if reste is not None else "reste : en calcul")
-        morceaux.append(f"{nombre(self.fait)}/{nombre(self.total)} {self.unite}")
-        if self.erreurs:
-            morceaux.append(f"{self.erreurs} en erreur")
-        if self.detail:
-            morceaux.append(self.detail)
-        if self.octets:
-            morceaux.append(f"{self.octets / 1e9:.2f} Go")
-        d = self.debit()
-        if d:
-            morceaux.append(f"{d:.1f}/s")
-        if r:
-            morceaux.append(f"{r['limite']} en parallele")
-        if self.disque is not None:
-            try:
-                morceaux.append(f"disque libre {shutil.disk_usage(self.disque).free / 1e9:.0f} Go")
-            except OSError:
-                pass
-        return " | ".join(morceaux)
-
-    def _largeur(self) -> int:
-        return max(40, shutil.get_terminal_size((120, 30)).columns - 1)
-
-    def montrer(self, *, fin: bool = False) -> None:
-        with self._verrou:
-            self.dernier_affichage = self.horloge()
-            texte = self.ligne()
-            if self.en_direct:
-                largeur = self._largeur()
-                self.sortie.write("\r" + texte[:largeur].ljust(largeur) + ("\n" if fin else ""))
-            else:
-                self.sortie.write(texte + "\n")
-            self.sortie.flush()
-            if self.etat is not None:
-                try:
-                    self.etat.write_bytes(json.dumps({
-                        "etape": self.etape, "fait": self.fait, "total": self.total, "unite": self.unite,
-                        "pourcentage": round(100 * self.fait / self.total, 2) if self.total else None,
-                        "octets": self.octets, "debit_par_s": self.debit(), "reste_s": self.restant_s(),
-                        "reste_lisible": duree_lisible(self.restant_s()), "erreurs": self.erreurs, "detail": self.detail,
-                        "reseau": self.regulateur.etat() if self.regulateur is not None else None,
-                        "mis_a_jour": self.horloge()}, ensure_ascii=False, indent=1).encode("utf-8"))
-                except OSError:
-                    pass
-
-    def annoncer(self, texte: str) -> None:
-        """Une ligne permanente (debut d'un type...) au-dessus de la ligne vivante."""
-        with self._verrou:
-            if self.en_direct:
-                self.sortie.write("\r" + " " * self._largeur() + "\r")
-            self.sortie.write(texte + "\n")
-            self.sortie.flush()
-            self.montrer()
-
-    def terminer(self) -> None:
-        self._arret.set()
-        if self._veille is not None:
-            self._veille.join(timeout=5)
-        self.montrer(fin=True)
 
 
 # --------------------------------------------------------------------------- liste des symboles
@@ -527,6 +374,9 @@ def plan_des_jours(cat: dict, fenetres: dict, debut: dt.date, fin: dt.date, doss
                 rel = f"{marche}/{type_}/{jour}.zip"
                 if (dossier / rel).is_file() and rel not in incomplets:
                     continue
+                # 1/12 : un jour compacte (verifie, ZIP brut retire, range dans le coffre) est fait : jamais retelecharge
+                if chemin_compacte(dossier.parents[len(BRUT.parts) - 1], marche, type_, jour).is_file():
+                    continue
                 actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
                           and fenetres[f"{marche}|{s}"][0] <= jour <= fenetres[f"{marche}|{s}"][1]]
                 if actifs:
@@ -604,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--parallele", type=int, default=PARALLELE_MAX, help="nombre MAXIMAL de requetes en parallele")
     ap.add_argument("--plan", action="store_true", help="affiche le plan (liste publique des symboles seulement), ne telecharge rien")
     ap.add_argument("--hors-ligne", action="store_true", help="avec --plan : relit le catalogue deja enregistre, aucun reseau")
+    ap.add_argument("--sans-compression", action="store_true",
+                    help="ne lance pas la compression sans perte en parallele (tests)")
     ap.add_argument("--relire-liste", action="store_true",
                     help="relit la liste publique des symboles meme si celle enregistree a moins de 24 h")
     a = ap.parse_args(argv)
@@ -727,6 +579,14 @@ def main(argv: list[str] | None = None) -> int:
                       " le plus utile d'abord.", flush=True)
             print("   ordre (ci-dessus) : par type, les 2 marches ensemble, le plus leger d'abord ; jours recents d'abord.",
                   flush=True)
+            if not a.sans_compression and os.name == "nt" and not compacteur_en_cours(root):
+                # 1/12 : compression SANS PERTE en parallele (sa propre fenetre, priorite basse) : chaque jour fini
+                # est verifie, compresse, relu et compare avant le retrait du brut ; la place se libere en marchant.
+                import subprocess
+                subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-W", "ignore",
+                                  str(Path(__file__).with_name("cryptohftdata_compacteur.py")), "--root", str(root),
+                                  "--continu"], creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+                print("   compression sans perte lancee en parallele (fenetre « Compression CryptoHFTData »).", flush=True)
             suivi3 = Progression("ETAPE 3/3", total_fichiers, "fichiers", etat=etat, disque=dossier,
                                  regulateur=regulateur).demarrer()
             groupe = None
@@ -760,26 +620,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print("\nTERMINE : tout ce que le site publie pour Hyperliquid est telecharge.", flush=True)
     return 0
-
-
-def autre_telechargement_en_cours() -> int | None:
-    """PID d'un AUTRE telechargement en cours (un Python dont le script est ``telecharger_cryptohftdata_max.py``), sinon
-    None. Les tests (``test_telecharger_cryptohftdata_max.py``) ne comptent pas : 22/11, des tests pris pour des
-    collecteurs avaient fait refuser un lancement."""
-    try:
-        import psutil
-    except ImportError:
-        return None
-    moi = os.getpid()
-    for p in psutil.process_iter(["pid", "name", "cmdline"]):
-        try:
-            if p.info["pid"] == moi or not (p.info["name"] or "").lower().startswith("python"):
-                continue
-            if any(Path(str(x)).name == "telecharger_cryptohftdata_max.py" for x in (p.info["cmdline"] or [])):
-                return int(p.info["pid"])
-        except (psutil.Error, OSError, ValueError, TypeError):
-            continue
-    return None
 
 
 if __name__ == "__main__":

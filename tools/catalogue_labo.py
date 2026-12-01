@@ -1,0 +1,168 @@
+r"""CATALOGUE DU LABO (1/12/2026) : le coffre, source unique et rangee de tout ce que le labo lit. LECTURE SEULE.
+
+Demande de Florent (1/12) : « le certificateur doit devenir le fichier maitre des donnees via le coffre fort de tout ce
+que le labo a besoin. Le labo doit savoir parfaitement lire absolument toutes les donnees du coffre fort, et le
+certificateur doit apporter toutes les donnees necessaires, bien rangees de facon a ce que le labo sache deja ou se
+trouve la donnee [...] un vrai rangement specialise pour le labo. »
+
+Ce que fait cet outil (appele par ``Certificateur Coffre Fort.cmd`` APRES le scellement, qui reconstruit l'index) :
+  * ecrit ``runtime/coffre_certifie/CATALOGUE_LABO.json`` : pour CHAQUE famille, son tiroir (SAFE_CLOUD, LOCAL,
+    MARKET_TICKS_STORE, EXTERNE), son origine (ALINA ou EXTERNE, jamais melangees), ou elle est, son format, sa
+    periode, son volume et le LECTEUR a utiliser ;
+  * inscrit le tiroir EXTERNE dans ``runtime/coffre_certifie/COFFRE_INDEX.json`` (les autres tiroirs intacts).
+Aucune donnee n'est lue ni modifiee : seulement les index du coffre. Le labo demande ``ou_est(root, famille)``.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+COFFRE = Path("runtime") / "coffre_certifie"
+CATALOGUE = COFFRE / "CATALOGUE_LABO.json"
+SCHEMA = "hypersmart.catalogue_labo.v1"
+REGLES = [
+    "Origine ALINA = enregistre par nos collecteurs ; origine EXTERNE = source externe validee a part, JAMAIS SAFE, "
+    "jamais presentee comme un historique recu par Alina. Ne jamais melanger les deux dans une meme etude.",
+    "Chaque famille indique son lecteur : passer par lui, jamais relire les fichiers a sa facon.",
+    "Le catalogue decrit, il ne prouve pas : la preuve d'integrite est dans les index du coffre (empreintes SHA-256).",
+]
+
+
+def _lire(p: Path):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _ecrire_atomique(cible: Path, donnees: dict) -> None:
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cible.with_name(cible.name + f".{os.getpid()}.tmp")
+    tmp.write_bytes(json.dumps(donnees, ensure_ascii=False, indent=1).encode("utf-8"))
+    os.replace(tmp, cible)
+
+
+def _jour(ms) -> str | None:
+    try:
+        return time.strftime("%Y-%m-%d", time.gmtime(int(ms) / 1000))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def familles_locales(root: Path) -> dict[tuple[str, bool], dict]:
+    """Tiroir LOCAL, d'apres ``LOCAL_INDEX.json`` : par (famille, externe ?) le nombre de shards, octets, lignes,
+    coins et la periode. Un shard externe (IRONFLOW...) n'est jamais compte avec ceux d'Alina."""
+    index = _lire(Path(root) / COFFRE / "LOCAL_INDEX.json") or {}
+    sortie: dict[tuple[str, bool], dict] = {}
+    for s in index.get("shards", []):
+        nom = str(s.get("shard") or "").lower()
+        cle = (str(s.get("famille")), "externe" in nom or "ironflow" in nom)
+        f = sortie.setdefault(cle, {"shards": 0, "octets": 0, "lignes": 0, "coins": set(), "ts_min": None, "ts_max": None})
+        f["shards"] += 1
+        f["octets"] += int(s.get("octets") or 0)
+        f["lignes"] += int(s.get("deposes") or 0)
+        f["coins"].update(s.get("coins") or [])
+        for cle_ts, choix in (("ts_min_ms", min), ("ts_max_ms", max)):
+            v = s.get(cle_ts)
+            if v is not None:
+                courant = f["ts_min" if cle_ts == "ts_min_ms" else "ts_max"]
+                f["ts_min" if cle_ts == "ts_min_ms" else "ts_max"] = v if courant is None else choix(courant, v)
+    return {k: {"shards": v["shards"], "octets": v["octets"], "lignes": v["lignes"], "coins": len(v["coins"]),
+                "premier_jour": _jour(v["ts_min"]), "dernier_jour": _jour(v["ts_max"])} for k, v in sortie.items()}
+
+
+def construire(root: Path) -> dict:
+    root = Path(root)
+    coffre = root / COFFRE
+    tiers = (_lire(coffre / "COFFRE_INDEX.json") or {}).get("tiers") or {}
+    entrees: list[dict] = []
+    for (famille, externe), st in sorted(familles_locales(root).items()):
+        entrees.append({
+            "famille": famille, "tiroir": "LOCAL", "origine": "EXTERNE" if externe else "ALINA",
+            "ou": f"{COFFRE.as_posix()}/local/shards/{famille}/ (liste exacte : LOCAL_INDEX.json, champ shards)",
+            "format": "lignes JSON compressees en gzip par blocs (.jsonl.gz)",
+            "lecteur": f"tools/magasin_barres.py : _shards(root, {famille!r}, externes={externe}) puis gzip ligne a ligne ; "
+                       "barres a la minute : charger_flux / charger_carnet / charger_etats",
+            **st})
+    safe = tiers.get("SAFE_CLOUD") or {}
+    for famille, st in sorted((safe.get("catalogue_safe_par_famille") or {}).items()):
+        entrees.append({
+            "famille": famille, "tiroir": "SAFE_CLOUD", "origine": "ALINA",
+            "ou": "runtime/recovery/full (catalogue : catalog/DATA_INDEX.json ; audit SHA-256 du labo)",
+            "format": "shards SAFE certifies cloud, references en place",
+            "lecteur": "src/hl_observer/backtesting/copy_vault_local_lab.py : materialize_safe_workspace",
+            "shards": st.get("shards"), "octets": st.get("octets")})
+    ticks = tiers.get("MARKET_TICKS_STORE")
+    if isinstance(ticks, dict):
+        entrees.append({
+            "famille": "ticks_marche", "tiroir": "MARKET_TICKS_STORE", "origine": "ALINA",
+            "ou": "runtime/data (magasin de ticks natifs, reference en place ; liste : MARKET_TICKS_INDEX.json)",
+            "format": "petits fichiers .jsonl.gz + manifestes, verifies par SHA-256",
+            "lecteur": f"{COFFRE.as_posix()}/MARKET_TICKS_INDEX.json + ticks_verifies.sqlite3",
+            "shards": ticks.get("shards_verifies"), "octets": ticks.get("octets_verifies"),
+            "complet": ticks.get("complet")})
+    externe = _lire(coffre / "EXTERNE_INDEX.json") or {}
+    for source, s in sorted((externe.get("sources") or {}).items()):
+        for jeu, st in sorted((s.get("jeux") or {}).items()):
+            entrees.append({"famille": f"{source}/{jeu}", "tiroir": "EXTERNE", "origine": "EXTERNE",
+                            "ou": s.get("emplacement"), "format": s.get("format"), "lecteur": s.get("lecteur"),
+                            "remarques": s.get("remarques"), **st})
+    par_tiroir: dict[str, dict] = {}
+    for e in entrees:
+        t = par_tiroir.setdefault(f"{e['tiroir']} / {e['origine']}", {"familles": 0, "octets": 0})
+        t["familles"] += 1
+        t["octets"] += int(e.get("octets") or 0)
+    return {"schema": SCHEMA, "genere_ms": int(time.time() * 1000), "regles": REGLES, "par_tiroir": par_tiroir,
+            "familles": entrees}
+
+
+def inscrire_tiroir_externe(root: Path) -> bool:
+    """Ajoute (ou met a jour) le tiroir EXTERNE de ``COFFRE_INDEX.json`` d'apres ``EXTERNE_INDEX.json`` ; les autres
+    tiroirs ne sont pas touches. A appeler APRES le scellement (qui reconstruit l'index)."""
+    coffre = Path(root) / COFFRE
+    externe = _lire(coffre / "EXTERNE_INDEX.json")
+    index = _lire(coffre / "COFFRE_INDEX.json")
+    if not isinstance(externe, dict) or not isinstance(index, dict) or not isinstance(index.get("tiers"), dict):
+        return False
+    resume = {}
+    for source, s in (externe.get("sources") or {}).items():
+        jeux = s.get("jeux") or {}
+        resume[source] = {"jeux": len(jeux), "jours_compactes": sum(int(j.get("jours_compactes") or 0) for j in jeux.values()),
+                          "jours_bruts": sum(int(j.get("jours_bruts") or 0) for j in jeux.values()),
+                          "octets": sum(int(j.get("octets") or 0) for j in jeux.values()), "lecteur": s.get("lecteur")}
+    index["tiers"]["EXTERNE"] = {"index": f"{COFFRE.as_posix()}/EXTERNE_INDEX.json", "palier": "EXTERNE",
+                                 "jamais_safe": True,
+                                 "note": "sources externes validees a part, jamais SAFE, jamais un historique recu par Alina",
+                                 "sources": resume}
+    _ecrire_atomique(coffre / "COFFRE_INDEX.json", index)
+    return True
+
+
+def ou_est(root: Path, famille: str) -> list[dict]:
+    """Entrees du catalogue pour ``famille`` (nom exact, ou prefixe : ``cryptohftdata`` donne tous ses jeux)."""
+    catalogue = _lire(Path(root) / CATALOGUE) or construire(root)
+    return [e for e in catalogue.get("familles", []) if e["famille"] == famille or e["famille"].startswith(famille + "/")]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--root", default=str(ROOT))
+    a = ap.parse_args(argv)
+    root = Path(a.root)
+    catalogue = construire(root)
+    _ecrire_atomique(root / CATALOGUE, catalogue)
+    inscrit = inscrire_tiroir_externe(root)
+    print(f"CATALOGUE DU LABO : {len(catalogue['familles'])} famille(s) -> {CATALOGUE}", flush=True)
+    for tiroir, t in sorted(catalogue["par_tiroir"].items()):
+        print(f"   {tiroir:30s} {t['familles']:4d} famille(s) {t['octets'] / 1e9:9.2f} Go", flush=True)
+    print(f"   tiroir EXTERNE dans COFFRE_INDEX.json : {'inscrit' if inscrit else 'rien a inscrire'}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

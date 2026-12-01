@@ -24,6 +24,8 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
+import stat
 import tempfile
 import time
 import zlib
@@ -58,6 +60,253 @@ RAPPORT = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 ETAT_COFFRE = Path("runtime") / "coffre_certifie" / "SOURCES_TRAITEES.json"
 INDEX_COFFRE = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 PREUVES = Path("runtime") / "coffre_certifie" / "PREUVES_SCELLEMENT.json"
+
+
+class _AuditRegistreAlinaSync:
+    """Reconcile every selected SAFE catalog row to AlinaSync's immutable shard registry.
+
+    The registry is read-only here. Its SHA was checked by AlinaSync while downloading each
+    shard; matching the recorded file identity detects replacements or edits without reading
+    133+ GB again. This deliberately does not claim a fresh content rehash.
+    """
+
+    def __init__(self, root: Path, catalog_sha256: str) -> None:
+        self.root = root
+        self.catalog_sha256 = catalog_sha256
+        self.connection: sqlite3.Connection | None = None
+        self.cursor: sqlite3.Cursor | None = None
+        self.scope: str | None = None
+        self.families: set[str] = set()
+        self.expected_shards: int | None = None
+        self.expected_bytes: int | None = None
+        self.checked = 0
+        self.checked_bytes = 0
+        self.missing = 0
+        self.registry_mismatches = 0
+        self.physical_mismatches = 0
+        self.examples: list[str] = []
+        self.reason = ""
+        self._safe_component = None
+        self._windows_io_path = None
+        self._open()
+
+    def _fail(self, reason: str) -> None:
+        self.reason = reason
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+            self.cursor = None
+
+    def _open(self) -> None:
+        recovery = self.root / "runtime/recovery/full"
+        restore_path = recovery / "RESTORE_REPORT.json"
+        database_path = recovery / "SAFE_SHARDS.sqlite3"
+        try:
+            for path in (self.root / "runtime", self.root / "runtime/recovery", recovery,
+                         restore_path, database_path):
+                if path.is_symlink():
+                    raise OSError("chemin AlinaSync symbolique")
+            if not restore_path.is_file() or not database_path.is_file():
+                raise OSError("reçu de restauration ou registre SAFE absent")
+            restore = json.loads(restore_path.read_text(encoding="utf-8"))
+            if not isinstance(restore, dict):
+                raise ValueError("reçu de restauration invalide")
+            classification = restore.get("classification")
+            classification = classification if isinstance(classification, dict) else {}
+            verification = restore.get("catalog_verification")
+            verification = verification if isinstance(verification, dict) else {}
+            if (restore.get("repository") != "Rapt0r06300/hyperliquid-smart-wallet-observer"
+                    or restore.get("status") != "REPLAY_READY_COMPLETE"
+                    or classification.get("materialization_complete") is not True
+                    or classification.get("failures") not in (None, [])
+                    or verification.get("source_index_sha256") != self.catalog_sha256):
+                raise ValueError("reçu absent, incomplet ou lié à un autre catalogue")
+            scope = restore.get("selection_scope")
+            if scope not in {"ALL_SAFE_REPLAYABLE", "COPY_VAULT_ONLY"}:
+                raise ValueError("portée AlinaSync inconnue")
+            families = restore.get("selection_families", [])
+            if not isinstance(families, list) or any(not isinstance(x, str) or not x for x in families):
+                raise ValueError("familles de sélection invalides")
+            expected_shards = classification.get("usable_shards")
+            expected_bytes = classification.get("usable_bytes")
+            if (type(expected_shards) is not int or expected_shards <= 0
+                    or type(expected_bytes) is not int or expected_bytes <= 0):
+                raise ValueError("compteurs SAFE absents ou invalides")
+            # Reuse the exact canonical path sanitizer used by the restore writer.
+            try:
+                from tools.restore_alina import _safe_component, _windows_io_path
+            except ModuleNotFoundError:
+                from restore_alina import _safe_component, _windows_io_path
+
+            uri = database_path.resolve().as_uri() + "?mode=ro"
+            connection = sqlite3.connect(uri, uri=True, timeout=1.0)
+            self.connection = connection
+            self.cursor = connection.cursor()
+            connection.execute("PRAGMA query_only=ON")
+            columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(safe_shards)")}
+            required = {
+                "dataset_id", "release_tag", "relative_path", "bytes", "sha256",
+                "stat_dev", "stat_ino", "stat_mtime_ns", "stat_ctime_ns",
+                "catalog_sha256", "validation_owner", "quality_status", "replayable",
+                "backtestable", "catalog_active",
+            }
+            if not required.issubset(columns):
+                raise ValueError("schéma du registre SAFE incomplet")
+            metadata = dict(connection.execute(
+                "SELECT key, value FROM safe_shard_registry_meta"
+            ))
+            if (metadata.get("run_status") != "COMPLETE"
+                    or metadata.get("active_catalog_sha256") != self.catalog_sha256):
+                raise ValueError("registre SAFE incomplet ou lié à un autre catalogue")
+            view = connection.execute(
+                "SELECT type FROM sqlite_master WHERE name='current_safe_shards'"
+            ).fetchone()
+            if not view or view[0] != "view":
+                raise ValueError("vue des shards SAFE courants absente")
+            registry_count, registry_bytes = connection.execute(
+                "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM current_safe_shards"
+            ).fetchone()
+            if (registry_count != expected_shards or registry_bytes != expected_bytes):
+                raise ValueError("compteurs du registre différents du reçu de restauration")
+            self.scope = scope
+            self.families = set(families)
+            self.expected_shards = expected_shards
+            self.expected_bytes = expected_bytes
+            self._safe_component = _safe_component
+            self._windows_io_path = _windows_io_path
+        except (OSError, sqlite3.Error, UnicodeError, ValueError, TypeError, ImportError) as exc:
+            self._fail(f"{type(exc).__name__}: {exc}")
+
+    @property
+    def available(self) -> bool:
+        return self.cursor is not None
+
+    def check_catalog_row(self, row: dict[str, Any]) -> None:
+        if not self.available:
+            return
+        family = row.get("family")
+        if (row.get("quality_status") != "SAFE" or row.get("replay_compatible") is not True
+                or row.get("validation_allowed") is False or row.get("asset_verified") is False):
+            return
+        family = str(family or "")
+        if self.scope == "COPY_VAULT_ONLY" and not family.startswith("copy_vault_"):
+            return
+        if self.families and family not in self.families:
+            return
+
+        self.checked += 1
+        dataset_id = row.get("dataset_id")
+        release_tag = row.get("release_tag")
+        size = row.get("bytes")
+        digest = str(row.get("sha256") or "").lower()
+        if (not isinstance(dataset_id, str) or not dataset_id
+                or not isinstance(release_tag, str) or not release_tag
+                or type(size) is not int or size <= 0
+                or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+            self.registry_mismatches += 1
+            self._sample(str(dataset_id or "<identité invalide>"))
+            return
+        self.checked_bytes += size
+        try:
+            record = self.cursor.execute(
+                """SELECT relative_path, bytes, sha256, stat_dev, stat_ino,
+                          stat_mtime_ns, stat_ctime_ns, catalog_sha256,
+                          validation_owner, quality_status, replayable,
+                          backtestable, catalog_active
+                     FROM current_safe_shards WHERE dataset_id=? AND release_tag=?""",
+                (dataset_id, release_tag),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            self._fail(f"lecture du registre impossible: {type(exc).__name__}")
+            return
+        if record is None:
+            self.missing += 1
+            self._sample(dataset_id)
+            return
+
+        try:
+            expected_relative = Path("usable/shards") / self._safe_component(release_tag) / (
+                f"{self._safe_component(dataset_id)}.jsonl.gz"
+            )
+            relative = Path(str(record[0]))
+            if (relative != expected_relative or relative.is_absolute()
+                    or ".." in relative.parts or record[1:3] != (size, digest)
+                    or record[7:] != (
+                        self.catalog_sha256, "ALINA_SYNC", "SAFE", 1, 1, 1,
+                    )):
+                self.registry_mismatches += 1
+                self._sample(dataset_id)
+                return
+            recovery = self.root / "runtime/recovery/full"
+            candidate = recovery / relative
+            cursor_path = recovery
+            for segment in relative.parts:
+                cursor_path = cursor_path / segment
+                if cursor_path.is_symlink():
+                    raise OSError("shard physique symbolique")
+            physical = os.lstat(self._windows_io_path(candidate))
+            if not stat.S_ISREG(physical.st_mode):
+                raise OSError("shard physique non régulier")
+            stat_record = (
+                str(physical.st_dev), str(physical.st_ino),
+                str(physical.st_mtime_ns), str(physical.st_ctime_ns),
+            )
+            if (physical.st_size != size or stat_record != tuple(str(x) for x in record[3:7])):
+                self.physical_mismatches += 1
+                self._sample(dataset_id)
+        except (OSError, ValueError, TypeError) as exc:
+            self.physical_mismatches += 1
+            self._sample(f"{dataset_id} ({type(exc).__name__})")
+
+    def _sample(self, value: str) -> None:
+        if len(self.examples) < 20:
+            self.examples.append(value)
+
+    def report(self) -> dict[str, Any]:
+        if self.connection is None:
+            return {
+                "statut": "REGISTRE_NON_VERIFIABLE",
+                "raison": self.reason or "registre AlinaSync indisponible",
+                "sha_contenu_relu": False,
+            }
+        try:
+            metadata = dict(self.connection.execute(
+                "SELECT key, value FROM safe_shard_registry_meta"
+            ))
+        except sqlite3.Error as exc:
+            self._fail(f"relecture finale du registre impossible: {type(exc).__name__}")
+            return self.report()
+        if (metadata.get("run_status") != "COMPLETE"
+                or metadata.get("active_catalog_sha256") != self.catalog_sha256):
+            self._fail("registre AlinaSync modifié ou relancé pendant le recensement")
+            return self.report()
+        parity_ok = (
+            self.checked == self.expected_shards
+            and self.checked_bytes == self.expected_bytes
+        )
+        ok = (parity_ok and self.missing == 0 and self.registry_mismatches == 0
+              and self.physical_mismatches == 0)
+        return {
+            "statut": "IDENTITES_PAR_SHARD_RECONCILIEES" if ok else "IDENTITES_PAR_SHARD_NON_RECONCILIEES",
+            "raison": "" if ok else "catalogue, registre SAFE ou identité physique en désaccord",
+            "selection_scope": self.scope,
+            "shards_catalogue_verifies": self.checked,
+            "octets_catalogue_verifies": self.checked_bytes,
+            "shards_attendus": self.expected_shards,
+            "octets_attendus": self.expected_bytes,
+            "shards_absents_du_registre": self.missing,
+            "identites_registre_incoherentes": self.registry_mismatches,
+            "identites_physiques_incoherentes": self.physical_mismatches,
+            "exemples": self.examples,
+            "sha_contenu_relu": False,
+            "methode": "SHA catalogue + SHA AlinaSync par shard + stat physique stable; aucun rehash du contenu",
+        }
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+            self.cursor = None
 
 
 @dataclass(frozen=True)
@@ -207,7 +456,9 @@ def _auditer_catalogue_safe(
     path = root / "catalog/DATA_INDEX.json"
     if path.is_symlink() or not path.is_file():
         return {"statut": "CATALOGUE_ABSENT_OU_NON_SÛR", "lignes_vérifiées": 0}
+    audit_registre: _AuditRegistreAlinaSync | None = None
     try:
+        sha_catalogue_initial = _sha256_fichier(path)
         root_index = json.loads(path.read_text(encoding="utf-8"))
         expected_rows = root_index.get("shard_count") if isinstance(root_index, dict) else None
         descriptors = root_index.get("partitions") if isinstance(root_index, dict) else None
@@ -221,6 +472,7 @@ def _auditer_catalogue_safe(
         if (expected_rows is None and isinstance(root_index, dict)
                 and isinstance(root_index.get("shards"), list)):
             expected_rows = len(root_index["shards"])
+        audit_registre = _AuditRegistreAlinaSync(root, sha_catalogue_initial)
 
         def on_partition(done: int, total: int) -> None:
             nonlocal last_progress
@@ -235,11 +487,14 @@ def _auditer_catalogue_safe(
             rows += 1
             statuses[str(row.get("quality_status") or "INCONNU")] += 1
             families[str(row.get("family") or "INCONNUE")] += 1
+            audit_registre.check_catalog_row(row)
         if rows != expected_rows:
             raise ValueError("CATALOGUE_PARITY_ROW_COUNT")
+        if _sha256_fichier(path) != sha_catalogue_initial:
+            raise ValueError("DATA_INDEX_CHANGED_DURING_PHYSICAL_AUDIT")
         return {
             "statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
-            "sha256_data_index": _sha256_fichier(path),
+            "sha256_data_index": sha_catalogue_initial,
             "partitions_vérifiées": last_progress if expected_parts else 0,
             "partitions_déclarées": expected_parts,
             "octets_partitions_déclarés": bytes_expected,
@@ -247,11 +502,15 @@ def _auditer_catalogue_safe(
             "lignes_déclarées": expected_rows,
             "qualité": dict(sorted(statuses.items())),
             "familles": dict(sorted(families.items())),
+            "alinasync_identites_par_shard": audit_registre.report(),
         }
     except Exception as exc:  # The audit records an explicit blocker; it never trusts a partial iterator.
         return {"statut": "ÉCHEC_VÉRIFICATION_CATALOGUE", "lignes_vérifiées": locals().get("rows", 0),
                 "partitions_vérifiées": locals().get("last_progress", 0),
                 "erreur": f"{type(exc).__name__}: {exc}"}
+    finally:
+        if audit_registre is not None:
+            audit_registre.close()
 
 
 def _auditer_index_local(
@@ -553,6 +812,19 @@ def _auditer_chaine_alinasync(
     else:
         result.update(statut="ALINASYNC_CONTRAT_EXTRACTION_INVALIDE",
                       raison="mode d'extraction inconnu")
+    shard_identity = catalogue_safe.get("alinasync_identites_par_shard")
+    result["reconciliation_identites_par_shard"] = shard_identity
+    if (result.get("statut") in {"ALINASYNC_LIE_PRESENCE_SEULEMENT", "ALINASYNC_LIE_GZIP_EN_FLUX"}
+            and isinstance(shard_identity, dict)):
+        if shard_identity.get("statut") == "IDENTITES_PAR_SHARD_RECONCILIEES":
+            result.update(
+                statut="ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES",
+                raison=("chaîne de reçus courante; chaque shard SAFE du catalogue est lié au registre "
+                        "AlinaSync et à son identité physique; SHA du contenu non rehashée pendant ce scan"),
+            )
+        else:
+            detail = str(shard_identity.get("raison") or shard_identity.get("statut") or "audit absent")
+            result["raison"] += f"; identité individuelle non prouvée: {detail}"
     return result
 
 

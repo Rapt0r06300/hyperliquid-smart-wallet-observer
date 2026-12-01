@@ -397,7 +397,7 @@ def test_le_telechargement_complet_de_bout_en_bout_sans_jamais_envoyer_le_jeton_
     cle = tmp_path / "cle.txt"
     cle.write_text("cle-de-test", encoding="utf-8")
     code = X.main(["--root", str(tmp_path), "--fichier-cle", str(cle), "--debut", "2026-11-27", "--fin", "2026-11-29",
-                   "--reserve-go", "0", "--parallele", "8"])
+                   "--reserve-go", "0", "--parallele", "8", "--sans-compression"])
     sortie = capsys.readouterr().out
     assert code == 0 and "TERMINE" in sortie and "ETAPE 3/3" in sortie, sortie[-2000:]
     assert site.jetons_au_stockage == 0
@@ -413,7 +413,7 @@ def test_le_telechargement_complet_de_bout_en_bout_sans_jamais_envoyer_le_jeton_
     # relance : tout est deja fait, rien n'est redemande
     avant = len(site.vus_api)
     assert X.main(["--root", str(tmp_path), "--fichier-cle", str(cle), "--debut", "2026-11-27", "--fin", "2026-11-29",
-                   "--reserve-go", "0", "--parallele", "8"]) == 0
+                   "--reserve-go", "0", "--parallele", "8", "--sans-compression"]) == 0
     assert len(site.vus_api) == avant
 
 

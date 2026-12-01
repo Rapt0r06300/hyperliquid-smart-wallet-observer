@@ -1756,3 +1756,55 @@ Méthode : rejouer les 67 rouges nommés du 29/11 (`rouges.txt`) au premier plan
   - Fichiers lents passés seuls : tombes (6), ui_routes (2), audit_cablage_modules (3), capacite_parallele (14), invariants_architecture (2 verts plus le rouge connu « fichier géant » dans `src/`, gardé par choix de Florent). Total **21 326 verts, 0 rouge nouveau**.
   - **Non passés, pour protéger les collecteurs** : `test_metagraph_and_quality_gates` (le garde l'a arrêté quand la mémoire libre est tombée à 1,5 Go) et `test_coverage_closure_dynamic_edges`. Ils demandent plusieurs Go libres ; à repasser quand la mémoire le permet, avec le même garde (il connaît le PID de son enfant et n'arrête que lui).
   - Découpe : `tools/cryptohftdata_reseau.py` (308 lignes) sorti du téléchargeur (794 lignes), pour respecter la règle n°13 des 800 lignes.
+- **1/12, 13 h 50 — place disque : compression SANS PERTE de CryptoHFTData, en parallèle du téléchargement.** Demandes de Florent : « compressé et lisible », « compresser au maximum sans dégrader les données », « ranger pour que le labo les lise », « il ne faut casser aucun fichier », « pas limiter la taille mais compresser ».
+  - **Disque** (inventaire en lecture seule, 1/12) : 368 Go libres sur 1,81 To. Gros postes : `runtime/reports` 219 Go (dont 127 Go CryptoHFTData), `.git` 179 Go, `runtime/recovery` 146 Go, `runtime/data` ≥ 99 Go, `AppData` 130 Go, `.gemini` 39 Go, `.codex` 38 Go, `runtime/coffre_certifie` 55 Go.
+  - **Dans `.git`** : `gc.auto 0`, 1 814 paquets, ~2 millions d'objets non regroupés, 5 Go de paquets temporaires abandonnés (18 au 28/11). Ménage Git **proposé, non retenu** par Florent pour l'instant.
+  - **Mesures de compression** (jours réels, chaque essai relu à l'identique) :
+    - un jour récent de prix de marque passe de 45,7 à 5,2 Mo (×8,75) ;
+    - le plus gros jour du comptant : ×1,8 ;
+    - le plus gros jour du perpétuel : ×0,99, donc on garde l'original ;
+    - carnets : ×1,22 au niveau 9, ×1,30 au niveau 15, ×1,32 au niveau 19 (trois fois plus lent) ; le niveau 22 ne fait pas mieux que 19 ;
+    - les encodages « par différences » de Parquet font PIRE que dictionnaire + zstd ;
+    - transactions : ×1,0 à ×1,03.
+  - **`tools/cryptohftdata_compacteur.py`**, pour chaque jour :
+    - vérification d'abord (empreintes du site, lecture, certification EXTERNE) ; un jour incomplet ou un fichier à l'empreinte fausse n'est jamais compacté ;
+    - écriture d'un Parquet par jour (zstd 19, 15 pour les carnets), plus la colonne `heure_fichier` ;
+    - **relecture et comparaison de chaque fichier horaire à l'identique** ;
+    - seulement ensuite : manifeste du site gardé à côté (gzip), ligne d'index, retrait de l'original. Un Parquet pas strictement plus petit est jeté et l'original gardé.
+  - **Fonctionnement** : arrêt possible à tout moment ; les temporaires d'un travailleur mort sont nettoyés ; un ZIP resté après un arrêt n'est retiré que si son empreinte correspond. Il tourne en continu à côté du téléchargement (fenêtre « Compression », priorité basse, 3 jours à la fois, pause sous 3 Go de mémoire libre). Le téléchargeur la lance s'il ne la trouve pas, et ne retélécharge jamais un jour compacté.
+  - **Labo** : `charger(root, marché, type, debut, fin, symboles, colonnes)` donne le même résultat, jour compacté ou brut (test de bout en bout). `en_millisecondes` gère les horodatages (le site a changé d'unité en octobre 2026).
+  - **Noms des symboles** : la liste du site écrit `KPEPE` et `XYZ:TSLA`, les données portent les vrais noms Hyperliquid `kPEPE` et `xyz:TSLA`. La recherche ignore la casse, et la certification ne compte plus une simple différence de majuscules comme anomalie (il y en avait 4 272 sur 8 568 fichiers un jour donné).
+  - **Validation réelle** : le jour du 29/11 est COMPACTÉ, et le lecteur du labo redonne exactement les 1 023 162 lignes de l'original ; le jour du 02/02 est gardé brut (le compacté était plus gros de 0,3 %).
+  - **Réorganisation** : `cryptohftdata_affichage.py` (ligne vivante partagée) ; le téléchargeur tombe à 635 lignes ; le certificateur n'importe plus le téléchargeur (plus de boucle d'imports). 43 tests au vert.
+  - **Relancé à 13 h 51** : compression (902 jours, 133,7 Go bruts) puis téléchargement (intérêt ouvert, transactions, puis carnets jusqu'à la réserve disque, sans autre limite).
+- **1/12, 14 h 05 — audit INDÉPENDANT du compactage**, demandé par Florent : « les données ne doivent pas être dégradées ». J'ai tiré au hasard 3 jours déjà compactés et dont l'original a été retiré, puis 12 fichiers horaires par jour. Chaque fichier a été retéléchargé du site en anonyme ; son empreinte SHA-256 est d'abord vérifiée égale à celle notée au téléchargement, puis il est comparé valeur par valeur au compacté. **36 fichiers sur 36 sont IDENTIQUES**, dont des symboles HIP-3 (`XYZ:…`, `HYNA:…`, `PARA:…`). Script : `audit_independant.py`, dans le dossier temporaire de la session.
+- **1/12, 15 h 30 — « toutes nos données compressées via le certificateur » ; le coffre, source unique du labo.** Demandes de Florent : le certificateur doit compresser TOUTES les données, y compris CryptoHFTData ; vérifier que son propre coffre est compressé au maximum sans perte (« je m'en fous qu'il rescanne partout ») ; devenir le maître des données du labo, avec un rangement spécialisé ; « ne casse rien, tout doit être parfait ».
+  - **Fait :**
+    - `Certificateur Coffre Fort.cmd`, ÉTAPE 2bis : certification EXTERNE et compression sans perte de CryptoHFTData (`cryptohftdata_compacteur.py`), sans doublon si la fenêtre de compression tourne déjà. Bloc validé sous `cmd` ; 137 tests des lanceurs au vert.
+    - Compacteur, réglage v2 (mesuré, relu identique) : dictionnaire seulement sur les colonnes très répétitives ; transactions ×1,03 → ×1,46, carnets ×1,32 → ×1,45 ; groupes de lignes d'environ 256 Mo (le gros jour du perpétuel passe de ×0,99 à ×1,10).
+    - La version du réglage est notée dans l'index : un jour jugé avec un ancien réglage est retenté.
+    - Couverture des jours entiers dans l'index (symboles complets 24 h sur 24, heures que le site n'a jamais publiées). 46 tests.
+  - **Mesures en lecture seule (1/12) :**
+    - coffre : 16 879 `.jsonl.gz` pour 50,8 Go. gzip niveau 9 ne gagne que +0,4 % (le coffre est déjà au maximum de gzip) ; **zstd 19 gagne +30,8 %** (~15,7 Go), mais c'est un changement de format (tous les lecteurs du coffre à adapter) et c'est lent (environ 1 Mo/s par cœur) ;
+    - quarantaine en clair : 2 059 `.jsonl` pour 3,3 Go ;
+    - `runtime/data` (parcours partiel) : 4 475 `.jsonl` en clair pour **63,9 Go**, 2,56 millions de `.jsonl.gz` de ticks pour 22,6 Go, 6 `.bak` pour 5,1 Go, 10 `.tmp` pour 1,2 Go ;
+    - archives figées déjà compressées par le certificateur : 79,6 Go → 8,5 Go (×9,3).
+  - **Refusé par sûreté :** `--reset` (vider les rubans vivants après scellage). Une ligne écrite entre le scellement et la troncature serait perdue (quasi-incident du 19/11). Les rubans se compressent par le circuit existant (session terminée → archive → `--compresser`).
+  - **Plan suivant, à valider avec Florent :**
+    - A. Un tiroir EXTERNE dans `COFFRE_INDEX.json`, plus un **catalogue du labo** (où est chaque famille, son format, sa période, son lecteur) et un lecteur unique pour le labo.
+    - B. CryptoHFTData rangé physiquement dans le coffre (`runtime/coffre_certifie/externe/cryptohftdata/...`).
+    - C. Quarantaine compressée par le circuit gzip par blocs existant.
+    - D. Passage du coffre en zstd (+31 %), en mesurant d'abord les niveaux rapides et avec tous les lecteurs adaptés et testés.
+- **1/12, 15 h 20 — le coffre devient la source rangée du labo (étapes A et B faites).**
+  - **B, fait :** les jours CryptoHFTData compressés sont rangés DANS le coffre, tiroir EXTERNE : `runtime/coffre_certifie/externe/cryptohftdata/<marché>/<type>/<jour>.parquet`. Avant comme après : 342 Parquet, 342 manifestes, même octets (3 985 811 352) ; index fusionné sans perte. `ranger_dans_le_coffre()` n'écrase jamais rien et tourne à chaque démarrage.
+  - **A, fait :**
+    - `EXTERNE_INDEX.json`, écrit par le compacteur après chaque série : jeux, jours compressés ou encore bruts, période, volume, couverture en jours entiers, emplacement, lecteur.
+    - **`tools/catalogue_labo.py`** écrit `CATALOGUE_LABO.json` (lecture seule sur les données) : pour chaque famille, le tiroir (SAFE_CLOUD, LOCAL, MARKET_TICKS_STORE, EXTERNE), l'origine (ALINA ou EXTERNE, jamais mêlées), l'emplacement, le format, la période, le volume et le LECTEUR. Il inscrit le tiroir EXTERNE dans `COFFRE_INDEX.json` après le scellement ; les autres tiroirs ont été vérifiés identiques à la sauvegarde.
+    - `Certificateur Coffre Fort.cmd` gagne une ÉTAPE 2ter (catalogue), validée sous `cmd` ; 137 tests des lanceurs, 3 du catalogue et 18 du compacteur au vert.
+  - **Premier catalogue réel : 49 familles.**
+    - SAFE_CLOUD / ALINA : 18 familles, 142,9 Go ;
+    - ticks / ALINA : 82,6 Go ;
+    - LOCAL / ALINA : 22 familles, 45,5 Go ;
+    - EXTERNE (CryptoHFTData) : 3 jeux, 129,8 Go ;
+    - LOCAL / EXTERNE (IRONFLOW, à part) : 5 familles, 0,24 Go.
+  - **Mémoire :** compression ramenée à 2 jours à la fois, avec pause sous 4 Go libres (il en restait 2,9 Go sur 34 ; les collecteurs passent d'abord).

@@ -35,7 +35,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
 
-import telecharger_cryptohftdata_max as X  # noqa: E402
+import cryptohftdata_compacteur as X  # noqa: E402 -- BRUT et detection ; jamais le telechargeur (boucle)
 
 SORTIE = "CERTIFICATION_EXTERNE.ndjson"
 COLONNES_TEMPS = ("received_time", "timestamp", "event_time")
@@ -62,19 +62,32 @@ def parquet_de(octets: bytes) -> bytes:
     raise ValueError("ni Parquet ni zstd")
 
 
-def verifier_fichier(octets: bytes, entree: dict, jour: str) -> tuple[list[str], list[str]]:
-    """(anomalies, colonnes) d'un fichier horaire."""
+def verifier_fichier(octets: bytes, entree: dict, jour: str, *, garder_table: bool = False):
+    """(anomalies, colonnes) d'un fichier horaire ; avec ``garder_table`` : (anomalies, colonnes, table ou None),
+    pour que le compacteur ne relise pas deux fois le meme fichier."""
+    resultat = _verifier_fichier(octets, entree, jour)
+    return resultat if garder_table else resultat[:2]
+
+
+def lire_parquet_entree(octets: bytes, entree: dict):
+    """Table d'un fichier horaire, apres controle de son empreinte (relecture du compacteur)."""
+    if len(octets) != entree.get("octets") or hashlib.sha256(octets).hexdigest() != entree.get("sha256"):
+        raise ValueError(f"EMPREINTE_DIFFERENTE:{entree.get('membre')}")
+    return pq.read_table(io.BytesIO(parquet_de(octets)))
+
+
+def _verifier_fichier(octets: bytes, entree: dict, jour: str):
     anomalies: list[str] = []
     if len(octets) != entree.get("octets") or hashlib.sha256(octets).hexdigest() != entree.get("sha256"):
-        return ["EMPREINTE_DIFFERENTE"], []
+        return ["EMPREINTE_DIFFERENTE"], [], None
     try:
         table = pq.read_table(io.BytesIO(parquet_de(octets)))
     except Exception as exc:  # noqa: BLE001 -- un fichier illisible est une anomalie consignee, jamais ignoree
-        return [f"ILLISIBLE:{type(exc).__name__}"], []
+        return [f"ILLISIBLE:{type(exc).__name__}"], [], None
     colonnes = list(table.column_names)
     if table.num_rows == 0:
         anomalies.append("VIDE")
-        return anomalies, colonnes
+        return anomalies, colonnes, table
     tcol = next((c for c in COLONNES_TEMPS if c in colonnes), None)
     if tcol is None:
         anomalies.append("SANS_HORODATAGE")
@@ -87,10 +100,12 @@ def verifier_fichier(octets: bytes, entree: dict, jour: str) -> tuple[list[str],
             if a < h0 - MARGE_MS or b > h0 + 3_600_000 + MARGE_MS:
                 anomalies.append(f"HORS_DE_L_HEURE:{tcol}")
     if "symbol" in colonnes:
-        valeurs = set(pc.unique(table["symbol"]).to_pylist())
-        if valeurs - {entree["symbole"]}:
+        # 1/12 : la liste du site ecrit KPEPE / XYZ:TSLA, les donnees portent le vrai nom kPEPE / xyz:TSLA. Une simple
+        # difference de majuscules n'est PAS une anomalie ; un autre symbole (ETH dans le fichier BTC) en reste une.
+        valeurs = {str(v).lower() for v in pc.unique(table["symbol"]).to_pylist() if v is not None}
+        if valeurs - {entree["symbole"].lower()}:
             anomalies.append("SYMBOLE_INATTENDU")
-    return anomalies, colonnes
+    return anomalies, colonnes, table
 
 
 def certifier_zip(chemin: Path) -> dict:
@@ -140,7 +155,10 @@ def main(argv: list[str] | None = None) -> int:
     for chemin in zips:
         if a.limite and faits >= a.limite:
             break
-        if hashlib.sha256(chemin.read_bytes()).hexdigest() in deja:
+        try:
+            if hashlib.sha256(chemin.read_bytes()).hexdigest() in deja:
+                continue
+        except FileNotFoundError:                          # compacte et retire entre-temps : rien a faire
             continue
         ligne = certifier_zip(chemin)
         ligne["zip"] = chemin.relative_to(dossier).as_posix()
@@ -156,9 +174,10 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     # 1/12 : jamais pendant un telechargement (des zips s'ecrivent encore) ; le lanceur du telechargement en cours
     # certifiera tout a sa fin.
-    _en_cours = X.autre_telechargement_en_cours()
+    _en_cours = X.autre_telechargement_en_cours() or X.compacteur_en_cours()
     if _en_cours:
-        print(f"Certification reportee : un telechargement est en cours (processus {_en_cours}) ; elle se fera a sa fin.",
+        print(f"Certification reportee : un telechargement ou la compression tourne (processus {_en_cours}) ; la "
+              "compression certifie chaque jour au passage.",
               flush=True)
         raise SystemExit(0)
     raise SystemExit(main())
