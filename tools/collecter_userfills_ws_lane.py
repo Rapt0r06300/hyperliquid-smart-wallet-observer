@@ -92,7 +92,9 @@ def _rest_userfills(user: str, start_ms: int, end_ms: int, *, timeout_s: float =
     req = urllib.request.Request(REST_URL, data=corps, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout_s) as rep:  # noqa: S310 (URL constante)
         data = json.loads(rep.read().decode("utf-8"))
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        raise ValueError("userFillsByTime response is not a list")
+    return data
 
 
 def _normaliser(message_data: dict[str, Any], *, user: str, received_at_ms: int,
@@ -118,9 +120,12 @@ class LaneWS:
         self.emis = 0
         self.reconnects = 0
         self.gapfills = 0
+        self.gapfill_failures = 0
+        self.gapfill_truncated = 0
         self.resubscribes = 0
 
-    async def emettre(self, fills: list[dict[str, Any]], *, observed_at_ms: int) -> None:
+    async def emettre(self, fills: list[dict[str, Any]], *, observed_at_ms: int,
+                      source: str = "LIVE_WS") -> None:
         if not fills:
             return
         nouveaux = self.dedup.filtrer_nouveaux(fills)
@@ -129,31 +134,51 @@ class LaneWS:
         async with self._lock:
             with self.out_path.open("a", encoding="utf-8") as h:
                 for f in nouveaux:
-                    f = {**f, "source": "LIVE_WS", "is_snapshot": False,
-                         "observed_at_ms": observed_at_ms, "source_id": SOURCE_ID}
+                    f = {**f, "source": source, "is_snapshot": False,
+                         "time": f["ts_ms"], "observed_at_ms": observed_at_ms,
+                         "source_id": SOURCE_ID if source == "LIVE_WS" else "hyperliquid_public_userfills_poll",
+                         "observation_transport": "hyperliquid_rest_gapfill" if source != "LIVE_WS" else "hyperliquid_ws"}
                     h.write(json.dumps(f, ensure_ascii=False) + "\n")
             self.emis += len(nouveaux)
 
     async def gap_fill(self, users: list[str], *, now_ms: int) -> None:
         """Rattrape par REST la fenêtre manquée pour chaque user de la connexion."""
+        from collecter_userfills_poll import _fetch_all_fills
         for user in users:
-            fen = fenetre_gapfill(self.high_water.get(user.lower()), now_ms)
+            if user.lower() not in self.seeded:
+                continue  # never turn a bootstrap snapshot into forward fills
+            previous = self.high_water.get(user.lower())
+            fen = fenetre_gapfill(previous, now_ms)
             if fen is None:
                 continue
             start, end = fen
+            if previous is not None and start > previous:
+                self.gapfill_truncated += 1
             try:
-                bruts = await asyncio.to_thread(_rest_userfills, user, start, end)
+                result = await asyncio.to_thread(_fetch_all_fills, _rest_userfills, user, start, end)
+                if not result.complete:
+                    self.gapfill_failures += 1
+                    print(f"[ws-lane] incomplete gap-fill: {result.reason}", flush=True)
+                    continue
+                bruts = result.fills
             except Exception as exc:  # noqa: BLE001 (gap-fill résilient)
+                self.gapfill_failures += 1
                 print(f"[ws-lane] gap-fill {user[:10]} erreur {type(exc).__name__}", flush=True)
                 continue
+            observed_at = max(now_ms, time.time_ns() // 1_000_000)
             parsed = _normaliser({"user": user, "isSnapshot": False, "fills": bruts},
-                                 user=user, received_at_ms=now_ms, recv_mono_ns=None,
+                                 user=user, received_at_ms=observed_at, recv_mono_ns=None,
                                  connection_id=f"gapfill-{user[:8]}")
-            nouveaux, hw = filtrer_forward(parsed, self.high_water.get(user.lower()))
-            if hw is not None:
-                self.high_water[user.lower()] = hw
-            await self.emettre(nouveaux, observed_at_ms=now_ms)
-            self.gapfills += len(nouveaux)
+            if len(parsed) != len(bruts):
+                self.gapfill_failures += 1
+                continue  # invalid source rows: do not advance the watermark
+            nouveaux = [f for f in parsed if previous is not None and f["ts_ms"] >= previous]
+            fresh = [f for f in nouveaux if 0 <= observed_at - f["ts_ms"] <= 600_000]
+            before = self.emis
+            await self.emettre(fresh, observed_at_ms=observed_at, source="LIVE_POLL")
+            if nouveaux:
+                self.high_water[user.lower()] = max(previous, *(f["ts_ms"] for f in nouveaux))
+            self.gapfills += self.emis - before
 
 
 async def _connexion(lane: LaneWS, users: list[str], socket_id: str, deadline: float) -> None:
@@ -222,15 +247,21 @@ async def _connexion(lane: LaneWS, users: list[str], socket_id: str, deadline: f
                         msg, vault=user, received_at_ms=recv_wall_ms,
                         receive_mono_ns=recv_mono_ns, connection_id=connection_id,
                     )
-                    if data.get("isSnapshot") is True or ucle not in lane.seeded:
-                        # snapshot d'amorçage : fixe le high-water, n'émet rien de causal
+                    if ucle not in lane.seeded:
+                        # Bootstrap is not causal. Remember snapshot identities at the boundary.
                         lane.high_water[ucle] = high_water_snapshot(parsed, recv_wall_ms)
+                        lane.dedup.filtrer_nouveaux(parsed)
                         lane.seeded.add(ucle)
                         continue
-                    nouveaux, hw = filtrer_forward(parsed, lane.high_water.get(ucle))
-                    if hw is not None:
-                        lane.high_water[ucle] = hw
+                    if data.get("isSnapshot") is True:
+                        # A reconnect snapshot must not silently jump the watermark over missing fills.
+                        await lane.gap_fill([user], now_ms=recv_wall_ms)
+                        continue
+                    previous = lane.high_water.get(ucle)
+                    nouveaux = [f for f in parsed if previous is None or f["ts_ms"] >= previous]
                     await lane.emettre(nouveaux, observed_at_ms=recv_wall_ms)
+                    if nouveaux:
+                        lane.high_water[ucle] = max(f["ts_ms"] for f in nouveaux)
         except Exception as exc:  # noqa: BLE001 (reconnexion résiliente)
             lane.reconnects += 1
             print(f"[ws-lane] socket {socket_id} reconnexion ({type(exc).__name__})", flush=True)
@@ -467,13 +498,16 @@ async def _boucle(args: argparse.Namespace) -> int:
           f"sur {len(groupes)} connexion(s), {int(args.duree_s)}s.", flush=True)
     taches = [asyncio.create_task(_connexion(lane, grp, chr(65 + i), deadline))
               for i, grp in enumerate(groupes)]
-    await asyncio.gather(*taches, return_exceptions=True)
+    resultats = await asyncio.gather(*taches, return_exceptions=True)
+    echecs = sum(isinstance(r, BaseException) for r in resultats)
     print(f"[ws-lane] fini : {lane.emis} fills LIVE_WS emis, {lane.gapfills} par gap-fill, "
           f"{lane.reconnects} reconnexions, {lane.resubscribes} re-subscribes -> {lane.out_path}", flush=True)
     # B29 : sante JSON de la lane (metriques, sans changer l'affichage console).
     try:
         sante = {"lane": f"{args.shard_index}/{args.shard_count}", "leaders": len(lane_leaders),
                  "fills_emis": lane.emis, "gapfills": lane.gapfills,
+                 "gapfill_failures": lane.gapfill_failures, "gapfill_truncated": lane.gapfill_truncated,
+                 "task_failures": echecs, "source_continuity_proven": False,
                  "reconnects": lane.reconnects, "resubscribes": lane.resubscribes,
                  # Choix des slots RENDU : un classement absent ou perime doit se VOIR,
                  # pas se deviner en comparant des listes de leaders a la main.
@@ -485,9 +519,10 @@ async def _boucle(args: argparse.Namespace) -> int:
                  "genere_ms": int(time.time() * 1000)}
         (lane.out_path.parent / f"ws_lane_sante_{args.shard_index}.json").write_text(
             json.dumps(sante, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError:
-        pass
-    return 0
+    except OSError as exc:
+        print(f"[ws-lane] health write failed: {type(exc).__name__}", flush=True)
+        return 2
+    return 2 if echecs else 0
 
 
 def main(argv: list[str] | None = None) -> int:
