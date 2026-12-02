@@ -367,6 +367,7 @@ def plan_des_jours(cat: dict, fenetres: dict, debut: dt.date, fin: dt.date, doss
     jours = (fin - debut).days + 1
     incomplets = incomplets or set()
     plan = []
+    racine = dossier.parents[len(BRUT.parts) - 1] if tuple(dossier.parts[-len(BRUT.parts):]) == BRUT.parts and len(dossier.parents) >= len(BRUT.parts) else None
     for marche, types in cat.items():
         for type_ in ordre_des_types(marche, list(types)):
             for k in range(jours):
@@ -375,7 +376,7 @@ def plan_des_jours(cat: dict, fenetres: dict, debut: dt.date, fin: dt.date, doss
                 if (dossier / rel).is_file() and rel not in incomplets:
                     continue
                 # 1/12 : un jour compacte (verifie, ZIP brut retire, range dans le coffre) est fait : jamais retelecharge
-                if chemin_compacte(dossier.parents[len(BRUT.parts) - 1], marche, type_, jour).is_file():
+                if racine is not None and chemin_compacte(racine, marche, type_, jour).is_file():
                     continue
                 actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
                           and fenetres[f"{marche}|{s}"][0] <= jour <= fenetres[f"{marche}|{s}"][1]]
