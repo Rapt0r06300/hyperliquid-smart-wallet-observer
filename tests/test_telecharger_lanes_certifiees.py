@@ -103,10 +103,10 @@ def test_rapatriement_complet_avec_un_gh_simule_et_sans_gh(tmp_path):
         return subprocess.CompletedProcess(args, 1, "", "inconnu")
 
     res = T.telecharger_et_fusionner(tmp_path, "market", gh=faux_gh, now_ms=NOW)
-    assert res["statut"] == "OK" and res["runs"] == 1
+    assert res["statut"] == "OK" and res["runs"] == 2
     assert {r["ruban"]: r["ajoutees"] for r in res["rubans"]} == {
         "copy_vault_trades_lane.jsonl": 2, "copy_vault_candle_lane.jsonl": 0}
-    assert ["run", "download", "7"] == [a for a in appels if a[:2] == ["run", "download"]][0][:3]   # seul le run réussi
+    assert [a[2] for a in appels if a[:2] == ["run", "download"]] == ["7", "8"]
 
     def sans_gh(args, cwd):
         raise OSError("gh absent")
