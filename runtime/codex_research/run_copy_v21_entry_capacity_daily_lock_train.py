@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from uuid import uuid4
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +18,8 @@ from hl_observer.backtesting import copy_vault_executable as cv  # noqa: E402
 from hl_observer.backtesting.copy_vault_v21_frozen import (  # noqa: E402
     evaluate_frozen_v21_segment,
 )
+
+from hl_observer.simulation.economic_campaign_provenance import audit_frozen_dataset_provenance  # noqa: E402
 
 FREEZE_PATH = ROOT / "runtime" / "codex_research" / "COPY_V21_PHYSICAL_FREEZE.json"
 OUTPUT = (
@@ -39,10 +42,40 @@ def _load_pipeline():
     return module
 
 
+def _write_report_atomic(target: Path, report: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def main() -> int:
     if not FREEZE_PATH.is_file():
         raise RuntimeError(f"physical freeze missing: {FREEZE_PATH}")
     freeze = json.loads(FREEZE_PATH.read_text(encoding="utf-8"))
+    provenance = audit_frozen_dataset_provenance(ROOT, freeze)
+    if provenance["reproduction_allowed"] is not True:
+        report = {
+            "status": "COPY_V21_FROZEN_INPUTS_NOT_REPRODUCIBLE",
+            "reproduction_only": True,
+            "economically_proven": False,
+            "economic_proof_allowed": False,
+            "sample_count": None,
+            "daily_mean_net_pnl_usd": None,
+            "paper_read_only": True,
+            "real_execution": False,
+            "input_audit": provenance,
+        }
+        refusal = OUTPUT.with_name(f"reproduction_refusal_{uuid4().hex}.json")
+        _write_report_atomic(refusal, report)
+        print(json.dumps({"status": report["status"], "output": str(refusal)}, sort_keys=True), file=sys.stderr)
+        return 2
     pipeline = _load_pipeline()
     entries, entries_audit = pipeline.charger_entrees_alpha_notional_fixe_avec_audit(ROOT)
     metaorders, metaorder_audit = cv.cluster_metaorders(entries)
@@ -74,6 +107,7 @@ def main() -> int:
         segment="train",
     )
     report["input_audit"] = {
+        "frozen_provenance": provenance,
         "entries": entries_audit,
         "metaorders": metaorder_audit,
         "books": books_audit,
@@ -83,11 +117,7 @@ def main() -> int:
     report["reproduction_only"] = True
     report["paper_read_only"] = True
     report["real_execution"] = False
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    _write_report_atomic(OUTPUT, report)
     print(
         json.dumps(
             {
