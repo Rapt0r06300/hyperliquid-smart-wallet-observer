@@ -29,7 +29,7 @@ from hl_observer.collection.copy_vault_checkpoint_socle import (  # noqa: E402
     copy_vault_checkpoint_source_lock,
 )
 from telecharger_fills_lanes_github import (  # noqa: E402 (réutilise la plomberie gh)
-    _gh_reel, gh_disponible, lister_runs_reussis as _lister_generic, telecharger_runs,
+    _gh_reel, gh_disponible, lister_runs_termines, telecharger_runs,
 )
 
 WORKFLOW = "userfills-live-lanes.yml"
@@ -38,23 +38,7 @@ MOTIF_WS = "vault_fills_ws_lane.jsonl"
 
 
 def lister_runs_reussis(gh, cwd: Path, limite: int) -> list[str]:
-    # même logique que le poll, mais sur le workflow WS.
-    import json
-    res = gh(["run", "list", "--workflow", WORKFLOW, "-L", str(max(1, limite * 3)),
-              "--json", "databaseId,status,conclusion"], cwd)
-    if res.returncode != 0:
-        return []
-    try:
-        runs = json.loads(res.stdout or "[]")
-    except (ValueError, TypeError):
-        return []
-    ids: list[str] = []
-    for r in runs if isinstance(runs, list) else []:
-        if r.get("status") == "completed" and r.get("conclusion") == "success":
-            ids.append(str(r.get("databaseId")))
-        if len(ids) >= limite:
-            break
-    return ids
+    return lister_runs_termines(gh, cwd, limite, WORKFLOW)
 
 
 def telecharger_et_fusionner(root: Path, *, gh=_gh_reel, limite_runs: int = 3,
@@ -101,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[ws-lanes] gh indisponible/non authentifie -> fills WS non rapatries (non bloquant).", flush=True)
         return 0
     if res["statut"] == "aucun_run":
-        print("[ws-lanes] aucun run reussi du workflow userfills-live-lanes -> rien a fusionner.", flush=True)
+        print("[ws-lanes] aucun run termine du workflow userfills-live-lanes -> rien a fusionner.", flush=True)
         return 0
     if res["statut"] == "telechargement_vide":
         print("[ws-lanes] aucun artefact telecharge (expires ?) -> rien a fusionner.", flush=True)
