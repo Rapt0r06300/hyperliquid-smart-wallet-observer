@@ -210,6 +210,7 @@ class LaneL2:
         # B6 : detection de trou (le coin est reste silencieux plus longtemps que le seuil).
         if precedent and exch - precedent > GAP_L2_MS:
             self.gaps += 1
+            self.incident([coin])
         self.dernier_ts[coin] = exch
         self.identifier(row, connexion_id)
         async with self._lock:
@@ -359,14 +360,14 @@ async def _connexion(lane: LaneL2, coins: list[str], socket_id: str, deadline: f
                     # BBO (top-of-book) : nourrit le repli BBO du labo, meme si le L2
                     # complet est rejete sur ce frame.
                     bbo, _rb = construire_bbo(data, recv_ms=recv_ms)
-                    if bbo is not None:
-                        await lane.ecrire_bbo(bbo, connexion_id)
                     row, _raison = construire_carnet(data, recv_ms=recv_ms)
                     if row is None:
                         lane.rejets += 1
                         lane.incident([data.get("coin")])      # trame rejetée : le carnet de ce marché a un trou
-                        continue
-                    await lane.ecrire(row, connexion_id)
+                    else:
+                        await lane.ecrire(row, connexion_id)
+                    if bbo is not None:
+                        await lane.ecrire_bbo(bbo, connexion_id)
         except Exception as exc:  # noqa: BLE001 (reconnexion resiliente)
             lane.reconnects += 1
             lane.incident(coins)                               # déconnexion : tous ses marchés changent d'époque
@@ -629,10 +630,12 @@ async def _boucle(args: argparse.Namespace) -> int:
     # Les connexions ajoutées en cours de route rejoignent `taches` : on attend jusqu'à ce que
     # toutes, y compris les nouvelles, soient finies.
     attendues = 0
+    echecs = 0
     while attendues < len(taches):
         lot = taches[attendues:]
         attendues = len(taches)
-        await asyncio.gather(*lot, return_exceptions=True)
+        resultats = await asyncio.gather(*lot, return_exceptions=True)
+        echecs += sum(isinstance(r, BaseException) for r in resultats)
     relecture.cancel()
     await asyncio.gather(relecture, return_exceptions=True)
     print(f"[l2-lane] fini : {lane.emis} carnets L2 + {lane.emis_bbo} BBO emis, "
@@ -643,7 +646,9 @@ async def _boucle(args: argparse.Namespace) -> int:
         ecrire_sante_lane(sante_path, lane, args.shard_index, inconnus, shard_count=args.shard_count)
     except OSError as exc:
         print(f"[l2-lane] reçu de santé final impossible ({type(exc).__name__}).", flush=True)
-    return 0
+    if echecs:
+        print(f"[l2-lane] {echecs} tâche(s) interrompue(s)", flush=True)
+    return 2 if echecs or not lane.emis else 0
 
 
 def main(argv: list[str] | None = None) -> int:
