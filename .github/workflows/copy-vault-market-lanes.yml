@@ -9,24 +9,25 @@ on:
     inputs:
       duree_s:
         description: "Duree (s)"
-        default: "1500"
+        default: "4200"
       coins_file:
         description: "Fichier coins"
         default: "config/copy_vault_coins.json"
   schedule:
-    - cron: "52 * * * *"
+    - cron: "52 * * * *"   # 70 min collection / 60 min cadence; overlap is intentional, not proof of continuity.
 
 permissions:
   contents: read
 
 concurrency:
-  group: copy-vault-market-lanes
+  # Each scheduled run has its own lease: the next runner may start before this one ends.
+  group: copy-vault-market-lanes-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   market:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +56,7 @@ jobs:
           COINS_FILE: ${{ github.event.inputs.coins_file || 'config/copy_vault_coins.json' }}
         run: |
           export PYTHONPATH=src
-          python -B tools/collecter_market_lane.py             --coins-file "${COINS_FILE}"             --shard-count "${SHARD_COUNT}"             --shard-index "${{ matrix.shard_index }}"             --duree-s "${{ github.event.inputs.duree_s || '1500' }}"             --trades-out runtime/data/copy_vault_trades_lane.jsonl             --candle-out runtime/data/copy_vault_candle_lane.jsonl           || true
+          python -B tools/collecter_market_lane.py             --coins-file "${COINS_FILE}"             --shard-count "${SHARD_COUNT}"             --shard-index "${{ matrix.shard_index }}"             --duree-s "${{ github.event.inputs.duree_s || '4200' }}"             --trades-out runtime/data/copy_vault_trades_lane.jsonl             --candle-out runtime/data/copy_vault_candle_lane.jsonl           || true
       - name: Publier
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -64,5 +65,5 @@ jobs:
           path: |
             runtime/data/copy_vault_trades_lane.jsonl
             runtime/data/copy_vault_candle_lane.jsonl
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 5
