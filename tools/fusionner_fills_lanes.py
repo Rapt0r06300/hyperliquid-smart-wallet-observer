@@ -64,17 +64,29 @@ def _lire_jsonl(path: Path) -> list[dict]:
     return rows
 
 
+def _normaliser_horloges(row: dict) -> dict | None:
+    """WS uses ts_ms/received_at_ms, REST uses time/observed_at_ms.
+    Accept exact aliases only, never replace an inconsistent timestamp.
+    """
+    t = row.get("time", row.get("ts_ms"))
+    o = row.get("observed_at_ms", row.get("received_at_ms"))
+    if type(t) is not int or t <= 0 or type(o) is not int or o <= 0:
+        return None
+    if any(key in row and row[key] is not None and
+           (type(row[key]) is not int or row[key] != value)
+           for key, value in (("time", t), ("ts_ms", t), ("observed_at_ms", o), ("received_at_ms", o))):
+        return None
+    return {**row, "time": t, "observed_at_ms": o}
+
+
 def _frais_et_causal(row: dict, max_lag_ms: int) -> bool:
     """Garde un fill seulement s'il est d'une source causale ET observé à temps."""
-    if not is_causal_live_source(row.get("source")):
+    normalise = _normaliser_horloges(row)
+    if normalise is None or not is_causal_live_source(row.get("source")):
         return False
-    t = row.get("time")
-    o = row.get("observed_at_ms")
-    if not isinstance(t, int) or isinstance(t, bool) or t <= 0:
+    if row.get("isSnapshot") is True or row.get("is_snapshot") is True:
         return False
-    if not isinstance(o, int) or isinstance(o, bool) or o <= 0:
-        return False
-    lag = o - t
+    lag = normalise["observed_at_ms"] - normalise["time"]
     return 0 <= lag <= max_lag_ms
 
 
@@ -146,7 +158,7 @@ def _ajouter_au_ruban_live(
     lus_par_fichier: dict[str, int] = {}
     for src in lanes:
         brut = _lire_jsonl(src)
-        gardes = [r for r in brut if _frais_et_causal(r, max_lag_ms)]
+        gardes = [_normaliser_horloges(r) for r in brut if _frais_et_causal(r, max_lag_ms)]
         rejets_qualite += len(brut) - len(gardes)
         lus_par_fichier[str(src)] = len(gardes)
         par_source.append(gardes)
