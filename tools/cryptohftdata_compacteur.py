@@ -109,7 +109,7 @@ def _processus_avec_script(nom_script: str, root: Path | None = None) -> int | N
             if p.info["pid"] == moi or not (p.info["name"] or "").lower().startswith("python"):
                 continue
             args = [str(x) for x in (p.info["cmdline"] or [])]
-            if not any(Path(x).name == nom_script for x in args):
+            if not any(x.replace("\\", "/").rsplit("/", 1)[-1] == nom_script for x in args):
                 continue
             if cible is not None:
                 autre = args[args.index("--root") + 1] if "--root" in args[:-1] else str(ROOT)
