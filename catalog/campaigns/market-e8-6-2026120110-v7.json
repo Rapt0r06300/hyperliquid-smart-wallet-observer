@@ -70,10 +70,21 @@
       "from": "RUNNING",
       "reason": "worker_unit_crash",
       "to": "CONTINUATION_REQUIRED"
+    },
+    {
+      "at": "2026-12-02T10:54:42.310052Z",
+      "from": "CONTINUATION_REQUIRED",
+      "reason": "worker_started",
+      "to": "RUNNING"
     }
   ],
   "kind": "market_collection",
-  "lease": null,
+  "lease": {
+    "acquired_at": "2026-12-02T10:54:42.309976Z",
+    "expires_at": "2026-12-02T16:39:42.309976Z",
+    "lease_token_sha256": "69f4fbc2f9d0764f4bd8beed5d1ae394aa4758e0e9abad3012263df18c036161",
+    "owner_run_id": "46862123574"
+  },
   "limits": {
     "max_attempts": 12,
     "max_chunks": 24,
@@ -91,9 +102,9 @@
   "real_execution": false,
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
-  "status": "CONTINUATION_REQUIRED",
-  "status_reason": "worker_unit_crash",
+  "status": "RUNNING",
+  "status_reason": "worker_started",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-02T09:12:18.969617Z",
+  "updated_at": "2026-12-02T10:54:42.310052Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
