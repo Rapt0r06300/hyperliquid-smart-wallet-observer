@@ -299,7 +299,7 @@ def poll_once(
             # poser la borne temporelle sans publier les lignes du snapshot.
             _LAST_FILL_COUNT[vault] = 0
             if not wm.initialised:
-                _, bootstrap_wm = partition_forward_fills(wm, [], observed_at_ms=observed_at)
+                _, bootstrap_wm = partition_forward_fills(wm, [], observed_at_ms=observed_at, query_end_ms=now_ms)
                 state[vault] = bootstrap_wm
                 if poll_audit is not None:
                     poll_audit[-1]["watermark_seeded"] = True
@@ -317,7 +317,7 @@ def poll_once(
         for fill in fills:
             if isinstance(fill, dict):
                 fill.setdefault("vault", vault)
-        causal, new_wm = partition_forward_fills(wm, fills, observed_at_ms=observed_at)
+        causal, new_wm = partition_forward_fills(wm, fills, observed_at_ms=observed_at, query_end_ms=now_ms)
         _append_fills(root, root / OUT_FILLS, causal)
         state[vault] = new_wm
         _LAST_FILL_COUNT[vault] = len(causal)
