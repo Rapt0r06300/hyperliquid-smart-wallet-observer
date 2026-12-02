@@ -28,6 +28,19 @@ def _timestamp(row: dict[str, Any]) -> int | None:
     return None
 
 
+def merge_windows(windows: list[list[int]]) -> list[list[int]]:
+    """Union of exact half-open time intervals; never bridge an uncovered interval."""
+    merged: list[list[int]] = []
+    for start, end in sorted(windows):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+
+
 def inspect_file(path: Path) -> dict[str, Any]:
     """Stream bytes once, keeping bounded per-entity/day occupancy, not all rows."""
     result: dict[str, Any] = {"path": path.as_posix(), "present": path.is_file()}
@@ -36,6 +49,7 @@ def inspect_file(path: Path) -> dict[str, Any]:
     digest = hashlib.sha256()
     size = rows = invalid = missing_identity_or_time = 0
     streams: dict[tuple[str, str, int], dict[str, Any]] = {}
+    query_windows: dict[str, list[list[int]]] = {}
     is_jsonl = path.suffix in {".jsonl", ".ndjson"}
     with path.open("rb") as handle:
         for line in handle:
@@ -52,6 +66,14 @@ def inspect_file(path: Path) -> dict[str, Any]:
                 invalid += 1
                 continue
             rows += 1
+            if path.name == "poll_lane_coverage.ndjson" and row.get("coverage_eligible") is True:
+                start, end, wallet = row.get("window_start_ms"), row.get("window_end_ms"), row.get("vault")
+                if (type(start) is int and type(end) is int and 0 < start < end
+                        and isinstance(wallet, str) and wallet and row.get("status") == "COMPLETE"):
+                    windows = query_windows.setdefault(wallet.lower(), [])
+                    windows.append([start, end])
+                    if len(windows) >= 128:
+                        query_windows[wallet.lower()] = merge_windows(windows)
             ts = _timestamp(row)
             vault, coin = row.get("vault"), row.get("coin")
             vault = vault if isinstance(vault, str) else ""
@@ -87,6 +109,10 @@ def inspect_file(path: Path) -> dict[str, Any]:
             per_stream.append(item)
         result.update(rows=rows, invalid_json_rows=invalid,
                       missing_identity_or_time=missing_identity_or_time, per_stream=per_stream)
+        if path.name == "poll_lane_coverage.ndjson":
+            result["complete_rest_query_windows_by_wallet"] = {
+                wallet: merge_windows(windows) for wallet, windows in sorted(query_windows.items())
+            }
     return result
 
 
@@ -95,6 +121,14 @@ def make_receipt(*, collector: str, lane: int, shard_count: int, duration_s: int
                  planned_timeout: bool, selection: Path, files: list[Path]) -> dict[str, Any]:
     inventory = [inspect_file(path) for path in files]
     scope = inspect_file(selection)
+    if scope["present"]:
+        try:
+            raw = json.loads(selection.read_text(encoding="utf-8"))
+            values = raw.get("coins" if collector in {"l2", "market"} else "vaults", []) if isinstance(raw, dict) else raw
+            if isinstance(values, list):
+                scope["configured_candidates"] = [v for v in values if isinstance(v, str) and v.strip()]
+        except (OSError, ValueError, TypeError):
+            scope["configured_candidates"] = None
     process_ok = returncode == 0 or (planned_timeout and returncode == 124)
     elapsed_ms = finished_ms - started_ms
     return {
