@@ -18,7 +18,7 @@ on:
     inputs:
       duree_s:
         description: "Duree de collecte par lane (s)"
-        default: "1500"
+        default: "4200"
       max_req_min:
         description: "Debit max requetes/min par lane (AIMD, anti-429)"
         default: "55"
@@ -26,19 +26,20 @@ on:
         description: "Fichier JSON des leaders a suivre (commitable, relatif au repo)"
         default: "config/copy_vault_leaders.json"
   schedule:
-    - cron: "17 * * * *"   # une fenetre de collecte par heure (ajuste si besoin)
+    - cron: "17 * * * *"   # 70 min collection / 60 min cadence; overlap is intentional, not proof of continuity.
 
 permissions:
   contents: read
 
 concurrency:
-  group: copy-vault-poll-lanes
+  # Each scheduled run has its own lease: the next runner may start before this one ends.
+  group: copy-vault-poll-lanes-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -93,19 +94,24 @@ jobs:
           LEADERS_FILE: ${{ github.event.inputs.leaders_file || 'config/copy_vault_leaders.json' }}
         run: |
           export PYTHONPATH=src
-          timeout "${{ github.event.inputs.duree_s || '1500' }}" \
+          status=0
+          timeout "${{ github.event.inputs.duree_s || '4200' }}" \
             python -B tools/collecter_userfills_poll.py \
               --leaders-file "${LEADERS_FILE}" \
               --shard-count "${SHARD_COUNT}" \
               --shard-index "${{ matrix.shard_index }}" \
               --max-requests-per-min "${{ github.event.inputs.max_req_min || '55' }}" \
-            || true   # timeout sort non-zero : c'est normal (fenetre ecoulee)
+            || status=$?
+          # Only the planned timeout is normal. Other exit codes remain visible.
+          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then exit "$status"; fi
 
       - name: Publier les fills causaux de la lane
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: poll-fills-shard-${{ matrix.shard_index }}
-          path: runtime/data/vault_fills_poll.jsonl
-          if-no-files-found: ignore
+          path: |
+            runtime/data/vault_fills_poll.jsonl
+            runtime/data/userfills_poll_watermarks.json
+          if-no-files-found: warn
           retention-days: 5
