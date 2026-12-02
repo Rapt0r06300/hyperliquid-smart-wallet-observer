@@ -14,24 +14,25 @@ on:
     inputs:
       duree_s:
         description: "Duree de collecte L2 par lane (s)"
-        default: "1500"
+        default: "4200"
       coins_file:
         description: "Fichier JSON des coins a suivre (commitable, relatif au repo)"
         default: "config/copy_vault_coins.json"
   schedule:
-    - cron: "47 * * * *"   # une fenetre L2 par heure (decalee des fills-lanes)
+    - cron: "47 * * * *"   # 70 min collection / 60 min cadence; overlap is intentional, not proof of continuity.
 
 permissions:
   contents: read
 
 concurrency:
-  group: copy-vault-l2-lanes
+  # Allow the next runner to start before this one ends.
+  group: copy-vault-l2-lanes-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   l2:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -80,7 +81,7 @@ jobs:
             --coins-file "${COINS_FILE}" \
             --shard-count "${SHARD_COUNT}" \
             --shard-index "${{ matrix.shard_index }}" \
-            --duree-s "${{ github.event.inputs.duree_s || '1500' }}" \
+            --duree-s "${{ github.event.inputs.duree_s || '4200' }}" \
             --out runtime/data/copy_vault_l2_lane.jsonl \
             --bbo-out runtime/data/copy_vault_bbo_lane.jsonl \
           || true
@@ -93,5 +94,6 @@ jobs:
           path: |
             runtime/data/copy_vault_l2_lane.jsonl
             runtime/data/copy_vault_bbo_lane.jsonl
-          if-no-files-found: ignore
+            runtime/data/l2_lane_sante_${{ matrix.shard_index }}.json
+          if-no-files-found: warn
           retention-days: 5
