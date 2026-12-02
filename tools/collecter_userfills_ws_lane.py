@@ -143,7 +143,10 @@ class LaneWS:
 
     async def gap_fill(self, users: list[str], *, now_ms: int) -> None:
         """Rattrape par REST la fenêtre manquée pour chaque user de la connexion."""
-        from collecter_userfills_poll import _fetch_all_fills
+        if __package__:
+            from .collecter_userfills_poll import _fetch_all_fills
+        else:
+            from collecter_userfills_poll import _fetch_all_fills
         for user in users:
             if user.lower() not in self.seeded:
                 continue  # never turn a bootstrap snapshot into forward fills
