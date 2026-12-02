@@ -19,24 +19,25 @@ on:
     inputs:
       duree_s:
         description: "Duree de collecte WS par lane (s)"
-        default: "1500"
+        default: "4200"
       leaders_file:
         description: "Fichier JSON des leaders a suivre (commitable, relatif au repo)"
         default: "config/copy_vault_leaders.json"
   schedule:
-    - cron: "37 * * * *"   # une fenetre de collecte WS par heure (decalee des poll-lanes)
+    - cron: "37 * * * *"   # 70 min collection / 60 min cadence; overlap is intentional, not proof of continuity.
 
 permissions:
   contents: read
 
 concurrency:
-  group: userfills-live-lanes
+  # Allow the next runner to start before this one ends.
+  group: userfills-live-lanes-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +86,7 @@ jobs:
             --leaders-file "${LEADERS_FILE}" \
             --shard-count "${SHARD_COUNT}" \
             --shard-index "${{ matrix.shard_index }}" \
-            --duree-s "${{ github.event.inputs.duree_s || '1500' }}" \
+            --duree-s "${{ github.event.inputs.duree_s || '4200' }}" \
             --out runtime/data/vault_fills_ws_lane.jsonl \
           || true   # une coupure WS ne doit pas faire echouer la lane
 
@@ -94,6 +95,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ws-fills-shard-${{ matrix.shard_index }}
-          path: runtime/data/vault_fills_ws_lane.jsonl
-          if-no-files-found: ignore
+          path: |
+            runtime/data/vault_fills_ws_lane.jsonl
+            runtime/data/ws_lane_sante_${{ matrix.shard_index }}.json
+          if-no-files-found: warn
           retention-days: 5
