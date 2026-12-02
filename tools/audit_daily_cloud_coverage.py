@@ -15,7 +15,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from collect_cloud_lane_evidence import DAY_MS, merge_windows
+if __package__:
+    from .collect_cloud_lane_evidence import DAY_MS, merge_windows
+else:
+    from collect_cloud_lane_evidence import DAY_MS, merge_windows
 
 WORKFLOWS = {
     "l2": ("copy-vault-l2-lanes.yml", 6),
