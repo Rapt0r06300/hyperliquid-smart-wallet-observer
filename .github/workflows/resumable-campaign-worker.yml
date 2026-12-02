@@ -217,7 +217,7 @@ jobs:
               "output_root":os.path.join(os.environ["RUNNER_TEMP"],"campaign-output"),
           })
           if kind=="market_collection":
-              part.setdefault("duration_s",3500)
+              part.setdefault("duration_s",4200)
               part.setdefault("plan_file",os.path.join(os.environ["RUNNER_TEMP"],"collection-plan.json"))
               if part.get("plan_file"):
                   part["plan_file"]=os.path.abspath(str(part["plan_file"]))
@@ -228,7 +228,7 @@ jobs:
           elif kind=="copy_vault_collection":
               # Copy-Vault two-speed campaigns own their full hosted-runner window.
               # Never silently truncate a requested 3500s observation to 300s.
-              part.setdefault("duration_s",3500)
+              part.setdefault("duration_s",4200)
               part.setdefault("max_vaults",10)
               part.setdefault("max_ws_vaults",10)
               part.setdefault("vault_shard_count",1)
