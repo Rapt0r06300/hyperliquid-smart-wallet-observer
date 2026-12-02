@@ -41,6 +41,7 @@ jobs:
         shard_index: [0, 1, 2, 3, 4, 5]
     env:
       SHARD_COUNT: "6"
+      COLLECTION_DURATION_S: "${{ github.event.inputs.duree_s || '4200' }}"
     steps:
       - name: Checkout (shallow + sparse)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -77,15 +78,13 @@ jobs:
           COINS_FILE: ${{ github.event.inputs.coins_file || 'config/copy_vault_coins.json' }}
         run: |
           export PYTHONPATH=src
-          python -B tools/collecter_l2_lane.py \
+          python -B tools/collect_cloud_lane_evidence.py --collector l2 --lane "${{ matrix.shard_index }}" --shard-count "${SHARD_COUNT}" --duration-s "${COLLECTION_DURATION_S}" --selection "${COINS_FILE}" --file "runtime/data/copy_vault_l2_lane.jsonl" --file "runtime/data/copy_vault_bbo_lane.jsonl" --file "runtime/data/l2_lane_sante_${{ matrix.shard_index }}.json" --output runtime/data/cloud_lane_observation.json -- python -B tools/collecter_l2_lane.py \
             --coins-file "${COINS_FILE}" \
             --shard-count "${SHARD_COUNT}" \
             --shard-index "${{ matrix.shard_index }}" \
-            --duree-s "${{ github.event.inputs.duree_s || '4200' }}" \
+            --duree-s "${COLLECTION_DURATION_S}" \
             --out runtime/data/copy_vault_l2_lane.jsonl \
-            --bbo-out runtime/data/copy_vault_bbo_lane.jsonl \
-          || true
-
+            --bbo-out runtime/data/copy_vault_bbo_lane.jsonl 
       - name: Publier les carnets L2 causaux de la lane
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -96,4 +95,13 @@ jobs:
             runtime/data/copy_vault_bbo_lane.jsonl
             runtime/data/l2_lane_sante_${{ matrix.shard_index }}.json
           if-no-files-found: warn
-          retention-days: 5
+          retention-days: 14
+
+      - name: Publish actual coverage observation (not a SAFE certificate)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coverage-l2-shard-${{ matrix.shard_index }}
+          path: runtime/data/cloud_lane_observation.json
+          if-no-files-found: error
+          retention-days: 90
