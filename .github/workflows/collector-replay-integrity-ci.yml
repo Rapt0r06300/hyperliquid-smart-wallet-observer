@@ -90,6 +90,14 @@ on:
       - 'tests/test_collect_cloud_copy_vault.py'
       - 'tests/test_collecter_userfills_vaults.py'
       - 'tests/test_vault_fills_backfill.py'
+      - 'src/hl_observer/collection/forward_poll_fills.py'
+      - 'tests/test_forward_poll_fills.py'
+      - 'tests/test_collecter_userfills_poll.py'
+      - 'tests/test_fusionner_fills_lanes.py'
+      - 'tests/test_l2_lane.py'
+      - 'tests/test_market_lane.py'
+      - 'tests/test_contexte_lane.py'
+      - 'tests/test_ws_lane.py'
       - 'tools/collect_cloud_lane_evidence.py'
       - 'tools/audit_daily_cloud_coverage.py'
       - 'tools/collecter_l2_lane.py'
@@ -272,6 +280,7 @@ jobs:
             tests/test_contexte_lane.py \
             tests/test_ws_lane.py \
             tests/test_collecter_userfills_poll.py \
+            tests/test_forward_poll_fills.py \
             tests/test_fusionner_fills_lanes.py \
             tests/test_telecharger_fills_lanes_github.py \
             tests/test_telecharger_lanes_certifiees.py \
