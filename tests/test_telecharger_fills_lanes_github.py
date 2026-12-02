@@ -21,7 +21,7 @@ def _fill(tid, t, obs):
 def test_telecharge_et_fusionne_via_gh_simule(tmp_path: Path) -> None:
     runs_json = json.dumps([
         {"databaseId": 111, "status": "completed", "conclusion": "success"},
-        {"databaseId": 222, "status": "completed", "conclusion": "failure"},   # ignoré
+        {"databaseId": 222, "status": "completed", "conclusion": "failure"},   # récupérable
         {"databaseId": 333, "status": "completed", "conclusion": "success"},
     ])
 
@@ -44,7 +44,7 @@ def test_telecharge_et_fusionne_via_gh_simule(tmp_path: Path) -> None:
 
     res = telecharger_et_fusionner(tmp_path, gh=gh, limite_runs=3)
     assert res["statut"] == "OK"
-    assert res["runs"] == 2                         # 111 et 333 (pas le failure 222)
+    assert res["runs"] == 3                         # y compris les lanes valides du run 222
     assert res["fusion"]["total_final"] == 2        # tids 1 et 2 fusionnes
     cible = tmp_path / "runtime" / "data" / "vault_fills_poll.jsonl"
     tids = sorted(json.loads(l)["tid"] for l in cible.read_text(encoding="utf-8").splitlines())
