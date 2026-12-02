@@ -49,6 +49,7 @@ jobs:
         shard_index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       SHARD_COUNT: "12"
+      COLLECTION_DURATION_S: "${{ github.event.inputs.duree_s || '4200' }}"
     steps:
       - name: Checkout (shallow + sparse, evite de tirer les millions de fichiers data)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -94,16 +95,12 @@ jobs:
           LEADERS_FILE: ${{ github.event.inputs.leaders_file || 'config/copy_vault_leaders.json' }}
         run: |
           export PYTHONPATH=src
-          status=0
-          timeout "${{ github.event.inputs.duree_s || '4200' }}" \
+          python -B tools/collect_cloud_lane_evidence.py --collector userfills_poll --lane "${{ matrix.shard_index }}" --shard-count "${SHARD_COUNT}" --duration-s "${COLLECTION_DURATION_S}" --selection "${LEADERS_FILE}" --file "runtime/data/vault_fills_poll.jsonl" --file "runtime/data/userfills_poll_watermarks.json" --file "runtime/data/poll_lane_coverage.ndjson" --output runtime/data/cloud_lane_observation.json --planned-timeout -- timeout "${COLLECTION_DURATION_S}" \
             python -B tools/collecter_userfills_poll.py \
               --leaders-file "${LEADERS_FILE}" \
               --shard-count "${SHARD_COUNT}" \
               --shard-index "${{ matrix.shard_index }}" \
-              --max-requests-per-min "${{ github.event.inputs.max_req_min || '55' }}" \
-            || status=$?
-          # Only the planned timeout is normal. Other exit codes remain visible.
-          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then exit "$status"; fi
+              --max-requests-per-min "${{ github.event.inputs.max_req_min || '55' }}" --coverage-audit-out runtime/data/poll_lane_coverage.ndjson 
 
       - name: Publier les fills causaux de la lane
         if: always()
@@ -113,5 +110,15 @@ jobs:
           path: |
             runtime/data/vault_fills_poll.jsonl
             runtime/data/userfills_poll_watermarks.json
+            runtime/data/poll_lane_coverage.ndjson
           if-no-files-found: warn
-          retention-days: 5
+          retention-days: 14
+
+      - name: Publish actual coverage observation (not a SAFE certificate)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coverage-userfills_poll-shard-${{ matrix.shard_index }}
+          path: runtime/data/cloud_lane_observation.json
+          if-no-files-found: error
+          retention-days: 90
