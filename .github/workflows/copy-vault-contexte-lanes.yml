@@ -9,21 +9,22 @@ on:
     inputs:
       duree_s:
         description: "Duree (s)"
-        default: "1500"
+        default: "4200"
   schedule:
-    - cron: "37 * * * *"
+    - cron: "37 * * * *"   # 70 min collection / 60 min cadence; overlap is intentional, not proof of continuity.
 
 permissions:
   contents: read
 
 concurrency:
-  group: copy-vault-contexte-lanes
+  # Each scheduled run has its own lease: the next runner may start before this one ends.
+  group: copy-vault-contexte-lanes-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   contexte:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +51,7 @@ jobs:
       - name: Collecte contexte (lane ${{ matrix.shard_index }})
         run: |
           export PYTHONPATH=src
-          python -B tools/collecter_contexte_lane.py             --leaders-file config/copy_vault_leaders.json             --shard-count "${SHARD_COUNT}"             --shard-index "${{ matrix.shard_index }}"             --duree-s "${{ github.event.inputs.duree_s || '1500' }}"             --pos-out runtime/data/copy_vault_positions_lane.jsonl             --twap-out runtime/data/copy_vault_twap_lane.jsonl           || true
+          python -B tools/collecter_contexte_lane.py             --leaders-file config/copy_vault_leaders.json             --shard-count "${SHARD_COUNT}"             --shard-index "${{ matrix.shard_index }}"             --duree-s "${{ github.event.inputs.duree_s || '4200' }}"             --pos-out runtime/data/copy_vault_positions_lane.jsonl             --twap-out runtime/data/copy_vault_twap_lane.jsonl           || true
       - name: Publier
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -61,5 +62,5 @@ jobs:
             runtime/data/copy_vault_twap_lane.jsonl
             runtime/data/copy_vault_snapshots_lane.jsonl
             runtime/data/copy_vault_orders_lane.jsonl
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 5
