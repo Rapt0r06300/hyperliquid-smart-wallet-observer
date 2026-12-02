@@ -551,10 +551,10 @@ class TranchePreparéeInvalide(RuntimeError):
     """Une tranche preparee manque, est incomplete, ou ne correspond plus a son empreinte."""
 
 
-def jours_utc_complets_depuis_manifestes(
+def jours_utc_dans_fenetres_manifestes(
     manifestes: Sequence[Mapping[str, Any]],
 ) -> tuple[list[int], str]:
-    """Dérive les jours entièrement couverts de fenêtres phase 1 dont les octets sont vérifiés.
+    """Dérive les jours inclus dans les fenêtres de préparation, PAS la couverture des sources.
 
     Les bornes de tranche sont inclusives dans le manifeste. Les intervalles sont donc convertis en
     demi-ouvert avant fusion; un trou d'une seule milliseconde empêche de certifier le jour.
@@ -589,7 +589,22 @@ def jours_utc_complets_depuis_manifestes(
         while jour + _MS_PER_UTC_DAY <= fin_exclusif:
             jours.append(jour)
             jour += _MS_PER_UTC_DAY
-    return jours, "PROVEN_FROM_VERIFIED_PHASE1_MANIFESTS"
+    return jours, "PREPARATION_WINDOWS_ONLY"
+
+
+def jours_utc_complets_depuis_manifestes(
+    manifestes: Sequence[Mapping[str, Any]],
+) -> tuple[list[int], str]:
+    """Les tranches préparées ne prouvent ni les abonnements ni l'absence de trous sources.
+
+    Même un manifeste SHA-256 valide ne permet pas de transformer une fenêtre demandée
+    en journée complète, ni une absence de fills en PnL nul. Le format phase 1 actuel
+    ne transporte aucune preuve indépendante de continuité de toutes les sources.
+    """
+    _, statut = jours_utc_dans_fenetres_manifestes(manifestes)
+    if statut != "PREPARATION_WINDOWS_ONLY":
+        return [], statut
+    return [], "UNMEASURABLE_SOURCE_CONTINUITY_NOT_PROVEN"
 
 
 def charger_tranches_preparees(
@@ -728,6 +743,7 @@ def charger_tranches_preparees(
             ]
             for m in manifestes
         ],
+        "calendar_window_candidate_day_starts_ms": jours_utc_dans_fenetres_manifestes(manifestes)[0],
         "complete_utc_day_starts_ms": complete_utc_day_starts_ms,
         "calendar_coverage_status": calendar_coverage_status,
     }
