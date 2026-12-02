@@ -338,7 +338,7 @@ jobs:
           PY
             while IFS=$'\t' read -r MARKET_SHARD MARKET_PLAN_FILE MARKET_PLAN_SHA UNIVERSE_DIGEST MARKET_COIN_COUNT; do
               [ -n "$MARKET_SHARD" ] || continue
-              MARKET_CURSOR="$(python -c 'import json,sys; print(json.dumps({"duration_s":3500,"max_coins":0,"rotate_mb":64,"universe_mode":"native_discovery_full","require_all_native_venues":True,"market_shard_count":int(sys.argv[1]),"market_shard_index":int(sys.argv[2]),"plan_file":sys.argv[3],"plan_sha256":sys.argv[4],"universe_digest":sys.argv[5],"selected_coin_count":int(sys.argv[6])}, separators=(",",":")))' "$MARKET_SHARDS" "$MARKET_SHARD" "$MARKET_PLAN_FILE" "$MARKET_PLAN_SHA" "$UNIVERSE_DIGEST" "$MARKET_COIN_COUNT")"
+              MARKET_CURSOR="$(python -c 'import json,sys; print(json.dumps({"duration_s":4200,"max_coins":0,"rotate_mb":64,"universe_mode":"native_discovery_full","require_all_native_venues":True,"market_shard_count":int(sys.argv[1]),"market_shard_index":int(sys.argv[2]),"plan_file":sys.argv[3],"plan_sha256":sys.argv[4],"universe_digest":sys.argv[5],"selected_coin_count":int(sys.argv[6])}, separators=(",",":")))' "$MARKET_SHARDS" "$MARKET_SHARD" "$MARKET_PLAN_FILE" "$MARKET_PLAN_SHA" "$UNIVERSE_DIGEST" "$MARKET_COIN_COUNT")"
               make_campaign \
                 market_collection \
                 "market-e$PHASE_EPOCH-$MARKET_SHARD-$BUCKET-v7" \
@@ -366,7 +366,7 @@ jobs:
               COPY_COUNT="$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["vaults"]))' "$COPY_SELECTION")"
               test "$COPY_COUNT" -gt 0
               COPY_SHA="$(sha256sum "$COPY_SELECTION" | cut -d' ' -f1)"
-              COPY_CURSOR="$(python -c 'import json,sys; print(json.dumps({"duration_s":3500,"max_vaults":int(sys.argv[1]),"max_ws_vaults":10,"vault_shard_count":1,"vault_shard_index":0,"rotate_mb":64,"history_lookback_hours":72,"copy_vault_mode":"two_speed_broad_rest_priority_ws","selection_file":sys.argv[2],"selection_sha256":sys.argv[3]}, separators=(",",":")))' "$COPY_COUNT" "$COPY_SELECTION" "$COPY_SHA")"
+              COPY_CURSOR="$(python -c 'import json,sys; print(json.dumps({"duration_s":4200,"max_vaults":int(sys.argv[1]),"max_ws_vaults":10,"vault_shard_count":1,"vault_shard_index":0,"rotate_mb":64,"history_lookback_hours":72,"copy_vault_mode":"two_speed_broad_rest_priority_ws","selection_file":sys.argv[2],"selection_sha256":sys.argv[3]}, separators=(",",":")))' "$COPY_COUNT" "$COPY_SELECTION" "$COPY_SHA")"
               make_campaign \
                 copy_vault_collection \
                 "copy-vault-e$PHASE_EPOCH-broad-$BUCKET-v8" \
