@@ -111,6 +111,7 @@ def partition_forward_fills(
     *,
     observed_at_ms: int,
     max_observation_lag_ms: int | None = DEFAULT_MAX_OBSERVATION_LAG_MS,
+    query_end_ms: int | None = None,
 ) -> tuple[list[dict[str, Any]], LeaderWatermark]:
     """Partitionne une passe de poll en fills causaux + nouveau high-water.
 
@@ -126,6 +127,9 @@ def partition_forward_fills(
     if not isinstance(observed_at_ms, int) or isinstance(observed_at_ms, bool) or observed_at_ms <= 0:
         raise ValueError("observed_at_ms doit être un entier d'epoch ms positif")
 
+    covered_until = observed_at_ms if query_end_ms is None else query_end_ms
+    if type(covered_until) is not int or not 0 < covered_until <= observed_at_ms:
+        raise ValueError("query_end_ms must not exceed the actual observation time")
     new_hw = watermark.high_water_ms
     new_ids = set(watermark.high_water_ids)
     causal: list[dict[str, Any]] = []
@@ -138,7 +142,7 @@ def partition_forward_fills(
     for fill in ordered:
         ts = _fill_time_ms(fill)
         identity = _fill_identity(fill)
-        if ts is None or identity is None:
+        if ts is None or identity is None or ts > covered_until:
             continue  # fail-closed : sans horloge/identité, jamais causal
         # Déjà couvert par le high-water : antérieur, ou même ms déjà observé.
         if ts < watermark.high_water_ms:
@@ -174,7 +178,7 @@ def partition_forward_fills(
 
     # Plancher anti-régression : le high-water ne reste jamais bloqué dans le passé
     # profond (sinon startTime=high_water re-tirerait des centaines de jours).
-    floor = int(observed_at_ms) - _STRAGGLER_MARGIN_MS
+    floor = covered_until - _STRAGGLER_MARGIN_MS
     if floor > new_hw:
         new_hw = floor
         new_ids = set()
