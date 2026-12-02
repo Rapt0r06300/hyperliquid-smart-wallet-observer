@@ -52,8 +52,8 @@ def test_fusion_dedupe_prefere_causal_et_rejette_pollue(tmp_path: Path) -> None:
 
     rap = fusionner(root, root / "dl", max_lag_ms=600_000)
 
-    assert rap["doublons_retires"] == 1          # tid 1 vu 2 fois
-    assert rap["rejets_qualite"] == 2            # stale + non causal
+    assert rap["doublons_retires"] == 0          # snapshot refused before deduplication
+    assert rap["rejets_qualite"] == 3            # snapshot + stale + non causal
     assert rap["total_final"] == 3               # tids 1, 2, 5
 
     rows = [json.loads(l) for l in cible.read_text(encoding="utf-8").splitlines()]
