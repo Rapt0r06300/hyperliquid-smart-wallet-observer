@@ -212,6 +212,7 @@ def poll_once(
     cooldown=None,
     echantillon_ms: dict[str, int] | None = None,
     poll_audit: list[dict[str, Any]] | None = None,
+    observation_clock=None,
 ) -> int:
     """Une passe de poll sur tous les leaders. Renvoie le nombre de fills causaux
     émis. Pur vis-à-vis de l'horloge/HTTP via ``poster``/``now_ms`` (testable).
@@ -232,7 +233,8 @@ def poll_once(
     for vault in leaders:
         if cooldown is not None and not cooldown.due(vault, now_ms):
             if poll_audit is not None:
-                poll_audit.append({"vault": vault, "status": "BACKOFF", "pages": 0, "fills": 0})
+                poll_audit.append({"vault": vault, "status": "BACKOFF", "pages": 0, "fills": 0,
+                                   "observed_at_ms": now_ms, "coverage_eligible": False})
             continue  # ce leader est en reprise différée -> on passe au suivant
         wm = state.get(vault, LeaderWatermark())
         # Plancher dur : jamais démarrer plus de BOOTSTRAP_LOOKBACK avant maintenant.
@@ -253,7 +255,9 @@ def poll_once(
             if poll_audit is not None:
                 poll_audit.append({
                     "vault": vault, "status": "REQUEST_FAILED", "pages": 0, "fills": 0,
-                    "reason": type(exc).__name__,
+                    "reason": type(exc).__name__, "window_start_ms": start_ms,
+                    "window_end_ms": now_ms, "observed_at_ms": now_ms,
+                    "coverage_eligible": False,
                 })
             if cooldown is not None:
                 cooldown.penalize(vault, now_ms)  # 429/erreur -> backoff ce leader
@@ -269,6 +273,7 @@ def poll_once(
                 n_blip += 1
                 dernier_blip = f"{vault[:10]} {type(exc).__name__}: {str(exc)[:50]}"
             continue
+        observed_at = max(now_ms, int(observation_clock())) if observation_clock else now_ms
         if bucket is not None:
             bucket.reward()  # requête OK -> on relâche progressivement la pause
         if poll_audit is not None:
@@ -279,6 +284,13 @@ def poll_once(
                 "fills": len(result.fills),
                 "reason": result.reason,
                 "invalid_rows": result.invalid_rows,
+                "window_start_ms": start_ms, "window_end_ms": now_ms,
+                "observed_at_ms": observed_at,
+                "watermark_initialised": wm.initialised,
+                "window_truncated": wm.initialised and wm.high_water_ms < floor_start,
+                "sampled_archive": bool(fenetre),
+                "coverage_eligible": bool(result.complete and wm.initialised and not fenetre
+                                          and wm.high_water_ms >= floor_start),
             })
         if not result.complete:
             # Une page pleine à la limite de pagination n'est pas une couverture
@@ -287,7 +299,7 @@ def poll_once(
             # poser la borne temporelle sans publier les lignes du snapshot.
             _LAST_FILL_COUNT[vault] = 0
             if not wm.initialised:
-                _, bootstrap_wm = partition_forward_fills(wm, [], observed_at_ms=now_ms)
+                _, bootstrap_wm = partition_forward_fills(wm, [], observed_at_ms=observed_at)
                 state[vault] = bootstrap_wm
                 if poll_audit is not None:
                     poll_audit[-1]["watermark_seeded"] = True
@@ -305,9 +317,9 @@ def poll_once(
         for fill in fills:
             if isinstance(fill, dict):
                 fill.setdefault("vault", vault)
-        causal, new_wm = partition_forward_fills(wm, fills, observed_at_ms=now_ms)
-        state[vault] = new_wm
+        causal, new_wm = partition_forward_fills(wm, fills, observed_at_ms=observed_at)
         _append_fills(root, root / OUT_FILLS, causal)
+        state[vault] = new_wm
         _LAST_FILL_COUNT[vault] = len(causal)
         emitted += len(causal)
     # Log GROUPÉ et propre : un 429 géré par l'AIMD est un THROTTLE (flow control),
@@ -600,6 +612,7 @@ def main(argv: list[str] | None = None) -> int:
                         "(polls fiables -> fills FRAIS), le reste va sur d'autres lanes/IP")
     p.add_argument("--min-request-interval", type=float, default=0.0,
                    help="(déprécié) remplacé par --max-requests-per-min")
+    p.add_argument("--coverage-audit-out", default="", help="journal NDJSON des fenêtres REST effectivement lues")
     p.add_argument("--une-fois", action="store_true")
     args = p.parse_args(argv)
     root = Path(args.root)
@@ -652,7 +665,14 @@ def main(argv: list[str] | None = None) -> int:
         a_poller = [v for v in leaders if due_ms.get(v, 0.0) <= now]
         poll_audit: list[dict[str, Any]] = []
         emitted = poll_once(root, a_poller, state, now_ms=int(now), bucket=bucket, cooldown=cooldown,
-                            echantillon_ms=echantillon_ms, poll_audit=poll_audit) if a_poller else 0
+                            echantillon_ms=echantillon_ms, poll_audit=poll_audit,
+                            observation_clock=lambda: time.time_ns() // 1_000_000) if a_poller else 0
+        if args.coverage_audit_out and poll_audit:
+            audit_path = root / args.coverage_audit_out
+            audit_path.parent.mkdir(parents=True, exist_ok=True)
+            with audit_path.open("a", encoding="utf-8") as audit_handle:
+                for item in poll_audit:
+                    audit_handle.write(json.dumps(item, ensure_ascii=False) + "\n")
         for v in a_poller:
             interval = class_interval_s(base, _LAST_FILL_COUNT.get(v, 0), plan.get(v))
             due_ms[v] = now + interval * 1000.0
