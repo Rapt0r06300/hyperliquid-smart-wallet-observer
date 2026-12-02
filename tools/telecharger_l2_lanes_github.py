@@ -22,7 +22,7 @@ sys.path.insert(0, str(RACINE / "tools"))
 
 from hl_observer.datasets.coffre_certifie import certifier_book, QUARANTAINE  # noqa: E402
 from hl_observer.collection.collecte_fiable import ajouter_atomique  # noqa: E402
-from telecharger_fills_lanes_github import _gh_reel, gh_disponible, telecharger_runs  # noqa: E402
+from telecharger_fills_lanes_github import _gh_reel, gh_disponible, lister_runs_termines, telecharger_runs  # noqa: E402
 
 WORKFLOW = "copy-vault-l2-lanes.yml"
 CIBLE = Path("runtime") / "data" / "copy_vault_l2_tape.jsonl"
@@ -179,21 +179,7 @@ def fusionner_bbo(root: Path, artefacts: Path, *, now_ms: int | None = None) -> 
 
 
 def _lister_runs(gh, cwd: Path, limite: int) -> list[str]:
-    res = gh(["run", "list", "--workflow", WORKFLOW, "-L", str(max(1, limite * 3)),
-              "--json", "databaseId,status,conclusion"], cwd)
-    if res.returncode != 0:
-        return []
-    try:
-        runs = json.loads(res.stdout or "[]")
-    except (ValueError, TypeError):
-        return []
-    ids: list[str] = []
-    for r in runs if isinstance(runs, list) else []:
-        if r.get("status") == "completed" and r.get("conclusion") == "success":
-            ids.append(str(r.get("databaseId")))
-        if len(ids) >= limite:
-            break
-    return ids
+    return lister_runs_termines(gh, cwd, limite, WORKFLOW)
 
 
 def telecharger_et_fusionner(root: Path, *, gh=_gh_reel, limite_runs: int = 3) -> dict:
@@ -224,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[l2-lanes] gh indisponible/non authentifie -> carnets non rapatries (non bloquant).", flush=True)
         return 0
     if statut == "aucun_run":
-        print("[l2-lanes] aucun run reussi du workflow copy-vault-l2-lanes -> rien a fusionner.", flush=True)
+        print("[l2-lanes] aucun run termine du workflow copy-vault-l2-lanes -> rien a fusionner.", flush=True)
         return 0
     if statut == "telechargement_vide":
         print("[l2-lanes] aucun artefact telecharge (expires ?) -> rien a fusionner.", flush=True)
