@@ -53,7 +53,7 @@ def test_resumable_creator_is_continuous_hosted_and_frozen():
     assert "cancel-in-progress: false" in text
     assert "runs-on: ubuntu-latest" in text
     assert "self-hosted" not in text
-    assert '"duration_s":3500' in text
+    assert '"duration_s":4200' in text
     assert '"coins":"BTC,ETH,SOL,XRP,DOGE,BNB,AVAX,LINK,SUI,ADA,TRX,TON,WIF,ARB,OP,APT"' not in text
     assert '"universe_mode":"native_discovery_full"' in text
     assert '"require_all_native_venues":True' in text
@@ -116,7 +116,7 @@ def test_resumable_creator_encodes_copy_vault_cursor_as_valid_json():
     assert "COPY_CURSOR=" in text
     assert "json.dumps" in text
     assert '"$COPY_CURSOR"' in text
-    assert '{"duration_s":3500' in text
+    assert '{"duration_s":4200' in text
     assert '"max_ws_vaults":10' in text
     assert '"copy_vault_mode":"two_speed_broad_rest_priority_ws"' in text
     assert "--phase-epoch \"$PHASE_EPOCH\"" in text
@@ -180,7 +180,7 @@ def test_controller_worker_are_bounded_hosted_and_collect_relayed():
     assert "alina-smartflow-datasets-v2" not in controller
     assert "alina-smartflow-datasets-v2" not in worker
     assert 'os.path.abspath(str(part["selection_file"]))' in worker
-    assert 'part.setdefault("duration_s",3500)' in worker
+    assert 'part.setdefault("duration_s",4200)' in worker
     assert 'part.setdefault("max_ws_vaults",10)' in worker
     assert 'part.setdefault("vault_shard_count",1)' in worker
     assert 'part.setdefault("vault_shard_index",0)' in worker
@@ -237,7 +237,7 @@ def test_reconcile_covers_all_production_release_families_and_pins_actions():
 def test_resumable_worker_preserves_frozen_cursor_and_retry_policy():
     worker = _workflow("resumable-campaign-worker.yml")
     assert 'part=dict(m.get("cursor") or {})' in worker
-    assert 'part.setdefault("duration_s",3500)' in worker
+    assert 'part.setdefault("duration_s",4200)' in worker
     assert 'part.setdefault("max_vaults",10)' in worker
     assert "TEMPORARY_EXTERNAL" in worker
     assert "failure=True" in worker
