@@ -30,7 +30,7 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
-from telecharger_fills_lanes_github import _gh_reel, gh_disponible, telecharger_runs  # noqa: E402
+from telecharger_fills_lanes_github import _gh_reel, gh_disponible, lister_runs_termines, telecharger_runs  # noqa: E402
 
 from hl_observer.collection.collecte_fiable import ajouter_atomique  # noqa: E402
 from hl_observer.datasets import coffre_certifie as C  # noqa: E402
@@ -46,18 +46,7 @@ LANES: dict[str, tuple[str, tuple[str, ...]]] = {
 
 
 def lister_runs(gh, cwd: Path, workflow: str, limite: int) -> list[str]:
-    """Identifiants des derniers runs terminés avec succès du workflow."""
-    res = gh(["run", "list", "--workflow", workflow, "-L", str(max(1, limite * 3)),
-              "--json", "databaseId,status,conclusion"], cwd)
-    if res.returncode != 0:
-        return []
-    try:
-        runs = json.loads(res.stdout or "[]")
-    except (ValueError, TypeError):
-        return []
-    ids = [str(r.get("databaseId")) for r in runs if isinstance(r, dict)
-           and r.get("status") == "completed" and r.get("conclusion") == "success"]
-    return ids[:limite]
+    return lister_runs_termines(gh, cwd, limite, workflow)
 
 
 def _lignes(path: Path):
