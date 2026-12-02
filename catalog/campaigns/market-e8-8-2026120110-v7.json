@@ -1,11 +1,11 @@
 {
   "analysis_stage": null,
-  "attempts": 0,
+  "attempts": 1,
   "campaign_id": "market-e8-8-2026120110-v7",
   "checkpoint_lineage": [],
   "chunk_index": 0,
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-  "code_sha": "eff41266b41985d3719d8cf216c5851c458ff2c6",
+  "code_sha": "0a2a77eafe260d1a5af206677ae63ec9a2e901c0",
   "collection_cutoff_at_utc": null,
   "completed_units": {},
   "config_sha256": "ce918e5c91986e840af2cef70a9de6a1c3fe49549e8f77e0e1e5ec9ff180a9ae",
@@ -33,6 +33,15 @@
     {
       "event": "operator_request",
       "request_id": "867683cb3364809801cc1ca4b2028333b805257062249941185bc8ead53cac39"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/market-e8-8-2026120110-v7.pending.eff41266b419.3ebeb0bb5d6b62cd1c0b8d5bd0208f9dea9a53ea8f673372dc41abb8400711dd.json",
+      "archived_manifest_sha256": "3ebeb0bb5d6b62cd1c0b8d5bd0208f9dea9a53ea8f673372dc41abb8400711dd",
+      "at": "2026-12-02T08:50:54.112590Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "eff41266b41985d3719d8cf216c5851c458ff2c6",
+      "prior_status": "PENDING",
+      "prior_status_reason": "created"
     }
   ],
   "kind": "market_collection",
@@ -55,8 +64,8 @@
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
   "status": "PENDING",
-  "status_reason": "created",
+  "status_reason": "refresh_collect_after_code_fix",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-01T10:50:59.889320Z",
+  "updated_at": "2026-12-02T08:50:54.112605Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
