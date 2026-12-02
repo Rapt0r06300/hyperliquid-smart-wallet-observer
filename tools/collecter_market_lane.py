@@ -285,16 +285,18 @@ async def _boucle(args: argparse.Namespace) -> int:
           f"{int(args.duree_s)}s.", flush=True)
     taches = [asyncio.create_task(_connexion(lane, g, chr(65 + i), deadline, avec_candle=not args.sans_candle))
               for i, g in enumerate(groupes)]
-    await asyncio.gather(*taches, return_exceptions=True)
+    resultats = await asyncio.gather(*taches, return_exceptions=True)
+    echecs = sum(isinstance(r, BaseException) for r in resultats)
     print(f"[market] fini : {lane.trades} trades + {lane.candles} bougies, "
           f"{lane.reconnects} reconnexions -> {lane.trades_out}", flush=True)
     total_records = lane.trades + lane.candles + lane.cloturees
-    status = "OK" if total_records > 0 else "EMPTY"
+    status = "PARTIAL" if echecs else ("OK" if total_records > 0 else "EMPTY")
     _ecrire_resultat(result_out, {
         "schema": "hypersmart.collector_lane_result.v1",
         "collector": "copy_vault_market",
         "status": status,
-        "reason": "" if status == "OK" else "no_records",
+        "reason": "task_failure" if echecs else ("" if status == "OK" else "no_records"),
+        "task_failures": echecs,
         "code_sha": os.environ.get("GITHUB_SHA", ""),
         "shard_index": int(args.shard_index),
         "shard_count": int(args.shard_count),
