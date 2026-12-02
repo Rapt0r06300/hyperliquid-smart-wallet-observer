@@ -209,8 +209,8 @@ class LaneL2:
             return  # deja un carnet >= cet instant pour ce coin
         # B6 : detection de trou (le coin est reste silencieux plus longtemps que le seuil).
         if precedent and exch - precedent > GAP_L2_MS:
+            # Silence is measured, not proof of a transport interruption.
             self.gaps += 1
-            self.incident([coin])
         self.dernier_ts[coin] = exch
         self.identifier(row, connexion_id)
         async with self._lock:
