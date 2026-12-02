@@ -215,7 +215,7 @@ def test_la_phase_2_fusionne_les_tranches_dans_l_ordre(tmp_path: Path) -> None:
     assert audit["signal_ts_max_ms"] == 4_000
 
 
-def test_la_phase_2_ne_declare_que_les_journees_utc_entierement_couvertes(
+def test_la_phase_2_ne_confond_pas_fenetres_preparees_et_journees_completes(
     tmp_path: Path,
 ) -> None:
     jour = 86_400_000
@@ -233,8 +233,9 @@ def test_la_phase_2_ne_declare_que_les_journees_utc_entierement_couvertes(
 
     _, _, audit = charger_tranches_preparees(tmp_path)
 
-    assert audit["complete_utc_day_starts_ms"] == [0]
-    assert audit["calendar_coverage_status"] == "PROVEN_FROM_VERIFIED_PHASE1_MANIFESTS"
+    assert audit["calendar_window_candidate_day_starts_ms"] == [0]
+    assert audit["complete_utc_day_starts_ms"] == []
+    assert audit["calendar_coverage_status"] == "UNMEASURABLE_SOURCE_CONTINUITY_NOT_PROVEN"
 
 
 def test_la_phase_2_refuse_de_certifier_la_couverture_si_une_borne_manque(
