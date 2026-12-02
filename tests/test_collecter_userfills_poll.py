@@ -174,10 +174,14 @@ def test_max_pages_does_not_advance_watermark_or_emit_partial_batch(tmp_path: Pa
     assert emitted == 0
     assert state["0xV"].to_state() == start_watermark
     assert not (tmp_path / OUT_FILLS).exists()
-    assert audit == [{
+    assert len(audit) == 1
+    assert {key: audit[0][key] for key in ("vault", "status", "pages", "fills", "reason", "invalid_rows")} == {
         "vault": "0xV", "status": "INCOMPLETE", "pages": 8,
         "fills": 8 * RESPONSE_PAGE_CAP, "reason": "MAX_PAGES_REACHED", "invalid_rows": 0,
-    }]
+    }
+    assert audit[0]["coverage_eligible"] is False
+    assert audit[0]["window_start_ms"] == 1_000
+    assert audit[0]["window_end_ms"] == 20_000
     assert cooldown.due("0xV", now_ms=20_000) is False
 
 
@@ -219,3 +223,15 @@ def test_pagination_reports_bad_rows_as_incomplete(tmp_path: Path) -> None:
     assert audit[0]["status"] == "INCOMPLETE"
     assert audit[0]["reason"] == "INVALID_FILL_ROW"
     assert audit[0]["invalid_rows"] == 1
+
+
+def test_delayed_response_never_advances_watermark_beyond_queried_interval(tmp_path: Path) -> None:
+    from hl_observer.collection.forward_poll_fills import LeaderWatermark
+    state = {"0xV": LeaderWatermark(initialised=True, high_water_ms=900_000)}
+    audit = []
+    poll_once(tmp_path, ["0xV"], state, poster=lambda *_: [_fill(950_000, 1)],
+              now_ms=1_000_000, observation_clock=lambda: 1_200_000, poll_audit=audit)
+    assert state["0xV"].high_water_ms == 950_000
+    assert audit[0]["observed_at_ms"] == 1_200_000
+    assert audit[0]["window_end_ms"] == 1_000_000
+    assert json.loads((tmp_path / OUT_FILLS).read_text(encoding="utf-8"))["observed_at_ms"] == 1_200_000
