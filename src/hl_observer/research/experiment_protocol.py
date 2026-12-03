@@ -338,24 +338,55 @@ def validate_candidate_lifecycle(
     oos_paths: Sequence[str] = (),
     forward_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Keep HYPOTHESIS, FROZEN and VERIFIED_CHAMPION as distinct states."""
+    """Describe lifecycle readiness without treating artifact paths as proof.
+
+    This compatibility helper cannot authenticate receipts or validate
+    economics. Champion verification belongs to the canonical proof pipeline.
+    """
     allowed = {"HYPOTHESIS", "FROZEN", "VERIFIED_CHAMPION"}
     if current_state not in allowed:
-        return {"status": "UNMEASURABLE", "reason": "INVALID_LIFECYCLE_STATE", "paper_only": True, "real_execution": False}
+        return {
+            "status": "UNMEASURABLE",
+            "reason": "INVALID_LIFECYCLE_STATE",
+            "promotable": False,
+            "paper_only": True,
+            "real_execution": False,
+        }
     oos = [str(item).strip() for item in oos_paths if isinstance(item, str) and item.strip()]
     forward = [str(item).strip() for item in forward_paths if isinstance(item, str) and item.strip()]
-    if current_state == "VERIFIED_CHAMPION" and not oos:
-        return {"status": "REJECTED", "reason": "CHAMPION_REQUIRES_OOS_PATHS", "promotable": False, "paper_only": True, "real_execution": False}
-    if current_state == "HYPOTHESIS" and not oos:
-        return {"status": "BLOCKED", "reason": "HYPOTHESIS_HAS_NO_OOS_PATHS", "promotable": False, "paper_only": True, "real_execution": False}
-    return {
-        "status": "PROVEN" if current_state == "VERIFIED_CHAMPION" else "FROZEN",
+    lifecycle = {
         "state": current_state,
-        "promotable": current_state == "VERIFIED_CHAMPION",
         "oos_paths": oos,
         "forward_paths": forward,
         "paper_only": True,
         "real_execution": False,
+    }
+    if current_state == "HYPOTHESIS":
+        return {
+            **lifecycle,
+            "status": "BLOCKED",
+            "reason": "HYPOTHESIS_REQUIRES_FREEZE_AND_CANONICAL_VALIDATION",
+            "promotable": False,
+        }
+    if current_state == "FROZEN":
+        return {
+            **lifecycle,
+            "status": "MORE_DATA",
+            "reason": "FROZEN_CANDIDATE_REQUIRES_CANONICAL_OOS_AND_FORWARD_VALIDATION",
+            "promotable": False,
+        }
+    if not oos or not forward:
+        return {
+            **lifecycle,
+            "status": "REJECTED",
+            "reason": "CHAMPION_REQUIRES_OOS_AND_FORWARD_ARTIFACT_REFERENCES",
+            "promotable": False,
+        }
+    return {
+        **lifecycle,
+        "status": "UNMEASURABLE",
+        "reason": "ARTIFACT_PATHS_DO_NOT_AUTHENTICATE_CANONICAL_PROOFS",
+        "promotable": False,
     }
 
 

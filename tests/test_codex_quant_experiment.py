@@ -67,9 +67,17 @@ def test_experiment_runner_preserves_blocked_missing_data_verdict() -> None:
     assert reasons == ["TRAIN_DATA_UNAVAILABLE"]
 
 
-def test_candidate_champion_requires_oos_paths():
+def test_candidate_lifecycle_paths_never_promote_without_canonical_validation():
     assert validate_candidate_lifecycle("HYPOTHESIS")["status"] == "BLOCKED"
     assert validate_candidate_lifecycle("VERIFIED_CHAMPION")["status"] == "REJECTED"
+    hypothesis = validate_candidate_lifecycle(
+        "HYPOTHESIS", oos_paths=["oos/receipt.json"], forward_paths=["forward/receipt.json"]
+    )
+    assert hypothesis["status"] == "BLOCKED" and hypothesis["promotable"] is False
+    frozen = validate_candidate_lifecycle(
+        "FROZEN", oos_paths=["oos/receipt.json"], forward_paths=["forward/receipt.json"]
+    )
+    assert frozen["status"] == "MORE_DATA" and frozen["promotable"] is False
     result = validate_candidate_lifecycle(
         "VERIFIED_CHAMPION",
         oos_paths=["oos/receipt.json"],
