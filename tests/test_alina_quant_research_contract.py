@@ -43,6 +43,20 @@ def test_experiment_spec_example_and_allowlist_are_copy_vault_only() -> None:
     assert "held-out" in text or "holdout" in text
 
 
+def test_canonical_spec_forbids_adaptive_search_on_held_out_phases() -> None:
+    text = (
+        REPO_ROOT
+        / "docs"
+        / "superpowers"
+        / "specs"
+        / "2026-09-25-manual-phase-orchestrator-design.md"
+    ).read_text(encoding="utf-8").casefold()
+
+    assert "rejects `oos`, `forward` and `certification` phases for every evaluator" in text
+    assert "before cache lookup, evaluator resolution, compute setup or artifact creation" in text
+    assert "caller-supplied path strings cannot authenticate receipts or produce `proven`" in text
+
+
 @pytest.mark.parametrize("phase", ["oos", "forward", "certification"])
 def test_generic_optimizer_cannot_tune_on_held_out_phases(
     monkeypatch, tmp_path: Path, phase: str
