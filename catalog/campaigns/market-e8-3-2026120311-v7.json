@@ -7,18 +7,137 @@
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
   "code_sha": "bc3116c7c1936c1dc34682d142d7a1fcaf3da128",
   "collection_cutoff_at_utc": null,
-  "completed_units": {},
+  "completed_units": {
+    "0": {
+      "result": {
+        "collection_metrics": {
+          "accepted_frames": 9206321,
+          "all_shard_count_observed": 1853,
+          "all_shard_record_count_observed": 9206321,
+          "basis": "published_bundle_manifests",
+          "bbo_frames": 2806049,
+          "checkpoint_missing": false,
+          "compressed_bytes": 802399415,
+          "duration_s": 6257.266,
+          "ended_at_ms": 1796304923171,
+          "excluded_record_count_observed": 1989621,
+          "excluded_shard_count_observed": 256,
+          "frame_counter_consistent": true,
+          "frame_metrics_complete": true,
+          "frame_reconciliation": {
+            "accepted_frames": 9206321,
+            "all_shard_count": 1853,
+            "all_shard_record_count": 9206321,
+            "excluded_record_count": 1989621,
+            "excluded_shard_count": 256,
+            "persisted_frames": 9206321,
+            "published_record_count": 7216700,
+            "published_shard_count": 1597,
+            "record_count_unit": "valid_jsonl_records",
+            "schema": "alina.collection_frame_reconciliation.v1",
+            "status": "MATCHED"
+          },
+          "historical_fill_observation_coverage_complete": true,
+          "historical_fill_observations": 0,
+          "historical_snapshot_shards": 0,
+          "historical_snapshot_shards_exact": 0,
+          "l2_frames": 1738558,
+          "l2_frames_manifest_records": 1738558,
+          "l2_frames_observed": null,
+          "l2_frames_reconciled": true,
+          "manifest_inventory_complete": true,
+          "partial_count": 1597,
+          "persisted_frames": 9206321,
+          "published_record_count_observed": 7216700,
+          "published_shard_count_observed": 1597,
+          "queue_drops": 0,
+          "record_count_observed": 7216700,
+          "reject_count": 0,
+          "safe_count": 0,
+          "shard_count": 1597,
+          "started_at_ms": 1796298665905,
+          "trade_count_coverage_complete": true,
+          "trade_count_observed": 708116,
+          "trade_shard_count": 391,
+          "trade_shards_exact": 391,
+          "uncompressed_bytes": 12782615582,
+          "uncompressed_size_coverage_complete": true
+        },
+        "counts": {
+          "completed_count": null,
+          "published_count": null,
+          "safe_qualified_count": 0,
+          "selected_count": null
+        },
+        "failure_category": "QUALITY",
+        "last_durable_checkpoint": null,
+        "output_root": "/home/runner/work/_temp/campaign-output/market-e8-3-2026120311-v7/copy_vault/0",
+        "phases": [
+          {
+            "analysis_stage": null,
+            "command": [
+              "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+              "/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_cloud_window.py",
+              "--output",
+              "/home/runner/work/_temp/campaign-output/market-e8-3-2026120311-v7/copy_vault/0"
+            ],
+            "name": "unit",
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "           \"capacity_tape\",\n            \"trades\"\n          ],\n          \"LDO\": [\n            \"capacity_tape\",\n            \"trades\"\n          ],\n          \"LIT\": [\n            \"capacity_tape\",\n            \"trades\"\n          ],\n          \"MNT\": [\n            \"capacity_tape\",\n            \"trades\"\n          ]\n        },\n        \"required_families\": [\n          \"bbo\",\n          \"capacity_tape\",\n          \"instrument_metadata\",\n          \"l2Book\",\n          \"trades\"\n        ],\n        \"timing_defects_by_symbol\": {},\n        \"trade_reconciliation_defects_by_symbol\": {\n          \"ETH\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ]\n        }\n      },\n      \"okx\": {\n        \"clock_sync_observed\": true,\n        \"clock_sync_required\": true,\n        \"complete\": false,\n        \"missing_families_by_symbol\": {\n          \"AERO-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"BEAT-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"BIO-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"BRKB-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"CIEN-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"CP-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"CRML-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"CRV-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"DDOG-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"ETH-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"GILD-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"GRAM-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"IOTA-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"JTO-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"JUP-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"KII-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"LAYER-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"LDO-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"LI-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"LIT-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"OURA-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"RECALL-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"SOON-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"SPACE-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"STRC-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"TWST-USDT-SWAP\": [\n            \"capacity_tape\"\n          ],\n          \"XAG-USDT-SWAP\": [\n            \"capacity_tape\"\n          ]\n        },\n        \"required_families\": [\n          \"bbo\",\n          \"capacity_tape\",\n          \"instrument_metadata\",\n          \"l2Book\",\n          \"ticker\",\n          \"trades\"\n        ],\n        \"timing_defects_by_symbol\": {},\n        \"trade_reconciliation_defects_by_symbol\": {\n          \"AERO-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"BEAT-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"BIO-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"BRKB-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"CP-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"CRV-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"ETH-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"GRAM-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"IOTA-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"JTO-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"JUP-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"KII-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"LAYER-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"LDO-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"LI-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"LIT-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"SOON-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"SPACE-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"STRC-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ],\n          \"XAG-USDT-SWAP\": [\n            \"SOURCE_CONTINUITY_VERIFIED\"\n          ]\n        }\n      }\n    },\n    \"schema\": \"alina.replay_grade_coverage.v1\"\n  },\n  \"schema\": \"alina.cloud_collection_window.v1\",\n  \"source_admission\": {\n    \"blocking_reasons\": {\n      \"MISSING_EXCHANGE_OR_RECEIVE_TIMESTAMP\": 1,\n      \"RECONCILIATION_MATCH_REQUIRED\": 57,\n      \"RECONCILIATION_NOT_VERIFIED\": 198,\n      \"REPLAY_COMPATIBILITY_NOT_PROVEN\": 1\n    },\n    \"excluded_compressed_bytes\": 315236656,\n    \"excluded_compressed_bytes_exact\": true,\n    \"excluded_record_count\": 1989621,\n    \"excluded_record_count_by_family\": {\n      \"capacity_tape\": 487677,\n      \"cross_venue_capacity_tape\": 6531,\n      \"instrument_metadata\": 1,\n      \"l2book\": 71,\n      \"trades\": 1495341\n    },\n    \"excluded_record_count_exact\": true,\n    \"excluded_shards\": 256,\n    \"mode\": \"replay_only\",\n    \"no_rejected_payload_published\": true\n  },\n  \"started_at_ms\": 1796298665905,\n  \"stop_reason\": \"DURATION_REACHED\",\n  \"unattributed_queue_drops\": {},\n  \"venue_symbols\": {\n    \"binance\": [],\n    \"bitget\": [\n      \"AEROUSDT\",\n      \"AKTUSDT\",\n      \"ALTUSDT\",\n      \"ARKUSDT\",\n      \"BEATUSDT\",\n      \"BIOUSDT\",\n      \"BIRBUSDT\",\n      \"BNTUSDT\",\n      \"BRKBUSDT\",\n      \"CFGUSDT\",\n      \"CIENUSDT\",\n      \"CPUSDT\",\n      \"CRMLUSDT\",\n      \"CRVUSDT\",\n      \"DDOGUSDT\",\n      \"ETHUSDT\",\n      \"GILDUSDT\",\n      \"GRAMUSDT\",\n      \"GUNUSDT\",\n      \"HAEDALUSDT\",\n      \"IOTAUSDT\",\n      \"JTOUSDT\",\n      \"JUPUSDT\",\n      \"KMBUSDT\",\n      \"LAYERUSDT\",\n      \"LDOUSDT\",\n      \"LITUSDT\",\n      \"LMTUSDT\",\n      \"OURAUSDT\",\n      \"RECALLUSDT\",\n      \"SLPUSDT\",\n      \"SOONUSDT\",\n      \"SPACEUSDT\",\n      \"STRCUSDT\",\n      \"TWDELTAUSDT\",\n      \"TWSTUSDT\",\n      \"XAGUSDT\"\n    ],\n    \"bybit\": [],\n    \"gate\": [\n      \"AERO_USDT\",\n      \"AKT_USDT\",\n      \"ALT_USDT\",\n      \"ARK_USDT\",\n      \"BEAT_USDT\",\n      \"BIO_USDT\",\n      \"BIRB_USDT\",\n      \"BNT_USDT\",\n      \"BRKB_USDT\",\n      \"CFG_USDT\",\n      \"CIEN_USDT\",\n      \"CP_USDT\",\n      \"CRML_USDT\",\n      \"CRV_USDT\",\n      \"DDOG_USDT\",\n      \"ETH_USDT\",\n      \"GILD_USDT\",\n      \"GOAT_USDT\",\n      \"GRAM_USDT\",\n      \"GUN_USDT\",\n      \"HAEDAL_USDT\",\n      \"IOTA_USDT\",\n      \"JTO_USDT\",\n      \"JUP_USDT\",\n      \"KII_USDT\",\n      \"KMB_USDT\",\n      \"LAYER_USDT\",\n      \"LDO_USDT\",\n      \"LIT_USDT\",\n      \"LI_USDT\",\n      \"LMT_USDT\",\n      \"MNT_USDT\",\n      \"OURA_USDT\",\n      \"RECALL_USDT\",\n      \"SLP_USDT\",\n      \"SOON_USDT\",\n      \"SPACE_USDT\",\n      \"STRC_USDT\",\n      \"TWDELTA_USDT\",\n      \"TWST_USDT\",\n      \"XAG_USDT\"\n    ],\n    \"hyperliquid\": [\n      \"AERO\",\n      \"ALT\",\n      \"BIO\",\n      \"CRV\",\n      \"ETH\",\n      \"GOAT\",\n      \"GRAM\",\n      \"IOTA\",\n      \"JTO\",\n      \"JUP\",\n      \"LAYER\",\n      \"LDO\",\n      \"LIT\",\n      \"MNT\"\n    ],\n    \"okx\": [\n      \"AERO-USDT-SWAP\",\n      \"BEAT-USDT-SWAP\",\n      \"BIO-USDT-SWAP\",\n      \"BRKB-USDT-SWAP\",\n      \"CIEN-USDT-SWAP\",\n      \"CP-USDT-SWAP\",\n      \"CRML-USDT-SWAP\",\n      \"CRV-USDT-SWAP\",\n      \"DDOG-USDT-SWAP\",\n      \"ETH-USDT-SWAP\",\n      \"GILD-USDT-SWAP\",\n      \"GRAM-USDT-SWAP\",\n      \"IOTA-USDT-SWAP\",\n      \"JTO-USDT-SWAP\",\n      \"JUP-USDT-SWAP\",\n      \"KII-USDT-SWAP\",\n      \"LAYER-USDT-SWAP\",\n      \"LDO-USDT-SWAP\",\n      \"LI-USDT-SWAP\",\n      \"LIT-USDT-SWAP\",\n      \"OURA-USDT-SWAP\",\n      \"RECALL-USDT-SWAP\",\n      \"SOON-USDT-SWAP\",\n      \"SPACE-USDT-SWAP\",\n      \"STRC-USDT-SWAP\",\n      \"TWST-USDT-SWAP\",\n      \"XAG-USDT-SWAP\"\n    ]\n  }\n}\n"
+          }
+        ],
+        "publication_blockers": [
+          "not_all_shards_safe",
+          "partial_shards_present"
+        ],
+        "reason": "collection_publication_unproven",
+        "status": "PARTIAL",
+        "unit_diagnostic": {
+          "attempt": null,
+          "campaign_id": "market-e8-3-2026120311-v7",
+          "counts": {
+            "completed_count": null,
+            "published_count": null,
+            "safe_qualified_count": 0,
+            "selected_count": null
+          },
+          "deadline_epoch_ms": 1796317561832,
+          "deadline_exceeded": false,
+          "duration_ms": 6261695,
+          "ended_at_epoch_ms": 1796304923528,
+          "kind": "market_collection",
+          "last_durable_checkpoint": null,
+          "reason": "collection_publication_unproven",
+          "safe_publication_allowed": false,
+          "schema": "alina.copy_vault.adapter_unit_diagnostic.v1",
+          "started_at_epoch_ms": 1796298661832,
+          "state": "PARTIAL",
+          "status": "PARTIAL",
+          "unit_id": "0"
+        }
+      },
+      "sha256": "3b3ed7be047668495fadf53d8203376a06e97d3272dfcf20b1fac215abadb989"
+    }
+  },
   "config_sha256": "0178732ede3facf58a8e7ed3f4365466006ba412bbce4aa173e9127a047ada34",
   "consecutive_failures": 0,
   "created_at": "2026-12-03T11:24:57.689812+00:00",
   "creation_phase": "COLLECT",
   "cursor": {
+    "checkpoint_id": "3b3ed7be047668495fadf53d8203376a06e97d3272dfcf20b1fac215abadb989",
     "duration_s": 4200,
+    "generation": 0,
+    "handoff_generation": null,
+    "handoff_phase_epoch": 8,
+    "last_run_id": "47093569643",
     "market_shard_count": 16,
     "market_shard_index": 3,
     "max_coins": 0,
     "plan_file": "catalog/market_collection_plans/e8/2026120311/shard-03.json",
     "plan_sha256": "739738a63087ac0dff599ef67a83ef927815989e9fb8fd21123ac833a2d13e51",
+    "predecessor_run_id": null,
+    "requested_handoff_at_utc": null,
     "require_all_native_venues": true,
     "rotate_mb": 64,
     "selected_coin_count": 41,
@@ -39,15 +158,16 @@
       "from": "PENDING",
       "reason": "worker_started",
       "to": "RUNNING"
+    },
+    {
+      "at": "2026-12-03T13:35:46.602543Z",
+      "from": "RUNNING",
+      "reason": "collection_publication_unproven",
+      "to": "PARTIAL"
     }
   ],
   "kind": "market_collection",
-  "lease": {
-    "acquired_at": "2026-12-03T11:50:13.028133Z",
-    "expires_at": "2026-12-03T17:35:13.028133Z",
-    "lease_token_sha256": "ebd57a626cfc92f78207a3b05b5f1e71f030766962d51927d087b14cb436debf",
-    "owner_run_id": "47093569643"
-  },
+  "lease": null,
   "limits": {
     "max_attempts": 12,
     "max_chunks": 24,
@@ -65,9 +185,9 @@
   "real_execution": false,
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
-  "status": "RUNNING",
-  "status_reason": "worker_started",
-  "terminal_evidence_digest": null,
-  "updated_at": "2026-12-03T11:50:13.028221Z",
+  "status": "PARTIAL",
+  "status_reason": "collection_publication_unproven",
+  "terminal_evidence_digest": "09fb29e0c74ee44d97dc2c819e7f7bef399704cd4246879714b35965590567a7",
+  "updated_at": "2026-12-03T13:35:46.602543Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
