@@ -70,8 +70,13 @@ def test_experiment_runner_preserves_blocked_missing_data_verdict() -> None:
 def test_candidate_champion_requires_oos_paths():
     assert validate_candidate_lifecycle("HYPOTHESIS")["status"] == "BLOCKED"
     assert validate_candidate_lifecycle("VERIFIED_CHAMPION")["status"] == "REJECTED"
-    result = validate_candidate_lifecycle("VERIFIED_CHAMPION", oos_paths=["oos/receipt.json"])
-    assert result["status"] == "PROVEN" and result["promotable"] is True
+    result = validate_candidate_lifecycle(
+        "VERIFIED_CHAMPION",
+        oos_paths=["oos/receipt.json"],
+        forward_paths=["forward/receipt.json"],
+    )
+    assert result["status"] == "UNMEASURABLE"
+    assert result["promotable"] is False
 
 
 @pytest.mark.parametrize(
