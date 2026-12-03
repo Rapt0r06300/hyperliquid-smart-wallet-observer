@@ -35,8 +35,12 @@ from hl_observer.backtesting.ab_flag_replay import (
     run_ab_replay,
 )
 from hl_observer.backtesting.boucle_objectif_replay import boucle_objectif
-from hl_observer.backtesting.recherche_arbitrage import chercher_arbitrage  # noqa: F401 — API legacy vérifiée par les tests
-from hl_observer.backtesting.recherche_carry import chercher_carry  # noqa: F401 — API legacy vérifiée par les tests
+from hl_observer.backtesting.recherche_arbitrage import (
+    chercher_arbitrage,  # noqa: F401 — API legacy vérifiée par les tests
+)
+from hl_observer.backtesting.recherche_carry import (
+    chercher_carry,  # noqa: F401 — API legacy vérifiée par les tests
+)
 from hl_observer.backtesting.recherche_parallele import remplir_en_parallele
 from hl_observer.backtesting.recherche_scenario_reports import (
     _ecrire_pepites,

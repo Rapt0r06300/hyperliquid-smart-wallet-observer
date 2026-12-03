@@ -20,9 +20,9 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
+from hl_observer.backtesting.copy_vault_funding_fields import champs_de_portage  # noqa: F401
 from hl_observer.economics.numeric import decimal_sum, decimal_value, float_not_above
 from hl_observer.funding.funding_times import next_funding_time_ms
-from hl_observer.backtesting.copy_vault_funding_fields import champs_de_portage
 
 #: La famille du coffre qui porte les taux de funding regles.
 FAMILLE_FUNDING = "funding_history"
