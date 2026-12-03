@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "runtime" / "codex_research" / "run_copy_v21_entry_capacity_daily_lock_train.py"
+SCRIPT = ROOT / "tools" / "reproduce_copy_vault_v21_train.py"
 SPEC = importlib.util.spec_from_file_location("copy_v21_train_reproducer_test", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 REPRODUCER = importlib.util.module_from_spec(SPEC)

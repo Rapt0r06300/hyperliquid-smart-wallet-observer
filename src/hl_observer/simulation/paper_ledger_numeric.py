@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
 
 from hl_observer.economics.numeric import decimal_value, float_not_above, float_not_below
+
 
 def _finite_positive(value: object) -> bool:
     if isinstance(value, bool):

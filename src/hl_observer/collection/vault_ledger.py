@@ -22,6 +22,15 @@ def _vault_id(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
+def _montant_fini(valeur: Any) -> float | None:
+    """Un nombre fini, ou None : un montant illisible ne vaut jamais zero."""
+    try:
+        x = float(valeur)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and x not in (float("inf"), float("-inf")) else None
+
+
 def parser_ledger(rep: Any, *, vault: str = "") -> list[dict]:
     """Normalise userNonFundingLedgerUpdates → mouvements de capital.
 
@@ -75,13 +84,21 @@ def parser_ledger(rep: Any, *, vault: str = "") -> list[dict]:
             if isinstance(valeur, str) and valeur.strip():
                 contrepartie = valeur.strip()
                 break
-        out.append({"ts_ms": ts, "vault": vault_id, "type": typ,
-                    "delta_usd": montant, "est_retrait": bool(est_retrait), "hash": u.get("hash"),
-                    "delta_clef": clef_montant,
-                    # `True` = des clefs de montant existaient mais AUCUNE n etait lisible.
-                    # Un consommateur ne doit pas pouvoir confondre ca avec zero.
-                    "delta_illisible": bool(clefs_vues) and montant is None,
-                    "contrepartie": contrepartie})
+        ligne = {"ts_ms": ts, "vault": vault_id, "type": typ,
+                 "delta_usd": montant, "est_retrait": bool(est_retrait), "hash": u.get("hash"),
+                 "delta_clef": clef_montant,
+                 # `True` = des clefs de montant existaient mais AUCUNE n etait lisible.
+                 # Un consommateur ne doit pas pouvoir confondre ca avec zero.
+                 "delta_illisible": bool(clefs_vues) and montant is None,
+                 "contrepartie": contrepartie}
+        if bas == "vaultwithdraw":
+            # 3/12/2026 -- le detail d'un retrait de vault, tel que l'API le donne (positif). `closingCost` > 0 = le
+            # vault a du FERMER des positions pour payer le retrait (vente forcee) : c'est la donnee de la piste
+            # « pression des retraits ». Seules ces lignes portent ces champs (les autres ne changent pas d'un octet).
+            ligne["retrait_demande_usd"] = _montant_fini(delta.get("requestedUsd"))
+            ligne["retrait_commission_usd"] = _montant_fini(delta.get("commission"))
+            ligne["retrait_frais_fermeture_usd"] = _montant_fini(delta.get("closingCost"))
+        out.append(ligne)
     return out
 
 

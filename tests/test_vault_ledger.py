@@ -123,6 +123,39 @@ def test_un_retrait_de_vault_sans_aucun_montant_lisible_le_dit():
     assert ligne["delta_usd"] is None and ligne["delta_illisible"] is True and ligne["est_retrait"] is True
 
 
+def test_un_retrait_de_vault_garde_le_montant_demande_la_commission_et_les_frais_de_fermeture():
+    """3/12 : `closingCost` > 0 = le vault a dû FERMER des positions pour payer le retrait (vente forcée). C'est la
+    donnée de la piste « pression des retraits » : elle est gardée telle que l'API la donne (positive), à côté du net."""
+    (ligne,) = VL.parser_ledger([RETRAIT_DE_VAULT], vault="0xdfc24b07")
+    assert ligne["retrait_demande_usd"] == 1000.5
+    assert ligne["retrait_commission_usd"] == 10.0
+    assert ligne["retrait_frais_fermeture_usd"] == 5.25
+    assert ligne["delta_usd"] == -985.25, "le montant net ne change pas"
+
+
+def test_des_frais_de_fermeture_illisibles_valent_none_jamais_zero():
+    for illisible in ("n/a", None, "nan", "inf"):
+        delta = {**RETRAIT_DE_VAULT["delta"], "closingCost": illisible}
+        (ligne,) = VL.parser_ledger([{**RETRAIT_DE_VAULT, "delta": delta}], vault="0xdfc24b07")
+        assert ligne["retrait_frais_fermeture_usd"] is None, illisible
+        assert ligne["delta_usd"] == -985.25
+
+
+def test_un_retrait_sans_frais_de_fermeture_les_dit_absents():
+    delta = {k: v for k, v in RETRAIT_DE_VAULT["delta"].items() if k != "closingCost"}
+    (ligne,) = VL.parser_ledger([{**RETRAIT_DE_VAULT, "delta": delta}], vault="0xdfc24b07")
+    assert ligne["retrait_frais_fermeture_usd"] is None
+
+
+def test_les_autres_mouvements_ne_portent_pas_les_champs_d_un_retrait_de_vault():
+    """Leurs lignes gardent exactement les mêmes champs : pas de nouvelle version au coffre pour rien."""
+    for delta in ({"type": "vaultDeposit", "vault": "0xv", "usdc": "50.0"},
+                  {"type": "withdraw", "usdc": "20.0", "fee": "1.0"},
+                  {"type": "vaultDistribution", "vault": "0xv", "usdc": "3.5"}):
+        (ligne,) = VL.parser_ledger([{"time": 1, "hash": "0x1", "delta": delta}], vault="0xv")
+        assert not [k for k in ligne if k.startswith("retrait_")], delta["type"]
+
+
 def test_un_depot_dans_un_vault_garde_son_montant_positif():
     (ligne,) = VL.parser_ledger([{"time": 1, "hash": "0x1", "delta": {"type": "vaultDeposit", "vault": "0xv", "usdc": "50.0"}}],
                                 vault="0xv")

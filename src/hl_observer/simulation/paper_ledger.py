@@ -16,8 +16,6 @@ from hl_observer.economics.numeric import (
     decimal_difference,
     decimal_sum,
     decimal_value,
-    float_not_above,
-    float_not_below,
 )
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 from hl_observer.simulation.accounting_truth import first_not_none, named_roi_metrics
@@ -29,6 +27,15 @@ from hl_observer.simulation.capital_accounting import (
 from hl_observer.simulation.fee_model import compute_fee_usdc
 from hl_observer.simulation.ledger_integrity import GENESIS_HASH, seal_event, verify_chain
 from hl_observer.simulation.paper_event import PaperEvent, PaperEventType
+from hl_observer.simulation.paper_ledger_numeric import (
+    _combine_leg_notionals,
+    _display_cost,
+    _display_pnl,
+    _display_risk,
+    _finite_nonnegative,
+    _finite_positive,
+    _minimum_optional,
+)
 from hl_observer.simulation.pnl_ledger_audit import audit_paper_ledger
 from hl_observer.simulation.pnl_reconciliation import PnlReconciliation, reconcile_pnl
 
@@ -1449,24 +1456,8 @@ def _funding_settlement_id(refs: dict[str, object]) -> str | None:
     return None
 
 
-def _finite_positive(value: object) -> bool:
-    if isinstance(value, bool):
-        return False
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return math.isfinite(parsed) and parsed > 0
 
 
-def _finite_nonnegative(value: object) -> bool:
-    if isinstance(value, bool):
-        return False
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return math.isfinite(parsed) and parsed >= 0
 
 
 def _notional_matches(
@@ -1497,42 +1488,14 @@ def _finite_decimal_float(value: Decimal | None) -> float | None:
     return result if math.isfinite(result) else None
 
 
-def _display_pnl(value: object) -> float | None:
-    exact = decimal_value(value)
-    if exact is None:
-        return None
-    return float_not_above(exact)
 
 
-def _display_cost(value: object) -> float | None:
-    exact = decimal_value(value)
-    if exact is None:
-        return None
-    return float_not_below(exact)
 
 
-def _display_risk(value: float) -> float | None:
-    return _display_cost(value)
 
 
-def _combine_leg_notionals(
-    existing: tuple[float, ...],
-    added: tuple[float, ...],
-) -> tuple[float, ...]:
-    if len(existing) != len(added):
-        raise ValueError("capital leg schemas must have the same length")
-    return tuple(
-        float(current) + float(increment)
-        for current, increment in zip(existing, added, strict=True)
-    )
 
 
-def _minimum_optional(
-    left: float | None,
-    right: float | None,
-) -> float | None:
-    values = [float(value) for value in (left, right) if value is not None and _finite_positive(value)]
-    return min(values) if values else None
 
 
 def _position_mark(

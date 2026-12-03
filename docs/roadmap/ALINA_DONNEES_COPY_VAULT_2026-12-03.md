@@ -224,3 +224,9 @@ Ce plan ordonne les tâches, il ne les déclare pas terminées. **La CI est repo
 
 **Suite de validation.** Pour D57, reproduire sur plusieurs périodes et contrôler que le timestamp de la référence représente une disponibilité effective au signal, pas seulement l'horloge de marché. Pour D61/D62 et les sorties réellement manquantes, comparer les deux préparations sur exactement les mêmes shards bruts enregistrés sous empreinte (D63). Les carnets supprimés avant l'écriture des rubans ne peuvent pas être récupérés par cette comparaison sur rubans seuls.
 
+
+
+## Lot d'audit 13 — Horloge de disponibilité des carnets
+
+- [ ] **D66 — P0 — Le rejeu continu peut prendre pour référence un carnet reçu après le signal.** `src/hl_observer/backtesting/coffre_tranches.py:58-69` date `book_l2` à l'heure d'échange et `copy_vault_coffre_vers_labo.py:233-245,363-365` reporte cette horloge dans `ts_ms`. `copy_vault_executable.py:310-343` choisit la référence par `ts_ms` et vérifie le marqueur causal, sans imposer `received_at_ms <= signal_ts_ms` sur ce chemin. Sonde pure sur les rubans t045 à t048 précédemment vérifiés, HEAD observé `3c1570d32d1b` : **151 des 2 256 épisodes** chiffrables du témoin avaient une référence reçue 20 à 7 532 ms après le signal. Le test segmenté du lot 12 contient aussi 151 cas parmi les 2 308 épisodes ; aucun des 52 ajoutés n'a ce défaut sur ce lot. Ce n'est pas une preuve de perte nette ni de promotion d'un champion. Garder l'heure d'échange pour indexer et l'heure de réception pour les décisions, y compris les fenêtres d'entrée et de sortie ; refuser une horloge manquante ou incohérente. Refaire la mesure sur les 151 cas en distinguant référence précédente admissible et refus réel, et tester retards, égalités et messages désordonnés. Ne pas traiter la mesure D57 comme une preuve de profit.
+
