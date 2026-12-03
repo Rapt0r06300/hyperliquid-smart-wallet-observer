@@ -94,3 +94,36 @@ def test_un_montant_non_fini_est_refuse_et_non_propage():
                                       "amount": "42"}}], vault="0xaa")[0]
     assert ligne["delta_usd"] == 42.0
     assert ligne["delta_clef"] == "amount"
+
+
+# 3/12/2026 -- 18 632 retraits de vaults au coffre, montant connu pour AUCUN : un retrait de vault ne porte pas `usdc`
+# mais `requestedUsd`, `commission`, `closingCost`, `basis` et `netWithdrawnUsd` (documentation Hyperliquid, abonnement
+# `userNonFundingLedgerUpdates`, type `WsVaultWithdrawal` ; exemple réel dans le ticket ccxt n° 26952).
+RETRAIT_DE_VAULT = {"time": 1736972839974, "hash": "0xcb678fc1", "delta": {
+    "type": "vaultWithdraw", "vault": "0xdfc24b07", "user": "0xa140ba70", "requestedUsd": "1000.50",
+    "commission": "10.00", "closingCost": "5.25", "basis": "950.00", "netWithdrawnUsd": "985.25"}}
+
+
+def test_le_montant_d_un_retrait_de_vault_est_lu_net_et_compte_en_sortie():
+    (ligne,) = VL.parser_ledger([RETRAIT_DE_VAULT], vault="0xdfc24b07")
+    assert ligne["delta_usd"] == -985.25, "ce qui sort vraiment du vault, après commission et frais de fermeture"
+    assert ligne["delta_clef"] == "netWithdrawnUsd" and ligne["est_retrait"] is True and ligne["delta_illisible"] is False
+    assert ligne["contrepartie"] == "0xa140ba70"
+
+
+def test_sans_montant_net_lisible_le_montant_demande_sert_et_reste_une_sortie():
+    delta = {**RETRAIT_DE_VAULT["delta"], "netWithdrawnUsd": "n/a"}
+    (ligne,) = VL.parser_ledger([{**RETRAIT_DE_VAULT, "delta": delta}], vault="0xdfc24b07")
+    assert ligne["delta_usd"] == -1000.5 and ligne["delta_clef"] == "requestedUsd"
+
+
+def test_un_retrait_de_vault_sans_aucun_montant_lisible_le_dit():
+    delta = {**RETRAIT_DE_VAULT["delta"], "netWithdrawnUsd": "n/a", "requestedUsd": None}
+    (ligne,) = VL.parser_ledger([{**RETRAIT_DE_VAULT, "delta": delta}], vault="0xdfc24b07")
+    assert ligne["delta_usd"] is None and ligne["delta_illisible"] is True and ligne["est_retrait"] is True
+
+
+def test_un_depot_dans_un_vault_garde_son_montant_positif():
+    (ligne,) = VL.parser_ledger([{"time": 1, "hash": "0x1", "delta": {"type": "vaultDeposit", "vault": "0xv", "usdc": "50.0"}}],
+                                vault="0xv")
+    assert ligne["delta_usd"] == 50.0 and ligne["delta_clef"] == "usdc" and ligne["est_retrait"] is False

@@ -43,6 +43,15 @@ from hl_observer.backtesting.copy_vault_coffre_vers_labo import (
     _fenetre_apres_signal,
     une_seule_connexion_par_coin,
 )
+from hl_observer.backtesting.copy_vault_labo_allegement import (
+    ReleveDesConnexions,
+)
+from hl_observer.backtesting.copy_vault_labo_allegement import (
+    alleger_carnet as _alleger_carnet,
+)
+from hl_observer.backtesting.copy_vault_labo_allegement import (
+    alleger_metaordre as _alleger_metaordre,
+)
 from hl_observer.backtesting.copy_vault_raccords_l2 import raccord_demande, raccorder_les_connexions
 from hl_observer.backtesting.copy_vault_signal_alignment import MAX_BOOK_AGE_MS
 
@@ -363,6 +372,10 @@ def manifeste_de_provenance_locale(
 
     index_sha = _empreinte(index) if index.exists() else "0" * 64
     inventaire_sha = _source_asset_inventory_sha256(actifs)
+    if sortie is not None:  # 2/12/2026 : un dossier de rejeu garde l'index de SON premier manifeste (une campagne)
+        from hl_observer.backtesting.copy_vault_labo_identite import index_du_rejeu
+
+        index_sha = index_du_rejeu(Path(sortie).parent, inventaire_sha, index_sha)
     digest = _source_selection_digest(index_sha, actifs)
     manifeste = {
         "selection_digest": digest,
@@ -424,6 +437,8 @@ def entrees_de_phase_2(
     causaux_seulement: bool = True,
     max_leaders: int | None = None,
     min_notionnel_leader: float | None = None,
+    connexions_avant_lecture: bool = True,
+    plan_seulement: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Ce que le labo appelle pour sa PHASE 2 : relire au lieu de reconstruire.
 
@@ -514,9 +529,30 @@ def entrees_de_phase_2(
         total_instants = sum(len(v) for v in instants_utiles.values())
         parler(f"Phase 2 : {total_instants} instant(s) de signal -> les carnets hors fenetre "
                f"causale ne sont pas charges")
+    # LE CHOIX DES CONNEXIONS AVANT LA LECTURE (2/12/2026, `copy_vault_labo_allegement`) : un passage qui ne
+    # retient rien releve les connexions, la MEME regle tourne dessus, et la lecture ne garde que ce qu'elle a
+    # choisi (205 588 carnets sur 871 170 ne sont plus charges). Pas avec le raccord L2, qui renomme apres lecture.
+    choix = None
+    if connexions_avant_lecture and not raccord_demande():
+        releve = ReleveDesConnexions()
+        _, coins_lus, _ = charger_tranches_preparees(
+            Path(chemin), coins_utiles=coins_utiles, instants_par_coin=instants_utiles,
+            voir_carnet=releve.voir, sans_metaordres=True)
+        choix = releve.choisir(list(coins_lus))
+        parler(f"Phase 2 : connexions L2 choisies avant la lecture -> "
+               f"{choix[1]['ecartes_connexion_minoritaire']} carnet(s) ne seront pas charges")
+    connexions = choix[0] if choix else None
+    if plan_seulement:      # LE PLAN, sans rien charger (2/12/2026, `copy_vault_labo_budget`) : dimensionner a la memoire
+        if choix is None or leaders_gardes is None:
+            raise RuntimeError("PLAN_SANS_LECTURE_IMPOSSIBLE : il faut le comptage des leaders et le choix des "
+                               "connexions avant la lecture (pas de raccord L2)")
+        return [], {}, {"plan": {"leaders": len(leaders_gardes), "metaordres": retenu,
+                                 "carnets": choix[1]["carnets_gardes"]}}
     metaordres, carnets, audit = charger_tranches_preparees(
         Path(chemin), garder=(lambda o: all(f(o) for f in filtres)) if filtres else None,
-        coins_utiles=coins_utiles, instants_par_coin=instants_utiles)
+        coins_utiles=coins_utiles, instants_par_coin=instants_utiles,
+        voir_carnet=None if not connexions else (
+            lambda coin, carnet: coin not in connexions or carnet.get("connection_id") in connexions[coin]))
     audit["leaders_retenus"] = len(leaders_gardes) if leaders_gardes is not None else None
 
     # UNE SEULE CONNEXION PAR COIN, et ICI, pas en phase 1 : chaque tranche ne voit que les
@@ -533,7 +569,17 @@ def entrees_de_phase_2(
             f"franchi(s), {audit['raccords_l2']['raccords_refuses']} refuse(s) "
             f"(seuil {audit['raccords_l2']['trou_max_ms']} ms)"
         )
-    carnets, audit_connexion = une_seule_connexion_par_coin(carnets)
+    carnets, audit_connexion = une_seule_connexion_par_coin(carnets, copier=False)
+    if choix is not None:
+        # La regle repasse sur ce qui a ete lu : elle ne doit plus rien ecarter, et compter ce qui etait prevu.
+        if (audit_connexion["ecartes_connexion_minoritaire"]
+                or audit_connexion["carnets_gardes"] != choix[1]["carnets_gardes"]):
+            raise RuntimeError(
+                "CHOIX_DES_CONNEXIONS_AVANT_LECTURE_INCOHERENT : "
+                f"{audit_connexion['carnets_gardes']} carnets lus pour {choix[1]['carnets_gardes']} prevus, "
+                f"{audit_connexion['ecartes_connexion_minoritaire']} encore ecartes")
+        audit["carnets"] += choix[1]["ecartes_connexion_minoritaire"]      # « carnets » = retenus par la fenetre
+        audit_connexion = choix[1]
     audit["connexion_unique"] = audit_connexion
     ecartes = audit_connexion["ecartes_connexion_minoritaire"]
     if ecartes:
@@ -615,6 +661,8 @@ def charger_tranches_preparees(
     sans_carnets: bool = False,
     instants_par_coin: Mapping[str, Sequence[int]] | None = None,
     fenetre_ms: int = MAX_BOOK_AGE_MS,
+    voir_carnet: Any = None,
+    sans_metaordres: bool = False,
 ) -> tuple[
     list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]
 ]:
@@ -625,8 +673,16 @@ def charger_tranches_preparees(
     prevu, et un corpus plus petit sans le dire est la meilleure façon de fabriquer un faux
     resultat -- c'est exactement ce que la phase 2 existe pour empecher.
 
-    Les metaordres sont dedupliques sur (coin, signal_ts_ms, side, notional) : deux tranches
-    voisines peuvent se recouvrir, et compter deux fois le meme signal gonflerait le corpus.
+    Les metaordres sont dedupliques sur leur IDENTIFIANT (`metaorder_id`) : deux tranches voisines
+    peuvent se recouvrir, et compter deux fois le meme signal gonflerait le corpus. Jusqu'au 2/12/2026
+    la cle etait (coin, signal_ts_ms, side, notional) ; les vrais metaordres ne portent ni `side` ni
+    `notional_usd`, elle se reduisait donc a (coin, instant de reception) et ecartait 44 726 des 92 317
+    signaux du corpus 19-29/11 (48 %), dont des vaults differents et des sens opposes. L'ancienne cle
+    ne sert plus qu'aux enregistrements sans identifiant.
+
+    `voir_carnet(coin, carnet)` est appele pour chaque carnet que la fenetre causale retient ; s'il
+    rend faux, le carnet n'entre pas en memoire. `sans_metaordres` evite de relire leur ruban quand
+    seul le passage sur les carnets compte (les empreintes des deux rubans restent verifiees).
     """
     dossiers = sorted(p for p in racine.iterdir() if p.is_dir()) if racine.exists() else []
     if not dossiers:
@@ -661,7 +717,7 @@ def charger_tranches_preparees(
                     f"({reel[:12]} au lieu de {str(manifeste.get(cle))[:12]})"
                 )
 
-        for ordre in _flux_jsonl(chemin_meta):
+        for ordre in (() if sans_metaordres else _flux_jsonl(chemin_meta)):
             # LE FILTRE S'APPLIQUE ICI, PAS APRES. Filtrer une fois tout charge ne protege rien :
             # le corpus complet (4 618 095 metaordres, 15,4 Go) passe alors entierement en memoire
             # avant d'etre reduit, et la machine tombe -- mesure du 18/11/2026 : la RAM libre est
@@ -669,7 +725,8 @@ def charger_tranches_preparees(
             # s'applique trop tard est un filtre qui ne sert a rien.
             if garder is not None and not garder(ordre):
                 continue
-            cle_ordre = (
+            identifiant = ordre.get("metaorder_id")
+            cle_ordre = ("metaorder_id", identifiant) if type(identifiant) is str and identifiant else (
                 str(ordre.get("coin")),
                 int(ordre.get("signal_ts_ms", -1)),
                 str(ordre.get("side", "")),
@@ -679,7 +736,7 @@ def charger_tranches_preparees(
                 doublons += 1
                 continue
             vus.add(cle_ordre)
-            metaordres.append(ordre)
+            metaordres.append(_alleger_metaordre(ordre))
 
         for bloc in (() if sans_carnets else _flux_jsonl(chemin_carnets)):
             # `sans_carnets` existe pour le passage de COMPTAGE. Sans lui, ce passage ne retenait
@@ -697,7 +754,10 @@ def charger_tranches_preparees(
             if instants_par_coin is not None and not instants:
                 continue
             if instants is None:
-                carnets.setdefault(coin, []).extend(bloc["carnets"])
+                retenus = carnets.setdefault(coin, [])
+                for carnet in bloc["carnets"]:
+                    if voir_carnet is None or voir_carnet(coin, carnet):
+                        retenus.append(_alleger_carnet(carnet))
                 continue
             # LA FENETRE CAUSALE AU CHARGEMENT. Meme reduits a 52 coins, les carnets de ces coins
             # pesaient 17,24 Go en memoire. Or l'alignement ne lit qu'un carnet dans les
@@ -712,8 +772,9 @@ def charger_tranches_preparees(
                 # Des DEUX cotes : le replay cherche une reference avant le signal, une entree
                 # apres le delai de copie, et une sortie apres l'horizon.
                 i = bisect.bisect_left(instants, ts - apres)
-                if i < len(instants) and instants[i] - ts <= fenetre_ms:
-                    retenus.append(carnet)
+                if i < len(instants) and instants[i] - ts <= fenetre_ms and (
+                        voir_carnet is None or voir_carnet(coin, carnet)):
+                    retenus.append(_alleger_carnet(carnet))
 
         manifestes.append(manifeste)
 

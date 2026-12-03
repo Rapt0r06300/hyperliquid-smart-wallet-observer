@@ -29,7 +29,7 @@ echo ================================================================
 echo   ALINA SMART FLOW - COPY-VAULT LAB
 echo   Double clic : shards SAFE locaux, replays/backtests en continu
 echo   Arret propre : CTRL+C dans cette fenetre
-echo   Modes : safe (continu) / once (un passage) / tranches / tranches-plan / copiabilite / tests / preflight / research / legacy
+echo   Modes : safe (continu) / once (un passage) / autonome (il gere tout seul) / deux-phases (rejeu complet, reprise automatique) / tranches / tranches-plan / copiabilite / tests / preflight / research / legacy
 echo   tranches : le meme moteur, tranche par tranche - peu de memoire, tourne a cote des collecteurs, reprend par son journal
 echo   copiabilite : que reste-t-il au copieur apres observation et couts ? [coffre LOCAL, exploratoire]
 echo   PAPER / READ-ONLY - aucun ordre, aucune collecte
@@ -57,6 +57,8 @@ if not defined ALINA_LAB_PYTHON (
 rem --- GARDE MEMOIRE (1/12/2026). Mesure : en mode once, a cote des collecteurs, la premiere etude a pris 4,65 Go
 rem     en 45 s et la memoire libre de la machine est tombee a 0,0 Go. Le garde surveille CETTE fenetre : sous son
 rem     seuil de memoire libre, il arrete l'etape lourde du labo, jamais autre chose, et le lanceur le dit a la fin.
+rem     2/12/2026, mode autonome : le garde s'ADAPTE (pause et memoire rendue au lieu d'un arret), ses seuils suivent la RAM.
+if /I "%ALINA_LAB_MODE%"=="autonome" set "ALINA_LAB_GARDE_ADAPTE=1"
 set "ALINA_LAB_GARDE_MARQUEUR=%TEMP%\alina_lab_garde_%RANDOM%%RANDOM%.txt"
 call "%~dp0tools\garde_memoire_labo.cmd" "%ALINA_LAB_GARDE_MARQUEUR%"
 
@@ -154,12 +156,20 @@ if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
 set "STEP_RC=!ERRORLEVEL!"
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" RESULT lab-step "copiabilite-plan" "!STEP_RC!"
 if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
+) else if /I "%ALINA_LAB_MODE%"=="deux-phases" (
+  call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "two-phase-replay" ""
+  call :two_phase_replay
 ) else if /I "%ALINA_LAB_MODE%"=="tranches" (
   call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "sliced-replay" ""
   call :sliced_replay
 ) else if /I "%ALINA_LAB_MODE%"=="tranches-plan" (
   call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "sliced-replay-plan-only" ""
   call :sliced_replay --plan-seulement
+) else if /I "%ALINA_LAB_MODE%"=="autonome" (
+  rem PILOTE AUTONOME - 2/12/2026 : il enchaine seul les lots du moteur, les juges des tests en avant et la
+  rem preparation d un corpus neuf quand le coffre a fini ; il dit ou il en est dans runtime\labo_autonome.
+  call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "autonomous-pilot" ""
+  "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_autonome.py" "%~dp0."
 ) else if /I "%ALINA_LAB_MODE%"=="safe" (
   call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-mode "safe-research" ""
   rem Etude consultative : son resultat est journalise sans masquer le resultat du moteur principal.
@@ -170,7 +180,7 @@ if not "!STEP_RC!"=="0" (set "RC=!STEP_RC!" & goto :done)
   call :optional_copiability
   "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\alina_quant_lab_console.py" --safe-research --once
 ) else (
-  echo [ERREUR] Mode inconnu: %ALINA_LAB_MODE% [safe, once, tranches, tranches-plan, copiabilite, tests, preflight, research, legacy]
+  echo [ERREUR] Mode inconnu: %ALINA_LAB_MODE% [safe, once, autonome, deux-phases, tranches, tranches-plan, copiabilite, tests, preflight, research, legacy]
   set "RC=2"
   goto :done
 )
@@ -200,6 +210,60 @@ call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" STEP lab-step "
 set "OPTIONAL_RC=%ERRORLEVEL%"
 call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" RESULT lab-step "optional-copiability-study" "%OPTIONAL_RC%"
 exit /b %OPTIONAL_RC%
+
+:two_phase_replay
+rem REJEU COPY-VAULT EN DEUX PHASES (1/12/2026). Le seul chemin du labo qui rend un verdict a cote des collecteurs :
+rem preparer les tranches depuis le coffre (phase 1), puis explorer UNE fois l'ensemble (phase 2).
+rem   - Le dossier du rejeu est choisi par l'outil : le plus recent sans resultat et de la meme demande, sinon un neuf.
+rem   - ALINA_LAB_2P_DEPUIS=AAAA-MM-JJ : ne rejouer qu'a partir de ce jour UTC (corpus de replication).
+rem   - ALINA_LAB_2P_NEUF=1 : toujours un dossier neuf (2/12/2026 : quand le coffre s'est rempli depuis le dernier
+rem     rejeu, reprendre l'ancien dossier reprendrait aussi son ancien plan de tranches).
+rem   - Quand la memoire manque, le garde arrete l'etape (code 15) ou l'outil s'arrete seul (code 3) : on ATTEND que
+rem     la memoire revienne et on REPREND, sans rien demander. Les collecteurs passent d'abord.
+rem   - Le dossier est lu dans un fichier : un for /f couperait le chemin de python.exe au premier espace.
+set "ALINA_LAB_2P_FICHIER=%TEMP%\alina_lab_2p_%RANDOM%%RANDOM%.txt"
+set "ALINA_LAB_2P_OPTION_NEUF="
+if "%ALINA_LAB_2P_NEUF%"=="1" set "ALINA_LAB_2P_OPTION_NEUF=--neuf"
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --dossier-du-rejeu "%ALINA_LAB_2P_FICHIER%" --depuis-utc "%ALINA_LAB_2P_DEPUIS%" %ALINA_LAB_2P_OPTION_NEUF%
+if errorlevel 1 exit /b 2
+set "ALINA_LAB_2P="
+set /p ALINA_LAB_2P=<"%ALINA_LAB_2P_FICHIER%"
+del /f /q "%ALINA_LAB_2P_FICHIER%" >nul 2>nul
+if not defined ALINA_LAB_2P exit /b 2
+echo   Dossier du rejeu : %ALINA_LAB_2P%
+set /a ALINA_LAB_2P_TOURS=0
+:two_phase_prepare
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 4.5
+if not exist "%ALINA_LAB_2P%\plan_tranches.json" "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\conduire_labo_par_tranches.py" "%~dp0." --depuis-le-coffre --depuis-utc "%ALINA_LAB_2P_DEPUIS%" --sortie "%ALINA_LAB_2P%\plan_tranches.json"
+if not exist "%ALINA_LAB_2P%\plan_tranches.json" (
+  echo [MORE_DATA] Plan de tranches indisponible : rien a rejouer.
+  exit /b 3
+)
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 1 --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --journal "%ALINA_LAB_2P%\phase1.log"
+set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
+if "%ALINA_LAB_2P_RC%"=="0" goto :two_phase_explore
+if not "%ALINA_LAB_2P_RC%"=="3" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
+set /a ALINA_LAB_2P_TOURS+=1
+if %ALINA_LAB_2P_TOURS% GEQ 400 (
+  echo [MORE_DATA] Preparation interrompue 400 fois par manque de memoire : abandon. Rien n'est perdu, relancer plus tard.
+  exit /b 3
+)
+echo [PAUSE MEMOIRE] Preparation interrompue pour proteger les collecteurs. Reprise automatique des que la memoire revient.
+goto :two_phase_prepare
+:two_phase_explore
+set /a ALINA_LAB_2P_ESSAIS=0
+:two_phase_explore_tour
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 6.0
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
+set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
+if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
+set /a ALINA_LAB_2P_ESSAIS+=1
+if %ALINA_LAB_2P_ESSAIS% GEQ 3 (
+  echo [MORE_DATA] Exploration arretee 3 fois par le garde memoire : le corpus ne tient pas a cote des collecteurs.
+  exit /b 3
+)
+echo [PAUSE MEMOIRE] Exploration interrompue pour proteger les collecteurs. Nouvel essai des que la memoire revient.
+goto :two_phase_explore_tour
 
 :sliced_replay
 rem --- REJEU PAR TRANCHES - 1/12/2026. Le mode once charge tout le corpus d'un bloc, 16 Go de pic : a cote des

@@ -149,10 +149,16 @@ def test_le_certificateur_ANNONCE_le_plan_apres_un_scellement_reussi():
     assert "PLAN DU PROCHAIN REJEU DU LABO" in texte
     assert "conduire_labo_par_tranches.py" in texte and "--depuis-le-coffre" in texte
     # l'étape est DANS la branche de succès du scellement, pas avant ni après la sortie
-    debut = texte.index('if "%RC%"=="0" (')
-    fin = texte.index(") else (", debut)
-    assert "conduire_labo_par_tranches.py" in texte[debut:fin], (
+    # 2/12/2026 : depuis la fusion du rattrapage (1/12) la branche de succès contient un « ) else ( » INTÉRIEUR (le
+    # message du rattrapage) ; chercher le premier « ) else ( » venu coupait la branche avant le plan. La branche de
+    # succès va jusqu'au « ) else ( » de DÉBUT DE LIGNE, celui qui lui répond.
+    lignes = texte.splitlines()
+    debut = next(i for i, x in enumerate(lignes) if x.startswith('if "%RC%"=="0" ('))
+    fin = next(i for i, x in enumerate(lignes) if i > debut and x.startswith(") else ("))
+    succes = " ".join(lignes[debut:fin])
+    assert "conduire_labo_par_tranches.py" in succes, (
         "le plan ne doit s'annoncer qu'après un scellement réussi")
+    assert "conduire_labo_par_tranches.py" not in " ".join(lignes[fin:]), "jamais dans la branche d'échec ni après"
 
 
 def test_le_plan_ne_fait_JAMAIS_echouer_la_certification():

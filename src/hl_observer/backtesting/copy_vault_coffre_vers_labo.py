@@ -81,6 +81,8 @@ def copiable_par_la_politique(metaordre: Mapping[str, Any]) -> bool:
 
 def une_seule_connexion_par_coin(
     carnets: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    copier: bool = True,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Ne laisser au replay, pour chaque coin, que l'observateur le plus continu.
 
@@ -97,6 +99,10 @@ def une_seule_connexion_par_coin(
     COMPTE ce qu'on ecarte. Ce filtre s'applique APRES la lecture, ce qui serait un defaut s'il
     portait sur un volume non borne -- ce n'est pas le cas : `carnets_du_coffre` a deja limite a un
     carnet par ancre, par cote et par connexion.
+
+    `copier=False` rend les carnets D'ORIGINE au lieu de copies (mesure du 2/12/2026 : 0,55 Go de copies
+    pour 665 582 carnets, alors que la phase 2 jette l'original aussitot). A ne demander que si l'appelant
+    ne garde pas l'entree : la selection et l'audit sont identiques dans les deux cas.
     """
     gardes: dict[str, list[dict[str, Any]]] = {}
     ecartes = 0
@@ -104,10 +110,10 @@ def une_seule_connexion_par_coin(
     for coin, liste in carnets.items():
         groupes: dict[Any, list[dict[str, Any]]] = {}
         for brut in liste:
-            groupes.setdefault(brut.get("connection_id"), []).append(dict(brut))
+            groupes.setdefault(brut.get("connection_id"), []).append(dict(brut) if copier else brut)
         if len(groupes) <= 1:
             coins_mono += 1
-            gardes[str(coin)] = [dict(x) for x in liste]
+            gardes[str(coin)] = [dict(x) for x in liste] if copier else list(liste)
             continue
         # PLUSIEURS CONNEXIONS, MAIS JAMAIS DEUX EN MEME TEMPS.
         #
@@ -135,7 +141,7 @@ def une_seule_connexion_par_coin(
             if any(debut <= f and d <= fin for d, f in pris):
                 continue        # recouvrement : cette connexion ferait un melange
             pris.append((debut, fin))
-            retenus_du_coin.extend(dict(x) for x in groupe)
+            retenus_du_coin.extend((dict(x) for x in groupe) if copier else groupe)
         retenus_du_coin.sort(key=lambda x: int(x["ts_ms"]))
         ecartes += len(liste) - len(retenus_du_coin)
         gardes[str(coin)] = retenus_du_coin

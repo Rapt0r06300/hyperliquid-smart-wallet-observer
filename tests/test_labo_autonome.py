@@ -1,0 +1,792 @@
+"""Le pilote du labo : il decide SEUL de la suite, apprend de ses essais et ne s'arrete jamais sur une question.
+
+DEMANDE DE FLORENT (2/12/2026) : « Ameliore a bloc le labo il doit tout gerer seul il doit etre autonome et
+s'ameliorer tout seul », puis « et il doit nous amener vers un pnl ultra positif ». Jusque-la c'est moi qui lancais
+chaque lot du moteur, relancais apres huit lots, passais les juges, relisais les dates des tests en avant et preparais
+un corpus neuf quand le coffre avait fini de se remplir.
+
+CE QUE LE PILOTE FAIT, tour apres tour, avec les outils du labo (meme moteur, meme registre, memes juges) :
+  1. il laisse passer une poussee GitHub et tout autre calcul du labo deja ouvert (il attend) ;
+  2. une fois par jour il passe les juges des tests en avant (chacun repond « trop tot » tant que ses jours manquent) ;
+  3. quand le coffre a fini de se remplir et contient au moins deux jours neufs, il prepare un corpus neuf ;
+  4. il lance un lot du moteur sur le corpus courant, puis le juge pre-enregistre des durees longues ;
+  5. il APPREND : un corpus qui ne donne aucun essai en gain apres quatre lots est ferme (il n'y brule plus d'essais),
+     sauf tant que l'hypothese pre-enregistree peut encore y etre jugee ; il mesure le poids et la duree de ses lots ;
+  6. il ecrit ou il en est, en clair et en dollars, sans jamais presenter une perte comme un gain.
+
+Ce qui est verifie ici : la DECISION (pure), l'apprentissage, la conduite d'un tour avec de faux outils, et le bilan.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import labo_autonome as pilote  # noqa: E402
+
+AUJOURD_HUI = "2026-12-02"
+
+
+def _expl(lots: int = 1, *, positifs: int = 0, meilleur: float | None = -0.3, verdict: str | None = "TROP_PEU_D_ESSAIS",
+          jours: int | None = 5, ouverte: bool = True, echecs: int = 0, prometteurs: int = 0) -> dict:
+    fiche = None if meilleur is None else {"numero": 149336, "usd_par_jour": meilleur, "estimation_prudente": None,
+                                           "trades": 30, "jours": 5, "duree_ms": 180_000, "mise_usd": 70.0}
+    return {"corpus": "runtime/rejeu/phase1", "espace": "runtime/rejeu", "du": "19/11", "au": "29/11",
+            "selection_min_usd": 3000.0, "lots": lots, "essais": 64 * lots, "comptes": 58 * lots, "positifs": positifs,
+            "prometteurs": prometteurs,
+            "meilleur": fiche, "jours_actifs_max": jours, "verdict_R": verdict, "essais_R": 2 * lots,
+            "ouverte": ouverte, "raison": None, "echecs_de_suite": echecs, "duree_lot_s": 1260.0, "poids_go": 1.6}
+
+
+def _etat(exploration: dict | None = None, *, juges_le: str | None = AUJOURD_HUI, preparation: dict | None = None) -> dict:
+    return {"jugements_en_avant_le": juges_le, "exploration": exploration, "preparation": preparation, "historique": []}
+
+
+def _contexte(**change) -> dict:
+    base = {"aujourd_hui": AUJOURD_HUI, "poussee_en_cours": False, "autre_moteur": False, "coffre_en_remplissage": False,
+            "jours_neufs": 0.0, "memoire_libre_go": 6.0, "memoire_requise_go": 3.2}
+    return {**base, **change}
+
+
+# ---------------------------------------------------------------------------------------------- les priorites
+def test_une_poussee_github_passe_d_abord() -> None:
+    action = pilote.prochaine_action(_etat(_expl()), _contexte(poussee_en_cours=True))
+    assert action["action"] == "ATTENDRE" and "pouss" in action["pourquoi"].lower()
+
+
+def test_un_autre_calcul_du_labo_deja_ouvert_n_est_jamais_double() -> None:
+    action = pilote.prochaine_action(_etat(_expl()), _contexte(autre_moteur=True))
+    assert action["action"] == "ATTENDRE" and "autre" in action["pourquoi"]
+
+
+def test_les_juges_des_tests_en_avant_passent_une_fois_par_jour() -> None:
+    assert pilote.prochaine_action(_etat(_expl(), juges_le="2026-12-01"), _contexte())["action"] == "JUGER_EN_AVANT"
+    assert pilote.prochaine_action(_etat(_expl()), _contexte())["action"] == "EXPLORER"
+
+
+def test_un_corpus_neuf_est_prepare_quand_le_coffre_a_fini_et_porte_deux_jours_de_plus() -> None:
+    assert pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4))["action"] == "PREPARER_CORPUS"
+    assert pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=1.9))["action"] == "EXPLORER", "trop peu de jours neufs"
+    pendant = pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
+    assert pendant["action"] == "EXPLORER", "le coffre se remplit encore : ses derniers jours ne sont pas complets"
+    ferme = pilote.prochaine_action(_etat(_expl(ouverte=False)), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
+    assert ferme["action"] == "ATTENDRE" and "coffre" in ferme["pourquoi"]
+
+
+def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_deja_scelle() -> None:
+    """MESURE du 2/12/2026 a 17:40. Le certificateur avancait d'un fichier toutes les cinq a six minutes (gros fichiers
+    « bbo », 1 604 restants) : des jours de remplissage, pendant lesquels le pilote attendait. Or la preparation d'un
+    corpus ne lit pas ces fichiers : sur une tranche reelle, les 2 496 carnets gardes viennent tous de ``book_l2`` ;
+    ``bbo``, ``micro_bbo``, ``micro_l2`` et ``venue_book`` sont abandonnees apres 200 lignes (aucun champ de carnet).
+    Quand les familles que le corpus lit n'ont plus ete scellees depuis trente minutes, le corpus se prepare."""
+    ferme = _etat(_expl(4, ouverte=False))
+    pret = _contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_utile_stable=True)
+    assert pilote.prochaine_action(ferme, pret)["action"] == "PREPARER_CORPUS"
+    assert pilote.prochaine_action(_etat(_expl()), pret)["action"] == "PREPARER_CORPUS", "des jours neufs passent avant un lot de plus"
+    pas_pret = _contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_utile_stable=False)
+    assert pilote.prochaine_action(ferme, pas_pret)["action"] == "ATTENDRE"
+    assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True, coffre_utile_stable=True))[
+        "action"] == "PREPARER_CORPUS"
+
+
+def test_le_dernier_scellement_utile_se_lit_sur_les_fichiers_des_trois_familles_que_le_corpus_lit(tmp_path: Path) -> None:
+    import os
+
+    assert pilote.dernier_scellement_utile(tmp_path) is None, "pas d'index : rien n'est suppose"
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    shards, instants = [], {"fills_forward": 1_000.0, "position": 2_000.0, "book_l2": 3_000.0, "bbo": 9_000.0}
+    for famille, instant in instants.items():
+        relatif = f"runtime/coffre_certifie/local/shards/{famille}/a.jsonl.gz"
+        (tmp_path / relatif).parent.mkdir(parents=True)
+        (tmp_path / relatif).write_bytes(b"x")
+        os.utime(tmp_path / relatif, (instant, instant))
+        shards.append({"famille": famille, "shard": relatif})
+    shards.append({"famille": "book_l2", "shard": "runtime/coffre_certifie/local/shards/book_l2/absent.jsonl.gz"})
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": shards}), encoding="utf-8")
+    assert pilote.dernier_scellement_utile(tmp_path) == 3_000.0, "le plus recent des trois familles ; « bbo » ne compte pas"
+    (coffre / "LOCAL_INDEX.json").write_text("{en cours d'ecriture", encoding="utf-8")
+    assert pilote.dernier_scellement_utile(tmp_path) is None, "index illisible un instant : on ne conclut rien"
+
+
+def test_le_coffre_utile_est_stable_apres_trente_minutes_sans_scellement() -> None:
+    assert pilote.coffre_utile_stable(1_000.0, 1_000.0 + 1_800.0) is True
+    assert pilote.coffre_utile_stable(1_000.0, 1_000.0 + 1_799.0) is False, "le certificateur vient d'y ecrire : on attend"
+    assert pilote.coffre_utile_stable(None, 5_000.0) is False, "instant inconnu : jamais stable par defaut"
+
+
+def test_sans_aucun_corpus_le_pilote_en_prepare_un_des_que_le_coffre_est_au_repos() -> None:
+    assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None))["action"] == "PREPARER_CORPUS"
+    attente = pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True))
+    assert attente["action"] == "ATTENDRE" and "coffre" in attente["pourquoi"]
+
+
+def test_une_preparation_commencee_est_reprise_avant_toute_exploration() -> None:
+    etat = _etat(_expl(), preparation={"dossier": "runtime/labo_deux_phases_x", "depuis_utc": "2026-11-19", "echecs": 0})
+    action = pilote.prochaine_action(etat, _contexte())
+    assert action["action"] == "PREPARER_CORPUS" and action["dossier"] == "runtime/labo_deux_phases_x"
+
+
+def test_le_pilote_attend_la_memoire_au_lieu_de_lancer_un_calcul_qui_generait_les_collecteurs() -> None:
+    action = pilote.prochaine_action(_etat(_expl()), _contexte(memoire_libre_go=2.1, memoire_requise_go=3.2))
+    assert action["action"] == "ATTENDRE" and "2,1 Go" in action["pourquoi"] and "3,2 Go" in action["pourquoi"]
+    juges = pilote.prochaine_action(_etat(_expl(), juges_le=None), _contexte(memoire_libre_go=2.1))
+    assert juges["action"] == "JUGER_EN_AVANT", "les juges sont legers : ils n'attendent pas la memoire"
+
+
+def test_quand_tout_est_explore_le_pilote_attend_des_jours_neufs_sans_s_arreter() -> None:
+    action = pilote.prochaine_action(_etat(_expl(4, ouverte=False)), _contexte())
+    assert action["action"] == "ATTENDRE" and "jours neufs" in action["pourquoi"]
+
+
+def test_le_pilote_ne_prepare_pas_de_corpus_quand_le_disque_est_presque_plein() -> None:
+    """Un corpus pese environ 1 Go pour dix jours (mesure du 2/12/2026) et rien n'est jamais efface : sous 20 Go
+    libres, le pilote continue ce qu'il peut faire sans ecrire de corpus, et le dit."""
+    ouvert = pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, disque_libre_go=12.0))
+    assert ouvert["action"] == "EXPLORER"
+    ferme = pilote.prochaine_action(_etat(_expl(4, ouverte=False)), _contexte(jours_neufs=2.4, disque_libre_go=12.0))
+    assert ferme["action"] == "ATTENDRE" and "disque" in ferme["pourquoi"] and "12,0 Go" in ferme["pourquoi"]
+    reprise = pilote.prochaine_action(_etat(_expl(), preparation={"dossier": "x", "depuis_utc": "", "echecs": 0}),
+                                      _contexte(disque_libre_go=12.0))
+    assert reprise["action"] == "ATTENDRE" and "disque" in reprise["pourquoi"]
+    assert pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, disque_libre_go=300.0))["action"] == "PREPARER_CORPUS"
+
+
+# ---------------------------------------------------------------------------------------------- l'apprentissage
+def test_un_corpus_sans_aucun_essai_en_gain_apres_quatre_lots_est_ferme() -> None:
+    """Le corpus du 2/12 n'offre que 5 jours actifs : l'hypothese (6 jours exiges) ne peut pas y etre jugee."""
+    assert pilote.juger_l_exploration(_expl(3)) == (True, None)
+    ouverte, raison = pilote.juger_l_exploration(_expl(4))
+    assert ouverte is False and "aucun essai en gain sur 256 essais" in raison
+    assert "5 jours actifs" in raison and "6" in raison, "la raison dit pourquoi l'hypothese n'y est pas jugeable"
+
+
+def test_tant_que_l_hypothese_peut_etre_jugee_le_corpus_reste_ouvert() -> None:
+    """30 essais dans sa region, deux par lot environ : une quinzaine de lots sur un corpus d'au moins 6 jours actifs."""
+    assert pilote.juger_l_exploration(_expl(6, jours=7)) == (True, None)
+    ouverte, raison = pilote.juger_l_exploration(_expl(16, jours=7, verdict="NON_REPLIQUEE"))
+    assert ouverte is False and "NON_REPLIQUEE" in raison
+    ouverte, raison = pilote.juger_l_exploration(_expl(20, jours=7))
+    assert ouverte is False and "20 lots" in raison, "une borne, meme sans verdict"
+
+
+def test_un_essai_solide_garde_le_corpus_ouvert_jusqu_a_la_borne() -> None:
+    """Solide = meme l'estimation prudente du moteur est en gain."""
+    assert pilote.juger_l_exploration(_expl(12, positifs=2, prometteurs=1, meilleur=0.4)) == (True, None)
+    ouverte, raison = pilote.juger_l_exploration(_expl(40, positifs=3, prometteurs=1, meilleur=0.4))
+    assert ouverte is False and "40 lots" in raison
+
+
+def test_un_gain_d_un_demi_centime_sans_estimation_prudente_positive_ne_garde_pas_le_corpus_ouvert() -> None:
+    """Le cas reel du 2/12/2026 a 14:11 : essai n° 149493, +0,005 USD par jour en moyenne, estimation prudente -0,95.
+    Le meilleur de 128 essais sans effet tombe pres de zero par hasard : ce n'est pas une raison de bruler 36 lots de
+    plus, que la correction pour essais multiples ferait payer au corpus suivant."""
+    assert pilote.juger_l_exploration(_expl(3, positifs=1, meilleur=0.0047)) == (True, None), "avant quatre lots, on continue"
+    ouverte, raison = pilote.juger_l_exploration(_expl(4, positifs=1, meilleur=0.0047))
+    assert ouverte is False and "1 essai en gain en moyenne sur 256" in raison and "estimation prudente" in raison
+
+
+def test_trois_echecs_de_suite_ferment_l_exploration_au_lieu_de_tourner_a_vide() -> None:
+    ouverte, raison = pilote.juger_l_exploration(_expl(1, echecs=3))
+    assert ouverte is False and "chec" in raison
+
+
+def test_apres_un_lot_le_pilote_retient_ce_qu_il_a_mesure() -> None:
+    avant = _expl(1)
+    stats = {"essais": 128, "comptes": 116, "positifs": 1, "prometteurs": 1, "jours_actifs_max": 5,
+             "meilleur": {"numero": 149400, "usd_par_jour": -0.12, "estimation_prudente": None, "trades": 44, "jours": 5,
+                          "duree_ms": 900_000, "mise_usd": 60.0}}
+    apres = pilote.apprendre_du_lot(avant, code=0, stats=stats, jugement={"verdict": "TROP_PEU_D_ESSAIS", "essais_R": 4},
+                                    duree_s=1300.0, pic_go=1.9)
+    assert apres["lots"] == 2 and apres["essais"] == 128 and apres["meilleur"]["usd_par_jour"] == -0.12
+    assert apres["positifs"] == 1 and apres["prometteurs"] == 1
+    assert apres["echecs_de_suite"] == 0 and apres["essais_R"] == 4 and apres["ouverte"] is True
+    assert apres["poids_go"] == 1.9, "le pic mesure remplace l'estimation"
+    assert 1260.0 < apres["duree_lot_s"] < 1300.0, "moyenne glissante de la duree d'un lot"
+    assert avant["lots"] == 1, "l'etat d'avant n'est pas modifie"
+
+
+def test_un_lot_qui_echoue_ou_n_ajoute_rien_compte_comme_un_echec() -> None:
+    rate = pilote.apprendre_du_lot(_expl(1), code=2, stats=None, jugement=None, duree_s=4.0, pic_go=0.1)
+    assert rate["lots"] == 1 and rate["echecs_de_suite"] == 1 and rate["poids_go"] == 1.6
+    stats = {"essais": 64, "comptes": 58, "positifs": 0, "jours_actifs_max": 5, "meilleur": _expl(1)["meilleur"]}
+    vide = pilote.apprendre_du_lot(_expl(1, echecs=2), code=0, stats=stats, jugement=None, duree_s=30.0, pic_go=0.5)
+    assert vide["echecs_de_suite"] == 3 and vide["ouverte"] is False and "chec" in vide["raison"]
+
+
+# ---------------------------------------------------------------------------------------------- ce qu'il observe
+def test_il_reconnait_une_poussee_le_certificateur_et_un_autre_moteur_sans_confondre_avec_un_terminal() -> None:
+    """Le 2/12 mes propres terminaux contenaient « labo_deux_phases.py » dans leur ligne de commande (texte d'un script) :
+    seul un vrai Python qui execute l'outil compte."""
+    processus = [
+        {"pid": 1, "nom": "bash.exe", "commande": "bash -c grep labo_deux_phases.py sceller_coffre_local.py POUSSER-GITHUB"},
+        {"pid": 2, "nom": "python.exe", "commande": r"python.exe tools\sceller_coffre_local.py --root . --tout"},
+        {"pid": 3, "nom": "python.exe", "commande": r"python.exe -X utf8 tools\labo_deux_phases.py . --phase 2"},
+        {"pid": 4, "nom": "git.exe", "commande": "git fsmonitor--daemon run --detach"},
+        {"pid": 5, "nom": "python.exe", "commande": r"python.exe tools\labo_deux_phases.py . --phase 2"},
+    ]
+    vu = pilote.classer_les_processus(processus, les_miens={5})
+    assert vu == {"poussee_en_cours": False, "coffre_en_remplissage": True, "autre_moteur": True}
+    seul = pilote.classer_les_processus([processus[0], processus[3], processus[4]], les_miens={5})
+    assert seul == {"poussee_en_cours": False, "coffre_en_remplissage": False, "autre_moteur": False}
+    pousse = pilote.classer_les_processus([
+        {"pid": 9, "nom": "cmd.exe", "commande": r'cmd /c ""C:\x\POUSSER-GITHUB.cmd""'},
+        {"pid": 10, "nom": "python.exe", "commande": r"python.exe tools\alina_git_code_sync.py --push"}], les_miens=set())
+    assert pousse["poussee_en_cours"] is True
+
+
+def test_un_python_qui_cite_seulement_le_nom_d_un_outil_dans_son_code_n_est_pas_cet_outil() -> None:
+    """Le 2/12/2026 une commande de controle (« python -c ... 'labo_deux_phases.py' ... ») suffisait a faire attendre le
+    pilote une minute. Ce qui compte, c'est le SCRIPT EXECUTE : un argument dont le nom de fichier est celui de l'outil."""
+    controle = {"pid": 7, "nom": "python.exe", "commande": "python.exe -c print('labo_deux_phases.py sceller_coffre_local.py')",
+                "arguments": ["python.exe", "-c", "print('labo_deux_phases.py sceller_coffre_local.py alina_git_code_sync.py')"]}
+    assert pilote.classer_les_processus([controle], les_miens=set()) == {
+        "poussee_en_cours": False, "coffre_en_remplissage": False, "autre_moteur": False}
+    vrai = {"pid": 8, "nom": "python.exe", "commande": "x",
+            "arguments": ["python.exe", "-X", "utf8", r"C:\Users\flo\Desktop\Projet invest\tools\labo_deux_phases.py", "."]}
+    assert pilote.classer_les_processus([vrai], les_miens=set())["autre_moteur"] is True, "un chemin avec des espaces reste reconnu"
+
+
+def test_la_fraicheur_des_donnees_se_lit_dans_le_coffre_sans_rien_supposer(tmp_path: Path) -> None:
+    """Les tests en avant se jugent sur le coffre et, pour le portage, sur les prix externes. Le labo ne peut ni sceller ni
+    telecharger a la place de Florent : il dit jusqu'ou vont les donnees, pour que la date d'un verdict ne surprenne pas."""
+    assert pilote.fraicheur_des_donnees(tmp_path) == {"coffre_jusqu_au": None, "externe_jusqu_au": None}
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True)
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [
+        {"famille": "fills_forward", "ts_max_ms": 1_796_169_540_000}, {"famille": "book_l2", "ts_max_ms": 1_796_166_000_000},
+        {"famille": "position", "ts_max_ms": 1_796_166_000_000}, {"famille": "bbo", "ts_max_ms": 1_799_999_999_000}]}), encoding="utf-8")
+    for marche in ("hyperliquid_spot", "hyperliquid_futures"):
+        dossier = coffre / "externe" / "cryptohftdata" / marche / "mark_price"
+        dossier.mkdir(parents=True)
+        for jour in ("2026-11-28", "2026-11-29"):
+            (dossier / f"{jour}.parquet").write_bytes(b"x")
+        (dossier / "2026-11-29.manifeste.json.gz").write_bytes(b"x")
+    (coffre / "externe" / "cryptohftdata" / "hyperliquid_futures" / "mark_price" / "2026-11-30.parquet").write_bytes(b"x")
+    vu = pilote.fraicheur_des_donnees(tmp_path)
+    assert vu["coffre_jusqu_au"] == "2026-12-01", "la famille utile la MOINS avancee decide ; « bbo » ne compte pas"
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [
+        {"famille": "fills_forward", "ts_max_ms": 1_796_169_540_000}, {"famille": "book_l2", "ts_max_ms": 1_796_166_000_000},
+        {"famille": "position", "ts_max_ms": 1_796_000_000_000}]}), encoding="utf-8")
+    assert pilote.fraicheur_des_donnees(tmp_path)["coffre_jusqu_au"] == "2026-11-30", "les positions s'arretent la veille : c'est elles qui decident"
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [{"famille": "fills_forward", "ts_max_ms": 1_796_169_540_000}]}), encoding="utf-8")
+    assert pilote.fraicheur_des_donnees(tmp_path)["coffre_jusqu_au"] is None, "une famille utile absente : la fraicheur n'est pas affirmee"
+    assert vu["externe_jusqu_au"] == "2026-11-29", "le marche le moins avance decide : il faut les deux jambes"
+
+
+def test_le_bilan_dit_ce_qui_depend_de_florent_quand_les_donnees_ont_du_retard() -> None:
+    etat = _etat(_expl(2))
+    retard = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="18:00", candidats=[],
+                                   contexte=_contexte(aujourd_hui="2026-12-05", coffre_jusqu_au="2026-12-01", externe_jusqu_au="2026-11-29"))
+    assert "CE QUI DÉPEND DE TOI" in retard
+    assert "Le coffre s'arrête au 1/12" in retard and "4 jours" in retard and "certificateur" in retard
+    assert "Les prix externes s'arrêtent au 29/11" in retard and "téléchargement" in retard
+    a_jour = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="18:00", candidats=[],
+                                   contexte=_contexte(aujourd_hui="2026-12-02", coffre_jusqu_au="2026-12-01", externe_jusqu_au="2026-12-01"))
+    assert "CE QUI DÉPEND DE TOI" not in a_jour, "un jour de retard est normal : rien a signaler"
+    inconnu = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="18:00", candidats=[], contexte=_contexte())
+    assert "CE QUI DÉPEND DE TOI" not in inconnu, "fraicheur inconnue : rien n'est affirme"
+
+
+def test_l_avancement_du_certificateur_se_lit_dans_son_propre_fichier(tmp_path: Path) -> None:
+    suivi = tmp_path / "runtime" / "coffre_certifie" / "SUIVI_COFFRE.json"
+    assert pilote.avancement_du_coffre(tmp_path) is None, "pas de fichier : rien n'est suppose"
+    suivi.parent.mkdir(parents=True)
+    suivi.write_text(json.dumps({"active": True, "termine": False, "pct": 89.9}), encoding="utf-8")
+    assert pilote.avancement_du_coffre(tmp_path) == 89.9
+    suivi.write_text(json.dumps({"active": False, "termine": True, "pct": 100.0}), encoding="utf-8")
+    assert pilote.avancement_du_coffre(tmp_path) is None, "un passage termine n'est pas un remplissage en cours"
+    suivi.write_text("{illisible", encoding="utf-8")
+    assert pilote.avancement_du_coffre(tmp_path) is None
+
+
+def test_les_jours_neufs_se_lisent_sur_deux_plans_du_coffre() -> None:
+    ancien = {"couverture": {"dernier_ms": 1_795_964_399_999}}
+    neuf = {"couverture": {"dernier_ms": 1_795_964_399_999 + int(2.5 * 86_400_000)}}
+    assert pilote.jours_neufs(ancien, neuf) == 2.5
+    assert pilote.jours_neufs(ancien, {"couverture": {}}) is None and pilote.jours_neufs(None, neuf) is None
+
+
+# ---------------------------------------------------------------------------------------------- un tour, conduit
+class _Outils:
+    """Les outils du labo, remplaces : on verifie CE QUE le pilote leur demande, dans quel ordre."""
+
+    def __init__(self, racine: Path, codes: dict | None = None) -> None:
+        self.racine, self.appels, self.codes = racine, [], codes or {}
+
+    def lancer(self, commande: list[str], *, lourd: bool = False, sortie: Path | None = None) -> dict:
+        nom = next((Path(c).name for c in commande if str(c).endswith(".py")), "?")
+        self.appels.append((nom, [str(c) for c in commande], lourd))
+        if sortie is not None:
+            sortie.parent.mkdir(parents=True, exist_ok=True)
+            sortie.write_text(f"sortie de {nom}\nderniere ligne de {nom}\n", encoding="utf-8")
+        return {"code": self.codes.get(nom, 0), "duree_s": 12.0, "pic_go": 1.7 if lourd else 0.1}
+
+
+def _pilote(tmp_path: Path, outils: _Outils, contexte: dict, stats: dict | None = None,
+            jugement: dict | None = None) -> pilote.Pilote:
+    return pilote.Pilote(tmp_path, lancer=outils.lancer, observer=lambda _etat: dict(contexte),
+                         lire_les_essais=lambda _espace: stats, lire_le_jugement=lambda _espace: jugement,
+                         dire=lambda _texte: None, heure=lambda: "13:30", candidats=lambda _racine: ["- candidat de test"])
+
+
+def test_un_tour_d_exploration_lance_le_moteur_puis_le_juge_et_garde_ce_qu_il_a_appris(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    stats = {"essais": 128, "comptes": 116, "positifs": 0, "jours_actifs_max": 5, "meilleur": _expl()["meilleur"]}
+    conducteur = _pilote(tmp_path, outils, _contexte(), stats, {"verdict": "TROP_PEU_D_ESSAIS", "essais_R": 4})
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    action = conducteur.un_tour()
+    assert action["action"] == "EXPLORER"
+    assert [a[0] for a in outils.appels] == ["labo_deux_phases.py", "replication_region_essais.py"]
+    moteur = outils.appels[0][1]
+    assert outils.appels[0][2] is True, "le lot du moteur est l'etape lourde : surveillee et mise en pause au besoin"
+    for attendu in ("--phase", "2", "--budget-memoire", "auto", "--max-trials", "64"):
+        assert attendu in moteur
+    assert moteur[moteur.index("--espace") + 1].endswith("rejeu") and moteur[moteur.index("--sortie") + 1].endswith("phase1")
+    etat = conducteur.lire_l_etat()
+    assert etat["exploration"]["lots"] == 2 and etat["exploration"]["essais"] == 128 and etat["exploration"]["poids_go"] == 1.7
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["EXPLORER"] and journal[0]["resultat"]["code"] == 0
+    bilan = (tmp_path / pilote.DOSSIER / pilote.BILAN).read_text(encoding="utf-8")
+    assert "Meilleure stratégie : -0,30 $ par jour" in bilan and "candidat de test" in bilan
+
+
+def test_les_juges_en_avant_passent_tous_et_la_date_est_retenue_meme_si_l_un_echoue(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path, codes={"portage_suivi_en_avant.py": 1})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
+    assert conducteur.un_tour()["action"] == "JUGER_EN_AVANT"
+    noms = [a[0] for a in outils.appels]
+    assert noms[:4] == ["goal2_hlp.py", "goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py"]
+    assert {"talent_des_leaders.py", "derive_longue_apres_signal.py", "gros_ordres_tenus_8_heures.py"} <= set(noms)
+    assert not any(a[2] for a in outils.appels), "aucun juge n'est une etape lourde"
+    etat = conducteur.lire_l_etat()
+    assert etat["jugements_en_avant_le"] == AUJOURD_HUI
+    assert etat["juges"]["portage_lots"]["code"] == 1 and etat["juges"]["hlp_papier"]["code"] == 0
+    assert etat["juges"]["hlp_papier"]["derniere_ligne"] == "derniere ligne de goal2_hlp.py"
+
+
+def test_la_preparation_d_un_corpus_neuf_enchaine_dossier_plan_et_tranches_puis_ouvre_son_exploration(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    dossier = tmp_path / "runtime" / "labo_deux_phases_20261203_101500"
+
+    def lancer(commande, *, lourd=False, sortie=None):
+        resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+        if "--dossier-du-rejeu" in commande:
+            Path(commande[commande.index("--dossier-du-rejeu") + 1]).write_text(str(dossier), encoding="utf-8")
+            dossier.mkdir(parents=True)
+        if "--depuis-le-coffre" in commande:
+            Path(commande[commande.index("--sortie") + 1]).write_text(json.dumps(
+                {"tranches": [[1_795_046_400_000, 1_795_057_199_999]],
+                 "couverture": {"premier_ms": 1_795_046_400_000, "dernier_ms": 1_796_169_599_999}}), encoding="utf-8")
+        return resultat
+
+    outils_lancer, conducteur = lancer, None
+    conducteur = pilote.Pilote(tmp_path, lancer=outils_lancer, observer=lambda _e: _contexte(jours_neufs=2.4),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None,
+                               dire=lambda _t: None, heure=lambda: "10:15", candidats=lambda _r: [])
+    ancien = _expl(4, ouverte=False)
+    ancien["depuis_utc"] = "2026-11-19"
+    conducteur.ecrire_l_etat(_etat(ancien))
+    assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    etapes = [(a[0], a[2]) for a in outils.appels]
+    assert etapes == [("labo_deux_phases.py", False), ("conduire_labo_par_tranches.py", False), ("labo_deux_phases.py", True)]
+    choix, plan, tranches = (a[1] for a in outils.appels)
+    assert "--neuf" in choix and choix[choix.index("--depuis-utc") + 1] == "2026-11-19"
+    assert "--depuis-le-coffre" in plan and plan[plan.index("--depuis-utc") + 1] == "2026-11-19"
+    assert tranches[tranches.index("--phase") + 1] == "1" and tranches[tranches.index("--sortie") + 1].endswith("phase1")
+    etat = conducteur.lire_l_etat()
+    assert etat["preparation"] is None
+    neuve = etat["exploration"]
+    assert Path(neuve["corpus"]) == dossier / "phase1" and Path(neuve["espace"]) == dossier
+    assert neuve["lots"] == 0 and neuve["ouverte"] is True and neuve["du"] == "19/11" and neuve["au"] == "01/12"
+    assert etat["historique"][-1]["raison"] is None and etat["historique"][-1]["essais"] == 256, "l'ancienne est gardee"
+
+
+def test_une_preparation_interrompue_par_la_memoire_est_gardee_pour_le_tour_suivant(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 3})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    dossier = tmp_path / "runtime" / "labo_deux_phases_x"
+    dossier.mkdir(parents=True)
+    (dossier / "plan_tranches.json").write_text(json.dumps({"tranches": [[0, 1]], "couverture": {"premier_ms": 0, "dernier_ms": 1}}),
+                                               encoding="utf-8")
+    conducteur.ecrire_l_etat(_etat(_expl(1), preparation={"dossier": str(dossier), "depuis_utc": "", "echecs": 0}))
+    assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    assert [a[0] for a in outils.appels] == ["labo_deux_phases.py"], "le dossier et le plan existent : seules les tranches reprennent"
+    etat = conducteur.lire_l_etat()
+    assert etat["preparation"]["dossier"] == str(dossier) and etat["preparation"]["echecs"] == 0, "3 = memoire : pas un echec"
+    assert etat["exploration"]["lots"] == 1, "l'exploration en cours n'est pas remplacee tant que le corpus neuf n'est pas pret"
+
+
+def test_le_pilote_lance_le_passage_quotidien_du_labo_quand_il_est_du(tmp_path: Path) -> None:
+    """Le passage quotidien (``tools/suivi_quotidien_labo.py``) tient a jour le compte papier de 100 USD et les suivis
+    geles. Jusqu'au 2/12/2026 seul l'ecran « ETA collecte », s'il restait ouvert, le lancait. Le pilote le demande a
+    chaque tour ; l'outil garde sa propre regle (au plus une fois par 20 heures) et tourne en arriere-plan."""
+    outils, demandes = _Outils(tmp_path), []
+
+    def suivi(racine: Path) -> bool:
+        demandes.append(Path(racine))
+        return len(demandes) == 1                                        # du au premier tour, plus ensuite
+
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, observer=lambda _e: _contexte(poussee_en_cours=True),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "15:00", candidats=lambda _r: [], suivi_quotidien=suivi)
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    conducteur.un_tour()
+    conducteur.un_tour()
+    assert demandes == [tmp_path.resolve(), tmp_path.resolve()], "demande a chaque tour : c'est l'outil qui sait s'il est du"
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["SUIVI_QUOTIDIEN_LANCE", "ATTENDRE"], "note une fois, quand il part vraiment"
+
+
+def test_sans_suivi_quotidien_branche_le_pilote_ne_lance_rien_de_plus(tmp_path: Path) -> None:
+    """Par defaut (tests, lecture seule) aucun processus n'est lance : seul ``main`` branche le vrai passage."""
+    conducteur = _pilote(tmp_path, _Outils(tmp_path), _contexte(poussee_en_cours=True))
+    assert conducteur.suivi_quotidien is None
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    assert conducteur.un_tour()["action"] == "ATTENDRE"
+
+
+def test_une_pause_memoire_se_lit_dans_le_journal_du_garde() -> None:
+    journal = [
+        json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.5, "en_pause": [50, 51], "reprise_a_go": 3.7, "a": 1_000.0}),
+        json.dumps({"raison": "REPRISE_MEMOIRE_REVENUE", "libre_go": 4.2, "a": 1_100.0}),
+        json.dumps({"raison": "MEMOIRE_BASSE_HORS_LABO", "libre_go": 1.6, "a": 1_150.0}),
+        json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.7, "en_pause": [77], "reprise_a_go": 3.71, "a": 1_200.0}),
+        "{ligne en cours d'ecriture",
+    ]
+    assert pilote.pause_en_cours(journal, {77, 78}) == {"depuis": 1_200.0, "libre_go": 1.7, "reprise_a_go": 3.71}
+    assert pilote.pause_en_cours(journal, {99}) is None, "la pause d'une autre fenetre ne me concerne pas"
+    assert pilote.pause_en_cours(journal[:2], {50}) is None, "repris depuis"
+    assert pilote.pause_en_cours([], {77}) is None
+
+
+def test_le_pilote_dit_la_pause_puis_la_reprise_et_son_bilan_le_montre(tmp_path: Path) -> None:
+    """Pendant un calcul, le pilote reste eveille : il relit le journal du garde et dit, une seule fois, que le labo est
+    en pause faute de memoire, puis qu'il a repris. Le bilan le montre tant que la pause dure."""
+    dits: list[str] = []
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dits.append,
+                               heure=lambda: "18:00", candidats=lambda _r: [])
+    etat = _etat(_expl(1))
+    conducteur._en_cours = (etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, _contexte())
+    garde = tmp_path / pilote.JOURNAL_DU_GARDE
+    garde.parent.mkdir(parents=True)
+    garde.write_text(json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.7, "en_pause": [77], "reprise_a_go": 3.71,
+                                 "a": 1_796_230_000.0}) + chr(10), encoding="utf-8")
+    conducteur.battement_memoire(77)
+    conducteur.battement_memoire(77)
+    assert len(dits) == 1 and "pause" in dits[0] and "1,7 Go" in dits[0] and "3,7 Go" in dits[0], "dit une seule fois"
+    bilan = (tmp_path / pilote.DOSSIER / pilote.BILAN).read_text(encoding="utf-8")
+    assert "EN PAUSE" in bilan and "rien n'est arrêté" in bilan and "3,7 Go" in bilan
+    with garde.open("a", encoding="utf-8") as flux:
+        flux.write(json.dumps({"raison": "REPRISE_MEMOIRE_REVENUE", "libre_go": 4.3, "a": 1_796_230_200.0}) + chr(10))
+    conducteur.battement_memoire(77)
+    assert len(dits) == 2 and "repris" in dits[1]
+    assert "EN PAUSE" not in (tmp_path / pilote.DOSSIER / pilote.BILAN).read_text(encoding="utf-8")
+
+
+def test_apres_trois_echecs_de_preparation_le_pilote_patiente_au_lieu_d_ouvrir_dossier_sur_dossier(tmp_path: Path) -> None:
+    """Une preparation qui echoue pour une cause durable (outil casse, coffre illisible) ne doit pas faire creer un dossier
+    neuf a chaque tour. Apres trois echecs, le pilote abandonne CE dossier (il reste sur le disque) et ne reessaie que
+    six heures plus tard ; d'ici la il le dit."""
+    outils = _Outils(tmp_path, codes={"conduire_labo_par_tranches.py": 1})
+    dossier = tmp_path / "runtime" / "labo_deux_phases_x"
+
+    def lancer(commande, *, lourd=False, sortie=None):
+        if "--dossier-du-rejeu" in commande:
+            Path(commande[commande.index("--dossier-du-rejeu") + 1]).write_text(str(dossier), encoding="utf-8")
+            dossier.mkdir(parents=True, exist_ok=True)
+        return outils.lancer(commande, lourd=lourd, sortie=sortie)
+
+    horloge = {"t": 1_796_230_000.0}
+    conducteur = pilote.Pilote(tmp_path, lancer=lancer, observer=lambda _e: _contexte(jours_neufs=2.4, maintenant=horloge["t"]),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "19:00", candidats=lambda _r: [], horloge=lambda: horloge["t"])
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    for _ in range(3):
+        assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    etat = conducteur.lire_l_etat()
+    assert etat["preparation"] is None and etat["preparation_abandonnee_a"] == horloge["t"]
+    choix = sum(1 for a in outils.appels if "--dossier-du-rejeu" in a[1])
+    assert choix == 1, "un seul dossier a ete choisi pour ces trois essais"
+    attente = conducteur.un_tour()
+    assert attente["action"] == "ATTENDRE" and "trois fois" in attente["pourquoi"] and "réessaie" in attente["pourquoi"]
+    assert sum(1 for a in outils.appels if "--dossier-du-rejeu" in a[1]) == 1, "aucun dossier de plus pendant l'attente"
+    horloge["t"] += pilote.DELAI_APRES_ABANDON_S + 1
+    assert conducteur.un_tour()["action"] == "PREPARER_CORPUS", "six heures plus tard, il reessaie"
+
+
+def test_un_choix_de_dossier_qui_echoue_compte_aussi_comme_un_echec(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 2})
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, observer=lambda _e: _contexte(jours_neufs=2.4, maintenant=1_000.0),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "19:00", candidats=lambda _r: [], horloge=lambda: 1_000.0)
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    for _ in range(3):
+        assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    assert conducteur.lire_l_etat()["preparation_abandonnee_a"] == 1_000.0
+    assert conducteur.un_tour()["action"] == "ATTENDRE"
+
+
+def test_apres_une_action_en_echec_le_pilote_souffle_avant_de_recommencer(tmp_path: Path) -> None:
+    """Sans cela, trois echecs s'enchainent en quelques secondes et le journal se remplit."""
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 2})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    attentes: list[float] = []
+    conducteur.tourner(dormir=attentes.append, tours_max=1)
+    assert attentes == [pilote.ATTENTE_S], "un lot en echec : une minute de souffle"
+
+
+def test_un_seul_pilote_a_la_fois(tmp_path: Path) -> None:
+    premier = pilote.Verrou(tmp_path)
+    assert premier.prendre() is True
+    assert pilote.Verrou(tmp_path).prendre(vivant=lambda pid, ne_a: True) is False, "un pilote vivant garde la place"
+    assert pilote.Verrou(tmp_path).prendre(vivant=lambda pid, ne_a: False) is True, "un verrou orphelin est repris"
+
+
+def test_le_fichier_d_arret_arrete_la_boucle_entre_deux_tours(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    conducteur = _pilote(tmp_path, outils, _contexte(poussee_en_cours=True))
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    (tmp_path / pilote.DOSSIER / pilote.ARRET).write_text("stop", encoding="utf-8")
+    assert conducteur.tourner(dormir=lambda _s: None) == 0 and outils.appels == []
+
+
+def test_une_erreur_imprevue_est_notee_et_n_arrete_pas_le_labo(tmp_path: Path) -> None:
+    """Le pilote tourne des jours sans personne : une panne d'un instant (fichier verrouille, lecture impossible) ne
+    doit pas fermer le labo. Elle est ecrite au journal, il attend, il reprend."""
+    outils, vus = _Outils(tmp_path), []
+
+    def observer(_etat_courant):
+        vus.append(1)
+        if len(vus) == 1:
+            raise RuntimeError("lecture impossible un instant")
+        return _contexte(poussee_en_cours=True)
+
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, observer=observer, lire_les_essais=lambda _e: None,
+                               lire_le_jugement=lambda _e: None, dire=lambda _t: None, heure=lambda: "03:00",
+                               candidats=lambda _r: [])
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    attentes: list[float] = []
+    assert conducteur.tourner(dormir=attentes.append, tours_max=2) == 0
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["ERREUR_DU_PILOTE", "ATTENDRE"]
+    assert "RuntimeError" in journal[0]["erreur"] and "lecture impossible" in journal[0]["erreur"]
+    assert attentes[0] == pilote.ATTENTE_APRES_ERREUR_S, "il attend avant de reprendre"
+
+
+def test_des_erreurs_qui_se_repetent_finissent_par_arreter_le_pilote_avec_un_code(tmp_path: Path) -> None:
+    def observer(_etat_courant):
+        raise RuntimeError("toujours en panne")
+
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=observer, lire_les_essais=lambda _e: None,
+                               lire_le_jugement=lambda _e: None, dire=lambda _t: None, heure=lambda: "03:00",
+                               candidats=lambda _r: [])
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    assert conducteur.tourner(dormir=lambda _s: None) == 5, "une panne durable n'est pas masquee par une boucle sans fin"
+
+
+# ---------------------------------------------------------------------------------------------- le bilan
+def test_le_bilan_dit_la_meilleure_strategie_en_dollars_et_ne_survend_rien() -> None:
+    etat = _etat(_expl(2))
+    texte = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, heure="13:30",
+                                  contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True),
+                                  candidats=["- Dépôt HLP (papier) : 100,00 $ → 100,12 $ en 9,8 jours."])
+    assert "13:30" in texte and "PAPER" in texte and "aucun ordre réel" in texte
+    assert "Meilleure stratégie : -0,30 $ par jour" in texte and "ne rien faire" in texte
+    assert "du 19/11 au 29/11" in texte and "ordres de leaders d'au moins 3 000 $" in texte
+    assert "lot n° 3" in texte and "21 min" in texte
+    assert "Dépôt HLP (papier)" in texte
+    assert "2,4 jours neufs" in texte and "fini de se remplir" in texte
+    avance = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, heure="13:30",
+                                   contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_pct=89.9), candidats=[])
+    assert "remplissage fait à 89,9 %" in avance, "le bilan dit ou en est le certificateur, tel qu'il l'ecrit lui-meme"
+    sans_attendre = pilote.bilan_en_clair(etat, {"action": "PREPARER_CORPUS", "pourquoi": "x"}, heure="18:00", candidats=[],
+                                          contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_pct=90.1,
+                                                             coffre_utile_stable=True, coffre_utile_scelle_a=1_796_169_540.0))
+    assert "sans attendre" in sans_attendre and "ne lit pas" in sans_attendre and "90,1 %" in sans_attendre
+    assert time.strftime("%d/%m à %H:%M", time.localtime(1_796_169_540.0)) in sans_attendre, "il dit depuis quand rien n'a bouge"
+    seul = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, heure="13:30",
+                                 contexte=_contexte(coffre_en_remplissage=True, coffre_pct=12.0), candidats=[])
+    assert "Il se remplit" in seul and "remplissage fait à 12,0 %" in seul
+    gagne = _etat(_expl(5, positifs=2, meilleur=0.42))
+    texte = pilote.bilan_en_clair(gagne, {"action": "EXPLORER", "pourquoi": "x"}, heure="13:30", contexte=_contexte(), candidats=[])
+    assert "Meilleure stratégie : +0,42 $ par jour" in texte and "pas encore une preuve" in texte
+
+
+def test_le_bilan_dit_ce_que_le_labo_a_appris_et_ce_qu_il_attend() -> None:
+    ferme = _expl(4, ouverte=False)
+    ferme["raison"] = "aucun essai en gain sur 256 essais"
+    etat = _etat(ferme)
+    etat["historique"] = [{"du": "13/11", "au": "18/11", "essais": 12610, "positifs": 3, "raison": "remplacé par un corpus plus récent"}]
+    texte = pilote.bilan_en_clair(etat, {"action": "ATTENDRE", "pourquoi": "j'attends des jours neufs"}, heure="18:00",
+                                  contexte=_contexte(), candidats=[])
+    assert "aucun essai en gain sur 256 essais" in texte and "j'attends des jours neufs" in texte
+    assert "13/11" in texte and "12 610 essais" in texte
+
+
+def test_les_candidats_du_compte_papier_se_lisent_sur_leurs_fichiers_et_un_fichier_absent_est_dit(tmp_path: Path) -> None:
+    base = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab"
+    (base / "goal2").mkdir(parents=True)
+    (base / "goal2" / "HLP_PAPIER.ndjson").write_text(
+        json.dumps({"capital_usd": 100.0, "ts_ms": 1_795_358_901_718}) + "\n"
+        + json.dumps({"capital_usd": 100.12055, "ts_ms": 1_795_358_901_718 + int(9.8 * 86_400_000)}) + "\n", encoding="utf-8")
+    portage = base / "facteurs_marche" / "portage_elargi"
+    portage.mkdir(parents=True)
+    (portage / "PORTAGE_ELARGI_VERDICT_FENETRE.json").write_text(json.dumps({
+        "jours": 42, "verdict": "CONFIRME_SUR_FENETRE_JAMAIS_REGARDEE",
+        "regle": {"couts_mesures": {"net_total_pct": 0.3996, "annualise_pct": 3.47}}}), encoding="utf-8")
+    (portage / "PORTAGE_ELARGI_EN_AVANT_PREENREGISTREMENT.json").write_text(json.dumps(
+        {"protocole": {"du": "2026-12-03", "jours_minimum": 28}}), encoding="utf-8")
+    (base / "COMPTE_PAPER_UNIQUE_V2.json").write_text(json.dumps({
+        "capital_usdc": 100.0, "pnl_usdc": -0.0443, "gele_le": "2026-11-30", "jours_depuis_le_gel": 1.23,
+        "portage_coins": ["HYPE", "ZEC"], "pistes_non_mesurees": ["hlp"], "pnl_30_jours_usdc": None,
+        "pistes": {"hlp": {"part": 0.5, "capital_usdc": 50.0, "rendement_pct": None, "gain_usdc": 0.0},
+                   "portage_couvert": {"part": 0.4, "capital_usdc": 40.0, "rendement_pct": -0.1107, "gain_usdc": -0.0443},
+                   "reserve": {"part": 0.1, "capital_usdc": 10.0, "rendement_pct": 0.0, "gain_usdc": 0.0}}}), encoding="utf-8")
+    toutes = pilote.candidats_du_compte_papier(tmp_path)
+    compte = toutes[0]
+    assert compte.startswith("- Compte papier de 100 $ (50 $ en HLP, 40 $ en portage HYPE + ZEC, 10 $ de réserve ; tenu depuis le 30/11)")
+    assert "-0,04 $ après 1,2 jour" in compte and "HLP pas encore mesuré" in compte and "portage -0,04 $" in compte
+    assert "positif sur 30 jours" in compte and "pas encore 30 jours" in compte
+    lignes = "\n".join(toutes)
+    assert "100,00 $ → 100,12 $ en 9,8 jours" in lignes
+    assert "42 jours jamais regardés" in lignes and "+0,40 %" in lignes and "+3,47 $ par an pour 100 $" in lignes
+    assert "à partir du 3/12" in lignes and "28 jours" in lignes
+    assert "lots ouverts le 1/12 : pas encore lu" in lignes, "le suivi des lots n'a pas de fichier ici : c'est dit"
+    # Quand les 30 jours sont la, le montant sur 30 jours est dit ; une piste mesuree porte son gain.
+    (base / "COMPTE_PAPER_UNIQUE_V2.json").write_text(json.dumps({
+        "capital_usdc": 100.0, "pnl_usdc": 0.61, "gele_le": "2026-11-30", "jours_depuis_le_gel": 31.0,
+        "portage_coins": ["HYPE", "ZEC"], "pistes_non_mesurees": [], "pnl_30_jours_usdc": 0.58,
+        "pistes": {"hlp": {"part": 0.5, "capital_usdc": 50.0, "rendement_pct": 0.9, "gain_usdc": 0.45},
+                   "portage_couvert": {"part": 0.4, "capital_usdc": 40.0, "rendement_pct": 0.4, "gain_usdc": 0.16},
+                   "reserve": {"part": 0.1, "capital_usdc": 10.0, "rendement_pct": 0.0, "gain_usdc": 0.0}}}), encoding="utf-8")
+    plus_tard = pilote.candidats_du_compte_papier(tmp_path)[0]
+    assert "+0,61 $ après 31,0 jours" in plus_tard and "HLP +0,45 $" in plus_tard and "portage +0,16 $" in plus_tard
+    assert "sur les 30 derniers jours : +0,58 $" in plus_tard
+    assert pilote.candidats_du_compte_papier(tmp_path / "vide")[0] == "- Compte papier de 100 $ : pas encore lu."
+
+
+# ---------------------------------------------------------------------------------------------- les mesures hors moteur
+def _resultat(dossier: Path, nom: str, conclusion: str, tests: int, **reste) -> None:
+    dossier.mkdir(parents=True, exist_ok=True)
+    (dossier / nom).write_text(json.dumps({"conclusion": conclusion, "tests": tests, "ecrit_a": "2026-12-02T19:27:17+0100", **reste}),
+                               encoding="utf-8")
+
+
+def test_les_mesures_hors_moteur_se_lisent_en_clair_et_ne_survendent_pas_une_borne_haute(tmp_path: Path) -> None:
+    """Le 2/12/2026 la recherche a mesure cinq choses sur les marches a frais reduits, hors du moteur. Le bilan du labo
+    doit les dire a quelqu'un qui n'a pas suivi : ce qui a ete mesure, et le verdict -- une borne haute positive
+    n'est PAS une strategie, et sa refutation en fin de file se lit sur la ligne d'apres."""
+    assert pilote.mesures_hors_moteur(tmp_path) == [], "rien de mesure : rien a dire"
+    dossier = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits"
+    dossier.mkdir(parents=True)
+    table = {f"xyz:M{k}": {"multiplicateur": 0.2, "mesures": 4, "reduit": True} for k in range(121)}
+    table["xyz:GOLD"] = {"multiplicateur": 2.0, "mesures": 4, "reduit": False}
+    (dossier / "TABLE_DES_FRAIS.json").write_text(json.dumps({"table": table, "ecrit_a": "2026-12-02T19:24:18+0100"}), encoding="utf-8")
+    _resultat(dossier, "MARCHES_FRAIS_REDUITS_RESULTAT.json", "AUCUNE_CASE", 24)
+    _resultat(dossier, "RETOUR_APRES_MOUVEMENT_RESULTAT.json", "AUCUNE_CASE", 24)
+    _resultat(dossier, "LIQUIDITE_FRAIS_REDUITS_RESULTAT.json", "BORNE_HAUTE_POSITIVE", 9,
+              bornes_hautes_positives=[{"duree_min": 30, "classe": "APRES_UN_MOUVEMENT_DE_20_PB"}])
+    _resultat(dossier, "FIN_DE_FILE_RESULTAT.json", "AUCUNE_CASE_NE_PASSE", 12)
+    lignes = pilote.mesures_hors_moteur(tmp_path)
+    texte = "\n".join(lignes)
+    assert "121 marchés" in lignes[0] and "0,9 pb" in lignes[0] and "02/12" in lignes[0]
+    assert "Copier les leaders sur ces marchés : rien (0 case sur 24)" in texte
+    assert "Traiter contre un mouvement rapide : rien (0 case sur 24)" in texte
+    assert "borne haute positive (1 case sur 9)" in texte and "pas une stratégie" in texte
+    assert "L'épreuve « fin de file » : réfutée (0 case sur 12)" in texte
+    assert "séance" not in texte, "une mesure pas encore faite ne s'invente pas"
+    assert len(lignes) == 5
+
+
+def test_le_bilan_montre_les_mesures_hors_moteur_quand_il_y_en_a() -> None:
+    etat = _etat(_expl(2))
+    sans = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="20:00", contexte=_contexte(), candidats=[])
+    assert "HORS DU MOTEUR" not in sans
+    avec = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="20:00", contexte=_contexte(), candidats=[],
+                                 mesures=["- Copier les leaders sur ces marchés : rien (0 case sur 24), le 02/12."])
+    assert "CE QUE LA RECHERCHE A MESURÉ HORS DU MOTEUR" in avec and "rien (0 case sur 24)" in avec
+    assert avec.index("HORS DU MOTEUR") > avec.index("LE COMPTE PAPIER"), "apres le compte papier, avant les juges"
+
+
+# ---------------------------------------------------------------------------------------------- le cerveau du labo (2/12/2026)
+def test_chaque_lot_du_moteur_est_lance_avec_le_cerveau_et_son_bilan_est_retenu(tmp_path: Path) -> None:
+    """Florent, le 2/12/2026 : « il faut que les backtests & replays s'ameliorent a chaque passage (...) en apprenant
+    des essais passes ». Le pilote demande donc a l'outil du moteur de composer chaque lot avec le cerveau du labo
+    (``--cerveau`` : c'est la que l'IA locale s'allume, puis s'eteint), et retient ce que le cerveau a conclu."""
+    outils = _Outils(tmp_path)
+    stats = {"essais": 128, "comptes": 116, "positifs": 0, "jours_actifs_max": 5, "meilleur": _expl()["meilleur"]}
+    conducteur = _pilote(tmp_path, outils, _contexte(), stats, {"verdict": "TROP_PEU_D_ESSAIS", "essais_R": 4})
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    espace = tmp_path / "runtime" / "rejeu"
+    espace.mkdir(parents=True)
+    (espace / "CERVEAU_BILAN.json").write_text(json.dumps({
+        "lot": 2, "lots_sans_progres": 0, "progresse": True, "meilleur_pb": -6.2, "mediane_pb_du_lot": -13.1,
+        "par_source": {"statistique": {"essais": 20}}, "lots_conclus": [1, 2]}), encoding="utf-8")
+    conducteur.un_tour()
+    assert "--cerveau" in outils.appels[0][1]
+    assert conducteur.lire_l_etat()["exploration"]["cerveau"] == {
+        "lot": 2, "lots_sans_progres": 0, "progresse": True, "meilleur_pb": -6.2, "mediane_pb_du_lot": -13.1}
+
+
+def test_sans_bilan_du_cerveau_le_pilote_apprend_comme_avant(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    stats = {"essais": 128, "comptes": 116, "positifs": 0, "jours_actifs_max": 5, "meilleur": _expl()["meilleur"]}
+    conducteur = _pilote(tmp_path, outils, _contexte(), stats, {"verdict": "TROP_PEU_D_ESSAIS", "essais_R": 4})
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    conducteur.un_tour()
+    exploration = conducteur.lire_l_etat()["exploration"]
+    assert exploration.get("cerveau") is None and exploration["lots"] == 2
+
+
+def test_tant_que_le_cerveau_progresse_le_corpus_reste_ouvert() -> None:
+    """Avant le cerveau, quatre lots sans gain fermaient un corpus : chaque lot etait tire sans rien savoir des autres,
+    y revenir ne faisait que bruler des essais. Desormais chaque lot est choisi d'apres les precedents : tant que le
+    meilleur resultat par trade s'ameliore, fermer serait arreter l'apprentissage en route. Les bornes restent."""
+    assert pilote.juger_l_exploration({**_expl(4), "cerveau": {"progresse": True, "lots_sans_progres": 1}}) == (True, None)
+    ouverte, raison = pilote.juger_l_exploration({**_expl(4), "cerveau": {"progresse": False, "lots_sans_progres": 3}})
+    assert ouverte is False and "aucun essai en gain sur 256 essais" in raison, "sans progres : les regles d'avant"
+    ouverte, raison = pilote.juger_l_exploration({**_expl(40), "cerveau": {"progresse": True}})
+    assert ouverte is False and "40 lots" in raison
+    assert pilote.juger_l_exploration({**_expl(1, echecs=3), "cerveau": {"progresse": True}})[0] is False
+
+
+def test_le_bilan_montre_ce_que_le_labo_a_appris_de_ses_essais(tmp_path: Path) -> None:
+    etat = _etat(_expl(2))
+    sans = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="20:00", contexte=_contexte(), candidats=[])
+    assert "A APPRIS DE SES ESSAIS" not in sans
+    avec = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="20:00", contexte=_contexte(), candidats=[],
+                                 appris=["Dernier lot appris (n° 4) : chaque trade rapporte −13,1 pb après frais.",
+                                         "Le carnet complet : docs/labo/CARNET_DU_LABO.md"])
+    assert "CE QUE LE LABO A APPRIS DE SES ESSAIS" in avec and "docs/labo/CARNET_DU_LABO.md" in avec and "pas une preuve" in avec
+    assert avec.index("LE MOTEUR COPY-VAULT") < avec.index("A APPRIS DE SES ESSAIS") < avec.index("LE COMPTE PAPIER")
+    assert pilote.ce_que_le_cerveau_a_appris(tmp_path) == [], "pas encore de memoire : rien n'est invente"
+    memoire = tmp_path / "docs" / "labo" / "MEMOIRE_DU_LABO.json"
+    memoire.parent.mkdir(parents=True)
+    memoire.write_text(json.dumps({"campagnes": {"abc": {"lots": [{
+        "lot": 4, "conclu_le": "2026-12-03T00:50:00+0100", "mediane_pb_du_lot": -13.1, "meilleur_pb": -6.2,
+        "par_source": {"statistique": {"essais": 20, "dans_le_meilleur_quart": 9}}}]}}, "lecons": {}}), encoding="utf-8")
+    lignes = pilote.ce_que_le_cerveau_a_appris(tmp_path)
+    assert "n° 4" in lignes[0] and "−13,1 pb" in lignes[0] and "statistique 9 sur 20" in lignes[1]
+    assert lignes[-1] == "Le carnet complet : docs/labo/CARNET_DU_LABO.md"
+
+
+def test_le_bilan_dit_aussi_la_mesure_du_funding_des_contrats_d_actions(tmp_path: Path) -> None:
+    """3/12/2026 : la mesure « vendre le funding eleve, acheter le bas » (douze cases, un seul regard) a son propre
+    dossier et son propre format. Le bilan la dit comme les autres : rien, ou des cases a juger sur des jours neufs."""
+    assert pilote.mesures_hors_moteur(tmp_path) == []
+    dossier = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab" / "facteurs_marche" / "funding_transversal"
+    dossier.mkdir(parents=True)
+    resultat = dossier / "FUNDING_TRANSVERSAL_RESULTAT.json"
+    resultat.write_text(json.dumps({"mesure_le": "2026-12-03T00:43:17+0100", "cases_testees": 12, "retenues": []}), encoding="utf-8")
+    assert pilote.mesures_hors_moteur(tmp_path) == [
+        "- Vendre le funding élevé des contrats d'actions, acheter le bas : rien (0 case sur 12), le 03/12."]
+    resultat.write_text(json.dumps({"mesure_le": "2026-12-03T00:43:17+0100", "cases_testees": 12, "retenues": ["A3_F3_T1", "A7_F3_T7"]}),
+                        encoding="utf-8")
+    ligne = pilote.mesures_hors_moteur(tmp_path)[0]
+    assert "2 cases sur 12 à juger sur des jours neufs (rien n'est prouvé)" in ligne

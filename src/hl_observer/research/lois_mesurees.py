@@ -184,6 +184,108 @@ LOIS: tuple[Loi, ...] = (
         ou_verifier="backtesting/copy_vault_copiability.py (mirror_copy_episodes, "
                     "slow_replication_persistence)"),
 
+    Loi(cle="copy_signal_derive_5_a_60_min",
+        titre="Suivre OU inverser un signal de leader, entré 60 s après, tenu de 5 à 60 minutes, au preneur",
+        verdict=VERDICT_REFUTE,
+        chiffre="92 317 signaux distincts (19 → 29/11/2026), 67 050 mesurables de la référence à "
+                "l'entrée sur la même connexion. Mouvement du milieu de fourchette APRÈS l'entrée, "
+                "dans le sens du leader : **+0,3 / +1,0 / +1,8 / −1,1 pb** à 5 / 15 / 30 / 60 min "
+                "(6 jours de découverte), −0,4 / −0,6 / −0,7 / −4,0 pb (4 jours de confirmation) ; "
+                "−0,7 pb pendant les 60 s du délai de copie. Coût d'un aller-retour : 9 pb de frais "
+                "+ 3 à 5 pb d'écart. Net par grappe (coin, fenêtre de la durée), IC 99 % : suivre "
+                "**−13,8 [−14,8 ; −12,7] pb** à 5 min et −19,7 [−27,2 ; −12,8] à 60 min ; inverser "
+                "−15,2 [−16,2 ; −14,2] à 5 min, et −7,2 [−14,3 ; +0,4] à 60 min qui retombe à −13,4 "
+                "en confirmation. **0 case retenue sur 104** (penchant du carnet × majeurs/autres × "
+                "taille du signal × 4 durées × 2 sens). La moins mauvaise : majeurs, carnet dans le "
+                "sens, 5 min, −6,1 [−10,1 ; −2,1] pb",
+        date="2026-12-02",
+        condition_de_reouverture="un coût d'aller-retour MESURÉ sous 2 pb (exécution passive observée, "
+                                 "pas supposée), OU un signal dont le mouvement moyen après l'entrée "
+                                 "dépasse 15 pb sur ≥ 1 000 grappes de jours neufs",
+        mots_cles=("inverser le signal", "inverser un signal", "sens inverse", "contre-pied", "contrepied",
+                   "suivre un signal", "suivre le signal", "dérive après", "derive apres"),
+        ou_verifier="tools/derive_apres_signal.py (pré-enregistrement et résultat : "
+                    "runtime/labo_deux_phases_20261201_230653/DERIVE_APRES_SIGNAL_*.json)"),
+
+    Loi(cle="copy_talent_des_leaders_1_a_60_min",
+        titre="Ne suivre que les leaders dont le net passé était positif (talent des leaders, 1 à 60 minutes)",
+        verdict=VERDICT_LIMITE,
+        chiffre="120 leaders, 92 317 signaux (19 → 29/11/2026), marche en avant jour par jour (leaders "
+                "choisis sur les jours d'avant, ≥ 20 grappes). **Aucune persistance du rang** : corrélation "
+                "entre le mouvement moyen d'un leader sur 6 jours et sur les 4 suivants de −0,26 à +0,40 "
+                "selon la durée, tous les intervalles à 99 % contiennent 0 (13 à 34 leaders). Net après "
+                "coûts des leaders choisis : **−11,7 [−18,6 ; −5,1] pb à 15 min** (801 grappes), −9,3 à "
+                "30 min, −13,6 à 60 min, −5,1 [−9,3 ; −0,9] à 2 min ; à 5 min **+2,8 [−13,3 ; +17,8] pb "
+                "sur 91 grappes** (1 à 4 leaders par jour). Les choisis font mieux que les autres de "
+                "+8,2 [+3,6 ; +12,9] pb à 2 min et +16,3 [+1,6 ; +33,6] pb à 5 min : un avantage relatif, "
+                "trop petit pour payer 12 à 14 pb d'aller-retour. Inverser les choisis : rien",
+        date="2026-12-02",
+        condition_de_reouverture="le test en avant gelé le 2/12/2026 (suivre, 5 minutes, jours à partir du "
+                                 "29/11) : ≥ 100 grappes et borne basse à 99 % du net au-dessus de 0",
+        mots_cles=("talent des leaders", "meilleurs leaders", "choisir les leaders", "sélection de leaders",
+                   "selection de leaders", "persistance du talent", "leaders gagnants"),
+        ou_verifier="tools/talent_des_leaders.py (pré-enregistrements et résultats : "
+                    "runtime/labo_deux_phases_20261201_230653/TALENT_DES_LEADERS*.json)"),
+
+    Loi(cle="copy_circonstances_du_signal",
+        titre="Ne copier un signal que dans de bonnes circonstances (accord entre leaders, taille, marché liquide, "
+              "flux en direct, prix déjà parti), 5 à 60 minutes, au preneur",
+        verdict=VERDICT_REFUTE,
+        chiffre="92 317 signaux (19 → 29/11/2026), une circonstance à la fois, seuils fixés d'avance : **0 case "
+                "retenue sur 112** (14 classes × 4 durées × 2 sens). L'information existe mais ne paie pas "
+                "l'aller-retour : ordres ≥ 10 000 USD, mouvement dans le sens du leader **+2,3 / +4,3 / +9,8 / "
+                "+14,6 pb** à 5 / 15 / 30 / 60 min, net −6,3 [−9,5 ; −3,1] pb à 5 min et −2,5 [−13,2 ; +8,6] à "
+                "30 min ; trois leaders d'accord dans la minute, +5,7 et +8,2 pb à 15 et 30 min, net −4,5 "
+                "[−12,2 ; +3,0] et −9,1 ; marché serré (écart ≤ 1 pb), net −10,0 [−11,1 ; −8,9] à 5 min : il "
+                "reste les 9 pb de frais. Le prix parti pendant le délai de copie revient ensuite de 3 à 9 pb, "
+                "moins que le coût. Flux en direct : rien",
+        date="2026-12-02",
+        condition_de_reouverture="des frais d'aller-retour sous 5 pb (exécution passive MESURÉE), ou le test en "
+                                 "avant des gros ordres tenus 8 heures (loi copy_gros_ordres_tenus_8_heures)",
+        mots_cles=("leaders soient d'accord", "consensus de leaders", "accord entre leaders", "filtre d'abstention",
+                   "marché liquide seulement", "prix déjà parti"),
+        ou_verifier="tools/cases_fines_apres_signal.py (runtime/labo_deux_phases_20261201_230653/"
+                    "CASES_FINES_*.json)"),
+
+    Loi(cle="copy_gros_ordres_tenus_8_heures",
+        titre="Suivre les ordres d'au moins 10 000 USD des leaders et tenir 8 heures",
+        verdict=VERDICT_LIMITE,
+        chiffre="mesure écrite d'avance sur les bougies de 5 minutes du coffre, 92 282 signaux, 48 tests : "
+                "**aucune case retenue**. Gros ordres à 8 h : net **+18,7 [−36,6 ; +76,4] pb** (216 grappes, "
+                "19-24/11) puis **+27,6 [−36,9 ; +100,4] pb** (181 grappes, 25-28/11) ; à 1, 2 et 4 h rien de "
+                "stable (+5,3 / −4,7 / −4,1 puis −8,7 / −14,0 / +9,0). Diagnostic hors protocole : par rapport "
+                "au BTC sur la même fenêtre, **+35,1 [−13 ; +81] puis +28,3 [−21 ; +86] pb** (2 511 signaux hors "
+                "BTC, 1 150 achats et 1 361 ventes ; ETH, HYPE, ZEC, SOL). Positif deux fois mais intervalle "
+                "énorme : une grappe de 8 h a un écart-type d'environ 260 pb, et ces deux périodes ont été vues "
+                "après 290 tests. **Contrôle hors échantillon écrit d'avance sur 13-18/11** (jours jamais "
+                "regardés pour cette piste, 1 186 gros ordres, 24 leaders) : net **+19,4 [−44,4 ; +79,4] pb** "
+                "(98 grappes), +26,1 par rapport au BTC — même signe, non significatif. Les signaux ne sont "
+                "collectés qu'APRÈS l'ajout d'un leader à la liste : pas de biais de sélection rétrospectif. "
+                "**Études publiques lues le 2/12** : sur 14 mois de données Hyperliquid, le prix va de +2,3 pb dans "
+                "le sens des meilleurs comptes une heure après leurs ordres ≥ 25 000 USD et de RIEN à 4 heures "
+                "(QuantumFlow, 6/11/2026) ; à 1, 4 et 8 h les contrats perpétuels ne se prévoient pas hors "
+                "échantillon (Zhang et al., 2026). +30 pb à 8 h serait dix fois ce qu'elles voient : le plus "
+                "probable est du bruit. Si la piste était vraie, le compte de 100 USD gagnerait ~0,6 USD par jour "
+                "(~230 USD par an) : un chiffre trop beau, raison de plus de douter. **Relecture du 2/12 (05:26)** : "
+                "la moyenne par grappe vient ENTIÈREMENT des 82 coins les moins traités ; sur BTC, ETH, SOL et HYPE "
+                "(84 % des gros ordres) le net vaut +4,2 [−30,7 ; +39,5] pb, par ordre +6,8 pb ; **le compte de "
+                "100 USD simulé (5 emplacements, sans levier) perd 9 à 13 USD en 16 jours** ; aux mêmes instants "
+                "une règle naïve de prix fait autant que les leaders (+30,4 contre +31,0 pb), et cette règle ne "
+                "marche pas ailleurs (−4,4 [−27,5 ; +21,0] pb sur 17 jours neufs, 321 coins). Très probablement "
+                "un effet de la façon de faire la moyenne",
+        date="2026-12-02",
+        condition_de_reouverture="le test en avant gelé le 2/12/2026 : jours à partir du 3/12, 120 leaders gelés, "
+                                 "≥ 28 jours et ≥ 1 000 grappes, borne basse à 99 % du net (mouvement − 11 pb) "
+                                 "au-dessus de 0 (ce premier regard ne voit un net de +21 pb que 4 fois sur 10 à "
+                                 "28 jours) ; sinon le second et dernier regard écrit d'avance à 90 jours exactement "
+                                 "(niveau 0,96, ≥ 2 000 grappes, risque total ≤ 2,5 %, puissance 98 %), vers le "
+                                 "3/03/2027 ; ET un compte de 100 USD simulé positif sur les mêmes jours (une moyenne "
+                                 "par grappe n'est pas le gain d'un compte) ; puis un rejeu sur de vrais carnets, ce "
+                                 "qui demande d'étendre le moteur (durées jusqu'à 8 h, taille ≥ 10 000 USD)",
+        mots_cles=("gros ordres", "ordres de 10 000", "huit heures", "8 heures", "inventaire lent"),
+        ou_verifier="tools/derive_longue_apres_signal.py + tools/gros_ordres_tenus_8_heures.py "
+                    "(runtime/labo_deux_phases_20261201_230653/DERIVE_LONGUE_*.json, GROS_ORDRES_8H_*.json)"),
+
     Loi(cle="replication_meilleur_leader_du_tableau",
         titre="Choisir le meilleur leader du tableau de réplication",
         verdict=VERDICT_REFUTE,
@@ -335,14 +437,49 @@ LOIS: tuple[Loi, ...] = (
         titre="Carry delta-neutre (long spot + short perp) sur Hyperliquid",
         verdict=VERDICT_CONFIRME,
         chiffre="le SEUL chiffre positif du projet : ~2 % APR mesuré sur HYPE (13/07) ; "
-                "+0,35 $/j sur 11 positions au 21/07, coûts payés",
+                "+0,35 $/j sur 11 positions au 21/07, coûts payés. **1-2/12/2026 (source externe au coffre, "
+                "exploratoire)** : règle gelée (funding moyen des 14 jours > 12 %/an, 4 places, choisie parmi "
+                "9 réglages) **confirmée sur 42 jours jamais regardés : +0,40 % du capital, +0,01 % à coûts "
+                "doublés** ; sur les 282 jours d'avant : +2,53 %/an [+0,60 ; +4,52] à 99 %, +4,45 %/an "
+                "[+1,62 ; +7,09] sur la moitié jamais utilisée pour choisir, pire baisse −0,22 %, Sharpe "
+                "dégonflé 0,93 à 1,00 pour 9 essais, **probabilité de sur-ajustement 5,5 à 10,7 %**. En dollars : "
+                "2,5 à 4,5 USD par an pour 100 USD. Suivi en avant papier jugé le 29/12/2026",
         date="2026-07-13",
         condition_de_reouverture="preuve historique conservée; carry est actuellement "
                                  "DISABLED_BY_SCOPE et ce registre ne l'active pas. Toute "
                                  "réévaluation exige une réactivation explicite du scope "
-                                 "canonique et de nouvelles preuves causales",
+                                 "canonique et de nouvelles preuves causales. **Décision de Florent du "
+                                 "2/12/2026 (11:44)** : le portage et le dépôt HLP sont candidats officiels "
+                                 "du compte PAPER de 100 USD, promus seulement si leur suivi en avant passe "
+                                 "(règle gelée : ≥ 28 jours à partir du 3/12, net > 0 aux coûts mesurés et "
+                                 "doublés) ; le périmètre du MOTEUR reste Copy-Vault seul, aucun ancien "
+                                 "pipeline de carry n'est réactivé "
+                                 "(docs/audit/CANDIDATS_OFFICIELS_DU_COMPTE_PAPIER.md)",
         mots_cles=("carry", "delta neutre", "funding", "basis", "spot perp"),
         ou_verifier="funding/delta_neutral_carry.py + backtesting/carry_backtest.py"),
+
+    Loi(cle="portage_purr_marge_de_securite",
+        titre="Portage PURR (jeton acheté, contrat vendu) : sans levier ne suffit pas, il faut une marge double",
+        verdict=VERDICT_LIMITE,
+        chiffre="toute l'histoire (754 jours, 4/11/2024 → 2/12/2026), bougies officielles de 4 h, funding "
+                "officiel, recalage à 30 %, coûts 30,5 pb par recalage. **Marge simple (capital 2× le "
+                "notionnel) : 3 liquidations** (12 et 14/12/2024, 19/01/2025 ; +104,5 % en une bougie de "
+                "4 h), net +2,9 %/an du capital, IC 95 % [−14,2 ; +15,8], pire baisse −20,1 %, Sharpe "
+                "dégonflé 0,03. **Marge double (capital 3×) : 0 liquidation**, marge minimale 39,1 % "
+                "(limite 16,7 %), net **+10,2 %/an du capital, IC 95 % [+6,9 ; +14,2]**, pire baisse "
+                "−1,4 %, Sharpe 2,8, dégonflé 0,96 (37 paires regardées) à 0,83 (358 contrats) ; sur les "
+                "12 derniers mois +6,5 %/an [+3,9 ; +9,2]. Référence HYPE, marge simple : 0 liquidation, "
+                "+9,4 %/an [+6,9 ; +12,8] sur 723 jours, +4,8 %/an [+4,0 ; +5,6] sur 12 mois, pire baisse "
+                "−0,4 %. Surapprentissage du réglage (9 réglages, 12 870 découpages) : 24,9 %. La simulation "
+                "horaire du 1/12 (« 9-10 %/an, 0 liquidation ») ne couvrait que 14 mois calmes",
+        date="2026-12-02",
+        condition_de_reouverture="28 jours de suivi en avant avec la marge double (net rapporté à 3× le "
+                                 "notionnel) au-dessus de zéro et de la référence HYPE ; ou des prix plus fins "
+                                 "que 4 h sur les pointes de décembre 2024 et janvier 2025",
+        mots_cles=("purr",),
+        ou_verifier="runtime/reports/copy_vault_quant_lab/facteurs_marche/portage_elargi/"
+                    "PURR_RISQUE_4H_2026-12-02.json et PURR_MARGE_DOUBLE_GEL_EXPLORATOIRE_2026-12-02.json "
+                    "(code : provenance/purr_risque_4h.py)"),
 
     Loi(cle="arbitrage_cross_venue",
         titre="Arbitrer une dislocation de prix Hyperliquid ↔ Binance",
@@ -380,6 +517,168 @@ LOIS: tuple[Loi, ...] = (
                                  "plancher réactive alors le z-score automatiquement)",
         mots_cles=("z-score", "zscore", "facteur taille", "sizing funding", "spike funding"),
         ou_verifier="funding/carry_optimizer.py:facteur_zscore + carry_allocation_nette.py"),
+
+    Loi(cle="frais_des_marches_en_mode_growth",
+        titre="Un aller-retour sur les contrats d'actions, d'indices et de matières premières en mode « growth » "
+              "coûte 2,7 pb, pas 12",
+        verdict=VERDICT_LIMITE,
+        chiffre="barème officiel d'Hyperliquid (page « Fees », relue le 2/12/2026) : le mode « growth » des contrats "
+                "déployés par des tiers retire 90 % des frais. Vérifié sur les fills des leaders (13 → 21/11/2026, "
+                "rapport entre le taux payé sur le marché et le taux du MÊME leader sur les cryptos) : **121 marchés "
+                "à exactement 0,20** (96 `xyz:`, 14 `io:`, 11 `para:`), soit **0,9 pb par jambe au preneur et 0,3 pb "
+                "en passif pour un compte neuf** ; 5 marchés à exactement 2,00 (GOLD, MSTR, BMNR, STRC, PURRDAT : "
+                "l'or et les produits adossés à des cryptos n'y ont pas droit). Écart acheteur-vendeur moyen payé : "
+                "0,9 pb (132 000 trades simulés, entrée refusée au-delà de 3 pb). **Coût total mesuré : 2,7 pb**, "
+                "contre 9,2 à 12 pb sur les cryptos. Le rejeu du labo applique 4,5 pb par jambe à tous les marchés "
+                "et ne voit aucun signal sur ceux-ci (la famille `position` du coffre ne les couvre pas)",
+        date="2026-12-02",
+        condition_de_reouverture="aucune — fait de coût. À re-mesurer si un déployeur change de mode (30 jours de "
+                                 "délai par marché) ; reste à porter au rejeu un barème PAR MARCHÉ et à collecter "
+                                 "les positions de ces marchés",
+        mots_cles=("mode growth", "frais réduits", "contrats d'actions", "hip-3", "frais par marché"),
+        ou_verifier="tools/marches_frais_reduits.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/TABLE_DES_FRAIS.json)"),
+
+    Loi(cle="copy_marches_a_frais_reduits",
+        titre="Copier (ou inverser) un signal de leader sur les marchés à frais réduits, 5 à 60 minutes, au preneur",
+        verdict=VERDICT_REFUTE,
+        chiffre="398 520 signaux (13 → 29/11/2026, 105 leaders, 121 marchés), 244 421 mesurés aux vraies cotations, "
+                "protocole écrit avant de lire un prix : mouvement dans le sens du leader **+0,1 pb** à 5, 15, 30 et "
+                "60 min (+0,2 à +0,9 pb après un ordre ≥ 10 000 USD), pour un coût de 2,7 pb ; net suivre "
+                "**−2,7 [−2,9 ; −2,5] pb** à 5 min, inverser −2,9 [−3,1 ; −2,7] ; confirmation −2,8 / −3,4. "
+                "**0 case retenue sur 24** (tous, gros ordres, trois leaders d'accord × 4 durées × 2 sens). Ce n'est "
+                "pas le coût qui tue la copie : c'est l'absence de mouvement après le signal, ici comme sur les "
+                "cryptos",
+        date="2026-12-02",
+        condition_de_reouverture="un mouvement moyen après l'entrée d'au moins 3 pb sur ≥ 1 000 grappes de jours "
+                                 "neufs ; ou des fills de ces marchés reçus en direct (aujourd'hui : interrogation "
+                                 "périodique, retard médian de 2 à 3 minutes)",
+        mots_cles=("copier les leaders sur les marchés à frais réduits", "copier sur les contrats d'actions",
+                   "copie sur xyz", "copier les leaders sur xyz"),
+        ou_verifier="tools/marches_frais_reduits.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/MARCHES_FRAIS_REDUITS_RESULTAT.json)"),
+
+    Loi(cle="retour_apres_mouvement_rapide",
+        titre="Traiter contre un mouvement rapide (≥ 10 pb en cinq minutes) et attendre que le prix revienne, au "
+              "preneur",
+        verdict=VERDICT_LIMITE,
+        chiffre="marchés à frais réduits, 13 → 29/11/2026, vraies cotations, écrit d'avance : 569 994 déclencheurs "
+                "sur le prix seul et 165 846 aux instants des signaux de leaders. **Le prix revient** : brut du "
+                "retour de +1,0 à +6,6 pb selon la durée (15, 30, 60 min) et le seuil (10, 20 pb), positif dans 22 "
+                "lignes de période sur 24 ; traiter DANS le sens du mouvement est toujours pire (−3,1 à −8,6 pb). "
+                "Mais le coût au preneur vaut 2,9 à 4 pb : net de −5 à +2 pb, **0 case retenue sur 24** ; meilleure "
+                "ligne (instants des leaders, ≥ 20 pb, 60 min) : +2,1 [−1,2 ; +5,3] pb puis −3,7 en confirmation. "
+                "Même régularité que sur 24 cryptos le 29/11/2026 (retour de 4 à 6 pb pour 11 pb de coût). Relue par "
+                "séance (24 tests de plus) : rien hors séance américaine ; en séance, aux instants des leaders, "
+                "≥ 20 pb à 30 min : **+11,0 [+4,3 ; +17,6] pb en découverte puis −8,0 [−12,1 ; −4,2] en "
+                "confirmation** — le signe s'inverse d'une période à l'autre",
+        date="2026-12-02",
+        condition_de_reouverture="un coût d'aller-retour sous 1,5 pb sur ces marchés, ou un retour brut d'au moins "
+                                 "6 pb stable sur deux périodes de jours neufs",
+        mots_cles=("contre un mouvement rapide", "retour après un mouvement", "que le prix revienne",
+                   "fader un mouvement"),
+        ou_verifier="tools/retour_apres_mouvement.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/RETOUR_APRES_MOUVEMENT_RESULTAT.json) ; "
+                    "tools/poussee_des_leaders.py"),
+
+    Loi(cle="liquidite_passive_contre_un_mouvement",
+        titre="Poser un ordre passif contre un mouvement rapide pour capter le retour (marchés à frais réduits)",
+        verdict=VERDICT_REFUTE,
+        chiffre="le dollar passif MOYEN qui s'oppose à un mouvement ≥ 20 pb gagne **+2,3 [+0,6 ; +4,0] puis "
+                "+5,5 [+3,7 ; +7,4] pb** en 30 minutes, sortie au marché et frais compris (58 marchés, 13 → "
+                "29/11/2026) : seule case positive des 69 tests de la soirée, et c'est une BORNE HAUTE. **En fin "
+                "de file** (un ordre au meilleur prix à la fin de la minute du mouvement, servi seulement si les "
+                "agresseurs traitent en moyenne au-delà de son prix, et servi à son prix ; 252 757 ordres posés, "
+                "33,7 % servis) : **−5,0 [−7,2 ; −2,9] puis −4,3 [−6,6 ; −1,9] pb**, 0 case sur 12. Quand le niveau "
+                "est traversé, le prix continue de 8 à 14 pb dans la minute avant de revenir. Sans condition, le "
+                "dollar passif vaut +0,4 à +0,6 pb au milieu de fourchette : ses frais",
+        date="2026-12-02",
+        condition_de_reouverture="un simulateur de cotation continue (transactions et cotations une à une) montrant "
+                                 "un net positif pour un ordre recoté chaque seconde, PUIS un test en avant ; une "
+                                 "moyenne du dollar passif ne suffit jamais",
+        mots_cles=("ordre passif contre un mouvement", "fournir la liquidité sur les marchés à frais réduits",
+                   "celui d'en face", "capter le retour"),
+        ou_verifier="tools/liquidite_frais_reduits.py + tools/fin_de_file_frais_reduits.py "
+                    "(runtime/reports/copy_vault_quant_lab/marches_frais_reduits/LIQUIDITE_FRAIS_REDUITS_RESULTAT.json, FIN_DE_FILE_RESULTAT.json)"),
+
+    Loi(cle="note_d_un_essai_par_trade",
+        titre="Classer les essais du moteur par leur gain en dollars par jour, pour choisir les essais suivants",
+        verdict=VERDICT_REFUTE,
+        chiffre="370 essais notés (campagnes des corpus du 19 au 29/11 et du 19/11 au 01/12/2026) : le lien de rang "
+                "entre l'estimation prudente du gain par jour et les dollars traités par jour vaut **−0,53** dans "
+                "chacune. Le meilleur quart traite 1 068 et 1 272 USD par jour, les autres 1 698 et 2 185, pour "
+                "presque la même perte par trade (−13,6 et −13,9 pb contre −15,6 et −15,4). Apprendre sur les "
+                "dollars du jour, c'est apprendre à moins jouer. Même piège, mesuré le même soir, avec la « mise "
+                "ajustée à la volatilité » (mise réelle de 0,5 à 1,5 fois la mise réglée) : −12,5 pb par trade sans, "
+                "−17,5 pb avec la cible la plus haute — la perte grossit avec la mise, le trade ne vaut ni plus ni "
+                "moins",
+        date="2026-12-02",
+        condition_de_reouverture="un essai dont le résultat PAR TRADE est positif : ce jour-là seulement les "
+                                 "dollars par jour redeviennent le bon objectif. D'ici là un essai se note par "
+                                 "trade (points de base de la mise, au moins 30 trades), à taille de mise égale",
+        mots_cles=("classer les essais par dollars", "apprendre sur les dollars par jour",
+                   "optimiser le gain par jour des essais", "optimiser l'estimation prudente"),
+        ou_verifier="src/hl_observer/backtesting/copy_vault_labo_apprenant.py:pb_par_trade + tools/labo_cerveau.py"),
+
+    Loi(cle="reglages_du_moteur_et_resultat_par_trade",
+        titre="Trouver, en réglant les vingt paramètres du moteur Copy-Vault, un réglage où chaque trade rapporte "
+              "plus qu'il ne coûte",
+        verdict=VERDICT_LIMITE,
+        chiffre="370 essais notés sur deux corpus (19 → 29/11 et 19/11 → 01/12/2026) : chaque trade perd **−15,0 pb "
+                "de la mise** en médiane (quartiles −17,3 et −12,8 ; meilleur essai d'au moins 100 trades : −6,2 pb ; "
+                "un seul essai positif, +0,1 pb sur 50 trades). C'est le coût d'un aller-retour (12 pb de frais, "
+                "plus l'écart) : le brut est nul. Sur les 192 essais du second corpus, valeurs voisines regroupées "
+                "et écart comparé à 200 mélanges au hasard des mêmes notes, **un seul réglage sur 17 a un effet "
+                "net** : la durée — tenir 30 minutes à 1 heure perd PLUS (−21,4 pb, 25 essais notés) que tenir 15 "
+                "minutes ou moins (−14,6 à −15,1 pb). Exploratoire, sur les jours d'apprentissage ; ni le stop, ni "
+                "la prise de gain, ni la taille minimale de l'ordre du leader ne changent ce que vaut un trade",
+        date="2026-12-02",
+        condition_de_reouverture="un essai d'au moins 100 trades au résultat par trade positif, retrouvé sur un "
+                                 "corpus de jours neufs. Le cerveau du labo cherche dans cette direction lot après "
+                                 "lot et l'écrit dans docs/labo/CARNET_DU_LABO.md ; à défaut, il faut un signal "
+                                 "dont le brut dépasse 12 pb, ou des marchés dont l'aller-retour coûte moins",
+        mots_cles=("optimiser les vingt réglages", "régler les paramètres du moteur", "réglages du moteur copy-vault",
+                   "résultat par trade des essais"),
+        ou_verifier="tools/labo_cerveau.py (docs/labo/CARNET_DU_LABO.md, docs/labo/MEMOIRE_DU_LABO.json)"),
+
+    Loi(cle="funding_en_coupe_contrats_d_actions",
+        titre="Vendre les contrats d'actions au funding le plus élevé et acheter ceux au funding le plus bas, à "
+              "montants égaux (bourse « xyz »)",
+        verdict=VERDICT_LIMITE,
+        chiffre="protocole écrit avant tout rendement (3/12/2026, 00:43), 234 jours (9/04 → 29/11/2026), 48 à 125 "
+                "contrats, douze cases (signal de 1, 3 ou 7 jours × tiers ou cinquième × tenue de 1 ou 7 jours), "
+                "frais de 2,5 pb par côté : **0 case retenue sur 12**. Découverte (136 premiers jours) : le funding "
+                "rapporte bien +2,9 à +6,6 pb par jour, le prix en reprend 0,6 à 7,8 ; net de −3,8 à +4,5 pb par "
+                "jour, intervalles à cheval sur zéro. Confirmation (92 derniers jours) : +9,7 à +20,3 pb par jour, "
+                "mais ce gain vient du PRIX (+18 pb pour +3,6 de funding) : le portefeuille vend surtout des titres "
+                "à effet de levier sur les semi-conducteurs, qui ont chuté en octobre-novembre. **Défaut de données "
+                "trouvé** : le panneau ne corrige pas les fractionnements d'actions (SNDK le 20/11 : 755 → 92, "
+                "indice compris ; KIOXIA le 28/9) ; ajustements neutralisés, hors protocole : découverte −0,2 pb "
+                "par jour, confirmation +11,9 en moyenne (médiane de −1,4 à +9,2 selon la case)",
+        date="2026-12-03",
+        condition_de_reouverture="un suivi en avant d'au moins 90 jours neufs, fractionnements corrigés, dont la "
+                                 "borne basse du net par jour est au-dessus de zéro pour la MOYENNE des douze cases "
+                                 "(aucune case choisie après coup) ; et un net qui vienne du funding, pas d'un "
+                                 "pari de secteur",
+        mots_cles=("contrats d'actions au funding le plus", "funding en coupe", "portage transversal du funding",
+                   "vendre le funding élevé"),
+        ou_verifier="tools/funding_transversal.py (runtime/reports/copy_vault_quant_lab/facteurs_marche/funding_transversal/FUNDING_TRANSVERSAL_RESULTAT.json)"),
+
+    Loi(cle="copy_salves_preneuses_sans_delai_frais_reduits",
+        titre="Suivre (ou contrer) SANS DÉLAI la salve agressive d'un leader sur les marchés à frais réduits "
+              "(actions, indices, matières premières en mode « growth »)",
+        verdict=VERDICT_REFUTE,
+        chiffre="protocole écrit avant tout regard (3/12/2026, 15:51), un seul regard : 106 757 salves dont le "
+                "premier fill est preneur (signaux gelés le 2/12), 55 702 mesurées sur les cotations du coffre à "
+                "l'heure de la bourse ; entrée 2 s après le premier fill — BORNE HAUTE, nous les voyons 153 s après "
+                "en médiane. **0 case retenue sur 12** : net de −2,1 à −3,2 pb par trade en suivant, −2,8 à −4,5 en "
+                "contrant, à 1, 5 et 15 minutes, découverte (13-21/11) comme confirmation (22-29/11). Le prix bouge "
+                "de **+2,2 pb dans le sens du leader dès son propre ordre**, puis plus du tout jusqu'à 5 minutes "
+                "(+2,2 à 0 s, 15 s, 60 s, 153 s, 300 s) : l'ordre emporte son effet, rien ne le suit",
+        date="2026-12-03",
+        condition_de_reouverture="une mesure à l'instant même du fill (cotations à la seconde) montrant un "
+                                 "mouvement APRÈS l'entrée dont la borne basse dépasse l'écart et les frais ; la "
+                                 "vitesse ne suffit pas : à 2 s, il ne reste rien à prendre",
+        mots_cles=("salves preneuses sans délai", "copier vite sur les marchés à frais réduits",
+                   "collecte en direct des marchés hip-3 pour copier", "suivre sans délai"),
+        ou_verifier="tools/salves_preneuses_sans_delai.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/sans_delai/SANS_DELAI_RESULTAT.json)"),
 )
 
 _PAR_CLE = {l.cle: l for l in LOIS}

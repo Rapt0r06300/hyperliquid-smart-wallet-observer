@@ -42,10 +42,16 @@ if "%~1"=="" (
     rem The explicit operator launch requests every selected SAFE asset, SHA-verified.
     rem Never invoke POUSSER-GITHUB here; this entrypoint is data-only.
     set "DEFAULT_SAFE_ARGS=--download-safe --all-safe --unpack-safe"
+    set "UNPACK_REQUESTED=1"
     goto :run
 )
 
 set "MODE=%~1"
+set "UNPACK_REQUESTED="
+for %%A in (%*) do (
+    if /I "%%~A"=="--unpack-safe" set "UNPACK_REQUESTED=1"
+    if /I "%%~A"=="--all-safe" set "UNPACK_REQUESTED=1"
+)
 if /i "%MODE%"=="--help" goto :run
 if /i "%MODE%"=="--preflight-only" goto :run
 if /i "%MODE%"=="--catalog-budget" goto :run
@@ -195,11 +201,28 @@ if not "!RC!"=="0" (
     echo         Detail complet : runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log
     echo.
 )
+if "!RC!"=="0" (
+    if defined DEFAULT_SAFE_ARGS call :manual_certification_pending
+    if /I "!MODE!"=="--download-safe" call :manual_certification_pending
+    if /I "!MODE!"=="--all-safe" call :manual_certification_pending
+    if /I "!MODE!"=="--unpack-safe" call :manual_certification_pending
+)
 call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" EXIT completion "sync-complete" "!RC!"
 rem 23/11/2026 : ouvert d un double-clic, la fenetre se refermait AVANT qu on lise le resultat
 rem (signale comme << AlinaSync s est ferme sans raison >>). Meme convention que POUSSER-GITHUB.cmd.
 if /I not "%HYPERSMART_PUSH_NO_PAUSE%"=="1" pause
 endlocal & exit /b %RC%
+
+:manual_certification_pending
+echo.
+echo [ACTION MANUELLE] AlinaSync a termine. Lancez Certificateur Coffre Fort.cmd pour actualiser
+echo                  l'inventaire du coffre et rendre visibles au labo les donnees admissibles.
+echo                  Le certificateur ne sera pas demarre automatiquement.
+if /I "!MODE!"=="--download-safe" if not defined UNPACK_REQUESTED (
+    echo [INFO] Telechargement seul : lancez aussi ALINA_SYNC_COMPLETE.cmd --unpack-safe avant le certificateur
+    echo        si le laboratoire a besoin des fichiers JSONL decomprimes.
+)
+exit /b 0
 
 :missing_python
 set "ALINA_LAUNCH_PYTHON=unresolved"

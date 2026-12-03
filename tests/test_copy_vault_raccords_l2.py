@@ -67,7 +67,7 @@ def test_la_regle_est_eteinte_par_defaut_et_ne_s_allume_que_sur_demande_explicit
         monkeypatch.setenv(R.VARIABLE, valeur)
         assert R.raccord_demande() is attendu
     source = Path(R.__file__).with_name("copy_vault_labo_deux_phases.py").read_text(encoding="utf-8")
-    assert source.index("if raccord_demande():") < source.index("carnets, audit_connexion = une_seule_connexion_par_coin(carnets)")
+    assert source.index("if raccord_demande():") < source.index("carnets, audit_connexion = une_seule_connexion_par_coin(carnets, copier=False)")
 
 
 def test_apres_raccord_la_regle_d_origine_ne_jette_plus_les_carnets_eparpilles() -> None:

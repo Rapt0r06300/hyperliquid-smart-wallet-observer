@@ -35,6 +35,314 @@ from hl_observer.ops import verrou_pid as VP         # noqa: E402
 
 
 # ─────────────── le verrou partage : un seul ecrivain sur un registre ───────────────
+def test_une_chaine_alinasync_perimee_ne_peut_pas_terminer_en_succes():
+    rapport = {
+        "catalogue_safe": {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+                           "lignes_déclarées": 17},
+        "alinasync": {"statut": "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"},
+    }
+
+    assert SC._statut_alinasync_a_actualiser(rapport) == (
+        "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"
+    )
+    assert SC._code_final_certification([], rapport) == 5
+
+
+def test_aucun_nouveau_shard_ne_masque_pas_un_recu_alinasync_perime(tmp_path, monkeypatch):
+    rapport = {
+        "catalogue_safe": {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+                           "lignes_déclarées": 17},
+        "alinasync": {"statut": "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"},
+    }
+    statut = {}
+    monkeypatch.setattr(SC, "_ecrire_statut", lambda _root, **kwargs: statut.update(kwargs))
+    journal = tmp_path / "certification.log"
+
+    with journal.open("w", encoding="utf-8") as log:
+        code = SC._finaliser_certification(
+            tmp_path, [], rapport, {}, log, stage_succes="RIEN DE NOUVEAU",
+        )
+
+    assert code == 5
+    assert statut["code"] == 5
+    assert statut["stage"] == "ALINASYNC À ACTUALISER"
+    assert "[INCOMPLET]" in journal.read_text(encoding="utf-8")
+
+
+def test_un_shard_local_physique_non_indexe_interdit_le_succes(tmp_path, monkeypatch):
+    rapport = {
+        "catalogue_safe": {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+                           "lignes_déclarées": 17},
+        "alinasync": {"statut": "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES"},
+        "magasins_non_verifies": {
+            "runtime/coffre_certifie/local": {
+                "inventaire_physique": {
+                    "fichiers": 1,
+                    "réconciliation_local_index": {
+                        "statut": "ÉCARTS_PHYSIQUES_DÉTECTÉS",
+                        "shards_physiques_non_indexés": 1,
+                        "exemples_non_indexés": ["runtime/coffre_certifie/local/shards/bbo/orphan.gz"],
+                    },
+                },
+            },
+        },
+    }
+    statut = {}
+    monkeypatch.setattr(SC, "_ecrire_statut", lambda _root, **kwargs: statut.update(kwargs))
+    journal = tmp_path / "certification.log"
+
+    with journal.open("w", encoding="utf-8") as log:
+        code = SC._finaliser_certification(tmp_path, [], rapport, {}, log, stage_succes="RIEN DE NOUVEAU")
+
+    assert SC._statut_index_local_a_reconcilier(rapport) == "ÉCARTS_PHYSIQUES_DÉTECTÉS"
+    assert code == 4
+    assert statut["code"] == 4
+    assert statut["stage"] == "INTEGRITE A CORRIGER"
+    assert "1 shard(s) physique(s) non indexé(s)" in journal.read_text(encoding="utf-8")
+    assert "runtime/coffre_certifie/local/shards/bbo/orphan.gz" in journal.read_text(encoding="utf-8")
+
+
+def test_parite_de_l_index_local_sans_rehash_ne_bloque_pas_le_succes():
+    rapport = {
+        "magasins_non_verifies": {
+            "runtime/coffre_certifie/local": {
+                "inventaire_physique": {
+                    "fichiers": 1,
+                    "réconciliation_local_index": {
+                        "statut": "PARITÉ_ET_TAILLES_OK_SHA_NON_RELUS",
+                        "shards_physiques_non_indexés": 0,
+                    },
+                },
+            },
+        },
+    }
+
+    assert SC._statut_index_local_a_reconcilier(rapport) is None
+    assert SC._code_final_certification([], rapport) == 0
+
+
+def test_un_statut_index_local_mal_forme_reste_bloquant():
+    rapport = {
+        "magasins_non_verifies": {
+            "runtime/coffre_certifie/local": {
+                "inventaire_physique": {
+                    "fichiers": 1,
+                    "réconciliation_local_index": {"statut": ["PARITÉ_ET_TAILLES_OK_SHA_NON_RELUS"]},
+                },
+            },
+        },
+    }
+
+    assert SC._statut_index_local_a_reconcilier(rapport) == "INDEX_LOCAL_NON_VERIFIE"
+    assert SC._code_final_certification([], rapport) == 4
+
+
+def test_une_reprise_sans_nouveau_fichier_rafraichit_index_labo(tmp_path, monkeypatch):
+    appels = []
+
+    class IdentitesSansTravail:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def bilan(self):
+            return {"identites": 0, "tranches": 0, "octets_en_memoire": 0,
+                    "budget_octets": 0, "deversements": 0, "rechargements": 0}
+
+        def fermer(self):
+            pass
+
+    class CoffreSansTravail:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+    monkeypatch.setattr(SC, "retirer_les_restes", lambda _path: {"fichiers": 0, "octets": 0})
+    monkeypatch.setattr(SC, "IdentitesBornees", IdentitesSansTravail)
+    monkeypatch.setattr(SC, "EnsembleDEntiers", CoffreSansTravail)
+    monkeypatch.setattr(SC, "collecter_fichiers", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(SC, "_reprendre_les_points_inacheves", lambda *_args: 1)
+    monkeypatch.setattr(SC, "_maj_coffre_index", lambda root, coffre: appels.append((root, coffre)))
+    monkeypatch.setattr(SC, "recenser_non_certifies", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(SC, "_ecrire_statut", lambda *_args, **_kwargs: None)
+
+    code = SC.main(["--root", str(tmp_path), "--nom", "aucun-fichier-de-test.jsonl"])
+
+    assert code == 0
+    assert appels == [(tmp_path.resolve(), tmp_path.resolve() / SC.COFFRE_RELDIR)]
+
+
+def test_une_source_plus_recente_ne_fait_pas_perdre_un_shard_manifeste_non_indexe(tmp_path):
+    import gzip
+    import hashlib
+
+    batch = "20261119T120706Z_1256bfb6"
+    source = r"runtime\research_lab\data\micro_bbo_1795088413122677200.jsonl.gz"
+    shard = "runtime/coffre_certifie/local/shards/micro_bbo/reprise.jsonl.gz"
+    contenu = gzip.compress(b'{"coin":"BTC","ts_ex":1,"checksum":"event-1"}\n')
+    chemin_shard = tmp_path / shard
+    chemin_shard.parent.mkdir(parents=True, exist_ok=True)
+    chemin_shard.write_bytes(contenu)
+    entree = {
+        "source": source, "famille": "micro_bbo", "source_tag": "HL_WS_PUBLIC",
+        "shard": shard, "shard_sha256": hashlib.sha256(contenu).hexdigest(),
+        "shard_octets": len(contenu), "deposes": 1, "coins": {"BTC": 1},
+        "jours": {"1970-01-01": 1}, "ts_min_ms": 1, "ts_max_ms": 1,
+    }
+    dossier_manifeste = tmp_path / "runtime/coffre_certifie/local/manifests"
+    dossier_manifeste.mkdir(parents=True)
+    (dossier_manifeste / f"{batch}.json").write_text(json.dumps({
+        "batch_id": batch, "en_cours": True, "genere_ms": 1, "mode": "tout",
+        "total": {"deposes": 1}, "fichiers": [entree],
+    }), encoding="utf-8")
+    coffre = tmp_path / "runtime/coffre_certifie"
+    coffre.mkdir(parents=True, exist_ok=True)
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({
+        "schema": "hypersmart.coffre_certifie.local_index.v1", "tier": "LOCAL",
+        "lots": [], "shards": [], "shards_remplaces": [],
+    }), encoding="utf-8")
+    etat_plus_recent = {"batch": "20261203T005536Z_aee5a009", "sha256": "sha-newer"}
+    etat = {source: etat_plus_recent.copy()}
+    journal = tmp_path / "reprise.log"
+
+    with journal.open("w", encoding="utf-8") as log:
+        repris = SC._reprendre_les_points_inacheves(tmp_path, coffre, etat, log)
+
+    index = json.loads((coffre / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    assert repris == 1
+    assert any(x.get("shard") == shard for x in index["shards"])
+    assert etat[source] == etat_plus_recent
+
+
+def _preparer_reprise_avec_shard_actif(tmp_path, lignes_source, lignes_actives, *, sha_actif=None):
+    import gzip
+    import hashlib
+
+    batch = "20261119T120706Z_1256bfb6"
+    source = r"runtime\research_lab\data\micro_bbo_1795088413122677200.jsonl.gz"
+    shard = "runtime/coffre_certifie/local/shards/micro_bbo/reprise.jsonl.gz"
+    actif = "runtime/coffre_certifie/local/shards/micro_bbo/actif.jsonl.gz"
+    chemin_shard = tmp_path / shard
+    chemin_actif = tmp_path / actif
+    chemin_shard.parent.mkdir(parents=True, exist_ok=True)
+    chemin_actif.parent.mkdir(parents=True, exist_ok=True)
+    octets_source = gzip.compress(b"".join(lignes_source))
+    octets_actifs = gzip.compress(b"".join(lignes_actives))
+    chemin_shard.write_bytes(octets_source)
+    chemin_actif.write_bytes(octets_actifs)
+    entree = {
+        "source": source, "famille": "micro_bbo", "source_tag": "HL_WS_PUBLIC",
+        "shard": shard, "shard_sha256": hashlib.sha256(octets_source).hexdigest(),
+        "shard_octets": len(octets_source), "deposes": len(lignes_source),
+        "coins": {"BTC": len(lignes_source)}, "jours": {"1970-01-01": len(lignes_source)},
+        "ts_min_ms": 1, "ts_max_ms": 1,
+    }
+    dossier_manifeste = tmp_path / "runtime/coffre_certifie/local/manifests"
+    dossier_manifeste.mkdir(parents=True)
+    (dossier_manifeste / f"{batch}.json").write_text(json.dumps({
+        "batch_id": batch, "en_cours": True, "genere_ms": 1, "mode": "tout",
+        "total": {"deposes": len(lignes_source)}, "fichiers": [entree],
+    }), encoding="utf-8")
+    coffre = tmp_path / "runtime/coffre_certifie"
+    coffre.mkdir(parents=True, exist_ok=True)
+    sha_reel = hashlib.sha256(octets_actifs).hexdigest()
+    index = {
+        "schema": "hypersmart.coffre_certifie.local_index.v1", "tier": "LOCAL",
+        "lots": [], "shards": [{
+            "batch_id": "20261202T220024Z_8953d126", "famille": "micro_bbo", "shard": actif,
+            "sha256": sha_actif or sha_reel, "octets": len(octets_actifs), "deposes": len(lignes_actives),
+            "coins": ["BTC"], "jours": ["1970-01-01"], "ts_min_ms": 1, "ts_max_ms": 1,
+            "quality_status": "LOCAL_CERTIFIED", "tier": "LOCAL",
+        }], "shards_remplaces": [],
+    }
+    index_path = coffre / "LOCAL_INDEX.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    etat_source = {source: {"batch": "20261203T005536Z_aee5a009", "sha256": "sha-newer"}}
+    journal = tmp_path / "reprise.log"
+    with journal.open("w", encoding="utf-8") as log:
+        repris = SC._reprendre_les_points_inacheves(tmp_path, coffre, etat_source, log)
+    return repris, json.loads(index_path.read_text(encoding="utf-8")), chemin_shard, chemin_actif, etat_source, source
+
+
+def test_reprise_ne_retire_un_shard_que_si_identite_et_octets_sont_deja_couverts(tmp_path):
+    ligne = b'{"event_id":"e1","coin":"BTC","ts_ex":1,"bid":100}\n'
+
+    repris, index, shard, actif, etat, source = _preparer_reprise_avec_shard_actif(
+        tmp_path, [ligne], [ligne]
+    )
+
+    assert repris == 1
+    assert [s["shard"] for s in index["shards"]] == ["runtime/coffre_certifie/local/shards/micro_bbo/actif.jsonl.gz"]
+    remplace = next(s for s in index["shards_remplaces"] if s["shard"].endswith("reprise.jsonl.gz"))
+    assert remplace["remplace_par"] == "runtime/coffre_certifie/local/shards/micro_bbo/actif.jsonl.gz"
+    assert remplace["preuve_reprise"]["identites_et_contenus_uniques"] == 1
+    assert shard.exists() and actif.exists()
+    assert etat[source]["batch"] == "20261203T005536Z_aee5a009"
+
+
+def test_reprise_preserve_une_version_distincte_de_meme_identite(tmp_path):
+    ancienne = b'{"event_id":"e1","coin":"BTC","ts_ex":1,"bid":100}\n'
+    enrichie = b'{"event_id":"e1","coin":"BTC","ts_ex":1,"bid":100,"ask":101}\n'
+    assert SC.identite(json.loads(ancienne), "micro_bbo") == SC.identite(json.loads(enrichie), "micro_bbo")
+
+    repris, index, shard, _actif, _etat, _source = _preparer_reprise_avec_shard_actif(
+        tmp_path, [enrichie], [ancienne]
+    )
+
+    assert repris == 1
+    assert any(s["shard"].endswith("reprise.jsonl.gz") for s in index["shards"])
+    assert not any(s["shard"].endswith("reprise.jsonl.gz") for s in index["shards_remplaces"])
+    assert shard.exists()
+
+
+def test_reprise_partiellement_couverte_indexe_tout_le_shard_et_trace_le_chevauchement(tmp_path):
+    deja_vue = b'{"event_id":"e1","coin":"BTC","ts_ex":1,"bid":100}\n'
+    nouvelle = b'{"event_id":"e2","coin":"BTC","ts_ex":1,"bid":101}\n'
+
+    repris, index, shard, _actif, _etat, _source = _preparer_reprise_avec_shard_actif(
+        tmp_path, [deja_vue, nouvelle], [deja_vue]
+    )
+
+    assert repris == 1
+    reprise = next(s for s in index["shards"] if s["shard"].endswith("reprise.jsonl.gz"))
+    assert reprise["reprise_manifeste"]["contenus_uniques"] == 2
+    assert reprise["reprise_manifeste"]["deja_presents_a_l_index"] == 1
+    assert not any(s["shard"].endswith("reprise.jsonl.gz") for s in index["shards_remplaces"])
+    assert shard.exists()
+
+
+def test_reprise_ne_fait_pas_confiance_a_un_shard_actif_au_sha_invalide(tmp_path):
+    ligne = b'{"event_id":"e1","coin":"BTC","ts_ex":1,"bid":100}\n'
+
+    repris, index, shard, _actif, _etat, _source = _preparer_reprise_avec_shard_actif(
+        tmp_path, [ligne], [ligne], sha_actif="0" * 64
+    )
+
+    assert repris == 0
+    assert not any(s["shard"].endswith("reprise.jsonl.gz") for s in index["shards"])
+    assert shard.exists()
+
+
+def test_une_chaine_alinasync_reconciliee_permet_le_succes():
+    rapport = {
+        "catalogue_safe": {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES",
+                           "lignes_déclarées": 17},
+        "alinasync": {"statut": "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES"},
+    }
+
+    assert SC._statut_alinasync_a_actualiser(rapport) is None
+    assert SC._code_final_certification([], rapport) == 0
+    assert SC._code_final_certification([{"anomalie": True}], rapport) == 4
+
+
+def test_coffre_sans_donnees_safe_ne_bloque_pas_le_scellage_local():
+    rapport = {
+        "catalogue_safe": {"statut": "CATALOGUE_ABSENT_OU_NON_SÛR", "lignes_déclarées": 0},
+        "alinasync": {"statut": "ALINASYNC_NON_VERIFIE", "sorties_physiques": {"safe_gzip_fichiers": 0}},
+    }
+
+    assert SC._statut_alinasync_a_actualiser(rapport) is None
+    assert SC._code_final_certification([], rapport) == 0
+
+
 def test_un_verrou_vivant_refuse_le_second_ecrivain(tmp_path):
     chemin = tmp_path / "x.lock"
     assert VP.prendre(chemin)[0] is True

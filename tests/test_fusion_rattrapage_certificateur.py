@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,8 +21,8 @@ RATTRAPAGE = RACINE / "RATTRAPAGE.cmd"
 
 def _lignes_actives(chemin: Path) -> list[str]:
     """Lignes executees (ni vides, ni ``rem``) : un commentaire ne lance rien."""
-    return [l.strip() for l in chemin.read_text(encoding="utf-8").splitlines()
-            if l.strip() and not l.strip().lower().startswith("rem")]
+    return [line.strip() for line in chemin.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().lower().startswith("rem")]
 
 
 def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
@@ -30,18 +31,18 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
               "conduire_labo_par_tranches.py"]
     rangs = []
     for outil in outils:
-        appels = [i for i, l in enumerate(actives) if outil in l and l.startswith('"%CV_PYTHON%"')]
+        appels = [i for i, line in enumerate(actives) if outil in line and line.startswith('"%CV_PYTHON%"')]
         assert len(appels) == 1, f"{outil} doit etre lance exactement une fois : {appels}"
         rangs.append(appels[0])
-    assert rangs == sorted(rangs), f"ordre des etapes : {dict(zip(outils, rangs))}"
-    etapes = [l for l in actives if l.startswith("echo === ETAPE ")]
+    assert rangs == sorted(rangs), f"ordre des etapes : {dict(zip(outils, rangs, strict=True))}"
+    etapes = [line for line in actives if line.startswith("echo === ETAPE ")]
     assert [e.split("ETAPE ")[1][:3] for e in etapes] == ["1/5", "2/5", "3/5", "4/5", "5/5"]
 
 
 def test_le_rattrapage_ne_scelle_pas_lui_meme_et_s_arrete_proprement():
     texte = CERTIFICATEUR.read_text(encoding="utf-8")
-    ligne = next(l for l in _lignes_actives(CERTIFICATEUR)
-                 if "rattrapage_complet.py" in l and l.startswith('"%CV_PYTHON%"'))
+    ligne = next(line for line in _lignes_actives(CERTIFICATEUR)
+                 if "rattrapage_complet.py" in line and line.startswith('"%CV_PYTHON%"'))
     assert "--sans-scellement" in ligne and "--appel-par-certificateur" in ligne and "%RATTRAPAGE_BUDGET%" in ligne
     # un Ctrl+C pendant l'etape 1 est explique (ce n'est pas une panne) et n'est jamais pris pour un succes muet
     assert 'if "!RC_RATT!"=="130" (' in texte and "AUCUNE DONNEE PERDUE" in texte
@@ -54,17 +55,199 @@ def test_le_rattrapage_ne_scelle_pas_lui_meme_et_s_arrete_proprement():
 
 def test_le_plan_seul_s_arrete_avant_tout_scellement():
     actives = _lignes_actives(CERTIFICATEUR)
-    plan = next(i for i, l in enumerate(actives) if l.startswith("if defined PLAN_SEUL"))
+    plan = next(i for i, line in enumerate(actives) if line.startswith("if defined PLAN_SEUL"))
     sortie = next(i for i in range(plan, len(actives)) if "exit /b 0" in actives[i])
-    scellement = next(i for i, l in enumerate(actives) if "sceller_coffre_local.py" in l)
+    scellement = next(i for i, line in enumerate(actives) if "sceller_coffre_local.py" in line)
     assert plan < sortie < scellement, "--plan doit sortir AVANT de sceller quoi que ce soit"
+
+
+def test_un_rattrapage_incomplet_ne_peut_pas_etre_annonce_comme_termine():
+    texte = CERTIFICATEUR.read_text(encoding="utf-8")
+    actives = _lignes_actives(CERTIFICATEUR)
+    actives_avant_aide = actives[:actives.index(":plan_sans_rattrapage")]
+    assert 'set "RC_RATT=0"' in texte
+    assert 'set "RC_RATT=2"' in texte, "un script de rattrapage absent doit rester un echec visible"
+    assert 'set "RC_CAT=0"' in texte
+    assert 'set "RC_CAT=2"' in texte, "un catalogue absent doit rester un echec visible"
+    assert "[INCOMPLET] Le scellement local a reussi" in texte
+    assert "[INCOMPLET] Les donnees locales ont ete scellees" in texte
+    assert "[OK] Certification locale terminee ; rattrapage non demande." in texte
+    assert "--plan exige le rattrapage" in texte
+    assert 'if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"' in texte
+    assert 'if "%RC%"=="0" if not "%RC_CAT%"=="0" set "RC=%RC_CAT%"' in texte
+    assert "[ERREUR] Catalogue du labo non actualise" in texte
+    assert actives_avant_aide[-1] == "endlocal & exit /b %RC%", "le code combine doit atteindre l'appelant"
+    assert actives.index(":plan_sans_rattrapage") < actives.index(":help")
+
+
+def test_un_plan_de_rattrapage_en_echec_ne_renvoie_pas_zero():
+    texte = CERTIFICATEUR.read_text(encoding="utf-8")
+    plan = texte.index("if defined PLAN_SEUL")
+    echec = texte.index('if not "!RC_RATT!"=="0"', plan)
+    succes = texte.index('endlocal & exit /b 0', echec)
+    scellement = texte.index("sceller_coffre_local.py", plan)
+    assert echec < succes < scellement
+    assert "echo [ERREUR] Le plan de rattrapage a echoue" in texte
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+@pytest.mark.parametrize("rattrapage_rc,catalogue_rc,catalogue_present,sceller_rc,expected_rc", [
+    (0, 0, True, 0, 0),
+    (7, 0, True, 0, 7),
+    (130, 0, True, 0, 130),
+    (0, 7, True, 0, 7),
+    (0, 0, False, 0, 2),
+    (0, 0, True, 5, 5),
+    (0, 0, True, 4, 4),
+])
+def test_le_certificateur_propage_les_echecs_des_etapes_obligatoires(
+    tmp_path, rattrapage_rc, catalogue_rc, catalogue_present, sceller_rc, expected_rc,
+):
+    """Exécute le vrai CMD avec des scripts Python factices confinés au répertoire temporaire."""
+    shutil.copy(CERTIFICATEUR, tmp_path / CERTIFICATEUR.name)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for launcher in ("launcher_lifecycle.cmd", "launcher_log.cmd"):
+        (tools / launcher).write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+
+    stub = """import os
+from pathlib import Path
+name = Path(__file__).name
+with Path(os.environ['FAKE_CERT_CALLS']).open('a', encoding='utf-8') as calls:
+    calls.write(name + '\\n')
+code = 0
+if name == 'rattrapage_complet.py':
+    code = int(os.environ['FAKE_RATTRAPAGE_RC'])
+elif name == 'sceller_coffre_local.py':
+    code = int(os.environ['FAKE_SCELLER_RC'])
+elif name == 'catalogue_labo.py':
+    code = int(os.environ['FAKE_CATALOGUE_RC'])
+raise SystemExit(code)
+"""
+    scripts = (
+        "rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
+        "catalogue_labo.py", "conduire_labo_par_tranches.py",
+    )
+    for script in scripts:
+        if script == "catalogue_labo.py" and not catalogue_present:
+            continue
+        (tools / script).write_text(stub, encoding="utf-8")
+
+    calls = tmp_path / "calls.txt"
+    env = {
+        **os.environ,
+        "CV_NO_OPEN": "1",
+        "CV_NO_PAUSE": "1",
+        "FAKE_RATTRAPAGE_RC": str(rattrapage_rc),
+        "FAKE_SCELLER_RC": str(sceller_rc),
+        "FAKE_CATALOGUE_RC": str(catalogue_rc),
+        "FAKE_CERT_CALLS": str(calls),
+        "PATH": os.pathsep.join((str(Path(sys.executable).parent), str(Path(os.environ["SYSTEMROOT"]) / "System32"), os.environ.get("PATH", ""))),
+    }
+    result = subprocess.run(
+        ["cmd", "/c", str(tmp_path / CERTIFICATEUR.name)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+    assert result.returncode == expected_rc, result.stdout[-1600:]
+    called = calls.read_text(encoding="utf-8").splitlines()
+    assert called[0] == "rattrapage_complet.py"
+    assert "sceller_coffre_local.py" in called
+    success = (sceller_rc == 0 and rattrapage_rc == 0 and catalogue_rc == 0 and catalogue_present)
+    assert success == ("[OK] Passe de rattrapage et certification locale terminee." in result.stdout)
+    if sceller_rc == 5:
+        assert "[INCOMPLET] Les donnees locales ont ete scellees" in result.stdout
+        assert "Certification interrompue (code 5)" not in result.stdout
+    elif sceller_rc == 4:
+        assert "[INCOMPLET] Le coffre LOCAL presente une incoherence" in result.stdout
+        assert "aucun shard non indexe n'est admis comme certifie" in result.stdout
+        assert "Certification interrompue (code 4)" not in result.stdout
+    elif sceller_rc == 0 and not success:
+        assert "[INCOMPLET] Le scellement local a reussi" in result.stdout
+        assert "Certification interrompue" not in result.stdout
+    if rattrapage_rc:
+        assert "[INCOMPLET]" in result.stdout
+    if catalogue_rc or not catalogue_present:
+        assert "[ERREUR] Catalogue du labo" in result.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_sans_rattrapage_est_affiche_honnetement_et_plan_exige_le_rattrapage(tmp_path):
+    shutil.copy(CERTIFICATEUR, tmp_path / CERTIFICATEUR.name)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for launcher in ("launcher_lifecycle.cmd", "launcher_log.cmd"):
+        (tools / launcher).write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+
+    stub = """import os
+from pathlib import Path
+name = Path(__file__).name
+with Path(os.environ['FAKE_CERT_CALLS']).open('a', encoding='utf-8') as calls:
+    calls.write(name + '\\n')
+code = int(os.environ.get('FAKE_RATTRAPAGE_RC', '0')) if name == 'rattrapage_complet.py' else 0
+raise SystemExit(code)
+"""
+    for name in (
+        "rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
+        "catalogue_labo.py", "conduire_labo_par_tranches.py",
+    ):
+        (tools / name).write_text(stub, encoding="utf-8")
+
+    calls = tmp_path / "calls.txt"
+    env = {
+        **os.environ,
+        "CV_NO_OPEN": "1",
+        "CV_NO_PAUSE": "1",
+        "FAKE_CERT_CALLS": str(calls),
+        "PATH": os.pathsep.join((
+            str(Path(sys.executable).parent),
+            str(Path(os.environ["SYSTEMROOT"]) / "System32"),
+            os.environ.get("PATH", ""),
+        )),
+    }
+    env.pop("RATTRAPAGE", None)
+    cmd = ["cmd", "/c", str(tmp_path / CERTIFICATEUR.name)]
+    skipped = subprocess.run(
+        [*cmd, "--sans-rattrapage"], cwd=tmp_path, env=env, capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert skipped.returncode == 0, skipped.stdout[-1200:]
+    assert "[OK] Certification locale terminee ; rattrapage non demande." in skipped.stdout
+    assert "[OK] Passe de rattrapage et certification locale terminee." not in skipped.stdout
+    first_calls = calls.read_text(encoding="utf-8").splitlines()
+    assert "rattrapage_complet.py" not in first_calls
+    assert "sceller_coffre_local.py" in first_calls
+
+    calls.write_text("", encoding="utf-8")
+    plan = subprocess.run(
+        [*cmd, "--sans-rattrapage", "--plan"], cwd=tmp_path, env=env, capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert plan.returncode == 2, plan.stdout[-1200:]
+    assert "[ERREUR] --plan exige le rattrapage" in plan.stdout
+    assert not calls.read_text(encoding="utf-8")
+    env["FAKE_RATTRAPAGE_RC"] = "7"
+    calls.write_text("", encoding="utf-8")
+    plan_failed = subprocess.run(
+        [*cmd, "--plan"], cwd=tmp_path, env=env, capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert plan_failed.returncode == 7, plan_failed.stdout[-1200:]
+    assert "[ERREUR] Le plan de rattrapage a echoue" in plan_failed.stdout
+    assert calls.read_text(encoding="utf-8").splitlines() == ["rattrapage_complet.py"]
 
 
 def test_rattrapage_cmd_n_est_plus_qu_un_renvoi_vers_le_certificateur():
     actives = _lignes_actives(RATTRAPAGE)
-    appels = [l for l in actives if l.lower().startswith("call ")]
+    appels = [line for line in actives if line.lower().startswith("call ")]
     assert appels == ['call "%~dp0Certificateur Coffre Fort.cmd" %A_BUDGET% %A_PLAN%']
-    assert not [l for l in actives if "rattrapage_complet.py" in l or "python" in l.lower()], (
+    assert not [line for line in actives if "rattrapage_complet.py" in line or "python" in line.lower()], (
         "le rattrapage ne doit plus etre lance d'ici : il ne serait pas certifie")
     texte = RATTRAPAGE.read_text(encoding="utf-8")
     assert "FUSIONNE LE 1/12/2026" in texte and "TEXTE D'ORIGINE, CONSERVE" in texte     # rien n'est efface

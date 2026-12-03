@@ -126,3 +126,70 @@ def test_le_portage_v2_ne_compte_que_ses_deux_coins(tmp_path):
     assert r["rendement_pct"] == 0.2 and r["coins"] == ["HYPE", "ZEC"]           # (1,0 - 0,2) / 2 coins / 2 ; BTC ignoré
     assert U.rendements_des_pistes(tmp_path)["portage_couvert"]["rendement_pct"] == -0.5   # sans coins : la V1
     assert U.rendements_des_pistes(tmp_path, ("HYPE", "SOL"))["portage_couvert"]["rendement_pct"] is None   # coin absent : jamais supposé
+
+
+# ------------------------------------------------------------------ 2/12/2026 : la jambe HLP se mesure au registre papier
+def _registre(racine, marques):
+    import json
+
+    chemin = racine / U.REGISTRE_HLP
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text("".join(json.dumps({"ts_ms": ts, "capital_usd": capital, "type": "MARQUE"}) + chr(10)
+                              for ts, capital in marques), encoding="utf-8")
+
+
+def _gel_de_la_selection(racine, gele_a_ms):
+    import json
+
+    import regle_selection_vaults as V
+
+    (racine / V.GEL).parent.mkdir(parents=True, exist_ok=True)
+    (racine / V.GEL).write_text(json.dumps({"gele_a_ms": gele_a_ms, "vaults": [{"vault": V.HLP}]}), encoding="utf-8")
+
+
+def test_la_jambe_hlp_se_mesure_au_registre_papier_depuis_le_gel(tmp_path):
+    """LE DEFAUT (mesure le 2/12/2026) : la jambe HLP du compte (50 USD sur 100) lisait le suivi de la selection de
+    vaults, qui ne voit que le coffre certifie. Entre deux passages du certificateur il ne mesure rien : 0 vault sur 29
+    du 29/11 au 2/12, et la moitie du compte restait « non mesuree ». Le registre papier du depot HLP, lui, est marque
+    toutes les vingt minutes (chaine d'empreintes) : c'est lui qui donne le rendement depuis le meme instant de gel."""
+    gel = 1_795_964_520_000
+    _gel_de_la_selection(tmp_path, gel)
+    _registre(tmp_path, [(gel - 3_600_000, 100.05), (gel - 60_000, 100.08), (gel + 60_000, 100.081), (gel + 86_400_000, 100.13)])
+    hlp = U.rendements_des_pistes(tmp_path, ("HYPE", "ZEC"))["hlp"]
+    assert hlp["rendement_pct"] == round((100.13 / 100.08 - 1) * 100, 4), "de la derniere marque CONNUE au gel a la derniere marque"
+    assert hlp["source"] == "HLP_PAPIER.ndjson" and hlp["jours"] == 1.0
+    etat = U.calculer(U.REPARTITION, U.rendements_des_pistes(tmp_path, ("HYPE", "ZEC")), 100.0)
+    assert "hlp" not in etat["pistes_non_mesurees"] and etat["pistes"]["hlp"]["gain_usdc"] == round(50 * (100.13 / 100.08 - 1), 4)
+
+
+def test_sans_marque_de_chaque_cote_du_gel_la_jambe_hlp_reste_non_mesuree(tmp_path):
+    gel = 1_795_964_520_000
+    _gel_de_la_selection(tmp_path, gel)
+    _registre(tmp_path, [(gel - 60_000, 100.08)])                                        # aucune marque apres le gel
+    assert U.rendements_des_pistes(tmp_path)["hlp"]["rendement_pct"] is None
+    _registre(tmp_path, [(gel + 60_000, 100.08), (gel + 120_000, 100.09)])               # aucune marque connue AU gel
+    assert U.rendements_des_pistes(tmp_path)["hlp"]["rendement_pct"] is None, "jamais de point de depart suppose"
+    assert U.rendement_hlp_au_registre(tmp_path / "absent", gel) is None
+
+
+def test_une_ligne_illisible_ou_sans_valeur_du_registre_est_ignoree(tmp_path):
+    gel = 1_795_964_520_000
+    _registre(tmp_path, [(gel - 60_000, 100.0), (gel + 60_000, 100.5)])
+    with (tmp_path / U.REGISTRE_HLP).open("a", encoding="utf-8") as flux:
+        flux.write("{illisible" + chr(10) + '{"ts_ms": ' + str(gel + 120_000) + ', "type": "MARQUE"}' + chr(10))
+    assert U.rendement_hlp_au_registre(tmp_path, gel)["ret"] == 100.5 / 100.0 - 1.0
+
+
+def test_l_age_de_la_jambe_hlp_est_celui_de_sa_derniere_marque(tmp_path):
+    gel = 1_795_964_520_000
+    _gel_de_la_selection(tmp_path, gel)
+    _registre(tmp_path, [(gel - 60_000, 100.0), (gel + 3_600_000, 100.1)])
+    maintenant = (gel + 3_600_000) / 1000 + 5 * 3600
+    assert U.age_de_la_jambe_hlp(tmp_path, maintenant) == 5.0
+    assert U.age_de_la_jambe_hlp(tmp_path / "absent", maintenant) is None
+
+
+def test_le_registre_lu_est_bien_celui_que_l_outil_hlp_ecrit():
+    import goal2_hlp
+
+    assert (RACINE / U.REGISTRE_HLP).resolve() == Path(goal2_hlp.PAPIER).resolve()

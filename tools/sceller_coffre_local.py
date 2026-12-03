@@ -27,6 +27,7 @@ avoir vérifié le SHA de la copie scellée (option ``--reset-affichage``).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import hashlib
 import io
@@ -65,8 +66,14 @@ from hl_observer.datasets.coffre_certifie import (  # noqa: E402
     sniffer_famille,
     version_certificateur,
 )
-from hl_observer.datasets.empreintes_compactes import EnsembleDIdentites
+from hl_observer.datasets.empreintes_compactes import EnsembleDEntiers, EnsembleDIdentites  # noqa: E402
+from hl_observer.datasets.identites_bornees import (  # noqa: E402
+    PREFIXE_DOSSIER,
+    IdentitesBornees,
+    retirer_les_restes,
+)
 from hl_observer.ops import verrou_pid  # noqa: E402
+from hl_observer.ops.budget_ram import memoire_disponible_octets  # noqa: E402
 
 COFFRE_RELDIR = Path("runtime") / "coffre_certifie"
 #: VERROU DU SCELLEUR. Il protège deux lancements manuels simultanés et les appels bornés
@@ -84,6 +91,52 @@ DOSSIERS_COLLECTE = (
     Path("runtime") / "history",                 # bougies de backfill
 )
 LOG_RELDIR = Path("runtime") / "logs" / "coffre_certifie"
+
+#: LA MÉMOIRE DES DEUX LISTES ANTI-DOUBLONS DU PASSAGE (3/12/2026).
+#: Après douze heures de passage, le certificateur occupait 25,4 Go : machine à 0,6 Go libres, labo en pause, collecteurs
+#: menacés. Son journal donne le compte (214,9 millions de lignes gardées) :
+#:   * ≈ 22 Go — 310 millions d'empreintes de CONTENU (« déjà au coffre à l'octet ») dans un `set` Python, 70 à 106
+#:     octets chacune. Elles tiennent désormais en 8 octets (`EnsembleDEntiers`), et la liste repart de zéro au-delà de
+#:     `CONTENUS_MAX` : celles de la période du fichier en cours sont alors relues au coffre, donc rien n'est oublié ;
+#:   * 3,2 Go — les IDENTITÉS de toutes les lignes du passage, dans un seul ensemble jamais vidé, doublé à chaque
+#:     fusion. Elles vivent désormais dans `IdentitesBornees` : mêmes réponses, mais seules les tranches (une famille
+#:     et une heure, ou un jour) qui servent restent en mémoire ; les autres attendent dans des fichiers de travail,
+#:     retirés à la fin du passage. Le budget peut être dépassé du poids des trois tranches les plus récentes.
+#: « Adapte-toi toujours à ma RAM » : le budget des identités est recalculé à chaque fichier d'après la mémoire libre.
+TRAVAIL_RELDIR = Path("runtime") / "tmp_certificateur"
+MEMOIRE_IDENTITES_MAX = 1536 * 1024 * 1024       # jamais plus, même sur une machine à l'aise
+MEMOIRE_IDENTITES_MIN = 128 * 1024 * 1024        # jamais moins : en dessous, chaque fichier relirait le disque
+MEMOIRE_A_LAISSER_LIBRE = 6 * 1024 ** 3          # aux collecteurs et au labo (son garde reprend à 5,2 Go libres)
+CONTENUS_MAX = 24_000_000                        # empreintes de contenu gardées (≈ 190 Mo) avant de repartir de zéro
+MEMOIRE_DITE_TOUS_LES = 100                      # la fenêtre dit ce que les deux listes occupent, tous les N fichiers
+
+
+def budget_des_identites(disponible: int, pris: int, *, plafond: int | None = None, plancher: int | None = None,
+                         reserve: int | None = None) -> int:
+    """Octets que les identités du passage peuvent occuper MAINTENANT.
+
+    ``disponible`` : mémoire libre de la machine ; ``pris`` : ce que les identités occupent déjà. Elles ne prennent que
+    ce qui dépasse la réserve à laisser aux autres, et RENDENT ce qu'elles tiennent quand la machine se resserre —
+    sans descendre sous le plancher ni dépasser le plafond.
+    """
+    plafond = MEMOIRE_IDENTITES_MAX if plafond is None else plafond
+    plancher = MEMOIRE_IDENTITES_MIN if plancher is None else plancher
+    reserve = MEMOIRE_A_LAISSER_LIBRE if reserve is None else reserve
+    return max(int(plancher), min(int(plafond), int(pris) + int(disponible) - int(reserve)))
+
+
+def _borner_les_contenus(contenus: Any, shards_charges: set, *, plafond: int) -> int:
+    """Au-delà de ``plafond`` empreintes, la liste des contenus du coffre repart de zéro ; rend le nombre libéré.
+
+    Les shards déjà chargés sont oubliés AVEC elle : le préchargement qui suit relit ceux de la période du fichier en
+    cours. Les garder marqués « chargés » ferait croire que leurs lignes sont connues alors qu'elles viennent de partir.
+    """
+    nombre = len(contenus)
+    if nombre <= plafond:
+        return 0
+    contenus.clear()
+    shards_charges.clear()
+    return nombre
 
 # Flux de sortie « vivants » remis à zéro après scellage (option --reset-affichage).
 FLUX_VIVANTS = (
@@ -1239,7 +1292,127 @@ class _ProgressionFichier:
         self.derniere_publication = maintenant
 
 
+def _statut_alinasync_a_actualiser(rapport: dict[str, Any] | None) -> str | None:
+    """Return a blocker when SAFE data exist but the current AlinaSync chain is not bound to them."""
+    if not isinstance(rapport, dict):
+        return None
+    catalogue = rapport.get("catalogue_safe")
+    catalogue = catalogue if isinstance(catalogue, dict) else {}
+    alinasync = rapport.get("alinasync")
+    alinasync = alinasync if isinstance(alinasync, dict) else {}
+    physical = alinasync.get("sorties_physiques")
+    physical = physical if isinstance(physical, dict) else {}
+    rows = catalogue.get("lignes_déclarées")
+    gzip_shards = physical.get("safe_gzip_fichiers")
+    catalog_status = catalogue.get("statut")
+    has_safe_scope = (
+        catalog_status not in (None, "CATALOGUE_ABSENT_OU_NON_SÛR")
+        or (type(rows) is int and rows > 0)
+        or (type(gzip_shards) is int and gzip_shards > 0)
+    )
+    if not has_safe_scope:
+        return None
+    status = alinasync.get("statut")
+    if status != "ALINASYNC_IDENTITES_PAR_SHARD_RECONCILIEES":
+        return str(status or "ALINASYNC_NON_VERIFIE")
+    return None
+
+
+def _statut_index_local_a_reconcilier(rapport: dict[str, Any] | None) -> str | None:
+    """Refuse un succès si des shards LOCAL physiques ne concordent pas avec leur index."""
+    if not isinstance(rapport, dict):
+        return None
+    magasins = rapport.get("magasins_non_verifies")
+    if not isinstance(magasins, dict):
+        return None
+    local = magasins.get("runtime/coffre_certifie/local")
+    if not isinstance(local, dict):
+        return None
+    physique = local.get("inventaire_physique")
+    if not isinstance(physique, dict):
+        return "INVENTAIRE_LOCAL_NON_VERIFIE"
+    reconciliation = physique.get("réconciliation_local_index")
+    if not isinstance(reconciliation, dict):
+        return "INDEX_LOCAL_NON_VERIFIE"
+    statut = reconciliation.get("statut")
+    if isinstance(statut, str) and statut in {
+        "PARITÉ_ET_TAILLES_OK_SHA_NON_RELUS", "PARITÉ_ET_SHA_VÉRIFIÉS",
+    }:
+        return None
+    if (statut == "INDEX_LOCAL_ABSENT_OU_NON_SÛR"
+            and type(physique.get("fichiers")) is int and physique.get("fichiers") == 0
+            and type(reconciliation.get("shards_physiques")) is int
+            and reconciliation.get("shards_physiques") == 0):
+        return None
+    return statut if isinstance(statut, str) and statut else "INDEX_LOCAL_NON_VERIFIE"
+
+
+def _code_final_certification(anomalies: list[dict[str, Any]],
+                              rapport: dict[str, Any] | None) -> int:
+    """0 means all required proofs current; 4 integrity issue; 5 stale/unproven AlinaSync."""
+    if _statut_alinasync_a_actualiser(rapport) is not None:
+        return 5
+    if _statut_index_local_a_reconcilier(rapport) is not None:
+        return 4
+    return 4 if anomalies else 0
+
+
+def _finaliser_certification(root: Path, anomalies: list[dict[str, Any]],
+                             rapport: dict[str, Any] | None,
+                             resume: dict[str, Any], log,
+                             stage_succes: str = "TERMINE") -> int:
+    """Publie un résultat final identique, y compris si aucun nouveau shard n'a été scellé."""
+    blocker = _statut_alinasync_a_actualiser(rapport)
+    if blocker:
+        _log(log, "  [INCOMPLET] Les données locales restent scellées, mais le SAFE AlinaSync "
+                  f"n'est pas prouvé courant ({blocker}). Relancer AlinaSync, puis le Certificateur "
+                  "manuellement ; aucune donnée n'est supprimée.")
+    blocker_index = _statut_index_local_a_reconcilier(rapport)
+    if blocker_index:
+        magasins = rapport.get("magasins_non_verifies", {}) if isinstance(rapport, dict) else {}
+        local = magasins.get("runtime/coffre_certifie/local", {}) if isinstance(magasins, dict) else {}
+        physique = local.get("inventaire_physique", {}) if isinstance(local, dict) else {}
+        reconciliation = physique.get("réconciliation_local_index", {}) if isinstance(physique, dict) else {}
+        non_indexes = reconciliation.get("shards_physiques_non_indexés", 0)
+        _log(log, f"  [INCOMPLET] L'index LOCAL ne concorde pas avec les shards présents ({blocker_index}) ; "
+                  f"{non_indexes} shard(s) physique(s) non indexé(s) selon le dernier recensement. "
+                  "Ils sont conservés sur disque et ne sont pas admis comme données certifiées.")
+        exemples = reconciliation.get("exemples_non_indexés", [])
+        if isinstance(exemples, list):
+            affiches = [x for x in exemples[:5] if isinstance(x, str) and x]
+            for chemin in affiches:
+                _log(log, f"     à réconcilier : {chemin}")
+            try:
+                autres = max(0, int(non_indexes) - len(affiches))
+            except (TypeError, ValueError):
+                autres = 0
+            if autres:
+                _log(log, f"     ... et {autres} autre(s) shard(s) non listé(s) dans cet extrait.")
+    code = _code_final_certification(anomalies, rapport)
+    stage = ("ALINASYNC À ACTUALISER" if code == 5 else
+             "INTEGRITE A CORRIGER" if code == 4 else stage_succes)
+    _ecrire_statut(root, active=False, termine=True, code=code, pct=100.0,
+                   stage=stage, eta_s=0.0, fichier="", resume=resume)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Un passage de certification. Quoi qu'il arrive — fin normale, erreur, Ctrl+C — les fichiers de travail du
+    passage sont retirés avant de rendre la main."""
+    a_fermer: list[Callable[[], None]] = []
+    try:
+        return _passage(argv, a_fermer)
+    finally:
+        for fermer in a_fermer:
+            fermer()
+
+
+def _retirer_si_vide(dossier: Path) -> None:
+    with contextlib.suppress(OSError):            # absent, ou un autre fichier s'y trouve : on le laisse
+        dossier.rmdir()
+
+
+def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
     p = argparse.ArgumentParser(description="Scelle les données locales certifiées dans le coffre-fort.")
     p.add_argument("--root", default=str(ROOT))
     p.add_argument("--tout", action="store_true",
@@ -1295,13 +1468,21 @@ def main(argv: list[str] | None = None) -> int:
     # 66 caracteres, et 27,5 millions d'entrees coutaient 8,9 Go -- de quoi faire tomber la machine
     # a 1,8 Go libres et menacer les collecteurs (18/11/2026, scellement arrete a 68,6 %).
     # Mesure : 323,2 octets/entree contre 16,4, soit x19,6. Meme reponse a `in` et `add`.
-    deja_vus = EnsembleDIdentites()
+    # 3/12/2026 : un seul ensemble grossissait sans limite (3,2 Go pour 214,9 millions de lignes, le double à chaque
+    # fusion). Mêmes réponses, mémoire bornée : voir MEMOIRE_IDENTITES_MAX plus haut.
+    travail = root / TRAVAIL_RELDIR
+    restes = retirer_les_restes(travail)          # fichiers de travail d'un passage tué (le verrou garantit qu'il est mort)
+    deja_vus = IdentitesBornees(travail / f"{PREFIXE_DOSSIER}{batch_id}",
+                                budget_octets=budget_des_identites(memoire_disponible_octets(), 0))
+    a_fermer.append(deja_vus.fermer)
+    a_fermer.append(lambda: _retirer_si_vide(travail))
     rubans_precharges: set = set()
     shards_fenetre: set = set()
-    contenus_coffre: set = set()
+    contenus_coffre = EnsembleDEntiers()          # 8 octets par empreinte, au lieu de 70 à 106 dans un `set`
     entrees_manifeste: list[dict[str, Any]] = []
     total = StatsCertif()
     scelles_pour_reset: list[Path] = []
+    recensement_final: dict[str, Any] | None = None
 
     with log_path.open("w", encoding="utf-8") as log:
         _log(log, "============================================================")
@@ -1312,6 +1493,10 @@ def main(argv: list[str] | None = None) -> int:
         _log(log, "j'ECARTE les mauvaises (en disant pourquoi), et je range tout")
         _log(log, "dans le coffre-fort que le labo pourra utiliser.")
         _log(log, "")
+        if restes["fichiers"]:
+            _log(log, f"   (memoire) {restes['fichiers']:,} fichier(s) de travail d'un passage interrompu retire(s) "
+                      f"({restes['octets'] / 1048576:.1f} Mo rendus au disque).")
+        points_repris = _reprendre_les_points_inacheves(root, coffre, etat, log)
         portee = "TOUT le projet" if args.tout else "la collecte en cours (runtime/data)"
         _log(log, f"ETAPE 1/3 - Je cherche les donnees dans : {portee}")
         def progression_scan(mesure: dict[str, Any]) -> None:
@@ -1457,6 +1642,14 @@ def main(argv: list[str] | None = None) -> int:
                 src_etat = _etat_source(source)
             except OSError:
                 continue
+            # La mémoire des identités suit celle de la machine, fichier après fichier : collecteurs et labo d'abord.
+            deja_vus.fixer_le_budget(budget_des_identites(memoire_disponible_octets(), deja_vus.octets_en_memoire))
+            if i % MEMOIRE_DITE_TOUS_LES == 0:
+                memoire = deja_vus.bilan()
+                _log(log, f"   (memoire) fichier {i}/{n} : identites {memoire['octets_en_memoire'] / 1048576:.1f} Mo en "
+                          f"memoire (budget {memoire['budget_octets'] / 1048576:.0f} Mo), "
+                          f"{memoire['octets_sur_disque'] / 1048576:.1f} Mo sur disque ; contenus du coffre "
+                          f"{contenus_coffre.octets_estimes() / 1048576:.1f} Mo.")
             # Les collecteurs continuent d'écrire pendant ce lot. L'horloge de validité
             # doit suivre la frontière du fichier capturée ici, pas le début du lot.
             # --now-ms reste une horloge fixe injectable pour les tests/replays.
@@ -1482,7 +1675,9 @@ def main(argv: list[str] | None = None) -> int:
                            fichier_phase="PREPARATION", fichier_octets_lus=0,
                            fichier_octets_total=total_logique, fichier_pct=0.0,
                            fichier_lignes_lues=0, fichier_debit_mo_s=None,
-                           debit_mo_s=round((faits_octets / 1048576) / ecoule, 2) if ecoule > 0 else 0.0)
+                           debit_mo_s=round((faits_octets / 1048576) / ecoule, 2) if ecoule > 0 else 0.0,
+                           memoire_identites_mo=round(deja_vus.octets_en_memoire / 1048576, 1),
+                           memoire_contenus_mo=round(contenus_coffre.octets_estimes() / 1048576, 1))
             suivi_fichier = _ProgressionFichier(
                 root, batch_id=batch_id, fichier=source.name, index=i, nombre=n,
                 total_source=total_octets, source_terminee=faits_octets,
@@ -1579,6 +1774,10 @@ def main(argv: list[str] | None = None) -> int:
                     # 23/11/2026 -- ROTATION D'UN RUBAN SCELLE AU FIL DE L'EAU, PREFIXE NON RECONNU. Sans cela,
                     # elle se rescellait EN ENTIER (vu le 23/11 : 148 526 micro-BBO et 784 648 BBO redeposes). Les
                     # identites du coffre sur SA periode sont prechargees : seules les lignes absentes entrent.
+                    rendues = _borner_les_contenus(contenus_coffre, shards_fenetre, plafond=CONTENUS_MAX)
+                    if rendues:
+                        _log(log, f"        (memoire) {rendues:,} empreinte(s) de contenu rendue(s) ; celles de la periode "
+                                  "de ce fichier sont relues au coffre.")
                     connues = _precharger_identites_fenetre(coffre, source, famille, contenus_coffre, shards_fenetre)
                     if connues is None:
                         _log(log, "        [!] archive a prouver sans aucun horodatage lisible : je ne depose RIEN "
@@ -1630,6 +1829,16 @@ def main(argv: list[str] | None = None) -> int:
                     source, frontiere,
                     progression=lambda lus: suivi_fichier.publier("HASH PRÉFIXE FINAL", lus, frontiere),
                 )
+            if entree is not None:
+                # 3/12/2026 -- LE MANIFESTE PORTE L'ENTRÉE DU REGISTRE. Manifeste, index et registre des sources sont
+                # trois fichiers écrits l'un après l'autre : un arrêt entre deux les laisse en désaccord. Le 3/12 (et le
+                # 2/12), le passage est mort après le manifeste : son dernier shard est resté hors de l'index. Mort une
+                # seconde plus tard — index écrit, registre non — un ruban vivant aurait vu sa suite scellée DEUX fois,
+                # les deux copies indexées (tests/test_certificateur_memoire_bornee.py). Le manifeste, écrit en premier,
+                # devient le point de non-retour : il porte ce que le registre doit recevoir, et le passage suivant
+                # termine ce qui manque (`_reprendre_les_points_inacheves`).
+                entree["cle_source"] = cle_src
+                entree["etat_source"] = dict(etat[cle_src])
             if entrees_manifeste:
                 # POINT DE REPRISE après chaque fichier : manifeste, index et état sont écrits
                 # (atomiquement) au fur et à mesure. Une interruption — Ctrl+C, coupure, arrêt du
@@ -1648,16 +1857,31 @@ def main(argv: list[str] | None = None) -> int:
                 _maj_local_index(coffre, manifeste_partiel)
                 _ecrire_json_atomique(etat_path, etat)
 
+        memoire = deja_vus.bilan()
+        _log(log, f"   (memoire) identites du passage : {memoire['identites']:,} en {memoire['tranches']:,} tranche(s) ; "
+                  f"{memoire['octets_en_memoire'] / 1048576:.1f} Mo en memoire a la fin (budget "
+                  f"{memoire['budget_octets'] / 1048576:.0f} Mo) ; {memoire['deversements']:,} rangement(s) sur disque, "
+                  f"{memoire['rechargements']:,} relecture(s).")
+        deja_vus.fermer()                          # plus aucune ligne à comparer : les fichiers de travail s'en vont
+        _retirer_si_vide(travail)
         if not entrees_manifeste:
             # Rien de nouveau (tout sauté/inchangé) : ne touche PAS aux index existants.
             _ecrire_json_atomique(etat_path, etat)
             _log(log, "")
             _log(log, "Rien de nouveau : toutes les donnees etaient deja dans le coffre. Rien a faire.")
+            if points_repris:
+                # La reprise a pu réparer LOCAL_INDEX juste avant ce scan sans créer de nouveau lot.
+                # Le catalogue unifié doit donc être rafraîchi pour que le laboratoire voie le shard repris.
+                _maj_coffre_index(root, coffre)
+                _log(log, f"   -> catalogue unifie du labo actualise apres la reprise de {points_repris} shard(s).")
             if not (args.nom or args.famille):
                 _verifier_magasin_ticks(root, coffre, args.budget_ticks_s, log)
-            _ecrire_statut(root, active=False, termine=True, code=0, pct=100.0,
-                           stage="RIEN DE NOUVEAU", eta_s=0.0, resume=total.resume())
-            return 0
+            if args.recensement and recensement_avant is not None:
+                RD.ecrire_rapport(root, recensement_avant)
+            code_final = _finaliser_certification(
+                root, [], recensement_avant, total.resume(), log, stage_succes="RIEN DE NOUVEAU",
+            )
+            return code_final
 
         # Manifeste du lot
         manifeste = {
@@ -1772,6 +1996,7 @@ def main(argv: list[str] | None = None) -> int:
             from hl_observer.datasets import recensement_donnees as RD
 
             apres = RD.recenser(root, progress_callback=progres_audit)
+            recensement_final = apres
             apres["avant_ce_passage"] = {k: recensement_avant[k] for k in ("couverture_pct", "totaux")}                 if recensement_avant else None
             RD.ecrire_rapport(root, apres)
             _log(log, "")
@@ -1843,10 +2068,7 @@ def main(argv: list[str] | None = None) -> int:
                 n = apres["totaux"].get(verdict, {}).get("fichiers", 0)
                 if n:
                     _log(log, f"     {verdict:<22} {n:>6,} fichier(s)")
-        code_final = 4 if anomalies else 0   # 4 = lot déposé mais intégrité à corriger
-        _ecrire_statut(root, active=False, termine=True, code=code_final, pct=100.0,
-                       stage="TERMINE" if not anomalies else "INTEGRITE A CORRIGER",
-                       eta_s=0.0, fichier="", resume=total.resume())
+        code_final = _finaliser_certification(root, anomalies, recensement_final, total.resume(), log)
     return code_final
 
 
@@ -1861,6 +2083,231 @@ def _git_head(root: Path) -> str | None:
     return sha if len(sha) == 40 and all(c in "0123456789abcdef" for c in sha) else None
 
 
+def _entree_d_index(batch_id: str, entree: dict[str, Any]) -> dict[str, Any]:
+    """Ce que l'index retient d'un shard du manifeste : (famille, coin, jour) -> référence, pour ciblage par le labo."""
+    return {
+        "batch_id": batch_id, "famille": entree["famille"],
+        "shard": entree["shard"], "sha256": entree.get("shard_sha256"),
+        "octets": entree.get("shard_octets"), "deposes": entree.get("deposes"),
+        "coins": list(entree.get("coins", {}).keys()),
+        "jours": list(entree.get("jours", {}).keys()),
+        "ts_min_ms": entree.get("ts_min_ms"), "ts_max_ms": entree.get("ts_max_ms"),
+        "quality_status": "LOCAL_CERTIFIED", "tier": "LOCAL",
+        # 23/11/2026 : une donnée EXTERNE (Ironflow, Tardis) le dit dans l'index, pas seulement ligne par
+        # ligne -- un lecteur qui choisit ses shards par famille la voit sans décompresser.
+        **({"provenance": ORIGINE_EXTERNE, "source_tag": str(entree.get("source_tag"))}
+           if str(entree.get("source_tag") or "").startswith(PREFIXE_SOURCE_EXTERNE) else {}),
+    }
+
+
+def _horodatage_du_lot(batch_id: Any) -> str:
+    """« 20261203T005536Z » d'un identifiant de lot : ce qui ORDONNE deux passages (la fin est tirée au hasard)."""
+    return str(batch_id or "")[:16]
+
+
+def _etat_d_une_archive_scellee_en_entier(root: Path, entree: dict[str, Any], batch_id: str) -> dict[str, Any] | None:
+    """L'entrée du registre des sources pour un manifeste écrit AVANT le 3/12/2026 (sans « etat_source »).
+
+    Elle ne se recalcule avec certitude que pour une archive ``.gz`` lue en entier et que personne n'a modifiée depuis
+    que le passage l'a figée : son contenu d'aujourd'hui est alors celui qui a été scellé. Pour un ruban vivant, le
+    préfixe scellé ne se retrouve pas ainsi : on ne déclare rien, il sera relu comme avant.
+    """
+    source, coupe = entree.get("source"), entree.get("source_cutoff_ms")
+    if not (isinstance(source, str) and source.endswith(".gz") and entree.get("source_octets") == [0, None]
+            and type(coupe) is int):
+        return None
+    chemin = root / source
+    try:
+        src_etat = _etat_source(chemin)
+        if src_etat["mtime_ms"] >= coupe:
+            return None
+        return {"sha256": _sha256_contenu_source(chemin), **src_etat, "batch": batch_id,
+                "certif_version": version_certificateur(chemin.name)}
+    except (OSError, EOFError, ValueError):
+        return None
+
+
+def _lignes_deja_a_l_index(
+    root: Path, idx: dict[str, Any], entree: dict[str, Any],
+) -> tuple[int, int, str | None]:
+    """Compte les contenus uniques repris déjà actifs et renvoie un remplaçant complet, s'il existe.
+
+    Un doublon du coffre est une même identité native ET les mêmes octets JSONL, conformément au
+    dédoublonneur canonique. Une identité égale avec des octets différents est une version distincte
+    et doit rester exploitable. Les fingerprints compacts gardent la mémoire bornée.
+    """
+    famille = entree.get("famille")
+    a_reprendre = EnsembleDIdentites()
+    chemin_source = root / str(entree["shard"])
+    with gzip.open(chemin_source, "rb") as handle:
+        for ligne in handle:
+            record = json.loads(ligne)
+            a_reprendre.add((identite(record, famille), ligne.rstrip(b"\r\n")))
+
+    total = len(a_reprendre)
+    debut, fin = entree.get("ts_min_ms"), entree.get("ts_max_ms")
+    trouvees = EnsembleDIdentites()
+    remplace_par: str | None = None
+    for s in idx.get("shards", []):
+        if not isinstance(s, dict) or s.get("famille") != famille or s.get("shard") == entree.get("shard"):
+            continue
+        a, b = s.get("ts_min_ms"), s.get("ts_max_ms")
+        if (isinstance(a, int) and isinstance(b, int) and isinstance(debut, int) and isinstance(fin, int)
+                and (b < debut - 3_600_000 or a > fin + 3_600_000)):
+            continue
+        relatif = str(s.get("shard") or "")
+        chemin = Path(relatif)
+        if (not relatif or chemin.is_absolute() or ".." in chemin.parts
+                or not relatif.replace("\\", "/").startswith("runtime/coffre_certifie/local/shards/")):
+            raise ValueError(f"chemin de shard actif invalide dans LOCAL_INDEX: {relatif!r}")
+        chemin = root / chemin
+        sha_attendu = str(s.get("sha256") or "").lower()
+        if not chemin.is_file() or len(sha_attendu) != 64 or _sha256_fichier(chemin) != sha_attendu:
+            raise ValueError(f"shard actif absent ou SHA incohérent, comparaison refusée: {relatif}")
+
+        trouvees_dans_ce_shard = EnsembleDIdentites()
+        with gzip.open(chemin, "rb") as handle:
+            for ligne in handle:
+                record = json.loads(ligne)
+                cle = (identite(record, famille), ligne.rstrip(b"\r\n"))
+                if cle in a_reprendre:
+                    trouvees.add(cle)
+                    trouvees_dans_ce_shard.add(cle)
+        if total and len(trouvees_dans_ce_shard) == total and remplace_par is None:
+            remplace_par = relatif.replace("\\", "/")
+    return len(trouvees), total, remplace_par
+
+
+def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, Any], log) -> int:
+    """Termine le point de reprise qu'un passage interrompu a laissé à moitié écrit ; rend le nombre de fichiers repris.
+
+    Après chaque fichier, un passage écrit trois choses dans cet ordre : le manifeste du lot, l'index, le registre des
+    sources. Un arrêt entre deux (Ctrl+C, fenêtre fermée, mémoire épuisée) laisse le DERNIER fichier scellé connu du
+    manifeste seulement — son shard hors de l'index — ou de l'index sans le registre. Ici, avant toute lecture :
+
+    * seuls les manifestes marqués « en cours » sont regardés, et seulement leur dernière entrée (les précédentes ont
+      eu leur point de reprise complet) ;
+    * le registre n'est pas touché s'il connaît déjà ce lot pour cette source, ou un lot PLUS RÉCENT ;
+    * un shard n'est classé comme remplacé que si son SHA est conforme au manifeste et si un shard ACTIF, vérifié par
+      SHA, contient chaque paire identité native + octets JSONL ; le fichier source reste physiquement conservé ;
+    * une identité déjà vue avec un contenu distinct est préservée comme version ; un chevauchement partiel conserve
+      tout le shard actif et en trace le compte, au lieu de rendre ses lignes nouvelles invisibles au laboratoire ;
+    * le registre reçoit l'entrée que le manifeste porte (« etat_source ») ; pour un manifeste plus ancien, voir
+      `_etat_d_une_archive_scellee_en_entier`.
+
+    Ce qui n'est pas repris n'est pas perdu : la source sera relue par ce passage, comme avant.
+    """
+    dossier = coffre / "local" / "manifests"
+    if not dossier.is_dir():
+        return 0
+    idx_path = coffre / "LOCAL_INDEX.json"
+    idx: dict[str, Any] | None = None
+    index_modifie = False
+    repris = 0
+    for chemin in sorted(dossier.glob("*.json")):
+        manifeste = _lire_json(chemin)
+        if not isinstance(manifeste, dict) or not manifeste.get("en_cours"):
+            continue
+        fichiers, batch = manifeste.get("fichiers"), str(manifeste.get("batch_id") or "")
+        if not batch or not isinstance(fichiers, list) or not fichiers or not isinstance(fichiers[-1], dict):
+            continue
+        entree = fichiers[-1]
+        cle = entree.get("cle_source") or entree.get("source")
+        if not isinstance(cle, str) or not cle:
+            continue
+        actuel = etat.get(cle)
+        lot_actuel = actuel.get("batch") if isinstance(actuel, dict) else None
+        source_deja_traitee = isinstance(actuel, dict) and (
+            lot_actuel == batch or _horodatage_du_lot(lot_actuel) > _horodatage_du_lot(batch)
+        )
+        shard = entree.get("shard")
+        if source_deja_traitee and not shard:
+            continue
+        etat_source = entree.get("etat_source")
+        if source_deja_traitee:
+            # Un lot plus récent protège l'état courant de la source, pas le shard historique
+            # du manifeste interrompu. Celui-ci doit encore être indexé s'il est absent et intact.
+            etat_source = None
+        elif not isinstance(etat_source, dict):
+            etat_source = _etat_d_une_archive_scellee_en_entier(root, entree, batch)
+        if not source_deja_traitee and not isinstance(etat_source, dict):
+            continue
+        detail_shard = "aucun shard dans le manifeste"
+        if shard:
+            if idx is None:
+                idx = _lire_json(idx_path) or {"schema": "hypersmart.coffre_certifie.local_index.v1",
+                                               "tier": "LOCAL", "lots": [], "shards": []}
+            if source_deja_traitee and any(isinstance(s, dict) and s.get("shard") == shard
+                                           for s in idx.get("shards", [])):
+                continue
+            deja_remplace = any(isinstance(s, dict) and s.get("shard") == shard
+                                for s in idx.get("shards_remplaces", []))
+            chemin_shard = root / shard
+            if not chemin_shard.is_file() or _sha256_fichier(chemin_shard) != entree.get("shard_sha256"):
+                _log(log, f"   [!] point de reprise inacheve du passage {batch} NON repris : le shard "
+                          f"{Path(shard).name} est absent ou different de son manifeste ; sa source sera relue.")
+                continue
+            deja_indexe = any(isinstance(s, dict) and s.get("shard") == shard for s in idx.get("shards", []))
+            if not deja_indexe and not deja_remplace:
+                try:
+                    presentes, lignes, remplacant = _lignes_deja_a_l_index(root, idx, entree)
+                except (OSError, EOFError, KeyError, TypeError, ValueError) as exc:
+                    _log(log, f"   [!] point de reprise inacheve du passage {batch} NON repris : comparaison exacte "
+                              f"impossible ({type(exc).__name__}: {exc}) ; le shard reste sur disque et le coffre "
+                              "demeure à réconcilier.")
+                    continue
+                if lignes and presentes == lignes and remplacant:
+                    remplace = _entree_d_index(batch, entree)
+                    remplace.update({
+                        "remplace_par": remplacant,
+                        "lignes_en_double": int(entree.get("deposes") or lignes),
+                        "retire_de_l_index_ms": int(time.time() * 1000),
+                        "retire_par_lot": batch,
+                        "motif": "reprise interrompue ; identité native et contenu JSONL entièrement déjà indexés ; "
+                                "fichier original conservé sur le disque",
+                        "preuve_reprise": {
+                            "methode": "identite_native_et_octets_jsonl",
+                            "identites_et_contenus_uniques": lignes,
+                            "deja_presents_a_l_index": presentes,
+                            "remplacant_sha256_verifie": True,
+                        },
+                    })
+                    idx.setdefault("shards_remplaces", []).append(remplace)
+                    index_modifie = True
+                    detail_shard = f"contenu intégralement déjà indexé par {Path(remplacant).name}"
+                else:
+                    actif = _entree_d_index(batch, entree)
+                    if presentes:
+                        actif["reprise_manifeste"] = {
+                            "methode": "identite_native_et_octets_jsonl",
+                            "contenus_uniques": lignes,
+                            "deja_presents_a_l_index": presentes,
+                            "remplacement_integral": False,
+                        }
+                    idx.setdefault("shards", []).append(actif)
+                    index_modifie = True
+                    detail_shard = (f"chevauchement exact {presentes:,}/{lignes:,} contenu(s) unique(s), tout le shard conservé".replace(",", " ")
+                                    if presentes else "aucun contenu identique déjà actif")
+                idx["lots"] = [lot for lot in idx.get("lots", []) if lot.get("batch_id") != batch]
+                idx["lots"].append({"batch_id": batch, "genere_ms": manifeste.get("genere_ms"),
+                                    "total": manifeste.get("total"), "mode": manifeste.get("mode")})
+            elif deja_remplace:
+                detail_shard = "le shard est déjà conservé dans shards_remplaces"
+            else:
+                detail_shard = "le shard est déjà actif dans l'index"
+        if not source_deja_traitee:
+            etat[cle] = etat_source
+        repris += 1
+        detail_registre = "l'état plus récent de sa source est conservé ; " if source_deja_traitee else "le registre de source est restauré ; "
+        _log(log, f"   point de reprise inacheve du passage {batch} termine : {Path(cle.replace(chr(92), '/')).name} "
+                  f"({int(entree.get('deposes') or 0):,} ligne(s) deja scellee(s)) ; {detail_registre}{detail_shard}.")
+    if repris:
+        if index_modifie:
+            _ecrire_json_atomique(idx_path, idx)
+        _ecrire_json_atomique(coffre / "SOURCES_TRAITEES.json", etat)
+    return repris
+
+
 def _maj_local_index(coffre: Path, manifeste: dict[str, Any]) -> None:
     idx_path = coffre / "LOCAL_INDEX.json"
     idx = _lire_json(idx_path) or {"schema": "hypersmart.coffre_certifie.local_index.v1",
@@ -1873,19 +2320,7 @@ def _maj_local_index(coffre: Path, manifeste: dict[str, Any]) -> None:
     for entree in manifeste["fichiers"]:
         if not entree.get("shard"):
             continue
-        shards.append({
-            "batch_id": manifeste["batch_id"], "famille": entree["famille"],
-            "shard": entree["shard"], "sha256": entree.get("shard_sha256"),
-            "octets": entree.get("shard_octets"), "deposes": entree.get("deposes"),
-            "coins": list(entree.get("coins", {}).keys()),
-            "jours": list(entree.get("jours", {}).keys()),
-            "ts_min_ms": entree.get("ts_min_ms"), "ts_max_ms": entree.get("ts_max_ms"),
-            "quality_status": "LOCAL_CERTIFIED", "tier": "LOCAL",
-            # 23/11/2026 : une donnée EXTERNE (Ironflow, Tardis) le dit dans l'index, pas seulement ligne par
-            # ligne -- un lecteur qui choisit ses shards par famille la voit sans décompresser.
-            **({"provenance": ORIGINE_EXTERNE, "source_tag": str(entree.get("source_tag"))}
-               if str(entree.get("source_tag") or "").startswith(PREFIXE_SOURCE_EXTERNE) else {}),
-        })
+        shards.append(_entree_d_index(manifeste["batch_id"], entree))
     idx["shards"] = shards
     _ecrire_json_atomique(idx_path, idx)
 

@@ -11,7 +11,7 @@ import os
 import random
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import ROUND_FLOOR, Decimal, localcontext
@@ -38,7 +38,7 @@ from hl_observer.backtesting.copy_vault_chargeurs_safe import (
 )
 from hl_observer.backtesting.copy_vault_contexte_tranchable import publier_le_contexte_tranchable
 from hl_observer.backtesting.copy_vault_identite_campagne import (
-    digest_de_campagne as _digest_de_campagne,
+    digest_de_campagne as _digest_de_campagne,  # noqa: F401 - lu par `copy_vault_prior_campaign_count` et les tests
 )
 from hl_observer.backtesting.copy_vault_identite_campagne import (
     empreinte_de_tranche as _empreinte_de_tranche,
@@ -2478,14 +2478,14 @@ def _campaign_attempt_chain(
     return previous, prefixes
 
 
-def _load_campaign_attempts(path: Path, selection_digest: str) -> list[dict[str, Any]]:
+def _iter_campaign_attempts(path: Path, selection_digest: str) -> Iterator[dict[str, Any]]:
+    """Les tentatives VALIDEES, une a une et sans les garder (2/12/2026 : voir `copy_vault_prior_campaign_count`)."""
     if path.is_symlink():
         raise ValueError("unsafe Copy-Vault attempt ledger symlink")
     if not path.exists():
-        return []
+        return
     if not path.is_file():
         raise ValueError("unsafe Copy-Vault attempt ledger")
-    rows: list[dict[str, Any]] = []
     sequences: set[int] = set()
     signatures: set[str] = set()
     with path.open("r", encoding="utf-8") as handle:
@@ -2532,7 +2532,11 @@ def _load_campaign_attempts(path: Path, selection_digest: str) -> list[dict[str,
                 raise ValueError(f"attempt ledger search config invalid at line {number}")
             sequences.add(row["sequence_index"])
             signatures.add(row["parameter_signature"])
-            rows.append(row)
+            yield row
+
+
+def _load_campaign_attempts(path: Path, selection_digest: str) -> list[dict[str, Any]]:
+    rows = list(_iter_campaign_attempts(path, selection_digest))
     _campaign_attempt_chain(rows)
     return rows
 
@@ -2547,13 +2551,15 @@ def _checkpoint_resume_state(
     source_asset_inventory_sha256: str,
     engine_source_sha256: str,
     campaign_config_sha256: str,
+    chains: tuple[tuple[str, list[str]], tuple[str, list[str]]] | None = None,
 ) -> dict[str, Any]:
-    final_chain, prefixes = _campaign_trial_chain(rows)
+    # `chains` : les deux chaines DEJA verifiees au fil de la lecture (les lignes recues sont alors allegees).
+    final_chain, prefixes = chains[0] if chains else _campaign_trial_chain(rows)
     if attempts is None:
         attempt_chain, attempt_prefixes = _TRIAL_CHAIN_GENESIS, []
         attempt_count = len(rows)
     else:
-        attempt_chain, attempt_prefixes = _campaign_attempt_chain(attempts)
+        attempt_chain, attempt_prefixes = chains[1] if chains else _campaign_attempt_chain(attempts)
         legacy_count = sum(
             row.get("schema") == "hypersmart.copy_vault_local_trial.v1"
             for row in rows
@@ -2685,14 +2691,14 @@ def _append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
         os.fsync(handle.fileno())
 
 
-def _load_campaign_trials(path: Path, selection_digest: str) -> list[dict[str, Any]]:
+def _iter_campaign_trials(path: Path, selection_digest: str) -> Iterator[dict[str, Any]]:
+    """Les essais VALIDES, un a un et sans les garder (2/12/2026 : voir `copy_vault_prior_campaign_count`)."""
     if path.is_symlink():
         raise ValueError("unsafe Copy-Vault trial ledger symlink")
     if not path.exists():
-        return []
+        return
     if not path.is_file():
         raise ValueError("unsafe Copy-Vault trial ledger")
-    rows: list[dict[str, Any]] = []
     signatures: set[str] = set()
     sequences: set[int] = set()
     trial_numbers: set[int] = set()
@@ -2750,7 +2756,11 @@ def _load_campaign_trials(path: Path, selection_digest: str) -> list[dict[str, A
             signatures.add(row["parameter_signature"])
             sequences.add(row["sequence_index"])
             trial_numbers.add(row["trial_number"])
-            rows.append(row)
+            yield row
+
+
+def _load_campaign_trials(path: Path, selection_digest: str) -> list[dict[str, Any]]:
+    rows = list(_iter_campaign_trials(path, selection_digest))
     _campaign_trial_chain(rows)
     return rows
 
@@ -2802,44 +2812,11 @@ def _prior_copy_vault_trial_count(
                 continue
             if exclude_campaign_name is None and campaign.name == exclude_selection_digest:
                 continue
-            trial_path = campaign / "TRIALS.jsonl"
-            attempt_path = campaign / "ATTEMPTS.jsonl"
-            checkpoint_path = campaign / "CHECKPOINT.json"
-            if trial_path.is_symlink() or attempt_path.is_symlink() or checkpoint_path.is_symlink():
-                raise ValueError("prior Copy-Vault campaign receipt is symlinked")
-            # Les recus portent le digest NU, pas le nom du dossier (qui peut porter la tranche).
-            digest_du_dossier = _digest_de_campagne(campaign.name)
-            rows = _load_campaign_trials(trial_path, digest_du_dossier)
-            attempts = _load_campaign_attempts(attempt_path, digest_du_dossier)
-            checkpoint = None
-            if checkpoint_path.is_file():
-                checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-                if not isinstance(checkpoint, dict):
-                    raise ValueError("prior Copy-Vault checkpoint is invalid")
-            source_row = (attempts or rows or [{}])[0]
-            state = _checkpoint_resume_state(
-                checkpoint,
-                rows,
-                attempts=attempts,
-                selection_digest=campaign.name,
-                source_catalog_sha256=str(
-                    (checkpoint or {}).get("source_catalog_sha256")
-                    or source_row.get("source_catalog_sha256") or ""
-                ),
-                source_asset_inventory_sha256=str(
-                    (checkpoint or {}).get("source_asset_inventory_sha256")
-                    or source_row.get("source_asset_inventory_sha256") or ""
-                ),
-                engine_source_sha256=str(
-                    (checkpoint or {}).get("engine_source_sha256")
-                    or source_row.get("engine_source_sha256") or ""
-                ),
-                campaign_config_sha256=str(
-                    (checkpoint or {}).get("campaign_config_sha256")
-                    or source_row.get("campaign_config_sha256") or ""
-                ),
-            )
-            total += state["campaign_attempts"]
+            # 2/12/2026 : ce compte chargeait chaque registre EN ENTIER (5,2 Go pour la campagne du 12/11, a chaque
+            # lancement). Memes controles, ligne a ligne, sans rien garder ; compte valide mis en cache par SHA-256.
+            from hl_observer.backtesting.copy_vault_prior_campaign_count import tentatives_verifiees
+
+            total += tentatives_verifiees(campaign)
     return total
 
 
@@ -3530,20 +3507,16 @@ def run_local_campaign(
             _train_active_day_mean(baseline_train)
             if baseline_days is not None else None
         )
-        pnl_comparison_floor = baseline_mean
-        if baseline_mean is not None:
-            for row in history_rows:
-                if (
-                    row.get("engine_source_sha256") == engine_source_sha
-                    and row.get("campaign_config_sha256") == campaign_config_sha
-                ):
-                    prior_mean = decimal_value(row.get("daily_mean_exact_decimal"))
-                    if prior_mean is None:
-                        prior_mean = decimal_value(
-                            row.get("daily_mean_usd_per_active_day")
-                        )
-                    if prior_mean is not None and prior_mean > pnl_comparison_floor:
-                        pnl_comparison_floor = prior_mean
+        pnl_comparison_floor = baseline_mean if baseline_mean is not None else Decimal(0)
+        if baseline_mean is None:   # baseline sans trade TRAIN : la reference DITE est « ne pas trader », 0 USD (1/12/2026)
+            baseline_comparison_basis = f"NO_TRADE_REFERENCE:{baseline_comparison_basis}"
+        for row in history_rows:
+            if row.get("engine_source_sha256") == engine_source_sha and row.get("campaign_config_sha256") == campaign_config_sha:
+                prior_mean = decimal_value(row.get("daily_mean_exact_decimal"))
+                if prior_mean is None:
+                    prior_mean = decimal_value(row.get("daily_mean_usd_per_active_day"))
+                if prior_mean is not None and prior_mean > pnl_comparison_floor:
+                    pnl_comparison_floor = prior_mean
         status = "SEARCH_RUNNING"
         reason = "TRAIN_ONLY_SEARCH_CONTINUES_UNTIL_CTRL_C" if continuous else "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE"
 
@@ -3890,7 +3863,7 @@ def run_local_campaign(
                 "real_execution": False,
             }
             frozen_record = None
-            if improvement or pnl_uplift_vs_baseline:
+            if improvement or pnl_uplift_vs_baseline or (baseline_mean is None and pnl_improvement):
                 paired_contract = _paired_train_comparison_contract(
                     baseline_train,
                     train,
@@ -4948,6 +4921,8 @@ def record_frozen_candidate(
         if comparable and comparison_segment == "train"
         else "CANDIDATE_FROZEN_HELDOUT_PAIRED_UPLIFT_NOT_FORWARD_VALIDATED"
         if comparable and improvement_exact > 0
+        else "CANDIDATE_FROZEN_TRAIN_EXPLORATORY_NEW_HIGH_VS_NO_TRADE"   # 1/12/2026 : reference DITE, jamais une preuve
+        if not comparable and str(comparison.get("baseline_comparison_basis") or "").startswith("NO_TRADE_REFERENCE")
         else "CANDIDATE_FROZEN_NOT_COMPARABLE"
         if not comparable
         else "CANDIDATE_FROZEN_NO_IMPROVEMENT"

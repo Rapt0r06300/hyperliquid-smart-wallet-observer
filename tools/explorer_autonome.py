@@ -36,6 +36,10 @@ CANDIDATS = Path("config") / "copy_vault_leaders_candidats.json"
 CLASSEMENT = Path("config") / "leaders_actifs_classement.json"
 LEADERS = Path("config") / "copy_vault_leaders.json"
 
+#: Au plus ce volume d'un ruban est relu en UN cycle (1/12/2026). Mesure : `copy_vault_trades_lane` grossit d'environ
+#: 47 Mo par cycle de 5 minutes en régime normal ; 256 Mo laissent cinq cycles de marge et bornent la mémoire.
+RETARD_MAX_OCTETS = 256 * 1024 * 1024
+
 
 UNIVERS_LOCAL = Path("runtime") / "data" / "hl_univers_perps.json"
 
@@ -96,9 +100,18 @@ def _charger_leaders(root: Path) -> set[str]:
     return {str(x).strip().lower() for x in (v or []) if str(x).strip().lower().startswith("0x")}
 
 
-def _lire_depuis(path: Path, offset: int):
-    """Rend (nouvelles_lignes_dict, nouvel_offset). Gère la rotation (fichier réécrit)."""
+def _lire_depuis(path: Path, offset: int, *, retard_max: int | None = None, sautes: dict | None = None):
+    """Rend (nouvelles_lignes_dict, nouvel_offset). Gère la rotation (fichier réécrit).
+
+    BORNÉ EN MÉMOIRE (1/12/2026). Après un plantage du terminal, les rubans n'avaient pas été déposés au coffre :
+    3,86 Go et 15,12 Go. Le premier cycle repartait de l'octet 0 et construisait un dictionnaire par ligne : 52,8 Go
+    réservés en dix minutes, la machine à 0,0 Go libre, des collecteurs qui tombent. Et `main` rattrape toute
+    exception, donc il recommençait. Désormais, au-delà de `retard_max` octets de retard, on saute au plus récent —
+    des lignes ENTIÈRES — et le saut est COMPTÉ dans `sautes` (par ruban), jamais muet. Une ligne que le collecteur
+    est en train d'écrire n'est ni lue ni perdue : la position s'arrête avant elle.
+    """
     rows: list[dict] = []
+    borne = RETARD_MAX_OCTETS if retard_max is None else int(retard_max)
     try:
         taille = path.stat().st_size
     except OSError:
@@ -108,10 +121,20 @@ def _lire_depuis(path: Path, offset: int):
     if taille <= offset:
         return rows, offset
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            fh.seek(offset)
-            for ligne in fh:
-                ligne = ligne.strip()
+        with path.open("rb") as fh:
+            if taille - offset > borne:
+                fh.seek(taille - borne)
+                fh.readline()                     # finit la ligne entamée : on ne garde que des lignes entières
+                if sautes is not None:
+                    sautes[path.name] = sautes.get(path.name, 0) + fh.tell() - offset
+                offset = fh.tell()
+            else:
+                fh.seek(offset)
+            for brut in fh:
+                if not brut.endswith(b"\n"):
+                    break                         # ligne en cours d'écriture : relue entière au prochain cycle
+                offset += len(brut)
+                ligne = brut.decode("utf-8", errors="replace").strip()
                 if ligne:
                     try:
                         obj = json.loads(ligne)
@@ -119,7 +142,6 @@ def _lire_depuis(path: Path, offset: int):
                             rows.append(obj)
                     except (ValueError, TypeError):
                         pass
-            offset = fh.tell()
     except OSError:
         pass
     return rows, offset
@@ -159,8 +181,9 @@ def cycle(root: Path, duree: int, univers: list[str], etat: dict) -> dict:
         except subprocess.TimeoutExpired:
             p.kill()
 
-    rows_exp, etat["off_exp"] = _lire_depuis(root / TAPE_EXPLORER, etat.get("off_exp", 0))
-    rows_tr, etat["off_tr"] = _lire_depuis(root / TAPE_TRADES, etat.get("off_tr", 0))
+    sautes: dict[str, int] = {}
+    rows_exp, etat["off_exp"] = _lire_depuis(root / TAPE_EXPLORER, etat.get("off_exp", 0), sautes=sautes)
+    rows_tr, etat["off_tr"] = _lire_depuis(root / TAPE_TRADES, etat.get("off_tr", 0), sautes=sautes)
     now_ms = int(time.time() * 1000)
 
     # 1) auto-découverte de leaders actifs (hors leaders déjà suivis)
@@ -199,7 +222,8 @@ def cycle(root: Path, duree: int, univers: list[str], etat: dict) -> dict:
     _ecrire_jsonl(root / TAPE_INFERRED, inferes)
 
     return {"explorer": len(rows_exp), "trades": len(rows_tr), "candidats": len(candidats),
-            "ordres_leaders": len(ordres), "fills_inferes": len(inferes)}
+            "ordres_leaders": len(ordres), "fills_inferes": len(inferes),
+            "octets_sautes": sum(sautes.values())}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -230,7 +254,9 @@ def main(argv: list[str] | None = None) -> int:
                 echecs = 0
                 print(f"[auto] cycle {n} ({time.time()-t0:.0f}s) : "
                       f"{stats['explorer']} évts explorer, {stats['trades']} trades, "
-                      f"{stats['candidats']} candidats, {stats['fills_inferes']} fills estimés.", flush=True)
+                      f"{stats['candidats']} candidats, {stats['fills_inferes']} fills estimés."
+                      + (f" {stats['octets_sautes'] / 1e9:.2f} Go de retard sautés (borne mémoire)."
+                         if stats.get("octets_sautes") else ""), flush=True)
                 if n % 6 == 0:   # rafraîchit l'univers périodiquement (nouveaux coins listés)
                     univers = charger_univers() or univers
             except Exception as exc:  # noqa: BLE001  — auto-réparation : on ne meurt jamais

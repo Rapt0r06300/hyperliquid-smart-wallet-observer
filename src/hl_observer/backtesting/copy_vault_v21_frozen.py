@@ -902,6 +902,12 @@ def _settle(
         if coin_day[coin_key] >= int(scenario_params["coin_daily_limit"]):
             audit["COIN_DAILY_BUDGET_REJECTED"] += 1
             continue
+        # UN SEUL ORDRE EN VOL (2/12/2026) : tant que l'entree precedente n'est pas EXAMINEE par le registre (admise ou
+        # refusee faute de capital) a signal + delai, on n'envoie pas. Causal ; avant, UNE inversion vidait le segment.
+        horloge_ms = portfolio.last_entry_ts_ms
+        if horloge_ms is not None and signal_ms + int(execution_delay_ms) < horloge_ms:
+            audit["ORDER_IN_FLIGHT_REJECTED"] += 1
+            continue
         realized_today = sum(
             float(trade["net_pnl_usd"])
             for trade in trades
@@ -949,17 +955,10 @@ def _settle(
                 if realized is not None and realized > 0.0:
                     vol_scale = max(0.5, min(1.5, vol_target_value / realized))
                     notional_usd = notional_usd * vol_scale
-        if (
-            not math.isfinite(notional_usd)
-            or notional_usd <= 0.0
-        ):
+        if not math.isfinite(notional_usd) or notional_usd <= 0.0:
             audit["PAPER_GROSS_EXPOSURE_REJECTED"] += 1
             continue
-        sizing_state = (
-            "POST_LOCK_NEW_VAULT_PROBE"
-            if locked
-            else "PRE_LOCK_DEPTH_CAPPED_CORE"
-        )
+        sizing_state = "POST_LOCK_NEW_VAULT_PROBE" if locked else "PRE_LOCK_DEPTH_CAPPED_CORE"
         _coin_name = str(metaorder["coin"])
         _coin_books = books_by_coin.get(_coin_name, [])
         books = liste_des_carnets(_coin_books)     # la liste elle-même : son index sert à tous les candidats

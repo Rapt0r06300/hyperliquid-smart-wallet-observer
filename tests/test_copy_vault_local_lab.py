@@ -3102,3 +3102,115 @@ def test_une_fenetre_LARGE_mais_trouee_n_est_pas_une_fenetre_etroite():
     assert d["jours_possibles_dans_la_fenetre"] != d["jours_distincts"]
     assert d["motif"] == "JOURS_UTC_INSUFFISANTS_DANS_LA_FENETRE"
     assert d["etendue_h"] > 24 * 6
+
+
+def test_sans_baseline_mesurable_chaque_nouveau_plus_haut_train_est_gele_contre_l_absence_de_trade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """REGLE DU 1/12/2026 : chaque amelioration positive mesuree se gele au registre canonique, en EXPLORATOIRE.
+
+    Constat du meme jour : le registre n'avait rien recu depuis le 25/10. Le moteur ne gelait une hausse que contre
+    la baseline, et la baseline (reglages COPY_V21) ne fait aucun trade sur TRAIN : moyenne absente, donc 12 610
+    essais sans un seul gel, dont trois a borne basse positive. Quand la baseline n'est pas mesurable, la reference
+    explicite est l'absence de trade (0 USD) : un nouveau plus-haut TRAIN au-dessus d'elle est une progression, et
+    se gele. Un essai negatif, ou positif mais sous le meilleur deja gele, ne l'est pas.
+    """
+    monkeypatch.setattr("hl_observer.backtesting.copy_vault_signal_alignment.MIN_SIGNALS_PER_DAY", 1)
+    monkeypatch.setattr(local_lab, "sonder_train", lambda *_a, **_k: {"executable": True, "raison": None})
+    repository_root = tmp_path / "repo"
+    workspace = tmp_path / "workspace"
+    data_dir = workspace / "runtime" / "data"
+    data_dir.mkdir(parents=True)
+    tape_manifest = {}
+    for name in local_lab._MATERIALIZED_TAPE_NAMES:
+        payload = b"{}\n"
+        (data_dir / name).write_bytes(payload)
+        tape_manifest[name] = {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+    manifest = _bind_fixture_safe_asset({
+        "paper_read_only": True, "real_execution": False, "source_index_sha256": "b" * 64, "status": "READY",
+        "safe_catalog_status": "SAFE_COMPLETE", "replay_inputs_available": True, "unique_fills": 10,
+        "unique_books": 10, "data_complete": True, "materialized_tapes": tape_manifest,
+    })
+    (workspace / "SAFE_INPUT_MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
+    signal_times = [(10 + day) * 86_400_000 + 60_000 for day in range(10)]
+    metaorders = [{"signal_ts_ms": ts, "action": "ADD", "coin": "BTC"} for ts in signal_times]
+    books = {"BTC": [{"ts_ms": ts - 1_000} for ts in signal_times]}
+
+    class Pipeline:
+        @staticmethod
+        def charger_entrees_alpha_notional_fixe_avec_audit(_workspace, **_kw):
+            return [], {"live_fill_rows": 10, "causal_live_fill_rows": 10, "historical_fill_rows": 0}
+
+    monkeypatch.setattr(local_lab, "_load_pipeline", lambda: Pipeline())
+    from hl_observer.backtesting import copy_vault_labo_deux_phases as labo_two_phases
+
+    complete_days = [day * 86_400_000 for day in range(10, 20)]
+    monkeypatch.setattr(labo_two_phases, "entrees_de_phase_2", lambda *_a, **_k: (
+        metaorders, books,
+        {"complete_utc_day_starts_ms": complete_days, "calendar_coverage_status": "PROVEN_FROM_VERIFIED_PHASE1_MANIFESTS"}))
+    ledger = repository_root / "runtime" / "codex_research" / "HYPOTHESIS_LEDGER.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text("", encoding="utf-8")
+    (repository_root / "runtime" / "codex_research" / "COPY_V21_PHYSICAL_FREEZE.json").write_text(json.dumps(
+        {"freeze": {"parameters": {"core_notional_usd": 50, "probe_notional_usd": 10, "daily_profit_lock_usd": 5}}}),
+        encoding="utf-8")
+
+    moyennes_des_essais = iter([-0.5, 0.8, 0.3, 1.2])
+    appels = {"n": 0}
+
+    def evaluate(_metaorders, _books, _freeze, *, segment, **_kwargs):
+        appels["n"] += 1
+        commun = {
+            "eligible": False, "reasons": ["fixture only"], "candidate_count": 0,
+            "calendar_day_statistics": {"status": "UNMEASURABLE", "reason": "CALENDAR_PNL_UNMEASURABLE",
+                                        "calendar_day_count": 10, "zero_trade_days": 2, "daily_rows": []},
+            "funding_receipt": {"status": "UNMEASURABLE", "reason": "FUNDING_PNL_UNMEASURABLE", "trade_count": 0,
+                                "settlement_crossing_count": 0, "settlement_interval_hours": 1,
+                                "economic_proof_allowed": False, "trade_receipts": []},
+            "placebo_funding_receipt": {"status": "MEASURED_ZERO_NO_SETTLEMENT_CROSSED", "reason": None,
+                                        "trade_count": 0, "settlement_crossing_count": 0,
+                                        "settlement_interval_hours": 1, "economic_proof_allowed": False,
+                                        "trade_receipts": []},
+        }
+        if appels["n"] == 1:
+            # LA BASELINE NE TRADE PAS SUR TRAIN : aucune valeur journaliere, donc aucune moyenne.
+            return {**commun, "daily_mean_net_pnl_usd": None, "active_day_mean_net_pnl_usd": None,
+                    "statistics": {"sample_count": 0, "distinct_days": 0}}
+        moyenne = next(moyennes_des_essais)
+        return {**commun, "daily_mean_net_pnl_usd": moyenne, "active_day_mean_net_pnl_usd": moyenne,
+                "statistics": {"sample_count": 1, "distinct_days": 1, "daily_net_pnl_usd": [moyenne],
+                               "daily_net_pnl_usd_exact_decimal": [str(moyenne)]}}
+
+    monkeypatch.setattr(local_lab, "evaluate_frozen_v21_segment", evaluate)
+    mises_a_jour = []
+
+    def arreter_apres_quatre_essais(update):
+        mises_a_jour.append(update)
+        if len(mises_a_jour) == 4:
+            raise KeyboardInterrupt
+
+    resultat = local_lab.run_local_campaign(
+        workspace, repository_root=repository_root, continuous=True,
+        corpus_prepare=tmp_path / "prepared", on_update=arreter_apres_quatre_essais)
+
+    assert resultat["candidates_tested"] == 4
+    campagne = repository_root / "runtime" / "codex_research" / "copy_vault_continuous_lab" / manifest["selection_digest"]
+    essais = local_lab._load_campaign_trials(campagne / "TRIALS.jsonl", manifest["selection_digest"])
+    assert [row["daily_mean_usd_per_active_day"] for row in essais] == [-0.5, 0.8, 0.3, 1.2]
+    assert [row["new_train_pnl_high"] for row in essais] == [False, True, False, True], (
+        "une perte n'est pas un plus-haut au-dessus de « ne pas trader » ; +0,3 n'en est pas un au-dessus de +0,8")
+    assert [isinstance(row["frozen_record"], dict) for row in essais] == [False, True, False, True], (
+        "seuls les nouveaux plus-hauts sont geles ; rien n'est gele pour une perte")
+    assert all(row["train_pnl_improved_vs_baseline"] is False for row in essais), "aucune hausse contre une baseline absente"
+    assert all(str(row["baseline_comparison_basis"]).startswith("NO_TRADE_REFERENCE") for row in essais), (
+        "la reference employee est DITE dans chaque essai : l'absence de trade, pas la baseline")
+    assert resultat["pnl_uplift_freeze_count"] == 2
+    registre = local_lab.load_improvement_history(repository_root)
+    assert len(registre) == 2, "deux lignes au registre canonique, l'ancienne n'est pas remplacee"
+    assert all(ligne["economically_proven"] is False for ligne in registre), "exploratoire, jamais une preuve"
+    assert [ligne["classification"] for ligne in registre] == ["CANDIDATE_FROZEN_TRAIN_EXPLORATORY_NEW_HIGH_VS_NO_TRADE"] * 2, (
+        "l'etiquette dit ce que c'est : ni une preuve, ni un gel sans reference")
+    assert [ligne["comparison"]["candidate_daily_mean"] for ligne in registre] == [0.8, 1.2], "le resultat mesure est au registre"
+    assert all(str(ligne["comparison"]["baseline_comparison_basis"]).startswith("NO_TRADE_REFERENCE") for ligne in registre)
+    assert all(ligne["lifecycle_status"] == "CANDIDATE_FROZEN" and ligne["engine_source_sha256"] for ligne in registre)
+

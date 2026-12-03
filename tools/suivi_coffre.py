@@ -489,7 +489,10 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
         lignes[0] += " — fraîcheur non vérifiée"
     alinasync = rapport.get("alinasync")
     if not isinstance(alinasync, dict):
-        lignes.append("  AlinaSync : preuve par shard indisponible")
+        if fraicheur_statut == "PERIME":
+            lignes.append("  AlinaSync : reçus modifiés depuis le scan ; certification à actualiser")
+        else:
+            lignes.append("  AlinaSync : preuve par shard indisponible")
         return lignes
     identity = alinasync.get("reconciliation_identites_par_shard")
     identity = identity if isinstance(identity, dict) else {}
@@ -759,6 +762,13 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     lignes_fichier = st.get("fichier_lignes_lues")
     if isinstance(lignes_fichier, int) and not termine:
         L.append(f"  Lignes lues dans le fichier courant : {lignes_fichier:,}".replace(",", " "))
+    # 3/12/2026 : le certificateur a pris 25 Go sans que rien ne le montre. Il publie désormais ce que ses deux listes
+    # anti-doublons occupent (bornées : elles cèdent la mémoire à la machine) ; on le dit pendant la certification.
+    memoire_identites, memoire_contenus = st.get("memoire_identites_mo"), st.get("memoire_contenus_mo")
+    if (not termine and isinstance(memoire_identites, (int, float)) and isinstance(memoire_contenus, (int, float))
+            and not isinstance(memoire_identites, bool) and not isinstance(memoire_contenus, bool)):
+        L.append(f"  Mémoire de ses listes anti-doublons : {memoire_identites + memoire_contenus:.0f} Mo "
+                 f"(identités {memoire_identites:.0f} Mo, contenus du coffre {memoire_contenus:.0f} Mo)")
     deb = float(st.get("debit_mo_s") or 0.0)
     if deb and not termine:
         L.append(f"  Débit moyen estimé du lot : {deb:.1f} Mo/s")

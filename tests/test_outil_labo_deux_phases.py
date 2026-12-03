@@ -14,8 +14,13 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from hl_observer.backtesting import copy_vault_labo_deux_phases as deux_phases
-from hl_observer.backtesting.copy_vault_labo_deux_phases import manifeste_de_provenance_locale, preparer_tranche
+from hl_observer.backtesting.copy_vault_labo_deux_phases import (
+    manifeste_de_provenance_locale,
+    preparer_tranche,
+)
 
 RACINE = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("outil_labo_deux_phases", RACINE / "tools" / "labo_deux_phases.py")
@@ -110,8 +115,8 @@ def test_avec_un_espace_le_manifeste_du_corpus_y_est_ecrit_et_le_moteur_y_travai
     espace = tmp_path / "runtime" / "rejeu"
     vus: dict = {}
 
-    def faux_moteur(workspace, corpus_, *, max_trials, continu=False):
-        vus["workspace"], vus["corpus"] = Path(workspace), Path(corpus_)
+    def faux_moteur(workspace, corpus_, *, max_trials, continu=False, journal_des_essais=None):
+        vus["workspace"], vus["corpus"], vus["journal"] = Path(workspace), Path(corpus_), journal_des_essais
         vus["manifeste"] = json.loads((Path(workspace) / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
         return {"status": "MORE_DATA", "reason": "ESSAI", "candidates_tested": 0}
 
@@ -120,6 +125,9 @@ def test_avec_un_espace_le_manifeste_du_corpus_y_est_ecrit_et_le_moteur_y_travai
     capsys.readouterr()
     assert code == 0
     assert vus["workspace"] == espace.resolve() and vus["corpus"] == corpus.resolve()
+    # 2/12/2026 : l'outil dit au moteur ou la campagne de CE corpus range ses essais (affichage « meilleure strategie »).
+    assert vus["journal"] == (tmp_path.resolve() / "runtime" / "codex_research" / "copy_vault_continuous_lab"
+                              / vus["manifeste"]["selection_digest"] / "TRIALS.jsonl")
     assert deux_phases.ecart_avec_le_manifeste(vus["manifeste"], tmp_path, corpus) is None
     assert not (tmp_path / "SAFE_INPUT_MANIFEST.json").exists(), "le manifeste de la racine n'est ni cree ni touche"
 
@@ -219,8 +227,193 @@ def test_la_phase_1_nomme_ses_dossiers_par_le_rang_dans_le_plan_entier(tmp_path:
         "status": "ESSAI", "lignes_lues": 0, "entrees_rendues": 0, "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
     monkeypatch.setattr(outil, "carnets_du_coffre", lambda *a, **k: ({}, {
         "status": "ESSAI", "lignes_lues": 0, "carnets_gardes": 0, "coins_avec_carnets": 0}))
+    # 2/12/2026 : la phase 1 s'arrete d'elle-meme sous 2,5 Go libres. Ce test, qui parle des NOMS, lisait la memoire de la
+    # machine : il a rougi une fois dans la suite pendant un creux de memoire, puis passe seul. La memoire est donnee ici.
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
     sortie = tmp_path / "phase1"
     bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399)], sortie, premier_rang=3)
     capsys.readouterr()
     assert bilan["tranches_preparees"] == 2
     assert sorted(p.name for p in sortie.iterdir()) == ["t003_200_299", "t004_300_399"]
+
+
+def test_sous_son_seuil_de_memoire_la_phase_1_s_arrete_avant_de_charger_et_le_dit(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Le pendant du test precedent : quand la memoire manque VRAIMENT, aucune tranche n'est chargee et l'arret est dit."""
+    charges: list = []
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: charges.append(a) or ([], {}))
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 1.9)
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399)], tmp_path / "phase1", premier_rang=3)
+    capsys.readouterr()
+    assert bilan["tranches_preparees"] == 0 and not charges
+    assert str(bilan["arret"]).startswith("RAM_INSUFFISANTE (1.9 Go libres")
+
+
+# ------------------------------------------------------------------ reprise automatique : codes et dossier du rejeu
+def test_une_phase_1_arretee_par_la_memoire_rend_3_et_jamais_un_succes(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Le lanceur reprend sur ce code. Avant, « --phase 1 » rendait 0 meme incomplete : un succes fabrique."""
+    arrete = {**_bilan_vide(), "arret": "RAM_INSUFFISANTE (1.9 Go libres < 2.5)"}
+    monkeypatch.setattr(outil, "phase_1", lambda *a, **k: arrete)
+    code = outil.main([str(tmp_path), "--phase", "1", "--plan", str(_plan_de_quatre(tmp_path)), "--sortie", str(tmp_path / "phase1")])
+    assert code == 3 and "[INCOMPLET]" in capsys.readouterr().out
+
+
+def _rejeu(racine: Path, nom: str, *, plan: bool = True, resultat: bool = False, depuis: str | None = None, age: int = 0) -> Path:
+    d = racine / "runtime" / nom
+    d.mkdir(parents=True)
+    if depuis is not None:
+        (d / "DEMANDE.json").write_text(json.dumps({"depuis_utc": depuis}), encoding="utf-8")
+    if plan:
+        (d / "plan_tranches.json").write_text("{}", encoding="utf-8")
+    if resultat:
+        (d / "RESULTATS_PHASE2.jsonl").write_text("{}\n", encoding="utf-8")
+    import os
+    os.utime(d, (1_000_000 + age, 1_000_000 + age))
+    return d
+
+
+def test_le_rejeu_non_termine_le_plus_recent_est_repris(tmp_path: Path) -> None:
+    _rejeu(tmp_path, "labo_deux_phases_a", depuis="", age=10)
+    recent = _rejeu(tmp_path, "labo_deux_phases_b", depuis="", age=20)
+    _rejeu(tmp_path, "labo_deux_phases_c", depuis="", resultat=True, age=30)       # termine : jamais rouvert
+    assert outil.dossier_du_rejeu(tmp_path) == recent
+
+
+def test_un_rejeu_termine_n_est_jamais_rouvert_un_dossier_neuf_est_cree(tmp_path: Path) -> None:
+    fini = _rejeu(tmp_path, "labo_deux_phases_a", depuis="", resultat=True)
+    neuf = outil.dossier_du_rejeu(tmp_path, maintenant=1_796_160_000.0)
+    assert neuf != fini and neuf.is_dir() and neuf.parent == tmp_path / "runtime" and neuf.name.startswith("labo_deux_phases_")
+    assert json.loads((neuf / "DEMANDE.json").read_text(encoding="utf-8"))["depuis_utc"] == ""
+    assert (fini / "RESULTATS_PHASE2.jsonl").exists()
+
+
+def test_un_corpus_de_replication_ne_reprend_jamais_un_rejeu_d_une_autre_fenetre(tmp_path: Path) -> None:
+    complet = _rejeu(tmp_path, "labo_deux_phases_complet", depuis="", age=50)
+    ancien = _rejeu(tmp_path, "labo_deux_phases_20261201", plan=True, age=60)         # d'avant DEMANDE.json : fenetre complete
+    replication = outil.dossier_du_rejeu(tmp_path, depuis_utc="2026-11-19", maintenant=1_796_160_000.0)
+    assert replication not in (complet, ancien)
+    assert json.loads((replication / "DEMANDE.json").read_text(encoding="utf-8"))["depuis_utc"] == "2026-11-19"
+    assert outil.dossier_du_rejeu(tmp_path, depuis_utc="2026-11-19") == replication, "le meme dossier est repris, meme sans plan encore"
+    assert outil.dossier_du_rejeu(tmp_path) == ancien, "sans demande : le rejeu de fenetre complete le plus recent"
+
+
+def test_la_commande_ecrit_le_dossier_du_rejeu_dans_le_fichier_que_le_lanceur_lit(tmp_path: Path, capsys) -> None:
+    fichier = tmp_path / "dossier.txt"
+    code = outil.main([str(tmp_path), "--dossier-du-rejeu", str(fichier), "--depuis-utc", "2026-11-19"])
+    capsys.readouterr()
+    assert code == 0
+    dossier = Path(fichier.read_text(encoding="utf-8").strip())
+    assert dossier.is_dir() and dossier.parent == tmp_path.resolve() / "runtime"
+
+
+# ------------------------------------------------------------------ le lot choisi par l'apprenant (2/12/2026)
+def test_le_moteur_n_essaie_que_les_points_choisis_puis_reprend_sa_suite(monkeypatch, tmp_path: Path) -> None:
+    """« Il faut que les backtests & replays s'ameliorent a chaque passage » : l'apprenant choisit QUELS points de la
+    suite du moteur essayer. Le moteur n'est pas modifie : sa fonction de tirage rend « rien » pour les points non
+    choisis, comme elle le fait deja pour une combinaison impossible, et il passe au suivant. Un essai garde donc son
+    numero de suite et ses reglages d'origine. Apres le dernier point choisi, la suite reprend normalement ; apres le
+    lot (ou une panne), le tirage d'origine est remis en place."""
+    from hl_observer.backtesting import copy_vault_local_lab as moteur
+
+    origine = moteur._candidate_parameters
+    essayes: list[int] = []
+
+    def faux_lot(_espace, *, max_trials, **_options):
+        indice = 100                                   # la campagne en est au point n° 100
+        while len(essayes) < max_trials and indice < 5_000:      # borne : un tirage casse doit echouer, pas tourner sans fin
+            if moteur._candidate_parameters(indice) is not None:
+                essayes.append(indice)
+            indice += 1
+        return {"status": "MORE_DATA", "candidates_tested": len(essayes)}
+
+    monkeypatch.setattr(moteur, "run_local_campaign", faux_lot)
+    valides = [i for i in range(100, 400) if origine(i) is not None]
+    choisis = [valides[3], valides[40], valides[41], valides[90]]
+    outil.phase_2(tmp_path, tmp_path, max_trials=6, indices_choisis=choisis)
+    assert essayes[:4] == choisis, "seuls les points choisis, dans l'ordre de la suite"
+    assert essayes[4:] == [i for i in valides if i > choisis[-1]][:2], "puis la suite reprend apres le dernier choisi"
+    assert moteur._candidate_parameters is origine, "le tirage d'origine est remis en place"
+
+    def lot_en_panne(_espace, **_options):
+        raise RuntimeError("panne")
+
+    monkeypatch.setattr(moteur, "run_local_campaign", lot_en_panne)
+    with pytest.raises(RuntimeError):
+        outil.phase_2(tmp_path, tmp_path, max_trials=6, indices_choisis=choisis)
+    assert moteur._candidate_parameters is origine, "meme apres une panne"
+
+
+def test_sans_points_choisis_le_tirage_du_moteur_n_est_pas_touche(monkeypatch, tmp_path: Path) -> None:
+    from hl_observer.backtesting import copy_vault_local_lab as moteur
+
+    origine = moteur._candidate_parameters
+    vus: list[object] = []
+    monkeypatch.setattr(moteur, "run_local_campaign",
+                        lambda _espace, **_options: vus.append(moteur._candidate_parameters) or {"status": "MORE_DATA"})
+    outil.phase_2(tmp_path, tmp_path, max_trials=3)
+    assert vus == [origine]
+
+
+def test_la_liste_des_points_choisis_se_lit_dans_le_fichier_du_cerveau(tmp_path: Path) -> None:
+    fichier = tmp_path / "PROPOSITIONS.json"
+    fichier.write_text(json.dumps({"choix": [{"indice": 412, "source": "ia"}, {"indice": 305, "source": "statistique"}]}), encoding="utf-8")
+    assert outil.lire_les_indices_choisis(fichier) == [305, 412]
+    assert outil.lire_les_indices_choisis(tmp_path / "absent.json") == [], "fichier absent : le lot se fait comme avant"
+    fichier.write_text("{illisible", encoding="utf-8")
+    assert outil.lire_les_indices_choisis(fichier) == []
+
+
+# ------------------------------------------------------------------ le cerveau du labo (2/12/2026)
+def _faux_cerveau(monkeypatch, *, preparer, conclure) -> None:
+    import types
+
+    monkeypatch.setitem(sys.modules, "labo_cerveau", types.SimpleNamespace(preparer=preparer, conclure=conclure))
+
+
+def test_avec_le_cerveau_le_lot_est_compose_avant_et_conclu_apres(monkeypatch, tmp_path: Path, capsys) -> None:
+    """« Il faut que les backtests & replays s'ameliorent a chaque passage » : avec --cerveau, l'outil demande au
+    cerveau du labo de composer le lot (c'est la que l'IA locale s'allume, puis s'eteint), le moteur n'essaie que ces
+    points, puis le cerveau ecrit ce qu'il a appris. Sans --cerveau, rien de tout cela n'est appele."""
+    corpus = _corpus(tmp_path)
+    espace = tmp_path / "runtime" / "rejeu"
+    ordre: list[str] = []
+    vus: dict = {}
+
+    def preparer(racine, espace_, *, taille):
+        ordre.append("preparer")
+        vus["preparer"] = (Path(racine), Path(espace_), taille)
+        return {"choix": [{"indice": 7, "source": "ia"}, {"indice": 5, "source": "hasard"}]}
+
+    def conclure(racine, espace_):
+        ordre.append("conclure")
+        return {"lot": 1}
+
+    def faux_moteur(workspace, corpus_, *, max_trials, continu=False, journal_des_essais=None, indices_choisis=None):
+        ordre.append("moteur")
+        vus["indices"] = indices_choisis
+        return {"status": "MORE_DATA", "reason": "ESSAI", "candidates_tested": 2}
+
+    _faux_cerveau(monkeypatch, preparer=preparer, conclure=conclure)
+    monkeypatch.setattr(outil, "phase_2", faux_moteur)
+    assert outil.main([str(tmp_path), "--phase", "2", "--sortie", str(corpus), "--espace", str(espace), "--max-trials", "64",
+                       "--cerveau"]) == 0
+    assert ordre == ["preparer", "moteur", "conclure"]
+    assert vus["indices"] == [5, 7] and vus["preparer"] == (tmp_path.resolve(), espace.resolve(), 64)
+    ordre.clear()
+    assert outil.main([str(tmp_path), "--phase", "2", "--sortie", str(corpus), "--espace", str(espace)]) == 0
+    capsys.readouterr()
+    assert ordre == ["moteur"] and vus["indices"] is None, "sans --cerveau : le lot d'avant, par la suite du moteur"
+
+
+def test_une_panne_du_cerveau_ne_bloque_jamais_un_lot(monkeypatch, tmp_path: Path, capsys) -> None:
+    """Le cerveau est un service rendu au moteur. S'il tombe (registre illisible, IA en panne, bogue), le lot se fait
+    quand meme, par la suite du moteur, et la panne est DITE."""
+    def casse(*_a, **_k):
+        raise RuntimeError("registre illisible")
+
+    _faux_cerveau(monkeypatch, preparer=casse, conclure=casse)
+    assert outil.lot_du_cerveau(tmp_path, tmp_path, 64) == {}
+    outil.conclusion_du_cerveau(tmp_path, tmp_path)
+    sortie = capsys.readouterr().out
+    assert sortie.count("[cerveau]") == 2 and "registre illisible" in sortie and "suite du moteur" in sortie
+    _faux_cerveau(monkeypatch, preparer=lambda *a, **k: None, conclure=lambda *a, **k: None)
+    assert outil.lot_du_cerveau(tmp_path, tmp_path, 64) == {}, "aucun lot compose : le moteur suit sa suite"

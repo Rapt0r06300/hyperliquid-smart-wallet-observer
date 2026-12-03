@@ -21,6 +21,7 @@ instant de creation ; si l'un des deux change, le garde s'arrete sans rien touch
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -140,22 +141,181 @@ def veiller(pid: int, *, seuil_go: float, periode_s: float, journal: Path, memoi
             "plus_bas_go": None if plus_bas == float("inf") else round(plus_bas, 2), "a": horloge()}
 
 
+def seuils_adaptes(total_go: float) -> tuple[float, float]:
+    """(pause, reprise) en Go, selon la memoire de LA machine : pause sous 5 % de la RAM (jamais moins de 1,5 Go),
+    reprise 1,5 Go plus haut. Aucun chiffre fixe : 2/12/2026, « adapte-toi toujours a ma RAM »."""
+    pause = round(max(1.5, 0.05 * float(total_go)), 2)
+    return pause, round(pause + 1.5, 2)
+
+
+def rendre_la_memoire(pid: int) -> bool:
+    """Demande a Windows de reprendre la memoire PHYSIQUE d'un processus en pause : elle part au fichier d'echange et
+    reviendra a la demande, rien n'est perdu. Faux si cela n'a pas pu se faire (ou hors Windows)."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        poignee = ctypes.windll.kernel32.OpenProcess(0x0400 | 0x0100, False, int(pid))   # lire l'etat + regler le quota
+        if not poignee:
+            return False
+        try:
+            return bool(ctypes.windll.psapi.EmptyWorkingSet(poignee))
+        finally:
+            ctypes.windll.kernel32.CloseHandle(poignee)
+    except Exception:  # noqa: BLE001 - un garde ne tombe jamais pour une memoire qu'il n'a pas pu rendre
+        return False
+
+
+def veiller_en_adaptant(pid: int, *, seuil_pause_go: float, seuil_reprise_go: float, periode_s: float, journal: Path,
+                        memoire=None, dormir=time.sleep, vivant=psutil.pid_exists, descendants=etapes_lourdes,
+                        rendre=rendre_la_memoire, marqueur: Path | None = None, horloge=time.time,
+                        confirmations: int = 2, poids_min_mo: float = 0.0) -> dict:
+    """Le garde qui S'ADAPTE (2/12/2026). Sous ``seuil_pause_go`` : l'etape lourde du labo est mise EN PAUSE et rend sa
+    memoire physique -- elle n'est pas arretee, rien n'est a recharger. Quand la memoire tient au-dessus de
+    ``seuil_reprise_go`` (``confirmations`` lectures de suite, car elle oscille), l'etape reprend ou elle en etait.
+    Si la fenetre se ferme pendant une pause, tout est repris avant de partir : rien ne reste fige.
+    ``poids_min_mo`` : seuls les processus d'au moins cette memoire sont mis en pause. Suspendre un pilote de 30 Mo ne
+    rend rien, et suspendu il ne peut plus dire que le labo est en pause (2/12/2026)."""
+    memoire = memoire or (lambda: psutil.virtual_memory().available / 1e9)
+    plus_bas, pauses, dernier_rappel, suite = float("inf"), 0, None, 0
+    reprise_a_go = float(seuil_reprise_go)
+    en_pause: list = []
+
+    def noter(texte: str) -> None:
+        if marqueur is not None:
+            marqueur.parent.mkdir(parents=True, exist_ok=True)
+            with marqueur.open("a", encoding="utf-8", newline="\n") as h:
+                h.write(texte)
+
+    def reprendre() -> list[int]:
+        repris = []
+        for p in reversed(en_pause):
+            try:
+                p.resume()
+                repris.append(p.pid)
+            except psutil.Error:
+                continue
+        en_pause.clear()
+        return repris
+
+    try:
+        while vivant(pid):
+            libre = memoire()
+            plus_bas = min(plus_bas, libre)
+            if en_pause:
+                suite = suite + 1 if libre >= reprise_a_go else 0
+                if suite >= confirmations:
+                    repris, suite = reprendre(), 0
+                    _ecrire(journal, {"raison": "REPRISE_MEMOIRE_REVENUE", "libre_go": round(libre, 2),
+                                      "seuil_go": reprise_a_go, "repris": repris, "a": horloge()})
+                    noter(f"[MEMOIRE] Le labo reprend ou il en etait : {libre:.1f} Go libres.\n")
+            elif libre < seuil_pause_go:
+                cibles = descendants(pid)
+                if poids_min_mo > 0.0:
+                    lourdes = []
+                    for p in cibles:
+                        with contextlib.suppress(psutil.Error, AttributeError):
+                            if p.memory_info().rss >= poids_min_mo * 1e6:
+                                lourdes.append(p)
+                    cibles = lourdes
+                if cibles:
+                    poids_go = 0.0
+                    for p in cibles:
+                        with contextlib.suppress(psutil.Error, AttributeError):
+                            poids_go += p.memory_info().rss / 1e9        # AVANT la pause : ce qu'il reprendra en revenant
+                        try:
+                            p.suspend()
+                        except psutil.Error:
+                            continue
+                        en_pause.append(p)
+                        rendre(p.pid)
+                    # Un labo en pause a rendu sa memoire : elle PARAIT libre. La reprise attend donc que la memoire
+                    # libre couvre aussi son poids, sinon il reviendrait la prendre et retomberait aussitot en pause.
+                    reprise_a_go = round(seuil_pause_go + poids_go + (seuil_reprise_go - seuil_pause_go), 2)
+                    pauses, suite = pauses + 1, 0
+                    _ecrire(journal, {"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": round(libre, 2), "seuil_go": seuil_pause_go,
+                                      "en_pause": [p.pid for p in en_pause], "poids_go": round(poids_go, 2),
+                                      "reprise_a_go": reprise_a_go, "a": horloge()})
+                    noter(f"[MEMOIRE] Le labo est en pause pour laisser la memoire aux collecteurs : il ne restait que "
+                          f"{libre:.1f} Go libres.\n          Il reprendra seul a {reprise_a_go:.1f} Go. Rien n'est "
+                          "perdu, rien n'est a relancer.\n")
+                elif dernier_rappel is None or horloge() - dernier_rappel >= RAPPEL_S:
+                    dernier_rappel = horloge()                   # la memoire manque, mais le labo n'y est pour rien
+                    _ecrire(journal, {"raison": "MEMOIRE_BASSE_HORS_LABO", "libre_go": round(libre, 2),
+                                      "seuil_go": seuil_pause_go, "a": dernier_rappel})
+            dormir(periode_s)
+    finally:
+        if en_pause:
+            reprendre()                                          # jamais un processus laisse fige derriere soi
+    return {"raison": "FENETRE_FERMEE", "pauses": pauses,
+            "plus_bas_go": None if plus_bas == float("inf") else round(plus_bas, 2), "a": horloge()}
+
+
+def attendre_memoire(seuil_go: float, *, max_s: float | None = None, memoire=None, dormir=time.sleep,
+                     horloge=time.time, dire=None, periode_s: float = 10.0, confirmations: int = 2,
+                     rappel_s: float = RAPPEL_S) -> bool:
+    """Attend que la memoire libre TIENNE au-dessus de ``seuil_go`` (``confirmations`` lectures de suite), sans rien
+    arreter. Rend False si ``max_s`` est depasse.
+
+    Le 1/12/2026 le garde a arrete trois fois la fenetre du rejeu : la machine passait sous 3 Go libres pour des
+    raisons exterieures au labo, et la memoire oscillait de 0,0 a 12 Go en dix secondes. Une seule lecture haute ne
+    suffit donc pas. Avec cette attente, le lanceur reprend seul au lieu de laisser une fenetre a relancer a la main.
+    """
+    memoire = memoire or (lambda: psutil.virtual_memory().available / 1e9)
+    debut, dernier_rappel, suite = horloge(), None, 0
+    while True:
+        libre = memoire()
+        suite = suite + 1 if libre >= seuil_go else 0
+        if suite >= confirmations:
+            return True
+        maintenant = horloge()
+        if max_s is not None and maintenant - debut >= max_s:
+            return False
+        if dire is not None and (dernier_rappel is None or maintenant - dernier_rappel >= rappel_s):
+            dernier_rappel = maintenant
+            dire(f"[ATTENTE MEMOIRE] {libre:.1f} Go libres ; le labo reprendra a {seuil_go:.1f} Go. "
+                 "Rien n'est casse : les collecteurs passent d'abord.")
+        dormir(periode_s)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     cible = ap.add_mutually_exclusive_group(required=True)
     cible.add_argument("--pid", type=int, help="numero de la fenetre du lanceur du labo")
     cible.add_argument("--parent", action="store_true", help="surveiller la fenetre qui a lance ce garde")
+    cible.add_argument("--attendre-go", type=float, default=None,
+                       help="ne rien surveiller : attendre que la memoire libre tienne au-dessus de ce seuil (Go)")
+    ap.add_argument("--max-min", type=float, default=0.0, help="avec --attendre-go : delai maximal en minutes (0 = aucun)")
     ap.add_argument("--seuil-go", type=float, default=SEUIL_GO)
     ap.add_argument("--periode-s", type=float, default=PERIODE_S)
     ap.add_argument("--rss-min-mo", type=float, default=RSS_MIN_MO)
     ap.add_argument("--marqueur", default=None, help="fichier ou ecrire, en clair, ce qui a ete arrete et pourquoi")
+    ap.add_argument("--adapter", action="store_true",
+                    help="mettre le labo en pause et lui faire rendre sa memoire au lieu de l'arreter (aussi : "
+                         "ALINA_LAB_GARDE_ADAPTE=1) ; les seuils suivent la memoire de la machine")
     ap.add_argument("--root", default=str(ROOT))
     a = ap.parse_args(argv)
+    if a.attendre_go is not None:
+        revenue = attendre_memoire(a.attendre_go, max_s=a.max_min * 60.0 if a.max_min else None,
+                                   dire=lambda message: print(message, flush=True))
+        return 0 if revenue else 3
     pid = fenetre_appelante() if a.parent else a.pid
     origine = identite(pid) if pid is not None else None
     if origine is None:
         return 0                                                 # aucune fenetre a surveiller : rien a garder
     journal = Path(a.root) / JOURNAL
+    marqueur = Path(a.marqueur) if a.marqueur else None
+    if a.adapter or os.environ.get("ALINA_LAB_GARDE_ADAPTE", "").strip() == "1":
+        pause, reprise = seuils_adaptes(psutil.virtual_memory().total / 1e9)
+        _ecrire(journal, {"raison": "DEMARRAGE_ADAPTE", "fenetre": pid, "garde": os.getpid(), "seuil_pause_go": pause,
+                          "seuil_reprise_go": reprise, "a": time.time()})
+        bilan = veiller_en_adaptant(pid, seuil_pause_go=pause, seuil_reprise_go=reprise, periode_s=a.periode_s,
+                                    journal=journal, vivant=lambda p: meme_fenetre(p, origine),
+                                    descendants=lambda p: etapes_lourdes(p, rss_min_mo=a.rss_min_mo), marqueur=marqueur,
+                                    poids_min_mo=a.rss_min_mo)
+        print(json.dumps(bilan, ensure_ascii=False), flush=True)
+        return 0
     _ecrire(journal, {"raison": "DEMARRAGE", "fenetre": pid, "garde": os.getpid(), "seuil_go": a.seuil_go, "a": time.time()})
     bilan = veiller(pid, seuil_go=a.seuil_go, periode_s=a.periode_s, journal=journal,
                     vivant=lambda p: meme_fenetre(p, origine),

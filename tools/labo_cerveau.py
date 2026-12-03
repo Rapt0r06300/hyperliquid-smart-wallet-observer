@@ -1,0 +1,644 @@
+"""LE CERVEAU DU LABO : il choisit les essais d'un lot d'apres les essais passes, note ses sources, ecrit son carnet.
+
+POURQUOI. Florent, le 2/12/2026 : « il faut que le labo sauvegarde ce qu'il a fait a chaque fois dans des documents et
+ameliorer la strategie », « il faut que les backtests & replays s'ameliorent a chaque passage », puis : « on va mettre
+une IA ollama (...) en apprenant des essais passes, ce qui fonctionne et ce qui ne fonctionne pas. L'IA aussi doit
+s'ameliorer ». Jusque-la le moteur tirait ses vingt reglages par une suite fixe : un lot ignorait tout des precedents.
+
+CE QU'IL FAIT, a chaque lot (``preparer`` avant, ``conclure`` apres) :
+  1. il relit les essais de la campagne et ceux des campagnes passees (qui conseillent sans jamais decider) ;
+  2. il note chaque essai par ce que rapporte CHAQUE TRADE apres frais -- pas par les dollars du jour, qui montent
+     quand on joue moins (mesure le 2/12/2026 : lien de rang -0,53 sur 370 essais) ;
+  3. il compose le lot avec des points A VENIR de la suite du moteur, donc sans changer le moteur ni l'identite d'un
+     essai : une part pour l'hypothese ecrite d'avance (sa region, prise dans l'ordre), le reste partage entre la
+     statistique, l'IA locale et le hasard ;
+  4. apres le lot, il rend chaque essai a sa source, compte qui a le mieux choisi, et la part de chacun au lot suivant
+     en depend (un resultat ancien pese moins : une source qui s'ameliore remonte) ; l'IA relit ses propres
+     propositions passees et leur resultat avant d'en faire de nouvelles ;
+  5. il ecrit ce qu'il a fait et appris : ``docs/labo/CARNET_DU_LABO.md`` (en clair) et
+     ``docs/labo/MEMOIRE_DU_LABO.json`` (chiffres), qui voyagent avec le depot.
+
+CE QU'IL NE FAIT PAS. Il ne prouve rien : mieux chercher sur les jours d'apprentissage trouve plus vite le meilleur
+reglage de CES jours. Chaque essai choisi compte dans le nombre d'essais du moteur comme les autres, et il est EXCLU du
+jugement de l'hypothese pre-enregistree (``replication_region_essais`` lit le registre ecrit ici avant le lot).
+Aucun ordre, aucune cle. L'IA ne parle qu'a la machine, et ce qu'elle rend n'est qu'une proposition verifiee.
+
+    python tools/labo_cerveau.py preparer --espace <dossier du rejeu> --a-blanc     (montre le lot, n'ecrit rien)
+    python tools/labo_cerveau.py conclure --espace <dossier du rejeu>
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+RACINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if str(RACINE / "src") not in sys.path:
+    sys.path.insert(0, str(RACINE / "src"))
+
+import labo_cerveau_textes as textes  # noqa: E402
+import labo_ia_locale as ia  # noqa: E402
+import replication_region_essais as juge  # noqa: E402
+
+from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant  # noqa: E402
+
+SCHEMA = "hypersmart.labo_cerveau.v1"
+LOT, REGISTRE, BILAN = "CERVEAU_LOT.json", juge.REGISTRE_DES_CHOIX, "CERVEAU_BILAN.json"
+MEMOIRE = Path("docs") / "labo" / "MEMOIRE_DU_LABO.json"
+CARNET = Path("docs") / "labo" / "CARNET_DU_LABO.md"
+CACHE_DU_PASSE = Path("runtime") / "labo_autonome" / "cerveau"
+
+#: Combien de points a venir de la suite le cerveau examine pour composer un lot.
+TAILLE_DU_BASSIN = 6_000
+#: Part d'un lot reservee a l'hypothese ecrite d'avance, tant qu'il lui manque des essais tires sans regarder.
+PART_DE_L_HYPOTHESE = 0.2
+#: Aucune source ne tombe sous cette part du reste du lot : sans cela une source ecartee ne pourrait jamais remonter.
+PLANCHER = 0.15
+#: D'un lot au suivant, les resultats anciens d'une source pesent 0,7 fois : une source qui s'ameliore est vue.
+OUBLI = 0.7
+#: Le cerveau « progresse » tant que le meilleur resultat par trade a gagne au moins 0,5 pb dans les 3 derniers lots.
+PATIENCE, PROGRES_MIN_PB = 3, 0.5
+REGLAGES_POUR_L_IA = 6
+#: L'IA est interrogee pour la part du lot qu'elle a meritee, plus cette marge (propositions refusees ou en double).
+MARGE_DE_PROPOSITIONS = 4
+#: La facon de questionner l'IA : ecrite par le banc d'essai (``tools/labo_ia_banc.py --mesurer --adopter``) quand une
+#: facon se mesure meilleure que celle en service ; relue a chaque lot. Absente ou abimee : la facon par defaut.
+REGLAGE = Path("docs") / "labo" / "REGLAGE_DE_L_IA.json"
+REGLAGE_PAR_DEFAUT: dict[str, Any] = {"style": "actuel", "temperature": 0.7, "reflexion": True}
+#: Un essai d'une AUTRE campagne (autre corpus) pese au plus un quart, et toute la campagne au plus cent essais.
+POIDS_DU_PASSE_MAX, EQUIVALENT_DU_PASSE, ESSAIS_DU_PASSE_MAX = 0.25, 100.0, 5_000
+SOURCES = ("statistique", "ia", "hasard")
+#: Les reglages qui ne changent que la TAILLE reelle de la mise (LU DANS LE MOTEUR le 2/12/2026 : la mise ajustee a la
+#: volatilite vaut de 0,5 a 1,5 fois la mise reglee). MESURE sur 192 essais : -12,5 pb sans, -17,5 pb avec la cible la
+#: plus haute -- la perte grossit avec la mise, le trade ne vaut ni plus ni moins. Les essais sont donc compares A
+#: ECHELLE EGALE, et ces reglages ne sont ni une lecon ni un reglage soumis a l'IA.
+REGLAGES_D_ECHELLE = ("vol_target_move_frac",)
+_GARDES = ("sequence_index", "trial_number", "parameters", "daily_mean_usd_per_active_day",
+           "daily_lcb_usd_per_active_day", "closed_trade_count", "active_day_count")
+
+
+# ====================================================================================== lire et ecrire
+def _lire_json(chemin: Path) -> Any:
+    try:
+        return json.loads(Path(chemin).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _ecrire_json(chemin: Path, objet: Any) -> None:
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = chemin.with_name(chemin.name + ".tmp")
+    provisoire.write_text(json.dumps(objet, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    provisoire.replace(chemin)
+
+
+def alleger(essai: Mapping[str, Any]) -> dict[str, Any]:
+    """Ce que le cerveau garde d'un essai du moteur (une ligne pese 9 ko), plus sa note par trade."""
+    leger = {cle: essai.get(cle) for cle in _GARDES}
+    leger["note"] = apprenant.pb_par_trade(essai)
+    return leger
+
+
+def lire_la_campagne(journal: Path) -> list[dict[str, Any]]:
+    """Les essais d'une campagne, alleges et notes. Journal absent : aucun essai."""
+    if not Path(journal).is_file():
+        return []
+    return [alleger(essai) for essai in juge.lire_essais(Path(journal)) if isinstance(essai.get("parameters"), Mapping)]
+
+
+def lire_le_registre(espace: Path) -> list[dict[str, Any]]:
+    """Les lots deja composes dans ce rejeu. Une ligne illisible leve ``ValueError`` : on ne compose pas a l'aveugle."""
+    fichier = Path(espace) / REGISTRE
+    if not fichier.exists():
+        return []
+    lots = []
+    for ligne in fichier.read_text(encoding="utf-8").splitlines():
+        if ligne.strip():
+            lot = json.loads(ligne)
+            if not isinstance(lot, dict) or not isinstance(lot.get("choix"), list):
+                raise ValueError("registre des choix illisible")
+            lots.append(lot)
+    return lots
+
+
+def poids_du_passe(essais_notes: int) -> float:
+    """Le poids d'un essai d'une campagne passee : elle conseille, le corpus du jour decide."""
+    return 0.0 if essais_notes <= 0 else min(POIDS_DU_PASSE_MAX, EQUIVALENT_DU_PASSE / essais_notes)
+
+
+def _passe_en_cache(racine: Path, journal: Path, noms: frozenset[str]) -> list[dict[str, Any]]:
+    """Les essais d'une campagne passee, reduits a (reglages, note). Une campagne close ne change plus : son extrait
+    est garde, et relu tant que le journal a la meme taille et la meme date. Au plus 5 000 essais, pris regulierement."""
+    cache = Path(racine) / CACHE_DU_PASSE / f"{journal.parent.name[:16]}.json"
+    etat = journal.stat()
+    cle = {"octets": etat.st_size, "modifie_ns": etat.st_mtime_ns, "noms": sorted(noms)}
+    connu = _lire_json(cache)
+    if isinstance(connu, dict) and connu.get("cle") == cle and isinstance(connu.get("essais"), list):
+        return connu["essais"]
+    essais: list[dict[str, Any]] = []
+    with journal.open("r", encoding="utf-8") as flux:
+        premiere = flux.readline()
+        try:
+            reglages = json.loads(premiere).get("parameters") or {}
+        except (ValueError, AttributeError):
+            reglages = {}
+        if noms <= set(reglages):                    # memes reglages qu'aujourd'hui ; sinon la campagne n'apprend rien ici
+            pas = max(1, math.ceil(etat.st_size / max(1, len(premiere.encode("utf-8"))) / ESSAIS_DU_PASSE_MAX))
+            flux.seek(0)
+            for numero, ligne in enumerate(flux):
+                if numero % pas:
+                    continue
+                try:
+                    essai = json.loads(ligne)
+                    essais.append({"parameters": {nom: essai["parameters"][nom] for nom in noms},
+                                   "note": apprenant.pb_par_trade(essai)})
+                except (ValueError, KeyError, TypeError):
+                    continue
+    _ecrire_json(cache, {"cle": cle, "campagne": journal.parent.name, "essais": essais})
+    return essais
+
+
+def campagnes_du_passe(racine: Path, courante: Path, domaines: Mapping[str, Sequence[Any]]) -> list[tuple[list[dict[str, Any]], float]]:
+    """Les autres campagnes du moteur, chacune avec le poids de ses essais."""
+    sorties = []
+    if not courante.parent.is_dir():
+        return sorties
+    for dossier in sorted(p for p in courante.parent.iterdir() if p.is_dir() and p.name != courante.name):
+        journal = dossier / "TRIALS.jsonl"
+        if not journal.is_file():
+            continue
+        essais = _passe_en_cache(racine, journal, frozenset(domaines))
+        notes = sum(1 for essai in essais if essai.get("note") is not None)
+        if notes:
+            sorties.append((essais, poids_du_passe(notes)))
+    return sorties
+
+
+def moteur_du_labo() -> tuple[dict[str, tuple[Any, ...]], Callable[[int], dict[str, Any] | None]]:
+    """Le domaine du moteur (valeurs rangees par ordre croissant) et sa suite de tirage."""
+    from hl_observer.backtesting import copy_vault_local_lab as moteur
+
+    domaines = {}
+    for nom, domaine in moteur._PARAMETER_DOMAINS:
+        try:
+            domaines[nom] = tuple(sorted(domaine))
+        except TypeError:
+            domaines[nom] = tuple(domaine)
+    return domaines, moteur._candidate_parameters
+
+
+def reglage_de_l_ia(racine: Path) -> dict[str, Any]:
+    """La facon de questionner le modele en service : celle que le banc a mesuree la meilleure, sinon le defaut."""
+    lu = _lire_json(Path(racine) / REGLAGE)
+    if (isinstance(lu, dict) and lu.get("style") in textes.STYLES and isinstance(lu.get("reflexion"), bool)
+            and isinstance(lu.get("temperature"), (int, float)) and not isinstance(lu.get("temperature"), bool)
+            and 0.0 <= float(lu["temperature"]) <= 1.5):
+        return {"style": lu["style"], "temperature": float(lu["temperature"]), "reflexion": lu["reflexion"]}
+    return dict(REGLAGE_PAR_DEFAUT)
+
+
+def reglages_inertes(domaines: Mapping[str, Sequence[Any]]) -> set[str]:
+    """Les reglages qui ne changent aucun trade : ceux qui n'ont qu'une valeur, et la « mise de test » tant que le
+    plafond de gain journalier n'en a qu'une (LU DANS LE MOTEUR le 2/12/2026 : ``copy_vault_v21_frozen`` n'engage la
+    mise de test qu'une fois ce plafond atteint). Les noter ferait apprendre du bruit, ou l'ombre d'un autre reglage."""
+    inertes = {nom for nom, domaine in domaines.items() if len(domaine) <= 1}
+    if "probe_notional_usd" in domaines and len(domaines.get("daily_profit_lock_usd") or ()) == 1:
+        inertes.add("probe_notional_usd")
+    return inertes
+
+
+def strates(domaines: Mapping[str, Sequence[Any]]) -> tuple[str, ...]:
+    """Les reglages d'echelle presents dans ce domaine : les essais se comparent a l'interieur de chacun de leurs niveaux."""
+    return tuple(nom for nom in REGLAGES_D_ECHELLE if nom in domaines)
+
+
+def domaines_utiles(domaines: Mapping[str, Sequence[Any]]) -> dict[str, Sequence[Any]]:
+    inertes = reglages_inertes(domaines)
+    return {nom: domaine for nom, domaine in domaines.items() if nom not in inertes}
+
+
+def noms_pour_l_ia(lecons: Mapping[str, Mapping[str, Any]], domaines: Mapping[str, Sequence[Any]], *,
+                   combien: int = REGLAGES_POUR_L_IA) -> list[str]:
+    """Les reglages soumis a l'IA : ceux dont l'effet est net d'abord, puis les autres par force ; jamais un reglage
+    inerte, jamais un reglage qui ne change que la taille de la mise."""
+    inertes = reglages_inertes(domaines) | set(REGLAGES_D_ECHELLE)
+    return [nom for nom in apprenant.reglages_par_force(lecons) if nom not in inertes][:combien]
+
+
+# ====================================================================================== composer un lot (pur)
+def bassin(tirage: Callable[[int], Mapping[str, Any] | None], premier: int, combien: int) -> list[tuple[int, Mapping[str, Any]]]:
+    """Les ``combien`` prochains points VALIDES de la suite, a partir de ``premier``."""
+    points: list[tuple[int, Mapping[str, Any]]] = []
+    indice, fin = max(1, int(premier)), max(1, int(premier)) + 60 * combien + 1_000
+    while len(points) < combien and indice < fin:
+        reglages = tirage(indice)
+        if reglages is not None:
+            points.append((indice, reglages))
+        indice += 1
+    return points
+
+
+def propositions_valides(reponse: Any, noms: Sequence[str], domaines: Mapping[str, Sequence[Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Les propositions de l'IA qui tiennent dans le domaine du moteur, et le nombre de celles refusees. Une valeur
+    inconnue ou un reglage manquant : la proposition est refusee, jamais corrigee."""
+    if not isinstance(reponse, Mapping) or not isinstance(reponse.get("propositions"), list):
+        return [], 0
+    valides: list[dict[str, Any]] = []
+    vues: set[str] = set()
+    refusees = 0
+    for proposition in reponse["propositions"]:
+        if not isinstance(proposition, Mapping) or any(
+                nom not in proposition or isinstance(proposition[nom], bool) or proposition[nom] not in domaines[nom] for nom in noms):
+            refusees += 1
+            continue
+        propre = {nom: domaines[nom][list(domaines[nom]).index(proposition[nom])] for nom in noms}
+        cle = apprenant.cle_des_reglages(propre)
+        if cle not in vues:
+            vues.add(cle)
+            valides.append(propre)
+    return valides, refusees
+
+
+def filtrer_selon_les_lecons(propositions: Sequence[Mapping[str, Any]], lecons: Mapping[str, Mapping[str, Any]], *,
+                             seuil_muet: float = 0.5, essayes_min: int = 5) -> tuple[list[Mapping[str, Any]], int]:
+    """Le labo verifie les idees de l'IA contre ce qu'il a DEJA mesure : une proposition qui prend la valeur du pire
+    groupe d'un reglage a effet NET, ou une valeur qui ne produit presque aucun trade, est ecartee (un essai coute une
+    minute de moteur). Un reglage sans effet net reste libre : son « pire » groupe n'est que du bruit. Rend les
+    propositions gardees et le nombre de celles ecartees."""
+    interdites: dict[str, set[Any]] = {}
+    for nom, lecon in lecons.items():
+        groupes = lecon.get("groupes") or []
+        valeurs: set[Any] = set()
+        if lecon.get("net") and groupes:
+            valeurs |= set(groupes[lecon["pire"]]["valeurs"])
+        for groupe in groupes:
+            if (groupe.get("sans_resultat") or 0.0) >= seuil_muet and int(groupe.get("essayes") or 0) >= essayes_min:
+                valeurs |= set(groupe["valeurs"])
+        if valeurs:
+            interdites[nom] = valeurs
+    gardees = [p for p in propositions if not any(p.get(nom) in valeurs for nom, valeurs in interdites.items())]
+    return (gardees if len(gardees) != len(propositions) else list(propositions)), len(propositions) - len(gardees)
+
+
+def quota_de_l_hypothese(essais: Sequence[Mapping[str, Any]], exclus_du_jugement: set[int], taille: int) -> int:
+    """Combien d'essais du lot vont a l'hypothese ecrite d'avance : ce qu'il lui manque d'essais tires sans regarder
+    les resultats, au plus ``PART_DE_L_HYPOTHESE`` du lot."""
+    manque = max(0, int(juge.HYPOTHESE["essais_min"]) - int(juge.mesurer(essais, exclus=exclus_du_jugement)["R"]["essais"]))
+    return min(manque, math.ceil(PART_DE_L_HYPOTHESE * int(taille)))
+
+
+def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tuple[Sequence[Mapping[str, Any]], float]],
+                    domaines: Mapping[str, Sequence[Any]], tirage: Callable[[int], Mapping[str, Any] | None], taille: int,
+                    resultats_des_sources: Mapping[str, Mapping[str, Any]], exclus_du_jugement: set[int],
+                    propositions_ia: Sequence[Mapping[str, Any]] | None, graine: int) -> dict[str, Any]:
+    """Les ``taille`` points de la suite a essayer, chacun avec sa source. Rien n'est ecrit ici."""
+    premier = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0) + 1
+    deja = {apprenant.cle_des_reglages(e["parameters"]) for e in essais if isinstance(e.get("parameters"), Mapping)}
+    points: list[tuple[int, Mapping[str, Any]]] = []
+    for indice, reglages in bassin(tirage, premier, TAILLE_DU_BASSIN):
+        cle = apprenant.cle_des_reglages(reglages)
+        if cle not in deja:                           # jamais un reglage deja essaye, jamais deux fois le meme
+            deja.add(cle)
+            points.append((indice, reglages))
+    # 1. L'hypothese ecrite d'avance : sa region, dans l'ORDRE de la suite (aucun resultat n'est regarde).
+    quota = quota_de_l_hypothese(essais, exclus_du_jugement, taille)
+    de_la_region = [indice for indice, reglages in points if juge.region(reglages) == "R"][:quota]
+    choix: list[dict[str, Any]] = [{"indice": indice, "source": "hypothese", "note": None} for indice in de_la_region]
+    pris = set(de_la_region)
+    reste = max(0, int(taille) - len(pris))
+    # 2. Le reste se partage selon les resultats mesures de chaque source.
+    propositions = [dict(p) for p in (propositions_ia or [])]
+    sources = ["statistique", "hasard", *(["ia"] if propositions else [])]
+    parts = apprenant.repartir(reste, resultats_des_sources, plancher=PLANCHER, sources=sources)
+    retenues = 0
+    for proposition in propositions[:parts.get("ia", 0)]:
+        libres = [(indice, reglages) for indice, reglages in points if indice not in pris]
+        indice = apprenant.indice_le_plus_proche(proposition, libres, {nom: domaines[nom] for nom in proposition})
+        if indice is None:
+            continue
+        pris.add(indice)
+        retenues += 1
+        choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition})
+    utiles = domaines_utiles(domaines)
+    profil = apprenant.profil_des_reglages([(essais, 1.0), *passe], utiles, strates=strates(domaines))
+    a_partager = max(0, reste - retenues)
+    appris_et_hasard = parts["statistique"] + parts["hasard"]
+    choix += apprenant.choisir_les_indices(
+        [(indice, reglages) for indice, reglages in points if indice not in pris], profil, utiles, combien=a_partager,
+        part_du_hasard=(parts["hasard"] / appris_et_hasard) if appris_et_hasard else 0.0, graine=graine)
+    choix.sort(key=lambda c: c["indice"])
+    return {"premier_indice_du_bassin": premier, "premier_indice": choix[0]["indice"] if choix else None, "choix": choix,
+            "parts": parts, "quota_hypothese": len(de_la_region), "ia": {"proposees": len(propositions), "retenues": retenues}}
+
+
+def progresse(bilan: Mapping[str, Any] | None) -> bool:
+    """Le cerveau trouve-t-il encore mieux ? Vrai tant que le dernier progres date de moins de ``PATIENCE`` lots."""
+    return int((bilan or {}).get("lots_sans_progres") or 0) < PATIENCE
+
+
+# ====================================================================================== l'IA locale
+def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], domaines: Mapping[str, Sequence[Any]],
+                         historique: Sequence[Mapping[str, Any]], combien: int, graine: int,
+                         meilleurs: Sequence[Mapping[str, Any]] = (), notes: Sequence[str] = (),
+                         reglage: Mapping[str, Any] | None = None,
+                         dire: Callable[[str], None] = print) -> dict[str, Any]:
+    """Allume l'IA locale, lui demande ``combien`` propositions, l'eteint. Tout echec rend un etat, jamais une erreur."""
+    debut = time.time()
+    vide = {"propositions": [], "refusees": 0, "idee": "", "modele": ia.MODELE}
+    assez, raison = ia.place_suffisante()
+    if not assez:                                     # jamais au detriment des collecteurs : le lot se compose sans elle
+        dire(f"   IA locale : pas allumée ({raison}) ; ce lot se compose sans elle.")
+        return {**vide, "etat": "PAS_DE_PLACE", "raison": raison, "duree_s": 0.0}
+    dire("   IA locale : je l'allume (elle s'éteindra dès sa réponse)...")
+    with ia.serveur_a_la_demande() as joignable:
+        if not joignable:
+            return {**vide, "etat": "ABSENTE", "duree_s": round(time.time() - debut, 1)}
+        facon = {**REGLAGE_PAR_DEFAUT, **dict(reglage or {})}
+        reponse = ia.demander(textes.consigne_pour_l_ia(lecons, noms, domaines, historique, combien=combien, meilleurs=meilleurs,
+                                                        notes=notes, style=facon["style"]),
+                              textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"]),
+                              reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0)
+    if reponse is None:
+        return {**vide, "etat": "MUETTE", "duree_s": round(time.time() - debut, 1)}
+    valides, refusees = propositions_valides(reponse, noms, domaines)
+    return {"etat": "OK", "propositions": valides, "refusees": refusees, "idee": str(reponse.get("idee") or "")[:300],
+            "modele": ia.MODELE, "duree_s": round(time.time() - debut, 1)}
+
+
+def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
+                  dire: Callable[[str], None] = print) -> str | None:
+    """« L'IA aussi doit s'ameliorer » : apres un lot, elle relit le verdict de ses propositions et s'ecrit UNE lecon
+    courte, qu'elle relira avant les suivantes. Ce sont ses mots, non verifies ; ils ne servent qu'a elle. ``None`` si la
+    machine n'a pas la place, si l'IA est absente, ou si elle ne rend rien."""
+    assez, raison = ia.place_suffisante()
+    if not assez:
+        dire(f"   IA locale : pas de note pour ce lot ({raison}).")
+        return None
+    with ia.serveur_a_la_demande() as joignable:
+        if not joignable:
+            return None
+        reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs), textes.SCHEMA_DE_LA_LECON,
+                              reflexion=True, temperature=0.3, delai_s=300.0)
+    lecon = str((reponse or {}).get("lecon") or "").strip()
+    return lecon[:300] or None
+
+
+# ====================================================================================== avant le lot
+def _lecons(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence[Any]]) -> tuple[dict[str, Any], list[str]]:
+    """Les lecons du corpus (par groupes de valeurs) et, parmi elles, les reglages dont l'ecart depasse le bruit."""
+    lecons = apprenant.ce_qui_marche(essais, domaines_utiles(domaines), strates=strates(domaines))
+    return lecons, apprenant.reglages_qui_comptent(lecons)
+
+
+def meilleurs_essais(essais: Sequence[Mapping[str, Any]], noms: Sequence[str], domaines: Mapping[str, Sequence[Any]], *,
+                     combien: int = 5) -> list[dict[str, Any]]:
+    """Les ``combien`` essais qui ont le moins perdu par trade, a taille de mise egale, reduits aux reglages ``noms``
+    (du meilleur au moins bon ; deux essais aux memes reglages sur ``noms`` n'en font qu'un)."""
+    egales = apprenant.notes_a_echelle_egale(essais, strates(domaines))
+    classes = sorted((couple for couple in zip(egales, essais, strict=True) if couple[0] is not None), key=lambda couple: -couple[0])
+    gardes: list[dict[str, Any]] = []
+    for _note, essai in classes:
+        reglages = essai.get("parameters") or {}
+        if any(nom not in reglages for nom in noms):
+            continue
+        reduit = {nom: reglages[nom] for nom in noms}
+        if reduit not in gardes:
+            gardes.append(reduit)
+        if len(gardes) >= combien:
+            break
+    return gardes
+
+
+def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, Sequence[Any]] | None = None,
+             tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
+             proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
+             ecrire: bool = True, sans_ia: bool = False) -> dict[str, Any] | None:
+    """Compose le lot suivant et l'inscrit au registre AVANT qu'il ne soit joue. Un lot interrompu est repris tel quel."""
+    racine, espace = Path(racine), Path(espace)
+    if domaines is None or tirage is None:
+        domaines, tirage = moteur_du_labo()
+    campagne = juge.campagne_de(espace, racine)
+    essais = lire_la_campagne(campagne / "TRIALS.jsonl")
+    registre = lire_le_registre(espace)
+    conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
+    if registre and registre[-1].get("lot") not in conclus:
+        fait = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0)
+        plan = _lire_json(espace / LOT)
+        if any(int(c["indice"]) > fait for c in registre[-1]["choix"]) and isinstance(plan, dict) and plan.get("lot") == registre[-1].get("lot"):
+            dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
+            return {**plan, "repris": True}
+        if ecrire:
+            conclure(racine, espace, domaines=domaines, dire=dire)       # joue en entier mais jamais conclu : d'abord conclure
+            conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
+    lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
+    memoire = _lire_json(racine / MEMOIRE) or {}
+    passe = campagnes_du_passe(racine, campagne, domaines)
+    lecons, ordre = _lecons(essais, domaines)
+    notes = sum(1 for e in essais if e.get("note") is not None)
+    dire(f"   Cerveau : {len(essais)} essais relus sur ce corpus ({notes} avec assez de trades pour être notés), "
+         f"{len(passe)} campagne(s) passée(s) en conseil. Réglages à effet net : "
+         + (", ".join(textes.LIBELLES.get(nom, nom) for nom in ordre) or "aucun pour l'instant") + ".")
+    noms = noms_pour_l_ia(lecons, domaines)
+    # On demande a l'IA la part du lot qu'elle a meritee (vu le 3/12 : part de 19 essais, 16 propositions demandees).
+    exclus = juge.indices_choisis(espace)
+    part_prevue = apprenant.repartir(max(0, int(taille) - quota_de_l_hypothese(essais, exclus, int(taille))), memoire.get("sources") or {},
+                                     plancher=PLANCHER, sources=["statistique", "hasard", "ia"])["ia"]
+    combien = part_prevue + MARGE_DE_PROPOSITIONS
+    if sans_ia or not noms:
+        reponse = {"etat": "NON_DEMANDEE" if sans_ia else "PAS_ENCORE_DE_LECONS", "propositions": [], "refusees": 0, "idee": "", "duree_s": 0.0}
+    else:
+        historique = [p for p in ((memoire.get("ia") or {}).get("propositions") or [])][-20:]
+        reponse = (proposer or proposer_avec_ollama)(lecons=lecons, noms=noms, domaines=domaines, historique=historique,
+                                                     combien=combien, graine=lot,
+                                                     meilleurs=meilleurs_essais(essais, noms, domaines),
+                                                     reglage=reglage_de_l_ia(racine),
+                                                     notes=[str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
+                                                            if note.get("lecon")][-3:])
+    valides, _refus = propositions_valides({"propositions": reponse.get("propositions") or []}, noms, domaines)
+    valides, contraires = filtrer_selon_les_lecons(valides, lecons)       # le labo verifie les idees de l'IA
+    plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage, taille=int(taille),
+                           resultats_des_sources=memoire.get("sources") or {}, exclus_du_jugement=exclus,
+                           propositions_ia=valides, graine=lot)
+    plan.update(schema=SCHEMA, lot=lot, repris=False, taille=int(taille), campagne=campagne.name[:16],
+                ecrit_le=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                ia={**plan["ia"], "etat": reponse.get("etat"), "idee": reponse.get("idee") or "", "refusees": int(reponse.get("refusees") or 0),
+                    "contraires": contraires, "reglage": reglage_de_l_ia(racine),
+                    "duree_s": reponse.get("duree_s"), "modele": reponse.get("modele") or ia.MODELE, "reglages": list(noms)})
+    compte = {source: sum(1 for c in plan["choix"] if c["source"] == source) for source in ("hypothese", *SOURCES)}
+    dire(f"   Cerveau : lot n° {lot} = {len(plan['choix'])} essais (" + ", ".join(
+        f"{textes.NOMS_DES_SOURCES[s]} {n}" for s, n in compte.items() if n) + f"). IA : {reponse.get('etat')}"
+        + (f", {len(valides)} propositions gardées, {reponse.get('refusees', 0)} refusées (hors domaine), {contraires} écartées "
+           f"(contraires à ce que le labo a mesuré), {reponse.get('duree_s')} s" if reponse.get("etat") == "OK" else "") + ".")
+    if not plan["choix"]:
+        return None
+    if ecrire:
+        _ecrire_json(espace / LOT, plan)
+        with (espace / REGISTRE).open("a", encoding="utf-8", newline="\n") as flux:      # ecrit EN DERNIER : le lot est pret
+            flux.write(json.dumps({"schema": SCHEMA, "lot": lot, "ecrit_le": plan["ecrit_le"], "premier_indice": plan["premier_indice"],
+                                   "parts": plan["parts"], "choix": [{cle: c[cle] for cle in ("indice", "source", "proposition") if cle in c}
+                                                                     for c in plan["choix"]]}, ensure_ascii=False) + "\n")
+    return plan
+
+
+# ====================================================================================== apres le lot
+def _dates_du_corpus(espace: Path) -> str | None:
+    """« du 19/11 au 01/12 », lu dans le plan des tranches du corpus (dates UTC) ; ``None`` s'il n'est pas la."""
+    couverture = (_lire_json(Path(espace) / "plan_tranches.json") or {}).get("couverture") or {}
+    try:
+        debut, fin = (time.strftime("%d/%m", time.gmtime(float(couverture[cle]) / 1000.0)) for cle in ("premier_ms", "dernier_ms"))
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        return None
+    return f"du {debut} au {fin}"
+
+
+def _resume(essais: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    notes = [float(e["note"]) for e in essais if e.get("note") is not None]
+    return {"essais": len(essais), "notes": len(notes), "mediane_pb": statistics.median(notes) if notes else None,
+            "meilleur_pb": max(notes) if notes else None}
+
+
+def _verdict(note: float | None, notes_du_lot: Sequence[float]) -> str:
+    if note is None:
+        return "sans résultat (trop peu de trades)"
+    rang = sum(1 for autre in notes_du_lot if autre > note)
+    if rang < max(1, len(notes_du_lot) // 4):
+        return "bonne"
+    return "mauvaise" if rang >= len(notes_du_lot) // 2 else "moyenne"
+
+
+def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]] | None = None,
+             heure: Callable[[], str] | None = None, dire: Callable[[str], None] = print,
+             reflechir: Callable[..., str | None] | None = None) -> dict[str, Any] | None:
+    """Apres un lot : rend chaque essai a sa source, met a jour la memoire, ajoute un passage au carnet. Une seule fois
+    par lot. Rend le bilan du lot, ou ``None`` s'il n'y a rien a conclure (lot non joue jusqu'au bout, deja conclu)."""
+    racine, espace = Path(racine), Path(espace)
+    if domaines is None:
+        domaines, _tirage = moteur_du_labo()
+    registre = lire_le_registre(espace)
+    etat = _lire_json(espace / BILAN) or {}
+    conclus = [int(n) for n in etat.get("lots_conclus") or []]
+    a_conclure = [lot for lot in registre if int(lot.get("lot") or 0) not in conclus]
+    if not a_conclure:
+        return None
+    campagne = juge.campagne_de(espace, racine)
+    essais = lire_la_campagne(campagne / "TRIALS.jsonl")
+    par_indice = {e["sequence_index"]: e for e in essais}
+    fait = max((int(i) for i in par_indice if isinstance(i, int)), default=0)
+    lot = a_conclure[0]
+    if not lot["choix"] or max(int(c["indice"]) for c in lot["choix"]) > fait:
+        return None                                   # le moteur n'a pas depasse le plan : le lot sera repris
+    joues = [(c, par_indice[c["indice"]]) for c in lot["choix"] if c["indice"] in par_indice]
+    if not joues:
+        return None
+    premier = min(int(c["indice"]) for c in lot["choix"])
+    avant = _resume([e for e in essais if isinstance(e.get("sequence_index"), int) and e["sequence_index"] < premier])
+    du_lot = _resume([e for _c, e in joues])
+    # Qui a le mieux choisi se juge A TAILLE DE MISE EGALE (l'echelle de chaque niveau est mesuree sur toute la campagne).
+    egales = dict(zip((e["sequence_index"] for e in essais), apprenant.notes_a_echelle_egale(essais, strates(domaines)), strict=True))
+    par_source = apprenant.bilan_des_sources([{"source": c["source"], "note": egales.get(c["indice"])} for c, _e in joues])
+    meilleur = _resume(essais)["meilleur_pb"]
+    en_progres = (meilleur is not None and (avant["meilleur_pb"] is None or meilleur - avant["meilleur_pb"] >= PROGRES_MIN_PB))
+    sans_progres = 0 if en_progres else int(etat.get("lots_sans_progres") or 0) + 1
+    plan = _lire_json(espace / LOT) or {}
+    numero = int(lot["lot"])
+    bilan = {"schema": SCHEMA, "lot": numero, "campagne": campagne.name[:16],
+             "corpus": _dates_du_corpus(espace) or f"d'empreinte {campagne.name[:16]}",
+             "heure": (heure or (lambda: time.strftime("%d/%m/%Y à %H:%M")))(),
+             "conclu_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "essais_du_lot": len(joues), "par_source": par_source,
+             "mediane_pb_du_lot": du_lot["mediane_pb"], "meilleur_pb_du_lot": du_lot["meilleur_pb"], "meilleur_pb": meilleur,
+             "avant": avant, "lots_sans_progres": sans_progres, "progresse": sans_progres < PATIENCE,
+             "ia": plan.get("ia") if plan.get("lot") == numero else {}}
+    # --- la memoire (chiffres), qui voyage avec le depot
+    memoire = _lire_json(racine / MEMOIRE) or {}
+    memoire.update(schema="hypersmart.labo_cerveau.memoire.v1", ecrit_le=bilan["conclu_le"],
+                   a_lire="Ce que le labo a appris de ses essais. Ecrit par tools/labo_cerveau.py apres chaque lot. PAPER, aucun ordre reel. "
+                          "Un progres ici est mesure sur les jours d'apprentissage : ce n'est pas une preuve de gain.")
+    sources = memoire.setdefault("sources", {})
+    for source in SOURCES:
+        ancien, neuf = sources.get(source) or {}, par_source.get(source) or {}
+        sources[source] = {"succes": round(OUBLI * float(ancien.get("succes") or 0.0) + int(neuf.get("dans_le_meilleur_quart") or 0), 4),
+                           "essais": round(OUBLI * float(ancien.get("essais") or 0.0) + int(neuf.get("essais") or 0), 4)}
+    fiche = memoire.setdefault("campagnes", {}).setdefault(campagne.name[:16], {"espace": str(espace), "lots": []})
+    fiche["lots"].append({cle: bilan[cle] for cle in ("lot", "conclu_le", "essais_du_lot", "par_source", "mediane_pb_du_lot",
+                                                      "meilleur_pb_du_lot", "meilleur_pb", "lots_sans_progres")})
+    fiche.update(essais=len(essais), meilleur_pb=meilleur, corpus=bilan["corpus"])
+    lecons, ordre = _lecons(essais, domaines)
+    memoire["lecons"] = lecons
+    notes_du_lot = [float(egales[c["indice"]]) for c, _e in joues if egales.get(c["indice"]) is not None]
+    passees = (memoire.setdefault("ia", {}).setdefault("propositions", []))
+    for choix, essai in joues:
+        if choix["source"] == "ia":
+            passees.append({"lot": numero, "proposition": choix.get("proposition"), "note_pb": essai.get("note"),
+                            "verdict": _verdict(egales.get(choix["indice"]), notes_du_lot)})
+    memoire["ia"]["propositions"] = passees[-60:]
+    memoire["ia"]["modele"] = (bilan["ia"] or {}).get("modele") or ia.MODELE
+    # L'IA s'ecrit une lecon pour ses prochaines propositions (seulement si elle a eu des essais joues dans ce lot).
+    ses_essais = [passee for passee in passees if passee.get("lot") == numero]
+    if ses_essais:
+        noms_ia = list((bilan["ia"] or {}).get("reglages") or (ses_essais[0].get("proposition") or {}))
+        try:
+            lecon = (reflechir or lecon_de_l_ia)(verdicts=ses_essais, meilleurs=meilleurs_essais(essais, noms_ia, domaines), dire=dire)
+        except Exception as erreur:  # noqa: BLE001 - une note de l'IA n'est jamais une raison de perdre le bilan du lot
+            lecon = None
+            dire(f"   IA locale : sa note n'a pas pu être écrite ({type(erreur).__name__}).")
+        if lecon:
+            bilan["ia_lecon"] = lecon
+            memoire["ia"]["lecons"] = [*(memoire["ia"].get("lecons") or []), {"lot": numero, "lecon": lecon}][-5:]
+    _ecrire_json(racine / MEMOIRE, memoire)
+    # --- le carnet (en clair) : le passage le plus recent en premier, rien n'est jamais retire
+    carnet = racine / CARNET
+    try:
+        ancien_texte = carnet.read_text(encoding="utf-8")
+    except OSError:
+        ancien_texte = textes.ENTETE
+    tete, marque, passages = ancien_texte.partition(textes.MARQUE)
+    if not marque:
+        tete, passages = textes.ENTETE.partition(textes.MARQUE)[0], "\n" + ancien_texte
+    carnet.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = carnet.with_name(carnet.name + ".tmp")
+    provisoire.write_text(tete + textes.MARQUE + "\n\n" + textes.entree_du_carnet(bilan, lecons, ordre) + "\n" + passages.lstrip("\n"),
+                          encoding="utf-8", newline="\n")
+    provisoire.replace(carnet)
+    _ecrire_json(espace / BILAN, {**bilan, "lots_conclus": [*conclus, numero]})
+    dire(f"   Cerveau : lot n° {numero} conclu. Un trade rapporte {textes.pb(du_lot['mediane_pb'])} après frais (médiane du lot), "
+         f"meilleur réglage {textes.pb(meilleur)}. Carnet : {CARNET}")
+    return bilan
+
+
+# ====================================================================================== la commande
+def main(argv: list[str] | None = None) -> int:
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="Le cerveau du labo : il compose un lot d'apres les essais passes, puis ecrit ce qu'il a appris.")
+    ap.add_argument("action", choices=("preparer", "conclure"))
+    ap.add_argument("--espace", type=Path, required=True, help="le dossier du rejeu (celui du manifeste)")
+    ap.add_argument("--root", type=Path, default=RACINE)
+    ap.add_argument("--taille", type=int, default=64)
+    ap.add_argument("--sans-ia", action="store_true", help="composer sans allumer l'IA locale")
+    ap.add_argument("--a-blanc", action="store_true", help="montrer le lot sans rien ecrire")
+    a = ap.parse_args(argv)
+    if a.action == "conclure":
+        bilan = conclure(a.root, a.espace)
+        print("Rien à conclure." if bilan is None else json.dumps({cle: bilan[cle] for cle in ("lot", "essais_du_lot", "mediane_pb_du_lot",
+                                                                                               "meilleur_pb", "lots_sans_progres")}, ensure_ascii=False))
+        return 0 if bilan is not None else 3
+    plan = preparer(a.root, a.espace, taille=a.taille, ecrire=not a.a_blanc, sans_ia=a.sans_ia)
+    if plan is None:
+        print("Aucun lot composé.")
+        return 3
+    if a.a_blanc:
+        print(json.dumps({"lot": plan["lot"], "parts": plan["parts"], "quota_hypothese": plan["quota_hypothese"], "ia": plan["ia"],
+                          "premier_indice": plan["premier_indice"], "dernier_indice": plan["choix"][-1]["indice"]}, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1133,6 +1133,117 @@ def test_settle_refuses_non_monotonic_simulated_entry_order(
     assert audit["PORTFOLIO_ENTRY_ORDER_UNMEASURABLE"] == 1
 
 
+def _deux_signaux_rapproches(monkeypatch: pytest.MonkeyPatch, second_signal_ms: int):
+    """Deux signaux sur deux coins. L'ordre du premier part a signal + delai et n'est execute que 20 s plus tard ;
+    celui du second serait execute 1 s apres son propre depart."""
+    delai = V21.FROZEN_COPY_DELAY_MS
+    entree_par_id = {"premier": 1_000 + delai + 20_000, "second": second_signal_ms + delai + 1_000}
+
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        entree = entree_par_id[metaorder["id"]]
+        return (
+            {
+                "entry_ts_ms": entree,
+                "exit_ts_ms": entree + 500,
+                "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0,
+                "entry_price": 100.0,
+                "notional_usd": notional_usd,
+                **_pnl_receipt(0.0),
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    monkeypatch.setattr(V21, "_apply_risk_exit", lambda trade, *_a, **_k: (trade, None))
+    params = {
+        "horizon_ms": 300_000, "vault_daily_limit": 10, "coin_daily_limit": 10, "max_open_positions": 10,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD, "core_notional_usd": 20.0, "probe_notional_usd": 10.0,
+        "stop_loss_bps": 50.0, "take_profit_bps": 100.0,
+    }
+    candidates = [
+        {
+            "id": identifiant, "signal_ts_ms": signal_ms, "metaorder_id": f"meta-{identifiant}",
+            "vault": f"vault-{identifiant}", "coin": coin, "direction": 1,
+            "signed_reference_depth_imbalance": 0.2, "reference_two_sided_capacity_usd": 1_000.0,
+        }
+        for identifiant, signal_ms, coin in (("premier", 1_000, "BTC"), ("second", second_signal_ms, "ETH"))
+    ]
+    trades, _placebos, audit = V21._settle(candidates, {"BTC": [], "ETH": []}, segment="validation", params=params)
+    return trades, audit, entree_par_id
+
+
+def test_settle_un_seul_ordre_en_vol_un_signal_decide_avant_l_execution_du_precedent_est_refuse_lui_seul(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MESURE DU 2/12/2026 sur dix jours neufs : un ordre plus recent execute avant un ordre plus ancien (question
+    de secondes entre deux coins) faisait rendre « ordre d'entree non mesurable » et VIDAIT tout le segment -- 36
+    positions fermees perdues pour un candidat, 2 et 4 pour les deux autres. La regle causale : a l'instant ou il
+    deciderait (signal + delai), l'ordre precedent n'est pas encore execute, donc on n'envoie pas le nouveau."""
+    trades, audit, entrees = _deux_signaux_rapproches(monkeypatch, second_signal_ms=5_000)
+    assert [trade["entry_ts_ms"] for trade in trades] == [entrees["premier"]], "le premier trade est garde"
+    assert audit.get("ORDER_IN_FLIGHT_REJECTED", 0) == 1
+    assert audit.get("PORTFOLIO_ENTRY_ORDER_UNMEASURABLE", 0) == 0, "plus aucune inversion n'atteint le registre du capital"
+
+
+def test_settle_un_signal_decide_apres_l_execution_du_precedent_est_admis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trades, audit, entrees = _deux_signaux_rapproches(monkeypatch, second_signal_ms=30_000)
+    assert [trade["entry_ts_ms"] for trade in trades] == [entrees["premier"], entrees["second"]]
+    assert audit.get("ORDER_IN_FLIGHT_REJECTED", 0) == 0 and audit.get("PORTFOLIO_ENTRY_ORDER_UNMEASURABLE", 0) == 0
+
+
+def test_settle_un_refus_de_capital_avance_aussi_l_horloge_et_ne_vide_pas_le_segment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MESURE DU 2/12/2026 (second passage hors echantillon) : la regle « un seul ordre en vol » ne suivait que
+    les entrees ADMISES. Or le registre du capital avance son horloge des qu'il EXAMINE une entree, meme s'il la
+    refuse faute de capital (142 refus pour un candidat) : un signal decide avant l'instant de ce refus etait
+    encore pris pour une inversion, et les 46 positions fermees du segment etaient vidées. Trois signaux :
+    A est admis et reste ouvert ; B est examine a 190 s et refuse (capital deja pris par A) ; C, decide a 165 s,
+    serait execute a 166 s -- avant l'examen de B."""
+    delai = V21.FROZEN_COPY_DELAY_MS
+    plan = {                     # identifiant -> (signal, entree, sortie)
+        "A": (1_000, 1_000 + delai + 1_000, 900_000),
+        "B": (100_000, 100_000 + delai + 30_000, 950_000),
+        "C": (105_000, 105_000 + delai + 1_000, 960_000),
+    }
+
+    def execute(metaorder, _books, *, direction_multiplier: int, notional_usd: float, **_kwargs):
+        _signal, entree, sortie = plan[metaorder["id"]]
+        return (
+            {
+                "entry_ts_ms": entree, "exit_ts_ms": sortie, "direction": direction_multiplier,
+                "quantity": notional_usd / 100.0, "entry_price": 100.0, "notional_usd": notional_usd,
+                **_pnl_receipt(0.0),
+            },
+            "LIQUIDATABLE_NET",
+        )
+
+    monkeypatch.setattr(V21.cv, "execute_metaorder", execute)
+    monkeypatch.setattr(V21, "_apply_risk_exit", lambda trade, *_a, **_k: (trade, None))
+    params = {
+        "horizon_ms": 300_000, "vault_daily_limit": 10, "coin_daily_limit": 10, "max_open_positions": 10,
+        "daily_profit_lock_usd": V21.NO_PROFIT_CEILING_USD, "core_notional_usd": 60.0, "probe_notional_usd": 10.0,
+        "stop_loss_bps": 50.0, "take_profit_bps": 100.0,
+    }
+    candidates = [
+        {
+            "id": identifiant, "signal_ts_ms": signal_ms, "metaorder_id": f"meta-{identifiant}",
+            "vault": f"vault-{identifiant}", "coin": coin, "direction": 1,
+            "signed_reference_depth_imbalance": 0.2, "reference_two_sided_capacity_usd": 1_000.0,
+        }
+        for (identifiant, (signal_ms, _e, _s)), coin in zip(plan.items(), ("BTC", "ETH", "SOL"))
+    ]
+    trades, _placebos, audit = V21._settle(
+        candidates, {"BTC": [], "ETH": [], "SOL": []}, segment="validation", params=params)
+    assert audit.get("PAPER_GROSS_EXPOSURE_REJECTED", 0) == 1, "B est bien refuse faute de capital"
+    assert audit.get("PORTFOLIO_ENTRY_ORDER_UNMEASURABLE", 0) == 0, "aucune inversion n'atteint plus le registre"
+    assert audit.get("ORDER_IN_FLIGHT_REJECTED", 0) == 1, "C est refuse seul : l'examen de B n'etait pas termine"
+    assert [trade["entry_ts_ms"] for trade in trades] == [plan["A"][1]], "A, deja ferme, reste publie"
+
+
 def test_settle_neutralized_legacy_profit_ceiling_never_brakes_replay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

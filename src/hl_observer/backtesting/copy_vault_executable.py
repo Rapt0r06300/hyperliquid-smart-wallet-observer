@@ -811,6 +811,8 @@ class PaperPortfolioLedger:
         self._last_entry_ts_ms: int | None = None
         self._terminal_reason: str | None = None
 
+    last_entry_ts_ms = property(lambda self: self._last_entry_ts_ms)  # derniere entree vue, admise ou non
+
     def admit(
         self,
         *,
@@ -854,9 +856,7 @@ class PaperPortfolioLedger:
                     return {"allowed": False, "reason": self._terminal_reason}
                 self._equity_usd = settled_equity
             else:
-                still_open.append(
-                    (position_exit_ms, position_notional, position_reserve, position_net)
-                )
+                still_open.append((position_exit_ms, position_notional, position_reserve, position_net))
         self._active = still_open
 
         active_notional = decimal_sum(notional for _, notional, _, _ in self._active)

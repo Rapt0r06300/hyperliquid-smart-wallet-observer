@@ -73,6 +73,18 @@ def test_le_carry_est_la_seule_loi_CONFIRMEE():
     ("arbitrage de dislocation entre venues", "arbitrage_cross_venue"),
     ("un signal lead-lag BTC vers les alts", "lead_lag"),
     ("sizing par z-score du funding", "zscore_au_plancher"),
+    ("inverser le signal d'un leader et tenir trente minutes", "copy_signal_derive_5_a_60_min"),
+    ("ne suivre que les meilleurs leaders, choisis sur leur passé", "copy_talent_des_leaders_1_a_60_min"),
+    ("acheter du PURR et vendre son contrat, sans levier", "portage_purr_marge_de_securite"),
+    ("ne copier que les gros ordres des leaders et tenir huit heures", "copy_gros_ordres_tenus_8_heures"),
+    ("attendre que plusieurs leaders soient d'accord avant de copier", "copy_circonstances_du_signal"),
+    ("copier les leaders sur les marchés à frais réduits, où un aller-retour coûte 2,7 pb", "copy_marches_a_frais_reduits"),
+    ("traiter contre un mouvement rapide et attendre que le prix revienne", "retour_apres_mouvement_rapide"),
+    ("poser un ordre passif contre un mouvement rapide pour capter le retour", "liquidite_passive_contre_un_mouvement"),
+    ("appliquer 4,5 pb de frais aux contrats d'actions en mode growth", "frais_des_marches_en_mode_growth"),
+    ("classer les essais par dollars par jour pour choisir les suivants", "note_d_un_essai_par_trade"),
+    ("optimiser les vingt réglages du moteur pour trouver un gain", "reglages_du_moteur_et_resultat_par_trade"),
+    ("vendre les contrats d'actions au funding le plus élevé et acheter ceux au funding le plus bas", "funding_en_coupe_contrats_d_actions"),
 ])
 def test_une_idee_deja_mesuree_retrouve_sa_loi(idee, cle_attendue):
     assert cle_attendue in [l.cle for l in chercher(idee)]

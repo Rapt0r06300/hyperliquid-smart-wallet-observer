@@ -275,6 +275,9 @@ def test_couverture_est_marquee_perimee_apres_mise_a_jour_catalogue_et_recus(tmp
     assert "relancez le Certificateur manuellement" in lines[3]
     assert "global : PROUVÉ" not in "\n".join(lines)
     assert "données modifiées après le scan" in lines[-1]
+    del loaded["alinasync"]
+    assert "AlinaSync : reçus modifiés depuis le scan" in \
+        sc.lignes_couverture(loaded, now_ms)[-1]
 
 
 def test_ancien_rapport_ne_devient_pas_preuve_globale_dans_le_suivi():
@@ -427,3 +430,20 @@ def test_barre_du_lot_ne_recycle_pas_le_pourcentage_estime_du_fichier():
     out = "\n".join(sc.rendre(st, maintenant_ms=now, certificateur_actif=True))
     assert "Progression confirmée du lot" in out and "87.0%" in out
     assert "Fichier courant" in out and "50.0% (HASH SOURCE)" in out
+
+
+def test_rendu_dit_la_memoire_des_listes_anti_doublons_du_certificateur():
+    """3/12/2026 : le certificateur a pris 25 Go sans que rien ne le montre. Il publie désormais ce que ses deux listes
+    anti-doublons occupent ; le suivi l'affiche pendant la certification, et se tait quand l'information manque."""
+    now = time.time() * 1000
+    st = {
+        "stage": "CERTIFICATION", "pct": 42.0, "i": 12, "n": 50, "fichier": "bbo_tape.jsonl.gz",
+        "octets_faits": 5_000_000, "octets_total": 12_000_000, "termine": False, "updated_ms": now,
+        "memoire_identites_mo": 512.4, "memoire_contenus_mo": 96.1,
+    }
+    out = "\n".join(sc.rendre(st, maintenant_ms=now))
+    assert "Mémoire de ses listes anti-doublons : 608 Mo (identités 512 Mo, contenus du coffre 96 Mo)" in out
+    sans = {k: v for k, v in st.items() if not k.startswith("memoire_")}
+    assert "anti-doublons" not in "\n".join(sc.rendre(sans, maintenant_ms=now))
+    illisible = {**st, "memoire_identites_mo": None}
+    assert "anti-doublons" not in "\n".join(sc.rendre(illisible, maintenant_ms=now))

@@ -61,6 +61,12 @@ REGLES_DE_RISQUE = {
     "hlp": "part plafonnee a celle du gel ; delai de blocage des retraits a verifier avant tout depot reel",
 }
 HORIZONS_JOURS = (1, 7, 30)
+#: Registre papier du depot HLP : une marque toutes les ~20 minutes par le moteur, chaine d'empreintes (``goal2_hlp.PAPIER``).
+#: Depuis le 2/12/2026 c'est LA source de la jambe HLP. Le suivi de la selection de vaults (``V.SUIVI``) ne voit que le
+#: coffre certifie : entre deux passages du certificateur il ne mesure rien (0 vault sur 29 du 29/11 au 2/12/2026), et
+#: la moitie du compte restait « non mesuree ». Il reste la source de repli. Aucun chiffre deja publie n'est remplace :
+#: la jambe HLP du compte V2 n'avait encore jamais ete mesuree.
+REGISTRE_HLP = BASE / "goal2" / "HLP_PAPIER.ndjson"
 
 
 def _lire(chemin: Path):
@@ -68,6 +74,50 @@ def _lire(chemin: Path):
         return json.loads(chemin.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def rendement_hlp_au_registre(root: Path, depuis_ms: int) -> dict | None:
+    """Rendement du depot HLP entre sa derniere marque CONNUE au gel et sa derniere marque, lu dans le registre papier.
+    ``None`` s'il n'y a pas de marque de chaque cote du gel : jamais de point de depart suppose. Une ligne illisible ou
+    sans valeur est ignoree."""
+    try:
+        lignes = (Path(root) / REGISTRE_HLP).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    marques: list[tuple[int, float]] = []
+    for ligne in lignes:
+        try:
+            m = json.loads(ligne)
+        except ValueError:
+            continue
+        if (isinstance(m, dict) and isinstance(m.get("ts_ms"), (int, float)) and not isinstance(m.get("ts_ms"), bool)
+                and isinstance(m.get("capital_usd"), (int, float)) and not isinstance(m.get("capital_usd"), bool)
+                and m["capital_usd"] > 0):
+            marques.append((int(m["ts_ms"]), float(m["capital_usd"])))
+    marques.sort()
+    avant = [x for x in marques if x[0] <= depuis_ms]
+    apres = [x for x in marques if x[0] > depuis_ms]
+    if not avant or not apres:
+        return None
+    (t0, c0), (t1, c1) = avant[-1], apres[-1]
+    return {"ret": c1 / c0 - 1.0, "du_ms": t0, "au_ms": t1, "jours": round((t1 - t0) / 86_400_000, 1)}
+
+
+def _hlp_au_registre(root: Path) -> dict | None:
+    """La jambe HLP mesuree au registre papier depuis le gel de la selection de vaults (le meme instant qu'avant)."""
+    gel = (_lire(Path(root) / V.GEL) or {}).get("gele_a_ms")
+    if isinstance(gel, bool) or not isinstance(gel, (int, float)):
+        return None
+    return rendement_hlp_au_registre(root, int(gel))
+
+
+def age_de_la_jambe_hlp(root: Path, t: float) -> float | None:
+    """Age, en heures, de ce que la jambe HLP mesure : celui de sa derniere marque au registre ; a defaut, celui du suivi
+    de la selection de vaults."""
+    registre = _hlp_au_registre(root)
+    if registre is not None:
+        return round((t - registre["au_ms"] / 1000.0) / 3600, 1)
+    return _age_h(Path(root) / V.SUIVI, t)
 
 
 def rendements_des_pistes(root: Path, coins_portage: list[str] | tuple[str, ...] | None = None) -> dict[str, dict]:
@@ -78,6 +128,10 @@ def rendements_des_pistes(root: Path, coins_portage: list[str] | tuple[str, ...]
     hlp = next((x for x in s.get("detail", []) if x.get("vault") == V.HLP), None)
     pistes["hlp"] = {"rendement_pct": None if not hlp or hlp.get("ret") is None else float(hlp["ret"]) * 100,
                      "jours": (hlp or {}).get("jours"), "source": V.SUIVI.name}
+    registre = _hlp_au_registre(root)                                  # 2/12/2026 : le registre papier d'abord
+    if registre is not None:
+        pistes["hlp"] = {"rendement_pct": round(registre["ret"] * 100, 4), "jours": registre["jours"],
+                         "source": REGISTRE_HLP.name}
     s = _lire(root / PC.SUIVI) or {}
     rendement = s.get("net_pct_du_capital") if s.get("etat") == "MESURE" else None
     if coins_portage and s.get("etat") == "MESURE":
@@ -201,7 +255,7 @@ def survie(root: Path, etat: dict, historique: list[dict], t: float, *, ecrire: 
     series = RS.series_journalieres([*historique, courant])
     seqs = {n: RS.sequence_de_confiance(v, rs["niveau_sequentiel"], rs["jours_de_reglage"], rs["jours_minimum"])
             for n, v in series.items() if n != "reserve"}
-    ages = {"hlp": _age_h(root / V.SUIVI, t), "portage_couvert": _age_h(root / PC.SUIVI, t),
+    ages = {"hlp": age_de_la_jambe_hlp(root, t), "portage_couvert": _age_h(root / PC.SUIVI, t),
             "surprise_de_volume_4h": _age_h(root / T.RAPPORTS / "SUIVI_ECHELLE_4H.json", t)}
     # portage couvert : capital immobilise = deux fois le notionnel, parts egales entre les coins geles
     pc = (_lire(root / PC.SUIVI) or {}).get("positions") or {}

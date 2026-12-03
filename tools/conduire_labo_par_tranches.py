@@ -605,6 +605,23 @@ def _lanceur_reel(max_trials: int, campaign_root: Path | None, repository_root: 
     return lancer
 
 
+def borne_demandee(depuis_ms: int | None, motif: str, jour_utc: str) -> tuple[int | None, str]:
+    """La fenetre du labo, RESSERREE a partir d'un jour UTC demande (AAAA-MM-JJ) -- jamais elargie.
+
+    Sert au corpus de REPLICATION (1/12/2026) : une hypothese nee sur les jours du 13 au 18/11 se rejoue sur des
+    jours qu'elle n'a jamais vus. La demande est inscrite dans le motif du plan, pour que le plan dise lui-meme
+    quelle fenetre il decoupe. Une date anterieure au premier jour liable est ignoree ; une date illisible est
+    refusee, jamais devinee.
+    """
+    try:
+        demande = int(datetime.strptime(jour_utc, "%Y-%m-%d").replace(tzinfo=UTC).timestamp() * 1000)
+    except ValueError as exc:
+        raise ValueError(f"DATE_ILLISIBLE:{jour_utc} (attendu AAAA-MM-JJ)") from exc
+    if depuis_ms is not None and demande <= depuis_ms:
+        return depuis_ms, motif
+    return demande, f"{motif};A_PARTIR_DU_{jour_utc}_DEMANDE"
+
+
 def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
     """Le plan annonce par le CERTIFICATEUR : ce que le prochain rejeu du labo decoupera.
 
@@ -621,6 +638,12 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
         motif = str(fenetre.get("motif") or "")
     except Exception as exc:                  # noqa: BLE001 - on le DIT au lieu de deviner
         depuis, motif = None, f"FENETRE_INDISPONIBLE:{type(exc).__name__}"
+    if getattr(args, "depuis_utc", ""):
+        try:
+            depuis, motif = borne_demandee(depuis, motif, args.depuis_utc)
+        except ValueError as exc:
+            print(f"  PLAN INDISPONIBLE : {exc}")
+            return 2
     mesure = densite_depuis_le_coffre(index, pas_ms=pas, depuis_ms=depuis)
     if mesure["raison"] is not None:
         print(f"  PLAN INDISPONIBLE : {mesure['raison']} ({index})")
@@ -699,6 +722,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--depuis-le-coffre", action="store_true",
                    help="calcule le plan depuis l'INDEX du coffre (0,4 s, sans ouvrir un shard) "
                         "au lieu du ruban du workspace, et s'arrete")
+    p.add_argument("--depuis-utc", default="",
+                   help="avec --depuis-le-coffre : ne planifier qu'a partir de ce jour UTC (AAAA-MM-JJ), "
+                        "jamais avant le premier jour liable")
     p.add_argument("--journal", default="",
                    help="journal de reprise (JSONL) : les tranches deja faites sont reprises")
     p.add_argument("--sortie", default="")

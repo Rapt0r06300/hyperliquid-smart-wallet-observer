@@ -51,15 +51,15 @@ from hl_observer.backtesting.copy_vault_coffre_vers_labo import (  # noqa: E402
     fills_du_coffre,
     positions_du_coffre,
 )
-from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
-    fusionner_positions,
-    positions_depuis_les_fills,
-)
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
     MANIFESTE,
     ecart_avec_le_manifeste,
     manifeste_de_provenance_locale,
     preparer_tranche,
+)
+from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
+    fusionner_positions,
+    positions_depuis_les_fills,
 )
 
 #: En dessous, la phase 1 s'arrete entre deux tranches plutot que d'etouffer la machine.
@@ -91,6 +91,45 @@ def _tranches_du_plan(chemin: Path) -> list[tuple[int, int]]:
             continue
         tranches.append((int(debut), int(fin)))
     return tranches
+
+
+#: Un rejeu vit dans `runtime/labo_deux_phases_<date>` : sa demande, son plan, son corpus, ses journaux, son resultat.
+PREFIXE_REJEU = "labo_deux_phases_"
+DEMANDE = "DEMANDE.json"
+RESULTATS = "RESULTATS_PHASE2.jsonl"
+
+
+def _demande_de(dossier: Path) -> str | None:
+    """Le jour de debut demande pour ce rejeu ("" = fenetre complete) ; None si le dossier n'est pas un rejeu lisible."""
+    fichier = dossier / DEMANDE
+    if not fichier.exists():
+        # D'avant le 1/12/2026 au soir : un rejeu de fenetre complete, reconnu a son plan.
+        return "" if (dossier / "plan_tranches.json").exists() else None
+    try:
+        return str(json.loads(fichier.read_text(encoding="utf-8")).get("depuis_utc") or "")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def dossier_du_rejeu(root: Path, *, neuf: bool = False, depuis_utc: str = "", maintenant: float | None = None) -> Path:
+    """Le dossier ou vit le rejeu a conduire : le plus recent SANS resultat et de la MEME demande, sinon un neuf.
+
+    Un rejeu termine (il a son resultat) n'est jamais rouvert : son plan, son corpus et son resultat restent tels
+    quels. Un corpus de replication (`depuis_utc`) ne reprend jamais un rejeu d'une autre fenetre : les deux
+    experiences ne se melangent pas. La demande est ecrite a la creation, avant meme que le plan existe.
+    """
+    base = Path(root) / "runtime"
+    if not neuf and base.is_dir():
+        candidats = [d for d in base.glob(PREFIXE_REJEU + "*")
+                     if d.is_dir() and not (d / RESULTATS).exists() and _demande_de(d) == depuis_utc]
+        if candidats:
+            return max(candidats, key=lambda d: d.stat().st_mtime)
+    dossier = base / (PREFIXE_REJEU + time.strftime("%Y%m%d_%H%M%S", time.localtime(maintenant)))
+    dossier.mkdir(parents=True, exist_ok=True)
+    (dossier / DEMANDE).write_text(json.dumps(
+        {"depuis_utc": depuis_utc, "cree_a": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(maintenant))},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+    return dossier
 
 
 def _nom_de_tranche(index: int, debut: int, fin: int) -> str:
@@ -299,22 +338,127 @@ def phase_1(
     }
 
 
-def phase_2(
-    workspace: Path, corpus: Path, *, max_trials: int, continu: bool = False
-) -> dict[str, Any]:
-    """Explore UNE FOIS sur le corpus fusionne. Tout verdict appartient au labo."""
-    from hl_observer.backtesting.copy_vault_local_lab import run_local_campaign
+#: Le notionnel minimum choisi selon la memoire, ecrit UNE fois dans le dossier du rejeu : en changer d'un lot a
+#: l'autre eparpillerait les essais entre plusieurs campagnes.
+CHOIX_DE_LA_TAILLE = "TAILLE_SELON_LA_MEMOIRE.json"
 
-    return run_local_campaign(
-        workspace,
-        progress=lambda message: print(f"   {message}", flush=True),
-        corpus_prepare=corpus,
-        max_trials=max_trials,
-        # `BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE` veut dire « ce LOT est fini », pas « la recherche
-        # est finie » : sans le mode continu, on s'arrete apres `max_trials` essais sans jamais
-        # rendre de verdict economique.
-        continuous=continu,
-    )
+
+def taille_selon_la_memoire(espace: Path, demande: str, *, planifier: Any, memoire_libre: Any) -> float | None:
+    """Le notionnel minimum du leader que la memoire impose (``None`` = aucun : tout le corpus tient). ``demande`` :
+    « auto » (une part de la memoire libre) ou un budget en Go. Deja choisi pour ce dossier : repris tel quel."""
+    from hl_observer.backtesting.copy_vault_labo_budget import budget_go, choisir_la_taille
+
+    fichier = Path(espace) / CHOIX_DE_LA_TAILLE
+    if fichier.is_file():
+        return json.loads(fichier.read_text(encoding="utf-8"))["min_notionnel_leader_usd"]
+    libre = float(memoire_libre())
+    budget = budget_go(libre) if str(demande).strip().lower() == "auto" else float(demande)
+    choix = choisir_la_taille(planifier, budget)
+    Path(espace).mkdir(parents=True, exist_ok=True)
+    with fichier.open("x", encoding="utf-8", newline="\n") as flux:
+        flux.write(json.dumps({"schema": "hypersmart.labo_deux_phases.taille_selon_la_memoire.v1",
+                               "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "demande": str(demande),
+                               "memoire_libre_go": round(libre, 2), **choix}, ensure_ascii=False, indent=1) + "\n")
+    return choix["min_notionnel_leader_usd"]
+
+
+def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
+    """Les points de la suite choisis par le cerveau du labo (``tools/labo_cerveau.py``), dans l'ordre. Fichier
+    absent ou illisible : liste vide, le lot se fait alors comme avant (la suite du moteur, point apres point)."""
+    try:
+        choix = json.loads(Path(fichier).read_text(encoding="utf-8"))["choix"]
+        return sorted({int(ligne["indice"]) for ligne in choix})
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+
+
+def tirage_limite_aux_points_choisis(tirage_du_moteur: Any, indices: Any) -> Any:
+    """Le tirage du moteur, qui rend « rien » pour les points non choisis jusqu'au dernier choisi (le moteur passe
+    alors au suivant, comme pour une combinaison impossible), puis redevient lui-meme. Un essai garde son numero de
+    suite et ses reglages d'origine : seul l'ORDRE des essais est appris, jamais leur identite."""
+    choisis = frozenset(int(i) for i in indices)
+    dernier = max(choisis)
+
+    def tirage(sequence_index: int) -> Any:
+        if sequence_index <= dernier and sequence_index not in choisis:
+            return None
+        return tirage_du_moteur(sequence_index)
+
+    return tirage
+
+
+def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]:
+    """Le lot compose par le cerveau du labo (``tools/labo_cerveau.py``, 2/12/2026) : il relit les essais passes,
+    allume l'IA locale le temps d'une question, et rend les points de la suite a essayer. Le cerveau est un service
+    rendu au moteur : s'il tombe, le lot se fait quand meme, par la suite du moteur, et la panne est dite."""
+    try:
+        import labo_cerveau
+
+        plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+        indices = sorted({int(choix["indice"]) for choix in (plan or {}).get("choix") or []})
+    except Exception as erreur:  # noqa: BLE001 - jamais une raison de ne pas chercher
+        print(f"[cerveau] indisponible ({type(erreur).__name__}: {erreur}) : ce lot suit la suite du moteur, comme avant.",
+              flush=True)
+        return {}
+    return {"indices_choisis": indices} if indices else {}
+
+
+def conclusion_du_cerveau(workspace: Path, espace: Path) -> None:
+    """Apres le lot : le cerveau rend chaque essai a sa source et ecrit son carnet. Une panne ici ne perd aucun essai."""
+    try:
+        import labo_cerveau
+
+        labo_cerveau.conclure(workspace, espace)
+    except Exception as erreur:  # noqa: BLE001 - les essais sont deja enregistres par le moteur
+        print(f"[cerveau] bilan du lot non ecrit ({type(erreur).__name__}: {erreur}) : les essais sont gardes, "
+              "la suite du moteur n'est pas touchee.", flush=True)
+
+
+def phase_2(
+    workspace: Path, corpus: Path, *, max_trials: int, continu: bool = False,
+    journal_des_essais: Path | None = None, indices_choisis: Any = None,
+) -> dict[str, Any]:
+    """Explore UNE FOIS sur le corpus fusionne. Tout verdict appartient au labo.
+
+    ``journal_des_essais`` (2/12/2026, demande de Florent : « voir pendant les tests un truc genre meilleure strategie :
+    x dollars ») : le ``TRIALS.jsonl`` de la campagne. Quand le moteur annonce l'essai suivant, l'outil relit ce qui
+    vient d'y etre ecrit et dit la meilleure strategie si elle a change. Le moteur n'est pas touche."""
+    from hl_observer.backtesting import copy_vault_local_lab
+
+    suivi = None
+    if journal_des_essais is not None:
+        from meilleure_strategie import Suivi
+
+        suivi = Suivi(journal_des_essais)
+
+    def dire(message: str) -> None:
+        print(f"   {message}", flush=True)
+        if suivi is not None and str(message).startswith("Essai ") and suivi.lire():
+            annonce = suivi.annonce()
+            if annonce:
+                print(f"   >>> {annonce}", flush=True)
+
+    tirage_du_moteur = copy_vault_local_lab._candidate_parameters
+    if indices_choisis:      # 2/12/2026 : le lot choisi par l'apprenant (le moteur lui-meme n'est pas modifie)
+        copy_vault_local_lab._candidate_parameters = tirage_limite_aux_points_choisis(tirage_du_moteur, indices_choisis)
+        print(f"   lot choisi par le cerveau du labo : {len(set(indices_choisis))} points de la suite", flush=True)
+    try:
+        resultat = copy_vault_local_lab.run_local_campaign(
+            workspace,
+            progress=dire,
+            corpus_prepare=corpus,
+            max_trials=max_trials,
+            # `BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE` veut dire « ce LOT est fini », pas « la recherche
+            # est finie » : sans le mode continu, on s'arrete apres `max_trials` essais sans jamais
+            # rendre de verdict economique.
+            continuous=continu,
+        )
+    finally:
+        copy_vault_local_lab._candidate_parameters = tirage_du_moteur
+    if suivi is not None:
+        suivi.lire()
+        print(f"   >>> {suivi.annonce(force=True)}", flush=True)                 # le bilan du lot
+    return resultat
 
 
 class _Double:
@@ -356,8 +500,22 @@ def main(argv: list[str] | None = None) -> int:
                               "moteur y travaille (defaut : le workspace, dont le manifeste doit decrire le corpus)")
     parseur.add_argument("--max-leaders", type=int, default=None,
                          help="avec --espace : ne garder que les N leaders les plus actifs (declare au manifeste)")
+    parseur.add_argument("--budget-memoire", default="",
+                         help="« auto » ou un nombre de Go : le labo releve le notionnel minimum du leader jusqu'a ce "
+                              "que le corpus tienne dans ce budget, et l'ecrit une fois dans --espace")
     parseur.add_argument("--resultats", type=Path, default=None,
                          help="journal (JSONL, en ajout) du resultat de chaque passage de phase 2")
+    parseur.add_argument("--dossier-du-rejeu", type=Path, default=None,
+                         help="ecrit dans ce fichier le dossier du rejeu a conduire (le plus recent sans resultat, "
+                              "sinon un neuf) et s'arrete")
+    parseur.add_argument("--neuf", action="store_true", help="avec --dossier-du-rejeu : toujours un dossier neuf")
+    parseur.add_argument("--depuis-utc", default="",
+                         help="avec --dossier-du-rejeu : le rejeu d'un corpus de replication commencant ce jour UTC")
+    parseur.add_argument("--cerveau", action="store_true",
+                         help="le cerveau du labo compose le lot d'apres les essais passes (IA locale allumee a la demande), "
+                              "puis ecrit ce qu'il a appris (phase 2)")
+    parseur.add_argument("--indices-choisis", type=Path, default=None,
+                         help="fichier du cerveau du labo : les points de la suite a essayer dans ce lot (phase 2)")
     parseur.add_argument("--journal", type=Path, default=None,
                          help="recopie dans ce fichier, en ajout, tout ce qui s'affiche")
     args = parseur.parse_args(argv)
@@ -377,6 +535,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _conduire(args: argparse.Namespace) -> int:
     workspace = args.workspace.resolve()
+    if args.dossier_du_rejeu is not None:
+        dossier = dossier_du_rejeu(workspace, neuf=args.neuf, depuis_utc=args.depuis_utc or "")
+        args.dossier_du_rejeu.parent.mkdir(parents=True, exist_ok=True)
+        args.dossier_du_rejeu.write_text(str(dossier), encoding="utf-8")   # lu par le lanceur (`set /p`)
+        print(dossier)
+        return 0
     sortie = (args.sortie or workspace / "runtime/labo_phase1").resolve()
     plan = (args.plan or workspace / "runtime/reports/plan_tranches.json").resolve()
 
@@ -432,12 +596,30 @@ def _conduire(args: argparse.Namespace) -> int:
             if args.phase == "tout":
                 print("    phase 2 NON lancee : un corpus incomplet donnerait un resultat "
                       "mesure sur moins de donnees que prevu, sans le dire.")
-                return 3
+            return 3       # 1/12/2026 : meme pour « --phase 1 » seule. Rendre 0 ici fabriquait un succes ; le lanceur reprend sur 3.
 
     if args.phase in ("2", "tout"):
         # LE MANIFESTE DOIT DECRIRE LE CORPUS QU'ON EXPLORE (1/12/2026). Avec `--espace`, celui de CE corpus est ecrit
         # dans le dossier du rejeu et le moteur y travaille : le manifeste de la racine, suivi par Git, n'est pas touche.
         espace = (args.espace or workspace).resolve()
+        if args.budget_memoire and args.min_notionnel is None:
+            if args.espace is None:
+                print("[REFUS] --budget-memoire demande --espace : la taille choisie s'ecrit dans le dossier du rejeu.")
+                return 2
+            from hl_observer.backtesting.copy_vault_labo_budget import (
+                mediane_de_la_memoire_libre,
+                planifier_sur,
+            )
+
+            args.min_notionnel = taille_selon_la_memoire(
+                espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
+                planifier=planifier_sur(sortie, max_leaders=args.max_leaders))
+            choix = json.loads((espace / CHOIX_DE_LA_TAILLE).read_text(encoding="utf-8"))
+            print(f"[MEMOIRE] {choix['memoire_libre_go']} Go libres, budget {choix['budget_go']:.1f} Go -> le labo travaille sur "
+                  + ("TOUS les ordres des leaders" if choix["min_notionnel_leader_usd"] is None
+                     else f"les ordres de leaders d'au moins {choix['min_notionnel_leader_usd']:,.0f} USD")
+                  + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go"
+                  + ("" if choix["tient"] else " (au-dessus du budget : le plus petit corpus possible)"))
         if args.espace is not None:
             espace.mkdir(parents=True, exist_ok=True)
             manifeste_de_provenance_locale(
@@ -454,9 +636,30 @@ def _conduire(args: argparse.Namespace) -> int:
             print("        essais sous l'empreinte d'un autre corpus. Donner un dossier de rejeu : --espace <dossier>")
             print("        (le manifeste de CE corpus y est ecrit ; celui de la racine n'est pas touche).")
             return 2
+        digest = manifeste.get("selection_digest") if isinstance(manifeste, dict) else None
+        if digest:
+            # UNE CAMPAGNE = UNE SELECTION D'ORDRES (2/12/2026). La selection n'entre pas dans l'empreinte du moteur :
+            # deux selections sur le meme corpus partageraient la campagne et sa sequence de parametres.
+            from hl_observer.backtesting.copy_vault_labo_identite import selection_en_conflit
+
+            conflit = selection_en_conflit(
+                workspace / "runtime" / "codex_research" / "copy_vault_continuous_lab" / str(digest), manifeste)
+            if conflit:
+                print(f"[REFUS] {conflit}")
+                print("        Donner a cette selection son propre corpus, ou reprendre le dossier de rejeu d'origine.")
+                return 2
         print(f"=== PHASE 2 : explorer le corpus fusionne ({sortie}) ===")
-        resultat = phase_2(espace, sortie, max_trials=args.max_trials,
-                           continu=args.continu)
+        # Sans --indices-choisis, l'appel est EXACTEMENT celui d'avant le 2/12 (aucune option en plus).
+        if args.cerveau:
+            lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+        else:
+            lot_choisi = ({"indices_choisis": lire_les_indices_choisis(args.indices_choisis)}
+                          if args.indices_choisis is not None else {})
+        resultat = phase_2(espace, sortie, max_trials=args.max_trials, continu=args.continu,
+                           journal_des_essais=(workspace / "runtime" / "codex_research" / "copy_vault_continuous_lab"
+                                               / str(digest) / "TRIALS.jsonl") if digest else None, **lot_choisi)
+        if args.cerveau:
+            conclusion_du_cerveau(workspace, espace)
         if args.resultats is not None:
             _garder_resultat(args.resultats, {
                 "schema": "hypersmart.labo_deux_phases.resultat.v1",

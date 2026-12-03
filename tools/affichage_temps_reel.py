@@ -10,6 +10,7 @@ n'ecrit rien, n'interfere pas. Ctrl+C pour quitter.
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -348,6 +349,51 @@ def ligne_flux_vides(vides: int, *, un_collecteur_au_moins: bool) -> str:
     return f"    (+ {vides} flux vides : aucun verrou de collecteur, rien n arrivera)"
 
 
+#: UN RUBAN N'EST JAMAIS CHARGÉ EN ENTIER (1/12/2026). L'écran lisait chaque ruban d'un seul `read()` puis
+#: `splitlines()` : sans conséquence tant que les rubans repartent de zéro à chaque session. Après un plantage du
+#: terminal ils n'avaient pas été déposés au coffre — 59,5 Go dans 31 fichiers, dont un de 15,12 Go : 33 Go lus en
+#: quatre minutes, jusqu'à 38 Go réservés, 0,0 Go libre à côté des collecteurs. Lecture par blocs, et au plus un
+#: budget par ruban et par passage : l'historique se rattrape en quelques minutes, à mémoire constante.
+BLOC_LECTURE = 4 * 1024 * 1024
+BUDGET_PAR_PASSAGE = 64 * 1024 * 1024
+QUEUE_FILLS = 64
+
+
+def lire_nouveautes(fich: Path, pos: int, *, garder_lignes: int = 0, budget: int | None = None,
+                    bloc: int | None = None) -> tuple[int, int, list[str], bool]:
+    """Compte les lignes ENTIÈRES ajoutées à `fich` depuis `pos`, sans jamais charger le ruban.
+
+    Rend `(nouvelle_position, lignes, dernières_lignes, à_jour)`. `dernières_lignes` : les `garder_lignes` dernières
+    lignes lues, pour afficher les fills (rien n'est gardé si on ne le demande pas). `à_jour` : la fin du ruban a été
+    atteinte ; sinon le budget du passage est épuisé et la suite vient au passage suivant. Une ligne que le
+    collecteur est en train d'écrire n'est ni comptée ni perdue : la position s'arrête avant elle.
+    """
+    budget = BUDGET_PAR_PASSAGE if budget is None else int(budget)
+    bloc = BLOC_LECTURE if bloc is None else int(bloc)
+    lignes, lu, a_jour = 0, 0, False
+    queue: collections.deque[bytes] = collections.deque(maxlen=max(0, garder_lignes))
+    reste = b""
+    with fich.open("rb") as fh:
+        fh.seek(pos)
+        while lu < budget:
+            morceau = fh.read(min(bloc, budget - lu))
+            if not morceau:
+                a_jour = True
+                break
+            lu += len(morceau)
+            donnees = reste + morceau
+            coupe = donnees.rfind(b"\n") + 1
+            if not coupe:
+                reste = donnees
+                continue
+            lignes += donnees.count(b"\n", 0, coupe)
+            if garder_lignes:
+                queue.extend(donnees[:coupe].split(b"\n")[-(garder_lignes + 1):-1])
+            pos += coupe
+            reste = donnees[coupe:]
+    return pos, lignes, [x.decode("utf-8", errors="replace") for x in queue], a_jour
+
+
 def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> int:
     offsets: dict[str, int] = {}
     totaux: dict[str, int] = {}
@@ -356,6 +402,7 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
     meta: dict[str, tuple[str, bool]] = {}   # path -> (label, est_fill)
     premiere_vue: set[str] = set()
     derniers_fills: list[str] = []
+    rattrapes: set[str] = set()              # rubans dont l'historique a été lu jusqu'au bout au moins une fois
     total_initial: int | None = None
     try:
         while True:
@@ -369,36 +416,35 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
                 try:
                     taille = fich.stat().st_size
                 except OSError:
+                    rattrapes.add(cle)      # ruban disparu : rien à rattraper, il ne bloque pas le total
                     continue
                 pos = offsets.get(cle, 0)
                 if taille < pos:            # fichier reecrit -> repart de 0
                     pos = 0
                 if taille <= pos:
                     offsets[cle] = pos
+                    rattrapes.add(cle)
                     continue
                 try:
-                    with fich.open("r", encoding="utf-8", errors="replace") as fh:
-                        fh.seek(pos)
-                        nouveau = fh.read()
-                        offsets[cle] = fh.tell()
+                    # JAMAIS le ruban entier : par blocs, au plus un budget par passage (`lire_nouveautes`).
+                    offsets[cle], lignes, dernieres, a_jour = lire_nouveautes(
+                        fich, pos, garder_lignes=QUEUE_FILLS if est_fill else 0)
                 except OSError:
                     continue
-                if nouveau.strip():
-                    maj_ts[cle] = time.time()
-                for ligne in nouveau.splitlines():
-                    ligne = ligne.strip()
-                    if not ligne:
+                totaux[cle] += lignes
+                if a_jour:
+                    if lignes and cle in rattrapes:
+                        maj_ts[cle] = time.time()   # du NEUF, pas l'historique relu au démarrage
+                    rattrapes.add(cle)
+                for ligne in dernieres:
+                    try:
+                        obj = json.loads(ligne)
+                    except (ValueError, TypeError):
                         continue
-                    totaux[cle] += 1
-                    if est_fill:
-                        try:
-                            obj = json.loads(ligne)
-                        except (ValueError, TypeError):
-                            continue
-                        if isinstance(obj, dict):
-                            txt = formater_fill(obj)
-                            if txt:
-                                derniers_fills.append(txt)
+                    if isinstance(obj, dict):
+                        txt = formater_fill(obj)
+                        if txt:
+                            derniers_fills.append(txt)
             derniers_fills[:] = derniers_fills[-n_derniers:]
 
             # --- rendu ---
@@ -426,6 +472,10 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
                     vides += 1
                     continue
                 nom = os.path.basename(cle)
+                if cle not in rattrapes:    # historique encore en lecture : ni débit ni fraîcheur inventés
+                    precedents[cle] = t
+                    print(f"    {label:<24} {t:>10d}  [lecture de l'historique...]")
+                    continue
                 cadence_lot = CADENCE_LOT.get(nom)
                 if cadence_lot:   # flux par lot : "0.0/s" entre passes est NORMAL
                     premiere_vue.add(cle)
@@ -452,11 +502,13 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
             ligne_vides = ligne_flux_vides(vides, un_collecteur_au_moins=any((sup, poll, expl)))
             if ligne_vides:
                 print(ligne_vides)
-            if total_initial is None:
-                total_initial = grand_total
+            if total_initial is None and all(c in rattrapes for c in meta):
+                total_initial = grand_total   # compté une fois l'historique lu : pas de « nouveaux » gonflés
+            nouveaux = (f"{grand_total - total_initial:>8d}" if total_initial is not None
+                        else "(lecture de l'historique...)")
             print("-" * 74)
             print(f"  TOTAL : {grand_total:>11d} enregistrements   |   "
-                  f"NOUVEAUX cette session : {grand_total - total_initial:>8d}")
+                  f"NOUVEAUX cette session : {nouveaux}")
             print("=" * 74)
             print(f"  Derniers fills :")
             if derniers_fills:

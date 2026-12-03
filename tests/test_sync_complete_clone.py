@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -241,11 +244,86 @@ def test_root_entrypoints_are_reusable_in_existing_checkout():
     unix = (ROOT / "ALINA_SYNC_COMPLETE.sh").read_text(encoding="utf-8")
     assert 'set "UNIFIED=%ALINA_ROOT%POUSSER-GITHUB.cmd"' in windows
     assert "DEFAULT_SAFE_ARGS=--download-safe --all-safe --unpack-safe" in windows
+    assert "[ACTION MANUELLE] AlinaSync a termine." in windows
+    assert "Certificateur Coffre Fort.cmd pour actualiser" in windows
+    assert "Le certificateur ne sera pas demarre automatiquement." in windows
+    assert "ALINA_SYNC_COMPLETE.cmd --unpack-safe" in windows
+    active_lines = [line.strip().lower() for line in windows.splitlines()
+                    if line.strip() and not line.strip().lower().startswith("rem")]
+    assert not any(line.startswith("call ") and "certificateur" in line for line in active_lines)
     assert 'call "%UNIFIED%" --shards-only --preflight-only --skip-update' not in windows
     assert "EnableDelayedExpansion" in windows
     assert "for /f \"delims=\" %%R in (\"!RC!\")" in windows
     assert 'exec python3 -m tools.sync_complete_clone "$@"' in unix   # forme du commit 04e7b46 (imports deterministes)
     assert "GIT_LFS_SKIP_SMUDGE=1" in unix
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+@pytest.mark.parametrize("options,sync_rc,manual_notice,unpack_notice", [
+    ([], 0, True, False),
+    (["--download-safe"], 0, True, True),
+    (["--download-safe", "--unpack-safe"], 0, True, False),
+    (["--preflight-only"], 0, False, False),
+    (["--download-safe"], 2, False, False),
+])
+def test_alinasync_indique_le_certificateur_manuel_sans_le_lancer(
+    tmp_path, options, sync_rc, manual_notice, unpack_notice,
+):
+    launcher = ROOT / "ALINA_SYNC_COMPLETE.cmd"
+    shutil.copy2(launcher, tmp_path / launcher.name)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tmp_path / "runtime" / "logs" / "launchers").mkdir(parents=True)
+    for name in ("launcher_lifecycle.cmd", "launcher_log.cmd"):
+        (tools / name).write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+
+    stub = """import os
+import sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+with Path(os.environ['FAKE_ALINA_CALLS']).open('a', encoding='utf-8') as calls:
+    calls.write(name + '\\n')
+if name == 'sync_complete_clone.py':
+    raise SystemExit(int(os.environ['FAKE_ALINA_SYNC_RC']))
+"""
+    scripts = (
+        "sync_complete_clone.py", "telecharger_fills_lanes_github.py",
+        "telecharger_fills_ws_lanes_github.py", "telecharger_l2_lanes_github.py",
+        "telecharger_explorer_github.py", "telecharger_lanes_certifiees_github.py",
+        "reconcilier_sources.py", "enrichir_fills.py", "copy_vault_safe_bridge.py",
+    )
+    for name in scripts:
+        (tools / name).write_text(stub, encoding="utf-8")
+
+    calls = tmp_path / "calls.txt"
+    env = {
+        **os.environ,
+        "HYPERSMART_PUSH_NO_PAUSE": "1",
+        "FAKE_ALINA_SYNC_RC": str(sync_rc),
+        "FAKE_ALINA_CALLS": str(calls),
+        "PATH": os.pathsep.join((
+            str(Path(sys.executable).parent),
+            str(Path(os.environ["SYSTEMROOT"]) / "System32"),
+            os.environ.get("PATH", ""),
+        )),
+    }
+    result = subprocess.run(
+        ["cmd", "/c", str(tmp_path / launcher.name), *options],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+    assert result.returncode == sync_rc, result.stdout[-1200:]
+    assert ("[ACTION MANUELLE]" in result.stdout) is manual_notice
+    assert ("--unpack-safe avant le certificateur" in result.stdout) is unpack_notice
+    called = calls.read_text(encoding="utf-8").splitlines()
+    assert "sync_complete_clone.py" in called
+    assert not any("certificateur" in name.lower() or "sceller_coffre_local" in name for name in called)
 
 
 def test_disaster_recovery_commands_explicitly_opt_in_to_complete_safe_download():

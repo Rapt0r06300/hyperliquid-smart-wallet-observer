@@ -1,0 +1,11 @@
+{
+ "style": "actuel",
+ "temperature": 0.3,
+ "reflexion": true,
+ "note": 0.795,
+ "note_en_service_avant": 0.758,
+ "mesure_le": "2026-12-03T01:12:01+0100",
+ "modele": "qwen3:8b",
+ "banc": "runtime/reports/labo_ia/BANC_20261203_011201.json",
+ "a_lire": "Facon de questionner l'IA du labo, choisie par le banc d'essai (tools/labo_ia_banc.py). Relue par le cerveau a chaque lot."
+}

@@ -1,0 +1,709 @@
+"""LE PILOTE DU LABO : il decide seul de la suite, apprend de ses essais et dit ou il en est. PAPER, lecture seule.
+
+POURQUOI. Florent, le 2/12/2026 : « Ameliore a bloc le labo il doit tout gerer seul il doit etre autonome et s'ameliorer
+tout seul », puis « et il doit nous amener vers un pnl ultra positif ». Jusque-la chaque lot du moteur, chaque passage
+des juges et chaque corpus neuf demandaient quelqu'un devant l'ecran.
+
+CE QU'IL FAIT, tour apres tour, AVEC LES OUTILS DU LABO (meme moteur, meme registre d'essais, memes juges) :
+  1. il laisse passer une poussee GitHub et tout autre calcul du labo deja ouvert ;
+  2. une fois par jour, il passe les juges des tests en avant (ils repondent « trop tot » tant que leurs jours manquent
+     et n'ecrivent leur verdict qu'une fois) ;
+  3. quand le coffre a fini de se remplir et porte au moins deux jours de plus que le corpus, il prepare un corpus neuf ;
+  4. il lance un lot du moteur sur le corpus courant, puis le juge pre-enregistre des durees longues ;
+  5. il APPREND : apres quatre lots sans un seul essai en gain il ferme le corpus (il n'y brule plus d'essais, que la
+     correction pour essais multiples lui ferait payer), sauf tant que l'hypothese pre-enregistree peut y etre jugee ;
+     il retient le poids et la duree reels de ses lots et attend la memoire qu'il lui faut, sans seuil fixe ;
+  6. il ecrit ou il en est, en clair et en dollars (``runtime/labo_autonome/OU_EN_EST_LE_LABO.txt``).
+
+CE QU'IL NE FAIT PAS. Il ne promet aucun gain : il cherche, mesure et dit. Il ne promeut rien : un essai en gain sur
+les jours d'apprentissage n'est « pas encore une preuve », et un candidat ne passe que par son critere ecrit d'avance.
+Il n'envoie aucun ordre, ne lit aucune cle, n'arrete ni les collecteurs ni le certificateur, ne pousse rien.
+
+    python tools/labo_autonome.py            (tourne jusqu'a la fermeture de la fenetre)
+    python tools/labo_autonome.py --etat     (dit ou il en est, sans rien lancer)
+    Arret propre entre deux etapes : creer runtime/labo_autonome/ARRET.txt
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import sys
+import time
+import traceback
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+import psutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import meilleure_strategie  # noqa: E402
+import replication_region_essais as juge  # noqa: E402
+from labo_autonome_coffre import (  # noqa: E402, F401 - reexportes : les tests et le bilan les lisent ici
+    FAMILLES_UTILES,
+    MARCHES_EXTERNES,
+    STABILITE_MIN_S,
+    avancement_du_coffre,
+    coffre_utile_stable,
+    dernier_scellement_utile,
+    fraicheur_des_donnees,
+    jours_neufs,
+)
+from labo_autonome_machine import (  # noqa: E402, F401 - reexportes : les tests les lisent ici
+    MOTEURS,
+    PAPIER,
+    POUSSEES,
+    _arbre,
+    _memoire_libre_go,
+    _processus,
+    classer_les_processus,
+    lancer_un_outil,
+)
+from labo_autonome_textes import (  # noqa: E402
+    JOURS_NEUFS_MIN,
+    NOMS_DES_JUGES,
+    _derniere_ligne,
+    _en_ce_moment,
+    _fr,
+    _jour,
+    _lire_json,
+    bilan_en_clair,
+    candidats_du_compte_papier,
+    ce_que_le_cerveau_a_appris,
+    mesures_hors_moteur,
+)
+
+RACINE = Path(__file__).resolve().parents[1]
+DOSSIER = Path("runtime") / "labo_autonome"
+ETAT, JOURNAL, BILAN, ARRET, VERROU = "ETAT.json", "JOURNAL.ndjson", "OU_EN_EST_LE_LABO.txt", "ARRET.txt", "VERROU.json"
+#: Ce que le garde memoire ecrit quand il met le labo en pause ou le reprend (``garde_memoire_labo.JOURNAL``).
+JOURNAL_DU_GARDE = Path("runtime") / "reports" / "copy_vault_quant_lab" / "GARDE_MEMOIRE_LABO.ndjson"
+SCHEMA = "hypersmart.labo_autonome.v1"
+
+TAILLE_DU_LOT = 64
+#: Sans aucun essai en gain apres ce nombre de lots, le corpus est ferme : chaque essai de plus se paie en correction.
+LOTS_SANS_GAIN = 4
+#: Tant que l'hypothese pre-enregistree peut encore etre jugee sur ce corpus (30 essais dans sa region, deux par lot).
+LOTS_POUR_L_HYPOTHESE = 20
+LOTS_MAX = 40
+ECHECS_MAX = 3
+ATTENTE_S = 60.0
+ATTENTE_APRES_ERREUR_S = 300.0
+#: Apres trois echecs de suite, la preparation d'un corpus n'est retentee qu'apres ce delai : sinon le pilote ouvrirait
+#: un dossier neuf a chaque tour tant que la cause dure.
+DELAI_APRES_ABANDON_S = 6 * 3_600.0
+ERREURS_MAX = 5
+#: Un corpus pese environ 1 Go pour dix jours et rien n'est jamais efface : en dessous, le pilote n'en ecrit pas.
+DISQUE_MIN_GO = 20.0
+PLAN_VALABLE_S = 1_800.0
+#: Les protocoles des tests en avant ont ete ecrits une fois, dans ce dossier ; un corpus neuf en recoit la copie.
+ORIGINE_DES_PREENREGISTREMENTS = Path("runtime") / "labo_deux_phases_20261201_230653"
+PREENREGISTREMENTS = ("TALENT_DES_LEADERS_EN_AVANT_PREENREGISTREMENT.json", "GROS_ORDRES_8H_EN_AVANT_PREENREGISTREMENT.json",
+                      "GROS_ORDRES_8H_EN_AVANT_90_JOURS_PREENREGISTREMENT.json")
+
+
+# ====================================================================================== la decision (pure)
+def juger_l_exploration(expl: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Faut-il encore chercher sur ce corpus ? ``(ouverte, raison de la fermeture)``. C'est ici que le labo apprend."""
+    lots, essais = int(expl.get("lots") or 0), int(expl.get("essais") or 0)
+    if int(expl.get("echecs_de_suite") or 0) >= ECHECS_MAX:
+        return False, f"{ECHECS_MAX} échecs de suite du moteur sur ce corpus : je n'insiste pas (détail dans le journal)"
+    if lots >= LOTS_MAX:
+        return False, f"{LOTS_MAX} lots : le moteur a rendu ce qu'il pouvait sur ce corpus"
+    # L'ESPOIR, c'est un essai dont MEME l'estimation prudente du moteur est en gain. Un gain moyen seul (le 2/12/2026 :
+    # +0,005 USD par jour, estimation prudente -0,95) est ce que rend par hasard le meilleur de cent essais sans effet.
+    if int(expl.get("prometteurs") or 0) > 0 or lots < LOTS_SANS_GAIN:
+        return True, None
+    # LE CERVEAU (2/12/2026) : chaque lot est desormais choisi d'apres les precedents. Tant que le meilleur resultat par
+    # trade s'ameliore, fermer le corpus serait arreter l'apprentissage en route ; sans progres, les regles d'avant.
+    if (expl.get("cerveau") or {}).get("progresse"):
+        return True, None
+    verdict, jours = expl.get("verdict_R"), expl.get("jours_actifs_max")
+    exiges, essais_min = juge.HYPOTHESE["jours_actifs_min"], juge.HYPOTHESE["essais_min"]
+    jugeable = jours is None or jours >= exiges
+    if jugeable and verdict in (None, "TROP_PEU_D_ESSAIS", "TEMOINS_ABSENTS"):
+        if lots < LOTS_POUR_L_HYPOTHESE:
+            return True, None
+        return False, (f"{LOTS_POUR_L_HYPOTHESE} lots sans aucun essai solide ({essais} essais) et l'hypothèse des durées "
+                       f"longues n'a toujours pas ses {essais_min} essais")
+    positifs = int(expl.get("positifs") or 0)
+    base = (f"aucun essai en gain sur {essais} essais" if not positifs else
+            f"{positifs} essai{'s' if positifs > 1 else ''} en gain en moyenne sur {essais}, mais aucun dont l'estimation prudente "
+            "soit positive")
+    if not jugeable:
+        return False, (f"{base} ; l'hypothèse des durées longues n'est pas jugeable sur ce corpus ({jours} jours actifs, "
+                       f"il en faut {exiges})")
+    return False, f"{base} ; hypothèse des durées longues : {verdict}"
+
+
+def apprendre_du_lot(expl: Mapping[str, Any], *, code: int, stats: Mapping[str, Any] | None,
+                     jugement: Mapping[str, Any] | None, duree_s: float, pic_go: float,
+                     cerveau: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Ce que le pilote retient d'un lot : essais, meilleur, duree et poids REELS. Un lot en echec ou qui n'ajoute rien
+    compte comme un echec. ``cerveau`` : ce que le cerveau du labo a conclu du lot (``CERVEAU_BILAN.json``). Rend un
+    NOUVEL etat d'exploration."""
+    neuf = dict(expl)
+    if isinstance(cerveau, Mapping) and cerveau.get("lot") is not None:
+        neuf["cerveau"] = {cle: cerveau.get(cle) for cle in ("lot", "lots_sans_progres", "progresse", "meilleur_pb", "mediane_pb_du_lot")}
+    ajoutes = int(stats["essais"]) - int(expl.get("essais") or 0) if stats else 0
+    if code == 0 and stats is not None and ajoutes > 0:
+        neuf.update(lots=int(expl.get("lots") or 0) + 1, essais=int(stats["essais"]), comptes=int(stats["comptes"]),
+                    positifs=int(stats["positifs"]), prometteurs=int(stats.get("prometteurs") or 0), meilleur=stats["meilleur"],
+                    jours_actifs_max=stats.get("jours_actifs_max"), echecs_de_suite=0)
+        ancienne = expl.get("duree_lot_s")
+        neuf["duree_lot_s"] = round(duree_s if ancienne is None else 0.7 * float(ancienne) + 0.3 * duree_s, 1)
+        if pic_go and pic_go > 0.0:
+            neuf["poids_go"] = round(float(pic_go), 2)
+    else:
+        neuf["echecs_de_suite"] = int(expl.get("echecs_de_suite") or 0) + 1
+    if jugement:
+        neuf["verdict_R"], neuf["essais_R"] = jugement.get("verdict"), jugement.get("essais_R")
+    neuf["ouverte"], neuf["raison"] = juger_l_exploration(neuf)
+    return neuf
+
+
+def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
+    """LA decision du tour : ATTENDRE, JUGER_EN_AVANT, PREPARER_CORPUS ou EXPLORER, avec sa raison en clair."""
+    def attendre(pourquoi: str) -> dict[str, Any]:
+        return {"action": "ATTENDRE", "pourquoi": pourquoi}
+
+    if contexte.get("poussee_en_cours"):
+        return attendre("une poussée GitHub est en cours : je lui laisse la machine et je reprends après")
+    if contexte.get("autre_moteur"):
+        return attendre("un autre calcul du labo tourne déjà dans une autre fenêtre : je ne le double pas")
+    if etat.get("jugements_en_avant_le") != contexte.get("aujourd_hui"):
+        return {"action": "JUGER_EN_AVANT", "pourquoi": "les juges des tests en avant passent une fois par jour"}
+    libre, requise = contexte.get("memoire_libre_go"), contexte.get("memoire_requise_go")
+    if libre is not None and requise is not None and libre < requise:
+        memoire = attendre(f"la mémoire libre est de {_fr(libre)} Go, il en faut {_fr(requise)} Go pour lancer ce calcul sans "
+                           "gêner les collecteurs : j'attends qu'elle revienne")
+    else:
+        memoire = None
+    exploration, preparation = etat.get("exploration"), etat.get("preparation")
+    disque = contexte.get("disque_libre_go")
+    plein = None
+    if disque is not None and disque < DISQUE_MIN_GO:
+        plein = attendre(f"le disque n'a plus que {_fr(disque)} Go libres : je ne prépare pas de corpus neuf "
+                         f"(il en faut {DISQUE_MIN_GO:.0f})")
+    if preparation:
+        return plein or memoire or {"action": "PREPARER_CORPUS", "dossier": preparation.get("dossier"),
+                                    "pourquoi": "je reprends la préparation du corpus neuf là où elle s'est arrêtée"}
+    # Le certificateur ne bloque un corpus neuf que s'il scelle encore ce que le corpus lit.
+    neufs = contexte.get("jours_neufs")
+    remplissage = bool(contexte.get("coffre_en_remplissage")) and not contexte.get("coffre_utile_stable")
+    a_preparer = exploration is None or (neufs is not None and neufs >= JOURS_NEUFS_MIN)
+    abandon, maintenant = etat.get("preparation_abandonnee_a"), contexte.get("maintenant")
+    patiente = None
+    if isinstance(abandon, (int, float)) and isinstance(maintenant, (int, float)) and maintenant - abandon < DELAI_APRES_ABANDON_S:
+        patiente = attendre("la préparation d'un corpus a échoué trois fois de suite : je réessaie à "
+                            f"{time.strftime('%H:%M', time.localtime(abandon + DELAI_APRES_ABANDON_S))} (détail au journal)")
+    if a_preparer and not remplissage and plein is None and patiente is None:
+        return memoire or {"action": "PREPARER_CORPUS", "dossier": None, "pourquoi": (
+            "aucun corpus prêt : j'en prépare un depuis le coffre" if exploration is None
+            else f"le coffre porte {_fr(neufs)} jours de plus que le corpus : j'en prépare un neuf")}
+    if exploration is not None and exploration.get("ouverte"):
+        return memoire or {"action": "EXPLORER", "pourquoi": "lot suivant du moteur sur le corpus courant"}
+    if a_preparer and patiente is not None:
+        return patiente
+    if a_preparer and plein is not None:
+        return plein
+    if a_preparer:
+        return attendre("le coffre se remplit encore : je prépare le corpus neuf dès qu'il a fini")
+    return attendre("tout ce corpus est exploré : j'attends des jours neufs dans le coffre")
+
+
+def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | None:
+    """La pause memoire que le garde a posee sur l'un de ``pids`` et qu'il n'a pas encore levee ; ``None`` sinon.
+    ``lignes`` : la fin de son journal. Une ligne illisible (en cours d'ecriture) est ignoree."""
+    pause: dict[str, Any] | None = None
+    for ligne in lignes:
+        try:
+            j = json.loads(ligne)
+        except ValueError:
+            continue
+        if not isinstance(j, dict):
+            continue
+        if j.get("raison") == "PAUSE_MEMOIRE_BASSE":
+            concerne = bool(pids & {int(p) for p in j.get("en_pause") or [] if isinstance(p, int)})
+            pause = {"depuis": j.get("a"), "libre_go": j.get("libre_go"), "reprise_a_go": j.get("reprise_a_go")} if concerne else None
+        elif j.get("raison") == "REPRISE_MEMOIRE_REVENUE":
+            pause = None
+    return pause
+
+
+def nouvelle_exploration(corpus: Path, espace: Path, *, plan: Mapping[str, Any] | None, depuis_utc: str) -> dict[str, Any]:
+    couverture = (plan or {}).get("couverture") or {}
+    return {"corpus": str(corpus), "espace": str(espace), "depuis_utc": depuis_utc,
+            "du": _jour(couverture.get("premier_ms")), "au": _jour(couverture.get("dernier_ms")),
+            "lots": 0, "essais": 0, "comptes": 0, "positifs": 0, "prometteurs": 0, "meilleur": None, "jours_actifs_max": None,
+            "verdict_R": None, "essais_R": None, "ouverte": True, "raison": None, "echecs_de_suite": 0,
+            "duree_lot_s": None, "poids_go": None}
+
+
+# ====================================================================================== ce que la machine fait
+def lire_les_essais(racine: Path, espace: Path) -> dict[str, Any] | None:
+    """Ce que le moteur a enregistre pour la campagne de ce dossier de rejeu (essais, en gain, meilleur, jours actifs)."""
+    try:
+        journal = juge.campagne_de(Path(espace), Path(racine)) / "TRIALS.jsonl"
+        return meilleure_strategie.meilleure(juge.lire_essais(journal)) if journal.is_file() else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def lire_le_jugement(espace: Path) -> dict[str, Any] | None:
+    try:
+        dernier = json.loads((Path(espace) / juge.JOURNAL).read_text(encoding="utf-8").splitlines()[-1])
+        return {"verdict": dernier["verdict"]["verdict"], "essais_R": dernier["mesure"]["R"]["essais"]}
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def trouver_le_corpus(racine: Path) -> tuple[Path, dict[str, Any], str] | None:
+    """Le corpus prepare le plus recent ET complet (toutes les tranches de son plan), son plan et sa demande."""
+    trouves = []
+    for dossier in (Path(racine) / "runtime").glob("labo_deux_phases_*"):
+        plan, corpus = _lire_json(dossier / "plan_tranches.json"), dossier / "phase1"
+        if not isinstance(plan, dict) or not corpus.is_dir():
+            continue
+        pretes = sum(1 for t in corpus.iterdir() if t.is_dir() and (t / "MANIFESTE.json").is_file())
+        if pretes and pretes == len(plan.get("tranches") or []):
+            demande = _lire_json(dossier / "DEMANDE.json") or {}
+            trouves.append((float((plan.get("couverture") or {}).get("dernier_ms") or 0), corpus, plan, str(demande.get("depuis_utc") or "")))
+    if not trouves:
+        return None
+    _fin, corpus, plan, depuis = max(trouves, key=lambda t: (t[0], str(t[1])))
+    return corpus, plan, depuis
+
+
+def trouver_l_espace(racine: Path, corpus: Path) -> Path:
+    """Le dossier de rejeu qui explore deja ce corpus (le dernier a avoir rendu un resultat), sinon celui du corpus."""
+    candidats = []
+    for dossier in [*(Path(racine) / "runtime").glob("labo_adapte_*"), Path(corpus).parent]:
+        manifeste = _lire_json(dossier / "SAFE_INPUT_MANIFEST.json")
+        resultats = dossier / "RESULTATS_PHASE2.jsonl"
+        if (not isinstance(manifeste, dict) or (dossier / "PERIME_LIRE_AVANT.txt").exists() or manifeste.get("max_leaders")
+                or not resultats.is_file()):
+            continue
+        with contextlib.suppress(OSError):
+            if Path(str(manifeste.get("corpus") or "")).resolve() == Path(corpus).resolve():
+                candidats.append((resultats.stat().st_mtime, dossier))
+    return max(candidats)[1] if candidats else Path(corpus).parent
+
+
+# ====================================================================================== le pilote
+class Verrou:
+    """Un seul pilote a la fois : deux pilotes lanceraient deux moteurs sur la meme campagne."""
+
+    def __init__(self, racine: Path) -> None:
+        self.fichier = Path(racine) / DOSSIER / VERROU
+
+    @staticmethod
+    def _vivant(pid: int, ne_a: float | None) -> bool:
+        try:
+            return ne_a is not None and abs(psutil.Process(int(pid)).create_time() - float(ne_a)) < 2.0
+        except (psutil.Error, ValueError, TypeError):
+            return False
+
+    def prendre(self, *, vivant: Callable[[int, float | None], bool] | None = None) -> bool:
+        connu = _lire_json(self.fichier)
+        if isinstance(connu, dict) and connu.get("pid") is not None and (vivant or self._vivant)(connu["pid"], connu.get("ne_a")):
+            return False
+        self.fichier.parent.mkdir(parents=True, exist_ok=True)
+        self.fichier.write_text(json.dumps({"pid": os.getpid(), "ne_a": psutil.Process().create_time(),
+                                            "pris_le": time.strftime("%Y-%m-%dT%H:%M:%S%z")}), encoding="utf-8")
+        return True
+
+
+class Pilote:
+    """Un tour = observer, decider, faire, apprendre, ecrire. Les outils sont injectables pour etre verifies."""
+
+    def __init__(self, racine: Path, *, lancer: Callable[..., dict[str, Any]] | None = None,
+                 observer: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+                 lire_les_essais: Callable[[Path], dict[str, Any] | None] | None = None,
+                 lire_le_jugement: Callable[[Path], dict[str, Any] | None] | None = None,
+                 dire: Callable[[str], None] | None = None, heure: Callable[[], str] | None = None,
+                 candidats: Callable[[Path], list[str]] | None = None,
+                 titrer: Callable[[str], None] | None = None,
+                 suivi_quotidien: Callable[[Path], bool] | None = None,
+                 horloge: Callable[[], float] | None = None) -> None:
+        self.racine = Path(racine).resolve()
+        self.dossier = self.racine / DOSSIER
+        self.lancer = lancer or (lambda commande, **options: lancer_un_outil(commande, racine=self.racine,
+                                                                             battement=self.battement_memoire, **options))
+        self.observer = observer or self._observer_la_machine
+        self.lire_les_essais = lire_les_essais or (lambda espace: lire_les_essais_(self.racine, espace))
+        self.lire_le_jugement = lire_le_jugement or lire_le_jugement_
+        self.dire = dire or (lambda texte: print(f"[{time.strftime('%H:%M:%S')}] {texte}", flush=True))
+        self.heure = heure or (lambda: time.strftime("%H:%M"))
+        self.candidats = candidats or candidats_du_compte_papier
+        self.titrer = titrer
+        #: Le passage quotidien du labo (compte papier de 100 USD, suivis geles). ``None`` : rien n'est lance (tests).
+        self.suivi_quotidien = suivi_quotidien
+        self.horloge = horloge or time.time
+        self._attente: str | None = None
+        self._fraicheur: tuple[float, dict[str, str | None]] | None = None
+        self._en_cours: tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]] | None = None
+        self._pause: dict[str, Any] | None = None
+
+    # ---------------------------------------------------------------- l'etat, le journal, le bilan
+    def lire_l_etat(self) -> dict[str, Any]:
+        etat = _lire_json(self.dossier / ETAT)
+        if isinstance(etat, dict):
+            return etat
+        return self._etat_initial()
+
+    def ecrire_l_etat(self, etat: Mapping[str, Any]) -> None:
+        self.dossier.mkdir(parents=True, exist_ok=True)
+        provisoire = self.dossier / (ETAT + ".tmp")
+        provisoire.write_text(json.dumps({**etat, "schema": SCHEMA, "ecrit_le": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                                         ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        provisoire.replace(self.dossier / ETAT)
+
+    def _etat_initial(self) -> dict[str, Any]:
+        etat: dict[str, Any] = {"jugements_en_avant_le": None, "exploration": None, "preparation": None, "historique": [], "juges": {}}
+        trouve = trouver_le_corpus(self.racine)
+        if trouve is not None:
+            corpus, plan, depuis = trouve
+            espace = trouver_l_espace(self.racine, corpus)
+            expl = nouvelle_exploration(corpus, espace, plan=plan, depuis_utc=depuis)
+            stats = self.lire_les_essais(espace)
+            if stats:
+                expl.update(essais=int(stats["essais"]), comptes=int(stats["comptes"]), positifs=int(stats["positifs"]),
+                            prometteurs=int(stats.get("prometteurs") or 0),
+                            meilleur=stats["meilleur"], jours_actifs_max=stats.get("jours_actifs_max"),
+                            lots=int(stats["essais"]) // TAILLE_DU_LOT)
+            jugement = self.lire_le_jugement(espace)
+            if jugement:
+                expl["verdict_R"], expl["essais_R"] = jugement.get("verdict"), jugement.get("essais_R")
+            self._retenir_la_selection(expl)
+            expl["ouverte"], expl["raison"] = juger_l_exploration(expl)
+            etat["exploration"] = expl
+        return etat
+
+    def _journal(self, ligne: Mapping[str, Any]) -> None:
+        self.dossier.mkdir(parents=True, exist_ok=True)
+        with (self.dossier / JOURNAL).open("a", encoding="utf-8", newline="\n") as flux:
+            flux.write(json.dumps({"a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **ligne}, ensure_ascii=False) + "\n")
+
+    def _bilan(self, etat: Mapping[str, Any], action: Mapping[str, Any], contexte: Mapping[str, Any]) -> str:
+        texte = bilan_en_clair(etat, action, heure=self.heure(), contexte=contexte, candidats=self.candidats(self.racine),
+                               mesures=mesures_hors_moteur(self.racine), appris=ce_que_le_cerveau_a_appris(self.racine))
+        if self.titrer is not None:
+            expl = etat.get("exploration") or {}
+            self.titrer("LABO AUTONOME (PAPER) - " + meilleure_strategie.titre(
+                {"essais": int(expl.get("essais") or 0), "meilleur": expl.get("meilleur")}))
+        self.dossier.mkdir(parents=True, exist_ok=True)
+        provisoire = self.dossier / (BILAN + ".tmp")
+        provisoire.write_text(texte, encoding="utf-8")
+        provisoire.replace(self.dossier / BILAN)
+        return texte
+
+    def battement_memoire(self, pid: int) -> None:
+        """Appele pendant un calcul lourd : dit, une seule fois, que le garde a mis le labo en pause faute de memoire, puis
+        qu'il l'a repris ; le bilan le montre tant que la pause dure. Lecture seule du journal du garde."""
+        try:
+            with (self.racine / JOURNAL_DU_GARDE).open("rb") as flux:
+                flux.seek(0, os.SEEK_END)
+                flux.seek(max(0, flux.tell() - 8_192))
+                lignes = flux.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            lignes = []
+        pause = pause_en_cours(lignes, {pid, *(p.pid for p in _arbre(pid))})
+        if (pause is None) == (self._pause is None):
+            return
+        self._pause = pause
+        if pause is not None:
+            self.dire(f"En pause : il ne restait que {_fr(float(pause.get('libre_go') or 0.0))} Go de mémoire libre. Le labo reprendra "
+                      f"seul à {_fr(float(pause.get('reprise_a_go') or 0.0))} Go ; rien n'est arrêté, les collecteurs passent d'abord.")
+        else:
+            self.dire("La mémoire est revenue : le labo a repris où il en était.")
+        if self._en_cours is not None:
+            etat, action, contexte = self._en_cours
+            self._bilan(etat, action, {**contexte, "pause_memoire": pause})
+
+    def _python(self, outil: str, *arguments: Any) -> list[str]:
+        return [sys.executable, "-X", "utf8", "-W", "ignore", str(self.racine / "tools" / outil), *(str(a) for a in arguments)]
+
+    def _chemin(self, chemin: str | Path) -> Path:
+        chemin = Path(chemin)
+        return chemin if chemin.is_absolute() else self.racine / chemin
+
+    def _retenir_la_selection(self, expl: dict[str, Any]) -> None:
+        choix = _lire_json(self._chemin(expl["espace"]) / "TAILLE_SELON_LA_MEMOIRE.json")
+        if isinstance(choix, dict) and "min_notionnel_leader_usd" in choix:
+            expl["selection_min_usd"] = choix["min_notionnel_leader_usd"]
+            if expl.get("poids_go") is None and choix.get("memoire_estimee_go"):
+                expl["poids_estime_go"] = choix["memoire_estimee_go"]
+
+    # ---------------------------------------------------------------- observer
+    def _plan_du_coffre(self, depuis_utc: str) -> dict[str, Any] | None:
+        """Le plan que le coffre permettrait aujourd'hui (2 s, lecture seule), refait au plus toutes les 30 minutes."""
+        fichier = self.dossier / "plan_candidat.json"
+        try:
+            frais = time.time() - fichier.stat().st_mtime < PLAN_VALABLE_S
+        except OSError:
+            frais = False
+        if not frais:
+            self.lancer(self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc", depuis_utc,
+                                     "--sortie", fichier), lourd=False, sortie=self.dossier / "juges" / "plan_du_coffre.txt")
+        plan = _lire_json(fichier)
+        return plan if isinstance(plan, dict) else None
+
+    def _observer_la_machine(self, etat: Mapping[str, Any]) -> dict[str, Any]:
+        import garde_memoire_labo as garde
+
+        miens = {os.getpid(), *(p.pid for p in _arbre(os.getpid()))}
+        contexte: dict[str, Any] = {"aujourd_hui": time.strftime("%Y-%m-%d"), **classer_les_processus(_processus(), les_miens=miens)}
+        expl = etat.get("exploration")
+        contexte["jours_neufs"] = None
+        if expl:
+            contexte["jours_neufs"] = jours_neufs(_lire_json(self._chemin(expl["corpus"]).parent / "plan_tranches.json"),
+                                                  self._plan_du_coffre(str(expl.get("depuis_utc") or "")))
+        pause, _reprise = garde.seuils_adaptes(psutil.virtual_memory().total / 1e9)
+        if etat.get("preparation") or not expl:
+            requise = max(pause + 1.0, 3.0)          # la preparation s'arrete d'elle-meme sous 2,5 Go libres
+        else:
+            requise = pause + float(expl.get("poids_go") or expl.get("poids_estime_go") or 2.0)
+        contexte["memoire_requise_go"] = round(requise, 1)
+        if contexte.get("coffre_en_remplissage"):
+            contexte["coffre_pct"] = avancement_du_coffre(self.racine)
+            contexte["coffre_utile_scelle_a"] = dernier_scellement_utile(self.racine)
+            contexte["coffre_utile_stable"] = coffre_utile_stable(contexte["coffre_utile_scelle_a"], time.time())
+        with contextlib.suppress(OSError):
+            contexte["disque_libre_go"] = round(shutil.disk_usage(self.racine).free / 1e9, 1)
+        if self._fraicheur is None or time.time() - self._fraicheur[0] > PLAN_VALABLE_S:      # l'index pese 33 Mo : au plus
+            self._fraicheur = (time.time(), fraicheur_des_donnees(self.racine))             # une lecture par demi-heure
+        contexte.update(self._fraicheur[1])
+        contexte["memoire_libre_go"] = _memoire_libre_go()
+        contexte["maintenant"] = self.horloge()
+        return contexte
+
+    # ---------------------------------------------------------------- les trois actions
+    def _explorer(self, etat: dict[str, Any]) -> dict[str, Any]:
+        expl = etat["exploration"]
+        espace, corpus = self._chemin(expl["espace"]), self._chemin(expl["corpus"])
+        # --cerveau (2/12/2026) : l'outil compose le lot d'apres les essais passes (IA locale allumee le temps d'une
+        # question), puis ecrit ce qu'il a appris. S'il tombe, le lot suit la suite du moteur, comme avant.
+        lot = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "2", "--sortie", corpus, "--espace", espace,
+                                       "--budget-memoire", "auto", "--resultats", espace / "RESULTATS_PHASE2.jsonl",
+                                       "--journal", espace / "phase2.log", "--max-trials", TAILLE_DU_LOT, "--cerveau"), lourd=True)
+        stats = jugement = cerveau = None
+        if lot["code"] == 0:
+            self.lancer(self._python("replication_region_essais.py", "--espace", espace), lourd=False,
+                        sortie=self.dossier / "juges" / "durees_longues.txt")
+            stats, jugement = self.lire_les_essais(espace), self.lire_le_jugement(espace)
+            cerveau = _lire_json(espace / "CERVEAU_BILAN.json")
+        neuf = apprendre_du_lot(expl, code=lot["code"], stats=stats, jugement=jugement, duree_s=lot["duree_s"], pic_go=lot["pic_go"],
+                                cerveau=cerveau if isinstance(cerveau, dict) else None)
+        self._retenir_la_selection(neuf)
+        etat["exploration"] = neuf
+        meilleur = (neuf.get("meilleur") or {}).get("usd_par_jour")
+        return {**lot, "lots": neuf["lots"], "essais": neuf["essais"], "positifs": neuf["positifs"], "meilleur_usd_par_jour": meilleur,
+                "verdict_R": neuf.get("verdict_R"), "ouverte": neuf["ouverte"], "raison": neuf.get("raison")}
+
+    def _juger_en_avant(self, etat: dict[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
+        juges: list[tuple[str, list[str]]] = [
+            ("hlp_papier", self._python("goal2_hlp.py", "--lire", "--segment", "papier")),
+            ("hlp_prospectif", self._python("goal2_hlp.py", "--segment", "prospectif", "--sans-registre")),
+            ("portage_lots", self._python("portage_suivi_en_avant.py", "--root", self.racine)),
+            ("portage_regle_gelee", self._python("portage_regle_gelee_en_avant.py", "--juger")),
+        ]
+        expl = etat.get("exploration")
+        if expl:
+            dossier = self._chemin(expl["corpus"]).parent
+            origine = self.racine / ORIGINE_DES_PREENREGISTREMENTS
+            for nom in PREENREGISTREMENTS:           # un corpus neuf recoit la copie des protocoles ecrits d'avance
+                if not (dossier / nom).exists() and (origine / nom).is_file():
+                    shutil.copy2(origine / nom, dossier / nom)
+            juges += [
+                ("leaders_5_min", self._python("talent_des_leaders.py", "--mesurer", "--variante", "en_avant", "--espace", dossier)),
+                ("gros_ordres_8h", self._python("derive_longue_apres_signal.py", "--mesurer", "--variante", "en_avant", "--espace", dossier)),
+                ("gros_ordres_8h_90_jours", self._python("gros_ordres_tenus_8_heures.py", "--mesurer", "--variante", "second_regard",
+                                                         "--espace", dossier)),
+            ]
+        rendus = etat.setdefault("juges", {})
+        for nom, commande in juges:
+            sortie = self.dossier / "juges" / f"{nom}.txt"
+            passe = self.lancer(commande, lourd=False, sortie=sortie)
+            rendus[nom] = {"code": passe["code"], "duree_s": passe["duree_s"], "derniere_ligne": _derniere_ligne(sortie)}
+            self.dire(f"   {NOMS_DES_JUGES.get(nom, nom)} : {rendus[nom]['derniere_ligne'] or 'rien affiché'}"
+                      + ("" if passe["code"] in (0, 3) else f" [code {passe['code']}]"))
+        etat["jugements_en_avant_le"] = contexte.get("aujourd_hui")
+        return {"code": 0, "juges": {nom: j["code"] for nom, j in rendus.items()}}
+
+    def _preparer_corpus(self, etat: dict[str, Any]) -> dict[str, Any]:
+        preparation = etat.get("preparation")
+
+        def echec(etape: str, code: int) -> dict[str, Any]:
+            """Un echec de plus ; au troisieme, CE dossier est abandonne (il reste sur le disque) et le pilote patiente."""
+            echecs = int(etat.get("echecs_de_preparation") or 0) + 1
+            etat["echecs_de_preparation"] = echecs
+            if etat.get("preparation"):
+                etat["preparation"]["echecs"] = echecs
+            if echecs >= ECHECS_MAX:
+                etat["preparation"], etat["echecs_de_preparation"] = None, 0
+                etat["preparation_abandonnee_a"] = self.horloge()
+            return {"code": code, "etape": etape, "echecs": echecs}
+
+        if not preparation:
+            depuis = str((etat.get("exploration") or {}).get("depuis_utc") or "")
+            fichier = self.dossier / "dossier_du_rejeu.txt"
+            self.dossier.mkdir(parents=True, exist_ok=True)
+            choix = self.lancer(self._python("labo_deux_phases.py", self.racine, "--dossier-du-rejeu", fichier, "--depuis-utc", depuis,
+                                             "--neuf"), lourd=False, sortie=self.dossier / "juges" / "choix_du_dossier.txt")
+            try:
+                dossier = fichier.read_text(encoding="utf-8").strip()
+            except OSError:
+                dossier = ""
+            if choix["code"] != 0 or not dossier:
+                return echec("choix du dossier", choix["code"] or 2)
+            preparation = {"dossier": dossier, "depuis_utc": depuis, "echecs": 0, "commencee_le": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            etat["preparation"] = preparation
+            self.ecrire_l_etat(etat)                 # garde avant l'etape longue : une fenetre fermee reprendra ici
+        dossier, plan = Path(preparation["dossier"]), Path(preparation["dossier"]) / "plan_tranches.json"
+        if not plan.exists():
+            passe = self.lancer(self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc",
+                                             preparation["depuis_utc"], "--sortie", plan), lourd=False,
+                                sortie=self.dossier / "juges" / "plan_du_corpus.txt")
+            if passe["code"] != 0 or not plan.exists():
+                return echec("plan des tranches", passe["code"] or 2)
+        tranches = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "1", "--plan", plan, "--sortie", dossier / "phase1",
+                                            "--journal", dossier / "phase1.log"), lourd=True)
+        if tranches["code"] == 3:                    # la preparation s'est arretee d'elle-meme faute de memoire : pas un echec
+            return {**tranches, "etape": "tranches (mémoire : reprise au prochain tour)"}
+        if tranches["code"] != 0:
+            return {**echec("tranches", tranches["code"]), "duree_s": tranches["duree_s"]}
+        ancienne = etat.get("exploration")
+        if ancienne:
+            etat.setdefault("historique", []).append({cle: ancienne.get(cle) for cle in
+                                                      ("du", "au", "corpus", "espace", "lots", "essais", "positifs", "meilleur", "raison")})
+        etat["exploration"] = nouvelle_exploration(dossier / "phase1", dossier, plan=_lire_json(plan), depuis_utc=preparation["depuis_utc"])
+        etat["preparation"], etat["echecs_de_preparation"] = None, 0
+        etat.pop("preparation_abandonnee_a", None)
+        return {**tranches, "etape": "corpus prêt", "corpus": str(dossier / "phase1")}
+
+    # ---------------------------------------------------------------- un tour, puis la boucle
+    def un_tour(self) -> dict[str, Any]:
+        if self.suivi_quotidien is not None and self.suivi_quotidien(self.racine):
+            self.dire("Passage quotidien du labo lancé en arrière-plan (compte papier de 100 $, suivis gelés).")
+            self._journal({"action": "SUIVI_QUOTIDIEN_LANCE"})
+        etat = self.lire_l_etat()
+        contexte = self.observer(etat)
+        action = prochaine_action(etat, contexte)
+        self._bilan(etat, action, contexte)          # dit ce qu'il va faire AVANT de le faire : un lot dure vingt minutes
+        self._en_cours, self._pause = (etat, action, contexte), None
+        if action["action"] == "ATTENDRE":
+            if action["pourquoi"] != self._attente:
+                self._attente = action["pourquoi"]
+                self.dire(f"J'attends : {action['pourquoi']}.")
+                self._journal({"action": "ATTENDRE", "pourquoi": action["pourquoi"]})
+            if not (self.dossier / ETAT).exists():
+                self.ecrire_l_etat(etat)
+            return action
+        self._attente = None
+        self.dire(_en_ce_moment(etat, action))
+        if action["action"] == "EXPLORER":
+            resultat = self._explorer(etat)
+        elif action["action"] == "JUGER_EN_AVANT":
+            resultat = self._juger_en_avant(etat, contexte)
+        else:
+            resultat = self._preparer_corpus(etat)
+        self.ecrire_l_etat(etat)
+        self._journal({"action": action["action"], "pourquoi": action.get("pourquoi"), "resultat": resultat})
+        action = {**action, "code": resultat.get("code")}
+        self._bilan(etat, prochaine_action(etat, contexte), contexte)
+        expl = etat.get("exploration") or {}
+        if action["action"] == "EXPLORER":
+            self.dire(">>> " + meilleure_strategie.phrase({"essais": int(expl.get("essais") or 0), "comptes": int(expl.get("comptes") or 0),
+                                                            "positifs": int(expl.get("positifs") or 0), "meilleur": expl.get("meilleur")}))
+            if not expl.get("ouverte"):
+                self.dire(f"Recherche fermée sur ce corpus : {expl.get('raison')}.")
+        return action
+
+    def tourner(self, *, dormir: Callable[[float], None] = time.sleep, tours_max: int | None = None) -> int:
+        tours = erreurs = 0
+        while tours_max is None or tours < tours_max:
+            demande = self.dossier / ARRET
+            if demande.exists():
+                self.dire("Arrêt demandé (ARRET.txt) : je m'arrête ici. Tout ce qui est fait est gardé.")
+                with contextlib.suppress(OSError):
+                    demande.replace(self.dossier / "ARRET.pris_en_compte.txt")
+                return 0
+            tours += 1
+            try:
+                action = self.un_tour()
+            except Exception as erreur:  # noqa: BLE001 - le labo tourne des jours sans personne : noter, attendre, reprendre
+                erreurs += 1
+                with contextlib.suppress(OSError):
+                    self._journal({"action": "ERREUR_DU_PILOTE", "erreur": f"{type(erreur).__name__}: {erreur}",
+                                   "trace": traceback.format_exc()[-2000:], "de_suite": erreurs})
+                if erreurs >= ERREURS_MAX:
+                    self.dire(f"{ERREURS_MAX} erreurs de suite ({type(erreur).__name__}) : je m'arrête, le détail est au journal.")
+                    return 5
+                self.dire(f"Erreur imprévue ({type(erreur).__name__}) : notée au journal ; je reprends dans "
+                          f"{ATTENTE_APRES_ERREUR_S / 60:.0f} min.")
+                dormir(ATTENTE_APRES_ERREUR_S)
+                continue
+            erreurs = 0
+            # Une attente, ou une action en echec (hors « 3 » : preparation interrompue par la memoire, reprise au tour suivant).
+            if action["action"] == "ATTENDRE" or action.get("code") not in (None, 0, 3):
+                dormir(ATTENTE_S)
+        return 0
+
+
+def lancer_le_suivi_quotidien(racine: Path) -> bool:
+    """Demande au passage quotidien du labo de partir s'il est du (sa regle : au plus une fois par 20 heures, un seul a
+    la fois, en arriere-plan et en priorite basse). Vrai s'il vient d'etre lance. Une erreur ici n'arrete pas le pilote."""
+    try:
+        import suivi_quotidien_labo
+
+        return bool(suivi_quotidien_labo.lancer_si_du(Path(racine)))
+    except Exception:  # noqa: BLE001 - le suivi quotidien est un service rendu, jamais une raison d'arreter la recherche
+        return False
+
+
+lire_les_essais_ = lire_les_essais
+lire_le_jugement_ = lire_le_jugement
+
+
+def main(argv: list[str] | None = None) -> int:
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="Le pilote du labo : il cherche, juge et dit ou il en est, seul. PAPER, lecture seule.")
+    ap.add_argument("racine", nargs="?", type=Path, default=RACINE)
+    ap.add_argument("--etat", action="store_true", help="dit ou il en est et ce qu'il ferait, sans rien lancer")
+    ap.add_argument("--une-passe", action="store_true", help="fait un seul tour puis s'arrete")
+    a = ap.parse_args(argv)
+    pilote = Pilote(a.racine, titrer=None if a.etat else meilleure_strategie._titrer,
+                    suivi_quotidien=None if a.etat else lancer_le_suivi_quotidien)
+    if a.etat:
+        etat = pilote.lire_l_etat()
+        contexte = pilote.observer(etat)
+        print(bilan_en_clair(etat, prochaine_action(etat, contexte), heure=pilote.heure(), contexte=contexte,
+                             candidats=pilote.candidats(pilote.racine), mesures=mesures_hors_moteur(pilote.racine),
+                             appris=ce_que_le_cerveau_a_appris(pilote.racine)))
+        return 0
+    verrou = Verrou(pilote.racine)
+    if not verrou.prendre():
+        print("Le labo autonome tourne déjà dans une autre fenêtre : je n'en lance pas un second.")
+        return 4
+    print("=== LABO AUTONOME - PAPER / LECTURE SEULE - aucun ordre, aucune clé ===", flush=True)
+    print(f"    Où il en est, en clair : {pilote.dossier / BILAN}", flush=True)
+    print("    Fermer cette fenêtre l'arrête ; tout ce qui est fait est gardé. Les collecteurs passent d'abord.", flush=True)
+    try:
+        return pilote.tourner(tours_max=1 if a.une_passe else None)
+    except KeyboardInterrupt:
+        print("\nArrêt demandé au clavier. Tout ce qui est fait est gardé.", flush=True)
+        return 130
+    finally:
+        with contextlib.suppress(OSError):
+            verrou.fichier.unlink()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

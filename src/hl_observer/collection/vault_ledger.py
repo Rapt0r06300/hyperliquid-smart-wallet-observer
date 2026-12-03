@@ -45,10 +45,14 @@ def parser_ledger(rep: Any, *, vault: str = "") -> list[dict]:
         # capital SORTANT devenait invisible, et une absence prenait la valeur d un
         # zero favorable. On essaie desormais toutes les clefs, et on dit laquelle a
         # servi -- ou que le montant est illisible.
+        # 3/12/2026 -- DEFAUT MESURE : 18 632 retraits de vaults au coffre, montant connu pour AUCUN. Un retrait de
+        # vault ne porte pas `usdc` : il porte `requestedUsd`, `commission`, `closingCost`, `basis` et
+        # `netWithdrawnUsd` (documentation Hyperliquid, type `WsVaultWithdrawal`). Ces montants sont POSITIFS ; on les
+        # range en sortie (negatifs), comme les retraits vers l'exterieur. Le net d'abord : c'est ce qui quitte le vault.
         montant = None
         clef_montant = None
         clefs_vues = []
-        for k in ("usdc", "amount", "usdcValue", "value"):
+        for k in ("usdc", "amount", "usdcValue", "value", "netWithdrawnUsd", "requestedUsd"):
             if k not in delta:
                 continue
             clefs_vues.append(k)
@@ -58,7 +62,7 @@ def parser_ledger(rep: Any, *, vault: str = "") -> list[dict]:
                 continue
             if candidat != candidat or candidat in (float("inf"), float("-inf")):
                 continue
-            montant, clef_montant = candidat, k
+            montant, clef_montant = (-abs(candidat) if k in ("netWithdrawnUsd", "requestedUsd") else candidat), k
             break
         bas = typ.lower()
         # Capital sortant du vault : type explicite withdraw ou montant négatif.

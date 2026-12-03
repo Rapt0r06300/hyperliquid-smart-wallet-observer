@@ -1,0 +1,221 @@
+"""« Meilleure strategie : X dollars », en direct pendant que le moteur du labo cherche. PAPER, lecture seule.
+
+POURQUOI. Florent, le 2/12/2026 : « j'aimerais voir pendant les tests un truc genre meilleur strategie : x dollars ».
+Le moteur n'affichait que « Essai 149355 · sequence 124 · 20 parametres » : rien sur ce que l'essai a rapporte.
+
+CE QUI EST AFFICHE. Le montant que le moteur a lui-meme enregistre pour chaque essai : les dollars par jour actif sur
+les jours d'apprentissage, avec le capital PAPER de 100 USD (``daily_mean_usd_per_active_day`` de ``TRIALS.jsonl``).
+Une strategie de moins de 10 trades ne compte pas : ne rien faire rapporte 0 et « gagnerait » toujours contre des
+strategies qui perdent.
+
+CE QUE CA NE DIT PAS. C'est le meilleur resultat sur les jours d'APPRENTISSAGE, choisi parmi tous les essais : le
+meilleur de cent essais sans effet parait toujours bon. Une perte est dite comme une perte ; un gain est dit « pas
+encore une preuve ». Rien n'est gele ni promu ici.
+
+    python tools/meilleure_strategie.py                      (suit la campagne la plus recente)
+    python tools/meilleure_strategie.py --espace runtime/labo_adapte_20261202_b --une-fois
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+RACINE = Path(__file__).resolve().parents[1]
+CAMPAGNES = Path("runtime") / "codex_research" / "copy_vault_continuous_lab"
+#: En dessous, ce n'est pas une strategie mais presque « ne rien faire ». Meme seuil que le juge des durees longues.
+TRADES_MIN = 10
+
+
+def _nombre(valeur: Any) -> float | None:
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        return None
+    return float(valeur)
+
+
+def _fiche(essai: Mapping[str, Any]) -> dict[str, Any]:
+    parametres = essai.get("parameters") if isinstance(essai.get("parameters"), Mapping) else {}
+    return {"numero": essai.get("trial_number"), "usd_par_jour": _nombre(essai.get("daily_mean_usd_per_active_day")),
+            "estimation_prudente": _nombre(essai.get("daily_lcb_usd_per_active_day")),
+            "trades": essai.get("closed_trade_count"), "jours": essai.get("active_day_count"),
+            "duree_ms": parametres.get("horizon_ms"), "mise_usd": _nombre(parametres.get("core_notional_usd"))}
+
+
+class _Etat:
+    """Le compte au fil de l'eau : on ne garde que le meilleur essai et trois nombres."""
+
+    def __init__(self) -> None:
+        self.essais = self.comptes = self.positifs = self.prometteurs = 0
+        self.meilleur: dict[str, Any] | None = None
+        self.jours_max: int | None = None      # le plus grand nombre de jours actifs parmi les essais comptes
+
+    def voir(self, essai: Mapping[str, Any]) -> None:
+        self.essais += 1
+        usd, trades = _nombre(essai.get("daily_mean_usd_per_active_day")), essai.get("closed_trade_count")
+        if usd is None or type(trades) is not int or trades < TRADES_MIN:
+            return
+        self.comptes += 1
+        self.positifs += usd > 0.0
+        prudente = _nombre(essai.get("daily_lcb_usd_per_active_day"))
+        self.prometteurs += prudente is not None and prudente > 0.0      # meme l'estimation prudente est en gain
+        jours = essai.get("active_day_count")
+        if type(jours) is int and (self.jours_max is None or jours > self.jours_max):
+            self.jours_max = jours
+        if self.meilleur is None or usd > self.meilleur["usd_par_jour"]:      # a egalite : le premier trouve reste
+            self.meilleur = _fiche(essai)
+
+    def resume(self) -> dict[str, Any]:
+        return {"essais": self.essais, "comptes": self.comptes, "positifs": self.positifs, "meilleur": self.meilleur,
+                "jours_actifs_max": self.jours_max, "prometteurs": self.prometteurs}
+
+
+def meilleure(essais: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Le meilleur essai (dollars par jour actif) parmi ceux qui ont fait au moins ``TRADES_MIN`` trades."""
+    etat = _Etat()
+    for essai in essais:
+        etat.voir(essai)
+    return etat.resume()
+
+
+def _dollars(montant: float) -> str:
+    return f"{montant:+.2f}".replace(".", ",") + " $"
+
+
+def _duree(duree_ms: Any) -> str:
+    secondes = (_nombre(duree_ms) or 0.0) / 1000.0
+    return f"{secondes:.0f} s" if secondes < 60 else f"{secondes / 60:.0f} min"
+
+
+def _essais(nombre: int) -> str:
+    return f"{nombre} essai" + ("s" if nombre > 1 else "")
+
+
+def phrase(resume: Mapping[str, Any]) -> str:
+    """La ligne a montrer. Une perte est dite comme une perte ; un gain est dit « pas encore une preuve »."""
+    if not resume["essais"]:
+        return "Meilleure stratégie : aucun essai enregistré pour l'instant."
+    m = resume["meilleur"]
+    if m is None:
+        return (f"Meilleure stratégie : aucune pour l'instant ({_essais(resume['essais'])}, aucun n'a fait au moins "
+                f"{TRADES_MIN} trades).")
+    detail = (f"essai n° {m['numero']} : {m['trades']} trades en {m['jours']} jours, tenus {_duree(m['duree_ms'])}"
+              + (f", mise {m['mise_usd']:.0f} $" if m["mise_usd"] is not None else ""))
+    debut = f"Meilleure stratégie : {_dollars(m['usd_par_jour'])} par jour ({detail})."
+    if m["usd_par_jour"] <= 0.0:
+        return f"{debut} Toutes perdent pour l'instant : ne rien faire (0 $) fait mieux. {_essais(resume['essais'])}."
+    prudente = (f" Estimation prudente : {_dollars(m['estimation_prudente'])}."
+                if m["estimation_prudente"] is not None else "")
+    return (f"{debut}{prudente} Mesuré sur les jours d'apprentissage : pas encore une preuve. "
+            f"{_essais(resume['essais'])}, {resume['positifs']} en gain.")
+
+
+def titre(resume: Mapping[str, Any]) -> str:
+    if not resume["essais"]:
+        return "Meilleure : aucun essai"
+    if resume["meilleur"] is None:
+        return f"Meilleure : aucune · {_essais(resume['essais'])}"
+    return f"Meilleure : {_dollars(resume['meilleur']['usd_par_jour'])}/jour · {_essais(resume['essais'])}"
+
+
+class Suivi:
+    """Suit un ``TRIALS.jsonl`` qui grandit : ne relit jamais ce qu'il a lu, attend qu'une ligne soit complete."""
+
+    def __init__(self, chemin: Path) -> None:
+        self.chemin, self._position, self._reste, self._etat, self._dit = Path(chemin), 0, b"", _Etat(), None
+
+    def lire(self) -> bool:
+        """Lit ce qui a ete ajoute depuis la derniere fois. Vrai si au moins un essai complet est arrive."""
+        try:
+            with self.chemin.open("rb") as flux:
+                flux.seek(self._position)
+                ajout = flux.read()
+                self._position = flux.tell()
+        except OSError:
+            return False
+        *completes, self._reste = (self._reste + ajout).split(b"\n")
+        vus = 0
+        for ligne in completes:
+            if not ligne.strip():
+                continue
+            try:
+                essai = json.loads(ligne)
+            except ValueError:
+                continue
+            if isinstance(essai, Mapping):
+                self._etat.voir(essai)
+                vus += 1
+        return vus > 0
+
+    def resume(self) -> dict[str, Any]:
+        return self._etat.resume()
+
+    def annonce(self, *, force: bool = False) -> str | None:
+        """La phrase, seulement quand le meilleur a change (ou ``force``) : pas une ligne par essai."""
+        resume = self.resume()
+        cle = (resume["meilleur"] or {}).get("numero"), resume["meilleur"] is None and resume["essais"] > 0
+        if not force and cle == self._dit:
+            return None
+        self._dit = cle
+        return phrase(resume)
+
+
+def campagne_la_plus_recente(racine: Path = RACINE) -> Path | None:
+    journaux = [p for p in (racine / CAMPAGNES).glob("*/TRIALS.jsonl") if p.is_file()]
+    return max(journaux, key=lambda p: p.stat().st_mtime) if journaux else None
+
+
+def _titrer(texte: str) -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.kernel32.SetConsoleTitleW(texte)
+        except Exception:  # noqa: BLE001 - un titre de fenetre ne fait jamais echouer l'affichage
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="Meilleure strategie trouvee par le moteur, en dollars. PAPER, lecture seule.")
+    ap.add_argument("--espace", type=Path, default=None, help="dossier du rejeu (sinon : la campagne la plus recente)")
+    ap.add_argument("--journal", type=Path, default=None, help="un TRIALS.jsonl precis")
+    ap.add_argument("--une-fois", action="store_true", help="dit ou on en est et s'arrete")
+    ap.add_argument("--periode-s", type=float, default=10.0)
+    a = ap.parse_args(argv)
+    if a.journal is not None:
+        journal = a.journal
+    elif a.espace is not None:
+        import replication_region_essais as juge
+
+        journal = juge.campagne_de(a.espace.resolve()) / "TRIALS.jsonl"
+    else:
+        journal = campagne_la_plus_recente()
+    if journal is None:
+        print("Aucune campagne du moteur sur cette machine : rien a montrer.")
+        return 3
+    suivi = Suivi(journal)
+    print(f"=== MEILLEURE STRATÉGIE DU MOTEUR - PAPER / LECTURE SEULE ===\n    {journal}", flush=True)
+    suivi.lire()
+    print(f"{time.strftime('%H:%M:%S')}  {suivi.annonce(force=True)}", flush=True)
+    _titrer(titre(suivi.resume()))
+    if a.une_fois:
+        return 0
+    print("    (cette fenêtre suit le moteur : une ligne à chaque nouvelle meilleure stratégie ; la fermer n'arrête rien)", flush=True)
+    while True:
+        time.sleep(max(1.0, a.periode_s))
+        if suivi.lire():
+            _titrer(titre(suivi.resume()))
+            texte = suivi.annonce()
+            if texte:
+                print(f"{time.strftime('%H:%M:%S')}  {texte}", flush=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

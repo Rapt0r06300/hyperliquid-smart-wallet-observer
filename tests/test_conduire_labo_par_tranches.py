@@ -521,3 +521,21 @@ def test_l_etendue_DIT_quand_elle_est_seulement_NOMINALE():
     fin = CD.etendue_lisible(216 * 3_600_000, pas_ms=24 * 3_600_000)
     assert fin == "216.0 h"
     assert "NOMINALES" not in fin
+
+
+# ------------------------------------------------------------------ ne planifier qu'a partir d'un jour demande
+def test_la_borne_demandee_resserre_la_fenetre_du_labo_et_le_dit():
+    """Corpus de REPLICATION (1/12/2026) : rejouer seulement des jours que l'hypothese n'a jamais vus."""
+    depuis, motif = CD.borne_demandee(1_794_528_000_000, "A_PARTIR_DU_PREMIER_JOUR_LIABLE", "2026-11-19")
+    assert depuis == 1_795_046_400_000, "19/11/2026 00:00 UTC"
+    assert motif == "A_PARTIR_DU_PREMIER_JOUR_LIABLE;A_PARTIR_DU_2026-11-19_DEMANDE"
+
+
+def test_la_borne_demandee_n_elargit_jamais_la_fenetre_du_labo():
+    depuis, motif = CD.borne_demandee(1_794_528_000_000, "A_PARTIR_DU_PREMIER_JOUR_LIABLE", "2026-11-01")
+    assert (depuis, motif) == (1_794_528_000_000, "A_PARTIR_DU_PREMIER_JOUR_LIABLE"), "avant le premier jour liable : ignore"
+
+
+def test_une_date_illisible_est_refusee_au_lieu_d_etre_devinee():
+    with pytest.raises(ValueError, match="DATE_ILLISIBLE"):
+        CD.borne_demandee(1_794_528_000_000, "X", "19/11/2026")

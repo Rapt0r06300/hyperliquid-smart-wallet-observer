@@ -56,6 +56,8 @@ set "ARCHIVES=--archives"
 set "RESET="
 set "RATTRAPAGE=1"
 set "RATTRAPAGE_BUDGET=2400"
+set "RC_RATT=0"
+set "RC_CAT=0"
 set "PLAN_SEUL="
 for %%A in (%*) do (
   if /I "%%~A"=="--data" (
@@ -121,19 +123,22 @@ if defined RATTRAPAGE (
     echo.
   ) else (
     echo [AVERTISSEMENT] tools\rattrapage_complet.py introuvable : certification sans rattrapage.
+    set "RC_RATT=2"
   )
 )
 if defined PLAN_SEUL (
-  echo [--plan] Plan affiche, rien n'a ete lance ni scelle.
+  if not defined RATTRAPAGE goto :plan_sans_rattrapage
+  if not "!RC_RATT!"=="0" goto :plan_rattrapage_echec
+  echo [--plan] Plan affiche, aucune ecriture ni scellement.
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "plan-only" "0"
   endlocal & exit /b 0
 )
-
 echo === ETAPE 2/5 : certifier et sceller ===
 rem --recensement = zones parcourues controlees + magasins hors parcours declares (COUVERTURE_PROJET.json) ;
 rem             --compresser  = rubans figes des sessions compresses SANS PERTE (gzip par blocs, verifie).
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser
 set "RC=%ERRORLEVEL%"
+set "RC_SCELLAGE=!RC!"
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT certification "sceller_coffre_local.py" "%RC%"
 rem --- ETAPE 3/5 (1/12/2026) : Florent : « toutes nos donnees doivent etre compressees, et ca passera via le
 rem     certificateur ». Sources EXTERNES CryptoHFTData : chaque jour telecharge est certifie EXTERNE (jamais SAFE),
@@ -157,11 +162,21 @@ if exist "%CV_ROOT%tools\catalogue_labo.py" (
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
   set "RC_CAT=!ERRORLEVEL!"
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT catalogue "catalogue_labo.py" "!RC_CAT!"
+  if not "!RC_CAT!"=="0" echo [ERREUR] Catalogue du labo non actualise ^(code !RC_CAT!^). Le coffre est scelle, mais le parcours n'est pas complet.
   echo.
+) else (
+  echo [ERREUR] Catalogue du labo indisponible : tools\catalogue_labo.py introuvable.
+  set "RC_CAT=2"
 )
 echo.
+if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"
+if "%RC%"=="0" if not "%RC_CAT%"=="0" set "RC=%RC_CAT%"
 if "%RC%"=="0" (
-  echo [OK] Passe de certification locale terminee.
+  if not defined RATTRAPAGE (
+    echo [OK] Certification locale terminee ; rattrapage non demande.
+  ) else (
+    echo [OK] Passe de rattrapage et certification locale terminee.
+  )
   echo   Index   : runtime\coffre_certifie\COFFRE_INDEX.json
   echo   Journal : runtime\coffre_certifie\CERTIF_JOURNAL.jsonl
   echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json ^(verifier les fichiers encore a prouver^)
@@ -176,12 +191,38 @@ if "%RC%"=="0" (
   set "RC_PLAN=!ERRORLEVEL!"
   if not "!RC_PLAN!"=="0" echo   [INFO] Plan indisponible pour l instant : la certification reste valide.
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"
+) else if "%RC_SCELLAGE%"=="5" (
+  echo [INCOMPLET] Les donnees locales ont ete scellees, mais les preuves SAFE AlinaSync sont absentes, perimees ou non reconciliees.
+  echo             Relancez ALINA_SYNC_COMPLETE.cmd, puis Certificateur Coffre Fort.cmd manuellement. Rien n'a ete supprime.
+  echo   Index   : runtime\coffre_certifie\COFFRE_INDEX.json
+  echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json
+) else if "%RC_SCELLAGE%"=="4" (
+  echo [INCOMPLET] Le coffre LOCAL presente une incoherence d'integrite ou des shards absents de LOCAL_INDEX.json.
+  echo             Les fichiers restent conserves sur disque ; aucun shard non indexe n'est admis comme certifie.
+  echo             Voir runtime\data\rattrapage_audit_coffre.json et runtime\logs\coffre_certifie\.
+  echo   Index   : runtime\coffre_certifie\LOCAL_INDEX.json
+  echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json
+) else if "%RC_SCELLAGE%"=="0" (
+  echo [INCOMPLET] Le scellement local a reussi, mais une autre etape obligatoire n'est pas confirmee.
+  if not "%RC_RATT%"=="0" echo             Rattrapage non confirme ^(code %RC_RATT%^).
+  if not "%RC_CAT%"=="0" echo             Catalogue du labo non actualise ^(code %RC_CAT%^).
+  echo   Index   : runtime\coffre_certifie\COFFRE_INDEX.json
+  echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json
 ) else (
-  echo [ERREUR] Certification interrompue ^(code %RC%^). Voir le log runtime\logs\coffre_certifie\.
+  echo [ERREUR] Certification interrompue ^(code %RC_SCELLAGE%^). Voir le log runtime\logs\coffre_certifie\.
 )
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "certification-finished" "%RC%"
 endlocal & exit /b %RC%
 
+:plan_sans_rattrapage
+echo [ERREUR] --plan exige le rattrapage ; aucun plan disponible.
+call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "plan-only" "2"
+endlocal & exit /b 2
+
+:plan_rattrapage_echec
+echo [ERREUR] Le plan de rattrapage a echoue ^(code !RC_RATT!^). Aucun scellement execute.
+call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "plan-only" "!RC_RATT!"
+endlocal & exit /b %RC_RATT%
 :help
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START help "usage-request" "0"
 echo Usage : Certificateur Coffre Fort.cmd [--data] [--reset] [--sans-rattrapage] [--rattrapage-long] [--rattrapage-tres-long] [--plan]

@@ -1,0 +1,233 @@
+"""L'IA locale du labo (Ollama) : allumee seulement quand le labo en a besoin, jamais hors de la machine. PAPER.
+
+POURQUOI. Florent, le 2/12/2026 : « on va mettre une IA ollama je pense pour l'auto amelioration », puis « Je veux que
+ollama s'allume seulement quand on a besoin de lui donc labo et moteur ». Son PC porte d'abord les collecteurs, et sa
+carte graphique sert aussi a autre chose : rien ne doit rester allume entre deux besoins.
+
+CE QUE FAIT CE MODULE.
+  * ``serveur_a_la_demande`` : l'interrupteur. Ollama eteint : le labo lance ``ollama serve`` (sans fenetre, ecoute sur
+    la machine seulement), attend qu'il reponde, s'en sert, puis eteint CE qu'il a lance et rien d'autre. Deja allume
+    par quelqu'un : il s'en sert et ne l'eteint pas. Absent ou muet : le labo continue sans IA.
+  * ``demander`` : une question, une reponse en JSON au format impose. Le modele quitte la carte graphique des qu'il a
+    repondu (``keep_alive: 0``). Toute panne rend ``None`` : jamais une exception qui arreterait la recherche.
+
+CE QU'IL NE FAIT PAS. Il ne parle qu'a la machine elle-meme (127.0.0.1) : toute autre adresse est refusee avant tout
+appel, et aucun proxy n'est utilise. Il n'envoie aucun ordre, ne lit aucune cle. Ce que l'IA repond n'est qu'une
+PROPOSITION : c'est ``tools/labo_cerveau.py`` qui la verifie contre le domaine du moteur avant d'en faire un essai.
+
+    python tools/labo_ia_locale.py --essai     (allume, pose une question, dit le temps mis, eteint)
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import http.client
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+ADRESSE = "http://127.0.0.1:11434"
+#: Mesure le 2/12/2026 sur cette machine : 5,2 Go sur disque, 5,6 Go de carte graphique, 90 a 145 fragments par seconde.
+MODELE = "qwen3:8b"
+EXECUTABLE = Path(os.environ.get("LOCALAPPDATA") or "") / "Programs" / "Ollama" / "ollama.exe"
+_HOTES_LOCAUX = frozenset({"127.0.0.1", "localhost", "::1"})
+#: La place qu'il faut pour allumer l'IA sans rien gener. Le modele occupe 5,6 Go de carte graphique ; si la carte n'a
+#: pas cette place, Ollama le chargerait en memoire vive, celle des collecteurs. Vers minuit le 3/12/2026 la memoire
+#: vive disponible est tombee a 2,0 Go : dans ce cas le labo compose son lot sans IA.
+MEMOIRE_MIN_GO, CARTE_MIN_GO = 3.0, 6.5
+
+
+def adresse_locale(adresse: str) -> bool:
+    """Vrai seulement pour la machine elle-meme, en HTTP simple et sans identifiant dans l'adresse."""
+    try:
+        morceaux = urllib.parse.urlsplit(str(adresse))
+        hote, _port = morceaux.hostname, morceaux.port
+    except ValueError:
+        return False
+    return morceaux.scheme == "http" and hote in _HOTES_LOCAUX and morceaux.username is None and morceaux.password is None
+
+
+def _memoire_libre_go() -> float | None:
+    try:
+        import psutil
+
+        return psutil.virtual_memory().available / 1e9
+    except Exception:  # noqa: BLE001 - mesure impossible : l'appelant s'abstient
+        return None
+
+
+def _carte_libre_go() -> float | None:
+    """La memoire libre de la carte graphique (``nvidia-smi``), en Go ; ``None`` si elle ne se mesure pas."""
+    try:
+        sortie = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
+                                capture_output=True, text=True, timeout=20,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        totale, utilisee = (float(x) for x in sortie.strip().splitlines()[0].split(","))
+        return (totale - utilisee) / 1024.0
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def place_suffisante(*, memoire_libre: Callable[[], float | None] | None = None,
+                     carte_libre: Callable[[], float | None] | None = None) -> tuple[bool, str]:
+    """Y a-t-il la place d'allumer l'IA sans rien gener ? ``(oui, "")`` ou ``(non, la raison en clair)``. Une mesure
+    impossible vaut un non : le labo se passe alors de l'IA pour ce lot."""
+    def fr(valeur: float) -> str:
+        return f"{valeur:.1f}".replace(".", ",")
+
+    memoire = (memoire_libre or _memoire_libre_go)()
+    if memoire is None or memoire < MEMOIRE_MIN_GO:
+        return False, (f"mémoire vive disponible {fr(memoire)} Go, il en faut {fr(MEMOIRE_MIN_GO)}" if memoire is not None
+                       else "mémoire vive : place non mesurable")
+    carte = (carte_libre or _carte_libre_go)()
+    if carte is None:
+        return False, "carte graphique : place non mesurable"
+    if carte < CARTE_MIN_GO:
+        return False, f"carte graphique : {fr(carte)} Go libres, il en faut {fr(CARTE_MIN_GO)}"
+    return True, ""
+
+
+def _ouvreur_direct() -> urllib.request.OpenerDirector:
+    """Un ouvreur SANS proxy : une question posee a la machine ne doit jamais passer par un intermediaire."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _repond(adresse: str, *, delai_s: float = 2.0) -> bool:
+    try:
+        with _ouvreur_direct().open(adresse + "/api/version", timeout=delai_s) as reponse:
+            return reponse.status == 200
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def _lancer(executable: Path, adresse: str) -> subprocess.Popen[bytes]:
+    """``ollama serve`` sans fenetre, a l'ecoute de la machine seulement, un seul modele et une seule question a la fois."""
+    morceaux = urllib.parse.urlsplit(adresse)
+    hote = f"[{morceaux.hostname}]" if ":" in str(morceaux.hostname) else str(morceaux.hostname)
+    environnement = {**os.environ, "OLLAMA_HOST": f"{hote}:{morceaux.port or 11434}", "OLLAMA_KEEP_ALIVE": "0",
+                     "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_NUM_PARALLEL": "1"}
+    drapeaux = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    return subprocess.Popen([str(executable), "serve"], env=environnement, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=drapeaux)
+
+
+def _arreter(processus: Any) -> None:
+    """Eteint le serveur lance par le labo et ses enfants (le modele charge). Jamais un processus par son NOM : un
+    Ollama ouvert par Florent, ou tout autre programme de la machine, n'est pas touche."""
+    try:
+        import psutil
+
+        parent = psutil.Process(processus.pid)
+        arbre = [*parent.children(recursive=True), parent]
+        for membre in arbre:
+            with contextlib.suppress(psutil.Error):
+                membre.terminate()
+        _partis, restants = psutil.wait_procs(arbre, timeout=10)
+        for membre in restants:
+            with contextlib.suppress(psutil.Error):
+                membre.kill()
+    except Exception:  # noqa: BLE001 - psutil absent ou processus deja parti : on retombe sur l'arret simple ci-dessous
+        with contextlib.suppress(OSError):
+            processus.terminate()
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        processus.wait(timeout=10)
+
+
+@contextlib.contextmanager
+def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = None,
+                         repond: Callable[[str], bool] | None = None,
+                         lancer: Callable[[Path, str], Any] | None = None,
+                         arreter: Callable[[Any], None] | None = None,
+                         dormir: Callable[[float], None] = time.sleep,
+                         attente_max_s: float = 60.0, pas_s: float = 0.5) -> Iterator[bool]:
+    """L'interrupteur : rend ``True`` si l'IA est joignable. Eteint en sortant SEULEMENT ce qu'il a lui-meme allume."""
+    repond, lancer, arreter = repond or _repond, lancer or _lancer, arreter or _arreter
+    executable = EXECUTABLE if executable is None else Path(executable)
+    if not adresse_locale(adresse):
+        yield False
+        return
+    if repond(adresse):                  # deja allumee par quelqu'un : le labo s'en sert et ne l'eteindra pas
+        yield True
+        return
+    if not executable.is_file():
+        yield False
+        return
+    processus = lancer(executable, adresse)
+    try:
+        pret, attendu = False, 0.0
+        while attendu < attente_max_s:
+            if repond(adresse):
+                pret = True
+                break
+            dormir(pas_s)
+            attendu += pas_s
+        yield pret
+    finally:
+        arreter(processus)
+
+
+def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *, modele: str = MODELE,
+             adresse: str = ADRESSE, ouvrir: Callable[..., Any] | None = None, delai_s: float = 300.0,
+             temperature: float = 0.4, graine: int | None = None, contexte: int = 8192,
+             garder_s: int = 0, reflexion: bool = False) -> dict[str, Any] | None:
+    """Une question, une reponse : l'objet JSON rendu par le modele au format ``schema``, ou ``None`` a la moindre
+    panne (adresse hors de la machine, reseau, delai, reponse qui n'est pas un objet JSON). ``reflexion`` : le modele
+    raisonne avant de repondre (mesure le 2/12/2026 : 17 bonnes reponses sur 18 au lieu de 14, pour 7 s au lieu de 1)."""
+    if not adresse_locale(adresse):
+        return None
+    options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": int(contexte)}
+    if graine is not None:
+        options["seed"] = int(graine)
+    corps = {"model": modele, "messages": [dict(m) for m in messages], "stream": False, "think": bool(reflexion),
+             "format": dict(schema), "keep_alive": int(garder_s), "options": options}
+    requete = urllib.request.Request(adresse + "/api/chat", data=json.dumps(corps).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with (ouvrir or _ouvreur_direct().open)(requete, timeout=delai_s) as reponse:
+            contenu = json.loads(reponse.read().decode("utf-8"))["message"]["content"]
+        objet = json.loads(contenu)
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return None
+    return objet if isinstance(objet, dict) else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="L'IA locale du labo : allumee a la demande, sur la machine seulement.")
+    ap.add_argument("--essai", action="store_true", help="allume, pose une question, dit le temps mis, eteint")
+    a = ap.parse_args(argv)
+    if not a.essai:
+        ap.print_help()
+        return 0
+    debut = time.time()
+    etait_allumee = _repond(ADRESSE)
+    print(f"Ollama était {'déjà allumé (je ne l éteindrai pas)' if etait_allumee else 'éteint : je l allume'}.", flush=True)
+    with serveur_a_la_demande() as joignable:
+        if not joignable:
+            print("IA injoignable (Ollama absent ou muet) : le labo continuerait sans elle.")
+            return 3
+        print(f"Allumé et prêt en {time.time() - debut:.1f} s. Je pose une question...", flush=True)
+        question = time.time()
+        reponse = demander(
+            [{"role": "user", "content": "Gain par jour selon la durée de détention : 30 s -> -3,1 $ ; 300 s -> -1,9 $ ; "
+                                         "3600 s -> -0,4 $. Quelle durée perd le moins ?"}],
+            {"type": "object", "properties": {"duree_s": {"type": "integer", "enum": [30, 300, 3600]}}, "required": ["duree_s"]},
+            graine=1)
+        print(f"Réponse en {time.time() - question:.1f} s : {reponse}", flush=True)
+    time.sleep(1.0)
+    print(f"Après usage, Ollama est {'toujours allumé (il l était avant moi)' if _repond(ADRESSE) else 'éteint'}.")
+    return 0 if reponse else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
