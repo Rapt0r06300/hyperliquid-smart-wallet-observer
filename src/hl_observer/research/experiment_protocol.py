@@ -33,6 +33,10 @@ PHASES = frozenset(
         "certification",
     }
 )
+# These phases are evidence-only. The adaptive experiment runner must never
+# optimize parameters against them; final evaluation uses the canonical frozen
+# candidate validators instead.
+HELD_OUT_PHASES = frozenset({"oos", "forward", "certification"})
 ENGINES = frozenset(
     {"grid", "random", "qmc", "tpe", "cma_es", "nsga2", "successive_halving", "hyperband"}
 )

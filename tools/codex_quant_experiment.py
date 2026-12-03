@@ -24,6 +24,7 @@ for _path in (_SRC, _REPO_ROOT, _TOOLS):
 from hl_observer.research.experiment_protocol import (  # noqa: E402
     VERDICTS,
     ExperimentSpec,
+    HELD_OUT_PHASES,
     SpecValidationError,
     load_cached_summary,
     load_spec,
@@ -235,6 +236,10 @@ def run_experiment(
         require_active_strategy(spec.family)
     except ValueError as exc:
         raise SpecValidationError(str(exc)) from exc
+    if spec.phase in HELD_OUT_PHASES:
+        raise SpecValidationError(
+            f"phase {spec.phase!r} is held-out evidence; use the canonical fixed-parameter validator, not an optimizer"
+        )
     runtime_root = Path(runtime_root)
     repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     if force and not (force_reason and force_reason.strip()):

@@ -33,4 +33,16 @@ Negative high-confidence repeated evidence may stop rediscovery of the same fail
 
 ## Economic invariants
 
-Full fees, spread, slippage, latency, capacity, fill/liquidatability, closed positions, provenance, no-lookahead, frozen parameters, OOS and strict post-freeze forward remain mandatory. Final target remains >= +4 USD NET/day separately for each canonical family on the exact certified HEAD.
+The objective is to maximize causal, reproducible NET PnL for Copy-Vault with
+100 USD PAPER capital and x1 leverage. There is no fixed daily dollar target,
+profit ceiling, or guaranteed positive result. Copy-Vault is the only active
+economic family. Venue, lead-lag, and funding mechanisms may only be contextual
+features inside a valid Copy-Vault hypothesis; they must never create a separate
+signal route, family, replay, or promotion (`DISABLED_BY_SCOPE`).
+
+Full fees, spread, slippage, latency, capacity, fill/liquidatability, closed
+positions, provenance, no-lookahead, frozen parameters, independent OOS and
+strict post-freeze forward remain mandatory. Held-out OOS, forward, and
+certification observations are evidence only: once observed, they must not be
+used to tune the candidate. A retuned candidate requires a new freeze and new,
+disjoint evidence.

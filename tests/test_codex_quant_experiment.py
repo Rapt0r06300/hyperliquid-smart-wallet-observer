@@ -130,7 +130,7 @@ def test_train_only_discovery_evaluator_rejects_forward_spec_before_compute_or_w
         lambda: pytest.fail("phase mismatch must be rejected before changing compute policy"),
     )
 
-    with pytest.raises(SpecValidationError, match="TRAIN-only.*train_search"):
+    with pytest.raises(SpecValidationError, match="held-out.*canonical fixed-parameter validator"):
         run_experiment(spec, runtime_root=tmp_path / "experiments", current_sha="a" * 40)
 
     assert not (tmp_path / "experiments").exists()

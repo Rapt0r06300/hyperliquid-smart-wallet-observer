@@ -5,9 +5,9 @@ Minimal schema for `python tools/codex_quant_experiment.py SPEC.json`.
 ```json
 {
   "schema_version": 1,
-  "experiment_id": "ll-latency-001",
-  "family": "lead_lag",
-  "hypothesis_id": "H-LL-latency-decay",
+  "experiment_id": "cv-latency-001",
+  "family": "copy_vault",
+  "hypothesis_id": "H-CV-latency-decay",
   "phase": "train_search",
   "base_sha": "0123456789abcdef0123456789abcdef01234567",
   "data_fingerprint": "sha256:<dataset-or-manifest-fingerprint>",
@@ -34,9 +34,16 @@ Minimal schema for `python tools/codex_quant_experiment.py SPEC.json`.
 
 ## Allowed values
 
-`family`: `copy_vault`, `lead_lag`, `cross_venue_dislocation_v2`.
+`family`: `copy_vault` only. Other families are `DISABLED_BY_SCOPE` and are
+rejected by the central runtime scope.
 
 `phase`: `feasibility`, `train_search`, `sensitivity`, `walk_forward`, `anti_overfit`, `oos`, `forward`, `certification`.
+
+The adaptive `codex_quant_experiment.py` optimizer accepts only search and
+diagnostic phases. It rejects `oos`, `forward`, and `certification` before
+resolving an evaluator, checking a cache, or creating output. Those held-out
+phases must use the canonical fixed-parameter validators; they cannot be used
+for parameter selection.
 
 `engine`: `grid`, `random`, `qmc`, `tpe`, `cma_es`, `nsga2`, `successive_halving`, `hyperband`.
 

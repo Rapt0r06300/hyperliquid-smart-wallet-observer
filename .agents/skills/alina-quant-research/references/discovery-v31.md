@@ -4,7 +4,7 @@ Lire cette référence **uniquement** à l'entrée d'un cycle Discovery, d'un mi
 
 ## But
 
-Éviter l'exploitation locale interminable d'une même idée. Le modèle sert à inventer et choisir des mécanismes ; le PC exécute toute la partie numérique reproductible. Le résultat final reste économique : >= +4 USD NET/jour prouvés séparément par famille, jamais un simple score prédictif.
+Éviter l'exploitation locale interminable d'une même idée. Le modèle sert à inventer et choisir des mécanismes ; le PC exécute toute la partie numérique reproductible. L'objectif est de maximiser le PnL NET causal et reproductible de Copy-Vault avec 100 USD PAPER, levier x1. Aucun objectif quotidien fixe, plafond de profit ou résultat positif garanti. Copy-Vault est l'unique famille économique active. Les mécanismes de venue externe, lead-lag ou funding ne peuvent être que des variables de contexte admises par une hypothèse Copy-Vault ; ils ne deviennent jamais une famille, une route de signal ni un motif de promotion autonome (`DISABLED_BY_SCOPE`).
 
 ## 1. Diversité du pool
 

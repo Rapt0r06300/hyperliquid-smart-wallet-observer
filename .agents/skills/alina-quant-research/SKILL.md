@@ -62,13 +62,12 @@ High-confidence negative memory may veto only a sufficiently equivalent mechanis
 
 All tried variants count toward search pressure. Search/feedback evidence is disjoint from final held-out proof. OOS/forward observed then used to retune becomes exploratory; refreeze and collect new disjoint proof.
 
-The terminal economic target is >= +5.00 USD NET/day for Copy-Vault on 200 USD
-paper capital. Treat it only as the final objective after the collectors,
-SAFE data path, replay/backtest engine, execution-cost model, OOS and forward
-paper proof are technically sound. It is a target, never a threshold to force
-or a claim that profit is guaranteed. A positive TRAIN result alone is not
-proof. Use exact-HEAD gates, costs, liquidatability, closed positions,
-provenance, no-lookahead and strict post-freeze forward. `python
-tools/run_daily_economic_certification.py .` is the final authority.
+The economic objective is to maximize causal, reproducible NET PnL for the
+canonical Copy-Vault strategy with 100 USD PAPER capital and x1 leverage. There
+is no fixed daily dollar target, profit ceiling, or guaranteed positive result.
+Never tune toward a display reference or force a positive verdict. A positive
+TRAIN result alone is not proof. Use exact-HEAD gates, costs, liquidatability,
+closed positions, provenance, no-lookahead and strict post-freeze forward.
+`python tools/run_daily_economic_certification.py .` is the final authority.
 
 Never route/sign/submit exchange orders, handle keys, deposits or withdrawals. Paper/read-only only; fail closed.
