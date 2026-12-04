@@ -3,14 +3,14 @@
   "processed_assets": 2999,
   "progress": {
     "certification_rejected": 2338,
-    "definitive_rejects": 991,
+    "definitive_rejects": 992,
     "eta_available": false,
     "eta_seconds": null,
     "known_scope_candidate_total": 937,
-    "known_scope_processed": 936,
-    "progress_percent_known_scope": 99.893276,
+    "known_scope_processed": 937,
+    "progress_percent_known_scope": 100.0,
     "reject_payloads_deleted": 0,
-    "remaining_candidates_known": 1,
+    "remaining_candidates_known": 0,
     "repair_attempts_unique": 2999,
     "repaired_safe": 0,
     "replay_verified": 661,
@@ -18,7 +18,7 @@
     "volume_analyzed_bytes": 2567338724,
     "volume_deleted_bytes": 0,
     "volume_recovered_bytes": 0,
-    "volume_rejected_bytes": 1999193014
+    "volume_rejected_bytes": 2000958721
   },
   "progress_by_filter": {
     "activeassetctx,capacity_tape,funding,funding_settlement,instrument_metadata,mark_price,open_interest,ticker": {
@@ -92,17 +92,17 @@
       "updated_this_run": 0
     },
     "grouped": {
-      "attempted_this_run": 54,
+      "attempted_this_run": 1,
       "candidate_total": 883,
       "failed_this_run": 0,
-      "github_run_id": "47397447234",
-      "processed_cumulative": 882,
-      "remaining": 1,
-      "source_commit": "d899b92a53353c0e1f8465c64483171832e0aeda",
-      "updated_this_run": 54
+      "github_run_id": "47431152518",
+      "processed_cumulative": 883,
+      "remaining": 0,
+      "source_commit": "775fb45eb10d155b8d7d96a104dd73f884287ec8",
+      "updated_this_run": 1
     }
   },
-  "remaining_candidates_for_filter": 1,
+  "remaining_candidates_for_filter": 0,
   "results": {
     "binance-usdm-official-archive-trades-btcusdt-1789776000141-1789798765030-80d6b0a5dacb": {
       "asset_sha256": "80d6b0a5dacb433a2f84cae16cbfa3e37669856895f19cff98224476a7a274b7",
@@ -13008,6 +13008,8 @@
       "invalid_record_count": 352,
       "method": "parse_chronology_smoke",
       "out_of_order_count": 3,
+      "quality_status_after": "REJECT",
+      "quality_status_before": "REJECT",
       "receive_only_context_verified": false,
       "receive_only_snapshot_verified": false,
       "record_count": 5944,
@@ -13017,7 +13019,7 @@
       "trade_count": 0,
       "trade_count_exact": true,
       "verified_from_release": true,
-      "verifier_version": "alina.replay.compatibility.v8"
+      "verifier_version": "alina.replay.compatibility.v9"
     },
     "cross-venue-derived-capacity-cross-venue-capacity-tape-move-1791423788090-1791427280533-3ba06ad1352f": {
       "asset_sha256": "3ba06ad1352fd1714ec194ef9b6f29eb28c8a39bc9b2fb67538099907d508364",
