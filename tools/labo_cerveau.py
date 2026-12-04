@@ -422,15 +422,18 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
         if not joignable:
             return {**vide, "etat": "ABSENTE", "duree_s": round(time.time() - debut, 1)}
         facon = {**REGLAGE_PAR_DEFAUT, **dict(reglage or {})}
+        modele = ia.meilleur_modele()                 # 4/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
+        vide["modele"] = modele
         reponse = ia.demander(textes.consigne_pour_l_ia(lecons, noms, domaines, historique, combien=combien, meilleurs=meilleurs,
                                                         notes=notes, style=facon["style"]),
                               textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"]),
-                              reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0)
+                              reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0,
+                              modele=modele, contexte=12288)
     if reponse is None:
         return {**vide, "etat": "MUETTE", "duree_s": round(time.time() - debut, 1)}
     valides, refusees = propositions_valides(reponse, noms, domaines)
     return {"etat": "OK", "propositions": valides, "refusees": refusees, "idee": str(reponse.get("idee") or "")[:300],
-            "modele": ia.MODELE, "duree_s": round(time.time() - debut, 1)}
+            "modele": vide["modele"], "duree_s": round(time.time() - debut, 1)}
 
 
 def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
@@ -447,7 +450,7 @@ def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[
         if not joignable:
             return None
         reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs, mesures), textes.SCHEMA_DE_LA_LECON,
-                              reflexion=True, temperature=0.3, delai_s=300.0)
+                              reflexion=True, temperature=0.3, delai_s=600.0, modele=ia.meilleur_modele(), contexte=12288)
     lecon = str((reponse or {}).get("lecon") or "").strip()
     affirmations = (reponse or {}).get("affirmations")
     return {"lecon": lecon[:300], "affirmations": affirmations if isinstance(affirmations, list) else []} if lecon else None

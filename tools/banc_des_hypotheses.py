@@ -533,4 +533,253 @@ def noter_les_idees(racine: Path, idees: Any) -> int:
     return ajoutees
 
 
-def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: 
+def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
+                         demander: Callable[..., dict[str, Any] | None] | None = None, *, racine: Path | None = None,
+                         en_avant: Sequence[Mapping[str, Any]] = (),
+                         candidats: Sequence[Mapping[str, Any]] = ()) -> tuple[list[dict[str, Any]], str]:
+    """Le choix de l'IA : trois avis indépendants sur les candidates, un vote, une relecture critique. Allumée le temps
+    des questions si la place le permet ; jamais bloquant. ``demander(messages, schema)`` remplace l'IA (essais)."""
+    if not candidats:
+        return [], "IA non consultée : aucune candidate neuve"
+    n = len(candidats)
+    schema = schema_ia(n)
+    prevision = prevoir(mesures, [c["hypothese"] for c in candidats])
+    consigne = consigne_pour_l_ia(mesures, combien, en_avant=en_avant, candidats=candidats, prevision=prevision)
+    jetons: list[int] = []
+    modele = "essai"
+
+    def poser(messages: list[dict[str, str]], *, graine: int, temperature: float) -> dict[str, Any] | None:
+        if demander is not None:
+            return demander(messages, schema)
+        import labo_ia_locale as ia
+
+        rapport: dict[str, Any] = {}
+        r = ia.demander(messages, schema, modele=modele, temperature=temperature, reflexion=True, contexte=CONTEXTE_IA,
+                        graine=graine, rapport=rapport, delai_s=900.0)
+        if isinstance(rapport.get("jetons_consigne"), int):
+            jetons.append(rapport["jetons_consigne"])
+        return r
+
+    def executer() -> tuple[list[dict[str, Any]], str]:
+        reponses = [poser(consigne, graine=1000 * len(mesures) + k, temperature=0.6) for k in range(AVIS)]
+        for r in reponses:
+            if racine is not None and isinstance(r, dict):
+                noter_les_idees(racine, r.get("idees_hors_grammaire"))
+        anciennes = next((r.get("propositions") for r in reponses if isinstance(r, dict) and r.get("propositions")), None)
+        if isinstance(anciennes, list):              # ancien format (propositions libres) : vérifiées ensuite par choisir
+            return [p for p in anciennes if isinstance(p, dict)], f"IA consultée : {len(anciennes)} propositions"
+        avis = [_numeros(r, n) for r in reponses]
+        valides = [a for a, _ in avis if a]
+        if not valides:
+            return [], f"IA consultée ({modele}) : réponses inutilisables"
+        raisons: dict[int, str] = {}
+        for _a, rs in avis:
+            for k, txt in rs.items():
+                raisons.setdefault(k, txt)
+        votees = voter(valides, combien=combien,
+                       prevision={k: prevision.get(candidats[k - 1]["hypothese"].ident, {}).get("net_pb") for k in range(1, n + 1)})
+        relue = poser(consigne_de_relecture(mesures, [(k, candidats[k - 1]) for k in votees], en_avant=en_avant),
+                      graine=1000 * len(mesures) + 99, temperature=0.2)
+        gardees, raisons_relues = _numeros(relue, n)
+        if relue is None or not isinstance(relue, dict):
+            finales, relecture = votees, "relecture impossible, vote gardé"
+        else:
+            finales = [k for k in votees if k in set(gardees)]
+            relecture = f"relecture : {len(votees) - len(finales)} retirée(s)"
+        propositions = [{**candidats[k - 1]["hypothese"].en_dict(), "pourquoi": raisons_relues.get(k) or raisons.get(k, "")}
+                        for k in finales]
+        taille = f", consigne {max(jetons)} jetons sur {CONTEXTE_IA}" if jetons else ""
+        return propositions, (f"IA consultée ({modele}, {VERSION_IA}) : {len(finales)} choix sur {n} candidates — "
+                              f"{AVIS} avis, vote, {relecture}{taille}")
+
+    if demander is not None:
+        return executer()
+    import labo_ia_locale as ia
+
+    place, raison = ia.place_suffisante()
+    if not place:
+        return [], f"IA non consultée : {raison}"
+    with ia.serveur_a_la_demande() as pret:
+        if not pret:
+            return [], "IA non consultée : serveur local injoignable"
+        modele = ia.meilleur_modele()
+        return executer()
+
+
+# ====================================================================================== un passage
+def _vivant(pid: Any) -> bool:
+    import psutil
+
+    try:
+        return isinstance(pid, int) and psutil.pid_exists(pid) and pid != os.getpid()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# 4/12/2026 : la mise à jour du magasin de barres a quitté le banc : elle est faite par le Certificateur (étape 3ter,
+# ``tools/coffre_derives.py``) — « Toutes les données du dépôt doivent passer par le certificateur » (Florent).
+
+
+def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: Mapping[str, np.ndarray],
+                     frais: Callable[[str], float], dire: Callable[[str], None]) -> int:
+    gelees = {str(x["ident"]): x for x in lignes if x.get("type") == "GEL"}
+    aujourd_hui = time.strftime("%Y-%m-%d")
+    deja = {str(x["ident"]) for x in lignes if x.get("type") == "EN_AVANT" and str(x.get("a", ""))[:10] == aujourd_hui}
+    a_juger = [B.Hypothese.depuis(g["hypothese"]) for i, g in gelees.items() if i not in deja]
+    a_juger = [h for h in a_juger if h is not None]
+    if not a_juger:
+        return 0
+    trades = trades_par_hypothese(a_juger, cache, frais)
+    for h in a_juger:
+        j = B.juger_en_avant(trades[h.ident], gel_jour=str(gelees[h.ident]["gel_jour"]))
+        ajouter(racine, {"type": "EN_AVANT", "ident": h.ident, "jugement": j})
+        dire(f"En avant — {h.en_clair()} → {j['verdict']} ({j['trades']} trades après le gel, net {_fr(j['net_moyen_pb'])} pb).")
+    return len(a_juger)
+
+
+def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
+            imposees: Sequence[B.Hypothese] = (), dire: Callable[[str], None] = print,
+            demander: Callable[..., dict[str, Any] | None] | None = None, maj_magasin: bool = True,
+            donnees: str = "auto") -> int:
+    """``donnees`` (4/12/2026) : « externe » = chercher sur l'historique Hyperliquid externe (dix mois), « alina » = sur
+    nos collectes, « auto » = l'externe tant qu'il est prêt et qu'il lui reste des hypothèses, sinon nos collectes. Le
+    jugement EN AVANT se fait toujours sur nos collectes."""
+    debut = time.monotonic()
+    verrou = racine / DOSSIER / VERROU
+    with contextlib.suppress(OSError, ValueError):
+        if _vivant(json.loads(verrou.read_text(encoding="utf-8")).get("pid")):
+            dire("Un autre passage du banc tourne déjà : je ne le double pas.")
+            return 2
+    _ecrire_atomique(verrou, json.dumps({"pid": os.getpid(), "depuis": _maintenant()}))
+    try:
+        # Le banc LIT le coffre : les barres et son cache y sont déposés par le Certificateur (étape 3ter).
+        if not (racine / DOSSIER_DU_CACHE / CACHE).is_file():
+            dire("Les barres du labo ne sont pas encore dans le coffre : le Certificateur les y déposera (étape 3ter). "
+                 "Rien à mesurer pour l'instant.")
+            return ATTENTE_DU_CERTIFICATEUR
+        cache, frais = charger_le_cache(racine), frais_des_marches(racine)
+        lignes = lire_le_registre(racine)
+        rejugees = juger_les_gelees(racine, lignes, cache, frais, dire)
+        toutes_les_mesures = list(mesures_du_registre(lignes).values())
+        if donnees == "auto":
+            import banc_externe
+
+            faites = sum(1 for m in toutes_les_mesures if m.get("donnees") == "externe")
+            donnees = ("externe" if banc_externe.externe_pret(racine) and faites < len(B.toutes_les_hypotheses())
+                       else "alina")
+        fournir = None
+        if donnees == "externe":
+            import banc_externe
+            import magasin_externe
+
+            demi = banc_externe.demi_ecarts(cache)
+            funding = magasin_externe.funding_horaire(racine)
+            jours = {u: banc_externe.jours_externes(racine, u, PART_DECOUVERTE) for u in B.UNIVERS}
+            dire(f"Données : historique externe Hyperliquid ({banc_externe.resume_des_demi_ecarts(demi)}, funding horaire réel "
+                 f"de {len(funding)} marchés) ; la preuve viendra de nos jours d'après le gel.")
+
+            def fournir() -> Iterable[B.Serie]:
+                return banc_externe.series_externes(racine, demi, funding)
+        else:
+            jours = {u: jours_du_cache(cache, u) for u in B.UNIVERS}
+        assez = {u for u, (dec, conf) in jours.items() if len(dec) >= 5 and len(conf) >= 3}
+        mesures = [m for m in toutes_les_mesures if (m.get("donnees") or "alina") == donnees]
+        if not assez:
+            dire("Trop peu de jours dans le magasin (" + ", ".join(f"{u} : {len(d)} + {len(c)}" for u, (d, c) in jours.items())
+                 + ") : rien à mesurer.")
+            return 0 if rejugees else 4
+        propositions, note = ([], "IA non consultée (désactivée)")
+        if ia and not imposees:
+            # 4/12/2026 : l'IA CHOISIT parmi des candidates valides et jamais mesurées (voir la section « l'IA »).
+            candidats = candidats_pour_l_ia(mesures, deja={m["ident"] for m in mesures}, univers_permis=assez,
+                                            graine=len(mesures))
+            propositions, note = propositions_de_l_ia(mesures, combien, demander=demander, racine=racine,
+                                                      en_avant=verdicts_en_avant_etablis(lignes), candidats=candidats)
+        dire(note + ".")
+        if imposees:
+            choix = [{"hypothese": h, "source": "imposee", "pourquoi": "demandée à la main"} for h in imposees
+                     if h.ident not in {m["ident"] for m in mesures}]
+        else:
+            meilleures = [B.Hypothese.depuis(m["hypothese"]) for m in sorted(
+                (m for m in mesures if m["bilan"]["decouverte"].get("borne_basse_pb") is not None),
+                key=lambda m: -float(m["bilan"]["decouverte"]["borne_basse_pb"]))[:3]]
+            parts, note_parts = parts_meritees(mesures)
+            dire(note_parts + ".")
+            choix = B.choisir(combien=combien, deja={m["ident"] for m in mesures}, propositions_ia=propositions,
+                              meilleures=[h for h in meilleures if h is not None], graine=len(mesures), univers_permis=assez,
+                              parts=parts)
+        if not choix:
+            dire("Ces hypothèses sont déjà mesurées (une seule mesure par hypothèse)." if imposees else
+                 "Toute la grammaire est mesurée : le banc ne fait plus que rejuger en avant les hypothèses gelées.")
+            return 0 if rejugees else 4
+        passage_n = 1 + sum(1 for x in lignes if x.get("type") == "PASSAGE")
+        ajouter(racine, {"type": "PASSAGE", "n": passage_n, "note_ia": note, "donnees": donnees, "jours": {
+            u: {"decouverte": [d[0], d[-1]], "confirmation": [c[0], c[-1]]} for u, (d, c) in jours.items() if u in assez}})
+        for c in choix:                    # écrits AVANT toute mesure : on sait d'où vient chaque essai
+            ajouter(racine, {"type": "CHOIX", "passage": passage_n, "ident": c["hypothese"].ident,
+                             "hypothese": c["hypothese"].en_dict(), "source": c["source"], "pourquoi": c["pourquoi"],
+                             **({"ia_version": VERSION_IA} if c["source"] == "ia" else {})})
+        n_avant = len(toutes_les_mesures)          # la correction compte TOUTES les mesures, quelles que soient les données
+        for k in range(0, len(choix), 4):
+            if time.monotonic() - debut > budget_s:
+                dire("Budget de temps du passage atteint : la suite au prochain passage.")
+                break
+            lot = choix[k:k + 4]
+            trades = trades_par_hypothese([c["hypothese"] for c in lot], cache, frais, fournir=fournir)
+            for c in lot:
+                h = c["hypothese"]
+                decouverte, confirmation = jours[h.univers]
+                n_avant += 1
+                b = B.bilan(trades[h.ident], jours_decouverte=decouverte, jours_confirmation=confirmation,
+                            hypotheses_mesurees=n_avant)
+                dollars = {p: B.dollars_par_jour(b[p]["net_moyen_pb"], trades_par_jour=b[p]["trades_par_jour"], duree_min=h.duree_min)
+                           for p in ("decouverte", "confirmation")}
+                ajouter(racine, {"type": "MESURE", "n": n_avant, "ident": h.ident, "hypothese": h.en_dict(), "en_clair": h.en_clair(),
+                                 "source": c["source"], "pourquoi": c["pourquoi"], "bilan": b, "dollars_par_jour_100": dollars,
+                                 "donnees": donnees})
+                if b["verdict"] == "RETENUE_POUR_L_AVANT":
+                    ajouter(racine, {"type": "GEL", "ident": h.ident, "hypothese": h.en_dict(), "gel_jour": confirmation[-1],
+                                     "bilan": b, "donnees": donnees})
+                    dire(f">>> GELÉE : « {h.en_clair()} » sera jugée seule sur les jours après le {confirmation[-1]}. "
+                         "Ce n'est pas encore une preuve.")
+                d, cf = b["decouverte"], b["confirmation"]
+                dire(f"Hypothèse n° {n_avant} ({SOURCES_EN_CLAIR.get(c['source'], c['source'])}"
+                     f"{', historique externe' if donnees == 'externe' else ''}) : {h.en_clair()}\n"
+                     f"    découverte {_fr(d['net_moyen_pb'])} pb par trade ({d['trades']} trades, du {decouverte[0]} au "
+                     f"{decouverte[-1]}), confirmation {_fr(cf['net_moyen_pb'])} pb par trade ({cf['trades']} trades) "
+                     f"→ {VERDICTS_EN_CLAIR.get(b['verdict'], b['verdict'])}")
+        return 0
+    finally:
+        with contextlib.suppress(OSError):
+            verrou.unlink()
+        with contextlib.suppress(Exception):
+            import registre_des_strategies
+
+            registre_des_strategies.ecrire(racine)
+
+
+def main(argv: list[str] | None = None) -> int:
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(description="Banc des hypothèses du labo (PAPER, recherche seulement).")
+    groupe = p.add_mutually_exclusive_group(required=True)
+    groupe.add_argument("--passage", action="store_true")
+    groupe.add_argument("--etat", action="store_true")
+    p.add_argument("--combien", type=int, default=COMBIEN)
+    p.add_argument("--budget-s", type=float, default=BUDGET_S)
+    p.add_argument("--sans-ia", action="store_true")
+    p.add_argument("--sans-mise-a-jour", action="store_true", help="ne pas lire le coffre (le cache du magasin suffit)")
+    args = p.parse_args(argv)
+    if args.etat:
+        lignes = lire_le_registre(RACINE)
+        mesures = mesures_du_registre(lignes)
+        print(f"{len(mesures)} hypothèses mesurées sur {len(B.toutes_les_hypotheses())} ; "
+              f"{sum(1 for x in lignes if x.get('type') == 'GEL')} gelée(s) ; registre : {DOSSIER / REGISTRE}")
+        return 0
+    return passage(RACINE, combien=args.combien, budget_s=args.budget_s, ia=not args.sans_ia,
+                   dire=lambda t: print(t, flush=True), maj_magasin=not args.sans_mise_a_jour)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

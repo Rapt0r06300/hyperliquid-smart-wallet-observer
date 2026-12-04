@@ -179,7 +179,9 @@ def test_la_prevision_vient_de_la_decouverte_et_dit_sur_combien_de_mesures_elle_
                  next(h for h in hs if h.sens == "suivre" and h not in mauvais)]
     p = O.prevoir(mesures, a_prevoir)
     assert p[a_prevoir[0].ident]["net_pb"] > p[a_prevoir[1].ident]["net_pb"]
-    assert p[a_prevoir[0].ident]["appui"] >= 40
+    d = a_prevoir[0].en_dict()
+    attendu = min(sum(1 for h in bons + mauvais if str(h.en_dict()[c]) == str(d[c])) for c in O.REGLAGES)
+    assert p[a_prevoir[0].ident]["appui"] == attendu, "appui = mesures du réglage le moins vu"
     assert O.prevoir([], a_prevoir)[a_prevoir[0].ident]["net_pb"] is None, "sans mesures : aucune prévision inventée"
 
 
