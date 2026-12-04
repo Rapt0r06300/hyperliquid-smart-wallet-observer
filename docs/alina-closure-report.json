@@ -5922,7 +5922,7 @@
     "market-e8-9-2026120311-v7"
   ],
   "campaign_resilience_status": "READY",
-  "canonical_spec_blob": "257f1ca042ca003eb76d6936f5f59300139859f9",
+  "canonical_spec_blob": "78ad3a5a083c3da1917ef075e8e96a7fd0abbf95",
   "copy_vault_coverage_receipt": {
     "digest": "747e55a88da6c24adc8f0c42ca168e9305dea88b7feb45fa41ee5e85a64b2141",
     "reconciliation": {
@@ -5944,8 +5944,7 @@
     "analysis_stage": null,
     "blockers": [
       "GLOBAL_UNIQUE_TRADE_COVERAGE_INCOMPLETE",
-      "GLOBAL_UNIQUE_TRADE_COUNT_UNAVAILABLE",
-      "REPLAY_COMPATIBILITY_CLASSIFICATION_INCOMPLETE"
+      "GLOBAL_UNIQUE_TRADE_COUNT_UNAVAILABLE"
     ],
     "cross_shard_overlap_trade_count": 0,
     "economic_proof": {
@@ -5965,7 +5964,7 @@
     "raw_trade_count": 60810654,
     "rejected_shard_count": 15052,
     "replay_compatible_shard_count": 1792577,
-    "replay_unclassified_candidate_count": 55,
+    "replay_unclassified_candidate_count": 0,
     "safe_shard_count": 1792577,
     "status": "NOT_ANALYSIS_ELIGIBLE",
     "trade_count_exact": true,
@@ -5979,7 +5978,7 @@
   },
   "dataset_health_digest": "8214110e2b48b24cc2681d209623d01ff4813fd30bd030fbd0587b459494ce05",
   "dataset_selection_id": null,
-  "dataset_v2_head": "69b40fa6d5789dca918460a060bd6d33cd990cfe",
+  "dataset_v2_head": "c17d1cfa7d5109ecdcbacac0ec16014fae8c16dd",
   "declared_spec_requirements": [],
   "environment_provenance": null,
   "event_intelligence_registry_digest": "1ed50070e34f8da2fa0504d0f10018bf68ab0908b88633680eee7bf13f8be05a",
@@ -6007,12 +6006,12 @@
     },
     {
       "id": "final-single-repository-closure",
-      "reason": "6 canonical closure blocker(s) remain",
+      "reason": "5 canonical closure blocker(s) remain",
       "state": "TODO"
     }
   ],
   "forward_status": "MORE_DATA",
-  "generated_at_utc": "2026-12-04T09:27:28.188947Z",
+  "generated_at_utc": "2026-12-04T23:24:01.119496Z",
   "global_closure_provenance": {
     "coverage": {},
     "dataset_v2_head": null,
@@ -6039,22 +6038,17 @@
     },
     {
       "id": "BLOCKER-04",
-      "reason": "SAFE to replay-compatible migration has 55 unclassified candidates",
-      "status": "UNRESOLVED"
-    },
-    {
-      "id": "BLOCKER-05",
       "reason": "fresh-runner two-segment resume proof is unavailable",
       "status": "UNRESOLVED"
     },
     {
-      "id": "BLOCKER-06",
+      "id": "BLOCKER-05",
       "reason": "analysis campaigns are not all terminal COMPLETE",
       "status": "UNRESOLVED"
     }
   ],
   "lead_lag_status": "DISABLED_BY_SCOPE",
-  "main_alina_head": "69b40fa6d5789dca918460a060bd6d33cd990cfe",
+  "main_alina_head": "c17d1cfa7d5109ecdcbacac0ec16014fae8c16dd",
   "modules": {
     "copy_vault": {
       "certificate_digest": null,
@@ -6079,18 +6073,17 @@
   "raw_record_count": 1471946309,
   "raw_trade_count": 60810654,
   "real_execution_reachable": false,
-  "receipt_digest": "0306b78b981ce3fa1bdf3bc36588fae5e75c4825a0d22505e6c37a958eda5d63",
+  "receipt_digest": "ab6da1c8eeabb30f76513af821e3ab293e4aeaa7708ee5bd42e9c2ff922f968d",
   "rejected_count": 15052,
   "remaining_blockers": [
     "current-epoch economic scoreboard evidence is invalid: CURRENT_SCOREBOARD_ACTIVE_SCOPE_INVALID",
     "dataset global closure evidence is invalid: GLOBAL_CLOSURE_RECEIPT_MISSING",
     "global unique trade count coverage is incomplete",
-    "SAFE to replay-compatible migration has 55 unclassified candidates",
     "fresh-runner two-segment resume proof is unavailable",
     "analysis campaigns are not all terminal COMPLETE"
   ],
   "replay_compatible_count": 1792577,
-  "replay_remaining_candidates": 55,
+  "replay_remaining_candidates": 0,
   "safe_count": 1792577,
   "schema_version": "alina.final_closure_receipt.v1",
   "scoreboard_artifact": null,
