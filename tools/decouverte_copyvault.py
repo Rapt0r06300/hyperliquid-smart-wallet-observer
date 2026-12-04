@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import functools
-import gzip
 import hashlib
 import inspect
 import json
@@ -38,6 +37,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (RACINE / "src", RACINE / "tools"):
@@ -248,7 +249,7 @@ def entrees_suivi(root: Path) -> dict[str, int]:
 
 def _lire_gz(shards: list[dict[str, Any]]):
     for item in shards:
-        with gzip.open(item["path"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as h:
             for ligne in h:
                 try:
                     r = json.loads(ligne)
@@ -334,7 +335,7 @@ def _fenetres_du_shard(root: Path, item: dict[str, Any]) -> dict[str, tuple[np.n
         if isinstance(brut, dict) and brut.get("schema") == FENETRES_VERSION and isinstance(brut.get("fenetres"), dict):
             return {v: (np.asarray(x[0], dtype=np.int64), np.asarray(x[1], dtype=np.int64))
                     for v, x in brut["fenetres"].items()}
-    with gzip.open(item["path"], "rt", encoding="utf-8") as h:
+    with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as h:
         fenetres = S.fenetres_depuis_lignes(json.loads(ligne) for ligne in h if "poll_window_start_ms" in ligne)
     chemin.parent.mkdir(parents=True, exist_ok=True)
     _ecrire_recu_cache(chemin, {"schema": FENETRES_VERSION, "sha256_shard": item["sha256"],

@@ -45,7 +45,7 @@ import marches_frais_reduits as frais  # noqa: E402
 SCHEMA = "hypersmart.retour_apres_mouvement.v1"
 PRE = "RETOUR_APRES_MOUVEMENT_PREENREGISTREMENT.json"
 RESULTAT = "RETOUR_APRES_MOUVEMENT_RESULTAT.json"
-LIGNES = "RETOUR_APRES_MOUVEMENT_LIGNES.jsonl.gz"
+LIGNES = "RETOUR_APRES_MOUVEMENT_LIGNES.jsonl.gz"  # zstd-ok: fichier de sortie de cet outil
 PRE_SEANCES = "RETOUR_PAR_SEANCE_PREENREGISTREMENT.json"
 RESULTAT_SEANCES = "RETOUR_PAR_SEANCE_RESULTAT.json"
 MINUTE_MS = 60_000

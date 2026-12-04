@@ -21,7 +21,6 @@ une empreinte vue deux fois désigne un doublon.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import os
@@ -30,6 +29,8 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
@@ -55,7 +56,7 @@ def _empreintes_d_un_shard(root: str, rel: str, famille: str, sortie: str) -> di
     morceaux = bytearray()
     lues = illisibles = 0
     try:
-        with gzip.open(Path(root) / rel, "rb") as g:
+        with ouvrir_lecture(Path(root) / rel, "rb") as g:
             for brut in g:
                 lues += 1
                 try:
@@ -85,7 +86,7 @@ def _contenu_d_un_shard(root: str, rel: str, sortie: str) -> dict[str, Any]:
 
     valeurs = []
     try:
-        with gzip.open(Path(root) / rel, "rb") as g:
+        with ouvrir_lecture(Path(root) / rel, "rb") as g:
             for brut in g:
                 valeurs.append(int.from_bytes(hashlib.blake2b(brut.rstrip(b"\r\n"), digest_size=8).digest(), "little"))
     except (OSError, EOFError) as exc:

@@ -99,6 +99,9 @@ def _en_ce_moment(etat: Mapping[str, Any], action: Mapping[str, Any]) -> str:
     if action["action"] == "PREPARER_CORPUS":
         return ("Je prépare un corpus neuf à partir du coffre (plusieurs heures, tranche par tranche ; ce qui est fait est "
                 "gardé si la fenêtre se ferme).")
+    if action["action"] == "BANC_DES_HYPOTHESES":
+        return ("Je cherche ailleurs : passage du banc des hypothèses (l'IA choisit les stratégies à mesurer ; chaque résultat "
+                "est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md et .csv).")
     return f"J'attends : {action.get('pourquoi')}."
 
 
@@ -182,7 +185,80 @@ def mesures_hors_moteur(racine: Path) -> list[str]:
                    f"{retenues} case{'s' if retenues > 1 else ''} sur {tests} à juger sur des jours neufs (rien n'est prouvé)")
         lignes.append(f"- Vendre le funding élevé des contrats d'actions, acheter le bas : {verdict}, "
                       f"le {_jour_ecrit({'ecrit_a': funding.get('mesure_le')})}.")
+    # 4/12/2026 : deux mesures pré-enregistrées, chacune avec son dossier et son format (cases « retenue(s) » ou non).
+    combinaisons = sorted((Path(racine) / "runtime").glob("labo_deux_phases_*/COMBINAISON_RESULTAT.json"))
+    continu = (Path(racine) / "runtime" / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits" / "cotation_continue"
+               / "COTATION_CONTINUE_RESULTAT.json")
+    for chemin, cle, titre in ((combinaisons[-1] if combinaisons else None, "bilans",
+                                "Combinaison des circonstances d'un signal de leader (modèle appris en marche avant)"),
+                               (continu, "resultats", "Ordre passif réajusté chaque seconde contre un mouvement rapide")):
+        resultat = _lire_json(chemin) if chemin is not None else None
+        if not isinstance(resultat, Mapping) or not isinstance(resultat.get(cle), Mapping) or not resultat[cle]:
+            continue
+        cases = [c for c in resultat[cle].values() if isinstance(c, Mapping)]
+        retenues = sum(1 for c in cases if c.get("retenue") is True or c.get("retenu") is True)
+        verdict = (f"réfutée (0 case sur {len(cases)})" if not retenues else
+                   f"{retenues} case{'s' if retenues > 1 else ''} sur {len(cases)} à juger sur des jours neufs (rien n'est prouvé)")
+        lignes.append(f"- {titre} : {verdict}, le {_jour_ecrit({'ecrit_a': resultat.get('mesure_le')})}.")
+    banc = _resume_du_banc(Path(racine))
+    if banc:
+        lignes.append(banc)
     return lignes
+
+
+#: 4/12/2026 : le banc des hypotheses (``tools/banc_des_hypotheses.py``) cherche quand le moteur a fini ; sa grammaire
+#: (1 440 hypotheses, puis 2 520 avec les familles lentes au funding compte).
+try:
+    from hl_observer.research.banc_hypotheses import toutes_les_hypotheses as _toutes
+
+    HYPOTHESES_DU_BANC = len(_toutes())
+except Exception:  # noqa: BLE001 - la page du labo s'ecrit meme si le module manque
+    HYPOTHESES_DU_BANC = 2520
+
+
+def _resume_du_banc(racine: Path) -> str | None:
+    """Une ligne : combien d'hypotheses le banc a mesurees, gelees, prometteuses en avant, la meilleure en confirmation
+    (dite « pas une preuve ») et ou tout est note. Rien tant que le banc n'a rien mesure."""
+    chemin = racine / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
+    try:
+        brutes = chemin.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    lignes = []
+    for brut in brutes:
+        try:
+            lignes.append(json.loads(brut))
+        except ValueError:
+            continue
+    mesures = {str(x.get("ident")) + ("@externe" if x.get("donnees") == "externe" else ""): x
+               for x in lignes if x.get("type") == "MESURE"}
+    externes = sum(1 for m in mesures.values() if m.get("donnees") == "externe")
+    if not mesures:
+        return None
+    gelees = {str(x.get("ident")) for x in lignes if x.get("type") == "GEL"}
+    avant = {str(x.get("ident")): (x.get("jugement") or {}).get("verdict") for x in lignes if x.get("type") == "EN_AVANT"}
+    prometteuses = sum(1 for v in avant.values() if v == "PROMETTEUSE_EN_AVANT")
+
+    def net(m: Mapping[str, Any], periode: str) -> float | None:
+        valeur = (((m.get("bilan") or {}).get(periode) or {}).get("net_moyen_pb"))
+        return float(valeur) if isinstance(valeur, (int, float)) else None
+
+    def fr(x: float) -> str:
+        return f"{x:+.2f}".rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
+
+    # La plus SOLIDE = le meilleur « plus mauvais des deux » : une hypothese positive sur une seule periode n'est pas
+    # « la meilleure » (4/12/2026 : la n° 1 faisait +39 pb en confirmation et −15 en decouverte).
+    notees = [m for m in mesures.values() if net(m, "decouverte") is not None and net(m, "confirmation") is not None]
+    texte = (f"- Banc des hypothèses (le labo cherche ailleurs quand le moteur a fini) : {len(mesures)} mesurées sur "
+             f"{HYPOTHESES_DU_BANC:,}".replace(",", " ")
+             + (f" (dont {externes} sur l'historique externe de dix mois)" if externes else "")
+             + f" ; {len(gelees)} gelée{'s' if len(gelees) > 1 else ''} ; "
+             f"{prometteuses} prometteuse{'s' if prometteuses > 1 else ''} en avant")
+    if notees:
+        m = max(notees, key=lambda x: min(net(x, "decouverte") or 0.0, net(x, "confirmation") or 0.0))
+        texte += (f" ; la plus solide sur les deux périodes : « {m.get('en_clair')} » découverte {fr(net(m, 'decouverte') or 0.0)} "
+                  f"pb, confirmation {fr(net(m, 'confirmation') or 0.0)} pb par trade (pas une preuve)")
+    return texte + ". Tout est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md (et .csv pour Excel)."
 
 
 def ce_que_le_cerveau_a_appris(racine: Path) -> list[str]:

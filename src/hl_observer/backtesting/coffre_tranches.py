@@ -37,6 +37,8 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 SCHEMA = "hypersmart.coffre_tranches.v1"
 
 #: Horloge qui DATE une ligne, par famille — **exactement la table du scelleur**
@@ -242,7 +244,7 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                 c["shards_refuses"].append({"shard": rel, "motif": "SHA_DIVERGENT"})
                 continue
         c["shards_lus"] += 1
-        ouvrir = gzip.open if chemin.suffix == ".gz" else open
+        ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
         try:
             with ouvrir(chemin, "rt", encoding="utf-8") as fh:
                 for brut in fh:

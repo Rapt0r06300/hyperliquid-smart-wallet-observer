@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import argparse
 import collections
-import gzip
 import json
 import sys
 from pathlib import Path
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
@@ -40,7 +41,7 @@ CHAMPS_DE_RECEPTION = frozenset({
 
 
 def _lignes(chemin: Path, limite: int):
-    ouvrir = gzip.open if chemin.suffix == ".gz" else open
+    ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
     with ouvrir(chemin, "rt", encoding="utf-8", errors="replace") as f:
         for i, ligne in enumerate(f):
             if i >= limite:

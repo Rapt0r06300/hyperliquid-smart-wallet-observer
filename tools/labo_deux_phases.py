@@ -65,6 +65,9 @@ from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
 #: En dessous, la phase 1 s'arrete entre deux tranches plutot que d'etouffer la machine.
 #: Une tranche non preparee se rattrape au prochain lancement ; un collecteur tue, non.
 RAM_LIBRE_MINIMALE_GO = 2.5
+#: 4/12/2026 (n° 308) : marque posee dans chaque tranche preparee SANS carnets L2 (`--sans-carnets`). Ces tranches ne
+#: servent qu'aux juges en avant qui lisent les signaux seuls (prix tires des bougies du coffre) ; le moteur les refuse.
+MARQUE_SANS_CARNETS = "SANS_CARNETS.json"
 
 
 def _memoire_libre_go() -> float | None:
@@ -154,7 +157,7 @@ def _nombre(valeur: Any) -> float | None:
 
 def phase_1(
     workspace: Path, tranches: list[tuple[int, int]], sortie: Path, *, reprendre: bool = True,
-    min_notionnel: float | None = None, premier_rang: int = 1,
+    min_notionnel: float | None = None, premier_rang: int = 1, sans_carnets: bool = False,
 ) -> dict[str, Any]:
     """Prepare chaque tranche sur disque. Reprend ou elle s'est arretee.
 
@@ -269,9 +272,15 @@ def phase_1(
         instants: dict[str, list[int]] = {}
         for ordre in metaordres:
             instants.setdefault(str(ordre["coin"]), []).append(int(ordre["signal_ts_ms"]))
-        carnets, carnets_audit = carnets_du_coffre(
-            workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
-            instants_par_coin=instants)
+        if sans_carnets:
+            # 4/12/2026 (n° 308) : les juges « gros ordres 8 h » ne lisent que les signaux. Sauter les carnets L2, la
+            # partie lourde, rend leur dossier assez leger pour etre prolonge chaque jour sur 90 jours.
+            carnets, carnets_audit = {}, {"status": "SANS_CARNETS", "lignes_lues": 0, "carnets_gardes": 0,
+                                          "coins_avec_carnets": 0}
+        else:
+            carnets, carnets_audit = carnets_du_coffre(
+                workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
+                instants_par_coin=instants)
         if carnets_audit.get("status") == "COFFRE_ABSENT":
             # Repli explicite, jamais silencieux : on DIT d'ou viennent les carnets.
             print(f"        [REPLI] coffre absent -> rubans locaux ({carnets_audit['chemin']})")
@@ -285,6 +294,11 @@ def phase_1(
         manifeste = preparer_tranche(
             metaordres=metaordres, carnets=carnets, sortie=dossier,
             tranche=(debut, fin), identite=nom)
+        if sans_carnets:
+            (dossier / MARQUE_SANS_CARNETS).write_text(json.dumps({
+                "schema": "hypersmart.tranche_sans_carnets.v1", "tranche": [debut, fin],
+                "pourquoi": "signaux seuls, pour les juges en avant ; aucun carnet L2 lu : le moteur refuse ce corpus",
+                "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n", encoding="utf-8")
         audit = manifeste["audit_carnets"]
         # L'ALLEGEMENT REEL SE MESURE SUR LES LIGNES LUES AU COFFRE, pas sur `carnets_vus` :
         # `carnets_utiles` ne voit que des carnets DEJA filtres en flux, donc elle en ecarte
@@ -491,6 +505,8 @@ def main(argv: list[str] | None = None) -> int:
                          help="poursuit la recherche jusqu'a un verdict, lot apres lot")
     parseur.add_argument("--min-notionnel", type=float, default=None,
                          help="notionnel minimum du leader, applique DES la phase 1")
+    parseur.add_argument("--sans-carnets", action="store_true",
+                         help="phase 1 : signaux seuls, sans carnets L2 (dossier des juges en avant ; le moteur le refuse)")
     parseur.add_argument("--sans-reprise", action="store_true",
                          help="refait les tranches deja preparees")
     parseur.add_argument("--rangs", default="",
@@ -584,7 +600,8 @@ def _conduire(args: argparse.Namespace) -> int:
             return 2
         print(f"=== PHASE 1 : preparer {len(tranches)} tranche(s) -> {sortie} ===")
         bilan = phase_1(workspace, tranches, sortie, reprendre=not args.sans_reprise,
-                        min_notionnel=args.min_notionnel, premier_rang=premier_rang)
+                        min_notionnel=args.min_notionnel, premier_rang=premier_rang,
+                        **({"sans_carnets": True} if args.sans_carnets else {}))
         allegement = bilan["allegement"]
         print(f"=== PHASE 1 terminee : {bilan['tranches_preparees']} preparee(s), "
               f"{bilan['tranches_deja_faites']} deja faite(s) ===")
@@ -599,6 +616,13 @@ def _conduire(args: argparse.Namespace) -> int:
             return 3       # 1/12/2026 : meme pour « --phase 1 » seule. Rendre 0 ici fabriquait un succes ; le lanceur reprend sur 3.
 
     if args.phase in ("2", "tout"):
+        sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
+        if sans_carnets:
+            # 4/12/2026 (n° 308) : sans carnets, aucun signal n'est executable ; explorer ce corpus rendrait « rien ne
+            # marche » pour une raison de preparation, pas de marche.
+            print(f"[REFUS] {sortie} porte {len(sans_carnets)} tranche(s) preparee(s) sans carnets (ex. {sans_carnets[0]}) :")
+            print("        ce dossier sert aux juges en avant (signaux seuls), jamais au moteur.")
+            return 2
         # LE MANIFESTE DOIT DECRIRE LE CORPUS QU'ON EXPLORE (1/12/2026). Avec `--espace`, celui de CE corpus est ecrit
         # dans le dossier du rejeu et le moteur y travaille : le manifeste de la racine, suivi par Git, n'est pas touche.
         espace = (args.espace or workspace).resolve()

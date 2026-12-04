@@ -175,6 +175,9 @@ def main() -> int:
         "shortlist_limit": args.shortlist,
         "seed": args.seed,
         "source_inputs": source_inputs_after,
+        "data_availability_status": "NOT_CHECKED",
+        "physical_data_verified": False,
+        "data_feasibility_basis": "CATALOG_PRIOR_UNVERIFIED",
         "retest_evidence_status": (
             "UNVERIFIED_ASSERTION" if args.retest_evidence else "NONE"
         ),

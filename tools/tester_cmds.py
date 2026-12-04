@@ -119,6 +119,9 @@ ENV_NO_PAUSE = {
     # rendu intestable par l outil cense le tester.
     "CV_NO_OPEN": "1",
     "CV_NO_PAUSE": "1", "HYPERSMART_PUSH_NO_PAUSE": "1",
+    # 4/12/2026 : le Certificateur publie le code puis lance AlinaSync (étape 1bis). Le harnais lance vraiment
+    # « Certificateur Coffre Fort.cmd --data » : il ne doit JAMAIS publier (POUSSER_GITHUB est rangé « danger »).
+    "CV_SANS_PUBLICATION": "1",
     "ALINA_QUANT_NO_PAUSE": "1", "HYPERSMART_NO_PAUSE": "1",
     "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
     "PYTHONWARNINGS": "always",   # montre TOUS les warnings python (Deprecation incluses)

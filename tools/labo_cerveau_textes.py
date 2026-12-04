@@ -185,10 +185,15 @@ def consigne_pour_l_ia(lecons: Mapping[str, Mapping[str, Any]], noms: Sequence[s
 
 
 #: Le format de la lecon que l'IA s'ecrit a elle-meme apres un lot.
-SCHEMA_DE_LA_LECON = {"type": "object", "required": ["lecon"], "properties": {"lecon": {"type": "string"}}}
+#: 4/12/2026 (n° 329) : la leçon vient avec ses AFFIRMATIONS (réglage, valeur préférée), que le labo vérifie.
+SCHEMA_DE_LA_LECON = {"type": "object", "required": ["lecon", "affirmations"], "properties": {
+    "lecon": {"type": "string"},
+    "affirmations": {"type": "array", "items": {"type": "object", "required": ["reglage", "valeur"], "properties": {
+        "reglage": {"type": "string"}, "valeur": {"type": ["number", "string"]}}}}}}
 
 
-def consigne_de_bilan_pour_l_ia(verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+def consigne_de_bilan_pour_l_ia(verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
+                               mesures: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, str]]:
     """Apres un lot : l'IA relit le verdict de SES propositions et s'ecrit une lecon courte pour la suite."""
     lignes = ["TES PROPOSITIONS DE CE LOT ET LEUR RÉSULTAT MESURÉ (bonne = dans le meilleur quart du lot) :"]
     for passee in verdicts:
@@ -198,8 +203,17 @@ def consigne_de_bilan_pour_l_ia(verdicts: Sequence[Mapping[str, Any]], meilleurs
         lignes += ["", "LES MEILLEURS ESSAIS DU LABO, du meilleur au moins bon (tous choix confondus) :"]
         lignes += [f"{rang}. " + ", ".join(f"{nom}={valeur}" for nom, valeur in essai.items())
                    for rang, essai in enumerate(meilleurs, start=1)]
+    nets = [(nom, m) for nom, m in (mesures or {}).items() if m.get("net")]
+    if nets:
+        lignes += ["", "CE QUE LE LABO A MESURÉ (effets nets, au-dessus du bruit ; résultat médian par trade, en pb) :"]
+        for nom, m in nets:
+            bon, pire = m["groupes"][m["meilleur"]], m["groupes"][m["pire"]]
+            lignes.append(f"- {LIBELLES.get(nom, nom)} ({nom}) : perd le MOINS avec {bon['valeurs']} ({bon['mediane']:.1f}), "
+                          f"le PLUS avec {pire['valeurs']} ({pire['mediane']:.1f})")
     lignes += ["", "Écris UNE leçon courte (une phrase) que tu veux te rappeler pour tes prochaines propositions : ce qui "
-               "distingue tes bonnes propositions des mauvaises, ou ce que les meilleurs essais ont et que les tiennes n'avaient pas."]
+               "distingue tes bonnes propositions des mauvaises, ou ce que les meilleurs essais ont et que les tiennes n'avaient pas.",
+               "Puis, dans « affirmations », chaque réglage dont parle ta leçon avec la valeur que tu préfères (une valeur de son "
+               "domaine). Le laboratoire vérifie chaque affirmation contre SES MESURES : une leçon contraire aux mesures est rejetée."]
     return [
         {"role": "system", "content": (
             "Tu aides un laboratoire de trading SUR PAPIER (aucun ordre réel). Tu as proposé des réglages ; le laboratoire les a "
@@ -268,15 +282,22 @@ def entree_du_carnet(bilan: Mapping[str, Any], lecons: Mapping[str, Mapping[str,
     if rien:
         lignes.append("- **Ce qui ne produit rien** : " + " ; ".join(rien[:6]) + ".")
     if ia.get("etat") == "OK":
-        lignes.append(f"- **L'IA locale** ({ia.get('modele')}) : {ia.get('retenues', 0)} propositions essayées, "
+        exactes = ia.get("exactes")
+        telles = "" if exactes is None else (f" ({exactes} telles quelles, les autres sur le point le plus proche de la "
+                                              f"suite du moteur)" if exactes < int(ia.get("retenues") or 0) else " (toutes telles quelles)")
+        lignes.append(f"- **L'IA locale** ({ia.get('modele')}) : {ia.get('retenues', 0)} propositions essayées{telles}, "
                       f"{ia.get('refusees', 0)} refusées car hors du domaine, {ia.get('contraires', 0)} écartées par le labo car "
                       f"contraires à ce qu'il a déjà mesuré, réponse en {_fr(float(ia.get('duree_s') or 0), 0)} s. "
                       f"Son idée (ses mots, non vérifiés) : « {ia.get('idee') or 'non dite'} ».")
     elif ia:
         lignes.append(f"- **L'IA locale** : pas de proposition pour ce lot ({ia.get('etat')}) ; le lot s'est fait sans elle.")
     if bilan.get("ia_lecon"):
-        lignes.append(f"- **L'IA a noté pour elle-même** (ses mots, non vérifiés ; elle les relira avant ses prochaines propositions) : "
-                      f"« {bilan['ia_lecon']} ».")
+        lignes.append(f"- **L'IA a noté pour elle-même** (ses mots ; depuis le 4/12, gardés seulement si le labo les a vérifiés "
+                      f"contre ses mesures ; elle les relira avant ses prochaines propositions) : « {bilan['ia_lecon']} ».")
+    if bilan.get("ia_lecon_rejetee"):
+        rejet = bilan["ia_lecon_rejetee"]
+        lignes.append(f"- **Leçon de l'IA REJETÉE par le labo** ({rejet.get('raison')}) : « {rejet.get('lecon')} ». "
+                      "Elle n'est pas gardée ; l'IA lira ce rejet avant ses prochaines propositions.")
     positif = bilan.get("meilleur_pb") is not None and bilan["meilleur_pb"] > 0
     lignes.append("- **Niveau de preuve** : " + (
         "un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore "

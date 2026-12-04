@@ -40,9 +40,9 @@ def _rubans_presents(root: Path) -> dict[str, dict[str, int]]:
             continue
         for fichier in dossier.iterdir():
             nom = fichier.name
-            if not fichier.is_file() or not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):
+            if not fichier.is_file() or not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):  # zstd-ok: sources des collecteurs
                 continue
-            logique = nom[:-3] if nom.endswith(".gz") else nom
+            logique = nom[:-3] if nom.endswith(".gz") else nom  # zstd-ok: sources des collecteurs
             for connu in R.flux_par_fichier():          # rotation horodatée -> nom du ruban actif
                 tronc = connu[:-6]
                 if logique.startswith(tronc + "_") and logique[len(tronc) + 1:-6].isdigit():
@@ -65,7 +65,7 @@ def _coffre(root: Path) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, 
         famille = str(shard.get("famille"))
         for table, cle in ((par_famille, famille),
                            (par_ruban, Path(str(shard.get("shard"))).name.split("__", 1)[-1].split("__")[0]
-                            .replace(".jsonl.gz", ""))):
+                            .removesuffix(".jsonl.gz").removesuffix(".jsonl.zst"))):  # zstd-ok: fragment gzip ou déjà converti en zstd
             ligne = table.setdefault(cle, {"shards": 0, "lignes": 0})
             ligne["shards"] += 1
             ligne["lignes"] += int(shard.get("deposes") or 0)

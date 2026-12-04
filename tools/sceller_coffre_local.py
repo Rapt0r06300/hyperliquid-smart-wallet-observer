@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import gzip
 import hashlib
 import io
@@ -39,6 +40,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
+
+from hl_observer.datasets.estimation_reste import EstimateurReste
+from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, lister_rubans, ouvrir_lecture
+from hl_observer.ops import remplacement_patient
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -302,17 +307,17 @@ def _ts_primaire(record: dict[str, Any], famille: str) -> int | None:
     les nouveaux lots porteront la vraie date, et un reindexage explicite serait necessaire pour
     les anciens.
     """
-    if famille == "candle":
+    if famille in ("candle", "candle_comptant"):        # 4/12/2026 : bougies du comptant, datées comme les autres
         return record.get("open_ts_ms")
     if famille == FAMILLE_BOOK_L2:
         return record.get("exchange_ts_ms")
-    if famille == FAMILLE_BBO:
+    if famille in (FAMILLE_BBO, "bbo_comptant"):          # 4/12/2026 : cotations du comptant, datées pareil
         return record.get("recv_wall_ts_ms")
     if famille == FAMILLE_VENUE:
         return record.get("snapshot_ts_ms")
     if famille == FAMILLE_POSITION:
         return record.get("received_at_ms")
-    if famille == FAMILLE_TRADES:
+    if famille in (FAMILLE_TRADES, "trades_comptant"):    # 4/12/2026 : transactions du comptant
         return record.get("exchange_ts_ms") or record.get("received_at_ms")
     return record.get("ts_ms")
 
@@ -334,7 +339,7 @@ def _sha256_contenu_source(path: Path, *, progression: Callable[[int], None] | N
     tout le ruban.
     """
     h = hashlib.sha256()
-    ouvrir = gzip.open if path.suffix == ".gz" else open
+    ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
     lus = 0
     with ouvrir(path, "rb") as handle:
         while True:
@@ -417,9 +422,9 @@ def _lire_lignes(path: Path, *, debut: int = 0, fin: int | None = None,
                 pass
             dernier_lus, derniere_publication = lus, time.monotonic()
 
-    if path.suffix == ".gz":
+    if path.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
         # archive tournante : flux décompressé, complet (aucune ligne en cours d'écriture)
-        with gzip.open(path, "rb") as handle:
+        with ouvrir_lecture(path, "rb") as handle:
             if debut > 0:
                 handle.seek(debut)
             yield from decoder(handle)
@@ -435,7 +440,7 @@ def _sha256_prefixe(path: Path, octets: int, *, progression: Callable[[int], Non
     h = hashlib.sha256()
     restant = max(0, int(octets))
     lus = 0
-    ouvrir = gzip.open if path.suffix == ".gz" else open   # .gz : préfixe du flux décompressé
+    ouvrir = ouvrir_lecture   # gzip ou zstd : préfixe du flux décompressé ; clair : le fichier lui-même
     with ouvrir(path, "rb") as handle:
         while restant > 0:
             bloc = handle.read(min(4 * 1024 * 1024, restant))
@@ -475,7 +480,7 @@ def _tronc(nom: str) -> str:
     ``micro_bbo_1794306635046325200.jsonl.gz`` et ``micro_bbo.jsonl`` sont le même ruban :
     le second devient le premier quand le collecteur le fait tourner."""
     base = str(nom).replace(chr(92), "/").rsplit("/", 1)[-1]
-    if base.endswith(".gz"):
+    if base.endswith(".gz"):  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
         base = base[:-3]
     if base.endswith(".jsonl"):
         base = base[:-6]
@@ -510,7 +515,7 @@ def _reprise_append_only(source: Path, fin: int | None, etat: dict[str, Any], *,
     nouveaux. Sans préfixe reconnu (fichier réécrit, nouvelle session) on rescelle tout :
     jamais de donnée sautée sur une simple supposition."""
     candidats = [c for c in _prefixes_connus(source, etat, version) if fin is None or c[0] <= fin]
-    if source.suffix == ".gz":
+    if source.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
         # 23/11/2026 -- ARCHIVE : sa longueur decompressee est connue sans la decompresser (index d'une archive par
         # blocs, sinon champ ISIZE du gzip). Avant, les 5 prefixes les PLUS LONGS etaient essayes a l'aveugle : un
         # prefixe plus long que l'archive faisait planter le hash (« source raccourcie »), et le bon prefixe -- de
@@ -582,7 +587,7 @@ def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja
             continue
         faits.add(s.get("shard"))
         try:
-            with gzip.open(coffre.parents[1] / s["shard"], "rb") as g:
+            with ouvrir_lecture(coffre.parents[1] / s["shard"], "rb") as g:
                 for ligne in g:
                     deja_vus.add(empreinte_contenu(ligne.rstrip(b"\r\n")))
                     n += 1
@@ -624,11 +629,23 @@ def _lire_json(path: Path) -> Any:
         return None
 
 
+#: 4/12/2026 — LA cause des passages morts en code 1 (2/12 20:03, 4/12 06:07 et 07:34, trace écrite à 07:34:18) :
+#: « Accès refusé » au renommage LOCAL_INDEX.json.partial -> LOCAL_INDEX.json. Sous Windows, un fichier qu'un autre
+#: programme lit (le labo relit cet index de 34 Mo à chaque tranche ; l'antivirus) ne peut pas être remplacé à cet
+#: instant. On réessaie, jusqu'à ~1 min, au lieu d'arrêter tout le passage.
+ESSAIS_DE_REMPLACEMENT = 25
+
+
+def _remplacer_avec_patience(source: Any, cible: Any) -> None:
+    """``os.replace``, réessayé tant qu'un lecteur tient la cible ; l'erreur d'origine si cela dure (~1 min)."""
+    remplacement_patient.remplacer(source, cible, essais=ESSAIS_DE_REMPLACEMENT, dormir=time.sleep)
+
+
 def _ecrire_json_atomique(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".partial")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _remplacer_avec_patience(tmp, path)
 
 
 def _etat_source(path: Path) -> dict[str, Any]:
@@ -655,7 +672,7 @@ def sceller_fichier(
     stats = StatsCertif()
     rel_src = source.relative_to(coffre.parents[1]) if coffre.parents[1] in source.parents else source.name
     base = _base_shard(source, coffre.parents[1])
-    shard_rel = COFFRE_RELDIR / "local" / "shards" / famille / f"{batch_id}__{base}.jsonl.gz"
+    shard_rel = COFFRE_RELDIR / "local" / "shards" / famille / f"{batch_id}__{base}.jsonl.gz"  # zstd-ok: écrit un fragment gzip, converti ensuite par l'étape zstd
     quar_rel = COFFRE_RELDIR / "quarantine" / batch_id / f"{famille}__{base}.jsonl"
     shard_abs = coffre.parents[1] / shard_rel
     quar_abs = coffre.parents[1] / quar_rel
@@ -671,7 +688,7 @@ def sceller_fichier(
     ts_max: int | None = None
     quar_handle = None
     ecrits = 0
-    if source.suffix == ".gz":
+    if source.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
         longueur, exacte = _longueur_claire(source)
         total_logique = longueur if exacte else None
     else:
@@ -751,7 +768,7 @@ def sceller_fichier(
             if expected_source_sha256 is not None:
                 if source_snapshot_octets is None:
                     raise ValueError("source_snapshot_octets manquant")
-                if source.suffix == ".gz":
+                if source.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                     def progresser_hash_final(lus: int) -> None:
                         if progression_cb is not None:
                             progression_cb("VÉRIFICATION FINALE", lus, total_logique, None)
@@ -776,7 +793,7 @@ def sceller_fichier(
             quar_handle.close()
 
     if ecrits:
-        os.replace(shard_abs, shard_final)   # publication atomique du shard complet
+        _remplacer_avec_patience(shard_abs, shard_final)   # publication atomique du shard complet (4/12 : patiente)
         shard_abs = shard_final
     if ecrits == 0:
         # rien de déposable : retire le shard vide, garde la quarantaine + stats.
@@ -878,13 +895,13 @@ def collecter_fichiers(root: Path, *, tout: bool, log=None,
                         vus_entrees += 1
                         battre()
                 entrees += sorted(locales,
-                                  key=lambda e: (_tronc(e.name), not e.name.endswith(".gz"), e.name))
+                                  key=lambda e: (_tronc(e.name), not e.name.endswith(".gz"), e.name))  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
             except OSError:
                 continue
         for p in entrees:
             try:
                 nom = p.name
-                if not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):
+                if not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                     continue
                 if not p.is_file() or p.stat().st_size == 0:
                     continue
@@ -933,7 +950,7 @@ def collecter_fichiers(root: Path, *, tout: bool, log=None,
                     if not e.is_file(follow_symlinks=False):
                         continue
                     nom = e.name
-                    if not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):
+                    if not (nom.endswith(".jsonl") or nom.endswith(".jsonl.gz")):  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                         continue
                     info = detecter_famille(nom)
                     if info is None:
@@ -962,7 +979,7 @@ def _classer(path: Path) -> tuple[str, str] | None:
 
 
 def _est_ruban(path: Path) -> bool:
-    return path.name.endswith(".jsonl") or path.name.endswith(".jsonl.gz")
+    return path.name.endswith(".jsonl") or path.name.endswith(".jsonl.gz")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
 
 
 def collecter_archives(root: Path) -> list[tuple[Path, str, str]]:
@@ -1029,7 +1046,7 @@ def _base_shard(source: Path, racine: Path) -> str:
     ailleurs — session archivée, scan ``--tout`` — reçoit une empreinte de son chemin : dix
     sessions archivées contiennent chacune un ``bbo_tape.jsonl``, et sans cette empreinte
     leurs shards porteraient le même nom dans un même lot et s'écraseraient l'un l'autre."""
-    base = source.name.replace(".gz", "").replace(".jsonl", "")
+    base = source.name.replace(".gz", "").replace(".jsonl", "")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
     if source.parent in [racine / d for d in DOSSIERS_COLLECTE]:
         return base
     try:
@@ -1067,17 +1084,19 @@ def _precharger_identites(
     deja_vus: "EnsembleDIdentites | set",
 ) -> int:
     """Identités déjà déposées pour ce ruban dans ``lots`` -> ``deja_vus`` (aucun doublon à la reprise)."""
-    nu = source.name.replace(".gz", "").replace(".jsonl", "")
+    nu = source.name.replace(".gz", "").replace(".jsonl", "")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
     noms = {nu, _base_shard(source, coffre.parents[1])}
     charges = 0
     for lot in lots:
         for base in sorted(noms):
-            shard = coffre / "local" / "shards" / famille / f"{lot}__{base}.jsonl.gz"
-            if shard.is_file():
+            # 4/12/2026 : le fragment peut avoir été converti en zstd par l'étape zstd du Certificateur.
+            shard = next((p for p in (coffre / "local" / "shards" / famille / f"{lot}__{base}{suffixe}"
+                                      for suffixe in SUFFIXES_RUBANS) if p.is_file()), None)
+            if shard is not None:
                 break
         else:
             continue
-        with gzip.open(shard, "rt", encoding="utf-8") as handle:
+        with ouvrir_lecture(shard, "rt", encoding="utf-8") as handle:
             for ligne in handle:
                 try:
                     deja_vus.add(identite(json.loads(ligne), famille))
@@ -1094,18 +1113,19 @@ def _precharger_identites_du_ruban(
 
     Sert quand c'est l'IDENTITÉ qui a été corrigée : le lot d'origine d'une session archivée n'est
     pas toujours retrouvable, et une ligne déjà au coffre ne doit jamais y entrer deux fois."""
-    nu = source.name.replace(".gz", "").replace(".jsonl", "")
+    nu = source.name.replace(".gz", "").replace(".jsonl", "")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
     if (famille, nu) in deja_faits:
         return 0
     deja_faits.add((famille, nu))
     charges = 0
     dossier = coffre / "local" / "shards" / famille
-    for shard in sorted(dossier.glob(f"*__{nu}*.jsonl.gz")) if dossier.is_dir() else ():
+    # 4/12/2026 : gzip ET zstd (un fragment converti par l'étape zstd garde son tronc) ; même ordre qu'avant.
+    for shard in (p for p in lister_rubans(dossier) if fnmatch.fnmatch(p.name, f"*__{nu}*")):
         reste = shard.name.split("__", 1)[1][len(nu):]
-        if not (reste == ".jsonl.gz" or reste.startswith("__")):
+        if not (reste in SUFFIXES_RUBANS or reste.startswith("__")):
             continue                                   # un autre ruban dont le nom commence pareil
         try:
-            with gzip.open(shard, "rt", encoding="utf-8") as handle:
+            with ouvrir_lecture(shard, "rt", encoding="utf-8") as handle:
                 for ligne in handle:
                     try:
                         deja_vus.add(identite(json.loads(ligne), famille))
@@ -1349,12 +1369,17 @@ def _statut_index_local_a_reconcilier(rapport: dict[str, Any] | None) -> str | N
 
 def _code_final_certification(anomalies: list[dict[str, Any]],
                               rapport: dict[str, Any] | None) -> int:
-    """0 means all required proofs current; 4 integrity issue; 5 stale/unproven AlinaSync."""
+    """0 means all required proofs current; 4 integrity issue; 5 stale/unproven AlinaSync.
+
+    4/12/2026 : le défaut le plus GRAVE passe en premier. Avant, un reçu AlinaSync périmé (5) était rendu avant le
+    contrôle d'intégrité du coffre LOCAL et pouvait cacher un code 4. Désormais 5 veut dire « LOCAL vérifié et sain,
+    seul le reçu AlinaSync est à actualiser » : le Certificateur peut alors compresser (3bis) et déposer les données
+    dérivées (3ter), qui ne touchent que le coffre LOCAL."""
+    if _statut_index_local_a_reconcilier(rapport) is not None or anomalies:
+        return 4
     if _statut_alinasync_a_actualiser(rapport) is not None:
         return 5
-    if _statut_index_local_a_reconcilier(rapport) is not None:
-        return 4
-    return 4 if anomalies else 0
+    return 0
 
 
 def _finaliser_certification(root: Path, anomalies: list[dict[str, Any]],
@@ -1624,6 +1649,24 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             except OSError:
                 pass
         total_octets = total_octets or 1
+        # 4/12/2026 (n° 294) : « reste ~X » faux d'un facteur ~100 — les fichiers inchangés, passés en un instant,
+        # gonflaient la vitesse. Ils sont classés d'avance (taille et date égales au registre), sans rien lire, et
+        # seule la vitesse du VRAI travail est extrapolée (``estimation_reste``). Affichage seulement.
+        tailles_estimees: dict[str, int] = {}
+        sautes_prevus: set[str] = set()
+        for f, _, _ in fichiers:
+            try:
+                etat_f = _etat_source(f)
+            except OSError:
+                continue
+            cle_f = str(f.relative_to(root)) if root in f.parents else str(f)
+            tailles_estimees[cle_f] = int(etat_f["taille"])
+            ancien_f = etat.get(cle_f)
+            if (isinstance(ancien_f, dict) and ancien_f.get("taille") == etat_f["taille"]
+                    and ancien_f.get("mtime_ms") == etat_f["mtime_ms"]
+                    and int(ancien_f.get("certif_version", 1)) >= version_certificateur(f.name)):
+                sautes_prevus.add(cle_f)
+        estimateur = EstimateurReste(tailles_estimees, probablement_sautes=sautes_prevus)
         n = len(fichiers)
         _log(log, f"   -> {n} fichier(s) a certifier, {total_octets / 1048576:.1f} Mo a examiner.")
         _log(log, "")
@@ -1655,22 +1698,24 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             # --now-ms reste une horloge fixe injectable pour les tests/replays.
             source_cutoff_ms = args.now_ms if args.now_ms else int(time.time() * 1000)
             taille = src_etat["taille"]
-            if source.suffix == ".gz":
+            if source.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                 taille_logique, exacte = _longueur_claire(source)
                 total_logique = taille_logique if exacte else None
             else:
                 total_logique = taille
             pct = faits_octets / total_octets * 100
             ecoule = time.monotonic() - t0
-            eta = (ecoule * (total_octets - faits_octets) / faits_octets) if faits_octets else 0
-            tete = f"[{pct:4.0f}% | {i}/{n} | reste ~{_fmt_duree(eta)}]"
+            estimateur.fichier_commence(str(source.relative_to(root)) if root in source.parents else str(source),
+                                        ecoule_s=ecoule)
+            eta = estimateur.reste_s(ecoule_s=ecoule)
+            tete = f"[{pct:4.0f}% | {i}/{n} | reste " + (f"~{_fmt_duree(eta)}]" if eta is not None else "a estimer]")
             _log(log, f"{tete} {source.name}  ({taille / 1048576:.1f} Mo)")
             _ecrire_statut(root, active=True, stage="CERTIFICATION", i=i, n=n,
                            fichier=source.name, pct=round(pct, 1), pct_confirme=round(pct, 1),
                            pct_estime=round(pct, 1), octets_estimes_faits=faits_octets,
                            octets_faits=faits_octets, octets_total=total_octets,
-                           eta_s=round(eta, 1) if faits_octets else None,
-                           eta_updated_ms=int(time.time() * 1000) if faits_octets else None,
+                           eta_s=round(eta, 1) if eta is not None else None,
+                           eta_updated_ms=int(time.time() * 1000) if eta is not None else None,
                            progression_ms=int(time.time() * 1000), batch_id=batch_id,
                            fichier_phase="PREPARATION", fichier_octets_lus=0,
                            fichier_octets_total=total_logique, fichier_pct=0.0,
@@ -1690,7 +1735,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             cle_src = str(source.relative_to(root)) if root in source.parents else str(source)
             # Le hash et la lecture portent sur le même préfixe d'un ruban vivant.
             sha_src = (_sha256_contenu_source(source, progression=progression_hash_source)
-                       if source.suffix == ".gz"
+                       if source.suffix == ".gz"  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                        else _sha256_prefixe(source, taille, progression=progression_hash_source))
             ancien = etat.get(cle_src)
             version = version_certificateur(source.name)
@@ -1719,7 +1764,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 # ``fin`` fige la lecture à la taille observée maintenant ; ``frontiere`` (dernier
                 # saut de ligne) borne le préfixe réputé scellé : une ligne finale encore en
                 # cours d'écriture sera relue complète au prochain passage.
-                if source.suffix != ".gz":
+                if source.suffix != ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                     fin = taille
                     frontiere = _fin_derniere_ligne(source, taille)
                     if "archive" in source.parts:
@@ -1769,7 +1814,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 # passage le rescellait en entier -- 60 % des lignes fills_backfill du coffre etaient en double (mesure :
                 # tools/auditer_doublons_coffre.py). Un ruban en clair qui n'est PAS remis a zero apres scellement
                 # (hors FLUX_VIVANTS) et dont le prefixe n'est plus reconnu est traite comme une rotation.
-                if (not debut and not rattrapage and (source.suffix == ".gz" or source.name not in FLUX_VIVANTS)
+                if (not debut and not rattrapage and (source.suffix == ".gz" or source.name not in FLUX_VIVANTS)  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                         and (_cle_fichier(source) in a_prouver_gz or _prefixes_connus(source, etat, version))):
                     # 23/11/2026 -- ROTATION D'UN RUBAN SCELLE AU FIL DE L'EAU, PREFIXE NON RECONNU. Sans cela,
                     # elle se rescellait EN ENTIER (vu le 23/11 : 148 526 micro-BBO et 784 648 BBO redeposes). Les
@@ -2113,7 +2158,7 @@ def _etat_d_une_archive_scellee_en_entier(root: Path, entree: dict[str, Any], ba
     préfixe scellé ne se retrouve pas ainsi : on ne déclare rien, il sera relu comme avant.
     """
     source, coupe = entree.get("source"), entree.get("source_cutoff_ms")
-    if not (isinstance(source, str) and source.endswith(".gz") and entree.get("source_octets") == [0, None]
+    if not (isinstance(source, str) and source.endswith(".gz") and entree.get("source_octets") == [0, None]  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
             and type(coupe) is int):
         return None
     chemin = root / source
@@ -2139,7 +2184,7 @@ def _lignes_deja_a_l_index(
     famille = entree.get("famille")
     a_reprendre = EnsembleDIdentites()
     chemin_source = root / str(entree["shard"])
-    with gzip.open(chemin_source, "rb") as handle:
+    with ouvrir_lecture(chemin_source, "rb") as handle:
         for ligne in handle:
             record = json.loads(ligne)
             a_reprendre.add((identite(record, famille), ligne.rstrip(b"\r\n")))
@@ -2166,7 +2211,7 @@ def _lignes_deja_a_l_index(
             raise ValueError(f"shard actif absent ou SHA incohérent, comparaison refusée: {relatif}")
 
         trouvees_dans_ce_shard = EnsembleDIdentites()
-        with gzip.open(chemin, "rb") as handle:
+        with ouvrir_lecture(chemin, "rb") as handle:
             for ligne in handle:
                 record = json.loads(ligne)
                 cle = (identite(record, famille), ligne.rstrip(b"\r\n"))
@@ -2861,7 +2906,7 @@ def compresser_rubans_figes(root: Path, *, age_min_s: float = 600.0, travailleur
                     ignores["trop_petit"] = ignores.get("trop_petit", 0) + 1
                 elif t - st.st_mtime < age_min_s:
                     ignores["modifie_recemment"] = ignores.get("modifie_recemment", 0) + 1
-                elif f.with_name(f.name + ".gz").exists():
+                elif f.with_name(f.name + ".gz").exists():  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
                     ignores["archive_homonyme_deja_presente"] = ignores.get("archive_homonyme_deja_presente", 0) + 1
                 else:
                     candidats.append(f)
@@ -3092,8 +3137,32 @@ def _point_d_entree(argv: list[str] | None = None, *, verrouiller: bool = True) 
         print(f"[coffre] {mot}", flush=True)
     try:
         return _aiguiller(args)
+    except Exception as exc:  # noqa: BLE001 - 4/12/2026 : toute erreur inattendue laisse une trace lisible
+        return _consigner_l_erreur(_racine_des_args(args), exc)
     finally:
         verrou_pid.rendre(verrou)
+
+
+def _consigner_l_erreur(root: Path, exc: BaseException) -> int:
+    """Écrit la trace complète d'une erreur inattendue dans un fichier daté ; rend 1 (échec pour le lanceur).
+
+    4/12/2026 : deux passages (2/12 20:03, 4/12 06:07, après 90 et 109 min) sont sortis en code 1 SANS trace : la
+    fenêtre du Certificateur se referme à la fin de sa chaîne et emporte le message. Ce qui ne peut pas s'écrire
+    (mémoire épuisée, disque) est ignoré : le code de sortie reste le signal."""
+    import traceback
+
+    trace = "".join(traceback.format_exception(exc))
+    chemin = root / COFFRE_RELDIR / time.strftime("CERTIF_ERREUR_%Y%m%dT%H%M%S.txt")
+    with contextlib.suppress(Exception):
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        chemin.write_text(trace, encoding="utf-8")
+    with contextlib.suppress(Exception):
+        _ecrire_statut(root, active=False, termine=True, code=1,
+                       stage=f"ERREUR INATTENDUE — voir {COFFRE_RELDIR / chemin.name}")
+    with contextlib.suppress(Exception):
+        print(trace, file=sys.stderr, flush=True)
+        print(f"[coffre] ERREUR INATTENDUE : {type(exc).__name__}: {exc} — trace complète : {chemin}", flush=True)
+    return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

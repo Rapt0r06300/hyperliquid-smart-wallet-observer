@@ -25,11 +25,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import gzip
 import json
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
@@ -49,7 +50,7 @@ def lots(dossier: Path) -> dict[str, list[Path]]:
     sortie: dict[str, list[Path]] = defaultdict(list)
     if not dossier.is_dir():
         return sortie
-    for fichier in dossier.glob("*.jsonl.gz"):
+    for fichier in lister_rubans(dossier):
         prefixe = fichier.name.split("__", 1)[0]
         sortie[prefixe].append(fichier)
     return sortie
@@ -59,7 +60,7 @@ def lire(fichiers: list[Path], *, maximum: int) -> list[dict]:
     sortie: list[dict] = []
     for fichier in fichiers:
         try:
-            with gzip.open(fichier, "rt", encoding="utf-8", errors="replace") as flux:
+            with ouvrir_lecture(fichier, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
                     texte = ligne.strip()
                     if not texte.startswith("{"):

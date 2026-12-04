@@ -24,52 +24,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
 
-# Interface historique conservee : tout ce qui a ete deplace dans les modules ``coffre_*``
-# reste importable depuis ``coffre_certifie``.
-from hl_observer.datasets.coffre_socle import (  # noqa: F401
-    FAMILLE_ALLMIDS,
-    FAMILLE_ASSET_CTX,
-    FAMILLE_BBO,
-    FAMILLE_BOOK_L2,
-    FAMILLE_CANDLE,
-    FAMILLE_DISPERSION,
-    FAMILLE_EXPLORER_TX,
-    FAMILLE_FILLS_BACKFILL,
-    FAMILLE_FILLS_FORWARD,
-    FAMILLE_LIQUIDATION,
-    FAMILLE_MICRO_BBO,
-    FAMILLE_MICRO_L2,
-    FAMILLE_MICRO_TRADES,
-    FAMILLE_OVERSHOOT,
-    FAMILLE_POSITION,
-    FAMILLE_SNAPSHOT,
-    FAMILLE_TRADES,
-    FAMILLE_VAULT_LEDGER,
-    FAMILLE_FUNDING_HISTORY,
-    FAMILLE_LEADER_ORDERS,
-    FAMILLE_VAULT_PORTFOLIO,
-    FAMILLE_VENUE,
-    MAX_TARGET_LAG_MS,
-    PASS,
-    QUARANTAINE,
-    REPARE,
-    SOURCES_NON_CERTIFIABLES,
-    _FUTUR_TOLERANCE_MS,
-    _canonical_coin,
-    _entier_positif,
-    _niveaux,
-    _nombre_fini,
-    _signe_depuis_side,
-    _source_certifiable,
-)
-from hl_observer.datasets.coffre_registre_fichiers import (  # noqa: F401
-    FICHIERS_NON_CERTIFIES,
-    VERSIONS_CERTIFICATEUR,
-    motif_non_certifie,
-    nouvellement_accepte,
-    rattrapage_par_identite,
-    version_certificateur,
-)
 from hl_observer.datasets.coffre_familles_collecte import (  # noqa: F401
     SCHEMA_SNAPSHOT_VAULT,
     certifier_explorer_tx,
@@ -90,7 +44,56 @@ from hl_observer.datasets.coffre_familles_contexte import (  # noqa: F401
     certifier_overshoot,
     certifier_venue,
 )
+from hl_observer.datasets.coffre_registre_fichiers import (  # noqa: F401
+    FICHIERS_NON_CERTIFIES,
+    VERSIONS_CERTIFICATEUR,
+    motif_non_certifie,
+    nouvellement_accepte,
+    rattrapage_par_identite,
+    version_certificateur,
+)
 
+# Interface historique conservee : tout ce qui a ete deplace dans les modules ``coffre_*``
+# reste importable depuis ``coffre_certifie``.
+from hl_observer.datasets.coffre_socle import (  # noqa: F401
+    _FUTUR_TOLERANCE_MS,
+    FAMILLE_ALLMIDS,
+    FAMILLE_ASSET_CTX,
+    FAMILLE_BBO,
+    FAMILLE_BOOK_L2,
+    FAMILLE_CANDLE,
+    FAMILLE_BBO_COMPTANT,
+    FAMILLE_CANDLE_COMPTANT,
+    FAMILLE_TRADES_COMPTANT,
+    FAMILLE_DISPERSION,
+    FAMILLE_EXPLORER_TX,
+    FAMILLE_FILLS_BACKFILL,
+    FAMILLE_FILLS_FORWARD,
+    FAMILLE_FUNDING_HISTORY,
+    FAMILLE_LEADER_ORDERS,
+    FAMILLE_LIQUIDATION,
+    FAMILLE_MICRO_BBO,
+    FAMILLE_MICRO_L2,
+    FAMILLE_MICRO_TRADES,
+    FAMILLE_OVERSHOOT,
+    FAMILLE_POSITION,
+    FAMILLE_SNAPSHOT,
+    FAMILLE_TRADES,
+    FAMILLE_VAULT_LEDGER,
+    FAMILLE_VAULT_PORTFOLIO,
+    FAMILLE_VENUE,
+    MAX_TARGET_LAG_MS,
+    PASS,
+    QUARANTAINE,
+    REPARE,
+    SOURCES_NON_CERTIFIABLES,
+    _canonical_coin,
+    _entier_positif,
+    _niveaux,
+    _nombre_fini,
+    _signe_depuis_side,
+    _source_certifiable,
+)
 
 # --------------------------------------------------------------------------- #
 # Familles de données et décisions
@@ -130,6 +133,12 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "micro_trades.jsonl": (FAMILLE_MICRO_TRADES, "HL_WS_PUBLIC"),
     "candles_5m.jsonl": (FAMILLE_CANDLE, "REST_BACKFILL_5M"),   # runtime/history (backfill_candles_vaults)
     "candles_1h.jsonl": (FAMILLE_CANDLE, "REST_BACKFILL_1H"),   # 208 jours de prix horaires (même collecteur)
+    # 4/12/2026 : bougies du COMPTANT (paires « @N »), rattrapées par le Certificateur (tools/rattrapage_comptant.py) ;
+    # famille à part : mêlées aux contrats, elles doubleraient HYPE, BTC... dans les études qui comparent les marchés.
+    "candles_comptant_1h.jsonl": (FAMILLE_CANDLE_COMPTANT, "REST_BACKFILL_COMPTANT_1H"),
+    # 4/12/2026 : le COMPTANT enregistré en direct (tools/collecter_market_lane.py --comptant), familles à part.
+    "copy_vault_comptant_trades_lane.jsonl": (FAMILLE_TRADES_COMPTANT, "HYPERLIQUID_TRADES_WS"),
+    "copy_vault_comptant_bbo_lane.jsonl": (FAMILLE_BBO_COMPTANT, "HYPERLIQUID_BBO_WS"),
     # 15/11/2026 — SANS CETTE LIGNE, LE JOURNALIER SERAIT COLLECTÉ ET JAMAIS RENDU. Le labo ne lit
     # QUE le coffre : un fichier absent de ce tableau est produit, puis ignoré — le piège « donnée
     # présente mais jamais rendue ». Le pas 1 j remonte à 1 101 jours (contre 208 en horaire), donc
@@ -203,7 +212,7 @@ class StatsCertif:
 # --------------------------------------------------------------------------- #
 
 
-_ROTATION_HORODATEE = re.compile(r"^_\d{10,}\.jsonl(\.gz)?$")
+_ROTATION_HORODATEE = re.compile(r"^_\d{10,}\.jsonl(\.gz)?$")  # zstd-ok: nom d'une SOURCE (rotation de ruban), pas d'un fragment
 
 
 def detecter_famille(nom_fichier: str) -> tuple[str, str] | None:
@@ -604,6 +613,13 @@ def identite(record: dict[str, Any], famille: str) -> tuple[Any, ...]:
         # de sa première version partielle, déjà au coffre. Une bougie sans le drapeau garde sa clé.
         return ("candle", record.get("coin"), record.get("interval"), record.get("open_ts_ms"),
                 *(("CLOTUREE",) if record.get("bougie_cloturee") is True else ()))
+    if famille == FAMILLE_CANDLE_COMPTANT:
+        return ("candle_comptant", record.get("coin"), record.get("interval"), record.get("open_ts_ms"))
+    if famille == FAMILLE_TRADES_COMPTANT:
+        return ("trades_comptant", record.get("coin"), record.get("exchange_ts_ms"),
+                record.get("tid"), record.get("hash"), record.get("price"), record.get("size"))
+    if famille == FAMILLE_BBO_COMPTANT:
+        return ("bbo_comptant", record.get("coin"), record.get("exchange_ts_ms"), record.get("bid"), record.get("ask"))
     if famille == FAMILLE_POSITION:
         return ("position", record.get("vault"), record.get("coin"),
                 record.get("received_at_ms"), record.get("szi"))
@@ -655,11 +671,11 @@ def certifier_record(
         return certifier_fill(record, source=source, famille=famille, now_ms=now_ms)
     if famille == FAMILLE_BOOK_L2:
         return certifier_book(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_BBO:
+    if famille in (FAMILLE_BBO, FAMILLE_BBO_COMPTANT):            # 4/12 : comptant, même validation
         return certifier_bbo(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_TRADES:
+    if famille in (FAMILLE_TRADES, FAMILLE_TRADES_COMPTANT):
         return certifier_trade(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_CANDLE:
+    if famille in (FAMILLE_CANDLE, FAMILLE_CANDLE_COMPTANT):        # même validation que les bougies des contrats
         return certifier_candle(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_POSITION:
         return certifier_position(record, source=source, now_ms=now_ms)
@@ -731,7 +747,7 @@ def certifier_lignes(
 
 __all__ = [
     "FAMILLE_FILLS_FORWARD", "FAMILLE_FILLS_BACKFILL", "FAMILLE_BOOK_L2",
-    "FAMILLE_BBO", "FAMILLE_SNAPSHOT", "FAMILLE_TRADES", "FAMILLE_CANDLE",
+    "FAMILLE_BBO", "FAMILLE_SNAPSHOT", "FAMILLE_TRADES", "FAMILLE_CANDLE", "FAMILLE_CANDLE_COMPTANT", "FAMILLE_TRADES_COMPTANT", "FAMILLE_BBO_COMPTANT",
     "FAMILLE_POSITION", "FAMILLE_ALLMIDS", "FAMILLE_ASSET_CTX", "FAMILLE_LIQUIDATION",
     "FAMILLE_OVERSHOOT", "FAMILLE_VENUE", "FAMILLE_DISPERSION",
     "SOURCES_NON_CERTIFIABLES", "PASS", "REPARE", "QUARANTAINE",

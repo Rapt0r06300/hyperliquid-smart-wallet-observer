@@ -39,6 +39,7 @@ from hl_observer.datasets.coffre_certifie import (
     motif_non_certifie,
     sniffer_famille,  # noqa: F401 — API legacy
 )
+from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, est_un_ruban_compresse
 from hl_observer.datasets.recensement_alinasync_audit import (
     INDEX_COFFRE,
     _auditer_catalogue_safe,
@@ -54,9 +55,9 @@ from hl_observer.datasets.recensement_alinasync_audit import (
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
 EXTENSIONS_DONNEES = (
-    ".jsonl", ".jsonl.gz", ".ndjson", ".json", ".json.gz", ".csv", ".csv.gz",
-    ".parquet", ".parquet.gz", ".lz4", ".zst", ".npz", ".npy", ".feather", ".arrow",
-    ".sqlite", ".sqlite3", ".db", ".db-wal", ".db-shm", ".tar", ".tar.gz", ".zip",
+    ".jsonl", ".jsonl.gz", ".ndjson", ".json", ".json.gz", ".csv", ".csv.gz",  # zstd-ok: extensions ; .zst y figure
+    ".parquet", ".parquet.gz", ".lz4", ".zst", ".npz", ".npy", ".feather", ".arrow",  # zstd-ok: extensions
+    ".sqlite", ".sqlite3", ".db", ".db-wal", ".db-shm", ".tar", ".tar.gz", ".zip",  # zstd-ok: extensions
     ".avro", ".orc", ".msgpack", ".pkl", ".pickle", ".bin",
 )
 SUFFIXES_CONTROLE = (".idx.json", ".alina.json")
@@ -223,7 +224,7 @@ def _auditer_magasins_physiques(
                                         inventaire["fichiers_donnees"] += 1
                                         inventaire["octets_donnees"] += st.st_size
                                     if (rel == "runtime/coffre_certifie/local"
-                                            and entry.name.lower().endswith(".jsonl.gz")
+                                            and est_un_ruban_compresse(entry.name.lower())   # 4/12/2026 : gzip ou zstd
                                             and "shards" in Path(entry.path).parts):
                                         chemins_local.add(Path(entry.path).relative_to(root).as_posix())
                                     if rel == "runtime/recovery":
@@ -235,7 +236,7 @@ def _auditer_magasins_physiques(
                                         except ValueError as exc:
                                             _noter_echec("datasets/recensement_donnees.py:relatif_hors_racine_1", exc)   # 30/11 : avalee mais COMPTEE
                                         else:
-                                            if safe_shard_relative.lower().endswith(".jsonl.gz"):
+                                            if safe_shard_relative.lower().endswith(".jsonl.gz"):  # zstd-ok: fragment SAFE d'AlinaSync, jamais converti
                                                 safe_gzip_shards += 1
                                                 safe_gzip_bytes += st.st_size
                                             elif safe_shard_relative.lower().endswith(".partial"):
@@ -393,7 +394,7 @@ def _cle(rel: str) -> str:
 
 def _tronc(nom: str) -> str:
     import re
-    base = nom[:-3] if nom.endswith(".gz") else nom
+    base = nom[:-3] if nom.endswith(".gz") else nom  # zstd-ok: nom d'une SOURCE (ruban de collecte)
     base = base[:-6] if base.endswith(".jsonl") else base
     return re.sub(r"_\d{10,}$", "", base)
 
@@ -425,7 +426,7 @@ def verdict_scellement(chemin: Path, rel: str, taille: int, coffre: Coffre, *, v
     """(verdict, détail) d'un ruban de collecte au regard de l'état du certificateur."""
     e = coffre.par_cle.get(_cle(rel))
     nom = chemin.name
-    if nom.endswith(".gz"):
+    if nom.endswith(".gz"):  # zstd-ok: archive de SOURCE (gzip par blocs), jamais convertie
         idx = chemin.with_name(nom + ".idx.json")
         if idx.is_file():
             try:
@@ -501,7 +502,7 @@ def _verdict_de_la_preuve(preuves: dict, shards_au_coffre: set[str], rel: str, e
     if p.get("taille") != st.st_size or p.get("mtime_ns") != st.st_mtime_ns:
         return verdict, "preuve périmée : le fichier a changé depuis"
     ruban = p.get("ruban_des_absentes")
-    if ruban and ruban.replace(".gz", "").replace(".jsonl", "") + ".jsonl.gz" not in shards_au_coffre:
+    if ruban and not any(ruban.replace(".gz", "").replace(".jsonl", "") + s in shards_au_coffre for s in SUFFIXES_RUBANS):  # zstd-ok: tronc de la SOURCE ; fragment gzip ou zstd
         return verdict, f"prouvé ; ses {p.get('absentes_versees')} ligne(s) absente(s) attendent leur scellement"
     return "SCELLE_SELON_PREUVE", (f"prouvé par identité au passage : {p.get('presentes')} ligne(s) déjà au coffre"
                                   + (f", {p.get('absentes_versees')} absente(s) versée(s)" if ruban else ""))
@@ -613,7 +614,7 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
             listes[verdict].append({"fichier": rel, "octets": taille, "detail": detail, "famille": famille})
         if verdict == "A_SCELLER" and famille:
             a_sceller.append({"fichier": rel, "famille": famille[0], "source": famille[1]})
-        if verdict == "A_PROUVER" and famille and rel.endswith(".gz"):
+        if verdict == "A_PROUVER" and famille and rel.endswith(".gz"):  # zstd-ok: archive de SOURCE
             # le certificateur sait prouver une archive .gz lui-même (identités du coffre préchargées sur sa période)
             a_prouver_gz.append({"fichier": rel, "famille": famille[0], "source": famille[1]})
 

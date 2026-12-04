@@ -15,14 +15,14 @@ LECTURE SEULE du coffre ; seul le curseur du rattrapage est réécrit (copie gar
 """
 from __future__ import annotations
 
-import gzip
 import json
 import os
 import time
 from pathlib import Path
 from typing import Any
-from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+from hl_observer.ops import remplacement_patient
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
 #: Pas de chaque série, en millisecondes. Le funding est horaire.
@@ -42,7 +42,7 @@ SCHEMA_CACHE = "hypersmart.rattrapage_couverture_coffre.v1"
 def _series_d_un_shard(chemin: Path, famille: str) -> dict[str, dict[str, list[int]]]:
     """{série: {coin: [premier_ms, dernier_ms]}} d'un shard. Seuls les backfills REST comptent."""
     out: dict[str, dict[str, list[int]]] = {}
-    with gzip.open(chemin, "rt", encoding="utf-8") as f:
+    with ouvrir_lecture(chemin, "rt", encoding="utf-8") as f:
         for ligne in f:
             try:
                 x = json.loads(ligne)
@@ -106,7 +106,7 @@ def couverture_du_coffre(root: Path, *, cache: bool = True) -> dict[str, dict[st
             tmp = chemin.with_name(f"{chemin.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"_schema": SCHEMA_CACHE, "maj_ms": int(time.time() * 1000), "shards": neuf}),
                            encoding="utf-8")
-            os.replace(tmp, chemin)
+            remplacement_patient.remplacer(tmp, chemin)
         except OSError as exc:
             _noter_echec("ops/rattrapage_coffre.py:cache", exc)
     return total
@@ -244,6 +244,6 @@ def aligner_le_curseur_sur_le_coffre(root: Path, *, ecrire: bool, cache: bool = 
                 "aligne_sur_le_coffre_ms": int(time.time() * 1000)}
         tmp = chemin.with_name(f"{chemin.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(neuf, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, chemin)
+        remplacement_patient.remplacer(tmp, chemin)
         bilan["copie_avant"] = str(copie)
     return bilan

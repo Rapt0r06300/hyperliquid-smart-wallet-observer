@@ -44,10 +44,12 @@ for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
 import derive_apres_signal as base  # noqa: E402
 import marches_frais_reduits as frais  # noqa: E402
 
+from hl_observer.datasets.flux_compresse import cle_d_origine  # noqa: E402
+
 SCHEMA = "hypersmart.liquidite_frais_reduits.v1"
 PRE = "LIQUIDITE_FRAIS_REDUITS_PREENREGISTREMENT.json"
 RESULTAT = "LIQUIDITE_FRAIS_REDUITS_RESULTAT.json"
-MAGASIN_FLUX = Path("runtime") / "research_lab" / "magasin_barres" / "flux"
+MAGASIN_FLUX = Path("runtime") / "coffre_certifie" / "derives" / "magasin_barres" / "flux"   # 4/12 : dans le coffre
 MINUTE_MS = 60_000
 
 #: Tout ce qui pourrait se choisir apres coup. Verrouille par ``tests/test_liquidite_frais_reduits.py``.
@@ -207,7 +209,7 @@ def lire_le_flux(racine: Path, coins: set[str], debut_ms: int, fin_ms: int, dire
     par_coin: dict[str, dict[int, list[float]]] = {}
     manquants = 0
     for shard in sorted(shards, key=lambda s: s["shard"]):
-        fichier = racine / MAGASIN_FLUX / f"{shard['sha256']}.npz"
+        fichier = racine / MAGASIN_FLUX / f"{cle_d_origine(shard)}.npz"   # 4/12 : clé stable après zstd
         if not fichier.is_file():
             manquants += 1
             continue

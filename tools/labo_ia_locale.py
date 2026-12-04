@@ -43,6 +43,32 @@ _HOTES_LOCAUX = frozenset({"127.0.0.1", "localhost", "::1"})
 #: pas cette place, Ollama le chargerait en memoire vive, celle des collecteurs. Vers minuit le 3/12/2026 la memoire
 #: vive disponible est tombee a 2,0 Go : dans ce cas le labo compose son lot sans IA.
 MEMOIRE_MIN_GO, CARTE_MIN_GO = 3.0, 6.5
+#: 4/12/2026 — Florent : « L'IA doit être ultra intelligente », puis son choix : « qwen3:14b local ». Carte mesurée :
+#: RTX 5080, 16 Go (14,7 Go libres). Le 14b pèse ≈ 9,3 Go, plus ≈ 2 Go de contexte (12 288 jetons) : il ne s'allume que
+#: si la carte a 12 Go libres ET s'il est installé ; sinon le 8b, en secours. Aucun autre modèle sans son oui.
+MODELE_FORT, CARTE_MIN_GO_FORT = "qwen3:14b", 12.0
+
+
+def installes(adresse: str = ADRESSE) -> set[str]:
+    """Les modèles présents dans Ollama (``/api/tags``) ; vide si la liste ne se lit pas."""
+    if not adresse_locale(adresse):
+        return set()
+    try:
+        with _ouvreur_direct().open(adresse + "/api/tags", timeout=5) as reponse:
+            return {str(m.get("name")) for m in json.loads(reponse.read().decode("utf-8")).get("models", [])}
+    except (OSError, ValueError, http.client.HTTPException, AttributeError):
+        return set()
+
+
+def meilleur_modele(*, carte_libre: Callable[[], float | None] | None = None,
+                    installes: Callable[[], set[str]] | None = None) -> str:
+    """Le modèle fort s'il est installé et que la carte a la place ; sinon le modèle de secours (mesure impossible :
+    prudence). À appeler serveur allumé (la liste des modèles se lit dans Ollama)."""
+    carte = (carte_libre or _carte_libre_go)()
+    presents = (installes or (lambda: globals()["installes"]()))()
+    if carte is not None and carte >= CARTE_MIN_GO_FORT and MODELE_FORT in presents:
+        return MODELE_FORT
+    return MODELE
 
 
 def adresse_locale(adresse: str) -> bool:
@@ -177,10 +203,15 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
 def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *, modele: str = MODELE,
              adresse: str = ADRESSE, ouvrir: Callable[..., Any] | None = None, delai_s: float = 300.0,
              temperature: float = 0.4, graine: int | None = None, contexte: int = 8192,
-             garder_s: int = 0, reflexion: bool = False) -> dict[str, Any] | None:
+             garder_s: int = 0, reflexion: bool = False, rapport: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Une question, une reponse : l'objet JSON rendu par le modele au format ``schema``, ou ``None`` a la moindre
     panne (adresse hors de la machine, reseau, delai, reponse qui n'est pas un objet JSON). ``reflexion`` : le modele
-    raisonne avant de repondre (mesure le 2/12/2026 : 17 bonnes reponses sur 18 au lieu de 14, pour 7 s au lieu de 1)."""
+    raisonne avant de repondre (mesure le 2/12/2026 : 17 bonnes reponses sur 18 au lieu de 14, pour 7 s au lieu de 1).
+
+    4/12/2026 (Florent : « tu dois mieux la configurer ») : Ollama TRONQUE EN SILENCE une consigne plus longue que son
+    contexte (le debut, donc la grammaire, disparait) et COUPE une reponse arrivee a sa limite. ``rapport`` recoit les
+    jetons de la consigne et de la reponse et la raison de fin ; une consigne tronquee ou une reponse coupee est refusee
+    (``None``) : un choix fait sans la moitie de la consigne n'est pas un choix."""
     if not adresse_locale(adresse):
         return None
     options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": int(contexte)}
@@ -192,7 +223,16 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
                                      headers={"Content-Type": "application/json"}, method="POST")
     try:
         with (ouvrir or _ouvreur_direct().open)(requete, timeout=delai_s) as reponse:
-            contenu = json.loads(reponse.read().decode("utf-8"))["message"]["content"]
+            brut = json.loads(reponse.read().decode("utf-8"))
+        contenu = brut["message"]["content"]
+        consigne, produits = brut.get("prompt_eval_count"), brut.get("eval_count")
+        etat = {"jetons_consigne": consigne, "jetons_reponse": produits, "fin": brut.get("done_reason"),
+                "consigne_tronquee": isinstance(consigne, int) and consigne >= int(contexte) - 64,
+                "reponse_coupee": brut.get("done_reason") == "length"}
+        if rapport is not None:
+            rapport.update(etat)
+        if etat["consigne_tronquee"] or etat["reponse_coupee"]:
+            return None
         objet = json.loads(contenu)
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
         return None

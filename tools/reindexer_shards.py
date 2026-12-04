@@ -38,6 +38,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
@@ -96,7 +98,7 @@ def mesurer_shard(root: Path, shard: dict[str, Any], ts_primaire, jour_utc) -> d
     jours: Counter[str] = Counter()
     tmin = tmax = None
     lues = sans_horloge = 0
-    ouvrir = gzip.open if chemin.suffix == ".gz" else open
+    ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
     try:
         with ouvrir(chemin, "rt", encoding="utf-8") as fh:
             for brut in fh:

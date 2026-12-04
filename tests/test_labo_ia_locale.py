@@ -207,3 +207,40 @@ def test_l_ia_n_est_allumee_que_si_la_machine_a_de_la_place() -> None:
     assez, raison = ia.place_suffisante(memoire_libre=lambda: 6.0, carte_libre=lambda: None)
     assert assez is False and "carte graphique" in raison
     assert ia.place_suffisante(memoire_libre=lambda: ia.MEMOIRE_MIN_GO, carte_libre=lambda: ia.CARTE_MIN_GO) == (True, "")
+
+
+def _ouvrir_avec_compteurs(contenu: str, **compteurs) -> object:
+    def ouvrir(_requete, timeout):
+        return _Reponse(json.dumps({"message": {"content": contenu}, **compteurs}).encode("utf-8"))
+    return ouvrir
+
+
+def test_une_consigne_tronquee_ou_une_reponse_coupee_ne_sont_jamais_prises_pour_bonnes() -> None:
+    """4/12/2026 : Ollama tronque EN SILENCE une consigne plus longue que son contexte, et coupe une réponse arrivée à la
+    limite. Avant, rien ne le voyait. Le rapport dit ce qui s'est passé, et ces réponses-là sont refusées."""
+    rapport: dict = {}
+    assert ia.demander([{"role": "user", "content": "?"}], SCHEMA, contexte=8192, rapport=rapport,
+                       ouvrir=_ouvrir_avec_compteurs('{"duree": 1}', prompt_eval_count=8190, eval_count=2,
+                                                     done_reason="stop")) is None
+    assert rapport["consigne_tronquee"] is True and rapport["jetons_consigne"] == 8190
+    rapport = {}
+    assert ia.demander([{"role": "user", "content": "?"}], SCHEMA, rapport=rapport,
+                       ouvrir=_ouvrir_avec_compteurs('{"duree": 1}', prompt_eval_count=900, eval_count=7000,
+                                                     done_reason="length")) is None
+    assert rapport["reponse_coupee"] is True
+    rapport = {}
+    assert ia.demander([{"role": "user", "content": "?"}], SCHEMA, rapport=rapport,
+                       ouvrir=_ouvrir_avec_compteurs('{"duree": 1}', prompt_eval_count=900, eval_count=40,
+                                                     done_reason="stop")) == {"duree": 1}
+    assert rapport == {"jetons_consigne": 900, "jetons_reponse": 40, "fin": "stop", "consigne_tronquee": False,
+                       "reponse_coupee": False}
+
+
+def test_le_modele_fort_seulement_s_il_est_installe_et_que_la_carte_a_la_place() -> None:
+    """4/12/2026 : Florent a choisi qwen3:14b (« L'IA doit être ultra intelligente ») ; qwen3:8b reste en secours."""
+    assert ia.MODELE_FORT == "qwen3:14b" and ia.MODELE == "qwen3:8b"
+    tous = {"qwen3:14b", "qwen3:8b"}
+    assert ia.meilleur_modele(carte_libre=lambda: 14.7, installes=lambda: tous) == "qwen3:14b"
+    assert ia.meilleur_modele(carte_libre=lambda: 9.0, installes=lambda: tous) == "qwen3:8b", "pas la place : le secours"
+    assert ia.meilleur_modele(carte_libre=lambda: 14.7, installes=lambda: {"qwen3:8b"}) == "qwen3:8b", "pas installé"
+    assert ia.meilleur_modele(carte_libre=lambda: None, installes=lambda: tous) == "qwen3:8b", "non mesurable : prudence"

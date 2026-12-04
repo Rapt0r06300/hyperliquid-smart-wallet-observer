@@ -163,6 +163,11 @@ def _plan_from_values(
         "data_feasibility": _hint(
             components, "data_feasibility", fields["data_surface"], 0.5
         ),
+        # This is a static catalog prior for experiment scheduling, not evidence
+        # that the corresponding files exist, are fresh, SAFE, or replayable.
+        "data_feasibility_basis": "CATALOG_PRIOR_UNVERIFIED",
+        "data_availability_status": "NOT_CHECKED",
+        "physical_data_verified": False,
         "falsification_cost": _hint(
             components, "falsification_cost", fields["event"], 0.5
         ),
@@ -328,13 +333,19 @@ def rank_semantic_plans(
 
         surface = str(plan["data_surface"]).casefold()
         undercoverage = 1.0 / (1.0 + surface_coverage.get(surface, 0))
-        feasibility = float(plan.get("data_feasibility", 0.5))
+        catalog_feasibility_prior = float(plan.get("data_feasibility", 0.5))
+        # No physical-availability receipt is consumed by this ranker yet.
+        # Keep the catalog prior visible for diagnosis, but use a neutral score
+        # until data presence, freshness, SAFE admission, and replayability are
+        # verified together by a versioned evidence contract.
+        feasibility_rank_signal = 0.5
         cost_efficiency = 1.0 - float(plan.get("falsification_cost", 0.5))
         headroom = (float(plan.get("executable_headroom_hint", 0.0)) + 1.0) / 2.0
         components = {
             "novelty": round(novelty, 6),
             "undercoverage": round(undercoverage, 6),
-            "data_feasibility": round(feasibility, 6),
+            "catalog_data_feasibility_prior": round(catalog_feasibility_prior, 6),
+            "data_feasibility_rank_signal": feasibility_rank_signal,
             "falsification_efficiency": round(cost_efficiency, 6),
             "headroom_hint": round(headroom, 6),
             "memory_boost": effect["boost"],
@@ -342,7 +353,7 @@ def rank_semantic_plans(
         score = (
             0.35 * novelty
             + 0.20 * undercoverage
-            + 0.20 * feasibility
+            + 0.20 * feasibility_rank_signal
             + 0.15 * cost_efficiency
             + 0.10 * headroom
             + effect["boost"]

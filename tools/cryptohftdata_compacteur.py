@@ -44,6 +44,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from hl_observer.ops import remplacement_patient
+
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
     if str(_chemin) not in sys.path:
@@ -88,7 +90,7 @@ def chemin_compacte(root: Path, marche: str, type_: str, jour: str) -> Path:
 
 
 def chemin_manifeste(root: Path, marche: str, type_: str, jour: str) -> Path:
-    return Path(root) / CERTIFIE / marche / type_ / f"{jour}.manifeste.json.gz"
+    return Path(root) / CERTIFIE / marche / type_ / f"{jour}.manifeste.json.gz"  # zstd-ok: manifeste du tiroir EXTERNE
 
 
 def chemin_brut(root: Path, marche: str, type_: str, jour: str) -> Path:
@@ -193,7 +195,7 @@ def _avec_heure(t: pa.Table, heure: int) -> pa.Table:
 def _ecrire_atomique(cible: Path, octets: bytes) -> None:
     tmp = cible.with_name(cible.name + f".{os.getpid()}.tmp")
     tmp.write_bytes(octets)
-    os.replace(tmp, cible)
+    remplacement_patient.remplacer(tmp, cible)
 
 
 def _sha256_fichier(p: Path) -> str:
@@ -206,7 +208,7 @@ def _sha256_fichier(p: Path) -> str:
 
 def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None = None, retirer_brut: bool = True) -> dict:
     """Compacte UN jour brut, sans perte et verifie. Retourne {"index": ligne d'index, "certification": ligne}."""
-    import certifier_externe_cryptohftdata as K           # ici : jamais d'import circulaire au chargement
+    import certifier_externe_cryptohftdata as K  # ici : jamais d'import circulaire au chargement
 
     zip_brut, root = Path(zip_brut), Path(root)
     debut = time.time()
@@ -323,7 +325,7 @@ def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None 
                      "palier": "EXTERNE", "jamais_safe": True}
         _ecrire_atomique(chemin_manifeste(root, marche, type_, jour),
                          gzip.compress(json.dumps(manifeste, ensure_ascii=False).encode("utf-8"), 9))
-        os.replace(tmp, cible)                                             # 4 : seulement maintenant
+        remplacement_patient.remplacer(tmp, cible)                                             # 4 : seulement maintenant
         tmp = None
         resultat.update(verdict="COMPACTE", parquet=cible.relative_to(root / CERTIFIE).as_posix(), parquet_sha256=pq_sha,
                         gain_octets=taille_zip - taille_pq, brut_retire=False)
@@ -536,7 +538,7 @@ def ranger_dans_le_coffre(root: Path) -> int:
                 print(f"   [ATTENTION] deux versions differentes, les deux sont gardees : {src} / {dst}", flush=True)
             continue
         taille = src.stat().st_size
-        os.replace(src, dst)
+        remplacement_patient.remplacer(src, dst)
         if dst.stat().st_size != taille:
             raise RuntimeError(f"taille changee en rangeant {src} -> {dst}")
         n += 1

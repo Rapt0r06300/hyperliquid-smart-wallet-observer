@@ -33,6 +33,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
     if str(_p) not in sys.path:
@@ -69,9 +71,10 @@ def _masque(n: int, plages: list[list[int]]) -> bytearray:
 def nom_du_remplacant(shard: str, lot: str) -> str:
     p = Path(shard)
     reste = p.name.split("__", 1)[1] if "__" in p.name else p.name
-    reste = reste[: -len(".jsonl.gz")] if reste.endswith(".jsonl.gz") else reste
+    for suffixe in SUFFIXES_RUBANS:  # 4/12/2026 : un fragment déjà converti en zstd a le même tronc
+        reste = reste.removesuffix(suffixe)
     marque = hashlib.blake2b(shard.encode("utf-8"), digest_size=4).hexdigest()   # deux originaux de même nom
-    return (p.parent / f"{lot}__{reste}__dd{marque}.jsonl.gz").as_posix()
+    return (p.parent / f"{lot}__{reste}__dd{marque}.jsonl.gz").as_posix()  # zstd-ok: écrit un fragment gzip, converti ensuite par l'étape zstd
 
 
 def construire_remplacant(root: Path, entree: dict[str, Any], mesure: dict[str, Any], lot: str) -> dict[str, Any]:
@@ -80,7 +83,7 @@ def construire_remplacant(root: Path, entree: dict[str, Any], mesure: dict[str, 
     import sceller_coffre_local as S
 
     famille = entree["famille"]
-    with gzip.open(root / entree["shard"], "rb") as g:
+    with ouvrir_lecture(root / entree["shard"], "rb") as g:
         lignes = g.read().splitlines(keepends=True)
     if len(lignes) != int(mesure["lignes"]):
         raise ValueError(f"mesure perimee : {len(lignes)} lignes lues, {mesure['lignes']} mesurees")
@@ -111,7 +114,7 @@ def construire_remplacant(root: Path, entree: dict[str, Any], mesure: dict[str, 
     tmp = cible.with_name(cible.name + ".partial")
     with gzip.open(tmp, "wb", compresslevel=6) as g:
         g.writelines(gardees)
-    with gzip.open(tmp, "rb") as g:
+    with ouvrir_lecture(tmp, "rb") as g:
         relu = g.read().splitlines(keepends=True)
     if relu != gardees:
         tmp.unlink()
@@ -244,8 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--attente-verrou-s", type=float, default=3600.0)
     a = p.parse_args(argv)
     root = Path(a.racine).resolve()
-    from hl_observer.ops import verrou_pid
     import sceller_coffre_local as S
+
+    from hl_observer.ops import verrou_pid
 
     if a.annuler:
         if not _prendre_verrou(root, a.attente_verrou_s):

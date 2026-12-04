@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import gzip
 import json
 import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 CARNETS = Path("runtime") / "coffre_certifie" / "local" / "shards" / "book_l2"
@@ -81,9 +82,9 @@ def main(argv: list[str] | None = None) -> int:
     par_notionnel: dict[float, list[float]] = defaultdict(list)
     ecartes: dict[float, int] = defaultdict(int)
     lus = 0
-    for fichier in sorted(dossier.glob("*.jsonl.gz"))[-int(args.shards):]:
+    for fichier in lister_rubans(dossier)[-int(args.shards):]:
         try:
-            with gzip.open(fichier, "rt", encoding="utf-8", errors="replace") as flux:
+            with ouvrir_lecture(fichier, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
                     if not ligne.strip().startswith("{"):
                         continue

@@ -27,12 +27,20 @@ from hl_observer.collection.collecte_fiable import ajouter_atomique  # noqa: E40
 
 from hl_observer.collection.forward_poll_fills import shard_leaders  # noqa: E402
 from hl_observer.instrument_identity import preserve_native_instrument_symbol  # noqa: E402
+from hl_observer.collection.univers_comptant import charger_univers_comptant  # noqa: E402
 from hl_observer.collection.univers_perps import charger_univers, filtrer_abonnables  # noqa: E402
 
 WS_URL = "wss://api.hyperliquid.xyz/ws"
 TRADES_OUT = Path("runtime") / "data" / "copy_vault_trades_lane.jsonl"
 CANDLE_OUT = Path("runtime") / "data" / "copy_vault_candle_lane.jsonl"
 RESULT_OUT = Path("runtime") / "data" / "copy_vault_market_result.json"
+#: 4/12/2026 — MODE « COMPTANT » (Florent : enregistrer les cotations du comptant, qu'Hyperliquid ne garde pas). Fichiers
+#: À PART (le Certificateur les range dans les familles ``trades_comptant`` et ``bbo_comptant``), noms vérifiés auprès de
+#: la liste officielle des paires au comptant, cotations (``bbo``) en plus des transactions. Les contrats ne changent pas.
+COMPTANT_COINS_FILE = "config/comptant_coins.json"
+COMPTANT_TRADES_OUT = Path("runtime") / "data" / "copy_vault_comptant_trades_lane.jsonl"
+COMPTANT_BBO_OUT = Path("runtime") / "data" / "copy_vault_comptant_bbo_lane.jsonl"
+COMPTANT_RESULT_OUT = Path("runtime") / "data" / "copy_vault_comptant_result.json"
 DEFAULT_COINS_FILE = "config/copy_vault_coins.json"
 COINS_PAR_CONNEXION = 40
 
@@ -109,10 +117,36 @@ def parser_candle(c: Any, *, recv_ms: int) -> dict[str, Any] | None:
     }
 
 
+def parser_bbo(data: Any, *, recv_ms: int) -> dict[str, Any] | None:
+    """Une cotation ``bbo`` du WebSocket -> schéma des cotations du coffre (``copy_vault_bbo``). Un côté vide, une
+    cotation croisée ou un horodatage absurde : rien (jamais deviné)."""
+    if not isinstance(data, dict):
+        return None
+    coin, exch, cotes = data.get("coin"), data.get("time"), data.get("bbo")
+    if not coin or not isinstance(exch, int) or exch <= 0 or recv_ms < exch or not isinstance(cotes, list) or len(cotes) < 2:
+        return None
+    if not isinstance(cotes[0], dict) or not isinstance(cotes[1], dict):
+        return None
+    bid, ask = _nb(cotes[0].get("px")), _nb(cotes[1].get("px"))
+    if bid is None or ask is None or bid <= 0 or ask < bid:
+        return None
+    retard_ms = int(recv_ms) - int(exch)
+    return {
+        "schema_version": "hypersmart.copy_vault_bbo.v1", "coin": str(coin),
+        "received_at_ms": int(recv_ms), "exchange_ts_ms": int(exch),
+        "bid_px": bid, "bid_sz": _nb(cotes[0].get("sz")), "ask_px": ask, "ask_sz": _nb(cotes[1].get("sz")),
+        "source": "HYPERLIQUID_BBO_WS", "data_origin": "REAL_OBSERVED",
+        "causal_observation": retard_ms <= RETARD_CAUSAL_MAX_MS, "recv_wall_ts_ms": int(recv_ms),
+        "ts_ex": int(exch), "venue": "HL", "marche": "comptant",
+    }
+
+
 class LaneMarche:
-    def __init__(self, trades_out: Path, candle_out: Path, *, intervalle: str) -> None:
+    def __init__(self, trades_out: Path, candle_out: Path, *, intervalle: str, bbo_out: Path | None = None) -> None:
         self.trades_out = trades_out
         self.candle_out = candle_out
+        self.bbo_out = bbo_out
+        self.bbos = 0
         self.intervalle = intervalle
         trades_out.parent.mkdir(parents=True, exist_ok=True)
         self._lock = asyncio.Lock()
@@ -160,6 +194,13 @@ class LaneMarche:
         for cle in [k for k in self._derniere_bougie if k[0] in noms]:
             self._derniere_bougie.pop(cle, None)
 
+    async def ecrire_bbo(self, row: dict[str, Any]) -> None:
+        if self.bbo_out is None:
+            return
+        async with self._lock:
+            ajouter_atomique(self.bbo_out, json.dumps(row, ensure_ascii=False) + "\n")
+            self.bbos += 1
+
     async def ecrire_candle(self, row: dict[str, Any]) -> None:
         close = self.bougie_close(row)
         if close is not None:
@@ -172,7 +213,7 @@ class LaneMarche:
 
 
 async def _connexion(lane: LaneMarche, coins: list[str], socket_id: str, deadline: float,
-                     *, avec_candle: bool) -> None:
+                     *, avec_candle: bool, avec_bbo: bool = False) -> None:
     import websockets
 
     connus = {str(c).upper() for c in coins}
@@ -187,9 +228,11 @@ async def _connexion(lane: LaneMarche, coins: list[str], socket_id: str, deadlin
                     if avec_candle:
                         await ws.send(json.dumps({"method": "subscribe", "subscription":
                                                   {"type": "candle", "coin": c, "interval": lane.intervalle}}))
+                    if avec_bbo:
+                        await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "bbo", "coin": c}}))
                     await asyncio.sleep(0.05)
                 print(f"[market] socket {socket_id} : {len(coins)} coins (trades"
-                      f"{'+candle' if avec_candle else ''})", flush=True)
+                      f"{'+candle' if avec_candle else ''}{'+bbo' if avec_bbo else ''})", flush=True)
                 while time.monotonic() < deadline:
                     reste = max(0.0, deadline - time.monotonic())
                     try:
@@ -213,6 +256,11 @@ async def _connexion(lane: LaneMarche, coins: list[str], socket_id: str, deadlin
                                 row = parser_trade(t, recv_ms=recv_ms)
                                 if row:
                                     await lane.ecrire_trade(row)
+                    elif canal == "bbo" and isinstance(data, dict):
+                        if str(data.get("coin") or "").upper() in connus:
+                            row = parser_bbo(data, recv_ms=recv_ms)
+                            if row:
+                                await lane.ecrire_bbo(row)
                     elif canal == "candle" and isinstance(data, dict):
                         if str(data.get("s") or data.get("coin") or "").upper() in connus:
                             row = parser_candle(data, recv_ms=recv_ms)
@@ -242,16 +290,36 @@ def _charger_coins(root: Path, chemin: str) -> list[str]:
     return list(vus)
 
 
+def reglages(args: argparse.Namespace) -> dict[str, Any]:
+    """Ce que fait la lane. Sans ``--comptant`` : exactement comme avant (contrats). Avec : liste, univers et fichiers
+    du comptant, cotations en plus, pas de bougies (le rattrapage du Certificateur les ramène)."""
+    root = Path(args.root)
+    comptant = bool(getattr(args, "comptant", False))
+
+    def chemin(valeur: str, defaut: Path) -> Path:
+        p = Path(valeur) if valeur else root / defaut
+        return p if p.is_absolute() else root / p
+
+    coins_file = args.coins_file if args.coins_file != DEFAULT_COINS_FILE or not comptant else COMPTANT_COINS_FILE
+    return {"comptant": comptant, "coins_file": coins_file,
+            "univers": charger_univers_comptant if comptant else charger_univers,
+            "trades_out": chemin(args.trades_out, COMPTANT_TRADES_OUT if comptant else TRADES_OUT),
+            "candle_out": chemin(args.candle_out, CANDLE_OUT),
+            "bbo_out": chemin(getattr(args, "bbo_out", ""), COMPTANT_BBO_OUT) if comptant else None,
+            "result_out": chemin(getattr(args, "result_out", ""), COMPTANT_RESULT_OUT if comptant else RESULT_OUT),
+            "bbo": comptant, "candle": not args.sans_candle and not comptant}
+
+
 async def _boucle(args: argparse.Namespace) -> int:
     root = Path(args.root)
-    result_out = Path(getattr(args, "result_out", "") or (root / RESULT_OUT))
-    result_out = result_out if result_out.is_absolute() else root / result_out
+    r = reglages(args)
+    result_out = r["result_out"]
     started_at_ms = int(time.time() * 1000)
-    tous = _charger_coins(root, args.coins_file)
+    tous = _charger_coins(root, r["coins_file"])
     lane_coins = shard_leaders(tous, args.shard_count, args.shard_index)
     # Un abonnement à un marché inconnu fait fermer toute la connexion : seuls les marchés
     # confirmés par l'univers officiel sont abonnés (découpage d'abord, filtrage ensuite).
-    lane_coins, inconnus = filtrer_abonnables(lane_coins, charger_univers(root))
+    lane_coins, inconnus = filtrer_abonnables(lane_coins, r["univers"](root))
     if inconnus:
         print(f"[market] {len(inconnus)} marche(s) inconnu(s) de l'exchange, NON abonnes : "
               f"{', '.join(inconnus[:12])}", flush=True)
@@ -273,23 +341,19 @@ async def _boucle(args: argparse.Namespace) -> int:
             "finished_at_ms": int(time.time() * 1000),
         })
         return 2
-    trades_out = Path(args.trades_out) if args.trades_out else (root / TRADES_OUT)
-    candle_out = Path(args.candle_out) if args.candle_out else (root / CANDLE_OUT)
-    trades_out = trades_out if trades_out.is_absolute() else root / trades_out
-    candle_out = candle_out if candle_out.is_absolute() else root / candle_out
-    lane = LaneMarche(trades_out, candle_out, intervalle=args.intervalle)
+    lane = LaneMarche(r["trades_out"], r["candle_out"], intervalle=args.intervalle, bbo_out=r["bbo_out"])
     pas = max(1, int(args.coins_par_connexion))
     groupes = [lane_coins[i:i + pas] for i in range(0, len(lane_coins), pas)]
     deadline = time.monotonic() + max(10.0, float(args.duree_s))
     print(f"[market] lane {args.shard_index}/{args.shard_count} : {len(lane_coins)} coins, "
           f"{int(args.duree_s)}s.", flush=True)
-    taches = [asyncio.create_task(_connexion(lane, g, chr(65 + i), deadline, avec_candle=not args.sans_candle))
+    taches = [asyncio.create_task(_connexion(lane, g, chr(65 + i), deadline, avec_candle=r["candle"], avec_bbo=r["bbo"]))
               for i, g in enumerate(groupes)]
     resultats = await asyncio.gather(*taches, return_exceptions=True)
     echecs = sum(isinstance(r, BaseException) for r in resultats)
     print(f"[market] fini : {lane.trades} trades + {lane.candles} bougies, "
           f"{lane.reconnects} reconnexions -> {lane.trades_out}", flush=True)
-    total_records = lane.trades + lane.candles + lane.cloturees
+    total_records = lane.trades + lane.candles + lane.cloturees + lane.bbos
     status = "PARTIAL" if echecs else ("OK" if total_records > 0 else "EMPTY")
     _ecrire_resultat(result_out, {
         "schema": "hypersmart.collector_lane_result.v1",
@@ -307,6 +371,7 @@ async def _boucle(args: argparse.Namespace) -> int:
             "trades": lane.trades,
             "candles": lane.candles,
             "closed_candles": lane.cloturees,
+            **({"bbo": lane.bbos} if r["bbo"] else {}),
         },
         "reconnects": lane.reconnects,
         "started_at_ms": started_at_ms,
@@ -315,7 +380,7 @@ async def _boucle(args: argparse.Namespace) -> int:
     return 0 if status == "OK" else 2
 
 
-def main(argv: list[str] | None = None) -> int:
+def analyser(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Collecteur WS trades+candle public pour lane (lecture seule).")
     p.add_argument("--root", default=str(RACINE))
     p.add_argument("--coins-file", default=DEFAULT_COINS_FILE)
@@ -328,7 +393,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--trades-out", default="")
     p.add_argument("--candle-out", default="")
     p.add_argument("--result-out", default="", help="manifeste JSON du résultat de la lane")
-    args = p.parse_args(argv)
+    p.add_argument("--comptant", action="store_true",
+                   help="4/12/2026 : paires AU COMPTANT (config/comptant_coins.json), cotations + transactions à part")
+    p.add_argument("--bbo-out", default="")
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = analyser(argv)
     try:
         return asyncio.run(_boucle(args))
     except KeyboardInterrupt:

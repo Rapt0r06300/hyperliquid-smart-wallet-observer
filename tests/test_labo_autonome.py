@@ -73,7 +73,8 @@ def test_un_corpus_neuf_est_prepare_quand_le_coffre_a_fini_et_porte_deux_jours_d
     pendant = pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
     assert pendant["action"] == "EXPLORER", "le coffre se remplit encore : ses derniers jours ne sont pas complets"
     ferme = pilote.prochaine_action(_etat(_expl(ouverte=False)), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
-    assert ferme["action"] == "ATTENDRE" and "coffre" in ferme["pourquoi"]
+    # 4/12/2026 : au lieu d'attendre, le pilote cherche ailleurs (banc des hypotheses) et dit pourquoi
+    assert ferme["action"] == "BANC_DES_HYPOTHESES" and "coffre" in ferme["pourquoi"]
 
 
 def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_deja_scelle() -> None:
@@ -87,7 +88,7 @@ def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_
     assert pilote.prochaine_action(ferme, pret)["action"] == "PREPARER_CORPUS"
     assert pilote.prochaine_action(_etat(_expl()), pret)["action"] == "PREPARER_CORPUS", "des jours neufs passent avant un lot de plus"
     pas_pret = _contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_utile_stable=False)
-    assert pilote.prochaine_action(ferme, pas_pret)["action"] == "ATTENDRE"
+    assert pilote.prochaine_action(ferme, pas_pret)["action"] == "BANC_DES_HYPOTHESES", "il cherche ailleurs en attendant"
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True, coffre_utile_stable=True))[
         "action"] == "PREPARER_CORPUS"
 
@@ -120,7 +121,7 @@ def test_le_coffre_utile_est_stable_apres_trente_minutes_sans_scellement() -> No
 def test_sans_aucun_corpus_le_pilote_en_prepare_un_des_que_le_coffre_est_au_repos() -> None:
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None))["action"] == "PREPARER_CORPUS"
     attente = pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True))
-    assert attente["action"] == "ATTENDRE" and "coffre" in attente["pourquoi"]
+    assert attente["action"] == "BANC_DES_HYPOTHESES" and "coffre" in attente["pourquoi"]
 
 
 def test_une_preparation_commencee_est_reprise_avant_toute_exploration() -> None:
@@ -136,9 +137,34 @@ def test_le_pilote_attend_la_memoire_au_lieu_de_lancer_un_calcul_qui_generait_le
     assert juges["action"] == "JUGER_EN_AVANT", "les juges sont legers : ils n'attendent pas la memoire"
 
 
-def test_quand_tout_est_explore_le_pilote_attend_des_jours_neufs_sans_s_arreter() -> None:
-    action = pilote.prochaine_action(_etat(_expl(4, ouverte=False)), _contexte())
-    assert action["action"] == "ATTENDRE" and "jours neufs" in action["pourquoi"]
+def test_quand_tout_est_explore_le_pilote_cherche_ailleurs_au_lieu_d_attendre() -> None:
+    """Florent, le 4/12/2026 : « quand je lance le labo il ne doit jamais s'arrêter ». Le moteur a fermé son corpus :
+    le pilote lance le banc des hypothèses, sauf si la mémoire manque ou si le banc n'a plus rien de neuf (repos)."""
+    ferme = _etat(_expl(4, ouverte=False))
+    action = pilote.prochaine_action(ferme, _contexte())
+    assert action["action"] == "BANC_DES_HYPOTHESES" and "jours neufs" in action["pourquoi"]
+    court = pilote.prochaine_action(ferme, _contexte(memoire_libre_go=2.0, memoire_requise_banc_go=4.0))
+    assert court["action"] == "ATTENDRE" and "4,0 Go" in court["pourquoi"] and "2,0 Go" in court["pourquoi"]
+    repos = pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 5_000.0}, _contexte(maintenant=1_000.0))
+    assert repos["action"] == "ATTENDRE" and "rien de neuf" in repos["pourquoi"]
+    assert pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 500.0}, _contexte(maintenant=1_000.0))["action"] == \
+        "BANC_DES_HYPOTHESES", "le repos fini, il recherche"
+
+
+def test_un_passage_du_banc_est_lance_et_le_pilote_retient_son_poids_ou_se_repose(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    assert conducteur.un_tour()["action"] == "BANC_DES_HYPOTHESES"
+    assert outils.appels[-1][0] == "banc_des_hypotheses.py" and "--passage" in outils.appels[-1][1] and outils.appels[-1][2]
+    etat = conducteur.lire_l_etat()
+    assert etat["banc"] == {"passages": 1, "poids_go": 1.7} and "banc_repos_jusqu_a" not in etat
+    rien = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 4})
+    conducteur = _pilote(tmp_path, rien, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.un_tour()
+    assert conducteur.lire_l_etat()["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_DU_BANC_S
 
 
 def test_le_pilote_ne_prepare_pas_de_corpus_quand_le_disque_est_presque_plein() -> None:
@@ -356,12 +382,15 @@ def test_un_tour_d_exploration_lance_le_moteur_puis_le_juge_et_garde_ce_qu_il_a_
 def test_les_juges_en_avant_passent_tous_et_la_date_est_retenue_meme_si_l_un_echoue(tmp_path: Path) -> None:
     outils = _Outils(tmp_path, codes={"portage_suivi_en_avant.py": 1})
     conducteur = _pilote(tmp_path, outils, _contexte())
+    _plan_candidat(tmp_path, "2026-12-10")          # 4/12 (n 308) : les juges 8 h lisent leurs signaux, prepares d'abord
     conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
     assert conducteur.un_tour()["action"] == "JUGER_EN_AVANT"
     noms = [a[0] for a in outils.appels]
+    assert noms[0] == "labo_deux_phases.py", "les signaux des juges 8 h sont prepares avant que les juges passent"
+    noms = [n for n in noms if n != "labo_deux_phases.py"]
     assert noms[:4] == ["goal2_hlp.py", "goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py"]
     assert {"talent_des_leaders.py", "derive_longue_apres_signal.py", "gros_ordres_tenus_8_heures.py"} <= set(noms)
-    assert not any(a[2] for a in outils.appels), "aucun juge n'est une etape lourde"
+    assert not any(a[2] for a in outils.appels if a[0] != "labo_deux_phases.py"), "aucun juge n'est une etape lourde"
     etat = conducteur.lire_l_etat()
     assert etat["jugements_en_avant_le"] == AUJOURD_HUI
     assert etat["juges"]["portage_lots"]["code"] == 1 and etat["juges"]["hlp_papier"]["code"] == 0
@@ -790,3 +819,194 @@ def test_le_bilan_dit_aussi_la_mesure_du_funding_des_contrats_d_actions(tmp_path
                         encoding="utf-8")
     ligne = pilote.mesures_hors_moteur(tmp_path)[0]
     assert "2 cases sur 12 à juger sur des jours neufs (rien n'est prouvé)" in ligne
+
+
+# ------------------------------------------------- n° 308 : fenetre glissante du moteur et signaux des juges (4/12/2026)
+def _ms(jour: str) -> int:
+    import calendar
+
+    return calendar.timegm(time.strptime(jour, "%Y-%m-%d")) * 1000
+
+
+def _plan_candidat(racine: Path, dernier_jour: str) -> None:
+    fichier = racine / pilote.DOSSIER / "plan_candidat.json"
+    fichier.parent.mkdir(parents=True, exist_ok=True)
+    fichier.write_text(json.dumps({"couverture": {"dernier_ms": _ms(dernier_jour)}}), encoding="utf-8")
+
+
+def test_la_fenetre_du_moteur_glisse_sur_les_21_derniers_jours_sans_reculer_avant_son_origine() -> None:
+    assert pilote.depuis_glissant("2026-11-19", None, plancher=None) == "2026-11-19", "sans coffre lu : rien ne change"
+    assert pilote.depuis_glissant("2026-11-19", _ms("2026-12-05"), plancher=None) == "2026-11-19", "le 14/11 serait avant"
+    assert pilote.depuis_glissant("2026-11-19", _ms("2026-12-28"), plancher=None) == "2026-12-07"
+    assert pilote.depuis_glissant("2026-11-19", _ms("2026-12-28"), plancher="2026-11-29") == "2026-11-29", (
+        "tant que le juge des leaders n'a pas rendu son verdict, ses jours de test (des le 29/11) restent dans le corpus")
+    assert pilote.depuis_glissant("2026-11-19", _ms("2026-12-10"), plancher="2026-11-29") == "2026-11-19"
+
+
+def test_les_tranches_des_juges_sont_des_creneaux_fixes_de_3_heures_clos_depuis_48_heures() -> None:
+    debut = _ms("2026-12-03")
+    tranches = pilote.tranches_des_juges(debut, _ms("2026-12-06") + 3_600_000)
+    assert tranches[0] == (debut, debut + 3 * 3_600_000 - 1)
+    assert len(tranches) == 8 and tranches[-1][1] == _ms("2026-12-04") - 1, "rien qui ne soit clos depuis 48 h"
+    assert all(b - a == 3 * 3_600_000 - 1 for a, b in tranches)
+    plus_tard = pilote.tranches_des_juges(debut, _ms("2026-12-09"))
+    assert plus_tard[:len(tranches)] == tranches, "le plan ne fait que s'allonger : une tranche preparee garde son nom"
+    assert pilote.tranches_des_juges(debut, None) == [] and pilote.tranches_des_juges(debut, debut) == []
+
+
+def _conducteur_qui_prepare(racine: Path, outils: _Outils) -> pilote.Pilote:
+    dossier = racine / "runtime" / "labo_deux_phases_20261228_101500"
+
+    def lancer(commande, *, lourd=False, sortie=None):
+        resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+        if "--dossier-du-rejeu" in commande:
+            Path(commande[commande.index("--dossier-du-rejeu") + 1]).write_text(str(dossier), encoding="utf-8")
+            dossier.mkdir(parents=True, exist_ok=True)
+        if "--depuis-le-coffre" in commande:
+            Path(commande[commande.index("--sortie") + 1]).write_text(json.dumps(
+                {"tranches": [[1, 2]], "couverture": {"premier_ms": 1, "dernier_ms": 2}}), encoding="utf-8")
+        return resultat
+
+    return pilote.Pilote(racine, lancer=lancer, observer=lambda _e: _contexte(jours_neufs=2.4),
+                         lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None,
+                         dire=lambda _t: None, heure=lambda: "10:15", candidats=lambda _r: [])
+
+
+def _preparer_un_corpus_neuf(racine: Path) -> tuple[_Outils, pilote.Pilote]:
+    outils = _Outils(racine)
+    conducteur = _conducteur_qui_prepare(racine, outils)
+    ancien = _expl(4, ouverte=False)
+    ancien["depuis_utc"] = "2026-11-19"
+    conducteur.ecrire_l_etat(_etat(ancien))
+    assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    return outils, conducteur
+
+
+def test_un_corpus_neuf_ne_garde_que_les_21_derniers_jours_une_fois_le_verdict_des_leaders_rendu(tmp_path: Path) -> None:
+    _plan_candidat(tmp_path, "2026-12-28")
+    archive = tmp_path / pilote.DOSSIER / "juges" / "resultats"
+    archive.mkdir(parents=True)
+    (archive / pilote.RESULTAT_DU_JUGE_DES_LEADERS).write_text("{}", encoding="utf-8")
+    outils, conducteur = _preparer_un_corpus_neuf(tmp_path)
+    choix, plan = outils.appels[0][1], outils.appels[1][1]
+    assert choix[choix.index("--depuis-utc") + 1] == "2026-12-07" and plan[plan.index("--depuis-utc") + 1] == "2026-12-07"
+    assert conducteur.lire_l_etat()["exploration"]["depuis_utc"] == "2026-12-07"
+
+
+def test_tant_que_le_juge_des_leaders_n_a_pas_rendu_son_verdict_le_corpus_commence_au_plus_tard_le_29_11(
+        tmp_path: Path) -> None:
+    _plan_candidat(tmp_path, "2026-12-28")
+    outils, _conducteur = _preparer_un_corpus_neuf(tmp_path)
+    choix = outils.appels[0][1]
+    assert choix[choix.index("--depuis-utc") + 1] == "2026-11-29"
+
+
+def test_les_juges_8h_lisent_leur_propre_dossier_de_signaux_prepare_sans_carnets(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    _plan_candidat(tmp_path, "2026-12-10")
+    origine = tmp_path / pilote.ORIGINE_DES_PREENREGISTREMENTS
+    origine.mkdir(parents=True)
+    for nom in pilote.PREENREGISTREMENTS:
+        (origine / nom).write_text("{}", encoding="utf-8")
+    (tmp_path / "runtime" / "rejeu").mkdir(parents=True)
+    conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
+    assert conducteur.un_tour()["action"] == "JUGER_EN_AVANT"
+    espace = tmp_path / pilote.ESPACE_DES_JUGES_8H
+    (preparation,) = [a for a in outils.appels if a[0] == "labo_deux_phases.py"]
+    assert "--sans-carnets" in preparation[1] and preparation[2] is True, "etape lourde : surveillee par le garde"
+    assert preparation[1][preparation[1].index("--sortie") + 1] == str(espace / "phase1")
+    plan = json.loads((espace / "plan_tranches.json").read_text(encoding="utf-8"))
+    assert plan["tranches"][0] == [_ms("2026-12-03"), _ms("2026-12-03") + 3 * 3_600_000 - 1]
+    assert len(plan["tranches"]) == 5 * 8, "du 3/12 au 8/12 (le 10/12 moins 48 h)"
+    for nom in ("derive_longue_apres_signal.py", "gros_ordres_tenus_8_heures.py"):
+        (commande,) = [a[1] for a in outils.appels if a[0] == nom]
+        assert commande[commande.index("--espace") + 1] == str(espace)
+    (talent,) = [a[1] for a in outils.appels if a[0] == "talent_des_leaders.py"]
+    assert talent[talent.index("--espace") + 1] != str(espace), "le juge des leaders lit les carnets du corpus du moteur"
+    assert all((espace / nom).is_file() for nom in pilote.PREENREGISTREMENTS_DES_JUGES_8H)
+
+
+def test_sans_creneau_clos_ni_preparation_reussie_les_juges_8h_ne_passent_pas(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 3})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    _plan_candidat(tmp_path, "2026-12-10")
+    conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
+    conducteur.un_tour()
+    noms = [a[0] for a in outils.appels]
+    assert "labo_deux_phases.py" in noms and "derive_longue_apres_signal.py" not in noms, (
+        "une preparation incomplete (arret memoire) ne doit jamais etre jugee comme complete")
+    assert "gros_ordres_tenus_8_heures.py" not in noms
+
+
+def test_le_verdict_du_juge_des_leaders_est_garde_et_recopie_dans_chaque_nouveau_corpus(tmp_path: Path) -> None:
+    """Un seul regard : le juge ecrit son verdict UNE fois dans le dossier du corpus ; un corpus neuf ne doit pas lui
+    offrir un second regard. Le verdict est garde a part et recopie avant que le juge repasse."""
+    outils = _Outils(tmp_path)
+    dossier = tmp_path / "runtime" / "rejeu"
+    dossier.mkdir(parents=True)
+    (dossier / pilote.RESULTAT_DU_JUGE_DES_LEADERS).write_text('{"verdict": "RIEN"}', encoding="utf-8")
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
+    conducteur.un_tour()
+    archive = tmp_path / pilote.DOSSIER / "juges" / "resultats" / pilote.RESULTAT_DU_JUGE_DES_LEADERS
+    assert archive.read_text(encoding="utf-8") == '{"verdict": "RIEN"}', "garde hors du corpus"
+    neuf = tmp_path / "runtime" / "rejeu2"
+    neuf.mkdir(parents=True)
+    expl = _expl(1)
+    expl["corpus"], expl["espace"] = "runtime/rejeu2/phase1", "runtime/rejeu2"
+    etat = conducteur.lire_l_etat()
+    etat["exploration"], etat["jugements_en_avant_le"] = expl, None
+    conducteur.ecrire_l_etat(etat)
+    conducteur.un_tour()
+    assert (neuf / pilote.RESULTAT_DU_JUGE_DES_LEADERS).read_text(encoding="utf-8") == '{"verdict": "RIEN"}'
+
+
+# ------------------------------------------------- 4/12/2026 : les deux mesures du jour se lisent aussi sur la page du labo
+def test_le_bilan_dit_la_combinaison_des_circonstances_et_l_ordre_passif_recote(tmp_path: Path) -> None:
+    combinaison = tmp_path / "runtime" / "labo_deux_phases_20261201_230653" / "COMBINAISON_RESULTAT.json"
+    combinaison.parent.mkdir(parents=True)
+    combinaison.write_text(json.dumps({"mesure_le": "2026-12-04T15:51:25+0100", "bilans": {
+        "300": {"retenue": False}, "900": {"retenue": False}, "1800": {"retenue": False}, "3600": {"retenue": False}}}),
+        encoding="utf-8")
+    continu = (tmp_path / "runtime" / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits" / "cotation_continue"
+               / "COTATION_CONTINUE_RESULTAT.json")
+    continu.parent.mkdir(parents=True)
+    continu.write_text(json.dumps({"mesure_le": "2026-12-04T17:28:50+0100", "resultats": {
+        f"c{i}": {"retenu": i == 0} for i in range(6)}}), encoding="utf-8")
+    (continu.parent / "COTATION_CONTINUE_RESULTAT_INVALIDE_LECTURE_INCOMPLETE_20261204T1711.json").write_text(
+        '{"resultats": {}}', encoding="utf-8")
+    lignes = pilote.mesures_hors_moteur(tmp_path)
+    assert any(ligne.startswith("- Combinaison des circonstances d'un signal de leader") and "réfutée (0 case sur 4), le 04/12." in ligne
+               for ligne in lignes), lignes
+    assert any(ligne.startswith("- Ordre passif réajusté chaque seconde contre un mouvement rapide")
+               and "1 case sur 6 à juger sur des jours neufs (rien n'est prouvé), le 04/12." in ligne for ligne in lignes), lignes
+    assert len(lignes) == 2, "une mesure invalidée, gardée sous un autre nom, ne se lit pas"
+
+
+def test_la_page_du_labo_resume_le_banc_des_hypotheses_et_dit_ou_tout_est_note(tmp_path: Path) -> None:
+    registre = tmp_path / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
+    registre.parent.mkdir(parents=True)
+    mesure = lambda n, net: {"type": "MESURE", "n": n, "ident": f"h{n}", "en_clair": f"stratégie {n}",  # noqa: E731
+                             "bilan": {"decouverte": {"net_moyen_pb": -3.0}, "confirmation": {"net_moyen_pb": net, "trades": 40}}}
+    lignes = [mesure(1, -8.5), mesure(2, 2.25), {"type": "GEL", "ident": "h2"},
+              {"type": "EN_AVANT", "ident": "h2", "jugement": {"verdict": "TROP_TOT"}}]
+    registre.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lignes) + "\n", encoding="utf-8")
+    ligne = next(x for x in pilote.mesures_hors_moteur(tmp_path) if x.startswith("- Banc des hypothèses"))
+    assert "2 mesurées sur 2 520" in ligne and "1 gelée" in ligne and "0 prometteuse" in ligne
+    assert "« stratégie 2 »" in ligne and "+2,25 pb" in ligne and "pas une preuve" in ligne
+    assert "docs/labo/REGISTRE_DES_STRATEGIES.md" in ligne
+
+
+def test_le_pilote_reessaie_vite_quand_les_barres_du_banc_ne_sont_pas_encore_dans_le_coffre(tmp_path: Path) -> None:
+    """4/12/2026 : le banc ne fait que lire le coffre ; tant que le Certificateur n'y a pas déposé ses barres (code 5),
+    le pilote réessaie 30 minutes plus tard — ce n'est ni un échec ni « plus rien à faire »."""
+    outils = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 5})
+    conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    conducteur.un_tour()
+    etat = conducteur.lire_l_etat()
+    assert etat["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_APRES_ECHEC_DU_BANC_S and not etat["banc"].get("echecs")
+    attente = pilote.prochaine_action(etat, _contexte(maintenant=1_100.0))
+    assert attente["action"] == "ATTENDRE" and "Certificateur dépose ses barres" in attente["pourquoi"]

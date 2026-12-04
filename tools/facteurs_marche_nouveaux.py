@@ -8,7 +8,6 @@ de la vague 3 : le signal PREDIT-il le rendement qui suit (IC de rang, placebo d
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import sys
@@ -17,6 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -40,7 +41,7 @@ def _lignes(root: Path, famille: str, motif: str):
                     key=lambda x: x["shard"]):
         if int(s.get("ts_min_ms") or 0) >= fin_ms:               # fichier entierement apres le verrou : jamais ouvert
             continue
-        with gzip.open(root / s["shard"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as h:
             for ligne in h:
                 if ligne.strip():
                     yield json.loads(ligne)

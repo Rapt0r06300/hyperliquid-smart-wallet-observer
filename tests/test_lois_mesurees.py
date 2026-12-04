@@ -141,11 +141,16 @@ def test_le_doc_du_depot_est_bien_GENERE_du_registre():
 # ------------------------------------------------------------------ testé ≠ branché
 
 def test_le_registre_est_BRANCHE_dans_la_recherche_de_pepites():
-    """C'est là qu'une idée est PROPOSÉE, donc là qu'un verdict déjà mesuré doit apparaître."""
-    src = (RACINE / "src" / "hl_observer" / "backtesting"
-           / "recherche_scenario.py").read_text(encoding="utf-8")
-    assert "lois_mesurees" in src
-    assert "RAPPEL" in src
+    """C'est là qu'une idée est PROPOSÉE, donc là qu'un verdict déjà mesuré doit apparaître.
+
+    3/12/2026 : la recherche a été découpée (Codex) ; ses rapports, rappel compris, vivent dans
+    ``recherche_scenario_reports.py``, que ``recherche_scenario.py`` importe. Le test suit le branchement réel."""
+    dossier = RACINE / "src" / "hl_observer" / "backtesting"
+    recherche = (dossier / "recherche_scenario.py").read_text(encoding="utf-8")
+    rapports = (dossier / "recherche_scenario_reports.py").read_text(encoding="utf-8")
+    assert "recherche_scenario_reports import" in recherche, "la recherche doit passer par ses rapports"
+    assert "lois_mesurees" in rapports
+    assert "RAPPEL" in rapports
 
 
 def test_le_registre_est_BRANCHE_dans_le_rapport_quotidien():

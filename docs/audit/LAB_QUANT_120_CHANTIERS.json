@@ -22,20 +22,20 @@
   },
   "overall": {
     "total": 120,
-    "VERIFIED_EXISTING": 21,
-    "verified_existing": 21,
+    "VERIFIED_EXISTING": 22,
     "IMPLEMENTED_AND_VERIFIED": 19,
-    "implemented_and_verified": 19,
     "EXPERIMENTED_AND_REJECTED": 0,
-    "experimented_and_rejected": 0,
     "BLOCKED_BY_DATA": 6,
-    "blocked_by_data": 6,
     "BLOCKED_BY_ENVIRONMENT": 0,
-    "blocked_by_environment": 0,
     "FAILED": 0,
+    "NOT_STARTED": 73,
+    "verified_existing": 22,
+    "implemented_and_verified": 19,
+    "experimented_and_rejected": 0,
+    "blocked_by_data": 6,
+    "blocked_by_environment": 0,
     "failed": 0,
-    "NOT_STARTED": 74,
-    "not_started": 74
+    "not_started": 73
   },
   "status_legend": [
     "VERIFIED_EXISTING",
@@ -497,7 +497,10 @@
       "correction_or_improvement": "Aucun format ni catalogue n’a été modifié. L’inventaire canonique existant est vérifié; la disponibilité physique des assets sous-jacents reste une vérification distincte.",
       "tests": [
         "load_partitioned_index(Path('catalog/DATA_INDEX.json')) sur le dépôt local: 1 853 164 lignes retournées sans erreur",
-        "tests/test_partitioned_data_index.py", "tests/test_dataset_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
+        "tests/test_partitioned_data_index.py",
+        "tests/test_dataset_metrics.py",
+        "tests/test_build_replay_compatibility_reasons.py",
+        "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
       ],
       "evidence": [
         "Index SHA-256 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; 222/222 partitions présentes, 1 855 263 378 octets déclarés et mesurés; sommes des row_count = 1 853 164.",
@@ -667,13 +670,21 @@
       "lot": "D",
       "title": "Générer automatiquement de nouvelles hypothèses",
       "initial_status": "NOT_STARTED",
-      "identified_need": "Générer automatiquement de nouvelles hypothèses",
-      "files": [],
-      "existing_implementation": "À auditer sur l’état courant; aucune preuve encore liée à cette ligne.",
-      "correction_or_improvement": null,
-      "tests": [],
-      "evidence": [],
-      "final_status": "NOT_STARTED"
+      "identified_need": "Générer de manière déterministe des hypothèses causales Copy-Vault à partir du catalogue versionné.",
+      "files": [
+        "src/hl_observer/research/semantic_discovery.py",
+        "tools/codex_semantic_discovery.py"
+      ],
+      "existing_implementation": "Le générateur existant produit un pool dédoublonné, filtre le scope actif, puis diversifie le classement par mécanismes et archétypes.",
+      "correction_or_improvement": "Vérifié localement : le générateur et la CLI produisent des candidats Copy-Vault déterministes; les sorties restent des hypothèses à tester, jamais des résultats économiques.",
+      "tests": [
+        "tests/test_codex_semantic_discovery.py::test_generation_is_deterministic_structured_deduplicated_and_filters_invalid",
+        "tests/test_codex_semantic_discovery.py::test_shortlist_prioritizes_distinct_mechanisms_before_timing_variants"
+      ],
+      "evidence": [
+        "Sur le HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707, les tests de découverte sémantique passent; la dernière génération observée produisait 1 134 candidats et une shortlist de 12, sans I/O réseau ni certification. Cette preuve ne démontre aucun edge."
+      ],
+      "final_status": "VERIFIED_EXISTING"
     },
     {
       "id": "Q032",
@@ -682,10 +693,12 @@
       "initial_status": "NOT_STARTED",
       "identified_need": "Associer chaque hypothèse à un mécanisme économique",
       "files": [],
-      "existing_implementation": "À auditer sur l’état courant; aucune preuve encore liée à cette ligne.",
-      "correction_or_improvement": null,
+      "existing_implementation": "Le candidat comporte une chaîne descriptive event → surface de données → cible avec opérateur temporel. Cette chaîne n’est pas encore une justification économique indépendante et préenregistrée.",
+      "correction_or_improvement": "Aucune promotion de statut : un libellé généré n’est pas une explication causale validée. À compléter par un mécanisme économique, des conditions d’invalidation et les observations requises.",
       "tests": [],
-      "evidence": [],
+      "evidence": [
+        "Revue de src/hl_observer/research/semantic_discovery.py : le champ mechanism est une composition textuelle des axes du catalogue; aucun test ne vérifie une justification économique réelle."
+      ],
       "final_status": "NOT_STARTED"
     },
     {
@@ -4939,8 +4952,11 @@
       "existing_implementation": "Le profiler trie périodiquement jusqu’à 500 éléments puis conserve les 250 plus grands avant de produire les 200 premiers.",
       "correction_or_improvement": "Heapq top-200 mesuré puis rejeté et retiré: sur le même manifeste de 200 000 lignes, le rapport complet restait exactement égal, mais le temps médian est passé de 2.104 s à 2.232 s (+6.1 %). L’algorithme initial a été restauré. Un test d’ordre stable, y compris doublons et tailles égales, est conservé. Deux alertes Ruff préexistantes de ce module ont aussi été corrigées (collections.abc.Mapping et variable de boucle inutilisée).",
       "tests": [
-        "tests/test_dataset_catalog_profiler.py", "resultat : 3 passed (references separees le 30/11/2026)",
-        "tests/test_collection_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat : suite groupée totale 24 passed (references separees le 30/11/2026)",
+        "tests/test_dataset_catalog_profiler.py",
+        "resultat : 3 passed (references separees le 30/11/2026)",
+        "tests/test_collection_metrics.py",
+        "tests/test_build_replay_compatibility_reasons.py",
+        "resultat : suite groupée totale 24 passed (references separees le 30/11/2026)",
         "ruff check src/hl_observer/datasets/catalog_profiler.py tests/test_dataset_catalog_profiler.py: All checks passed",
         "git -c core.whitespace=cr-at-eol diff --check sur les deux fichiers: exit 0"
       ],
@@ -4967,7 +4983,10 @@
       "correction_or_improvement": "Aucune modification aux données. Vérification read-only de l’index réel et correction de l’interprétation du chemin relatif: les partitions sont relatives à catalog/, pas à la racine du dépôt.",
       "tests": [
         "Chargement réel de catalog/DATA_INDEX.json: 1 853 164 lignes",
-        "tests/test_partitioned_data_index.py", "tests/test_dataset_metrics.py", "tests/test_build_replay_compatibility_reasons.py", "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
+        "tests/test_partitioned_data_index.py",
+        "tests/test_dataset_metrics.py",
+        "tests/test_build_replay_compatibility_reasons.py",
+        "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
       ],
       "evidence": [
         "Index SHA-256 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; 222/222 partitions disponibles et cohérentes; 1 855 263 378 octets.",
@@ -4990,8 +5009,10 @@
       "existing_implementation": "Le producteur et les tests contiennent un contrôle qui refuse un COLLECTION_METRICS lié à un ancien SHA d’index.",
       "correction_or_improvement": "Aucun fichier de métriques n’a été modifié par cette mission. COLLECTION_METRICS.json est actuellement modifié par le travail concurrent de Claude; le snapshot observé y référence bc1c682f… alors que l’index vérifié vaut 95edfd41…. Réévaluer uniquement après stabilisation du diff concurrent.",
       "tests": [
-        "tests/test_collection_metrics.py", "resultat : inclus dans la suite ciblée à 24 passed (references separees le 30/11/2026)",
-        "tests/test_collection_metrics.py::test_collection_metrics_binds_index_and_rejects_stale_derived_view", "resultat : comportement de refus couvert par fixture (references separees le 30/11/2026)"
+        "tests/test_collection_metrics.py",
+        "resultat : inclus dans la suite ciblée à 24 passed (references separees le 30/11/2026)",
+        "tests/test_collection_metrics.py::test_collection_metrics_binds_index_and_rejects_stale_derived_view",
+        "resultat : comportement de refus couvert par fixture (references separees le 30/11/2026)"
       ],
       "evidence": [
         "La base Git de COLLECTION_METRICS référence 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; le diff local concurrent référence bc1c682f34d2e38d5d4123aa6031f269c60073ceaa5db3978e8ee66be49ac2cf.",
@@ -5035,7 +5056,8 @@
       "existing_implementation": "Le panneau mesure déjà séparément l’activité des fichiers locaux et l’état des collecteurs; le rendu compact utilisait toutefois la formule ambiguë « fichiers de flux » et dépassait la limite de lignes testée.",
       "correction_or_improvement": "Le panneau compact nomme les fichiers observés, précise que le dénominateur est un ensemble de fichiers locaux et non des collecteurs, sépare la provenance des estimations et garde l’état de supervision des collecteurs sur sa ligne dédiée. L’aide de sortie est ramenée dans l’en-tête.",
       "tests": [
-        "tests/test_eta_donnees_labo.py", "resultat : 55 passed (references separees le 30/11/2026)",
+        "tests/test_eta_donnees_labo.py",
+        "resultat : 55 passed (references separees le 30/11/2026)",
         "test_dashboard_court_affiche_separement_processus_et_croissance_fichiers: passed",
         "Ruff ciblé: passed",
         "py_compile ciblé: passed"
@@ -5062,7 +5084,8 @@
       "tests": [
         "test_eta_par_etude_decompte_depuis_la_date_fixe_et_non_depuis_maintenant: prouve une baisse de 2 secondes et une échéance inchangée",
         "test_eta_sans_date_de_reference_ne_fabrique_pas_un_compte_a_rebours: passed",
-        "tests/test_eta_donnees_labo.py", "resultat : 57 passed (references separees le 30/11/2026)",
+        "tests/test_eta_donnees_labo.py",
+        "resultat : 57 passed (references separees le 30/11/2026)",
         "Ruff ciblé et py_compile: passed"
       ],
       "evidence": [
@@ -5088,7 +5111,8 @@
       "tests": [
         "test_verdict_promising_hors_scope_est_converti_en_historique_non_admissible: passed",
         "test_hypotheses_hors_scope_de_l_eta_sont_synchronisees_avec_le_planificateur: passed",
-        "tests/test_eta_donnees_labo.py", "resultat : 59 passed (references separees le 30/11/2026)",
+        "tests/test_eta_donnees_labo.py",
+        "resultat : 59 passed (references separees le 30/11/2026)",
         "Lecture ponctuelle réelle `python tools/eta_donnees_labo.py --racine . --une-fois`: passed, sans écriture ni action collecteur"
       ],
       "evidence": [
@@ -5116,7 +5140,8 @@
       "existing_implementation": "ETA separe croissance des fichiers locaux, suivi des collecteurs, compte SAFE issu du restore AlinaSync lie au DATA_INDEX, decompaction physique ou lecture gzip, compte d'assets du recu GitHub, et couverture du coffre. Les sources et leurs unites ne sont pas additionnees comme s'il s'agissait d'un meme nombre de flux.",
       "correction_or_improvement": "Aucun chiffre global de disponibilite n'est emis quand le recu restore/unpack n'est pas lie au SHA courant. Le releve local observe un ancien SHA pour les recus; le nombre de shards effectivement utilisables demeure INCONNU. La reconciliation physique courante ne peut pas etre certifiee sans un recu AlinaSync a jour et valide; ne pas lancer une restauration concurrente pendant la collecte active.",
       "tests": [
-        "tests/test_eta_donnees_labo.py", "resultat : 59 passed (references separees le 30/11/2026)",
+        "tests/test_eta_donnees_labo.py",
+        "resultat : 59 passed (references separees le 30/11/2026)",
         "Tests couvrant le lien du catalogue, distinction SEAL_ONLY/FULL_JSONL et affichage explicite des assets tels que declares par le recu",
         "Lecture reelle en mode une fois: recu restore/unpack non lie au catalogue courant, affichage SAFE utilisable INCONNU"
       ],
@@ -5128,17 +5153,279 @@
         "Prochaine action concrete: apres stabilisation de la collecte et du catalogue, regenerer les recus par le flux AlinaSync canonique, puis verifier le dataset courant et ses consommateurs sans supprimer ni remplacer les archives."
       ],
       "final_status": "BLOCKED_BY_DATA"
+    },
+    {
+      "id": "AD119",
+      "title": "Distinguer le score de faisabilité du catalogue de la disponibilité physique des données",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Les priorités data_feasibility pouvaient être lues comme une disponibilité réellement vérifiée, alors qu’elles viennent uniquement du catalogue statique.",
+      "files": [
+        "src/hl_observer/research/semantic_discovery.py",
+        "tools/codex_semantic_discovery.py",
+        "tests/test_codex_semantic_discovery.py"
+      ],
+      "existing_implementation": "Le classement consommait un prior du catalogue sans consulter les reçus physiques/SAFE ni vérifier fraîcheur ou replayabilité.",
+      "correction_or_improvement": "Les candidats et le reçu CLI portent désormais data_feasibility_basis=CATALOG_PRIOR_UNVERIFIED, data_availability_status=NOT_CHECKED et physical_data_verified=false. Le score reste un prior de classement et ne certifie pas les données.",
+      "tests": [
+        "tests/test_codex_semantic_discovery.py::test_generation_is_deterministic_structured_deduplicated_and_filters_invalid",
+        "tests/test_codex_semantic_discovery.py::test_semantic_cli_runs_from_clean_interpreter_without_touching_repo_runtime"
+      ],
+      "evidence": [
+        "Le test échouait avant le correctif par absence de provenance explicite; après correction, les 16 tests de découverte sémantique passent. Les valeurs de rang ne sont pas présentées comme preuves SAFE."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD120",
+      "title": "Retirer le verrou de signe négatif figé de la calibration active",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le test live échouait pour toute bande positive, même si une calibration future était correctement mesurée; il imposait ainsi une conclusion historique à toutes les mesures futures.",
+      "files": [
+        "tests/test_edge_reel_est_negatif.py",
+        "tests/test_empirical_edge.py"
+      ],
+      "existing_implementation": "Le test de la table runtime imposait edge_bps <= 0 sur chaque bande et décrivait le snapshot du 11/07/2026 comme une loi permanente.",
+      "correction_or_improvement": "Le test vérifie maintenant le format, la date horodatée, la provenance non-fixture, les effectifs, les intervalles et les horizons sans imposer le signe. Les protections PAPER et le seuil minimum d’échantillon restent inchangés; le résultat historique reste documenté comme historique.",
+      "tests": [
+        "tests/test_edge_reel_est_negatif.py::test_live_calibration_is_well_formed_without_sign_lock",
+        "tests/test_empirical_edge.py::test_a_real_measurement_is_accepted_and_traceable",
+        "tests/test_empirical_edge.py::test_a_measured_negative_edge_is_reported_as_such"
+      ],
+      "evidence": [
+        "29 tests ciblés passent ensemble : tests/test_edge_reel_est_negatif.py, tests/test_empirical_edge.py et tests/test_codex_semantic_discovery.py. La calibration active lue reste négative et datée du 11/07/2026; aucun résultat économique positif n’est revendiqué."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD121",
+      "title": "Isoler la normalisation de provenance des carnets sans confondre structure et SAFE",
+      "initial_status": "FAILED",
+      "identified_need": "Le chargeur de carnets dépassait son plafond de taille et mélangeait la construction des lignes avec la normalisation des champs de provenance. Le découpage devait préserver strictement les statuts historiques et ne pas transformer une forme SHA valide en preuve SAFE.",
+      "files": [
+        "src/hl_observer/backtesting/copy_vault_book_loader.py",
+        "src/hl_observer/backtesting/copy_vault_book_provenance.py",
+        "tests/test_extractions_18_11.py"
+      ],
+      "existing_implementation": "Une logique intégrée à add_row distinguait UNAVAILABLE, INCOMPLETE_OR_INVALID et STRUCTURALLY_COMPLETE, puis n’exposait les champs catalogue que si les indicateurs demandés étaient explicitement valides.",
+      "correction_or_improvement": "Extraction sans changement de contrat vers source_evidence_fields; les compteurs et les valeurs normalisées sont conservés exactement. Le module précise qu’une identité et des chaînes SHA structurellement valides ne prouvent ni le rehash physique, ni l’admission SAFE.",
+      "tests": [
+        "tests/test_extractions_18_11.py::test_la_provenance_du_carnet_distingue_structure_et_admission_SAFE",
+        "tests/test_extractions_18_11.py::test_le_module_de_provenance_s_importe_a_froid",
+        "tests/test_copy_vault_executable.py",
+        "tests/test_copy_vault_safe_bridge.py"
+      ],
+      "evidence": [
+        "Test rouge avant implémentation: le module extrait était absent.",
+        "Le chargeur est passé de 827 à 798 lignes, sous le plafond de 800, sans modifier ce plafond.",
+        "246 tests ciblés cumulés passent, couvrant le chargeur, le replay exécutable, le pont SAFE, la recherche sémantique, la calibration et l’apprentissage parallèle.",
+        "Le contrôle d’architecture passe de cinq à quatre dépassements; les quatre autres restent ouverts."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD122",
+      "title": "Ne pas faire classer une hypothèse selon un prior de données non vérifié",
+      "initial_status": "FAILED",
+      "identified_need": "La découverte sémantique utilisait le score data_feasibility statique du catalogue avec un poids de 0,20, bien que chaque candidat annonce NOT_CHECKED et physical_data_verified=false. Cela favorisait des données possiblement absentes ou non SAFE.",
+      "files": [
+        "src/hl_observer/research/semantic_discovery.py",
+        "tests/test_codex_semantic_discovery.py"
+      ],
+      "existing_implementation": "Le générateur signalait déjà le score comme CATALOG_PRIOR_UNVERIFIED, mais rank_semantic_plans le laissait néanmoins modifier la priorité.",
+      "correction_or_improvement": "Le prior reste visible dans catalog_data_feasibility_prior pour diagnostic. Le classement utilise un signal neutre tant qu’aucun contrat de preuve physique, fraîcheur, admission SAFE et compatibilité replay n’est consommé.",
+      "tests": [
+        "tests/test_codex_semantic_discovery.py::test_unverified_catalog_data_feasibility_does_not_change_priority",
+        "tests/test_codex_semantic_discovery.py"
+      ],
+      "evidence": [
+        "Reproduction avant correction: pour le même candidat, modifier uniquement le prior non vérifié de 0 à 1 changeait le score de 0,74 à 0,94.",
+        "Après correction, le test adversarial confirme un score inchangé; le prior demeure explicitement visible et n’est pas présenté comme disponibilité physique.",
+        "17 tests de découverte sémantique passent; Ruff passe sur les modules et tests modifiés.",
+        "Cette correction améliore le choix des expériences; elle ne constitue pas un résultat de marché ni une preuve de PnL."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD123",
+      "title": "Rendre atomique et fail-closed le verrou du lanceur d’apprentissage continu",
+      "initial_status": "FAILED",
+      "identified_need": "Le lanceur vérifiait un PID puis écrivait le verrou sans exclusion interprocessus; une erreur de détection PID était traitée comme un processus mort, le contenu mal formé pouvait être écrasé et le fichier supprimé à l’arrêt.",
+      "files": [
+        "tools/apprentissage_en_continu.py",
+        "tests/test_apprentissage_en_continu_lock.py"
+      ],
+      "existing_implementation": "Un marqueur PID était lu puis réécrit sans verrou OS atomique; _vivant retournait False en cas d’erreur et le finally supprimait le fichier.",
+      "correction_or_improvement": "Le lanceur acquiert un verrou non bloquant du système (msvcrt sous Windows, flock sous POSIX) et le conserve pendant toute la boucle. Il reconnaît les PID des anciennes versions, refuse un PID vivant ou invérifiable ainsi qu’un verrou corrompu ou un PID non positif, ne reprend qu’un PID vérifié mort, efface son marqueur à l’arrêt propre et conserve le fichier pour éviter un contournement par nouvel inode.",
+      "tests": [
+        "python -m pytest -q -p no:cacheprovider tests/test_apprentissage_en_continu_lock.py tests/test_apprentissage_parallele.py : 21 passed in 5.75s, Windows natif.",
+        "Suite intégrée ciblée après le dernier changement : 258 passed in 34.05s, couvrant extraction provenance, exécutable, pont SAFE, découverte sémantique, calibration, apprentissage, verrou et matrice.",
+        "python -m ruff check sur les fichiers Python modifiés : All checks passed; ruff format --check sur le lanceur et son test : 2 files already formatted."
+      ],
+      "evidence": [
+        "Test initial rouge: 4 tests reproduisaient l’absence des primitives de verrouillage.",
+        "Le test interprocessus lance un enfant temporaire et démontre qu’il ne peut pas obtenir le même verrou pendant que le parent le tient. Aucun processus de collecte/laboratoire n’a été lancé par le test.",
+        "Au contrôle du 2026-12-03, l’ancien processus du learner PID 12156 était toujours actif et son fichier runtime contenait encore 12156; aucun fichier runtime ni processus actif n’a été modifié. La nouvelle logique ne s’applique qu’aux prochains démarrages.",
+        "Aucune preuve économique ou modification de stratégie.",
+        "Un PID nul est explicitement traité comme un marqueur invalide et n’est ni remplacé ni considéré comme une preuve de verrou mort."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
     }
   ],
   "additional_overall": {
-    "total": 118,
+    "total": 123,
     "VERIFIED_EXISTING": 5,
-    "IMPLEMENTED_AND_VERIFIED": 95,
+    "IMPLEMENTED_AND_VERIFIED": 100,
     "EXPERIMENTED_AND_REJECTED": 1,
     "BLOCKED_BY_DATA": 5,
     "BLOCKED_BY_ENVIRONMENT": 8,
     "FAILED": 1,
     "NOT_STARTED": 3
   },
-  "updated_at_utc": "2026-11-28T20:43:53Z"
+  "updated_at_utc": "2026-12-03T17:21:03Z",
+  "latest_checkpoint": {
+    "captured_at_utc": "2026-12-03T17:21:03Z",
+    "branch": "main",
+    "local_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
+    "origin_main_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
+    "ahead_behind_at_capture": {
+      "ahead": 0,
+      "behind": 0
+    },
+    "scope": "Roadmaps 20 chantiers + 120 chantiers; local read/implementation only.",
+    "scoped_modified_files_observed": [
+      "docs/audit/LAB_QUANT_120_CHANTIERS.json",
+      "docs/superpowers/specs/2026-09-25-manual-phase-orchestrator-design.md",
+      "src/hl_observer/backtesting/copy_vault_book_loader.py",
+      "src/hl_observer/backtesting/copy_vault_book_provenance.py",
+      "src/hl_observer/research/semantic_discovery.py",
+      "tests/test_codex_semantic_discovery.py",
+      "tests/test_edge_reel_est_negatif.py",
+      "tests/test_extractions_18_11.py",
+      "tools/codex_semantic_discovery.py",
+      "tools/apprentissage_en_continu.py",
+      "tests/test_apprentissage_en_continu_lock.py"
+    ],
+    "other_local_work_preserved": [
+      "docs/audit/AVANCEMENT_OBJECTIF.md",
+      "docs/roadmap/ALINA_DONNEES_COPY_VAULT_2026-12-03.md",
+      "tests/test_lois_mesurees.py"
+    ],
+    "tests": [
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_codex_semantic_discovery.py",
+        "result": "29 passed in 7.94s",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus four scoped working-tree changes"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/test_lab_quant_matrix.py",
+        "result": "4 passed in 3.28s",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current 120-workstream matrix"
+      },
+      {
+        "command": "python -m pytest -q tests/test_extractions_18_11.py tests/test_copy_vault_book_loader_import.py tests/test_copy_vault_executable.py tests/test_copy_vault_safe_bridge.py tests/test_codex_semantic_discovery.py tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_apprentissage_parallele.py",
+        "result": "246 passed in 27.44s",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+      },
+      {
+        "command": "python -m pytest -q tests/test_invariants_architecture.py::test_pas_de_nouveau_fichier_geant",
+        "result": "FAILED: 1 architecture guard; four over-limit modules remain: copy_vault_executable.py 1797/1294, copy_vault_labo_deux_phases.py 811/800, copy_vault_local_lab.py 5551/4944, copy_vault_v21_frozen.py 1972/1516",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+      },
+      {
+        "command": "python -m ruff check on changed Python files",
+        "result": "All checks passed",
+        "tested_tree": "Current scoped working-tree changes"
+      },
+      {
+        "command": "python -m pytest -q tests/test_codex_semantic_discovery.py",
+        "result": "17 passed in 11.05s",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+      },
+      {
+        "command": "python -m ruff check tools/apprentissage_en_continu.py tests/test_apprentissage_en_continu_lock.py",
+        "result": "All checks passed.",
+        "tested_tree": "Current scoped working-tree changes"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/test_apprentissage_en_continu_lock.py tests/test_apprentissage_parallele.py",
+        "result": "21 passed in 5.75s (Windows natif).",
+        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current lock implementation and tests"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/test_extractions_18_11.py tests/test_copy_vault_book_loader_import.py tests/test_copy_vault_executable.py tests/test_copy_vault_safe_bridge.py tests/test_codex_semantic_discovery.py tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_apprentissage_parallele.py tests/test_apprentissage_en_continu_lock.py tests/test_lab_quant_matrix.py",
+        "result": "258 passed in 34.05s.",
+        "tested_tree": "Current scoped working-tree changes; local Windows environment"
+      },
+      {
+        "command": "python -m ruff check on changed Python files; python -m ruff format --check on lock source and test",
+        "result": "All checks passed; 2 files already formatted.",
+        "tested_tree": "Current scoped working-tree changes"
+      }
+    ],
+    "research_observations": {
+      "empirical_edge": {
+        "measured_at": "2026-07-11T20:53:30+00:00",
+        "source": "runtime/replay/_archive/run_20260709_152414",
+        "bands_all_negative": true,
+        "status": "historical gross markout; not current profitability proof"
+      },
+      "continuous_lab": {
+        "champion": null,
+        "days_seen": 11,
+        "variants_in_lice": 1,
+        "decision": "OBSERVER",
+        "last_pass_new_resolved_fills": 2,
+        "updated_at_utc": "2026-12-03T17:15:08.584000Z",
+        "status": "aucune borne basse positive d'après la passe observée",
+        "best_remaining": {
+          "variant": "par-f0.002-s40.0-h14400000.0",
+          "moyenne_usd": -0.0226363376778827,
+          "bas": -0.039292956609997466,
+          "haut": -0.006199073257287706,
+          "cycles": 7519,
+          "jours": 11
+        },
+        "per_variant_counters": {
+          "declenchements": 4230,
+          "trop_recents": 3555,
+          "sans_prix": 585,
+          "non_resolue": 0,
+          "doublons": 66105,
+          "deja_inscrits": 73350
+        },
+        "counter_scope_note": "Les compteurs sont sommés sur les variantes évaluées; ils ne représentent pas des événements uniques."
+      },
+      "active_candidate_binding": "MISSING",
+      "raw_probe_status": "MISSING",
+      "collector_processes": "observed active; left untouched",
+      "claude_processes": "observed active; no termination or edits to their working files",
+      "semantic_discovery_ranker": {
+        "catalog_data_feasibility_prior": "diagnostic seulement",
+        "rank_signal_without_physical_receipt": 0.5,
+        "data_availability_status": "NOT_CHECKED",
+        "economic_verdict": "aucune preuve PnL produite par ce correctif"
+      },
+      "continuous_learning_process_lock": {
+        "status": "Nouveau démarrage protégé par verrou OS; compatibilité PID legacy, états inconnus/corrompus refusés.",
+        "active_legacy_process_observed": "PID 12156 actif; verrou runtime existant lu uniquement et laissé intact.",
+        "runtime_mutation": "none"
+      }
+    },
+    "publication": "No push or commit performed by this checkpoint.",
+    "policy": "Repair avoidable NO_GO causes; never convert missing, stale, or unauthenticated evidence into a pass.",
+    "roadmap_20_findings": {
+      "source_pdf_reference_head": "b522d511e",
+      "current_local_and_origin_main_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
+      "P1-3": "No pull was needed at capture: local HEAD and origin/main matched exactly (0 ahead, 0 behind).",
+      "P1-4": "État local relu en lecture seule à 2026-12-03T17:15:08.584000Z: 11 jours, 7519 cycles pour par-f0.002-s40.0-h14400000.0, 1 variante en lice, aucune championne, décision OBSERVER; dernière passe 2 fill résolu. raw_probe_status.json et ACTIVE_CANDIDATE_BINDING.json restent absents selon le dernier relevé.",
+      "P1-5": "No active candidate binding exists. Do not bind the historical candidate without current independent OOS/forward evidence.",
+      "P2-1_and_P2-2": "Targeted local regressions passed: 24 tests across test_copy_vault_v21_train_reproducer.py and test_telecharger_cryptohftdata_max.py. Hosted CI result for the current HEAD was not checked.",
+      "P2-3": "Contrôle local après découpage : le chargeur de carnets passe de 827 à 798 lignes. Quatre dépassements subsistent: copy_vault_executable.py 1797/1294, copy_vault_labo_deux_phases.py 811/800, copy_vault_local_lab.py 5551/4944, copy_vault_v21_frozen.py 1972/1516. Le test reste en échec; aucun plafond n’a été relevé. Les modules actifs/centraux n’ont pas été refactorés dans cette passe.",
+      "P3-1": "État relu à 2026-12-03T17:15:08.584000Z: 11 jours, 7519 cycles pour la variante survivante, moyenne -0.0226363376778827 USD/cycle, borne basse -0.039292956609997466, borne haute -0.006199073257287706; aucune borne basse positive, donc aucun champion.",
+      "P3-2_and_P3-3": "No expensive markout or maker-versus-taker replay run was launched while collectors and continuous learning were active.",
+      "P3-4_and_P4": "A fresh independent OOS calibration/forward proof is absent; the existing July calibration is historical and all three recorded bands are negative.",
+      "P5-1": "Copy-Vault-only scope remains in force; no other economic family was enabled.",
+      "AI_configuration_review": "Le classement sémantique accordait 20 % de poids à un prior catalogue sans vérifier présence physique, fraîcheur, SAFE ou replayabilité. Ce facteur est maintenant neutre jusqu’à preuve versionnée. La boucle parallèle active est toujours en OBSERVER: aucune variante championne, le meilleur intervalle observé reste négatif et le dernier passage enregistré n’a résolu aucun nouveau fill. Aucun paramètre de campagne actif n’a été modifié."
+    }
+  }
 }

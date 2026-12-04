@@ -42,6 +42,8 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import cle_d_origine, ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
     if str(_chemin) not in sys.path:
@@ -52,12 +54,12 @@ from cases_fines_apres_signal import consensus_des_signaux  # noqa: E402
 
 SCHEMA = "hypersmart.marches_frais_reduits.v1"
 TABLE_DES_FRAIS = "TABLE_DES_FRAIS.json"
-SIGNAUX = "SIGNAUX.jsonl.gz"
+SIGNAUX = "SIGNAUX.jsonl.gz"  # zstd-ok: fichier de sortie de cet outil
 PRE = "MARCHES_FRAIS_REDUITS_PREENREGISTREMENT.json"
 RESULTAT = "MARCHES_FRAIS_REDUITS_RESULTAT.json"
-LIGNES = "MARCHES_FRAIS_REDUITS_LIGNES.jsonl.gz"
+LIGNES = "MARCHES_FRAIS_REDUITS_LIGNES.jsonl.gz"  # zstd-ok: fichier de sortie de cet outil
 ESPACE = Path("runtime") / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits"
-MAGASIN_BBO = Path("runtime") / "research_lab" / "magasin_barres" / "carnet_bbo"
+MAGASIN_BBO = Path("runtime") / "coffre_certifie" / "derives" / "magasin_barres" / "carnet_bbo"   # 4/12 : dans le coffre
 MINUTE_MS = 60_000
 JOUR_MS = 86_400_000
 _STABLES = frozenset({"USDC", "USDH", "USDT0", "USDE"})
@@ -380,7 +382,7 @@ def _index(racine: Path) -> list[dict[str, Any]]:
 def _fills_d_un_shard(chemin: Path, comptes: Counter) -> Iterator[tuple[int, dict[str, Any]]]:
     """Les fills d'augmentation d'un ruban scelle, dans l'ordre du ruban (celui de notre reception)."""
     lire = _charger_json()
-    with gzip.open(chemin, "rb") as flux:
+    with ouvrir_lecture(chemin, "rb") as flux:
         for brut in flux:
             if b"Open " not in brut:
                 continue
@@ -530,7 +532,7 @@ def lire_les_cotations(racine: Path, coins: set[str], debut_ms: int, fin_ms: int
               and int(s.get("ts_min_ms") or 0) <= fin_ms]
     manquants = 0
     for rang, shard in enumerate(sorted(shards, key=lambda s: s["shard"]), start=1):
-        fichier = racine / MAGASIN_BBO / f"{shard['sha256']}.npz"
+        fichier = racine / MAGASIN_BBO / f"{cle_d_origine(shard)}.npz"   # 4/12 : clé stable après zstd
         if not fichier.is_file():
             manquants += 1
             continue
@@ -571,7 +573,7 @@ def _sha_du_fichier(chemin: Path) -> str:
 def _signaux(chemin: Path) -> Iterator[dict[str, Any]]:
     """Les signaux ecrits par le geste --lire, un par un (jamais tous en memoire)."""
     lire = _charger_json()
-    with gzip.open(chemin, "rb") as flux:
+    with ouvrir_lecture(chemin, "rb") as flux:
         for brut in flux:
             if brut.strip():
                 yield lire(brut)

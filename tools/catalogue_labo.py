@@ -21,6 +21,8 @@ import sys
 import time
 from pathlib import Path
 
+from hl_observer.ops import remplacement_patient
+
 ROOT = Path(__file__).resolve().parents[1]
 COFFRE = Path("runtime") / "coffre_certifie"
 CATALOGUE = COFFRE / "CATALOGUE_LABO.json"
@@ -44,7 +46,7 @@ def _ecrire_atomique(cible: Path, donnees: dict) -> None:
     cible.parent.mkdir(parents=True, exist_ok=True)
     tmp = cible.with_name(cible.name + f".{os.getpid()}.tmp")
     tmp.write_bytes(json.dumps(donnees, ensure_ascii=False, indent=1).encode("utf-8"))
-    os.replace(tmp, cible)
+    remplacement_patient.remplacer(tmp, cible)
 
 
 def _jour(ms) -> str | None:
@@ -85,7 +87,7 @@ def construire(root: Path) -> dict:
         entrees.append({
             "famille": famille, "tiroir": "LOCAL", "origine": "EXTERNE" if externe else "ALINA",
             "ou": f"{COFFRE.as_posix()}/local/shards/{famille}/ (liste exacte : LOCAL_INDEX.json, champ shards)",
-            "format": "lignes JSON compressees en gzip par blocs (.jsonl.gz)",
+            "format": "lignes JSON compressees sans perte : gzip (.jsonl.gz) ou zstd (.jsonl.zst) - lire avec hl_observer.datasets.flux_compresse.ouvrir_lecture",  # zstd-ok: texte descriptif du format
             "lecteur": f"tools/magasin_barres.py : _shards(root, {famille!r}, externes={externe}) puis gzip ligne a ligne ; "
                        "barres a la minute : charger_flux / charger_carnet / charger_etats",
             **st})
@@ -102,7 +104,7 @@ def construire(root: Path) -> dict:
         entrees.append({
             "famille": "ticks_marche", "tiroir": "MARKET_TICKS_STORE", "origine": "ALINA",
             "ou": "runtime/data (magasin de ticks natifs, reference en place ; liste : MARKET_TICKS_INDEX.json)",
-            "format": "petits fichiers .jsonl.gz + manifestes, verifies par SHA-256",
+            "format": "petits fichiers .jsonl.gz + manifestes, verifies par SHA-256",  # zstd-ok: magasin de ticks, hors coffre converti
             "lecteur": f"{COFFRE.as_posix()}/MARKET_TICKS_INDEX.json + ticks_verifies.sqlite3",
             "shards": ticks.get("shards_verifies"), "octets": ticks.get("octets_verifies"),
             "complet": ticks.get("complet")})
@@ -112,6 +114,15 @@ def construire(root: Path) -> dict:
             entrees.append({"famille": f"{source}/{jeu}", "tiroir": "EXTERNE", "origine": "EXTERNE",
                             "ou": s.get("emplacement"), "format": s.get("format"), "lecteur": s.get("lecteur"),
                             "remarques": s.get("remarques"), **st})
+    # 4/12/2026 : tiroir DERIVES (barres à la minute, historique externe en barres, funding horaire, cache du banc),
+    # déposé par le Certificateur seul (étape 3ter, tools/coffre_derives.py).
+    derives = _lire(coffre / "derives" / "DERIVES_INDEX.json") or {}
+    for nom, t in sorted((derives.get("tiroirs") or {}).items()):
+        entrees.append({"famille": f"derives/{nom}", "tiroir": "DERIVES", "origine": t.get("origine"),
+                        "ou": f"{COFFRE.as_posix()}/derives/{nom}/ (déposé par le Certificateur, étape 3ter)",
+                        "format": "tableaux numpy (.npz) ou parquet, dérivés et reconstructibles depuis le coffre",
+                        "lecteur": t.get("lecteur"), "source": t.get("source"), "fichiers": t.get("fichiers"),
+                        "octets": t.get("octets")})
     par_tiroir: dict[str, dict] = {}
     for e in entrees:
         t = par_tiroir.setdefault(f"{e['tiroir']} / {e['origine']}", {"familles": 0, "octets": 0})
@@ -143,6 +154,24 @@ def inscrire_tiroir_externe(root: Path) -> bool:
     return True
 
 
+def inscrire_tiroir_derives(root: Path) -> bool:
+    """Ajoute (ou met à jour) le tiroir DERIVES de ``COFFRE_INDEX.json`` d'après ``derives/DERIVES_INDEX.json`` ; les
+    autres tiroirs ne sont pas touchés. À appeler APRÈS le scellement (qui reconstruit l'index)."""
+    coffre = Path(root) / COFFRE
+    derives = _lire(coffre / "derives" / "DERIVES_INDEX.json")
+    index = _lire(coffre / "COFFRE_INDEX.json")
+    if not isinstance(derives, dict) or not isinstance(index, dict) or not isinstance(index.get("tiers"), dict):
+        return False
+    index["tiers"]["DERIVES"] = {"index": f"{COFFRE.as_posix()}/derives/DERIVES_INDEX.json", "palier": "DERIVES",
+                                 "note": "données dérivées du coffre, déposées par le Certificateur seul (étape 3ter) ; "
+                                         "le labo les lit, il n'y écrit jamais",
+                                 "tiroirs": {nom: {"fichiers": t.get("fichiers"), "octets": t.get("octets"),
+                                                   "origine": t.get("origine")}
+                                             for nom, t in (derives.get("tiroirs") or {}).items()}}
+    _ecrire_atomique(coffre / "COFFRE_INDEX.json", index)
+    return True
+
+
 def ou_est(root: Path, famille: str) -> list[dict]:
     """Entrees du catalogue pour ``famille`` (nom exact, ou prefixe : ``cryptohftdata`` donne tous ses jeux)."""
     catalogue = _lire(Path(root) / CATALOGUE) or construire(root)
@@ -157,10 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     catalogue = construire(root)
     _ecrire_atomique(root / CATALOGUE, catalogue)
     inscrit = inscrire_tiroir_externe(root)
+    derives = inscrire_tiroir_derives(root)
     print(f"CATALOGUE DU LABO : {len(catalogue['familles'])} famille(s) -> {CATALOGUE}", flush=True)
     for tiroir, t in sorted(catalogue["par_tiroir"].items()):
         print(f"   {tiroir:30s} {t['familles']:4d} famille(s) {t['octets'] / 1e9:9.2f} Go", flush=True)
     print(f"   tiroir EXTERNE dans COFFRE_INDEX.json : {'inscrit' if inscrit else 'rien a inscrire'}", flush=True)
+    print(f"   tiroir DERIVES dans COFFRE_INDEX.json : {'inscrit' if derives else 'rien a inscrire'}", flush=True)
     return 0
 
 

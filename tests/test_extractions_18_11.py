@@ -127,6 +127,79 @@ def test_le_recu_d_acces_au_futur_porte_toujours_sa_trace():
     assert recu["verdict"] == "PROVEN"
     assert recu["future_snapshot_never_admitted"] is True
     assert recu["paper_read_only"] is True and recu["real_execution"] is False
+
+
+def test_la_provenance_du_carnet_distingue_structure_et_admission_SAFE():
+    from hl_observer.backtesting.copy_vault_book_provenance import source_evidence_fields
+
+    absent, absent_count = source_evidence_fields(
+        source_dataset_id=None,
+        source_shard_sha256=None,
+        source_raw_sha256=None,
+        source_catalog_sha256="c" * 64,
+        source_quality_status="SAFE",
+        source_manifest_verified=True,
+        source_replay_compatible=True,
+    )
+    assert absent == {"source_evidence_status": "UNAVAILABLE"}
+    assert absent_count == "unavailable"
+
+    structural, structural_count = source_evidence_fields(
+        source_dataset_id=" dataset-1 ",
+        source_shard_sha256="A" * 64,
+        source_raw_sha256="b" * 64,
+        source_catalog_sha256=None,
+        source_quality_status="SAFE",
+        source_manifest_verified=True,
+        source_replay_compatible=True,
+    )
+    assert structural == {
+        "source_dataset_id": "dataset-1",
+        "source_shard_sha256": "a" * 64,
+        "source_raw_sha256": "b" * 64,
+        "source_evidence_status": "STRUCTURALLY_COMPLETE",
+    }
+    assert structural_count == "complete"
+
+    safe, safe_count = source_evidence_fields(
+        source_dataset_id="dataset-1",
+        source_shard_sha256="a" * 64,
+        source_raw_sha256="b" * 64,
+        source_catalog_sha256="C" * 64,
+        source_quality_status="SAFE",
+        source_manifest_verified=True,
+        source_replay_compatible=True,
+    )
+    assert safe["source_catalog_sha256"] == "c" * 64
+    assert safe["source_quality_status"] == "SAFE"
+    assert safe["source_manifest_verified"] is True
+    assert safe["source_replay_compatible"] is True
+    assert safe_count == "complete"
+
+    partial, partial_count = source_evidence_fields(
+        source_dataset_id="dataset-1",
+        source_shard_sha256="bad-sha",
+        source_raw_sha256="b" * 64,
+        source_catalog_sha256="c" * 64,
+        source_quality_status="SAFE",
+        source_manifest_verified=True,
+        source_replay_compatible=True,
+    )
+    assert partial == {"source_evidence_status": "INCOMPLETE_OR_INVALID"}
+    assert partial_count == "incomplete_or_invalid"
+
+
+def test_le_module_de_provenance_s_importe_a_froid():
+    import subprocess
+    import sys
+
+    issue = subprocess.run(
+        [sys.executable, "-c", "import hl_observer.backtesting.copy_vault_book_provenance"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert issue.returncode == 0, issue.stderr[-400:]
 # ───────── deux tranches ne fabriquent pas le même identifiant de candidat ─────────
 # `candidate_id` combinait le digest de la source — identique pour toutes les tranches — et un
 # numéro de séquence tiré du `CHECKPOINT.json` de la campagne, qui repart à 1 dans chaque tranche.

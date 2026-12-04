@@ -147,7 +147,56 @@ def test_les_propositions_de_l_ia_deviennent_le_point_de_la_suite_le_plus_proche
         assert choix["proposition"] == voulue
         assert {nom: tirage(choix["indice"])[nom] for nom in voulue} == voulue, "le bassin est assez grand pour un point exact"
     assert len(plan["choix"]) == 20, "le reste de sa part revient a la statistique et au hasard"
-    assert plan["ia"] == {"proposees": 2, "retenues": 2}
+    assert plan["ia"] == {"proposees": 2, "retenues": 2, "exactes": 2}
+    assert all(c["correspondance"] == "exacte" and c["ecarts"] == 0 for c in de_l_ia)
+
+
+def _proposition_absente_du_bassin(taille_du_bassin: int) -> tuple[dict, int]:
+    """Une proposition (duree, stop) qu'aucun point du bassin ne porte, et le dernier numero du bassin."""
+    premier = max(e["sequence_index"] for e in premiers_essais()) + 1
+    bassin = cerveau.bassin(tirage, premier, taille_du_bassin)
+    for duree in DOMAINES["horizon_ms"]:
+        for stop in DOMAINES["stop_loss_bps"]:
+            voulue = {"horizon_ms": duree, "stop_loss_bps": stop}
+            if not any(all(r[nom] == v for nom, v in voulue.items()) for _i, r in bassin):
+                return voulue, max(i for i, _r in bassin)
+    raise AssertionError("le petit monde du test devrait laisser une combinaison hors du bassin")
+
+
+def test_une_proposition_absente_du_bassin_est_cherchee_exacte_plus_loin_dans_la_suite(monkeypatch) -> None:
+    """3/12 (constat de Codex, mesure le meme jour : 20 propositions sur 151 essayees telles quelles) : le bassin ne
+    contient presque jamais la combinaison exacte d'une proposition de 6 reglages. Le cerveau la cherche donc plus loin
+    dans la suite du moteur ; l'essai garde son numero de suite et ses reglages d'origine (identite inchangee)."""
+    monkeypatch.setattr(cerveau, "TAILLE_DU_BASSIN", 3)
+    voulue, fin_du_bassin = _proposition_absente_du_bassin(3)
+    plan = composer(propositions_ia=[voulue], resultats_des_sources={"ia": {"succes": 30, "essais": 40}})
+    (choix,) = [c for c in plan["choix"] if c["source"] == "ia"]
+    assert {nom: tirage(choix["indice"])[nom] for nom in voulue} == voulue, "essayee telle quelle"
+    assert choix["correspondance"] == "exacte" and choix["ecarts"] == 0
+    assert choix["indice"] > fin_du_bassin, "trouvee plus loin que le bassin"
+    assert plan["ia"]["exactes"] == 1
+
+
+def test_une_proposition_introuvable_garde_le_point_le_plus_proche_et_le_dit(monkeypatch) -> None:
+    monkeypatch.setattr(cerveau, "TAILLE_DU_BASSIN", 3)
+    monkeypatch.setattr(cerveau, "PORTEE_DE_LA_RECHERCHE_EXACTE", 0)
+    voulue, _fin = _proposition_absente_du_bassin(3)
+    plan = composer(propositions_ia=[voulue], resultats_des_sources={"ia": {"succes": 30, "essais": 40}})
+    (choix,) = [c for c in plan["choix"] if c["source"] == "ia"]
+    assert choix["correspondance"] == "voisine" and choix["ecarts"] >= 1
+    assert sum(tirage(choix["indice"])[nom] != valeur for nom, valeur in voulue.items()) == choix["ecarts"]
+    assert plan["ia"]["exactes"] == 0
+
+
+def test_la_recherche_exacte_ne_reprend_jamais_un_reglage_deja_essaye_ni_un_point_deja_pris(monkeypatch) -> None:
+    monkeypatch.setattr(cerveau, "TAILLE_DU_BASSIN", 3)
+    voulue, _fin = _proposition_absente_du_bassin(3)
+    plan = composer(propositions_ia=[voulue, dict(voulue)], resultats_des_sources={"ia": {"succes": 30, "essais": 40}})
+    de_l_ia = [c for c in plan["choix"] if c["source"] == "ia"]
+    assert len({c["indice"] for c in de_l_ia}) == len(de_l_ia) == 2, "deux propositions identiques : deux points distincts"
+    assert all(c["correspondance"] == "exacte" for c in de_l_ia)
+    essayes = {cerveau.apprenant.cle_des_reglages(e["parameters"]) for e in premiers_essais()}
+    assert not any(cerveau.apprenant.cle_des_reglages(tirage(c["indice"])) in essayes for c in de_l_ia)
 
 
 def test_la_part_de_chaque_source_suit_ses_resultats() -> None:
@@ -667,3 +716,82 @@ def test_le_reglage_mesure_est_applique_quand_le_labo_questionne_le_modele(monke
     cerveau.proposer_avec_ollama(lecons=lecons, noms=("horizon_ms", "stop_loss_bps"), domaines=DOMAINES, historique=[], combien=5, graine=2,
                                  dire=lambda _t: None)
     assert vus["temperature"] == cerveau.REGLAGE_PAR_DEFAUT["temperature"] and "UN SEUL réglage" not in vus["consigne"]
+
+
+# ------------------------------------------------------------------ 4/12/2026 (n° 329) : le labo VÉRIFIE les leçons de l'IA
+# Vu le 3/12 dans le carnet : l'IA s'était noté « les horizons plus longs sont meilleurs » alors que le labo mesure
+# l'inverse (2-3 min : −14,4 pb ; 30 min à 1 h : −24,1 pb), et elle relisait cette fausse leçon avant chaque lot.
+MESURES = {"horizon_ms": {"groupes": [{"valeurs": [30_000, 60_000], "mediane": -30.0}, {"valeurs": [180_000], "mediane": -14.0},
+                                       {"valeurs": [1_800_000, 3_600_000], "mediane": -24.0}],
+                          "meilleur": 1, "pire": 0, "net": True},
+           "stop_loss_bps": {"groupes": [{"valeurs": [30.0], "mediane": -15.0}, {"valeurs": [200.0], "mediane": -16.0}],
+                             "meilleur": 0, "pire": 1, "net": False}}
+
+
+def test_une_affirmation_contraire_a_un_effet_net_mesure_fait_rejeter_la_lecon() -> None:
+    verdict = cerveau.verifier_la_lecon({"lecon": "Tenir longtemps est meilleur.",
+                                         "affirmations": [{"reglage": "horizon_ms", "valeur": 3_600_000}]}, MESURES)
+    assert verdict["gardee"] is False and verdict["contraires"][0]["reglage"] == "horizon_ms"
+
+
+def test_une_affirmation_conforme_est_confirmee_et_un_reglage_sans_effet_net_reste_inverifiable() -> None:
+    verdict = cerveau.verifier_la_lecon({"lecon": "Trois minutes, et le stop ne change rien.",
+                                         "affirmations": [{"reglage": "horizon_ms", "valeur": 180_000},
+                                                          {"reglage": "stop_loss_bps", "valeur": 200.0},
+                                                          {"reglage": "inconnu", "valeur": 1}]}, MESURES)
+    assert verdict["gardee"] is True and [a["reglage"] for a in verdict["confirmees"]] == ["horizon_ms"]
+    assert {a["reglage"] for a in verdict["inverifiables"]} == {"stop_loss_bps", "inconnu"}
+
+
+def test_une_lecon_sans_aucune_affirmation_verifiable_n_est_pas_gardee() -> None:
+    assert cerveau.verifier_la_lecon({"lecon": "Il faut mieux choisir.", "affirmations": []}, MESURES)["gardee"] is False
+
+
+def test_la_lecon_rejetee_n_est_pas_gardee_et_l_ia_lit_pourquoi_au_lot_suivant(tmp_path: Path) -> None:
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    plan = _preparer(racine, espace, ia=_ia(PROPOSITIONS))
+    _jouer(campagne, plan)
+
+    def reflechir(**options) -> dict:
+        assert "CE QUE LE LABO A MESURÉ" in cerveau.textes.consigne_de_bilan_pour_l_ia(
+            options["verdicts"], options["meilleurs"], options.get("mesures"))[-1]["content"]
+        return {"lecon": "Tenir trente secondes est le mieux.", "affirmations": [{"reglage": "horizon_ms", "valeur": 30_000}]}
+
+    bilan = cerveau.conclure(racine, espace, domaines=DOMAINES, heure=lambda: "h", dire=lambda _t: None, reflechir=reflechir)
+    memoire = json.loads((racine / cerveau.MEMOIRE).read_text(encoding="utf-8"))
+    assert memoire["ia"].get("lecons", []) == [], "une leçon contraire aux mesures n'est jamais gardée"
+    assert memoire["ia"]["lecons_rejetees"][0]["lecon"] == "Tenir trente secondes est le mieux."
+    assert bilan["ia_lecon_rejetee"]
+    vus: dict = {}
+
+    def proposer(**options) -> dict:
+        vus.update(options)
+        return {"etat": "OK", "propositions": [], "refusees": 0, "idee": "", "duree_s": 1.0}
+
+    _preparer(racine, espace, ia=proposer)
+    assert any(note.startswith("REJETÉE") and "trente secondes" in note for note in vus["notes"])
+
+
+def test_le_carnet_dit_quand_la_lecon_de_l_ia_est_rejetee(tmp_path: Path) -> None:
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    plan = _preparer(racine, espace, ia=_ia(PROPOSITIONS))
+    _jouer(campagne, plan)
+
+    def reflechir(**_options) -> dict:
+        return {"lecon": "Tenir trente secondes est le mieux.", "affirmations": [{"reglage": "horizon_ms", "valeur": 30_000}]}
+
+    cerveau.conclure(racine, espace, domaines=DOMAINES, heure=lambda: "h", dire=lambda _t: None, reflechir=reflechir)
+    carnet = (racine / cerveau.CARNET).read_text(encoding="utf-8")
+    assert "Leçon de l'IA REJETÉE par le labo" in carnet and "Tenir trente secondes" in carnet and "contraire à la mesure" in carnet
+
+
+# ------------------------------------------------------------------ 4/12/2026 (n° 328) : le substitut choisit la part « statistique »
+def test_avec_assez_d_essais_notes_la_part_statistique_vient_du_substitut_sinon_des_penchants() -> None:
+    plan = composer()
+    notes = sum(1 for e in premiers_essais() if cerveau.alleger(e).get("note") is not None)
+    assert notes >= cerveau.substitut.NOTES_MIN
+    assert plan["statistique"]["methode"] == "processus_gaussien" and plan["statistique"]["notes"] == notes
+    assert plan["statistique"]["cible"] == "note_a_mise_egale", "le substitut apprend à mise égale, jamais sur le brut"
+    assert any(c["source"] == "statistique" and "incertitude" in c for c in plan["choix"])
+    peu = composer(essais=[cerveau.alleger(e) for e in premiers_essais(cerveau.substitut.NOTES_MIN - 1)])
+    assert peu["statistique"]["methode"] == "penchants_additifs"

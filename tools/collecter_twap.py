@@ -12,13 +12,14 @@ collecte du labo, scellee par le Certificateur). Un TWAP deja archive n'est jama
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import sys
 import time
 import urllib.error
 from pathlib import Path
 from typing import Any, Callable
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "tools"))
@@ -39,7 +40,7 @@ def utilisateurs_twap(root: Path, *, derniers_shards: int | None = None) -> dict
         shards = shards[-int(derniers_shards):]
     compte: dict[str, int] = {}
     for s in shards:
-        with gzip.open(root / s["shard"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as h:
             for ligne in h:
                 if '"twapOrder"' not in ligne:
                     continue

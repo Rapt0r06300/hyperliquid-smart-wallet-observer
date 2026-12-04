@@ -20,7 +20,6 @@ LECTURE SEULE sur le coffre. PAPER.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import os
@@ -31,6 +30,8 @@ import time
 import goal2_commun as G  # bornes des segments : une seule source
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = pathlib.Path(__file__).resolve().parents[1]
 COFFRE = pathlib.Path("runtime/coffre_certifie/local/shards")
@@ -128,7 +129,7 @@ def convertir(racine: pathlib.Path, famille: str, motif: str, sortie: pathlib.Pa
             shard = pathlib.Path(item["path"])
             source_shards.append({"shard": str(item["shard"]), "sha256": str(item["sha256"])})
             lot: list[dict] = []
-            with gzip.open(shard, "rt", encoding="utf-8", errors="replace") as flux:
+            with ouvrir_lecture(shard, "rt", encoding="utf-8", errors="replace") as flux:
                 for brut in flux:
                     lues += 1
                     try:

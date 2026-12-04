@@ -25,7 +25,6 @@ CE QUE FAIT CE MODULE.
 """
 from __future__ import annotations
 
-import gzip
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -33,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 from hl_observer.ops import budget_ram as _BR
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
@@ -71,7 +71,7 @@ def premier_jour_liable(root: Path, shards: Sequence[Mapping[str, Any]], *,
         chemin = Path(root) / str(entree.get("shard") or "")
         lues = liables = 0
         try:
-            with gzip.open(chemin, "rt", encoding="utf-8") as fh:
+            with ouvrir_lecture(chemin, "rt", encoding="utf-8") as fh:
                 for brut in fh:
                     if lues >= lignes_par_shard:
                         break

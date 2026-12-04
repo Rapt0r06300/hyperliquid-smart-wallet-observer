@@ -7,7 +7,6 @@ from __future__ import annotations
 import math
 from typing import Any
 
-
 try:  # réutilise la normalisation canonique du symbole (déjà éprouvée)
     from hl_observer.normalization.instrument_identity import (
         preserve_native_instrument_symbol as _canonical_coin,
@@ -31,6 +30,9 @@ FAMILLE_BBO = "bbo"                        # BBO / trades venues (repli)
 FAMILLE_SNAPSHOT = "snapshot"             # snapshots vault
 FAMILLE_TRADES = "trades_marche"          # trades marché publics (exécution réaliste)
 FAMILLE_CANDLE = "candle"                 # bougies OHLCV (volatilité)
+FAMILLE_CANDLE_COMPTANT = "candle_comptant"  # 4/12/2026 : bougies du COMPTANT (jamais mêlées à celles des contrats)
+FAMILLE_TRADES_COMPTANT = "trades_comptant"  # 4/12/2026 : transactions du COMPTANT, enregistrées en direct
+FAMILLE_BBO_COMPTANT = "bbo_comptant"        # 4/12/2026 : cotations du COMPTANT, enregistrées en direct
 FAMILLE_POSITION = "position"             # positions leaders (clearinghouseState)
 FAMILLE_ALLMIDS = "allmids"               # prix allMids tous-coins (contexte d'exécution)
 FAMILLE_ASSET_CTX = "asset_ctx"           # OI / funding / mark / oracle / premium par coin

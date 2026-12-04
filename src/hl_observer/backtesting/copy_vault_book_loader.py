@@ -9,7 +9,6 @@ from __future__ import annotations
 import array
 import json
 import math
-import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_book_index import oublier_les_index
+from hl_observer.backtesting.copy_vault_book_provenance import source_evidence_fields
 from hl_observer.backtesting.copy_vault_carnet_validation import (
     future_book_access_receipt,
     validate_complete_causal_l2,
@@ -43,7 +43,6 @@ from hl_observer.collection import copy_vault_reference_binding as LIAISON
 # loader, so importing it here creates a circular import in a cold interpreter.
 # Regression tests assert equality with the canonical protocol constants.
 MAX_TARGET_LAG_MS = 30_000
-_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 CHECKPOINT_INTEGRITY_SCHEMA = "hypersmart.copy_vault_checkpoint_integrity.v1"
 CHECKPOINT_STATE_RELPATH = "runtime/data/copy_vault_checkpoint_tail_state.json"
 
@@ -280,45 +279,17 @@ def load_observed_books(
             "causal_observation": causal_observation,
             "timestamp_unit": "ms_since_unix_epoch",
         }
-        provenance_values = (
-            source_dataset_id,
-            source_shard_sha256,
-            source_raw_sha256,
+        evidence_fields, evidence_count = source_evidence_fields(
+            source_dataset_id=source_dataset_id,
+            source_shard_sha256=source_shard_sha256,
+            source_raw_sha256=source_raw_sha256,
+            source_catalog_sha256=source_catalog_sha256,
+            source_quality_status=source_quality_status,
+            source_manifest_verified=source_manifest_verified,
+            source_replay_compatible=source_replay_compatible,
         )
-        if all(value is None for value in provenance_values):
-            row["source_evidence_status"] = "UNAVAILABLE"
-            source_evidence_counts["unavailable"] += 1
-        elif (
-            isinstance(source_dataset_id, str)
-            and bool(source_dataset_id.strip())
-            and isinstance(source_shard_sha256, str)
-            and _SHA256_RE.fullmatch(source_shard_sha256) is not None
-            and isinstance(source_raw_sha256, str)
-            and _SHA256_RE.fullmatch(source_raw_sha256) is not None
-        ):
-            row.update({
-                "source_dataset_id": source_dataset_id.strip(),
-                "source_shard_sha256": source_shard_sha256.lower(),
-                "source_raw_sha256": source_raw_sha256.lower(),
-                "source_evidence_status": "STRUCTURALLY_COMPLETE",
-            })
-            if (
-                isinstance(source_catalog_sha256, str)
-                and _SHA256_RE.fullmatch(source_catalog_sha256) is not None
-                and source_quality_status == "SAFE"
-                and source_manifest_verified is True
-                and source_replay_compatible is True
-            ):
-                row.update({
-                    "source_catalog_sha256": source_catalog_sha256.lower(),
-                    "source_quality_status": "SAFE",
-                    "source_manifest_verified": True,
-                    "source_replay_compatible": True,
-                })
-            source_evidence_counts["complete"] += 1
-        else:
-            row["source_evidence_status"] = "INCOMPLETE_OR_INVALID"
-            source_evidence_counts["incomplete_or_invalid"] += 1
+        row.update(evidence_fields)
+        source_evidence_counts[evidence_count] += 1
         if source_timestamp_raw is not None:
             row["source_timestamp_raw"] = source_timestamp_raw
         if source_timestamp_unit is not None:

@@ -34,6 +34,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
     if str(_chemin) not in sys.path:
@@ -44,11 +46,11 @@ import derive_apres_signal as base  # noqa: E402
 SCHEMA = "hypersmart.salves_preneuses_sans_delai.v1"
 ESPACE_DU_2_12 = Path("runtime") / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits"
 SORTIE = ESPACE_DU_2_12 / "sans_delai"
-SIGNAUX = "SIGNAUX.jsonl.gz"
+SIGNAUX = "SIGNAUX.jsonl.gz"  # zstd-ok: fichier de sortie de cet outil
 TABLE = "TABLE_DES_FRAIS.json"
 PRE = "SANS_DELAI_PREENREGISTREMENT.json"
 RESULTAT = "SANS_DELAI_RESULTAT.json"
-LIGNES = "SANS_DELAI_LIGNES.jsonl.gz"
+LIGNES = "SANS_DELAI_LIGNES.jsonl.gz"  # zstd-ok: fichier de sortie de cet outil
 FRAIS_PRENEUR_DE_BASE_PB = 4.5
 JOUR_MS = 86_400_000
 
@@ -291,7 +293,7 @@ def charger_les_signaux(espace_du_2_12: Path) -> list[dict[str, Any]]:
     """Les salves dont le premier fill est PRENEUR, sur un marche a frais reduits, dans l'ordre du premier fill."""
     table = charger_la_table(espace_du_2_12)
     gardes = []
-    with gzip.open(Path(espace_du_2_12) / SIGNAUX, "rt", encoding="utf-8") as flux:
+    with ouvrir_lecture(Path(espace_du_2_12) / SIGNAUX, "rt", encoding="utf-8") as flux:
         for ligne in flux:
             signal = json.loads(ligne)
             if signal.get("preneur") is True and frais_du_marche(str(signal.get("coin")), table) is not None:
@@ -368,7 +370,7 @@ def cotations_de_la_fenetre(racine: Path, shards: Sequence[Mapping[str, Any]], c
             continue
         if not coins.intersection(shard.get("coins") or ()):
             continue
-        with gzip.open(racine / shard["shard"], "rb") as flux:
+        with ouvrir_lecture(racine / shard["shard"], "rb") as flux:
             for brut in flux:
                 try:
                     ligne = lire(brut)

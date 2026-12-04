@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import array
 import datetime as dt
-import gzip
 import hashlib
 import json
 import sys
@@ -21,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -52,7 +53,7 @@ def _shards(root: Path, famille: str, motif: str) -> list[dict[str, Any]]:
 
 def _lignes(root: Path, shards: list[dict[str, Any]]):
     for s in shards:
-        with gzip.open(root / s["shard"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as h:
             for ligne in h:
                 if ligne.strip():
                     yield json.loads(ligne)

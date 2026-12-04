@@ -202,6 +202,18 @@ FLUX: tuple[Flux, ...] = (
     Flux("externe_ironflow_funding_1h.jsonl", HISTORY, "tools/coffre_donnees_externes.py",
          "funding horaire publié (Ironflow, CC BY 4.0), heures absentes de notre coffre", "funding_history",
          CONSOMME, "backtesting/copy_vault_funding_realise.py:taux_du_coffre (portage ; Alina prioritaire à la même heure)"),
+    # 4/12/2026 — BOUGIES DU COMPTANT (Florent : « On ne peut pas le réparer avec rattrapage cmd via certification ? »).
+    # Hyperliquid ne garde pas l'historique des prix acheteur/vendeur du comptant, seulement ses bougies : le rattrapage
+    # du Certificateur les ramène, dans leur PROPRE famille (jamais mêlées aux bougies des contrats).
+    Flux("candles_comptant_1h.jsonl", HISTORY, "tools/rattrapage_comptant.py",
+         "bougies 1 h du COMPTANT (paires « @N » du portage, 208 jours), récupérées après coup", "candle_comptant",
+         DISPONIBLE, "portage couvert : jambe comptant (prix et volume ; pas d'écart acheteur/vendeur)"),
+    Flux("copy_vault_comptant_trades_lane.jsonl", DATA, "tools/collecter_market_lane.py --comptant",
+         "transactions du COMPTANT en direct (paires « @N » du portage, config/comptant_coins.json)", "trades_comptant",
+         DISPONIBLE, "portage couvert : coût réel de la jambe comptant (servi ou non d'un ordre posé)"),
+    Flux("copy_vault_comptant_bbo_lane.jsonl", DATA, "tools/collecter_market_lane.py --comptant",
+         "cotations (meilleurs prix acheteur/vendeur) du COMPTANT en direct", "bbo_comptant", DISPONIBLE,
+         "portage couvert : écart acheteur/vendeur et ordres posés de la jambe comptant"),
     Flux("externe_ironflow_candles_1h.jsonl", HISTORY, "tools/coffre_donnees_externes.py",
          "bougies 1 h (Ironflow), heures absentes de notre coffre", "candle", DISPONIBLE,
          f"{LABO_PRINCIPAL} (signal de contexte compté À PART : signaux_externes_par_famille)"),
@@ -244,6 +256,9 @@ EQUIVALENT_SAFE: dict[str, tuple[str, ...]] = {
     "bbo": ("bbo",),
     "book_l2": ("copy_vault_l2", "l2Book"),
     "candle": (),
+    "candle_comptant": (),                 # 4/12/2026 : rattrapé sur ce PC seulement, aucune contrepartie cloud
+    "trades_comptant": (),                 # 4/12/2026 : enregistré sur ce PC seulement
+    "bbo_comptant": (),
     "trades_marche": ("trades",),
     "micro_bbo": ("bbo",),
     "micro_l2": ("l2Book",),

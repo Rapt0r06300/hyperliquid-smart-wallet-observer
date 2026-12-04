@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import gzip
 import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -80,7 +81,7 @@ def lire_fills(root: Path, jours: set[int], coins: set[str]) -> dict[tuple[str, 
     for s in M._shards(root, "fills_backfill"):
         if "fills" not in s["shard"].split("__", 1)[-1]:
             continue
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             for ligne in h:
                 try:
                     r = lire(ligne)

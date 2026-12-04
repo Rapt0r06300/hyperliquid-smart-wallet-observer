@@ -13,6 +13,75 @@
 
 <!-- PASSAGES : le plus récent en premier -->
 
+## Passage du 04/12/2026 à 14:18 — lot n° 6 du cerveau (corpus du 19/11 au 04/12, 320 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 23, statistique 41).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −14,8 pb, meilleur du lot −8,3 pb. Avant ce lot : médiane −15,2 pb, meilleur +3,5 pb sur 320 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 5 sur 23 ; statistique 11 sur 41.
+- **Progrès** : aucun depuis 3 lot(s) ; le meilleur résultat par trade reste +3,5 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 30 s à 1 min (−14,6 pb) plutôt que 30 min à 1 h (−21,6 pb) ; trades par leader et par jour (`vault_daily_limit`) : 2 (−14,8 pb) plutôt que 4 (−16,2 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (55 % des 51 essais sans assez de trades).
+- **L'IA locale** : pas de proposition pour ce lot (MUETTE) ; le lot s'est fait sans elle.
+- **Niveau de preuve** : un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore tenir sur les jours tenus à l'écart, puis en suivi en avant.
+
+## Passage du 04/12/2026 à 13:38 — lot n° 5 du cerveau (corpus du 19/11 au 04/12, 256 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 16, IA locale 22, statistique 26).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −14,9 pb, meilleur du lot −8,5 pb. Avant ce lot : médiane −15,2 pb, meilleur +3,5 pb sur 256 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 2 sur 16 ; IA locale 7 sur 22 ; statistique 7 sur 26.
+- **Progrès** : aucun depuis 2 lot(s) ; le meilleur résultat par trade reste +3,5 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 30 s à 1 min (−14,6 pb) plutôt que 30 min à 1 h (−20,7 pb) ; trades par leader et par jour (`vault_daily_limit`) : 2 (−14,5 pb) plutôt que 4 (−16,1 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (56 % des 46 essais sans assez de trades).
+- **L'IA locale** (qwen3:8b) : 22 propositions essayées (11 telles quelles, les autres sur le point le plus proche de la suite du moteur), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 54 s. Son idée (ses mots, non vérifiés) : « Combinez des prises de gain élevées, des durées de détention équilibrées, et des seuils de perte modérés pour maximiser le rendement tout en réduisant les risques. ».
+- **L'IA a noté pour elle-même** (ses mots ; depuis le 4/12, gardés seulement si le labo les a vérifiés contre ses mesures ; elle les relira avant ses prochaines propositions) : « Les bonnes propositions combinent un take_profit_bps élevé, un stop_loss_bps bas et un vault_daily_limit=2 pour optimiser le ratio risque-récompense, contrairement aux mauvaises qui surestiment les seuils de stop et sous-estiment les gains. ».
+- **Niveau de preuve** : un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore tenir sur les jours tenus à l'écart, puis en suivi en avant.
+
+## Passage du 04/12/2026 à 13:02 — lot n° 4 du cerveau (corpus du 19/11 au 04/12, 192 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 14, hypothèse écrite d'avance 3, IA locale 21, statistique 26).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −15,4 pb, meilleur du lot −0,1 pb. Avant ce lot : médiane −15,1 pb, meilleur +3,5 pb sur 192 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 3 sur 14 ; hypothèse écrite d'avance 0 sur 3 ; IA locale 5 sur 21 ; statistique 7 sur 26.
+- **Progrès** : aucun depuis 1 lot(s) ; le meilleur résultat par trade reste +3,5 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−14,7 pb) plutôt que 30 min à 1 h (−20,6 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (56 % des 45 essais sans assez de trades).
+- **L'IA locale** (qwen3:8b) : 21 propositions essayées (toutes telles quelles), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 36 s. Son idée (ses mots, non vérifiés) : « Combinez les meilleurs horizons et prises de gain avec des ajustements ciblés pour maximiser la rentabilité tout en évitant les configurations trop conservatrices. ».
+- **L'IA a noté pour elle-même** (ses mots ; depuis le 4/12, gardés seulement si le labo les a vérifiés contre ses mesures ; elle les relira avant ses prochaines propositions) : « Les bonnes propositions et les meilleurs essais utilisent un take_profit_bps plus élevé (400-490), un vault_daily_limit modéré (2-3), et un max_vault_trade_share de 0.6, combinés à un horizon_ms équilibré (120000-300000) pour optimiser le rendement. ».
+- **Niveau de preuve** : un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore tenir sur les jours tenus à l'écart, puis en suivi en avant.
+
+## Passage du 04/12/2026 à 12:03 — lot n° 3 du cerveau (corpus du 19/11 au 04/12, 128 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 12, hypothèse écrite d'avance 11, IA locale 19, statistique 22).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −16,2 pb, meilleur du lot +3,5 pb. Avant ce lot : médiane −14,8 pb, meilleur −0,1 pb sur 128 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 1 sur 12 ; hypothèse écrite d'avance 1 sur 11 ; IA locale 4 sur 19 ; statistique 9 sur 22.
+- **Progrès** : le meilleur résultat par trade passe à +3,5 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−14,4 pb) plutôt que 30 min à 1 h (−20,4 pb) ; prise de gain d'un trade (`take_profit_bps`) : 290 pb à 410 pb (−14,1 pb) plutôt que 420 pb à 540 pb (−17,2 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (54 % des 39 essais sans assez de trades).
+- **L'IA locale** (qwen3:8b) : 19 propositions essayées (toutes telles quelles), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 134 s. Son idée (ses mots, non vérifiés) : « Pour maximiser les gains tout en minimisant les risques, il est essentiel d'adopter une approche stratégique et diversifiée. Voici une proposition de paramètres pour optimiser votre portefeuille d'actifs : ».
+- **Leçon de l'IA REJETÉE par le labo** (contraire à la mesure : take_profit_bps=490.0 perd plus (médiane -17.2 pb, meilleur groupe -14.1 pb)) : « Les bonnes propositions utilisent des prises de gain plus élevées (take_profit_bps) et des durées de détention plus longues (horizon_ms), ce que les meilleurs essais du labo ont et que mes propositions n'avaient pas. ». Elle n'est pas gardée ; l'IA lira ce rejet avant ses prochaines propositions.
+- **Niveau de preuve** : un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore tenir sur les jours tenus à l'écart, puis en suivi en avant.
+
+## Passage du 04/12/2026 à 11:09 — lot n° 2 du cerveau (corpus du 19/11 au 04/12, 64 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 12, hypothèse écrite d'avance 13, IA locale 18, statistique 21).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −14,4 pb, meilleur du lot −0,1 pb. Avant ce lot : médiane −15,6 pb, meilleur −5,7 pb sur 64 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 1 sur 12 ; hypothèse écrite d'avance 0 sur 13 ; IA locale 6 sur 18 ; statistique 7 sur 21.
+- **Progrès** : le meilleur résultat par trade passe à −0,1 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−13,3 pb) plutôt que 30 min à 1 h (−20,5 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (54 % des 28 essais sans assez de trades).
+- **L'IA locale** (qwen3:8b) : 18 propositions essayées (toutes telles quelles), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 67 s. Son idée (ses mots, non vérifiés) : « Combinez les meilleurs paramètres connus avec des variations ciblées pour tester des configurations optimisées. ».
+- **L'IA a noté pour elle-même** (ses mots ; depuis le 4/12, gardés seulement si le labo les a vérifiés contre ses mesures ; elle les relira avant ses prochaines propositions) : « Les bonnes propositions combinent des horizons courts, des seuils de perte quotidiens faibles, des gains cibles élevés et une répartition modérée des positions, contrairement aux mauvaises qui surestiment les risques ou sous-estiment les profits. ».
+- **Niveau de preuve** : aucun gain. Tous les essais perdent encore : ne rien faire (0 $) fait mieux. Perdre moins d'un passage au suivant n'est pas une preuve de gain.
+
+## Passage du 04/12/2026 à 10:22 — lot n° 1 du cerveau (corpus du 19/11 au 04/12, 0 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 18, hypothèse écrite d'avance 13, statistique 33).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −15,6 pb, meilleur du lot −5,7 pb. Avant ce lot : médiane non mesuré, meilleur non mesuré sur 0 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 2 sur 18 ; hypothèse écrite d'avance 2 sur 13 ; statistique 11 sur 33.
+- **Progrès** : le meilleur résultat par trade passe à −5,7 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−13,4 pb) plutôt que 30 min à 1 h (−25,6 pb).
+- **L'IA locale** : pas de proposition pour ce lot (PAS_ENCORE_DE_LECONS) ; le lot s'est fait sans elle.
+- **Niveau de preuve** : aucun gain. Tous les essais perdent encore : ne rien faire (0 $) fait mieux. Perdre moins d'un passage au suivant n'est pas une preuve de gain.
+
 ## Passage du 03/12/2026 à 15:49 — lot n° 8 du cerveau (corpus du 19/11 au 01/12, 640 essais avant lui)
 
 - **Essais du lot** : 64 (hasard 16, IA locale 22, statistique 26).

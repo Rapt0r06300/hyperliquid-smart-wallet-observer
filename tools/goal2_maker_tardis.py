@@ -9,15 +9,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import sys
 from pathlib import Path
 
+import goal2_commun as G
+import goal2_decroissance_tardis as D
 import numpy as np
 import pandas as pd
 
-import goal2_commun as G
-import goal2_decroissance_tardis as D
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 TARDIS = G.RACINE / "runtime" / "history" / "tardis"
 LATENCE_S, FENETRE_S, TENUE_S = 60, 60, 3600
@@ -37,7 +37,7 @@ def carnet(chemin: Path) -> dict[str, np.ndarray]:
                 out["t"].append(courant // 1000); out["bid"].append(b); out["bid_sz"].append(niveaux["bid"][b])
                 out["ask"].append(a); out["ask_sz"].append(niveaux["ask"][a])
 
-    with gzip.open(chemin, "rt", encoding="utf-8", newline="") as f:
+    with ouvrir_lecture(chemin, "rt", encoding="utf-8", newline="") as f:
         lecteur = csv.reader(f)
         e = next(lecteur)
         i_ts, i_side, i_px, i_amt = e.index("timestamp"), e.index("side"), e.index("price"), e.index("amount")
@@ -55,7 +55,7 @@ def carnet(chemin: Path) -> dict[str, np.ndarray]:
 
 def trades(chemin: Path) -> dict[str, np.ndarray]:
     t, cote, px, amt = [], [], [], []
-    with gzip.open(chemin, "rt", encoding="utf-8", newline="") as f:
+    with ouvrir_lecture(chemin, "rt", encoding="utf-8", newline="") as f:
         lecteur = csv.reader(f)
         e = next(lecteur)
         i_ts, i_side, i_px, i_amt = e.index("timestamp"), e.index("side"), e.index("price"), e.index("amount")
@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     lignes = []
     for jour in D.JOURS:
         for coin in D.COINS:
-            cl, ct = TARDIS / "incremental_book_L2" / jour / f"{coin}.csv.gz", TARDIS / "trades" / jour / f"{coin}.csv.gz"
+            cl, ct = TARDIS / "incremental_book_L2" / jour / f"{coin}.csv.gz", TARDIS / "trades" / jour / f"{coin}.csv.gz"  # zstd-ok: données externes Tardis, hors coffre
             sel = fills[(fills["jour"] == jour) & (fills["coin"] == coin)]
             if sel.empty or not cl.exists() or not ct.exists():
                 continue

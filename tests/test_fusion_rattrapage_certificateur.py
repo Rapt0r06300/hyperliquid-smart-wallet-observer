@@ -27,8 +27,13 @@ def _lignes_actives(chemin: Path) -> list[str]:
 
 def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
     actives = _lignes_actives(CERTIFICATEUR)
-    outils = ["rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py", "catalogue_labo.py",
-              "conduire_labo_par_tranches.py"]
+    # 4/12/2026 : étape 3bis (compression zstd du coffre, demande de Florent) entre CryptoHFTData et le catalogue,
+    # puis étape 3ter (données dérivées du labo déposées dans le coffre : « Toutes les données du dépôt doivent passer
+    # par le certificateur ») AVANT le catalogue, qui inscrit le tiroir DERIVES.
+    # 4/12/2026 : étape 1bis (Florent : « modifie le certificateur pour que tout cela se fasse avant alinasync ») :
+    # publier le code puis AlinaSync, APRÈS le rattrapage et AVANT le scellement (qui vérifie le reçu AlinaSync).
+    outils = ["rattrapage_complet.py", "certif_publication.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
+              "coffre_zstd.py", "coffre_derives.py", "catalogue_labo.py", "conduire_labo_par_tranches.py"]
     rangs = []
     for outil in outils:
         appels = [i for i, line in enumerate(actives) if outil in line and line.startswith('"%CV_PYTHON%"')]
@@ -36,7 +41,8 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
         rangs.append(appels[0])
     assert rangs == sorted(rangs), f"ordre des etapes : {dict(zip(outils, rangs, strict=True))}"
     etapes = [line for line in actives if line.startswith("echo === ETAPE ")]
-    assert [e.split("ETAPE ")[1][:3] for e in etapes] == ["1/5", "2/5", "3/5", "4/5", "5/5"]
+    assert [e.split("ETAPE ")[1].split(" ")[0] for e in etapes] == ["1/5", "1bis", "2/5", "3/5", "3bis", "3ter", "4/5",
+                                                                     "5/5"]
 
 
 def test_le_rattrapage_ne_scelle_pas_lui_meme_et_s_arrete_proprement():
@@ -273,3 +279,37 @@ def test_la_correspondance_des_options_est_executee_pour_de_vrai(tmp_path, optio
     assert r.returncode == 7, "le code du Certificateur doit etre rendu tel quel"
     if "--plan" in options:
         assert "[PLAN]" in r.stdout and "[OK]" not in r.stdout       # un plan n'est jamais annonce comme une certification
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+@pytest.mark.parametrize("sceller_rc,lances", [(0, True), (5, True), (4, False), (1, False)])
+def test_zstd_et_derives_tournent_quand_le_local_est_scelle_meme_si_seul_alinasync_est_perime(tmp_path, sceller_rc,
+                                                                                               lances):
+    """4/12/2026 : le passage de 14:50 a fini en code 5 (seul le reçu AlinaSync périmé, LOCAL scellé) et a SAUTÉ la
+    compression zstd et le dépôt des données dérivées, qui n'acceptaient que 0. Le code 5 ne masquant plus un défaut
+    d'intégrité (le 4 passe en premier), 3bis et 3ter tournent sur 0 ou 5, jamais sur 4 ni sur une panne."""
+    shutil.copy(CERTIFICATEUR, tmp_path / CERTIFICATEUR.name)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for launcher in ("launcher_lifecycle.cmd", "launcher_log.cmd"):
+        (tools / launcher).write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+    stub = """import os
+from pathlib import Path
+name = Path(__file__).name
+with Path(os.environ['FAKE_CERT_CALLS']).open('a', encoding='utf-8') as calls:
+    calls.write(name + '\\n')
+raise SystemExit(int(os.environ['FAKE_SCELLER_RC']) if name == 'sceller_coffre_local.py' else 0)
+"""
+    for script in ("rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py", "coffre_zstd.py",
+                   "coffre_derives.py", "catalogue_labo.py", "conduire_labo_par_tranches.py"):
+        (tools / script).write_text(stub, encoding="utf-8")
+    calls = tmp_path / "calls.txt"
+    env = {**os.environ, "CV_NO_OPEN": "1", "CV_SANS_PUBLICATION": "1", "FAKE_CERT_CALLS": str(calls),
+           "FAKE_SCELLER_RC": str(sceller_rc),
+           "PATH": os.pathsep.join((str(Path(sys.executable).parent), str(Path(os.environ["SYSTEMROOT"]) / "System32"),
+                                    os.environ.get("PATH", "")))}
+    r = subprocess.run(["cmd", "/c", str(tmp_path / CERTIFICATEUR.name)], cwd=tmp_path, env=env, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=60)
+    vus = calls.read_text(encoding="utf-8").splitlines()
+    assert ("coffre_zstd.py" in vus) is lances and ("coffre_derives.py" in vus) is lances, r.stdout[-1200:]
+    assert r.returncode == sceller_rc, "le code du scellement reste celui rendu à l'appelant"

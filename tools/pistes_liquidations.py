@@ -11,13 +11,14 @@ resultat : 9 bps de frais plus l'ecart du carnet (11 bps de demi-ecart d'impact 
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -49,7 +50,7 @@ def premiers_d_episode(t_ms: np.ndarray, groupes: np.ndarray, espacement_ms: int
 
 def _lire(root: Path, famille: str):
     for s in M._shards(root, famille):
-        with gzip.open(root / s["shard"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as h:
             for ligne in h:
                 if ligne.strip():
                     try:

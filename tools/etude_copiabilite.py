@@ -35,6 +35,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
@@ -248,7 +250,7 @@ def _parse_fills_shard(job: tuple[str, str, str]) -> tuple[str, int, dict[str, i
     rows: list[tuple[Any, ...]] = []
     rejects: dict[str, int] = {}
     interned: dict[str, str] = {}
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
+    with ouvrir_lecture(path, "rt", encoding="utf-8") as handle:
         for line in handle:
             try:
                 record, reason = cop.parse_fill_row(json.loads(line), assumed_lag_ms=lag)
@@ -390,7 +392,7 @@ def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path 
 def _construire_panneau(shards: list[dict[str, Any]], stale_ms: int) -> cop.PricePanel:
     def snapshots():
         for item in shards:
-            with gzip.open(item["path"], "rt", encoding="utf-8") as handle:
+            with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as handle:
                 for line in handle:
                     try:
                         row = json.loads(line)
@@ -440,7 +442,7 @@ def _mids_d_un_shard(job: tuple[str, str, str]) -> str:
     vocab: dict[str, int] = {}
     exact = True
     nan = float("nan")
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
+    with ouvrir_lecture(path, "rt", encoding="utf-8") as handle:
         for line in handle:
             try:
                 row = json.loads(line)
@@ -553,7 +555,7 @@ def _construire_panneau_par_shard(shards: list[dict[str, Any]], stale_ms: int, c
 def _spreads_observes(path: str, sample_every: int) -> dict[str, list[float]]:
     """Demi-spreads (bps) échantillonnés d'UN shard, par coin, dans l'ordre des lignes."""
     observed: dict[str, list[float]] = {}
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
+    with ouvrir_lecture(path, "rt", encoding="utf-8") as handle:
         for i, line in enumerate(handle):
             if i % sample_every or '"bid"' not in line:
                 continue
@@ -645,7 +647,7 @@ FUNDING_CACHE_SCHEMA = "copy-vault-funding-shard.v2"
 
 def _lire_funding(path: str):
     """``(coin, ts_ms, taux)`` d'UN shard, dans l'ordre des lignes (lecture directe)."""
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
+    with ouvrir_lecture(path, "rt", encoding="utf-8") as handle:
         for line in handle:
             try:
                 row = json.loads(line)
@@ -982,7 +984,7 @@ def bougies(root: Path, shards: dict[str, list[dict[str, Any]]], intervalle: str
     if certifiees:
         def lire():
             for item in certifiees:
-                with gzip.open(item["path"], "rt", encoding="utf-8") as handle:
+                with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as handle:
                     for line in handle:
                         try:
                             row = json.loads(line)
@@ -1140,7 +1142,7 @@ def load_snapshots(shards: list[dict[str, Any]]):
     """Instantanés de portefeuille certifiés (famille ``snapshot`` du coffre LOCAL)."""
 
     for item in shards:
-        with gzip.open(item["path"], "rt", encoding="utf-8") as handle:
+        with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as handle:
             for line in handle:
                 try:
                     row = json.loads(line)
@@ -1170,7 +1172,7 @@ def load_positions(shards: list[dict[str, Any]]) -> dict[str, Any]:
     tmin = tmax = None
     for item in shards or ():
         try:
-            with gzip.open(item["path"], "rt", encoding="utf-8") as handle:
+            with ouvrir_lecture(item["path"], "rt", encoding="utf-8") as handle:
                 for brut in handle:
                     try:
                         row = json.loads(brut)
@@ -1722,7 +1724,7 @@ def _capacite_d_un_shard(job: tuple[str, str, Any, str]) -> dict[str, Any]:
     vocab: dict[str, int] = {}
     sans_horloge = 0
     interrompu = False
-    ouvrir = gzip.open if chemin.suffix == ".gz" else open
+    ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
     try:
         with ouvrir(chemin, "rt", encoding="utf-8") as fh:
             for brut in fh:

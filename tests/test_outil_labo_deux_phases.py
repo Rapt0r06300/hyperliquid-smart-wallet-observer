@@ -417,3 +417,68 @@ def test_une_panne_du_cerveau_ne_bloque_jamais_un_lot(monkeypatch, tmp_path: Pat
     assert sortie.count("[cerveau]") == 2 and "registre illisible" in sortie and "suite du moteur" in sortie
     _faux_cerveau(monkeypatch, preparer=lambda *a, **k: None, conclure=lambda *a, **k: None)
     assert outil.lot_du_cerveau(tmp_path, tmp_path, 64) == {}, "aucun lot compose : le moteur suit sa suite"
+
+
+# ------------------------------------------------------------------ signaux seuls (4/12/2026, n° 308)
+def _faux_coffre(monkeypatch, carnets_lus: list) -> None:
+    monkeypatch.setattr(outil, "positions_du_coffre", lambda *a, **k: ({}, {"status": "ESSAI"}))
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: ([], {
+        "status": "ESSAI", "lignes_lues": 0, "entrees_rendues": 0, "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
+    monkeypatch.setattr(outil, "carnets_du_coffre", lambda *a, **k: carnets_lus.append(1) or ({}, {
+        "status": "ESSAI", "lignes_lues": 0, "carnets_gardes": 0, "coins_avec_carnets": 0}))
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+
+
+def test_la_phase_1_sans_carnets_ne_lit_aucun_carnet_et_marque_chaque_tranche(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Les juges « gros ordres 8 h » ne lisent que les signaux (les prix viennent des bougies du coffre) : leur
+    preparation saute les carnets L2, la partie lourde. Chaque tranche le dit, pour que le moteur ne la prenne jamais."""
+    lus: list = []
+    _faux_coffre(monkeypatch, lus)
+    sortie = tmp_path / "phase1"
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399)], sortie, sans_carnets=True)
+    capsys.readouterr()
+    assert bilan["tranches_preparees"] == 2 and not lus, "aucun carnet lu au coffre"
+    for dossier in sortie.iterdir():
+        assert (dossier / outil.MARQUE_SANS_CARNETS).is_file()
+    metaordres, carnets, _audit = deux_phases.charger_tranches_preparees(sortie, sans_carnets=True)
+    assert metaordres == [] and not carnets, "le corpus se relit par la porte des juges"
+
+
+def test_sans_l_option_la_phase_1_lit_toujours_les_carnets_et_ne_marque_rien(tmp_path: Path, capsys, monkeypatch) -> None:
+    lus: list = []
+    _faux_coffre(monkeypatch, lus)
+    sortie = tmp_path / "phase1"
+    outil.phase_1(tmp_path, [(200, 299)], sortie)
+    capsys.readouterr()
+    assert lus == [1]
+    assert not any((d / outil.MARQUE_SANS_CARNETS).exists() for d in sortie.iterdir())
+
+
+def test_l_option_sans_carnets_passe_de_la_ligne_de_commande_a_la_phase_1(tmp_path: Path, capsys, monkeypatch) -> None:
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"tranches": [[200, 299]]}), encoding="utf-8")
+    vus: dict = {}
+
+    def phase_1(*a, **k):
+        vus.update(k)
+        return {"tranches_preparees": 1, "tranches_deja_faites": 0, "metaordres": 0, "lignes_lues_au_coffre": 0,
+                "carnets_gardes": 0, "allegement": None, "arret": None}
+
+    monkeypatch.setattr(outil, "phase_1", phase_1)
+    code = outil.main([str(tmp_path), "--phase", "1", "--plan", str(plan), "--sortie", str(tmp_path / "phase1"),
+                       "--sans-carnets"])
+    capsys.readouterr()
+    assert code == 0 and vus.get("sans_carnets") is True
+
+
+def test_le_moteur_refuse_un_corpus_prepare_sans_carnets(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Sans carnets, aucun signal n'est executable : explorer ce corpus rendrait « rien ne marche » pour une raison
+    de preparation, pas de marche. La phase 2 refuse et le dit."""
+    lus: list = []
+    _faux_coffre(monkeypatch, lus)
+    sortie = tmp_path / "phase1"
+    outil.phase_1(tmp_path, [(200, 299)], sortie, sans_carnets=True)
+    capsys.readouterr()
+    code = outil.main([str(tmp_path), "--phase", "2", "--sortie", str(sortie), "--espace", str(tmp_path / "espace")])
+    assert code == 2 and "sans carnets" in capsys.readouterr().out

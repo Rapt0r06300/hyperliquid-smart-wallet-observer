@@ -185,7 +185,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, An
             continue
         shards_dir = dossier / "shards"
         try:
-            shards = sorted((e for e in os.scandir(shards_dir) if e.name.endswith(".jsonl.gz")), key=lambda e: e.name)
+            shards = sorted((e for e in os.scandir(shards_dir) if e.name.endswith(".jsonl.gz")), key=lambda e: e.name)  # zstd-ok: magasin de ticks, hors coffre certifié ; la conversion zstd ne le touche jamais
         except OSError:
             shards = []
         deja = shards_connus(cnx, relatif)

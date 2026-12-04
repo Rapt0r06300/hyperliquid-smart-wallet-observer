@@ -192,3 +192,29 @@ def test_les_evenements_se_rangent_une_ligne_par_evenement_sans_zero_invente(tmp
     assert MB.charger_evenements(tmp_path, "positions_vaults").loc[0, "levier_vault"] == 2.0
     m = MB.charger_evenements(tmp_path, "mouvements_vaults")
     assert m.loc[0, "retrait"] and m.loc[0, "delta_usd"] != m.loc[0, "delta_usd"]                    # montant inconnu -> vide
+
+
+def test_un_shard_converti_en_zstd_garde_sa_cle_et_n_est_jamais_compte_deux_fois(tmp_path, monkeypatch):
+    """4/12/2026 : la conversion zstd change l'empreinte du FICHIER dans l'index (``sha256``) et garde l'ancienne dans
+    ``compression.sha256_depuis``. Le magasin range ses barres par empreinte : sans clé d'origine, il relisait le shard
+    converti comme neuf et ADDITIONNAIT deux fois son flux d'ordres (une minute vue dans deux fichiers s'additionne)."""
+    import types
+
+    from hl_observer.datasets.flux_compresse import convertir_en_zstd
+
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True)
+    gz = coffre / "a.jsonl.gz"
+    with gzip.open(gz, "wt", encoding="utf-8") as h:
+        h.write(_t("BTC", 10 * MIN + 5, 100.0, 1.0, "BUY") + "\n")
+    entree = {"famille": "trades_marche", "shard": "runtime/coffre_certifie/a.jsonl.gz", "sha256": "a" * 64}
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [entree]}), encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(available=8e9)))
+    assert M.produire_flux(tmp_path)["nouveaux"] == 1
+    conversion = convertir_en_zstd(gz, coffre / "a.jsonl.zst")
+    converti = {**entree, "shard": "runtime/coffre_certifie/a.jsonl.zst", "sha256": conversion["sha256_fichier_zstd"],
+                "compression": {"format": "zstd", "sha256_depuis": entree["sha256"]}}
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [converti]}), encoding="utf-8")
+    b = M.produire_flux(tmp_path)
+    assert (b["nouveaux"], b["deja_faits"]) == (0, 1), "le shard converti est reconnu, pas relu"
+    assert float(M.charger_flux(tmp_path).iloc[0]["achat_usd"]) == 100.0, "jamais compté deux fois"

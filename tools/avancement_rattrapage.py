@@ -20,11 +20,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
-import gzip
 import json
 import sys
 import time
 from pathlib import Path
+
+from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 ETAT = Path("runtime") / "data" / "backfill_candles_etat.json"
@@ -42,9 +43,9 @@ def profondeur_depuis_coffre(dossier: Path) -> dict[str, float]:
     import time as _t
     maintenant_h = int(_t.time()) // 3600
     plus_ancien: dict[str, int] = {}
-    for f in sorted(dossier.glob("*.jsonl.gz")) if dossier.is_dir() else ():
+    for f in lister_rubans(dossier) if dossier.is_dir() else ():
         try:
-            with gzip.open(f, "rt", encoding="utf-8", errors="replace") as flux:
+            with ouvrir_lecture(f, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
                     if not ligne.strip().startswith("{"):
                         continue
@@ -72,9 +73,9 @@ def heures_scellees(dossier: Path, cle: str, *, interval: str | None = None) -> 
     des bougies « horaires » remontant a 2020.
     """
     out: set[int] = set()
-    for f in sorted(dossier.glob("*.jsonl.gz")) if dossier.is_dir() else ():
+    for f in lister_rubans(dossier) if dossier.is_dir() else ():
         try:
-            with gzip.open(f, "rt", encoding="utf-8", errors="replace") as flux:
+            with ouvrir_lecture(f, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
                     if not ligne.strip().startswith("{"):
                         continue
@@ -107,8 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(root))
     sys.path.insert(0, str(root / "tools"))
     try:
-        from backfill_candles_vaults import (PROFONDEUR_FUNDING_MS, charger_univers,
-                                             coins_suivis, filtrer_abonnables)
+        from backfill_candles_vaults import (
+            PROFONDEUR_FUNDING_MS,
+            charger_univers,
+            coins_suivis,
+            filtrer_abonnables,
+        )
     except ImportError as exc:
         print(f"[avancement] import impossible : {exc}")
         return 2

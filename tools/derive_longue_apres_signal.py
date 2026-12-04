@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import bisect
-import gzip
 import json
 import math
 import sys
@@ -32,6 +31,8 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
@@ -341,7 +342,7 @@ def _lire_les_bougies(racine: Path, coins: Any, debut_ms: int, fin_ms: int, dire
     par_coin: dict[str, Bougies] = {}
     lues = 0
     for shard in shards:
-        with gzip.open(racine / shard["shard"], "rt", encoding="utf-8") as flux:
+        with ouvrir_lecture(racine / shard["shard"], "rt", encoding="utf-8") as flux:
             for texte in flux:
                 if not texte.strip():
                     continue

@@ -41,13 +41,19 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 from hl_observer.datasets.coffre_certifie import (  # noqa: E402
-    ORIGINE_EXTERNE, QUARANTAINE, certifier_record, detecter_famille)
+    ORIGINE_EXTERNE,
+    QUARANTAINE,
+    certifier_record,
+    detecter_famille,
+)
 
 HISTOIRE = Path("runtime") / "history"
 IRON, TARD = HISTOIRE / "ironflow", HISTOIRE / "tardis"
@@ -187,7 +193,7 @@ def lignes_ironflow(chemin: Path) -> Iterator[dict[str, Any]]:
 
 
 def lignes_tardis(chemin: Path) -> Iterator[dict[str, Any]]:
-    with gzip.open(chemin, "rt", encoding="utf-8", newline="") as f:
+    with ouvrir_lecture(chemin, "rt", encoding="utf-8", newline="") as f:
         lecteur = csv.reader(f)
         e = next(lecteur)
         i = {k: e.index(k) for k in ("timestamp", "local_timestamp", "id", "side", "price", "amount")}
@@ -391,7 +397,7 @@ def deja_au_coffre(root: Path, depuis_ms: int) -> dict[str, Any]:
         if isinstance(s.get("ts_max_ms"), int) and s["ts_max_ms"] < depuis_ms:
             return
         try:
-            with gzip.open(root / s["shard"], "rt", encoding="utf-8") as f:
+            with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as f:
                 for ligne in f:
                     try:
                         yield json.loads(ligne)
@@ -418,7 +424,11 @@ def deja_au_coffre(root: Path, depuis_ms: int) -> dict[str, Any]:
 
 
 def nom_sans_extension(nom: str) -> str:
-    return nom[:-3] if nom.endswith(".gz") else nom
+    """« X.jsonl.gz » et « X.jsonl.zst » (fragment converti par l'étape zstd, 4/12/2026) donnent « X.jsonl »."""
+    for suffixe in (".gz", ".zst"):  # zstd-ok: les deux formes d'un même ruban
+        if nom.endswith(suffixe):
+            return nom[: -len(suffixe)]
+    return nom
 
 
 def rubans_scelles(index: dict) -> dict[str, int]:
@@ -439,12 +449,12 @@ def purger_rubans_de_transit(root: Path) -> dict[str, Any]:
         return {"statut": "REPORTE : le certificateur tourne", "supprimes": 0}
     scelles = rubans_scelles(_lire(root / INDEX) or {"shards": []})
     bilan: dict[str, Any] = {"statut": "FAIT", "supprimes": 0, "octets_liberes": 0, "gardes": {}}
-    for chemin in sorted((root / HISTOIRE).glob("externe_*.jsonl.gz")):
+    for chemin in sorted((root / HISTOIRE).glob("externe_*.jsonl.gz")):  # zstd-ok: ruban de transit (source), jamais converti
         attendu = scelles.get(nom_sans_extension(chemin.name))
         if attendu is None:
             bilan["gardes"][chemin.name] = "pas encore au coffre"
             continue
-        with gzip.open(chemin, "rb") as g:
+        with ouvrir_lecture(chemin, "rb") as g:
             lignes = sum(1 for ligne in g if ligne.strip())
         if lignes != attendu:
             bilan["gardes"][chemin.name] = f"{lignes} lignes contre {attendu} au coffre"
@@ -474,7 +484,7 @@ def motif_deja_la(jeu: str, rec: dict, coffre: dict) -> str:
 
 def nom_du_ruban(src: dict) -> str:
     tronc = JEUX[src["jeu"]][0]
-    return f"{tronc}_{src['bornes'][1]:013d}{zlib.crc32((src['cle'] + '|' + src['version']).encode()):010d}.jsonl.gz"
+    return f"{tronc}_{src['bornes'][1]:013d}{zlib.crc32((src['cle'] + '|' + src['version']).encode()):010d}.jsonl.gz"  # zstd-ok: nom d'un ruban de transit écrit ici
 
 
 def verser_un_fichier(root: Path, src: dict, admis: set[str], coffre: dict, etat: dict, depuis_ms: int,
@@ -697,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
     # Les rubans de transit restent intacts jusqu'au double-clic manuel du Certificateur. Aucun chemin
     # d'import ne lance la certification ni ne purge les originaux : ils restent récupérables.
     deja = rubans_scelles(_lire(root / INDEX) or {"shards": []})
-    nouveaux = sorted(p.name for p in (root / HISTOIRE).glob("externe_*.jsonl.gz")
+    nouveaux = sorted(p.name for p in (root / HISTOIRE).glob("externe_*.jsonl.gz")  # zstd-ok: rubans de transit
                       if nom_sans_extension(p.name) not in deja)
 
     scelles: dict[str, dict] = {

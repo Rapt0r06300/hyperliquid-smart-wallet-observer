@@ -22,7 +22,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
 
 RACINE = Path(__file__).resolve().parents[1]
 for chemin in (str(RACINE), str(RACINE / "src"), str(RACINE / "tools")):
@@ -46,6 +45,21 @@ def test_une_chaine_alinasync_perimee_ne_peut_pas_terminer_en_succes():
         "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"
     )
     assert SC._code_final_certification([], rapport) == 5
+
+
+def test_un_recu_alinasync_perime_ne_masque_jamais_un_defaut_d_integrite_local():
+    """4/12/2026 : le code 5 (seul le reçu AlinaSync est à actualiser) était rendu AVANT le contrôle d'intégrité du
+    coffre LOCAL : un reçu périmé cachait un défaut plus grave (code 4). Le plus grave passe désormais en premier, donc
+    un code 5 veut dire « LOCAL vérifié et sain, seul le reçu AlinaSync est ancien »."""
+    perime = {
+        "catalogue_safe": {"statut": "TOUTES_PARTITIONS_ET_IDENTITES_VERIFIEES", "lignes_déclarées": 17},
+        "alinasync": {"statut": "ALINASYNC_RESTAURATION_PERIMEE_OU_INCOMPLETE"},
+    }
+    index_douteux = {**perime, "magasins_non_verifies": {"runtime/coffre_certifie/local": {"inventaire_physique": {
+        "fichiers": 1, "réconciliation_local_index": {"statut": "SHARDS_NON_INDEXES"}}}}}
+    assert SC._code_final_certification([], index_douteux) == 4
+    assert SC._code_final_certification([{"anomalie": True}], perime) == 4
+    assert SC._code_final_certification([], perime) == 5
 
 
 def test_aucun_nouveau_shard_ne_masque_pas_un_recu_alinasync_perime(tmp_path, monkeypatch):
@@ -431,8 +445,10 @@ def test_le_verrou_du_scelleur_est_rendu_meme_si_la_passe_echoue(tmp_path, monke
     def plante(_argv):
         raise RuntimeError("disque plein")
     monkeypatch.setattr(SC, "main", plante)
-    with pytest.raises(RuntimeError):
-        SC._point_d_entree(["--root", str(tmp_path)])
+    # 4/12/2026 : l'erreur n'est plus perdue avec la fenêtre — elle est écrite dans CERTIF_ERREUR_<date>.txt et le
+    # code 1 est rendu au lanceur (qui signale toujours l'échec).
+    assert SC._point_d_entree(["--root", str(tmp_path)]) == 1
+    assert list((tmp_path / "runtime" / "coffre_certifie").glob("CERTIF_ERREUR_*.txt"))
     assert not (tmp_path / SC.VERROU_RELPATH).exists(), (
         "un verrou laisse apres une passe en echec bloquerait la certification pendant 6 h, "
         "et le labo ne verrait plus rien arriver")

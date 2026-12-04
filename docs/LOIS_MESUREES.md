@@ -6,7 +6,7 @@
 > Les verdicts de mesure sont historiques; l'autorité `active_scope` décide de l'exécution.
 > Carry et les autres familles désactivées restent `DISABLED_BY_SCOPE` ici.
 
-## 🔴 Réfuté par la mesure (24)
+## 🔴 Réfuté par la mesure (27)
 
 ### Lead-lag cross-venue Binance→HL en TAKER scalp : aucun edge (le choc ne précède pas HL) — `cross_venue_leadlag_taker_no_edge`
 
@@ -175,6 +175,27 @@
 - **mesuré le** : 2026-12-03
 - **pour rouvrir** : une mesure à l'instant même du fill (cotations à la seconde) montrant un mouvement APRÈS l'entrée dont la borne basse dépasse l'écart et les frais ; la vitesse ne suffit pas : à 2 s, il ne reste rien à prendre
 - **où vérifier** : `tools/salves_preneuses_sans_delai.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/sans_delai/SANS_DELAI_RESULTAT.json)`
+
+### Acheter les contrats au funding le plus élevé et vendre ceux au funding le plus bas (livre « inversé » à cinq horizons, de 24 heures à 14 jours, en 8 tranches) — `livre_funding_inverse_multi_horizons`
+
+- **le chiffre** : protocole v2 gelé le 14/11/2026 avant tout regard (empreinte f42302da…), jugé UNE fois le 3/12/2026 par son juge à configuration figée, décisions à partir du 15/11 : 382 marchés de funding, coût preneur mesuré 17,3 pb par jambe, les 5 horizons jugeables. Portefeuille complet sur 436 instants : **brut −36,2 %/an, repli 11,44 %, levier 1,72× → −0,60 $/jour sur 350 $** (cible 5 $ ; attendus écrits d'avance +3,78 / +4,56 / +5,19). Les +43 %/an mesurés sur 211 jours d'historique ne se sont pas reproduits. Réserve : l'univers est passé de 90 marchés au gel à 382
+- **mesuré le** : 2026-12-03
+- **pour rouvrir** : un NOUVEAU protocole écrit avant tout regard (univers fixé à l'avance, coût, horizons), jugé sur une fenêtre jamais regardée d'au moins 30 jours ; ne jamais rejuger celui-ci en changeant l'univers ou les horizons
+- **où vérifier** : `tools/juger_preenregistrement.py (docs/PREENREGISTREMENT_5USD_V2.md ; runtime/reports/livre_funding_inverse_v2/JUGEMENT_20261203T171811.txt)`
+
+### Laisser un modèle apprendre la COMBINAISON des circonstances d'un signal de leader (taille, élan, écart, carnet, accord entre leaders, source, sens, heure, coin) pour suivre ou inverser, au preneur — `copy_combinaison_des_circonstances`
+
+- **le chiffre** : pré-enregistré le 4/12/2026 à 15:49:35 (empreinte 63967cd7…) avant de construire les données, mesuré UNE fois : 67 050 signaux du 19/11 au 01/12/2026, régression pénalisée sur 12 indices connus à l'entrée et leurs 21 produits deux à deux, apprise jour après jour sur le seul passé, trade seulement si la prévision dépasse le coût estimé + 3 pb. **Net moyen par trade : 5 min −57,5 pb (179 trades) ; 15 min −21,9 pb (1 329) ; 30 min −7,4 pb (9 342) ; 60 min −27,0 pb (6 898)**, bornes basses toutes négatives. Les prévisions les plus sûres sont les pires trades : le modèle prend du bruit pour un signal. Combiner les circonstances ne fait pas mieux que les tester une à une (0 case sur 112)
+- **mesuré le** : 2026-12-04
+- **pour rouvrir** : un indice NOUVEAU, connu à l'entrée et absent de cette liste (pas une autre forme du même modèle sur les mêmes jours), ou un coût d'aller-retour passif MESURÉ sous 5 pb ; nouveau pré-enregistrement, jours jamais regardés
+- **où vérifier** : `tools/combinaison_des_circonstances.py (runtime/labo_deux_phases_20261201_230653/COMBINAISON_PREENREGISTREMENT.json et COMBINAISON_RESULTAT.json)`
+
+### Poser un ordre passif contre un mouvement rapide en le RÉAJUSTANT chaque seconde (simulation continue, transaction par transaction, marchés à frais réduits) — `liquidite_passive_recotee_chaque_seconde`
+
+- **le chiffre** : pré-enregistré le 4/12/2026 à 17:01:32 avant toute lecture ; 60 marchés io:/xyz:, 13 → 29/11/2026. Ordre de 350 USD au meilleur prix du côté qui s'oppose au mouvement (≥ 10 ou ≥ 20 pb en 5 min, écart ≤ 3 pb), réajusté chaque seconde 60 s, en fin de file ; servi à son prix seulement si les agresseurs traitent STRICTEMENT au-delà pour ≥ 350 USD ; sortie au marché, frais 0,3 + 0,9 pb. **16 000 à 24 000 ordres servis par période : net −1,1 à −4,7 pb en découverte (bornes basses −2,9 à −5,3), −1,2 à −6,9 pb en confirmation ; 0 case sur 6.** Suivre le prix ne sauve pas l'ordre posé : il est servi quand le mouvement continue. (Une première lecture, qui sautait le JSON compact des jours récents, a été invalidée et gardée sous un nom explicite.)
+- **mesuré le** : 2026-12-04
+- **pour rouvrir** : une file d'attente OBSERVÉE (position réelle dans le carnet, pas supposée) ou un rabais de frais pour l'ordre posé ; nouveau pré-enregistrement, jours jamais regardés
+- **où vérifier** : `tools/cotation_continue_contre_un_mouvement.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/cotation_continue/COTATION_CONTINUE_RESULTAT.json)`
 
 ## 🟠 Réel mais insuffisant en l'état (11)
 

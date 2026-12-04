@@ -97,6 +97,12 @@ def test_generation_is_deterministic_structured_deduplicated_and_filters_invalid
         for p in first
     )
     assert all("data_feasibility" in p for p in first)
+    assert all(
+        p["data_feasibility_basis"] == "CATALOG_PRIOR_UNVERIFIED"
+        and p["data_availability_status"] == "NOT_CHECKED"
+        and p["physical_data_verified"] is False
+        for p in first
+    )
 
 
 def test_trial_accounting_keeps_duplicate_semantic_attempts_for_multiple_testing():
@@ -197,6 +203,23 @@ def test_ranking_vetoes_only_matching_failed_context_and_is_deterministic():
     )
     assert len(ranked) <= 5
     assert all("priority_components" in p for p in ranked)
+
+
+def test_unverified_catalog_data_feasibility_does_not_change_priority():
+    plan = generate_semantic_plans(_catalog(), "copy_vault", 40, 17)[0]
+    low_prior = {**plan, "data_feasibility": 0.0}
+    high_prior = {**plan, "data_feasibility": 1.0}
+
+    low = rank_semantic_plans([low_prior], [], [], 1)[0]
+    high = rank_semantic_plans([high_prior], [], [], 1)[0]
+
+    assert low["priority_score"] == high["priority_score"]
+    assert low["priority_components"]["catalog_data_feasibility_prior"] == 0.0
+    assert high["priority_components"]["catalog_data_feasibility_prior"] == 1.0
+    assert low["priority_components"]["data_feasibility_rank_signal"] == 0.5
+    assert high["priority_components"]["data_feasibility_rank_signal"] == 0.5
+    assert high["data_availability_status"] == "NOT_CHECKED"
+    assert high["physical_data_verified"] is False
 
 
 def test_ranking_includes_regime_in_negative_memory_context():
@@ -466,8 +489,12 @@ def test_semantic_cli_runs_from_clean_interpreter_without_touching_repo_runtime(
     payload = json.loads(output.read_text(encoding="utf-8"))
     accounting = json.loads(status.read_text(encoding="utf-8"))
     assert payload["certifying"] is False
+    assert payload["data_availability_status"] == "NOT_CHECKED"
+    assert payload["physical_data_verified"] is False
     family_status = accounting["families"]["copy_vault"]
     assert family_status["filtered_before_llm"] == family_status["generated"] - 5
+    assert family_status["data_availability_status"] == "NOT_CHECKED"
+    assert family_status["physical_data_verified"] is False
 
 
 def test_semantic_cli_binds_shortlist_to_exact_inputs_without_changing_ranking(tmp_path):

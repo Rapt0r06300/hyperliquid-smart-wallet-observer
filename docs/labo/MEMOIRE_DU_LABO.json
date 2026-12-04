@@ -1,19 +1,19 @@
 {
  "schema": "hypersmart.labo_cerveau.memoire.v1",
- "ecrit_le": "2026-12-03T15:49:58+0100",
+ "ecrit_le": "2026-12-04T14:18:48+0100",
  "a_lire": "Ce que le labo a appris de ses essais. Ecrit par tools/labo_cerveau.py apres chaque lot. PAPER, aucun ordre reel. Un progres ici est mesure sur les jours d'apprentissage : ce n'est pas une preuve de gain.",
  "sources": {
   "statistique": {
-   "succes": 24.5897,
-   "essais": 79.0783
+   "succes": 28.8394,
+   "essais": 99.3779
   },
   "ia": {
-   "succes": 16.7391,
-   "essais": 65.3607
+   "succes": 12.1319,
+   "essais": 44.2184
   },
   "hasard": {
-   "succes": 6.6288,
-   "essais": 51.4343
+   "succes": 9.5691,
+   "essais": 57.1337
   }
  },
  "campagnes": {
@@ -262,6 +262,180 @@
    "essais": 704,
    "meilleur_pb": 3.7885215053201975,
    "corpus": "du 19/11 au 01/12"
+  },
+  "85f89262c6f176c8": {
+   "espace": "C:\\Users\\flo\\Desktop\\Projet invest\\runtime\\labo_deux_phases_20261204_060845",
+   "lots": [
+    {
+     "lot": 1,
+     "conclu_le": "2026-12-04T10:22:19+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hypothese": {
+       "essais": 13,
+       "dans_le_meilleur_quart": 2,
+       "note_mediane": -18.16476905708626
+      },
+      "statistique": {
+       "essais": 33,
+       "dans_le_meilleur_quart": 11,
+       "note_mediane": -15.458913255352934
+      },
+      "hasard": {
+       "essais": 18,
+       "dans_le_meilleur_quart": 2,
+       "note_mediane": -15.204165409255513
+      }
+     },
+     "mediane_pb_du_lot": -15.626988774117393,
+     "meilleur_pb_du_lot": -5.724931995125807,
+     "meilleur_pb": -5.724931995125807,
+     "lots_sans_progres": 0
+    },
+    {
+     "lot": 2,
+     "conclu_le": "2026-12-04T11:09:34+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hypothese": {
+       "essais": 13,
+       "dans_le_meilleur_quart": 0,
+       "note_mediane": -18.18758916903626
+      },
+      "statistique": {
+       "essais": 21,
+       "dans_le_meilleur_quart": 7,
+       "note_mediane": -13.87112424532542
+      },
+      "hasard": {
+       "essais": 12,
+       "dans_le_meilleur_quart": 1,
+       "note_mediane": -15.064191413270644
+      },
+      "ia": {
+       "essais": 18,
+       "dans_le_meilleur_quart": 6,
+       "note_mediane": -13.204854737767604
+      }
+     },
+     "mediane_pb_du_lot": -14.378442918041545,
+     "meilleur_pb_du_lot": -0.05088500873292855,
+     "meilleur_pb": -0.05088500873292855,
+     "lots_sans_progres": 0
+    },
+    {
+     "lot": 3,
+     "conclu_le": "2026-12-04T12:03:02+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hypothese": {
+       "essais": 11,
+       "dans_le_meilleur_quart": 1,
+       "note_mediane": -16.950479478633113
+      },
+      "hasard": {
+       "essais": 12,
+       "dans_le_meilleur_quart": 1,
+       "note_mediane": -15.332647636095398
+      },
+      "statistique": {
+       "essais": 22,
+       "dans_le_meilleur_quart": 9,
+       "note_mediane": -14.20958082545778
+      },
+      "ia": {
+       "essais": 19,
+       "dans_le_meilleur_quart": 4,
+       "note_mediane": -14.752779943256899
+      }
+     },
+     "mediane_pb_du_lot": -16.186843431744293,
+     "meilleur_pb_du_lot": 3.501082821502356,
+     "meilleur_pb": 3.501082821502356,
+     "lots_sans_progres": 0
+    },
+    {
+     "lot": 4,
+     "conclu_le": "2026-12-04T13:02:14+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hypothese": {
+       "essais": 3,
+       "dans_le_meilleur_quart": 0,
+       "note_mediane": -19.730257598472328
+      },
+      "hasard": {
+       "essais": 14,
+       "dans_le_meilleur_quart": 3,
+       "note_mediane": -14.931252215433494
+      },
+      "statistique": {
+       "essais": 26,
+       "dans_le_meilleur_quart": 7,
+       "note_mediane": -13.883150080376511
+      },
+      "ia": {
+       "essais": 21,
+       "dans_le_meilleur_quart": 5,
+       "note_mediane": -14.405358195784846
+      }
+     },
+     "mediane_pb_du_lot": -15.434454709542045,
+     "meilleur_pb_du_lot": -0.13876012150441036,
+     "meilleur_pb": 3.501082821502356,
+     "lots_sans_progres": 1
+    },
+    {
+     "lot": 5,
+     "conclu_le": "2026-12-04T13:38:19+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hasard": {
+       "essais": 16,
+       "dans_le_meilleur_quart": 2,
+       "note_mediane": -15.804294991106536
+      },
+      "statistique": {
+       "essais": 26,
+       "dans_le_meilleur_quart": 7,
+       "note_mediane": -14.43161967058907
+      },
+      "ia": {
+       "essais": 22,
+       "dans_le_meilleur_quart": 7,
+       "note_mediane": -14.992204321382761
+      }
+     },
+     "mediane_pb_du_lot": -14.91901806165621,
+     "meilleur_pb_du_lot": -8.535991584054303,
+     "meilleur_pb": 3.501082821502356,
+     "lots_sans_progres": 2
+    },
+    {
+     "lot": 6,
+     "conclu_le": "2026-12-04T14:18:48+0100",
+     "essais_du_lot": 64,
+     "par_source": {
+      "hasard": {
+       "essais": 23,
+       "dans_le_meilleur_quart": 5,
+       "note_mediane": -15.886312799956508
+      },
+      "statistique": {
+       "essais": 41,
+       "dans_le_meilleur_quart": 11,
+       "note_mediane": -14.483203669373667
+      }
+     },
+     "mediane_pb_du_lot": -14.813530611262888,
+     "meilleur_pb_du_lot": -8.277841460655974,
+     "meilleur_pb": 3.501082821502356,
+     "lots_sans_progres": 3
+    }
+   ],
+   "essais": 384,
+   "meilleur_pb": 3.501082821502356,
+   "corpus": "du 19/11 au 04/12"
   }
  },
  "lecons": {
@@ -272,48 +446,48 @@
       30.0,
       40.0
      ],
-     "essais": 272,
-     "essayes": 295,
-     "mediane": -14.614610616043134,
-     "sans_resultat": 0.078
+     "essais": 152,
+     "essayes": 160,
+     "mediane": -15.101027125799869,
+     "sans_resultat": 0.05
     },
     {
      "valeurs": [
       50.0,
       60.0
      ],
-     "essais": 209,
-     "essayes": 225,
-     "mediane": -14.608826054391672,
-     "sans_resultat": 0.071
+     "essais": 102,
+     "essayes": 108,
+     "mediane": -15.07538295736224,
+     "sans_resultat": 0.056
     },
     {
      "valeurs": [
       70.0,
       80.0
      ],
-     "essais": 120,
-     "essayes": 152,
-     "mediane": -14.96789391112835,
-     "sans_resultat": 0.211
+     "essais": 85,
+     "essayes": 96,
+     "mediane": -15.212639714350313,
+     "sans_resultat": 0.115
     },
     {
      "valeurs": [
       90.0,
       100.0
      ],
-     "essais": 29,
-     "essayes": 32,
-     "mediane": -13.68436523047938,
-     "sans_resultat": 0.094
+     "essais": 17,
+     "essayes": 20,
+     "mediane": -16.06366308823685,
+     "sans_resultat": 0.15
     }
    ],
-   "meilleur": 3,
-   "pire": 2,
-   "ecart": 1.2835286806489705,
-   "bruit": 2.120276267295095,
+   "meilleur": 1,
+   "pire": 3,
+   "ecart": 0.9882801308746103,
+   "bruit": 2.8797525567141875,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "minimum_leader_fill_notional_usd": {
    "groupes": [
@@ -326,10 +500,10 @@
       25.0,
       30.0
      ],
-     "essais": 151,
-     "essayes": 169,
-     "mediane": -14.615563625692694,
-     "sans_resultat": 0.107
+     "essais": 75,
+     "essayes": 81,
+     "mediane": -14.881396937962876,
+     "sans_resultat": 0.074
     },
     {
      "valeurs": [
@@ -340,10 +514,10 @@
       55.0,
       60.0
      ],
-     "essais": 143,
-     "essayes": 164,
-     "mediane": -14.735739539340866,
-     "sans_resultat": 0.128
+     "essais": 82,
+     "essayes": 86,
+     "mediane": -15.627132266338359,
+     "sans_resultat": 0.047
     },
     {
      "valeurs": [
@@ -354,10 +528,10 @@
       85.0,
       90.0
      ],
-     "essais": 169,
-     "essayes": 189,
-     "mediane": -14.669837542325725,
-     "sans_resultat": 0.106
+     "essais": 94,
+     "essayes": 103,
+     "mediane": -15.107254595041674,
+     "sans_resultat": 0.087
     },
     {
      "valeurs": [
@@ -368,18 +542,18 @@
       115.0,
       120.0
      ],
-     "essais": 167,
-     "essayes": 182,
-     "mediane": -14.347253566793722,
-     "sans_resultat": 0.082
+     "essais": 105,
+     "essayes": 114,
+     "mediane": -14.840335681030439,
+     "sans_resultat": 0.079
     }
    ],
    "meilleur": 3,
    "pire": 1,
-   "ecart": 0.38848597254714434,
-   "bruit": 1.0832200369762823,
+   "ecart": 0.7867965853079202,
+   "bruit": 1.2684577729519333,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "signed_depth_imbalance_minimum": {
    "groupes": [
@@ -390,10 +564,10 @@
       -0.2,
       -0.15
      ],
-     "essais": 178,
-     "essayes": 195,
-     "mediane": -14.115519966771199,
-     "sans_resultat": 0.087
+     "essais": 64,
+     "essayes": 66,
+     "mediane": -15.473864468700143,
+     "sans_resultat": 0.03
     },
     {
      "valeurs": [
@@ -401,10 +575,10 @@
       -0.05,
       0.0
      ],
-     "essais": 129,
-     "essayes": 138,
-     "mediane": -14.12296076088651,
-     "sans_resultat": 0.065
+     "essais": 56,
+     "essayes": 60,
+     "mediane": -15.706921885559336,
+     "sans_resultat": 0.067
     },
     {
      "valeurs": [
@@ -412,10 +586,10 @@
       0.1,
       0.15
      ],
-     "essais": 141,
-     "essayes": 152,
-     "mediane": -14.997758028218149,
-     "sans_resultat": 0.072
+     "essais": 93,
+     "essayes": 98,
+     "mediane": -15.119367119440485,
+     "sans_resultat": 0.051
     },
     {
      "valeurs": [
@@ -423,18 +597,18 @@
       0.25,
       0.3
      ],
-     "essais": 182,
-     "essayes": 219,
-     "mediane": -14.768750573037895,
-     "sans_resultat": 0.169
+     "essais": 143,
+     "essayes": 160,
+     "mediane": -14.542425287086699,
+     "sans_resultat": 0.106
     }
    ],
-   "meilleur": 0,
-   "pire": 2,
-   "ecart": 0.8822380614469498,
-   "bruit": 1.1729668197800809,
+   "meilleur": 3,
+   "pire": 1,
+   "ecart": 1.1644965984726365,
+   "bruit": 1.549482818150274,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "stop_loss_bps": {
    "groupes": [
@@ -449,10 +623,10 @@
       90.0,
       100.0
      ],
-     "essais": 115,
-     "essayes": 129,
-     "mediane": -15.012110730289377,
-     "sans_resultat": 0.109
+     "essais": 76,
+     "essayes": 79,
+     "mediane": -15.005127456165528,
+     "sans_resultat": 0.038
     },
     {
      "valeurs": [
@@ -465,10 +639,10 @@
       170.0,
       180.0
      ],
-     "essais": 151,
-     "essayes": 169,
-     "mediane": -14.366357474776972,
-     "sans_resultat": 0.107
+     "essais": 97,
+     "essayes": 100,
+     "mediane": -14.865008738360718,
+     "sans_resultat": 0.03
     },
     {
      "valeurs": [
@@ -481,9 +655,9 @@
       250.0,
       260.0
      ],
-     "essais": 183,
-     "essayes": 204,
-     "mediane": -14.608826054391672,
+     "essais": 104,
+     "essayes": 116,
+     "mediane": -15.085761852432313,
      "sans_resultat": 0.103
     },
     {
@@ -497,18 +671,18 @@
       330.0,
       340.0
      ],
-     "essais": 181,
-     "essayes": 202,
-     "mediane": -14.07164439300938,
-     "sans_resultat": 0.104
+     "essais": 79,
+     "essayes": 89,
+     "mediane": -15.599596194397748,
+     "sans_resultat": 0.112
     }
    ],
-   "meilleur": 3,
-   "pire": 0,
-   "ecart": 0.9404663372799966,
-   "bruit": 1.1384390521656442,
+   "meilleur": 1,
+   "pire": 3,
+   "ecart": 0.7345874560370298,
+   "bruit": 1.6469228173003945,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "take_profit_bps": {
    "groupes": [
@@ -528,10 +702,10 @@
       140.0,
       150.0
      ],
-     "essais": 229,
-     "essayes": 246,
-     "mediane": -13.923959963683693,
-     "sans_resultat": 0.069
+     "essais": 79,
+     "essayes": 83,
+     "mediane": -15.392097551550714,
+     "sans_resultat": 0.048
     },
     {
      "valeurs": [
@@ -549,10 +723,10 @@
       270.0,
       280.0
      ],
-     "essais": 199,
-     "essayes": 225,
-     "mediane": -14.777599172075346,
-     "sans_resultat": 0.116
+     "essais": 86,
+     "essayes": 96,
+     "mediane": -15.08925701548586,
+     "sans_resultat": 0.104
     },
     {
      "valeurs": [
@@ -570,10 +744,10 @@
       400.0,
       410.0
      ],
-     "essais": 110,
-     "essayes": 125,
-     "mediane": -15.01471327732725,
-     "sans_resultat": 0.12
+     "essais": 127,
+     "essayes": 135,
+     "mediane": -14.928783610378154,
+     "sans_resultat": 0.059
     },
     {
      "valeurs": [
@@ -591,18 +765,18 @@
       530.0,
       540.0
      ],
-     "essais": 92,
-     "essayes": 108,
-     "mediane": -14.882030715737482,
-     "sans_resultat": 0.148
+     "essais": 64,
+     "essayes": 70,
+     "mediane": -15.474861043155396,
+     "sans_resultat": 0.086
     }
    ],
-   "meilleur": 0,
-   "pire": 2,
-   "ecart": 1.0907533136435568,
-   "bruit": 1.3274369344987988,
+   "meilleur": 2,
+   "pire": 3,
+   "ecart": 0.546077432777242,
+   "bruit": 1.4743413971561736,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "horizon_ms": {
    "groupes": [
@@ -611,9 +785,9 @@
       30000,
       60000
      ],
-     "essais": 97,
-     "essayes": 97,
-     "mediane": -14.754860161732779,
+     "essais": 106,
+     "essayes": 106,
+     "mediane": -14.603601125347662,
      "sans_resultat": 0.0
     },
     {
@@ -621,38 +795,38 @@
       120000,
       180000
      ],
-     "essais": 195,
-     "essayes": 204,
-     "mediane": -13.878375877054243,
-     "sans_resultat": 0.044
+     "essais": 137,
+     "essayes": 137,
+     "mediane": -14.865008738360718,
+     "sans_resultat": 0.0
     },
     {
      "valeurs": [
       300000,
       900000
      ],
-     "essais": 279,
-     "essayes": 283,
-     "mediane": -14.619698358941045,
-     "sans_resultat": 0.014
+     "essais": 90,
+     "essayes": 90,
+     "mediane": -16.362129785646907,
+     "sans_resultat": 0.0
     },
     {
      "valeurs": [
       1800000,
       3600000
      ],
-     "essais": 59,
-     "essayes": 120,
-     "mediane": -22.78749574661994,
-     "sans_resultat": 0.508
+     "essais": 23,
+     "essayes": 51,
+     "mediane": -21.564234258069657,
+     "sans_resultat": 0.549
     }
    ],
-   "meilleur": 1,
+   "meilleur": 0,
    "pire": 3,
-   "ecart": 8.909119869565696,
-   "bruit": 1.5345551371310826,
+   "ecart": 6.960633132721995,
+   "bruit": 1.7201026935242147,
    "net": true,
-   "essais": 630
+   "essais": 356
   },
   "vault_daily_limit": {
    "groupes": [
@@ -660,36 +834,36 @@
      "valeurs": [
       2
      ],
-     "essais": 326,
-     "essayes": 359,
-     "mediane": -14.079910542409172,
-     "sans_resultat": 0.092
+     "essais": 207,
+     "essayes": 216,
+     "mediane": -14.780478090983834,
+     "sans_resultat": 0.042
     },
     {
      "valeurs": [
       3
      ],
-     "essais": 141,
-     "essayes": 160,
-     "mediane": -14.971772248241525,
-     "sans_resultat": 0.119
+     "essais": 93,
+     "essayes": 101,
+     "mediane": -15.619704072651906,
+     "sans_resultat": 0.079
     },
     {
      "valeurs": [
       4
      ],
-     "essais": 163,
-     "essayes": 185,
-     "mediane": -14.61567390115181,
-     "sans_resultat": 0.119
+     "essais": 56,
+     "essayes": 67,
+     "mediane": -16.19429431664686,
+     "sans_resultat": 0.164
     }
    ],
    "meilleur": 0,
-   "pire": 1,
-   "ecart": 0.891861705832353,
-   "bruit": 1.4233542517020101,
-   "net": false,
-   "essais": 630
+   "pire": 2,
+   "ecart": 1.4138162256630267,
+   "bruit": 1.3849942214433,
+   "net": true,
+   "essais": 356
   },
   "coin_daily_limit": {
    "groupes": [
@@ -697,36 +871,36 @@
      "valeurs": [
       2
      ],
-     "essais": 157,
-     "essayes": 174,
-     "mediane": -14.997758028218149,
-     "sans_resultat": 0.098
+     "essais": 145,
+     "essayes": 154,
+     "mediane": -15.076381634221761,
+     "sans_resultat": 0.058
     },
     {
      "valeurs": [
       3
      ],
-     "essais": 287,
-     "essayes": 311,
-     "mediane": -14.618980416091695,
-     "sans_resultat": 0.077
+     "essais": 124,
+     "essayes": 131,
+     "mediane": -15.03452440923186,
+     "sans_resultat": 0.053
     },
     {
      "valeurs": [
       4
      ],
-     "essais": 186,
-     "essayes": 219,
-     "mediane": -14.281755108777316,
-     "sans_resultat": 0.151
+     "essais": 87,
+     "essayes": 99,
+     "mediane": -15.505977355408579,
+     "sans_resultat": 0.121
     }
    ],
-   "meilleur": 2,
-   "pire": 0,
-   "ecart": 0.7160029194408324,
-   "bruit": 1.0507867976361709,
+   "meilleur": 1,
+   "pire": 2,
+   "ecart": 0.4714529461767185,
+   "bruit": 1.1139101073115754,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "max_open_positions": {
    "groupes": [
@@ -734,36 +908,36 @@
      "valeurs": [
       1
      ],
-     "essais": 212,
-     "essayes": 233,
-     "mediane": -14.414778134931494,
-     "sans_resultat": 0.09
+     "essais": 48,
+     "essayes": 57,
+     "mediane": -16.311996742788438,
+     "sans_resultat": 0.158
     },
     {
      "valeurs": [
       2
      ],
-     "essais": 172,
-     "essayes": 195,
-     "mediane": -14.920528430554088,
-     "sans_resultat": 0.118
+     "essais": 66,
+     "essayes": 70,
+     "mediane": -15.46644176151873,
+     "sans_resultat": 0.057
     },
     {
      "valeurs": [
       3
      ],
-     "essais": 246,
-     "essayes": 276,
-     "mediane": -14.40960003815873,
-     "sans_resultat": 0.109
+     "essais": 242,
+     "essayes": 257,
+     "mediane": -15.03452440923186,
+     "sans_resultat": 0.058
     }
    ],
    "meilleur": 2,
-   "pire": 1,
-   "ecart": 0.5109283923953569,
-   "bruit": 1.1097614656371722,
+   "pire": 0,
+   "ecart": 1.2774723335565774,
+   "bruit": 1.4153707598709975,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "daily_loss_cap_usd": {
    "groupes": [
@@ -771,45 +945,45 @@
      "valeurs": [
       5.0
      ],
-     "essais": 105,
-     "essayes": 122,
-     "mediane": -14.91410520003594,
-     "sans_resultat": 0.139
+     "essais": 76,
+     "essayes": 79,
+     "mediane": -15.064665752344547,
+     "sans_resultat": 0.038
     },
     {
      "valeurs": [
       10.0
      ],
-     "essais": 151,
-     "essayes": 167,
-     "mediane": -14.27345177782222,
-     "sans_resultat": 0.096
+     "essais": 99,
+     "essayes": 110,
+     "mediane": -15.579945360103476,
+     "sans_resultat": 0.1
     },
     {
      "valeurs": [
       20.0
      ],
-     "essais": 212,
-     "essayes": 236,
-     "mediane": -14.357730011840477,
-     "sans_resultat": 0.102
+     "essais": 92,
+     "essayes": 99,
+     "mediane": -15.20997277779583,
+     "sans_resultat": 0.071
     },
     {
      "valeurs": [
       40.0
      ],
-     "essais": 162,
-     "essayes": 179,
-     "mediane": -14.842019643619736,
-     "sans_resultat": 0.095
+     "essais": 89,
+     "essayes": 96,
+     "mediane": -14.967217017611086,
+     "sans_resultat": 0.073
     }
    ],
-   "meilleur": 1,
-   "pire": 0,
-   "ecart": 0.6406534222137203,
-   "bruit": 1.1999841886666651,
+   "meilleur": 3,
+   "pire": 1,
+   "ecart": 0.6127283424923906,
+   "bruit": 1.4305646228332485,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "vol_target_move_frac": {
    "groupes": [
@@ -817,45 +991,45 @@
      "valeurs": [
       0.0
      ],
-     "essais": 137,
-     "essayes": 152,
-     "mediane": -14.61567390115181,
-     "sans_resultat": 0.099
+     "essais": 77,
+     "essayes": 83,
+     "mediane": -15.095142070642863,
+     "sans_resultat": 0.072
     },
     {
      "valeurs": [
       0.002
      ],
-     "essais": 224,
-     "essayes": 237,
-     "mediane": -14.615673901151812,
-     "sans_resultat": 0.055
+     "essais": 80,
+     "essayes": 82,
+     "mediane": -15.095142070642865,
+     "sans_resultat": 0.024
     },
     {
      "valeurs": [
       0.005
      ],
-     "essais": 125,
-     "essayes": 143,
-     "mediane": -14.615673901151812,
-     "sans_resultat": 0.126
+     "essais": 75,
+     "essayes": 79,
+     "mediane": -15.095142070642863,
+     "sans_resultat": 0.051
     },
     {
      "valeurs": [
       0.01
      ],
-     "essais": 144,
-     "essayes": 172,
-     "mediane": -14.61567390115181,
-     "sans_resultat": 0.163
+     "essais": 124,
+     "essayes": 140,
+     "mediane": -15.095142070642865,
+     "sans_resultat": 0.114
     }
    ],
    "meilleur": 0,
    "pire": 1,
    "ecart": 1.7763568394002505e-15,
-   "bruit": 1.173872747370158,
+   "bruit": 1.5913740594553367,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "overshoot_seuil_bps": {
    "groupes": [
@@ -863,45 +1037,45 @@
      "valeurs": [
       50.0
      ],
-     "essais": 237,
-     "essayes": 256,
-     "mediane": -14.27345177782222,
-     "sans_resultat": 0.074
+     "essais": 94,
+     "essayes": 100,
+     "mediane": -14.983688966690282,
+     "sans_resultat": 0.06
     },
     {
      "valeurs": [
       100.0
      ],
-     "essais": 125,
-     "essayes": 146,
-     "mediane": -14.349466205219654,
-     "sans_resultat": 0.144
+     "essais": 109,
+     "essayes": 114,
+     "mediane": -15.076381634221761,
+     "sans_resultat": 0.044
     },
     {
      "valeurs": [
       200.0
      ],
-     "essais": 136,
-     "essayes": 148,
-     "mediane": -14.878460132011956,
-     "sans_resultat": 0.081
+     "essais": 77,
+     "essayes": 87,
+     "mediane": -14.880049707305513,
+     "sans_resultat": 0.115
     },
     {
      "valeurs": [
       1000000.0
      ],
-     "essais": 132,
-     "essayes": 154,
-     "mediane": -14.78005758732618,
-     "sans_resultat": 0.143
+     "essais": 76,
+     "essayes": 83,
+     "mediane": -15.798845218960718,
+     "sans_resultat": 0.084
     }
    ],
-   "meilleur": 0,
-   "pire": 2,
-   "ecart": 0.6050083541897351,
-   "bruit": 1.166489909975125,
+   "meilleur": 2,
+   "pire": 3,
+   "ecart": 0.9187955116552047,
+   "bruit": 1.4041327903286973,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "max_coin_trade_share": {
    "groupes": [
@@ -909,36 +1083,36 @@
      "valeurs": [
       0.65
      ],
-     "essais": 194,
-     "essayes": 216,
-     "mediane": -14.298201042904516,
-     "sans_resultat": 0.102
+     "essais": 82,
+     "essayes": 85,
+     "mediane": -15.059336574418865,
+     "sans_resultat": 0.035
     },
     {
      "valeurs": [
       0.8
      ],
-     "essais": 213,
-     "essayes": 238,
-     "mediane": -14.641875717189706,
-     "sans_resultat": 0.105
+     "essais": 178,
+     "essayes": 196,
+     "mediane": -14.94800031399462,
+     "sans_resultat": 0.092
     },
     {
      "valeurs": [
       1.0
      ],
-     "essais": 223,
-     "essayes": 250,
-     "mediane": -14.71409793282676,
-     "sans_resultat": 0.108
+     "essais": 96,
+     "essayes": 103,
+     "mediane": -15.571667320006217,
+     "sans_resultat": 0.068
     }
    ],
-   "meilleur": 0,
+   "meilleur": 1,
    "pire": 2,
-   "ecart": 0.4158968899222444,
-   "bruit": 1.047400466496562,
+   "ecart": 0.6236670060115976,
+   "bruit": 1.171139980628002,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "max_vault_trade_share": {
    "groupes": [
@@ -946,36 +1120,36 @@
      "valeurs": [
       0.6
      ],
-     "essais": 202,
-     "essayes": 226,
-     "mediane": -14.874933128382759,
-     "sans_resultat": 0.106
+     "essais": 120,
+     "essayes": 128,
+     "mediane": -14.991134324613903,
+     "sans_resultat": 0.062
     },
     {
      "valeurs": [
       0.8
      ],
-     "essais": 233,
-     "essayes": 256,
-     "mediane": -14.195055450176856,
-     "sans_resultat": 0.09
+     "essais": 118,
+     "essayes": 127,
+     "mediane": -14.978773806966185,
+     "sans_resultat": 0.071
     },
     {
      "valeurs": [
       1.0
      ],
-     "essais": 195,
-     "essayes": 222,
-     "mediane": -14.61567390115181,
-     "sans_resultat": 0.122
+     "essais": 118,
+     "essayes": 129,
+     "mediane": -15.262318701863034,
+     "sans_resultat": 0.085
     }
    ],
    "meilleur": 1,
-   "pire": 0,
-   "ecart": 0.6798776782059033,
-   "bruit": 1.0895045050033154,
+   "pire": 2,
+   "ecart": 0.2835448948968491,
+   "bruit": 1.100027485717801,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "max_top_positive_share": {
    "groupes": [
@@ -983,36 +1157,36 @@
      "valeurs": [
       0.6
      ],
-     "essais": 158,
-     "essayes": 177,
-     "mediane": -14.882030715737482,
-     "sans_resultat": 0.107
+     "essais": 108,
+     "essayes": 116,
+     "mediane": -14.94800031399462,
+     "sans_resultat": 0.069
     },
     {
      "valeurs": [
       0.8
      ],
-     "essais": 220,
-     "essayes": 250,
-     "mediane": -14.225617623911411,
-     "sans_resultat": 0.12
+     "essais": 128,
+     "essayes": 132,
+     "mediane": -15.091646907589318,
+     "sans_resultat": 0.03
     },
     {
      "valeurs": [
       1.0
      ],
-     "essais": 252,
-     "essayes": 277,
-     "mediane": -14.525730483533673,
-     "sans_resultat": 0.09
+     "essais": 120,
+     "essayes": 136,
+     "mediane": -15.312687159316365,
+     "sans_resultat": 0.118
     }
    ],
-   "meilleur": 1,
-   "pire": 0,
-   "ecart": 0.6564130918260709,
-   "bruit": 0.9480325906745843,
+   "meilleur": 0,
+   "pire": 2,
+   "ecart": 0.3646868453217458,
+   "bruit": 1.2946954723016137,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "reference_lag_ms": {
    "groupes": [
@@ -1020,45 +1194,45 @@
      "valeurs": [
       30000
      ],
-     "essais": 85,
-     "essayes": 100,
-     "mediane": -14.809325491158134,
-     "sans_resultat": 0.15
+     "essais": 112,
+     "essayes": 121,
+     "mediane": -15.084763175572792,
+     "sans_resultat": 0.074
     },
     {
      "valeurs": [
       60000
      ],
-     "essais": 139,
-     "essayes": 160,
-     "mediane": -14.997372581287417,
-     "sans_resultat": 0.131
+     "essais": 86,
+     "essayes": 91,
+     "mediane": -14.66392165892905,
+     "sans_resultat": 0.055
     },
     {
      "valeurs": [
       120000
      ],
-     "essais": 258,
-     "essayes": 282,
-     "mediane": -13.987368825892485,
-     "sans_resultat": 0.085
+     "essais": 97,
+     "essayes": 102,
+     "mediane": -15.567519787039792,
+     "sans_resultat": 0.049
     },
     {
      "valeurs": [
       300000
      ],
-     "essais": 148,
-     "essayes": 162,
-     "mediane": -14.969531195680805,
-     "sans_resultat": 0.086
+     "essais": 61,
+     "essayes": 70,
+     "mediane": -15.235730734899215,
+     "sans_resultat": 0.129
     }
    ],
-   "meilleur": 2,
-   "pire": 1,
-   "ecart": 1.0100037553949317,
-   "bruit": 1.3119626589592244,
+   "meilleur": 1,
+   "pire": 2,
+   "ecart": 0.9035981281107421,
+   "bruit": 1.3773768508563826,
    "net": false,
-   "essais": 630
+   "essais": 356
   },
   "leader_min_prior_closed_pnl_usd": {
    "groupes": [
@@ -1066,844 +1240,832 @@
      "valeurs": [
       -1e+18
      ],
-     "essais": 137,
-     "essayes": 151,
-     "mediane": -14.88365772160192,
-     "sans_resultat": 0.093
+     "essais": 94,
+     "essayes": 101,
+     "mediane": -15.064253590463085,
+     "sans_resultat": 0.069
     },
     {
      "valeurs": [
       0.0
      ],
-     "essais": 174,
-     "essayes": 197,
-     "mediane": -14.701996397758986,
-     "sans_resultat": 0.117
+     "essais": 88,
+     "essayes": 92,
+     "mediane": -14.828799367962844,
+     "sans_resultat": 0.043
     },
     {
      "valeurs": [
       100.0
      ],
-     "essais": 173,
-     "essayes": 192,
-     "mediane": -14.07164439300938,
-     "sans_resultat": 0.099
+     "essais": 101,
+     "essayes": 109,
+     "mediane": -15.619704072651906,
+     "sans_resultat": 0.073
     },
     {
      "valeurs": [
       1000.0
      ],
-     "essais": 146,
-     "essayes": 164,
-     "mediane": -14.584811319427825,
+     "essais": 73,
+     "essayes": 82,
+     "mediane": -15.142146633471276,
      "sans_resultat": 0.11
     }
    ],
-   "meilleur": 2,
-   "pire": 0,
-   "ecart": 0.8120133285925402,
-   "bruit": 1.072193275374655,
+   "meilleur": 1,
+   "pire": 2,
+   "ecart": 0.790904704689062,
+   "bruit": 1.8115235614638685,
    "net": false,
-   "essais": 630
+   "essais": 356
   }
  },
  "ia": {
   "propositions": [
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
-     "take_profit_bps": 150.0,
-     "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": -0.15,
-     "vault_daily_limit": 2
-    },
-    "note_pb": -16.39489862842929,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
-     "take_profit_bps": 190.0,
-     "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.2,
-     "vault_daily_limit": 3
-    },
-    "note_pb": -11.438802346272924,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 60000,
-     "take_profit_bps": 190.0,
-     "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": 0.1,
-     "vault_daily_limit": 3
-    },
-    "note_pb": -20.11552809427821,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
-     "take_profit_bps": 210.0,
-     "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.2,
-     "vault_daily_limit": 2
-    },
-    "note_pb": -17.45223216339076,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
+     "horizon_ms": 120000,
      "take_profit_bps": 390.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 1.0,
-     "signed_depth_imbalance_minimum": -0.25,
-     "vault_daily_limit": 2
+     "coin_daily_limit": 4
     },
-    "note_pb": -17.613511327878772,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 60000,
-     "take_profit_bps": 250.0,
-     "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.25,
-     "vault_daily_limit": 4
-    },
-    "note_pb": -12.570222881727137,
+    "note_pb": -13.843938244112545,
     "verdict": "moyenne"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
-     "take_profit_bps": 150.0,
-     "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": 0.0,
-     "vault_daily_limit": 4
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 2
     },
-    "note_pb": -15.63022076890844,
+    "note_pb": -16.338882889886293,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 4
+    },
+    "note_pb": -18.284654548212696,
     "verdict": "mauvaise"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 60000,
-     "take_profit_bps": 250.0,
+     "horizon_ms": 120000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.3,
-     "vault_daily_limit": 2
+     "coin_daily_limit": 4
     },
-    "note_pb": -7.0186202811932645,
+    "note_pb": -11.57436458916949,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 380.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 0.6,
+     "coin_daily_limit": 4
+    },
+    "note_pb": -15.625082548568338,
     "verdict": "bonne"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
-     "take_profit_bps": 190.0,
-     "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": -0.25,
-     "vault_daily_limit": 4
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 0.8,
+     "coin_daily_limit": 3
     },
-    "note_pb": -18.85621147571267,
+    "note_pb": -21.071136081337418,
     "verdict": "mauvaise"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
-     "take_profit_bps": 210.0,
-     "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": -0.25,
-     "vault_daily_limit": 3
+     "horizon_ms": 120000,
+     "take_profit_bps": 410.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 0.8,
+     "coin_daily_limit": 2
     },
-    "note_pb": -14.920298816393231,
-    "verdict": "moyenne"
+    "note_pb": -19.807103141117114,
+    "verdict": "mauvaise"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
+     "horizon_ms": 120000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 3
+    },
+    "note_pb": -7.979570658740955,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 2
+    },
+    "note_pb": -15.40018207856501,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 0.6,
+     "coin_daily_limit": 2
+    },
+    "note_pb": -19.51247493162716,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 410.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 3
+    },
+    "note_pb": -7.847280508938486,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 3,
+    "proposition": {
+     "horizon_ms": 120000,
      "take_profit_bps": 390.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 1.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "vault_daily_limit": 4
+     "coin_daily_limit": 2
     },
-    "note_pb": -7.441735421631926,
-    "verdict": "bonne"
+    "note_pb": -16.99862052583887,
+    "verdict": "moyenne"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
-     "take_profit_bps": 150.0,
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": -0.1,
-     "vault_daily_limit": 3
+     "coin_daily_limit": 3
     },
-    "note_pb": -8.352498008186549,
+    "note_pb": -9.246052018361155,
     "verdict": "bonne"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 60000,
-     "take_profit_bps": 150.0,
+     "horizon_ms": 180000,
+     "take_profit_bps": 390.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": 0.0,
-     "vault_daily_limit": 2
+     "coin_daily_limit": 4
     },
-    "note_pb": -12.130017392723785,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 6,
-    "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 300000,
-     "take_profit_bps": 190.0,
-     "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.2,
-     "vault_daily_limit": 2
-    },
-    "note_pb": -13.08865582151418,
+    "note_pb": -11.70334317991402,
     "verdict": "mauvaise"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
-     "take_profit_bps": 150.0,
-     "max_vault_trade_share": 0.6,
-     "signed_depth_imbalance_minimum": -0.15,
-     "vault_daily_limit": 4
+     "horizon_ms": 180000,
+     "take_profit_bps": 390.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 1.0,
+     "coin_daily_limit": 3
     },
-    "note_pb": -29.243974911027873,
+    "note_pb": -17.88200385651537,
     "verdict": "mauvaise"
    },
    {
-    "lot": 6,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "reference_lag_ms": 120000,
-     "take_profit_bps": 210.0,
+     "horizon_ms": 120000,
+     "take_profit_bps": 390.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
      "max_vault_trade_share": 0.8,
-     "signed_depth_imbalance_minimum": -0.3,
-     "vault_daily_limit": 3
+     "coin_daily_limit": 3
     },
-    "note_pb": -10.927047435467662,
-    "verdict": "bonne"
+    "note_pb": -16.14123615504608,
+    "verdict": "moyenne"
    },
    {
-    "lot": 7,
+    "lot": 3,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.1,
-     "stop_loss_bps": 180.0
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_coin_trade_share": 0.8,
+     "max_open_positions": 3,
+     "max_vault_trade_share": 0.8,
+     "coin_daily_limit": 2
     },
-    "note_pb": -22.346658988786714,
+    "note_pb": -19.06929915451059,
     "verdict": "mauvaise"
    },
    {
-    "lot": 7,
+    "lot": 4,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.25,
-     "stop_loss_bps": 200.0
+     "horizon_ms": 180000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
     },
-    "note_pb": -13.830933936845733,
+    "note_pb": -10.831101113454505,
     "verdict": "bonne"
    },
    {
-    "lot": 7,
+    "lot": 4,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.3,
-     "stop_loss_bps": 280.0
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
     },
-    "note_pb": -2.062280271243853,
+    "note_pb": -20.981449821194175,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -13.942937254675412,
     "verdict": "bonne"
    },
    {
-    "lot": 7,
+    "lot": 4,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.2,
-     "stop_loss_bps": 230.0
+     "horizon_ms": 120000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
     },
-    "note_pb": -9.093120617455698,
+    "note_pb": -13.854648450987375,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -13.566677400224936,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -9.314433900180058,
     "verdict": "bonne"
    },
    {
-    "lot": 7,
+    "lot": 4,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.25,
+     "horizon_ms": 120000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
+    },
+    "note_pb": -10.966381814836272,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -10.248935603684028,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
+    },
+    "note_pb": -11.992236321954872,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 380.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -27.790466649073476,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -15.677146175654714,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -15.040457898098243,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -18.029965284577518,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 390.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -15.78522675316508,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.6
+    },
+    "note_pb": -16.982467971247868,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
+    },
+    "note_pb": -16.070022492893976,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 380.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
+    },
+    "note_pb": -22.403633682360937,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -16.64523974984077,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -11.622082291646942,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 180000,
+     "take_profit_bps": 410.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 1.0
+    },
+    "note_pb": -18.524045979795392,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 4,
+    "proposition": {
+     "horizon_ms": 120000,
+     "take_profit_bps": 400.0,
+     "max_open_positions": 3,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "max_vault_trade_share": 0.8
+    },
+    "note_pb": -22.139734772705562,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 390.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
      "stop_loss_bps": 210.0
     },
-    "note_pb": -14.401412962152495,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.15,
-     "stop_loss_bps": 190.0
-    },
-    "note_pb": -11.845684806332738,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.1,
-     "stop_loss_bps": 170.0
-    },
-    "note_pb": -13.04672406232181,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.2,
-     "stop_loss_bps": 240.0
-    },
-    "note_pb": -14.734862223819482,
+    "note_pb": -12.59061609010107,
     "verdict": "moyenne"
    },
    {
-    "lot": 7,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.2,
-     "stop_loss_bps": 240.0
-    },
-    "note_pb": -15.64519364037773,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.2,
-     "stop_loss_bps": 210.0
-    },
-    "note_pb": -14.435008552809597,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.25,
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 340.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
      "stop_loss_bps": 260.0
     },
-    "note_pb": -9.228483065481637,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.15,
-     "stop_loss_bps": 250.0
-    },
-    "note_pb": -16.59543944689749,
+    "note_pb": -16.662054097416664,
     "verdict": "mauvaise"
    },
    {
-    "lot": 7,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.3,
-     "stop_loss_bps": 220.0
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 310.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 290.0
     },
-    "note_pb": -19.08325708001541,
+    "note_pb": -16.56939871155217,
     "verdict": "mauvaise"
    },
    {
-    "lot": 7,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.25,
-     "stop_loss_bps": 260.0
-    },
-    "note_pb": -19.1956546705282,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.1,
-     "stop_loss_bps": 150.0
-    },
-    "note_pb": -10.537658573627594,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.15,
-     "stop_loss_bps": 200.0
-    },
-    "note_pb": null,
-    "verdict": "sans résultat (trop peu de trades)"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.3,
-     "stop_loss_bps": 220.0
-    },
-    "note_pb": -20.881960445325003,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.25,
-     "stop_loss_bps": 270.0
-    },
-    "note_pb": -14.587676381108885,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 3,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.15,
-     "stop_loss_bps": 180.0
-    },
-    "note_pb": -20.492790011139036,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 7,
-    "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 1.0,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 120000,
-     "signed_depth_imbalance_minimum": -0.15,
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 440.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
      "stop_loss_bps": 160.0
     },
-    "note_pb": -14.075578113575386,
+    "note_pb": -10.776691601357026,
     "verdict": "moyenne"
    },
    {
-    "lot": 7,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.6,
-     "coin_daily_limit": 4,
-     "reference_lag_ms": 300000,
-     "signed_depth_imbalance_minimum": -0.1,
-     "stop_loss_bps": 190.0
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 460.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 140.0
     },
-    "note_pb": -12.948200850584557,
+    "note_pb": -11.442413198657098,
     "verdict": "mauvaise"
    },
    {
-    "lot": 7,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "max_vault_trade_share": 0.8,
-     "coin_daily_limit": 2,
-     "reference_lag_ms": 60000,
-     "signed_depth_imbalance_minimum": -0.2,
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 490.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 110.0
+    },
+    "note_pb": -8.535991584054303,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 480.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 120.0
+    },
+    "note_pb": -18.849878490015097,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 360.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 240.0
+    },
+    "note_pb": -13.932154255288065,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 470.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 130.0
+    },
+    "note_pb": -18.511250012099488,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 300.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 300.0
+    },
+    "note_pb": -16.362107352963115,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 350.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 250.0
+    },
+    "note_pb": -13.940826703214478,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 370.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 230.0
+    },
+    "note_pb": -10.598533227090524,
+    "verdict": "moyenne"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 430.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
      "stop_loss_bps": 170.0
     },
-    "note_pb": -12.73240468320984,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "take_profit_bps": 390.0
-    },
-    "note_pb": -12.896275397565693,
+    "note_pb": -10.533002926369255,
     "verdict": "bonne"
    },
    {
-    "lot": 8,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.25,
-     "take_profit_bps": 210.0
-    },
-    "note_pb": -16.596798052504713,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 450.0,
      "vault_daily_limit": 2,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.25,
-     "take_profit_bps": 260.0
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 150.0
     },
-    "note_pb": -18.021221402176522,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": 0.25,
-     "take_profit_bps": 160.0
-    },
-    "note_pb": -16.98576855436223,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.15,
-     "take_profit_bps": 200.0
-    },
-    "note_pb": -15.407127746109392,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 240.0
-    },
-    "note_pb": -13.789191358487926,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "take_profit_bps": 230.0
-    },
-    "note_pb": -10.381282567271334,
+    "note_pb": -10.695321591704422,
     "verdict": "bonne"
    },
    {
-    "lot": 8,
+    "lot": 5,
     "proposition": {
-     "horizon_ms": 900000,
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 290.0,
      "vault_daily_limit": 2,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.15,
-     "take_profit_bps": 200.0
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 310.0
     },
-    "note_pb": -11.496143163037624,
+    "note_pb": -11.01145976844389,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 380.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 220.0
+    },
+    "note_pb": -17.016798787175762,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 330.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 270.0
+    },
+    "note_pb": -12.320684713831268,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 400.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 200.0
+    },
+    "note_pb": -11.328109973611268,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 320.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 280.0
+    },
+    "note_pb": -17.589562031770544,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 180000,
+     "max_open_positions": 3,
+     "take_profit_bps": 420.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 180.0
+    },
+    "note_pb": -18.53382081968481,
+    "verdict": "mauvaise"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 300000,
+     "max_open_positions": 3,
+     "take_profit_bps": 410.0,
+     "vault_daily_limit": 2,
+     "max_coin_trade_share": 0.8,
+     "stop_loss_bps": 190.0
+    },
+    "note_pb": -10.940534032290387,
+    "verdict": "bonne"
+   },
+   {
+    "lot": 5,
+    "proposition": {
+     "horizon_ms": 120000,
+     "max_open_positions": 3,
+     "take_profit_bps": 280.0,
+     "vault_daily_limit": 3,
+     "max_coin_trade_share": 0.65,
+     "stop_loss_bps": 320.0
+    },
+    "note_pb": -15.662726161636604,
     "verdict": "moyenne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "take_profit_bps": 430.0
-    },
-    "note_pb": -7.893285162379746,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.15,
-     "take_profit_bps": 250.0
-    },
-    "note_pb": -12.628086211965904,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 210.0
-    },
-    "note_pb": -9.597417312198134,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.25,
-     "take_profit_bps": 220.0
-    },
-    "note_pb": -7.202639562882986,
-    "verdict": "bonne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.25,
-     "take_profit_bps": 260.0
-    },
-    "note_pb": -16.014091529846624,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "take_profit_bps": 220.0
-    },
-    "note_pb": -15.69624997325611,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.1,
-     "take_profit_bps": 180.0
-    },
-    "note_pb": -16.877367305208036,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.1,
-     "take_profit_bps": 190.0
-    },
-    "note_pb": -14.58521382771213,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 240.0
-    },
-    "note_pb": -22.088649061471013,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 100.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 210.0
-    },
-    "note_pb": -18.31054049917922,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 4,
-     "max_vault_trade_share": 0.8,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.15,
-     "take_profit_bps": 280.0
-    },
-    "note_pb": -12.498859462940052,
-    "verdict": "moyenne"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 270.0
-    },
-    "note_pb": -17.174677468910392,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 3,
-     "max_vault_trade_share": 1.0,
-     "leader_min_prior_closed_pnl_usd": 1000.0,
-     "signed_depth_imbalance_minimum": -0.2,
-     "take_profit_bps": 250.0
-    },
-    "note_pb": -21.926823511269074,
-    "verdict": "mauvaise"
-   },
-   {
-    "lot": 8,
-    "proposition": {
-     "horizon_ms": 900000,
-     "vault_daily_limit": 2,
-     "max_vault_trade_share": 0.6,
-     "leader_min_prior_closed_pnl_usd": 0.0,
-     "signed_depth_imbalance_minimum": -0.3,
-     "take_profit_bps": 230.0
-    },
-    "note_pb": -9.42488844675107,
-    "verdict": "bonne"
    }
   ],
   "modele": "qwen3:8b",
   "lecons": [
-   {
-    "lot": 4,
-    "lecon": "Les meilleures propositions utilisent des paramètres ajustés pour maximiser les gains (ex. take_profit_bps plus élevés, reference_lag_ms aligné avec l'horizon_ms) et des combinaisons de limites (coin_daily_limit, vault_daily_limit) optimisées, contrairement aux propositions initiales qui manquaient "
-   },
-   {
-    "lot": 5,
-    "lecon": "Les bonnes propositions et les meilleurs essais du labo comprennent souvent une combinaison de paramètres variés (comme vault_daily_limit=4, take_profit_bps=210.0, ou reference_lag_ms=300000), alors que mes propositions initiales étaient plus rigides (ex. coin_daily_limit=2, reference_lag_ms=60000)."
-   },
-   {
-    "lot": 6,
-    "lecon": "Les bonnes propositions incluent des valeurs plus élevées de take_profit_bps, des reference_lag_ms adaptés (300000 ou 120000), des signed_depth_imbalance_minimum plus négatifs et des vault_daily_limit optimisés, ce que mes paramètres initiaux n'ont pas systématiquement intégré."
-   },
    {
     "lot": 7,
     "lecon": "Les bonnes propositions utilisent des seuils de stop-loss plus agressifs, des limites quotidiennes plus élevées et des paramètres de profondeur de marché mieux alignés, contrairement aux miennes qui étaient trop conservatrices."
@@ -1911,6 +2073,37 @@
    {
     "lot": 8,
     "lecon": "Les bonnes propositions combinent un take_profit_bps élevé avec un signed_depth_imbalance_minimum plus négatif, ce qui permet de capturer des gains plus importants tout en entrant en position sur des signaux de profondeur plus forts, contrairement aux mauvaises configurations qui manquent de ce équi"
+   },
+   {
+    "lot": 2,
+    "lecon": "Les bonnes propositions combinent des horizons courts, des seuils de perte quotidiens faibles, des gains cibles élevés et une répartition modérée des positions, contrairement aux mauvaises qui surestiment les risques ou sous-estiment les profits.",
+    "verifiee": true,
+    "confirmees": [
+     "horizon_ms"
+    ]
+   },
+   {
+    "lot": 4,
+    "lecon": "Les bonnes propositions et les meilleurs essais utilisent un take_profit_bps plus élevé (400-490), un vault_daily_limit modéré (2-3), et un max_vault_trade_share de 0.6, combinés à un horizon_ms équilibré (120000-300000) pour optimiser le rendement.",
+    "verifiee": true,
+    "confirmees": [
+     "horizon_ms"
+    ]
+   },
+   {
+    "lot": 5,
+    "lecon": "Les bonnes propositions combinent un take_profit_bps élevé, un stop_loss_bps bas et un vault_daily_limit=2 pour optimiser le ratio risque-récompense, contrairement aux mauvaises qui surestiment les seuils de stop et sous-estiment les gains.",
+    "verifiee": true,
+    "confirmees": [
+     "vault_daily_limit"
+    ]
+   }
+  ],
+  "lecons_rejetees": [
+   {
+    "lot": 3,
+    "lecon": "Les bonnes propositions utilisent des prises de gain plus élevées (take_profit_bps) et des durées de détention plus longues (horizon_ms), ce que les meilleurs essais du labo ont et que mes propositions n'avaient pas.",
+    "raison": "contraire à la mesure : take_profit_bps=490.0 perd plus (médiane -17.2 pb, meilleur groupe -14.1 pb)"
    }
   ]
  }

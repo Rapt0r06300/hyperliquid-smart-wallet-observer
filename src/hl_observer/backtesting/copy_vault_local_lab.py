@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import functools
-import gzip
 import hashlib
 import importlib.util
 import json
@@ -75,6 +74,7 @@ from hl_observer.backtesting.train_statistics import (
 )
 from hl_observer.collection.userfills_live import userfill_required_fields_reason
 from hl_observer.dataset.copy_vault_continuity import load_release_history_audits
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 from hl_observer.datasets.v2_pipeline import copy_vault_heartbeat_reason
 from hl_observer.economics.numeric import (
     USD_RECONCILIATION_ABS_TOLERANCE,
@@ -521,7 +521,7 @@ def _copy_vault_auxiliary_inventory(
         if (
             not tag or PurePosixPath(tag).name != tag or tag in {".", ".."}
             or "\\" in tag or ":" in tag
-            or not asset_name.endswith(".jsonl.gz")
+            or not asset_name.endswith(".jsonl.gz")  # zstd-ok: actif SAFE du catalogue cloud, jamais converti
             or PurePosixPath(asset_name).name != asset_name
             or "\\" in asset_name or ":" in asset_name
         ):
@@ -925,7 +925,7 @@ def _verified_assets(
             if (
                 not tag or PurePosixPath(tag).name != tag or tag in {".", ".."}
                 or "\\" in tag or ":" in tag
-                or not asset_name.endswith(".jsonl.gz")
+                or not asset_name.endswith(".jsonl.gz")  # zstd-ok: actif SAFE du catalogue cloud, jamais converti
                 or PurePosixPath(asset_name).name != asset_name
                 or "\\" in asset_name or ":" in asset_name
             ):
@@ -1274,7 +1274,7 @@ def _historical_exploratory_heartbeat_fallback_is_safe(
 
 def _load_wrappers(path: Path):
     """Yield every authenticated read-only JSONL envelope in one SAFE shard."""
-    with gzip.open(_windows_io_path(path), "rt", encoding="utf-8") as handle:
+    with ouvrir_lecture(_windows_io_path(path), "rt", encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, 1):
             if not line.strip():
                 raise ValueError(f"empty JSONL frame at line {line_number}")

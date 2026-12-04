@@ -35,6 +35,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterator
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
     if str(_p) not in sys.path:
@@ -128,7 +130,7 @@ def retirer_ce_que_le_coffre_a(root: Path, par: dict, bilan: Counter) -> None:
         avant = len(lignes)
         for s in shards:
             try:
-                with gzip.open(root / s["shard"], "rt", encoding="utf-8") as g:
+                with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as g:
                     for ligne in g:
                         try:
                             cle = _empreinte(C.identite(json.loads(ligne), famille))
@@ -161,7 +163,7 @@ def verser(root: Path, par: dict, now_ms: int) -> list[str]:
             restants[famille].discard(cle)                 # une seule fois, même si plusieurs lots l'ont écartée
             g = (famille, tronc)
             if g not in sorties:
-                nom = f"{tronc}_{zlib.crc32(f'{famille}|{tronc}|reparation'.encode()):010d}{int(time.time()):010d}.jsonl.gz"
+                nom = f"{tronc}_{zlib.crc32(f'{famille}|{tronc}|reparation'.encode()):010d}{int(time.time()):010d}.jsonl.gz"  # zstd-ok: écrit un fragment gzip, converti ensuite par l'étape zstd
                 detecte = C.detecter_famille(nom)
                 if detecte is None or detecte[0] != famille:
                     print(f"  [!] {famille}/{tronc} : {nom} ne serait pas reconnu ({detecte}) : non versé")

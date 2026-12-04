@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import os
@@ -19,6 +18,7 @@ from hl_observer.datasets.alina_unpack_contract import (
     unpack_report_contract,
 )
 from hl_observer.datasets.coffre_certifie import sniffer_famille
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 INDEX_COFFRE = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 
@@ -189,7 +189,7 @@ class _AuditRegistreAlinaSync:
 
         try:
             expected_relative = Path("usable/shards") / self._safe_component(release_tag) / (
-                f"{self._safe_component(dataset_id)}.jsonl.gz"
+                f"{self._safe_component(dataset_id)}.jsonl.gz"  # zstd-ok: fragment SAFE d'AlinaSync, jamais converti
             )
             relative = Path(str(record[0]))
             if (relative != expected_relative or relative.is_absolute()
@@ -722,14 +722,14 @@ def _sha256_fichier(chemin: Path) -> str:
 def _sha256_contenu_gzip(chemin: Path) -> str:
     """Même identité logique que le registre du certificateur : JSONL décompressé."""
     h = hashlib.sha256()
-    with gzip.open(chemin, "rb") as flux:
+    with ouvrir_lecture(chemin, "rb") as flux:
         for bloc in iter(lambda: flux.read(4 << 20), b""):
             h.update(bloc)
     return h.hexdigest()
 
 def _sniffer(chemin: Path) -> tuple[str, str] | None:
     try:
-        ouvrir = gzip.open if chemin.name.endswith(".gz") else open
+        ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
         with ouvrir(chemin, "rt", encoding="utf-8", errors="replace") as f:
             for ligne in f:
                 if ligne.strip():

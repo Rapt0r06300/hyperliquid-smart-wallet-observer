@@ -14,15 +14,18 @@ dernier prix, plus grosse transaction.
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import time
 from pathlib import Path
 
 import numpy as np
 
+from hl_observer.datasets.flux_compresse import cle_d_origine, ouvrir_lecture
+
 ROOT = Path(__file__).resolve().parents[1]
-MAGASIN = Path("runtime") / "research_lab" / "magasin_barres"
+#: 4/12/2026 : DANS LE COFFRE, déposé par le Certificateur seul (étape 3ter, ``tools/coffre_derives.py``) — demande de
+#: Florent : « Toutes les données du dépôt doivent passer par le certificateur ». Avant : runtime/research_lab/magasin_barres.
+MAGASIN = Path("runtime") / "coffre_certifie" / "derives" / "magasin_barres"
 MINUTE_MS = 60_000
 COLONNES_FLUX = ("achat_usd", "vente_usd", "n", "dernier_prix", "plus_gros_usd")
 #: Ajoutees le 29/11 (soir) : quantites traitees de chaque cote, pour le prix moyen paye par les acheteurs et recu par
@@ -49,7 +52,7 @@ def _shards(root: Path, famille: str, *, externes: bool = False) -> list[dict]:
 def ranger_les_externes(root: Path) -> dict:
     """Deplace (sans rien effacer) vers ``<dossier>_externe`` les fichiers du magasin issus de shards externes."""
     index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    externes = {s["sha256"] for s in index.get("shards", []) if est_externe(s)}
+    externes = {cle_d_origine(s) for s in index.get("shards", []) if est_externe(s)}
     bilan: dict = {}
     base = root / MAGASIN
     for dossier in sorted(d for d in base.iterdir() if d.is_dir() and not d.name.endswith("_externe")) if base.is_dir() else []:
@@ -105,7 +108,7 @@ def produire_flux(root: Path, *, memoire_min_go: float = 1.5, maximum: int | Non
     bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, "trades_marche"):
         bilan["shards"] += 1
-        cible = sortie / f"{s['sha256']}.npz"
+        cible = sortie / f"{cle_d_origine(s)}.npz"
         if cible.is_file() and COLONNES_QTE[0] in np.load(cible, allow_pickle=False).files:     # refait s'il manque les quantites
             bilan["deja_faits"] += 1
             continue
@@ -114,7 +117,7 @@ def produire_flux(root: Path, *, memoire_min_go: float = 1.5, maximum: int | Non
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
             break
-        with gzip.open(root / s["shard"], "rt", encoding="utf-8") as h:
+        with ouvrir_lecture(root / s["shard"], "rt", encoding="utf-8") as h:
             b = barres_flux_d_un_shard(h)
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
@@ -240,7 +243,7 @@ def produire_carnet(root: Path, *, famille: str = "bbo", memoire_min_go: float =
     shards = _shards(root, famille)
     for s in (reversed(shards) if recents_d_abord else shards):
         bilan["shards"] += 1
-        cible = sortie / f"{s['sha256']}.npz"
+        cible = sortie / f"{cle_d_origine(s)}.npz"
         if cible.is_file():
             bilan["deja_faits"] += 1
             continue
@@ -249,7 +252,7 @@ def produire_carnet(root: Path, *, famille: str = "bbo", memoire_min_go: float =
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
             break
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             b = barres_carnet_d_un_shard(h)
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
@@ -344,7 +347,7 @@ def produire_secondes(root: Path, *, famille: str = "micro_bbo", memoire_min_go:
     bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, famille):
         bilan["shards"] += 1
-        cible = sortie / f"{s['sha256']}.npz"
+        cible = sortie / f"{cle_d_origine(s)}.npz"
         if cible.is_file():
             bilan["deja_faits"] += 1
             continue
@@ -353,7 +356,7 @@ def produire_secondes(root: Path, *, famille: str = "micro_bbo", memoire_min_go:
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
             break
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             b = secondes_d_un_shard(h)
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
@@ -457,7 +460,7 @@ def produire_etats(root: Path, famille: str, *, externes: bool = False, memoire_
     bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "externes": externes, "debut": time.time()}
     for s in _shards(root, famille, externes=externes):
         bilan["shards"] += 1
-        cible = sortie / f"{s['sha256']}.npz"
+        cible = sortie / f"{cle_d_origine(s)}.npz"
         if cible.is_file() and champs[0] in np.load(cible, allow_pickle=False).files:       # refait s'il manque les champs attendus
             bilan["deja_faits"] += 1
             continue
@@ -466,7 +469,7 @@ def produire_etats(root: Path, famille: str, *, externes: bool = False, memoire_
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
             break
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             b = etats_d_un_shard(h, champs)
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
@@ -576,7 +579,7 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
     bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "lignes": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, famille):
         bilan["shards"] += 1
-        cible = sortie / f"{s['sha256']}.parquet"
+        cible = sortie / f"{cle_d_origine(s)}.parquet"
         if cible.is_file():
             bilan["deja_faits"] += 1
             continue
@@ -604,7 +607,7 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
             ecrivain.write_table(table.cast(schema))
             paquet = []
 
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             for brut in h:
                 try:
                     r = lire(brut)
@@ -664,6 +667,9 @@ LECTEURS = {
     "asset_ctx": "magasin etat_asset_ctx (interet ouvert, prime, prix d'impact) -> couts par coin, prime, interet ouvert",
     "venue_dispersion": "magasin etat_venue_dispersion (prix et funding Hyperliquid / Binance) -> ecart avec Binance",
     "candle": "laboratoire des facteurs (1 j, 4 h, 1 h) et etudes de copie (5 min)",
+    "candle_comptant": "portage couvert : jambe comptant (bougies 1 h des paires @N, rattrapees par le Certificateur)",
+    "trades_comptant": "portage couvert : jambe comptant (transactions en direct, collecteur de marche --comptant)",
+    "bbo_comptant": "portage couvert : jambe comptant (cotations en direct, collecteur de marche --comptant)",
     "funding_history": "laboratoire des facteurs, portage, pistes de funding",
     "fills_forward": "moteur de decouverte (table des decisions des leaders)",
     "fills_backfill": "moteur de decouverte (table des decisions des leaders)",

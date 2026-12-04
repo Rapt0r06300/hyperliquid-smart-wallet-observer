@@ -48,6 +48,7 @@ import labo_ia_locale as ia  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
 
 from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant  # noqa: E402
+from hl_observer.backtesting import copy_vault_labo_substitut as substitut  # noqa: E402
 
 SCHEMA = "hypersmart.labo_cerveau.v1"
 LOT, REGISTRE, BILAN = "CERVEAU_LOT.json", juge.REGISTRE_DES_CHOIX, "CERVEAU_BILAN.json"
@@ -57,6 +58,13 @@ CACHE_DU_PASSE = Path("runtime") / "labo_autonome" / "cerveau"
 
 #: Combien de points a venir de la suite le cerveau examine pour composer un lot.
 TAILLE_DU_BASSIN = 6_000
+#: 3/12/2026 (constat de Codex, mesuré le même jour : 20 propositions de l'IA sur 151 essayées telles quelles, les autres
+#: rabattues sur le point le plus proche du bassin, 1 à 3 réglages changés). Une proposition de 6 réglages a ~195 000
+#: combinaisons : le bassin de 6 000 points ne la contient presque jamais. On cherche donc la combinaison EXACTE plus
+#: loin dans la suite du moteur, en un seul balayage (34 µs par point mesuré sur le vrai moteur : ~27 s pour 800 000
+#: points ; environ 8 propositions de 6 réglages sur 10 y sont trouvées). L'essai garde son numéro de suite et ses
+#: réglages d'origine : l'identité des essais et leur décompte ne changent pas.
+PORTEE_DE_LA_RECHERCHE_EXACTE = 800_000
 #: Part d'un lot reservee a l'hypothese ecrite d'avance, tant qu'il lui manque des essais tires sans regarder.
 PART_DE_L_HYPOTHESE = 0.2
 #: Aucune source ne tombe sous cette part du reste du lot : sans cela une source ecartee ne pourrait jamais remonter.
@@ -294,6 +302,36 @@ def quota_de_l_hypothese(essais: Sequence[Mapping[str, Any]], exclus_du_jugement
     return min(manque, math.ceil(PART_DE_L_HYPOTHESE * int(taille)))
 
 
+def points_exacts(tirage: Callable[[int], Mapping[str, Any] | None], depart: int, propositions: Sequence[Mapping[str, Any]], *,
+                  portee: int, interdits: set) -> dict[int, list[int]]:
+    """Pour chaque proposition (par son rang), les numéros de la suite dont les réglages portent EXACTEMENT ses valeurs,
+    dans l'ordre de la suite, en un seul balayage de ``portee`` points à partir de ``depart``. Un point dont les réglages
+    complets sont dans ``interdits`` (déjà essayés) n'est jamais rendu ; chaque copie d'une même proposition reçoit ses
+    propres points. Le balayage s'arrête dès que chaque proposition a au moins un point."""
+    voulus: dict[tuple, dict[tuple, list[int]]] = {}
+    for rang, proposition in enumerate(propositions):
+        noms = tuple(sorted(proposition))
+        voulus.setdefault(noms, {}).setdefault(tuple(proposition[nom] for nom in noms), []).append(rang)
+    trouves: dict[int, list[int]] = {rang: [] for rang in range(len(propositions))}
+    besoin = len(propositions)
+    servis = 0
+    for indice in range(max(1, int(depart)), max(1, int(depart)) + max(0, int(portee))):
+        if servis >= besoin:
+            break
+        reglages = tirage(indice)
+        if reglages is None:
+            continue
+        for noms, par_valeurs in voulus.items():
+            rangs = par_valeurs.get(tuple(reglages.get(nom) for nom in noms))
+            if not rangs or apprenant.cle_des_reglages(reglages) in interdits:
+                continue
+            rang = min(rangs, key=lambda r: (len(trouves[r]), r))     # les copies se partagent les points, a tour de role
+            if not trouves[rang]:
+                servis += 1
+            trouves[rang].append(indice)
+    return trouves
+
+
 def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tuple[Sequence[Mapping[str, Any]], float]],
                     domaines: Mapping[str, Sequence[Any]], tirage: Callable[[int], Mapping[str, Any] | None], taille: int,
                     resultats_des_sources: Mapping[str, Mapping[str, Any]], exclus_du_jugement: set[int],
@@ -301,6 +339,7 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     """Les ``taille`` points de la suite a essayer, chacun avec sa source. Rien n'est ecrit ici."""
     premier = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0) + 1
     deja = {apprenant.cle_des_reglages(e["parameters"]) for e in essais if isinstance(e.get("parameters"), Mapping)}
+    essayes = set(deja)                               # les reglages deja essayes (sans les points du bassin)
     points: list[tuple[int, Mapping[str, Any]]] = []
     for indice, reglages in bassin(tirage, premier, TAILLE_DU_BASSIN):
         cle = apprenant.cle_des_reglages(reglages)
@@ -317,25 +356,47 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     propositions = [dict(p) for p in (propositions_ia or [])]
     sources = ["statistique", "hasard", *(["ia"] if propositions else [])]
     parts = apprenant.repartir(reste, resultats_des_sources, plancher=PLANCHER, sources=sources)
-    retenues = 0
-    for proposition in propositions[:parts.get("ia", 0)]:
-        libres = [(indice, reglages) for indice, reglages in points if indice not in pris]
-        indice = apprenant.indice_le_plus_proche(proposition, libres, {nom: domaines[nom] for nom in proposition})
-        if indice is None:
-            continue
+    retenues = exactes = 0
+    a_essayer = propositions[:parts.get("ia", 0)]
+    exacts = points_exacts(tirage, premier, a_essayer, portee=PORTEE_DE_LA_RECHERCHE_EXACTE, interdits=essayes) if a_essayer else {}
+    reglages_du_bassin = dict(points)
+    for rang, proposition in enumerate(a_essayer):
+        indice = next((i for i in exacts.get(rang, []) if i not in pris), None)
+        if indice is None:                            # introuvable telle quelle : le point du bassin le plus proche
+            libres = [(i, reglages) for i, reglages in points if i not in pris]
+            indice = apprenant.indice_le_plus_proche(proposition, libres, {nom: domaines[nom] for nom in proposition})
+            if indice is None:
+                continue
+        reglages = reglages_du_bassin.get(indice) or tirage(indice) or {}
+        ecarts = sum(1 for nom, valeur in proposition.items() if reglages.get(nom) != valeur)
         pris.add(indice)
         retenues += 1
-        choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition})
+        exactes += ecarts == 0
+        choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition,
+                      "correspondance": "exacte" if ecarts == 0 else "voisine", "ecarts": ecarts})
     utiles = domaines_utiles(domaines)
-    profil = apprenant.profil_des_reglages([(essais, 1.0), *passe], utiles, strates=strates(domaines))
     a_partager = max(0, reste - retenues)
     appris_et_hasard = parts["statistique"] + parts["hasard"]
-    choix += apprenant.choisir_les_indices(
-        [(indice, reglages) for indice, reglages in points if indice not in pris], profil, utiles, combien=a_partager,
-        part_du_hasard=(parts["hasard"] / appris_et_hasard) if appris_et_hasard else 0.0, graine=graine)
+    part_du_hasard = (parts["hasard"] / appris_et_hasard) if appris_et_hasard else 0.0
+    libres = [(indice, reglages) for indice, reglages in points if indice not in pris]
+    # 4/12/2026 (n° 328) : le SUBSTITUT (processus gaussien, appris à MISE ÉGALE) classe les essais à venir un peu mieux
+    # que les penchants additifs (banc chronologique, 704 essais, jugé à mise égale : rang +0,24 contre +0,13, 7 blocs
+    # sur 8 ; meilleur quart 29 % contre 28 %). Gain modeste mais constant ; appris sur le brut, il ferait moins bien.
+    # Les penchants restent le repli tant qu'il y a moins de NOTES_MIN essais notés.
+    modele = substitut.Substitut(utiles)
+    if modele.ajuster(substitut.essais_a_mise_egale(essais, strates(domaines))):
+        choix += substitut.choisir_avec_le_substitut(libres, modele, combien=a_partager, part_du_hasard=part_du_hasard,
+                                                     graine=graine)
+        methode = {"methode": "processus_gaussien", "cible": "note_a_mise_egale", **modele.reglage}
+    else:
+        profil = apprenant.profil_des_reglages([(essais, 1.0), *passe], utiles, strates=strates(domaines))
+        choix += apprenant.choisir_les_indices(libres, profil, utiles, combien=a_partager, part_du_hasard=part_du_hasard,
+                                               graine=graine)
+        methode = {"methode": "penchants_additifs", "raison": f"moins de {substitut.NOTES_MIN} essais notés"}
     choix.sort(key=lambda c: c["indice"])
     return {"premier_indice_du_bassin": premier, "premier_indice": choix[0]["indice"] if choix else None, "choix": choix,
-            "parts": parts, "quota_hypothese": len(de_la_region), "ia": {"proposees": len(propositions), "retenues": retenues}}
+            "parts": parts, "quota_hypothese": len(de_la_region), "statistique": methode,
+            "ia": {"proposees": len(propositions), "retenues": retenues, "exactes": exactes}}
 
 
 def progresse(bilan: Mapping[str, Any] | None) -> bool:
@@ -373,7 +434,8 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
 
 
 def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
-                  dire: Callable[[str], None] = print) -> str | None:
+                  mesures: Mapping[str, Mapping[str, Any]] | None = None,
+                  dire: Callable[[str], None] = print) -> dict[str, Any] | None:
     """« L'IA aussi doit s'ameliorer » : apres un lot, elle relit le verdict de ses propositions et s'ecrit UNE lecon
     courte, qu'elle relira avant les suivantes. Ce sont ses mots, non verifies ; ils ne servent qu'a elle. ``None`` si la
     machine n'a pas la place, si l'IA est absente, ou si elle ne rend rien."""
@@ -384,10 +446,44 @@ def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[
     with ia.serveur_a_la_demande() as joignable:
         if not joignable:
             return None
-        reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs), textes.SCHEMA_DE_LA_LECON,
+        reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs, mesures), textes.SCHEMA_DE_LA_LECON,
                               reflexion=True, temperature=0.3, delai_s=300.0)
     lecon = str((reponse or {}).get("lecon") or "").strip()
-    return lecon[:300] or None
+    affirmations = (reponse or {}).get("affirmations")
+    return {"lecon": lecon[:300], "affirmations": affirmations if isinstance(affirmations, list) else []} if lecon else None
+
+
+def _meme_valeur(a: Any, b: Any) -> bool:
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a) == str(b)
+
+
+def verifier_la_lecon(reponse: Mapping[str, Any], mesures: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """4/12/2026 (n° 329) : le labo VÉRIFIE la leçon de l'IA avant de la garder. Vu le 3/12 : elle s'était noté « les
+    horizons plus longs sont meilleurs », le labo mesurait l'inverse, et elle relisait cette erreur avant chaque lot.
+
+    Sur un réglage à effet NET : une valeur dans le meilleur groupe, ou dans la moitié haute entre le meilleur et le pire,
+    est confirmée ; dans la moitié basse, contraire. Sans effet net, ou valeur inconnue : invérifiable. Gardée seulement
+    sans contradiction et avec au moins une confirmation."""
+    confirmees: list[dict[str, Any]] = []
+    contraires: list[dict[str, Any]] = []
+    inverifiables: list[dict[str, Any]] = []
+    for affirmation in reponse.get("affirmations") or []:
+        if not isinstance(affirmation, Mapping):
+            continue
+        nom, valeur = str(affirmation.get("reglage") or ""), affirmation.get("valeur")
+        m = mesures.get(nom)
+        rang = next((i for i, g in enumerate((m or {}).get("groupes") or []) if any(_meme_valeur(valeur, v) for v in g.get("valeurs") or [])), None)
+        if not m or not m.get("net") or rang is None or m["groupes"][rang].get("mediane") is None:
+            inverifiables.append({"reglage": nom, "valeur": valeur})
+            continue
+        sienne, bonne, pire = (m["groupes"][i]["mediane"] for i in (rang, m["meilleur"], m["pire"]))
+        ligne = {"reglage": nom, "valeur": valeur, "mediane": sienne, "meilleure": bonne}
+        (confirmees if rang == m["meilleur"] or sienne >= (bonne + pire) / 2.0 else contraires).append(ligne)
+    return {"gardee": not contraires and bool(confirmees), "confirmees": confirmees, "contraires": contraires,
+            "inverifiables": inverifiables}
 
 
 # ====================================================================================== avant le lot
@@ -460,7 +556,9 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
                                                      meilleurs=meilleurs_essais(essais, noms, domaines),
                                                      reglage=reglage_de_l_ia(racine),
                                                      notes=[str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
-                                                            if note.get("lecon")][-3:])
+                                                            if note.get("lecon")][-3:]
+                                                     + [f"REJETÉE par le labo ({note.get('raison')}) : {note.get('lecon')}"
+                                                        for note in ((memoire.get("ia") or {}).get("lecons_rejetees") or [])[-2:]])
     valides, _refus = propositions_valides({"propositions": reponse.get("propositions") or []}, noms, domaines)
     valides, contraires = filtrer_selon_les_lecons(valides, lecons)       # le labo verifie les idees de l'IA
     plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage, taille=int(taille),
@@ -584,11 +682,28 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
     if ses_essais:
         noms_ia = list((bilan["ia"] or {}).get("reglages") or (ses_essais[0].get("proposition") or {}))
         try:
-            lecon = (reflechir or lecon_de_l_ia)(verdicts=ses_essais, meilleurs=meilleurs_essais(essais, noms_ia, domaines), dire=dire)
+            lecon = (reflechir or lecon_de_l_ia)(verdicts=ses_essais, meilleurs=meilleurs_essais(essais, noms_ia, domaines),
+                                                 mesures=lecons, dire=dire)
         except Exception as erreur:  # noqa: BLE001 - une note de l'IA n'est jamais une raison de perdre le bilan du lot
             lecon = None
             dire(f"   IA locale : sa note n'a pas pu être écrite ({type(erreur).__name__}).")
-        if lecon:
+        if isinstance(lecon, Mapping):                # 4/12/2026 (n° 329) : leçon VÉRIFIÉE contre les mesures
+            verdict = verifier_la_lecon(lecon, lecons)
+            texte = str(lecon.get("lecon") or "").strip()[:300]
+            if verdict["gardee"] and texte:
+                bilan["ia_lecon"] = texte
+                memoire["ia"]["lecons"] = [*(memoire["ia"].get("lecons") or []), {
+                    "lot": numero, "lecon": texte, "verifiee": True,
+                    "confirmees": [a["reglage"] for a in verdict["confirmees"]]}][-5:]
+            elif texte:
+                raison = ("contraire à la mesure : " + " ; ".join(
+                    f"{a['reglage']}={a['valeur']} perd plus (médiane {a['mediane']:.1f} pb, meilleur groupe {a['meilleure']:.1f} pb)"
+                    for a in verdict["contraires"])) if verdict["contraires"] else "aucune affirmation vérifiable par les mesures"
+                bilan["ia_lecon_rejetee"] = {"lecon": texte, "raison": raison}
+                memoire["ia"]["lecons_rejetees"] = [*(memoire["ia"].get("lecons_rejetees") or []),
+                                                    {"lot": numero, "lecon": texte, "raison": raison}][-5:]
+                dire(f"   IA locale : sa leçon est REJETÉE par le labo ({raison}).")
+        elif lecon:
             bilan["ia_lecon"] = lecon
             memoire["ia"]["lecons"] = [*(memoire["ia"].get("lecons") or []), {"lot": numero, "lecon": lecon}][-5:]
     _ecrire_json(racine / MEMOIRE, memoire)

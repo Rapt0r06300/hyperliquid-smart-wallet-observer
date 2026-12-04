@@ -150,8 +150,11 @@ def _lire_depuis(path: Path, offset: int, *, retard_max: int | None = None, saut
 def _lancer_collecteurs(root: Path, duree: int):
     env = {**__import__("os").environ, "PYTHONPATH": str(root / "src")}
     procs = []
+    # 4/12/2026 : + la lane du COMPTANT (cotations + transactions des paires du portage, fichiers à part) — Florent :
+    # « On ne peut pas le réparer avec rattrapage cmd via certification ? » / « Les cotations au comptant » / « Oui ».
     for script, extra in ((("tools/collecter_explorer_lane.py"), ["--toutes-actions"]),
-                          (("tools/collecter_market_lane.py"), [])):
+                          (("tools/collecter_market_lane.py"), []),
+                          (("tools/collecter_market_lane.py"), ["--comptant"])):
         try:
             procs.append(subprocess.Popen(
                 [sys.executable, "-B", str(root / script), "--duree-s", str(duree), *extra],

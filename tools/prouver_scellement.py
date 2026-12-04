@@ -28,6 +28,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
 RACINE = Path(__file__).resolve().parents[1]
 for _p in (RACINE / "src", RACINE / "tools"):
     if str(_p) not in sys.path:
@@ -46,8 +48,7 @@ def _emp(identite: tuple) -> bytes:
 
 
 def _ouvrir(chemin: Path):
-    return gzip.open(chemin, "rt", encoding="utf-8", errors="replace") if chemin.suffix == ".gz" else \
-        chemin.open(encoding="utf-8", errors="replace")
+    return ouvrir_lecture(chemin, "rt", encoding="utf-8", errors="replace")   # gzip, zstd ou clair
 
 
 class Coffre:
@@ -67,7 +68,7 @@ class Coffre:
         if cle not in self._cache:
             ens: set[bytes] = set()
             try:
-                with gzip.open(self.root / cle, "rt", encoding="utf-8") as g:
+                with ouvrir_lecture(self.root / cle, "rt", encoding="utf-8") as g:
                     for ligne in g:
                         try:
                             ens.add(_emp(C.identite(json.loads(ligne), famille)))
@@ -136,7 +137,7 @@ def prouver_un(root: Path, rel: str, famille: str, coffre: Coffre, now_ms: int, 
             absentes += 1
             vues.add(cle)
             if sortie is not None:
-                from reparer_quarantaine import annoter   # même règle : jamais toucher un checksum
+                from reparer_quarantaine import annoter  # même règle : jamais toucher un checksum
 
                 sortie.write(json.dumps(annoter(rec, "prouve_absent_du_coffre", {
                     "fichier": rel, "outil": "tools/prouver_scellement.py"}),
@@ -187,14 +188,14 @@ def main(argv: list[str] | None = None) -> int:
             tronc = Path(rel).name.split(".")[0]
             import re
             tronc = re.sub(r"_\d{10,}$", "", tronc)
-            nom = f"{tronc}_{zlib.crc32(rel.encode()):010d}{int(time.time() * 1000) % 10**13:013d}.jsonl.gz"
+            nom = f"{tronc}_{zlib.crc32(rel.encode()):010d}{int(time.time() * 1000) % 10**13:013d}.jsonl.gz"  # zstd-ok: écrit un fragment gzip, converti ensuite par l'étape zstd
             detecte = C.detecter_famille(nom)
             if detecte is None or detecte[0] != fam:
                 # famille reconnue par son CONTENU (ex. vault_episodes = fills_backfill) : le ruban prend le nom connu de
                 # sa famille, la provenance reste dans l'étiquette de chaque ligne
                 canon = next((n[:-6] for n, (f, _s) in C._FICHIERS_CONNUS.items() if f == fam), None)
                 if canon:
-                    nom = f"{canon}_{zlib.crc32(rel.encode()):010d}{int(time.time() * 1000) % 10**13:013d}.jsonl.gz"
+                    nom = f"{canon}_{zlib.crc32(rel.encode()):010d}{int(time.time() * 1000) % 10**13:013d}.jsonl.gz"  # zstd-ok: écrit un fragment gzip, converti ensuite par l'étape zstd
                     detecte = C.detecter_famille(nom)
             if detecte is None or detecte[0] != fam:
                 print(f"  [!] {rel} : le ruban {nom} ne serait pas reconnu ({detecte}) : fichier laissé à prouver")

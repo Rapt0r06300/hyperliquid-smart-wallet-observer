@@ -47,6 +47,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from hl_observer.ops import remplacement_patient
+
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
 sys.path.insert(0, str(RACINE / "src"))
@@ -116,7 +118,7 @@ def ecrire_avancement(root: Path, **champs: Any) -> None:
     try:
         tmp.write_text(json.dumps({"_schema": SCHEMA, "maj_ms": int(time.time() * 1000), **champs},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, chemin)
+        remplacement_patient.remplacer(tmp, chemin)
     except OSError as exc:
         print(f"[rattrapage] avancement non ecrit ({exc})", flush=True)
     finally:
@@ -144,7 +146,7 @@ def ecrire_progression_live(root: Path, **champs: Any) -> None:
             flux.write(contenu)
             flux.flush()
             os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
+        remplacement_patient.remplacer(temporaire, chemin)
     except OSError as exc:
         print(f"[rattrapage] progression SUIVI_COFFRE non publiée ({type(exc).__name__})", flush=True)
     finally:
@@ -571,7 +573,7 @@ def ecrire_audit_coffre(root: Path, rapport: dict[str, Any]) -> dict[str, str]:
             flux.write(contenu)
             flux.flush()
             os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
+        remplacement_patient.remplacer(temporaire, chemin)
     finally:
         if temporaire is not None:
             with contextlib.suppress(OSError):
@@ -909,6 +911,20 @@ def main(argv: list[str] | None = None) -> int:
                       "perdu.", flush=True)
             else:
                 memoire_consecutives = 0
+        # 4/12/2026 — BOUGIES DU COMPTANT (Florent : « On ne peut pas le réparer avec rattrapage cmd via certification ? »
+        # — « Les cotations au comptant » — « Oui »). Hyperliquid ne garde pas l'historique des prix acheteur/vendeur,
+        # seulement les bougies : celles d'une heure de chaque paire au comptant du portage sont ramenées ici, SOUS LE
+        # VERROU du rattrapage, et l'étape 2 du Certificateur les scelle dans leur propre famille (candle_comptant).
+        # Jamais bloquant : un échec est dit et repris au passage suivant.
+        if arret != "MEMOIRE_CRITIQUE":
+            try:
+                import rattrapage_comptant
+
+                print()
+                rattrapage_comptant.rattraper(root, budget_s=600.0, dire=lambda t: print(t, flush=True))
+            except Exception as erreur:  # noqa: BLE001 - le comptant ne fait jamais échouer le rattrapage
+                print(f"[rattrapage] bougies du comptant non rattrapées ({type(erreur).__name__}) : reprises au passage "
+                      "suivant.", flush=True)
     except KeyboardInterrupt:
         # 16/11 — EXIGENCE DE FLORENT : « le rattrapage doit pouvoir etre ferme via Ctrl+C sans
         # perdre aucune donnee ». Sans ce bloc, Ctrl+C remontait une pile d'erreur et sautait

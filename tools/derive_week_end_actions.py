@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import gzip
 import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -83,7 +84,7 @@ def lire_prix(root: Path) -> dict[str, dict[int, float]]:
     lire = M._charger_json()
     prix: dict[str, dict[int, float]] = {}
     for s in M._shards(root, "candle"):
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             for brut in h:
                 if b'"xyz:' not in brut:
                     continue

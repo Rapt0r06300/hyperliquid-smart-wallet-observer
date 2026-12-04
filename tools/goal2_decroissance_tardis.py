@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import sys
 from pathlib import Path
 
+import goal2_commun as G
 import numpy as np
 import pandas as pd
 
-import goal2_commun as G
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 TARDIS = G.RACINE / "runtime" / "history" / "tardis" / "incremental_book_L2"
 JOURS = ("2026-05-01", "2026-06-01", "2026-07-01", "2026-08-01")
@@ -35,7 +35,7 @@ def mids(chemin: Path) -> tuple[np.ndarray, np.ndarray]:
             t_out.append(courant // 1000)
             m_out.append((bid + ask) / 2.0)
 
-    with gzip.open(chemin, "rt", encoding="utf-8", newline="") as f:
+    with ouvrir_lecture(chemin, "rt", encoding="utf-8", newline="") as f:
         lecteur = csv.reader(f)
         e = next(lecteur)
         i_ts, i_side, i_px, i_amt = e.index("timestamp"), e.index("side"), e.index("price"), e.index("amount")
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     series = {}
     for jour in JOURS:
         for coin in COINS:
-            chemin = TARDIS / jour / f"{coin}.csv.gz"
+            chemin = TARDIS / jour / f"{coin}.csv.gz"  # zstd-ok: données externes Tardis, hors coffre
             if chemin.exists():
                 series[(jour, coin)] = mids(chemin)
     df = mesurer(fills, series)

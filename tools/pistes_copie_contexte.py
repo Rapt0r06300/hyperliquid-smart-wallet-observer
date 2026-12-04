@@ -13,13 +13,14 @@ de 10 min pour un prix). Declare au registre avant mesure ; unite statistique = 
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -47,7 +48,7 @@ def etats_des_vaults(root: Path) -> dict[str, dict[str, np.ndarray]]:
     lire = M._charger_json()
     brut: dict[str, dict] = {}
     for s in M._shards(root, "snapshot"):
-        with gzip.open(root / s["shard"], "rb") as h:
+        with ouvrir_lecture(root / s["shard"], "rb") as h:
             for ligne in h:
                 try:
                     r = lire(ligne)

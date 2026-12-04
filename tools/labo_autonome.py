@@ -104,6 +104,64 @@ PLAN_VALABLE_S = 1_800.0
 ORIGINE_DES_PREENREGISTREMENTS = Path("runtime") / "labo_deux_phases_20261201_230653"
 PREENREGISTREMENTS = ("TALENT_DES_LEADERS_EN_AVANT_PREENREGISTREMENT.json", "GROS_ORDRES_8H_EN_AVANT_PREENREGISTREMENT.json",
                       "GROS_ORDRES_8H_EN_AVANT_90_JOURS_PREENREGISTREMENT.json")
+#: 4/12/2026 (n° 308) — FENETRE GLISSANTE DU MOTEUR. Le corpus repartait toujours du 19/11 : il grossissait chaque jour
+#: (3,5 min par tranche) et la memoire du lot avec lui. Le moteur ne lit plus que les 21 derniers jours scelles.
+FENETRE_DU_MOTEUR_JOURS = 21
+#: Le juge « leaders suivis 5 minutes » lit le corpus du moteur, carnets compris ; ses jours de test commencent le 29/11
+#: (14 au plus). Tant que son verdict n'est pas rendu, la fenetre ne commence pas apres ce jour-la.
+PREMIER_JOUR_DU_JUGE_DES_LEADERS = "2026-11-29"
+#: 4/12/2026 — LE LABO NE S'ARRÊTE JAMAIS (Florent : « quand je lance le labo il ne doit jamais s'arrêter »). Quand
+#: le moteur n'a plus rien à chercher, le pilote lance un passage du BANC DES HYPOTHÈSES au lieu d'attendre. Mémoire
+#: supposée d'un passage tant qu'elle n'est pas mesurée, et repos quand le banc n'a plus rien de neuf.
+MEMOIRE_DU_BANC_GO = 2.5
+REPOS_DU_BANC_S = 6 * 3_600.0
+REPOS_APRES_ECHEC_DU_BANC_S = 1_800.0
+RESULTAT_DU_JUGE_DES_LEADERS = "TALENT_DES_LEADERS_EN_AVANT_RESULTAT.json"
+#: Les deux juges « gros ordres 8 h » (28 puis 90 jours a partir du 3/12) ne lisent que des SIGNAUX (prix : bougies du
+#: coffre). Ils ont leur propre dossier, prepare sans carnets en creneaux fixes de 3 h : noms stables, le dossier ne fait
+#: que s'allonger, rien n'est refait, et leur verdict y est ecrit une seule fois.
+ESPACE_DES_JUGES_8H = Path("runtime") / "labo_autonome" / "juges_gros_ordres_8h"
+DEBUT_DES_JUGES_8H = "2026-12-03"
+PREENREGISTREMENTS_DES_JUGES_8H = PREENREGISTREMENTS[1:]
+PAS_DES_TRANCHES_DES_JUGES_MS = 3 * 3_600_000
+#: Un creneau n'est prepare qu'une fois clos depuis 48 h : un rattrapage du coffre peut encore arriver apres coup, et un
+#: creneau prepare trop tot resterait incomplet (la reprise ne refait jamais une tranche deja preparee).
+MARGE_DES_JUGES_MS = 48 * 3_600_000
+
+
+def _ms_du_jour(jour: str) -> int:
+    """Minuit UTC du jour « AAAA-MM-JJ », en millisecondes."""
+    import calendar
+
+    return calendar.timegm(time.strptime(jour, "%Y-%m-%d")) * 1000
+
+
+def depuis_glissant(depuis_origine: str, dernier_ms: Any, *, plancher: str | None,
+                    jours: int = FENETRE_DU_MOTEUR_JOURS) -> str:
+    """Le premier jour UTC du corpus du moteur : les ``jours`` derniers jours scelles, jamais avant le jour d'origine,
+    et jamais apres ``plancher`` (un juge lit encore ce jour-la). Sans fin de coffre lue : le jour d'origine, inchange."""
+    try:
+        fin_s = float(dernier_ms) / 1000.0
+    except (TypeError, ValueError):
+        return depuis_origine
+    if fin_s <= 0:
+        return depuis_origine
+    glissant = time.strftime("%Y-%m-%d", time.gmtime(fin_s - jours * 86_400))
+    if plancher:
+        glissant = min(glissant, plancher)
+    return max(depuis_origine, glissant) if depuis_origine else glissant
+
+
+def tranches_des_juges(debut_ms: int, dernier_ms: Any, *, pas_ms: int = PAS_DES_TRANCHES_DES_JUGES_MS,
+                       marge_ms: int = MARGE_DES_JUGES_MS) -> list[tuple[int, int]]:
+    """Les creneaux fixes [debut, fin] a preparer pour les juges : depuis ``debut_ms``, de ``pas_ms`` chacun, seulement
+    ceux qui sont clos depuis ``marge_ms`` a la fin du coffre. Le plan ne fait que s'allonger d'un jour a l'autre."""
+    try:
+        limite = float(dernier_ms) - marge_ms
+    except (TypeError, ValueError):
+        return []
+    nombre = int((limite - debut_ms) // pas_ms)
+    return [(debut_ms + k * pas_ms, debut_ms + (k + 1) * pas_ms - 1) for k in range(max(0, nombre))]
 
 
 # ====================================================================================== la decision (pure)
@@ -167,7 +225,8 @@ def apprendre_du_lot(expl: Mapping[str, Any], *, code: int, stats: Mapping[str, 
 
 
 def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
-    """LA decision du tour : ATTENDRE, JUGER_EN_AVANT, PREPARER_CORPUS ou EXPLORER, avec sa raison en clair."""
+    """LA decision du tour : ATTENDRE, JUGER_EN_AVANT, PREPARER_CORPUS, EXPLORER ou BANC_DES_HYPOTHESES (4/12/2026 :
+    chercher ailleurs plutot qu'attendre), avec sa raison en clair."""
     def attendre(pourquoi: str) -> dict[str, Any]:
         return {"action": "ATTENDRE", "pourquoi": pourquoi}
 
@@ -211,9 +270,23 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
         return patiente
     if a_preparer and plein is not None:
         return plein
+    def chercher_ailleurs(pourquoi: str) -> dict[str, Any]:
+        repos = etat.get("banc_repos_jusqu_a")
+        if isinstance(repos, (int, float)) and isinstance(maintenant, (int, float)) and maintenant < repos:
+            a = time.strftime('%H:%M', time.localtime(repos))
+            if etat.get("banc_attend_le_certificateur"):
+                return attendre(f"{pourquoi} ; le banc des hypothèses attend que le Certificateur dépose ses barres dans le "
+                                f"coffre (étape 3ter) : il réessaie à {a}")
+            return attendre(f"{pourquoi} ; le banc des hypothèses n'a rien de neuf avant {a}")
+        requise = contexte.get("memoire_requise_banc_go")
+        if libre is not None and requise is not None and libre < requise:
+            return attendre(f"{pourquoi} ; pour chercher ailleurs il faut {_fr(requise)} Go libres, il y en a {_fr(libre)} Go : "
+                            "j'attends qu'elle revienne")
+        return {"action": "BANC_DES_HYPOTHESES", "pourquoi": f"{pourquoi} : en attendant, je cherche ailleurs (banc des hypothèses)"}
+
     if a_preparer:
-        return attendre("le coffre se remplit encore : je prépare le corpus neuf dès qu'il a fini")
-    return attendre("tout ce corpus est exploré : j'attends des jours neufs dans le coffre")
+        return chercher_ailleurs("le coffre se remplit encore : je prépare le corpus neuf dès qu'il a fini")
+    return chercher_ailleurs("tout ce corpus est exploré, j'attends des jours neufs dans le coffre")
 
 
 def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | None:
@@ -469,6 +542,7 @@ class Pilote:
         else:
             requise = pause + float(expl.get("poids_go") or expl.get("poids_estime_go") or 2.0)
         contexte["memoire_requise_go"] = round(requise, 1)
+        contexte["memoire_requise_banc_go"] = round(pause + float((etat.get("banc") or {}).get("poids_go") or MEMOIRE_DU_BANC_GO), 1)
         if contexte.get("coffre_en_remplissage"):
             contexte["coffre_pct"] = avancement_du_coffre(self.racine)
             contexte["coffre_utile_scelle_a"] = dernier_scellement_utile(self.racine)
@@ -505,6 +579,27 @@ class Pilote:
         return {**lot, "lots": neuf["lots"], "essais": neuf["essais"], "positifs": neuf["positifs"], "meilleur_usd_par_jour": meilleur,
                 "verdict_R": neuf.get("verdict_R"), "ouverte": neuf["ouverte"], "raison": neuf.get("raison")}
 
+    def _banc(self, etat: dict[str, Any]) -> dict[str, Any]:
+        """Un passage du banc des hypotheses (affiche dans la fenetre du labo) ; le pilote retient son poids reel et se
+        repose quand le banc n'a plus rien de neuf (code 4) ou qu'il a echoue."""
+        resultat = self.lancer(self._python("banc_des_hypotheses.py", "--passage"), lourd=True)
+        banc = dict(etat.get("banc") or {})
+        if resultat["code"] == 0:
+            banc["passages"] = int(banc.get("passages") or 0) + 1
+            if resultat.get("pic_go"):
+                banc["poids_go"] = round(max(float(resultat["pic_go"]), 0.5), 2)
+            etat.pop("banc_repos_jusqu_a", None)
+        else:
+            # 4 : plus rien de neuf (repos long) ; 2 : un autre passage tourne, 5 : les barres ne sont pas encore dans le
+            # coffre, le Certificateur les y déposera (4/12/2026) — repos court, ce ne sont pas des échecs.
+            repos = REPOS_DU_BANC_S if resultat["code"] == 4 else REPOS_APRES_ECHEC_DU_BANC_S
+            if resultat["code"] not in (2, 4, 5):
+                banc["echecs"] = int(banc.get("echecs") or 0) + 1
+            etat["banc_repos_jusqu_a"] = self.horloge() + repos
+        etat["banc_attend_le_certificateur"] = resultat["code"] == 5
+        etat["banc"] = banc
+        return dict(resultat)
+
     def _juger_en_avant(self, etat: dict[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
         juges: list[tuple[str, list[str]]] = [
             ("hlp_papier", self._python("goal2_hlp.py", "--lire", "--segment", "papier")),
@@ -513,18 +608,30 @@ class Pilote:
             ("portage_regle_gelee", self._python("portage_regle_gelee_en_avant.py", "--juger")),
         ]
         expl = etat.get("exploration")
+        dossier: Path | None = None
+        verdict = self._verdict_des_leaders()
         if expl:
             dossier = self._chemin(expl["corpus"]).parent
             origine = self.racine / ORIGINE_DES_PREENREGISTREMENTS
             for nom in PREENREGISTREMENTS:           # un corpus neuf recoit la copie des protocoles ecrits d'avance
                 if not (dossier / nom).exists() and (origine / nom).is_file():
                     shutil.copy2(origine / nom, dossier / nom)
+            # 4/12/2026 (n° 308) : UN SEUL REGARD. Le verdict s'ecrit une fois dans le dossier du corpus ; un corpus neuf
+            # lui offrirait un second regard. Il est garde a part et recopie avant que le juge repasse.
+            if verdict.is_file() and dossier.is_dir() and not (dossier / RESULTAT_DU_JUGE_DES_LEADERS).exists():
+                shutil.copy2(verdict, dossier / RESULTAT_DU_JUGE_DES_LEADERS)
+            juges.append(("leaders_5_min", self._python("talent_des_leaders.py", "--mesurer", "--variante", "en_avant",
+                                                        "--espace", dossier)))
+        signaux = self._preparer_les_signaux_des_juges()
+        if signaux["pret"]:
+            juges8 = self.racine / ESPACE_DES_JUGES_8H
             juges += [
-                ("leaders_5_min", self._python("talent_des_leaders.py", "--mesurer", "--variante", "en_avant", "--espace", dossier)),
-                ("gros_ordres_8h", self._python("derive_longue_apres_signal.py", "--mesurer", "--variante", "en_avant", "--espace", dossier)),
+                ("gros_ordres_8h", self._python("derive_longue_apres_signal.py", "--mesurer", "--variante", "en_avant", "--espace", juges8)),
                 ("gros_ordres_8h_90_jours", self._python("gros_ordres_tenus_8_heures.py", "--mesurer", "--variante", "second_regard",
-                                                         "--espace", dossier)),
+                                                         "--espace", juges8)),
             ]
+        else:
+            self.dire(f"   Juges des gros ordres 8 h : pas encore jugés ({signaux['pourquoi']}).")
         rendus = etat.setdefault("juges", {})
         for nom, commande in juges:
             sortie = self.dossier / "juges" / f"{nom}.txt"
@@ -532,8 +639,43 @@ class Pilote:
             rendus[nom] = {"code": passe["code"], "duree_s": passe["duree_s"], "derniere_ligne": _derniere_ligne(sortie)}
             self.dire(f"   {NOMS_DES_JUGES.get(nom, nom)} : {rendus[nom]['derniere_ligne'] or 'rien affiché'}"
                       + ("" if passe["code"] in (0, 3) else f" [code {passe['code']}]"))
+        if dossier is not None and (dossier / RESULTAT_DU_JUGE_DES_LEADERS).is_file() and not verdict.exists():
+            verdict.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dossier / RESULTAT_DU_JUGE_DES_LEADERS, verdict)
         etat["jugements_en_avant_le"] = contexte.get("aujourd_hui")
-        return {"code": 0, "juges": {nom: j["code"] for nom, j in rendus.items()}}
+        return {"code": 0, "juges": {nom: j["code"] for nom, j in rendus.items()}, "signaux_des_juges": signaux}
+
+    def _verdict_des_leaders(self) -> Path:
+        """Ou le verdict du juge « leaders 5 min » est garde, hors de tout corpus (4/12/2026, n° 308)."""
+        return self.dossier / "juges" / "resultats" / RESULTAT_DU_JUGE_DES_LEADERS
+
+    def _preparer_les_signaux_des_juges(self) -> dict[str, Any]:
+        """Prolonge le dossier des juges « gros ordres 8 h » : creneaux fixes de 3 h depuis le 3/12, clos depuis 48 h,
+        prepares SANS carnets ; seuls les creneaux neufs sont faits (la phase 1 reprend les autres)."""
+        espace = self.racine / ESPACE_DES_JUGES_8H
+        espace.mkdir(parents=True, exist_ok=True)
+        origine = self.racine / ORIGINE_DES_PREENREGISTREMENTS
+        for nom in PREENREGISTREMENTS_DES_JUGES_8H:
+            if not (espace / nom).exists() and (origine / nom).is_file():
+                shutil.copy2(origine / nom, espace / nom)
+        plan_du_coffre = _lire_json(self.dossier / "plan_candidat.json")
+        dernier = ((plan_du_coffre.get("couverture") or {}).get("dernier_ms")
+                   if isinstance(plan_du_coffre, dict) else None)
+        tranches = tranches_des_juges(_ms_du_jour(DEBUT_DES_JUGES_8H), dernier)
+        if not tranches:
+            return {"pret": False, "code": None, "tranches": 0, "pourquoi": "aucun créneau clos depuis 48 h dans le coffre"}
+        plan = espace / "plan_tranches.json"
+        plan.write_text(json.dumps({
+            "schema": "hypersmart.plan_tranches_juges.v1", "debut_utc": DEBUT_DES_JUGES_8H,
+            "pas_ms": PAS_DES_TRANCHES_DES_JUGES_MS, "marge_ms": MARGE_DES_JUGES_MS, "fin_du_coffre_ms": dernier,
+            "tranches": [list(t) for t in tranches], "sans_carnets": True,
+            "paper_read_only": True, "real_execution": False}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        passe = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "1", "--plan", plan,
+                                         "--sortie", espace / "phase1", "--sans-carnets", "--journal", espace / "phase1.log"),
+                            lourd=True, sortie=self.dossier / "juges" / "signaux_des_juges.txt")
+        pret = passe["code"] == 0
+        return {"pret": pret, "code": passe["code"], "tranches": len(tranches),
+                "pourquoi": "" if pret else f"préparation incomplète (code {passe['code']}), reprise au prochain passage"}
 
     def _preparer_corpus(self, etat: dict[str, Any]) -> dict[str, Any]:
         preparation = etat.get("preparation")
@@ -551,6 +693,13 @@ class Pilote:
 
         if not preparation:
             depuis = str((etat.get("exploration") or {}).get("depuis_utc") or "")
+            # 4/12/2026 (n° 308) : fenetre glissante. La fin du coffre vient du plan que l'observateur a deja lu
+            # (refait au plus toutes les 30 minutes) ; sans lui, rien ne change.
+            plan_du_coffre = _lire_json(self.dossier / "plan_candidat.json")
+            dernier = ((plan_du_coffre.get("couverture") or {}).get("dernier_ms")
+                       if isinstance(plan_du_coffre, dict) else None)
+            depuis = depuis_glissant(depuis, dernier, plancher=None if self._verdict_des_leaders().is_file()
+                                     else PREMIER_JOUR_DU_JUGE_DES_LEADERS)
             fichier = self.dossier / "dossier_du_rejeu.txt"
             self.dossier.mkdir(parents=True, exist_ok=True)
             choix = self.lancer(self._python("labo_deux_phases.py", self.racine, "--dossier-du-rejeu", fichier, "--depuis-utc", depuis,
@@ -610,6 +759,8 @@ class Pilote:
             resultat = self._explorer(etat)
         elif action["action"] == "JUGER_EN_AVANT":
             resultat = self._juger_en_avant(etat, contexte)
+        elif action["action"] == "BANC_DES_HYPOTHESES":
+            resultat = self._banc(etat)
         else:
             resultat = self._preparer_corpus(etat)
         self.ecrire_l_etat(etat)
