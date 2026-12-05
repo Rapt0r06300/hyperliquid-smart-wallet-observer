@@ -1,92 +1,21 @@
 {
   "analysis_stage": null,
-  "attempts": 0,
+  "attempts": 1,
   "campaign_id": "archives-binance-btc-e8-20261205-v4",
   "checkpoint_lineage": [],
   "chunk_index": 0,
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-  "code_sha": "42e29e6519700767f89db2fc71e5ba970e00fc67",
+  "code_sha": "e7dcc6f76ffc6f23f27bee028fba26ce8e294113",
   "collection_cutoff_at_utc": null,
-  "completed_units": {
-    "0": {
-      "result": {
-        "command": [
-          "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
-          "/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py",
-          "--venue",
-          "binance"
-        ],
-        "counts": {
-          "completed_count": null,
-          "published_count": null,
-          "safe_qualified_count": null,
-          "selected_count": null
-        },
-        "failure_category": "QUALITY",
-        "last_durable_checkpoint": null,
-        "phase": "unit",
-        "phases": [
-          {
-            "analysis_stage": null,
-            "command": [
-              "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
-              "/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py",
-              "--venue",
-              "binance"
-            ],
-            "name": "unit",
-            "returncode": 1,
-            "stderr": "Traceback (most recent call last):\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py\", line 149, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py\", line 57, in main\n    result = fetch_official_archive_stream(\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 137, in fetch_official_archive_stream\n    payload = _bounded_download(getter, url, max_compressed_bytes)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 673, in _bounded_download\n    payload = fetch_bytes(url)\n              ^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 685, in _http_get_bytes\n    response.raise_for_status()\n  File \"/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_models.py\", line 829, in raise_for_status\n    raise HTTPStatusError(message, request=request, response=self)\nhttpx.HTTPStatusError: Client error '404 Not Found' for url 'https://data.binance.vision/data/futures/um/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2026-12-04.zip'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404\n",
-            "stdout": ""
-          }
-        ],
-        "reason": "adapter_failed",
-        "returncode": 1,
-        "status": "FAILED",
-        "stderr": "Traceback (most recent call last):\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py\", line 149, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_official_archive_backfill.py\", line 57, in main\n    result = fetch_official_archive_stream(\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 137, in fetch_official_archive_stream\n    payload = _bounded_download(getter, url, max_compressed_bytes)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 673, in _bounded_download\n    payload = fetch_bytes(url)\n              ^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/data_sources/official_archive_backfill.py\", line 685, in _http_get_bytes\n    response.raise_for_status()\n  File \"/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/httpx/_models.py\", line 829, in raise_for_status\n    raise HTTPStatusError(message, request=request, response=self)\nhttpx.HTTPStatusError: Client error '404 Not Found' for url 'https://data.binance.vision/data/futures/um/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2026-12-04.zip'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404\n",
-        "stdout": "",
-        "unit_diagnostic": {
-          "attempt": null,
-          "campaign_id": "archives-binance-btc-e8-20261205-v4",
-          "counts": {
-            "completed_count": null,
-            "published_count": null,
-            "safe_qualified_count": null,
-            "selected_count": null
-          },
-          "deadline_epoch_ms": 1796475900441,
-          "deadline_exceeded": false,
-          "duration_ms": 1070,
-          "ended_at_epoch_ms": 1796457001512,
-          "kind": "official_archive_collection",
-          "last_durable_checkpoint": null,
-          "reason": "adapter_failed",
-          "safe_publication_allowed": false,
-          "schema": "alina.copy_vault.adapter_unit_diagnostic.v1",
-          "started_at_epoch_ms": 1796457000441,
-          "state": "FAILED",
-          "status": "FAILED",
-          "unit_id": "0"
-        }
-      },
-      "sha256": "1037cecc98a4f25462b397b2f619b170983af8cb7479ef46439f6c5b44dfa18f"
-    }
-  },
+  "completed_units": {},
   "config_sha256": "0f98695fbe9f5572e158b3f0eafcf059a626b4981c34fba5dfe207164fe8ddce",
   "consecutive_failures": 0,
   "created_at": "2026-12-05T07:33:08.590084+00:00",
   "creation_phase": "COLLECT",
   "cursor": {
-    "checkpoint_id": "1037cecc98a4f25462b397b2f619b170983af8cb7479ef46439f6c5b44dfa18f",
     "coin": "BTC",
     "end_date": "2026-12-04",
-    "generation": 0,
-    "handoff_generation": null,
-    "handoff_phase_epoch": 8,
-    "last_run_id": "47492999205",
     "max_days": 1,
-    "predecessor_run_id": null,
-    "requested_handoff_at_utc": null,
     "start_date": "2026-12-04",
     "symbol": "BTCUSDT",
     "venue": "binance"
@@ -111,6 +40,15 @@
       "from": "RUNNING",
       "reason": "adapter_failed",
       "to": "FAILED"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/archives-binance-btc-e8-20261205-v4.failed.42e29e651970.a084cd5559452c7b4702ccf75ccdd331f29d1de4330fbcaa91cc313b94a2d48a.json",
+      "archived_manifest_sha256": "a084cd5559452c7b4702ccf75ccdd331f29d1de4330fbcaa91cc313b94a2d48a",
+      "at": "2026-12-05T17:16:01.641965Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "42e29e6519700767f89db2fc71e5ba970e00fc67",
+      "prior_status": "FAILED",
+      "prior_status_reason": "adapter_failed"
     }
   ],
   "kind": "official_archive_collection",
@@ -132,9 +70,9 @@
   "real_execution": false,
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
-  "status": "FAILED",
-  "status_reason": "adapter_failed",
-  "terminal_evidence_digest": "2da5bfc37e02f5fdd18031159e219453c95be7771e65194c16f053606d5f4229",
-  "updated_at": "2026-12-05T07:50:25.469900Z",
+  "status": "PENDING",
+  "status_reason": "refresh_collect_after_code_fix",
+  "terminal_evidence_digest": null,
+  "updated_at": "2026-12-05T17:16:01.642007Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
