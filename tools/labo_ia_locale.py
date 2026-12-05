@@ -49,6 +49,12 @@ MEMOIRE_MIN_GO, CARTE_MIN_GO = 3.0, 6.5
 MODELE_FORT, CARTE_MIN_GO_FORT = "qwen3:14b", 12.0
 
 
+def contexte_pour(modele: str) -> int:
+    """La taille de contexte (jetons) selon le modèle : la consigne (manuel compris) + la réflexion + la réponse doivent
+    y tenir. 14b : 16 384 (≈ 2,6 Go de carte en plus) ; 8b : 12 288."""
+    return 16384 if modele == MODELE_FORT else 12288
+
+
 def installes(adresse: str = ADRESSE) -> set[str]:
     """Les modèles présents dans Ollama (``/api/tags``) ; vide si la liste ne se lit pas."""
     if not adresse_locale(adresse):

@@ -428,7 +428,7 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
                                                         notes=notes, style=facon["style"]),
                               textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"]),
                               reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0,
-                              modele=modele, contexte=12288)
+                              modele=modele, contexte=ia.contexte_pour(modele))
     if reponse is None:
         return {**vide, "etat": "MUETTE", "duree_s": round(time.time() - debut, 1)}
     valides, refusees = propositions_valides(reponse, noms, domaines)
@@ -449,8 +449,9 @@ def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[
     with ia.serveur_a_la_demande() as joignable:
         if not joignable:
             return None
+        modele = ia.meilleur_modele()                 # 5/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
         reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs, mesures), textes.SCHEMA_DE_LA_LECON,
-                              reflexion=True, temperature=0.3, delai_s=600.0, modele=ia.meilleur_modele(), contexte=12288)
+                              reflexion=True, temperature=0.3, delai_s=600.0, modele=modele, contexte=ia.contexte_pour(modele))
     lecon = str((reponse or {}).get("lecon") or "").strip()
     affirmations = (reponse or {}).get("affirmations")
     return {"lecon": lecon[:300], "affirmations": affirmations if isinstance(affirmations, list) else []} if lecon else None

@@ -456,9 +456,12 @@ def consigne_pour_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int, *, en
         "Raisonne comme un chercheur prudent : ce qui a passé sur beaucoup de trades vaut plus que ce qui a brillé une "
         "fois. Si tu vois une piste HORS de cette grammaire (autres données, autres marchés), écris-la dans "
         "idees_hors_grammaire (3 au plus) : Florent la lira, elle n'est jamais testée automatiquement. Ne promets aucun gain."])
-    return [{"role": "system", "content": "Tu es le chercheur du labo (PAPER, aucun ordre réel). Tu choisis quelles "
-             "hypothèses mesurer ensuite parmi des candidates. Tu ne vois que la DÉCOUVERTE ; la preuve viendra des jours "
-             "suivants. Réponds uniquement en JSON."}, {"role": "user", "content": texte}]
+    import manuel_ia
+
+    return [{"role": "system", "content": manuel_ia.avec_manuel(
+        "Tu es le chercheur du labo (PAPER, aucun ordre réel). Tu choisis quelles hypothèses mesurer ensuite parmi des "
+        "candidates, en appliquant ce manuel. Tu ne vois que la DÉCOUVERTE ; la preuve viendra des jours suivants. "
+        "Réponds uniquement en JSON.")}, {"role": "user", "content": texte}]
 
 
 def consigne_de_relecture(mesures: Sequence[Mapping[str, Any]], retenues: Sequence[tuple[int, Mapping[str, Any]]], *,
@@ -470,8 +473,11 @@ def consigne_de_relecture(mesures: Sequence[Mapping[str, Any]], retenues: Sequen
         "Relis chaque hypothèse en sceptique : une loi la réfute-t-elle déjà ? Ton bilan la contredit-il ? Rends dans "
         "« choix » SEULEMENT celles que tu gardes (leur numéro), dans l'ordre, chacune avec un « pourquoi » d'une phrase. "
         "Retirer est permis, ajouter ne l'est pas. Ne promets aucun gain."])
-    return [{"role": "system", "content": "Tu es le relecteur sceptique du labo (PAPER). Réponds uniquement en JSON."},
-            {"role": "user", "content": texte}]
+    import manuel_ia
+
+    return [{"role": "system", "content": manuel_ia.avec_manuel(
+        "Tu es le relecteur sceptique du labo (PAPER) : applique la section « Relecture » du manuel. Réponds "
+        "uniquement en JSON.")}, {"role": "user", "content": texte}]
 
 
 def voter(avis: Sequence[Sequence[int]], *, combien: int, prevision: Mapping[int, float | None] | None = None) -> list[int]:
@@ -554,8 +560,8 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
         import labo_ia_locale as ia
 
         rapport: dict[str, Any] = {}
-        r = ia.demander(messages, schema, modele=modele, temperature=temperature, reflexion=True, contexte=CONTEXTE_IA,
-                        graine=graine, rapport=rapport, delai_s=900.0)
+        r = ia.demander(messages, schema, modele=modele, temperature=temperature, reflexion=True,
+                        contexte=ia.contexte_pour(modele), graine=graine, rapport=rapport, delai_s=900.0)
         if isinstance(rapport.get("jetons_consigne"), int):
             jetons.append(rapport["jetons_consigne"])
         return r
@@ -588,7 +594,7 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
             relecture = f"relecture : {len(votees) - len(finales)} retirée(s)"
         propositions = [{**candidats[k - 1]["hypothese"].en_dict(), "pourquoi": raisons_relues.get(k) or raisons.get(k, "")}
                         for k in finales]
-        taille = f", consigne {max(jetons)} jetons sur {CONTEXTE_IA}" if jetons else ""
+        taille = f", consigne {max(jetons)} jetons" if jetons else ""
         return propositions, (f"IA consultée ({modele}, {VERSION_IA}) : {len(finales)} choix sur {n} candidates — "
                               f"{AVIS} avis, vote, {relecture}{taille}")
 

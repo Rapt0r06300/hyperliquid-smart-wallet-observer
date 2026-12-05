@@ -124,7 +124,10 @@ def test_la_consigne_tient_dans_le_contexte_du_modele_meme_avec_beaucoup_de_mesu
                                       n=O.CANDIDATS, graine=1)
     messages = O.consigne_pour_l_ia(mesures, 8, en_avant=en_avant, candidats=candidats)
     taille = sum(len(m["content"]) for m in messages)
-    assert taille < 18_000, f"{taille} caractères : la réflexion du modèle n'aurait plus de place dans son contexte"
+    # 5/12/2026 : le manuel (≈ 4 500 caractères) est désormais en tête. ≈ 3,3 caractères par jeton : 22 000 caractères
+    # ≈ 6 700 jetons, ce qui laisse la place à la réflexion et à la réponse même dans le contexte du 8b de secours
+    # (12 288 jetons) ; le 14b a 16 384 jetons. Une consigne tronquée serait de toute façon refusée (rapport d'Ollama).
+    assert taille < 22_000, f"{taille} caractères : la réflexion du modèle n'aurait plus de place dans son contexte"
 
 
 def test_les_idees_hors_grammaire_sont_ecrites_pour_florent_et_jamais_testees(tmp_path: Path) -> None:

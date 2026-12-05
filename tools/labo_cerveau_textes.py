@@ -7,8 +7,15 @@ d'apprentissage comme un gain.
 from __future__ import annotations
 
 import statistics
+import sys
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import manuel_ia  # noqa: E402
 
 #: En mots simples, ce que regle chaque parametre du moteur (le nom technique reste a cote : c'est lui que l'IA rend).
 LIBELLES: dict[str, str] = {
@@ -175,7 +182,7 @@ def consigne_pour_l_ia(lecons: Mapping[str, Mapping[str, Any]], noms: Sequence[s
         lignes += ["", "TES NOTES (écrites par toi après tes lots précédents) :"] + [f"- {note}" for note in notes]
     lignes += ["", STYLES[style].format(n=int(combien))]
     return [
-        {"role": "system", "content": (
+        {"role": "system", "content": manuel_ia.avec_manuel(
             "Tu aides un laboratoire de trading SUR PAPIER (aucun ordre réel) à choisir ses prochains essais. La stratégie "
             "suit les ordres de gros traders (« leaders ») : elle entre après eux et ressort plus tard. Chaque aller-retour "
             "coûte des frais ; un réglage n'est bon que si chaque trade rapporte plus qu'il ne coûte. Le laboratoire essaie "
@@ -215,7 +222,7 @@ def consigne_de_bilan_pour_l_ia(verdicts: Sequence[Mapping[str, Any]], meilleurs
                "Puis, dans « affirmations », chaque réglage dont parle ta leçon avec la valeur que tu préfères (une valeur de son "
                "domaine). Le laboratoire vérifie chaque affirmation contre SES MESURES : une leçon contraire aux mesures est rejetée."]
     return [
-        {"role": "system", "content": (
+        {"role": "system", "content": manuel_ia.avec_manuel(
             "Tu aides un laboratoire de trading SUR PAPIER (aucun ordre réel). Tu as proposé des réglages ; le laboratoire les a "
             "essayés sur des données réelles. Tu t'écris une note pour faire mieux la prochaine fois. Réponds uniquement avec le JSON demandé.")},
         {"role": "user", "content": "\n".join(lignes)},
