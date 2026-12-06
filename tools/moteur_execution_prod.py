@@ -16,6 +16,7 @@ leur identité — on ne filtre jamais pour re-zipper ensuite. 0 réseau, 0 ordr
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 
 # ─────────── profils de frais VERSIONNÉS/DATÉS (bps par jambe) ───────────
@@ -44,51 +45,70 @@ def frais_par_jambe(profil: str, *, maker: bool, user_fees_bps=None) -> float:
 
 def _num(x):
     try:
-        return float(x)
+        value = float(x)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def vwap_profondeur(niveaux, notional_usd: float) -> dict:
     """VWAP pour remplir `notional_usd` en marchant les niveaux [[px, size], ...] (size en unités de base).
-    Rend {vwap, rempli_frac, px_top}. Si profondeur insuffisante -> rempli_frac < 1 (honnête)."""
+    Rend le prix, les dollars et les unités réellement disponibles. Un niveau invalide ou dupliqué rend la
+    mesure inexploitable; la profondeur inconnue n'est jamais complétée par hypothèse."""
+    requested = _num(notional_usd)
+    empty = {
+        "vwap": None,
+        "rempli_frac": 0.0,
+        "filled_notional_usd": 0.0,
+        "filled_quantity": 0.0,
+        "px_top": None,
+        "valid": False,
+        "reason": "REQUESTED_NOTIONAL_INVALID",
+    }
+    if requested is None or requested <= 0.0:
+        return empty
     if not niveaux:
-        return {"vwap": None, "rempli_frac": 0.0, "px_top": None}
-    px_top = _num(niveaux[0][0])
-    besoin = float(notional_usd)
-    cout_cum, notion_cum = 0.0, 0.0
-    for niv in niveaux:
-        px, sz = _num(niv[0]), _num(niv[1])
-        if px is None or sz is None or px <= 0 or sz <= 0:
-            continue
-        notion_dispo = px * sz
-        prendre = min(notion_dispo, besoin - notion_cum)
-        if prendre <= 0:
+        return {**empty, "valid": True, "reason": "DEPTH_EMPTY"}
+
+    seen_prices: set[float] = set()
+    px_top = None
+    filled_notional = 0.0
+    filled_quantity = 0.0
+    for level in niveaux:
+        if not isinstance(level, (tuple, list)) or len(level) < 2:
+            return {**empty, "reason": "DEPTH_LEVEL_INVALID"}
+        price, size = _num(level[0]), _num(level[1])
+        if price is None or size is None or price <= 0.0 or size <= 0.0:
+            return {**empty, "reason": "DEPTH_LEVEL_INVALID"}
+        if px_top is None:
+            px_top = price
+        price_key = round(price, 12)
+        if price_key in seen_prices:
+            return {**empty, "px_top": px_top, "reason": "DEPTH_DUPLICATE_PRICE"}
+        seen_prices.add(price_key)
+        visible_notional = price * size
+        if not math.isfinite(visible_notional) or visible_notional <= 0.0:
+            return {**empty, "px_top": px_top, "reason": "DEPTH_LEVEL_INVALID"}
+        take = min(visible_notional, requested - filled_notional)
+        if take <= 0.0:
             break
-        cout_cum += prendre                          # notionnel exécuté à ce niveau
-        notion_cum += prendre
-        # somme pondérée de 1/px pour reconstruire la quantité, donc le VWAP = notion/qty
-        if notion_cum >= besoin - 1e-9:
+        filled_notional += take
+        filled_quantity += take / price
+        if filled_notional >= requested - 1e-9:
             break
-    # VWAP = Σ notionnel / Σ quantité ; on recompose la quantité en re-marchant
-    qty = 0.0
-    reste = float(notional_usd)
-    for niv in niveaux:
-        px, sz = _num(niv[0]), _num(niv[1])
-        if px is None or sz is None or px <= 0 or sz <= 0:
-            continue
-        notion_dispo = px * sz
-        prendre = min(notion_dispo, reste)
-        if prendre <= 0:
-            break
-        qty += prendre / px
-        reste -= prendre
-        if reste <= 1e-9:
-            break
-    rempli = float(notional_usd) - reste
-    vwap = (rempli / qty) if qty > 0 else None
-    return {"vwap": vwap, "rempli_frac": round(rempli / float(notional_usd), 6) if notional_usd else 0.0,
-            "px_top": px_top}
+
+    if not math.isfinite(filled_quantity) or filled_quantity <= 0.0:
+        return {**empty, "px_top": px_top, "valid": True, "reason": "DEPTH_EMPTY"}
+    vwap = filled_notional / filled_quantity
+    return {
+        "vwap": vwap,
+        "rempli_frac": min(1.0, filled_notional / requested),
+        "filled_notional_usd": filled_notional,
+        "filled_quantity": filled_quantity,
+        "px_top": px_top,
+        "valid": True,
+        "reason": None,
+    }
 
 
 def _bid_ask(ep):
@@ -100,16 +120,29 @@ def _bid_ask(ep):
 
 def _fwd(ep, cle, horizon_ms):
     d = ep.get(cle) or {}
+    if not isinstance(d, dict):
+        return None
     return _num(d.get(horizon_ms) if horizon_ms in d else d.get(str(horizon_ms)))
+
+
+def _fwd_present(ep, cle, horizon_ms):
+    d = ep.get(cle)
+    if isinstance(d, dict):
+        return horizon_ms in d or str(horizon_ms) in d
+    return d is not None
 
 
 def prix_exit_executable(ep, *, sens: int, horizon_ms: int):
     """Prix de SORTIE exécutable : BID futur pour un long, ASK futur pour un short. Utilise fwd_bid/fwd_ask
     si présents (vrais niveaux futurs), sinon dérive depuis fwd_mid ∓ demi-spread courant (approximation
     documentée). Rend (exit_px, source) ou (None, 'UNMEASURABLE')."""
-    fb = _fwd(ep, "fwd_bid", horizon_ms)
-    fa = _fwd(ep, "fwd_ask", horizon_ms)
-    if fb is not None and fa is not None:
+    has_bid = _fwd_present(ep, "fwd_bid", horizon_ms)
+    has_ask = _fwd_present(ep, "fwd_ask", horizon_ms)
+    if has_bid or has_ask:
+        fb = _fwd(ep, "fwd_bid", horizon_ms)
+        fa = _fwd(ep, "fwd_ask", horizon_ms)
+        if fb is None or fa is None or not (fa > fb > 0.0):
+            return None, "INVALID_FWD_BOOK"
         return (fb if sens > 0 else fa), "FWD_BOOK"
     fmid = _fwd(ep, "fwd_mid", horizon_ms)
     if fmid is None:
@@ -122,18 +155,26 @@ def prix_exit_executable(ep, *, sens: int, horizon_ms: int):
 
 
 def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = "taker",
-                    notional_usd: float = 100.0, profil: str = PROFIL_DEFAUT) -> dict:
+                    notional_usd: float = 100.0, profil: str = PROFIL_DEFAUT,
+                    min_fill_ratio: float = 0.85) -> dict:
     """UN objet par épisode. status ∈ OK / UNMEASURABLE / NO_FILL / NO_DATA. PnL depuis entry_px/exit_px."""
     coin = ep.get("coin")
     ts = _num(ep.get("ts_ms")) or 0.0
     latence_ms = _num(ep.get("latence_ms")) or 0.0
+    requested_notional = _num(notional_usd)
+    minimum_fill = _num(min_fill_ratio)
     eid = ep.get("episode_id") or hashlib.sha256(
         ("%s|%s|%s|%s" % (coin, ts, sens, horizon_ms)).encode()).hexdigest()[:16]
     base = {"episode_id": eid, "coin": coin, "sens": sens, "horizon_ms": horizon_ms,
-            "entry_ts": ts + latence_ms, "exit_ts": ts + latence_ms + horizon_ms, "modele": modele_exec}
+            "entry_ts": ts + latence_ms, "exit_ts": ts + latence_ms + horizon_ms, "modele": modele_exec,
+            "requested_notional_usd": requested_notional}
+    if requested_notional is None or requested_notional <= 0.0:
+        return {**base, "status": "UNMEASURABLE", "reason": "REQUESTED_NOTIONAL_INVALID", "net_bps": None}
+    if minimum_fill is None or not 0.0 < minimum_fill <= 1.0:
+        return {**base, "status": "UNMEASURABLE", "reason": "MIN_FILL_RATIO_INVALID", "net_bps": None}
     bid, ask = _bid_ask(ep)
     if bid is None:
-        return {**base, "status": "NO_DATA", "net_bps": None}
+        return {**base, "status": "NO_DATA", "reason": "ENTRY_BBO_INVALID", "net_bps": None}
     mid = (bid + ask) / 2.0
     maker = modele_exec != "taker"
     # ── ENTRÉE exécutable ──
@@ -145,29 +186,48 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     # si l'entrée exécute au VWAP, le coût de profondeur est DÉJÀ dans entry_px -> on ne le soustrait PAS une 2e fois.
     slippage_dans_prix = False
     cote_entree = (ep.get("asks") if sens > 0 else ep.get("bids")) if not maker else None
-    if cote_entree:
-        vp = vwap_profondeur(cote_entree, notional_usd)
-        if vp["vwap"]:
-            entry_px = vp["vwap"]
-            slippage_dans_prix = True
-        slippage_bps = 0.0 if slippage_dans_prix else (_num(ep.get("slippage_bps")) or 0.0)
+    if not maker:
+        if not cote_entree:
+            return {**base, "status": "UNMEASURABLE", "reason": "ENTRY_DEPTH_MISSING", "net_bps": None,
+                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0}
+        vp = vwap_profondeur(cote_entree, requested_notional)
+        if not vp["valid"]:
+            return {**base, "status": "UNMEASURABLE", "reason": vp["reason"], "net_bps": None,
+                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0}
+        available_fill_frac = float(vp["rempli_frac"])
+        if vp["vwap"] is None or available_fill_frac + 1e-12 < minimum_fill:
+            return {**base, "status": "NO_FILL", "reason": "BELOW_MIN_FILL_RATIO", "net_bps": None,
+                    "fill": 0.0, "available_fill_frac": available_fill_frac,
+                    "available_notional_usd": vp["filled_notional_usd"],
+                    "filled_notional_usd": 0.0, "filled_quantity": 0.0,
+                    "entry_px": vp["vwap"]}
+        entry_px = vp["vwap"]
+        frac = available_fill_frac
+        filled_notional = float(vp["filled_notional_usd"])
+        filled_quantity = float(vp["filled_quantity"])
+        slippage_dans_prix = True
+        slippage_bps = 0.0
     else:
-        slippage_bps = (_num(ep.get("slippage_bps")) or 0.0)
+        slippage_bps = _num(ep.get("slippage_bps")) or 0.0
     # ── SORTIE exécutable ──
     exit_px, src_exit = prix_exit_executable(ep, sens=sens, horizon_ms=horizon_ms)
     if exit_px is None:
-        return {**base, "status": src_exit if src_exit in ("UNMEASURABLE", "NO_DATA") else "UNMEASURABLE",
-                "net_bps": None, "entry_px": round(entry_px, 8)}
+        return {**base, "status": src_exit if src_exit == "NO_DATA" else "UNMEASURABLE",
+                "reason": src_exit, "net_bps": None, "entry_px": entry_px,
+                "fill": frac, "filled_notional_usd": filled_notional,
+                "filled_quantity": filled_quantity}
     # ── remplissage (maker probabiliste) ──
     if maker:
         from recherche_18h_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
         f = maker_risk_averse_fill if modele_exec == "maker_risk_averse" else maker_probabiliste_fill
         frac = float(f(_num(ep.get("queue_devant_sz")) or 0.0, _num(ep.get("vol_traversant_sz")) or 0.0))
-        if frac <= 0:
+        if not math.isfinite(frac) or frac < minimum_fill:
             return {**base, "status": "NO_FILL", "net_bps": None, "fill": 0.0,
-                    "entry_px": round(entry_px, 8), "exit_px": round(exit_px, 8)}
-    else:
-        frac = 1.0
+                    "reason": "BELOW_MIN_FILL_RATIO", "available_fill_frac": max(0.0, frac),
+                    "filled_notional_usd": 0.0, "filled_quantity": 0.0,
+                    "entry_px": entry_px, "exit_px": exit_px}
+        filled_notional = requested_notional * frac
+        filled_quantity = filled_notional / entry_px
     # ── PnL BRUT depuis les prix exécutables (le spread est DÉJÀ payé dans entry/exit) ──
     if sens > 0:
         gross_bps = (exit_px - entry_px) / entry_px * 1e4
@@ -184,11 +244,18 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     heures = horizon_ms / 3_600_000.0
     funding_bps = (abs(fbph) * heures) if fbph is not None else 0.0   # coût conservateur : on paie le funding
     spread_effectif_bps = (ask - bid) / mid * 1e4                     # transparence (déjà dans le prix)
-    net_bps = (gross_bps - fees_bps - slippage_bps - impact_bps - latence_bps - funding_bps) * frac
+    net_bps_filled = gross_bps - fees_bps - slippage_bps - impact_bps - latence_bps - funding_bps
+    net_bps = net_bps_filled * frac
     # exit reconstruit depuis fwd_mid ± demi-spread = APPROXIMATE -> ne peut PAS promouvoir une pépite.
     approximate = src_exit != "FWD_BOOK"
-    return {**base, "status": "OK", "entry_px": round(entry_px, 8), "exit_px": round(exit_px, 8),
-            "exit_source": src_exit, "approximate": approximate, "promotable": (not approximate),
+    quantity_verified = not maker
+    return {**base, "status": "OK", "entry_px": entry_px, "exit_px": exit_px,
+            "exit_source": src_exit, "approximate": approximate,
+            "promotable": (not approximate and quantity_verified),
+            "quantity_verified": quantity_verified,
+            "quantity_source": "L2_DEPTH" if quantity_verified else "MAKER_QUEUE_MODEL",
+            "filled_notional_usd": filled_notional, "filled_quantity": filled_quantity,
+            "net_bps_filled_notional": round(net_bps_filled, 4),
             "slippage_source": ("DANS_PRIX_VWAP" if slippage_dans_prix else "SEPARE"),
             "gross_bps": round(gross_bps, 4), "fees_bps": round(fees_bps, 4),
             "spread_bps": round(spread_effectif_bps, 4), "slippage_bps": round(slippage_bps, 4),
@@ -205,6 +272,7 @@ def evaluer_episodes(
     modele_exec: str = "taker",
     notional_usd: float = 100.0,
     profil: str = PROFIL_DEFAUT,
+    min_fill_ratio: float = 0.85,
     stop_event=None,
     progress_callback=None,
     progress_every: int = 8192,
@@ -231,6 +299,7 @@ def evaluer_episodes(
                 modele_exec=modele_exec,
                 notional_usd=notional_usd,
                 profil=profil,
+                min_fill_ratio=min_fill_ratio,
             )
         )
         maintenant = time.monotonic()

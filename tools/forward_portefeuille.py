@@ -15,11 +15,30 @@ simplement parce qu'un appel de campagne se termine. Produit un ledger d'événe
 from __future__ import annotations
 
 import json
+import inspect
+import math
 import os
 from pathlib import Path
 
 
-def _signaux(geles, corpus_fwd, *, filtrer, evaluer, max_par_candidat=None, stop_event=None):
+def _evaluer_avec_notionnel(evaluer, episode, *, sens, horizon_ms, notional_usd):
+    try:
+        parameters = inspect.signature(evaluer).parameters.values()
+        accepts_notional = any(
+            parameter.name == "notional_usd"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+    except (TypeError, ValueError):
+        accepts_notional = False
+    arguments = {"sens": sens, "horizon_ms": horizon_ms}
+    if accepts_notional:
+        arguments["notional_usd"] = notional_usd
+    return evaluer(episode, **arguments)
+
+
+def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
+             max_par_candidat=None, stop_event=None):
     """Construit les signaux EXÉCUTABLES et PROMOUVABLES (status OK + promotable + exit_source FWD_BOOK) pour
     tous les candidats figés. `max_par_candidat=None` -> aucune limite (FX-6). Un APPROXIMATE n'entre jamais."""
     sigs = []
@@ -29,12 +48,47 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, max_par_candidat=None, stop
         sub = filtrer(corpus_fwd, coin=c.get("coin"), regime=c.get("regime"))
         n = 0
         for ep in sub:
-            o = evaluer(ep, sens=c["direction"], horizon_ms=c["horizon_ms"])
+            o = _evaluer_avec_notionnel(
+                evaluer,
+                ep,
+                sens=c["direction"],
+                horizon_ms=c["horizon_ms"],
+                notional_usd=notional_usd,
+            )
             if o.get("status") != "OK" or not o.get("promotable") or o.get("exit_source") != "FWD_BOOK":
                 continue                                     # FX-6 : seuls les PROMOUVABLES (FWD_BOOK) tradent
+            if o.get("quantity_verified") is False:
+                continue
+            filled_notional = o.get("filled_notional_usd", notional_usd)
+            try:
+                filled_notional = float(filled_notional)
+                filled_quantity = (
+                    float(o["filled_quantity"])
+                    if o.get("filled_quantity") is not None
+                    else None
+                )
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(filled_notional) or filled_notional <= 0.0:
+                continue
+            if filled_quantity is not None and (not math.isfinite(filled_quantity) or filled_quantity <= 0.0):
+                continue
+            reported_request = o.get("requested_notional_usd")
+            if reported_request is not None:
+                try:
+                    request_value = float(reported_request)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(request_value) or not math.isclose(
+                    request_value, float(notional_usd), rel_tol=1e-9, abs_tol=1e-8
+                ):
+                    continue
             sigs.append({"trial_id": c["trial_id"], "coin": c["coin"], "sens": c["direction"],
                          "horizon_ms": c["horizon_ms"], "entry_ts": o["entry_ts"], "exit_ts": o["exit_ts"],
                          "entry_px": o["entry_px"], "exit_px": o["exit_px"],
+                         "filled_notional_usd": filled_notional,
+                         "filled_quantity": filled_quantity,
+                         "fill_fraction": o.get("fill", 1.0),
                          "couts": {"fees_bps": o.get("fees_bps"), "slippage_bps": o.get("slippage_bps"),
                                    "impact_bps": o.get("impact_bps"), "funding_bps": o.get("funding_bps"),
                                    "latency_bps": o.get("latency_bps")}})
@@ -102,6 +156,7 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
                 continue
 
     sigs = _signaux(geles, corpus_fwd, filtrer=filtrer, evaluer=evaluer,
+                    notional_usd=notional_par_trade,
                     max_par_candidat=max_par_candidat, stop_event=stop_event)
     n_ouverts = n_refuses = 0
 
@@ -121,8 +176,9 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
             break
         _fermer_du(s["entry_ts"])                            # libère le capital des positions arrivées à échéance
         pid = "%s:%s" % (s["trial_id"], s["entry_ts"])
-        r = pf.ouvrir(pid, coin=s["coin"], sens=s["sens"], notional=notional_par_trade,
-                      prix=s["entry_px"], ts_ms=s["entry_ts"], couts=s["couts"])
+        r = pf.ouvrir(pid, coin=s["coin"], sens=s["sens"], notional=s["filled_notional_usd"],
+                      prix=s["entry_px"], ts_ms=s["entry_ts"], couts=s["couts"],
+                      filled_quantity=s["filled_quantity"])
         if r.get("refus"):
             n_refuses += 1
         else:

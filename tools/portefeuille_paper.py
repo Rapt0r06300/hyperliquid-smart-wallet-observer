@@ -52,11 +52,19 @@ class PortefeuillePaper:
 
     # ── cycle de vie ──
     def ouvrir(self, position_id: str, *, coin: str, sens: int, notional: float, prix: float,
-               ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+               ts_ms: float = 0.0, couts: dict | None = None,
+               filled_quantity: float | None = None) -> dict:
         if position_id in self.positions:
             return {"refus": "POSITION_EXISTE", "position_id": position_id}
         if not math.isfinite(float(notional)) or notional <= 0 or not math.isfinite(float(prix)) or prix <= 0:
             return {"refus": "TAILLE_OU_PRIX_INVALIDE", "position_id": position_id}
+        quantity = float(notional) / float(prix) if filled_quantity is None else float(filled_quantity)
+        if (
+            not math.isfinite(quantity)
+            or quantity <= 0.0
+            or not math.isclose(quantity * float(prix), float(notional), rel_tol=1e-8, abs_tol=1e-8)
+        ):
+            return {"refus": "FILL_QUANTITY_INCOHERENT", "position_id": position_id}
         marge = self._marge(notional)
         cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:                    # capital PARTAGÉ : pas d'ouverture au-delà du cash
@@ -66,24 +74,30 @@ class PortefeuillePaper:
         self.realized -= cout                                   # les coûts d'ouverture pèsent sur le réalisé
         self.positions[position_id] = {"position_id": position_id, "coin": coin, "sens": int(sens),
                                        "notional": float(notional), "entry_px": float(prix),
-                                       "quantity": float(notional) / float(prix), "marge": marge}
+                                       "quantity": quantity, "marge": marge}
         self._marks[coin] = float(prix)
         return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix,
-                         cout_usd=cout, ts_ms=ts_ms)
+                         quantity=quantity, cout_usd=cout, ts_ms=ts_ms)
 
     def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0,
-                couts: dict | None = None) -> dict:
+                couts: dict | None = None, filled_quantity: float | None = None) -> dict:
         p = self.positions.get(position_id)
         if not p:
             return {"refus": "POSITION_ABSENTE", "position_id": position_id}
         if not math.isfinite(float(notional)) or notional <= 0 or not math.isfinite(float(prix)) or prix <= 0:
             return {"refus": "TAILLE_OU_PRIX_INVALIDE", "position_id": position_id}
+        quantite_ajoutee = float(notional) / float(prix) if filled_quantity is None else float(filled_quantity)
+        if (
+            not math.isfinite(quantite_ajoutee)
+            or quantite_ajoutee <= 0.0
+            or not math.isclose(quantite_ajoutee * float(prix), float(notional), rel_tol=1e-8, abs_tol=1e-8)
+        ):
+            return {"refus": "FILL_QUANTITY_INCOHERENT", "position_id": position_id}
         marge_sup = self._marge(notional)
         cout = _cost_usd(notional, couts)
         if marge_sup + cout > self.cash + 1e-9:
             return {"refus": "CAPITAL_INSUFFISANT"}
         # Le prix moyen est pondéré par les unités achetées, pas par les dollars.
-        quantite_ajoutee = float(notional) / float(prix)
         tot = p["notional"] + notional
         p["quantity"] = float(p["quantity"]) + quantite_ajoutee
         p["entry_px"] = tot / p["quantity"] if p["quantity"] else prix
@@ -94,7 +108,7 @@ class PortefeuillePaper:
         self.realized -= cout
         self._marks[p["coin"]] = float(prix)
         return self._evt("ADD", position_id, coin=p["coin"], sens=p["sens"], notional=notional, prix=prix,
-                         cout_usd=cout, ts_ms=ts_ms)
+                         quantity=quantite_ajoutee, cout_usd=cout, ts_ms=ts_ms)
 
     def _pnl_usd(self, p: dict, prix_sortie: float, notional: float) -> float:
         """PnL sur la fraction du coût de base portée par `notional`, en unités réelles."""
@@ -130,7 +144,7 @@ class PortefeuillePaper:
         self._marks[p["coin"]] = float(prix)
         type_evt = "CLOSE" if p["notional"] <= 1e-9 else "REDUCE"   # une réduction totale = CLOSE (ledger honnête)
         evt = self._evt(type_evt, position_id, coin=p["coin"], sens=p["sens"], notional=notional_reduit,
-                        prix=prix, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
+                        prix=prix, quantity=quantity_reduite, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
         if p["notional"] <= 1e-9:
             self.positions.pop(position_id, None)
         return evt

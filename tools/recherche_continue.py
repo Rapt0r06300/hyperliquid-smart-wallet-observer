@@ -800,7 +800,9 @@ def _suivi_candidats_live(rundir: Path, prets_live: list) -> dict:
         strict_dir, exp_dir = rundir / "global_portfolio", rundir / "experimental_portfolio"
         pf_strict = PG.PortefeuilleGlobal(strict_dir)
         pf_exp = PG.PortefeuilleGlobal(exp_dir, max_expo_coin_frac=1.0)   # budget/ledger/limites INDÉPENDANTS
-        _ev = lambda ep, sens, horizon_ms: MEP.evaluer_episode(ep, sens=sens, horizon_ms=horizon_ms)
+        _ev = lambda ep, sens, horizon_ms, notional_usd=100.0: MEP.evaluer_episode(
+            ep, sens=sens, horizon_ms=horizon_ms, notional_usd=notional_usd
+        )
         _passe = lambda corp, coin=None, regime=None: corp
         for c in reg.candidats():
             cid = c["candidate_id"]; meta = c.get("meta") or {}

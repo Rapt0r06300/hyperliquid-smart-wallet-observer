@@ -617,7 +617,9 @@ def phase_holdout_forward(rundir: Path, corpus_hold: list[dict], corpus_fwd: lis
         pf_local = PortefeuillePaper(100.0, levier=3.0)       # LOCAL : diagnostic pré-forward, jamais le global
         pending_path = rundir / "ledger" / "pending_exits.json"
         sim = FPF.simuler(geles, corpus_fwd, filtrer=_filtrer_corpus,
-                          evaluer=lambda ep, sens, horizon_ms: MEP.evaluer_episode(ep, sens=sens, horizon_ms=horizon_ms),
+                          evaluer=lambda ep, sens, horizon_ms, notional_usd=100.0: MEP.evaluer_episode(
+                              ep, sens=sens, horizon_ms=horizon_ms, notional_usd=notional_usd
+                          ),
                           portefeuille=pf_local, pending_path=pending_path)
         if hasattr(sim["portefeuille"], "ecrire_ledger"):    # ledger de campagne (diagnostic), séparé du global
             sim["portefeuille"].ecrire_ledger(rundir / "ledger" / "forward_portfolio.jsonl")
