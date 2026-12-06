@@ -1,13 +1,13 @@
 {
-  "matrix_digest": "5a2e25c433ff8f4a317a5bc84de104410a60f21209149541a4511ddd95d0a3fd",
+  "matrix_digest": "5a4c97f0cbf688ae0b4c2dde83368f193a2aa2400f44b724bdcd66ec1a444b56",
   "policy": "FILE_PRESENT and registry.wired are not IMPORT_OK, COLLECTOR_ACTIVE, SOURCE_HEALTHY, REPLAY_COMPATIBLE or PNL_READY",
   "runtime_evidence": {
-    "github_run_id": "46556783952",
-    "github_sha": "758efbc222537714b96328ecf2aca32ff41a44b5",
+    "github_run_id": "47697472608",
+    "github_sha": "3583da2462ecd04619cc6c28fc7cdf23a4630e56",
     "paper_read_only": true,
     "path": "docs/source-capability-runtime.json",
     "real_execution": false,
-    "receipt_digest": "555599ec7244590b66bda9e72273161cb49938cde596579651897b04d7edc95c",
+    "receipt_digest": "25286654cf78322bf5673f0584bd12a41c7c5f18a00c216b04ba596a83ec37e1",
     "runner_kind": "github-hosted"
   },
   "schema_version": "alina.source_capability_matrix.v4",
@@ -135,7 +135,7 @@
             "src/hl_observer/backtesting/coffre_tranches.py",
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_copiability_entrees.py",
-            "src/hl_observer/backtesting/copy_vault_decouverte.py",
+            "src/hl_observer/backtesting/copy_vault_decouverte_causal_features.py",
             "src/hl_observer/backtesting/copy_vault_event_study.py",
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_funding_realise.py",
@@ -194,7 +194,7 @@
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_coffre_vers_labo.py",
             "src/hl_observer/backtesting/copy_vault_copiability_entrees.py",
-            "src/hl_observer/backtesting/copy_vault_decouverte.py",
+            "src/hl_observer/backtesting/copy_vault_decouverte_causal_features.py",
             "src/hl_observer/backtesting/copy_vault_event_study.py",
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_file_maker.py",
@@ -221,7 +221,6 @@
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_coffre_vers_labo.py",
             "src/hl_observer/backtesting/copy_vault_copiability_entrees.py",
-            "src/hl_observer/backtesting/copy_vault_decouverte.py",
             "src/hl_observer/backtesting/copy_vault_event_study.py",
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_file_maker.py",
@@ -229,7 +228,8 @@
             "src/hl_observer/backtesting/copy_vault_local_lab.py",
             "src/hl_observer/backtesting/copy_vault_order_intent.py",
             "src/hl_observer/backtesting/copy_vault_persistence.py",
-            "src/hl_observer/backtesting/copy_vault_protocol.py"
+            "src/hl_observer/backtesting/copy_vault_protocol.py",
+            "src/hl_observer/backtesting/copy_vault_replication_paper.py"
           ],
           "runtime_reason": "HYPERLIQUID_META_OK:235",
           "runtime_status": "HEALTHY",
@@ -244,7 +244,6 @@
             "src/hl_observer/backtesting/copy_vault_book_loader.py",
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_coffre_vers_labo.py",
-            "src/hl_observer/backtesting/copy_vault_decouverte.py",
             "src/hl_observer/backtesting/copy_vault_event_study.py",
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_file_maker.py",
@@ -256,7 +255,8 @@
             "src/hl_observer/backtesting/copy_vault_replication_paper.py",
             "src/hl_observer/backtesting/copy_vault_tier_local.py",
             "src/hl_observer/backtesting/copy_vault_v21_frozen.py",
-            "src/hl_observer/backtesting/cross_venue_v3_train.py"
+            "src/hl_observer/backtesting/cross_venue_v3_train.py",
+            "src/hl_observer/backtesting/cross_venue_v4_train.py"
           ],
           "runtime_reason": "HYPERLIQUID_META_OK:235",
           "runtime_status": "HEALTHY",
@@ -287,7 +287,7 @@
         "src/hl_observer/backtesting/copy_vault_causal_selection.py",
         "src/hl_observer/backtesting/copy_vault_coffre_vers_labo.py",
         "src/hl_observer/backtesting/copy_vault_copiability_entrees.py",
-        "src/hl_observer/backtesting/copy_vault_decouverte.py",
+        "src/hl_observer/backtesting/copy_vault_decouverte_causal_features.py",
         "src/hl_observer/backtesting/copy_vault_event_study.py",
         "src/hl_observer/backtesting/copy_vault_executable.py",
         "src/hl_observer/backtesting/copy_vault_file_maker.py",
@@ -349,9 +349,11 @@
         "src/hl_observer/collection/tick_dataset.py",
         "src/hl_observer/collection/trade_reconciliation.py",
         "src/hl_observer/collection/trades_recorder.py",
+        "src/hl_observer/collection/univers_comptant.py",
         "src/hl_observer/collection/univers_perps.py",
         "src/hl_observer/collection/userfills_live.py",
         "src/hl_observer/collection/vault_fills_backfill.py",
+        "src/hl_observer/collection/vault_ledger.py",
         "src/hl_observer/collection/vault_portfolio_history.py",
         "src/hl_observer/collection/weight_budgeter.py",
         "src/hl_observer/collection/ws_first_plan.py",
@@ -361,9 +363,7 @@
         "src/hl_observer/config/settings.py",
         "src/hl_observer/connectors/base.py",
         "src/hl_observer/connectors/hyperliquid_readonly.py",
-        "src/hl_observer/control_plane/campaign_adapters.py",
-        "src/hl_observer/control_plane/phase_state.py",
-        "src/hl_observer/control_plane/resumable_campaign.py"
+        "src/hl_observer/control_plane/campaign_adapters.py"
       ],
       "native_entrypoints": [
         "src/hl_observer/venues/hyperliquid.py",
@@ -379,7 +379,7 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
       "runtime_reason": "HYPERLIQUID_META_OK:235",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
@@ -410,7 +410,7 @@
             "src/hl_observer/data_sources/market_backfill.py",
             "src/hl_observer/datasets/archive_library.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -437,7 +437,7 @@
             "src/hl_observer/hyperliquid/rest_info_client.py",
             "src/hl_observer/ops/pre_run_cross_venue_466_545.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -464,7 +464,7 @@
             "src/hl_observer/datasets/archive_library.py",
             "src/hl_observer/datasets/catalog_profiler.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -491,7 +491,7 @@
             "src/hl_observer/markets/universal_registry.py",
             "src/hl_observer/ops/lab_alpha.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -518,7 +518,7 @@
             "src/hl_observer/ops/collecteur_registry.py",
             "src/hl_observer/ops/edge_decay.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -545,7 +545,7 @@
             "src/hl_observer/collection/tick_dataset.py",
             "src/hl_observer/collection/trade_reconciliation.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -572,7 +572,7 @@
             "src/hl_observer/collection/binance_market_context.py",
             "src/hl_observer/collection/hf_recorder_multiplex.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -599,7 +599,7 @@
             "src/hl_observer/collection/trade_reconciliation.py",
             "src/hl_observer/config/settings.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -626,7 +626,7 @@
             "src/hl_observer/control_plane/campaign_adapters.py",
             "src/hl_observer/control_plane/phase_controller.py"
           ],
-          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+          "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         }
@@ -746,8 +746,8 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
-      "runtime_reason": "BINANCE_WS_OBSERVED:bbo=21049:trades=475:l2_full=188:l2_partial=0:l2_exploitable=188",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "runtime_reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
       "venue": "binance"
@@ -773,7 +773,7 @@
             "src/hl_observer/research/run_factory.py",
             "src/hl_observer/venues/bybit.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -795,7 +795,7 @@
             "src/hl_observer/research/frontiere.py",
             "src/hl_observer/venues/bybit.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -807,6 +807,7 @@
             "src/hl_observer/collection/native_market_tape.py",
             "src/hl_observer/collection/native_venue_coordinator.py",
             "src/hl_observer/collection/native_venue_market.py",
+            "src/hl_observer/collection/native_venue_payloads.py",
             "src/hl_observer/collection/partitioned_tick_dataset.py",
             "src/hl_observer/config/settings.py",
             "src/hl_observer/control_plane/campaign_adapters.py",
@@ -819,10 +820,9 @@
             "src/hl_observer/ops/collecteur_registry.py",
             "src/hl_observer/ops/preuve_de_vie.py",
             "src/hl_observer/research/domaines.py",
-            "src/hl_observer/research/frontiere.py",
-            "src/hl_observer/research/multi_venue.py"
+            "src/hl_observer/research/frontiere.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -842,7 +842,7 @@
             "src/hl_observer/ops/lab_alpha.py",
             "src/hl_observer/research/domaines.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -866,7 +866,7 @@
             "src/hl_observer/ops/preuve_de_vie.py",
             "src/hl_observer/research/domaines.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -893,7 +893,7 @@
             "src/hl_observer/ops/lab_alpha.py",
             "src/hl_observer/research/domaines.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -920,7 +920,7 @@
             "src/hl_observer/ops/lab_alpha.py",
             "src/hl_observer/ops/preuve_de_vie.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -947,7 +947,7 @@
             "src/hl_observer/hyperliquid/rest_info_client.py",
             "src/hl_observer/ops/collecteur_registry.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -974,7 +974,7 @@
             "src/hl_observer/ops/lab_alpha.py",
             "src/hl_observer/research/domaines.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         }
@@ -988,6 +988,7 @@
         "src/hl_observer/collection/native_market_tape.py",
         "src/hl_observer/collection/native_venue_coordinator.py",
         "src/hl_observer/collection/native_venue_market.py",
+        "src/hl_observer/collection/native_venue_payloads.py",
         "src/hl_observer/collection/partitioned_tick_dataset.py",
         "src/hl_observer/collection/reconciliation.py",
         "src/hl_observer/collection/tick_dataset.py",
@@ -1039,8 +1040,8 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
-      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797834;channels=bbo:2188,l2:1602,trades:945",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
       "venue": "bybit"
@@ -1067,7 +1068,7 @@
             "src/hl_observer/research/run_factory.py",
             "src/hl_observer/venues/okx.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1087,7 +1088,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/venues/okx.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1102,6 +1103,7 @@
             "src/hl_observer/collection/native_market_tape.py",
             "src/hl_observer/collection/native_venue_coordinator.py",
             "src/hl_observer/collection/native_venue_market.py",
+            "src/hl_observer/collection/native_venue_payloads.py",
             "src/hl_observer/collection/okx_market_data.py",
             "src/hl_observer/collection/partitioned_tick_dataset.py",
             "src/hl_observer/config/settings.py",
@@ -1111,10 +1113,9 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/markets/venues/okx.py",
             "src/hl_observer/ops/collecteur_registry.py",
-            "src/hl_observer/ops/preuve_de_vie.py",
-            "src/hl_observer/research/multi_venue.py"
+            "src/hl_observer/ops/preuve_de_vie.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1130,7 +1131,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/ops/lab_alpha.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1152,7 +1153,7 @@
             "src/hl_observer/ops/preuve_de_vie.py",
             "src/hl_observer/venues/okx.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1179,7 +1180,7 @@
             "src/hl_observer/markets/venues/symbols.py",
             "src/hl_observer/ops/collecteur_registry.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1206,7 +1207,7 @@
             "src/hl_observer/datasets/strategy_data_contracts.py",
             "src/hl_observer/datasets/v2_export.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1233,7 +1234,7 @@
             "src/hl_observer/ops/preuve_de_vie.py",
             "src/hl_observer/research/multi_venue.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1260,7 +1261,7 @@
             "src/hl_observer/markets/venues/okx.py",
             "src/hl_observer/ops/collecteur_registry.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         }
@@ -1277,6 +1278,7 @@
         "src/hl_observer/collection/native_market_tape.py",
         "src/hl_observer/collection/native_venue_coordinator.py",
         "src/hl_observer/collection/native_venue_market.py",
+        "src/hl_observer/collection/native_venue_payloads.py",
         "src/hl_observer/collection/okx_market_data.py",
         "src/hl_observer/collection/partitioned_tick_dataset.py",
         "src/hl_observer/collection/reconciliation.py",
@@ -1320,8 +1322,8 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
-      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797833;channels=bbo:2675,l2:1568,trades:2245",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
       "venue": "okx"
@@ -1344,10 +1346,9 @@
             "src/hl_observer/collection/native_market_tape.py",
             "src/hl_observer/collection/native_venue_coordinator.py",
             "src/hl_observer/collection/native_venue_market.py",
-            "src/hl_observer/collection/okx_market_data.py",
-            "src/hl_observer/control_plane/campaign_adapters.py"
+            "src/hl_observer/collection/okx_market_data.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1374,7 +1375,7 @@
             "src/hl_observer/collection/forward_poll_fills.py",
             "src/hl_observer/collection/gate_market_data.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1401,7 +1402,7 @@
             "src/hl_observer/backtesting/cross_venue_v5_experiment.py",
             "src/hl_observer/backtesting/lead_lag_causal_autopsy.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1428,7 +1429,7 @@
             "src/hl_observer/backtesting/queue_model.py",
             "src/hl_observer/cli.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1455,7 +1456,7 @@
             "src/hl_observer/collection/gate_market_data.py",
             "src/hl_observer/collection/native_venue_coordinator.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1474,15 +1475,15 @@
             "src/hl_observer/backtesting/ab_flag_replay.py",
             "src/hl_observer/backtesting/backtest_live_parity.py",
             "src/hl_observer/backtesting/boucle_objectif_replay.py",
+            "src/hl_observer/backtesting/copy_vault_book_provenance.py",
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_closure_gate.py",
             "src/hl_observer/backtesting/copy_vault_evidence_inventory.py",
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_funding_realise.py",
-            "src/hl_observer/backtesting/copy_vault_local_lab.py",
-            "src/hl_observer/backtesting/copy_vault_protocol.py"
+            "src/hl_observer/backtesting/copy_vault_local_lab.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1509,7 +1510,7 @@
             "src/hl_observer/backtesting/copy_vault_funding_realise.py",
             "src/hl_observer/backtesting/copy_vault_generalization.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1536,7 +1537,7 @@
             "src/hl_observer/backtesting/copy_vault_executable.py",
             "src/hl_observer/backtesting/copy_vault_funding_realise.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1551,6 +1552,7 @@
             "src/hl_observer/backtest/runtime_parity.py",
             "src/hl_observer/backtesting/backtest_live_parity.py",
             "src/hl_observer/backtesting/copy_vault_accounting_controls.py",
+            "src/hl_observer/backtesting/copy_vault_book_provenance.py",
             "src/hl_observer/backtesting/copy_vault_causal_selection.py",
             "src/hl_observer/backtesting/copy_vault_closure_gate.py",
             "src/hl_observer/backtesting/copy_vault_copiability.py",
@@ -1560,10 +1562,9 @@
             "src/hl_observer/backtesting/copy_vault_generalization.py",
             "src/hl_observer/backtesting/copy_vault_local_lab.py",
             "src/hl_observer/backtesting/copy_vault_performance_contract.py",
-            "src/hl_observer/backtesting/copy_vault_preuve_journaliere.py",
-            "src/hl_observer/backtesting/copy_vault_protocol.py"
+            "src/hl_observer/backtesting/copy_vault_preuve_journaliere.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         }
@@ -1592,6 +1593,7 @@
         "src/hl_observer/backtesting/backtest_live_parity.py",
         "src/hl_observer/backtesting/boucle_objectif_replay.py",
         "src/hl_observer/backtesting/copy_vault_accounting_controls.py",
+        "src/hl_observer/backtesting/copy_vault_book_provenance.py",
         "src/hl_observer/backtesting/copy_vault_causal_selection.py",
         "src/hl_observer/backtesting/copy_vault_closure_gate.py",
         "src/hl_observer/backtesting/copy_vault_copiability.py",
@@ -1639,6 +1641,7 @@
         "src/hl_observer/backtesting/scenario_search.py",
         "src/hl_observer/backtesting/survival_gate.py",
         "src/hl_observer/backtesting/train_statistics.py",
+        "src/hl_observer/backtesting/train_statistics_numeric.py",
         "src/hl_observer/backtesting/validation_gates.py",
         "src/hl_observer/calibration/__init__.py",
         "src/hl_observer/calibration/emos.py",
@@ -1666,9 +1669,7 @@
         "src/hl_observer/collection/tick_dataset.py",
         "src/hl_observer/collection/trade_reconciliation.py",
         "src/hl_observer/config/frais_venues.py",
-        "src/hl_observer/config/runtime_flags.py",
-        "src/hl_observer/config/settings.py",
-        "src/hl_observer/control_plane/campaign_adapters.py"
+        "src/hl_observer/config/runtime_flags.py"
       ],
       "native_entrypoints": [
         "src/hl_observer/venues/gate.py"
@@ -1683,8 +1684,8 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
-      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797835;channels=bbo:2024,l2:1197,trades:592",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
       "venue": "gate"
@@ -1702,7 +1703,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/ops/collecteur_registry.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1718,7 +1719,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/venues/bitget.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1736,7 +1737,7 @@
             "src/hl_observer/ops/collecteur_registry.py",
             "src/hl_observer/venues/bitget.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1750,7 +1751,7 @@
             "src/hl_observer/datasets/couverture_donnees.py",
             "src/hl_observer/datasets/v2_export.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1765,7 +1766,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/ops/collecteur_registry.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1785,7 +1786,7 @@
             "src/hl_observer/venues/bitget.py",
             "src/hl_observer/venues/registre_venues.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1804,7 +1805,7 @@
             "src/hl_observer/datasets/v2_export.py",
             "src/hl_observer/venues/bitget.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1822,7 +1823,7 @@
             "src/hl_observer/ops/collecteur_registry.py",
             "src/hl_observer/venues/bitget.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         },
@@ -1842,7 +1843,7 @@
             "src/hl_observer/ops/collecteur_registry.py",
             "src/hl_observer/venues/bitget.py"
           ],
-          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+          "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
           "runtime_status": "HEALTHY",
           "status": "FILE_PRESENT"
         }
@@ -1881,8 +1882,8 @@
         "lead_lag",
         "cross_venue_dislocation"
       ],
-      "runtime_observed_at_utc": "2026-12-01T02:07:18.381087Z",
-      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796090797823;channels=bbo:2575,l2:1359,trades:294",
+      "runtime_observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "runtime_reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
       "runtime_status": "HEALTHY",
       "status": "FILE_PRESENT",
       "venue": "bitget"
