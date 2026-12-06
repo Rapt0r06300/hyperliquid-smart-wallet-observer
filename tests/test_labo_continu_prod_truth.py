@@ -86,7 +86,7 @@ def test_affected_windows_limit_actual_replay():
 # ─────────── 3) moteur exécutable ask→bid / bid→ask ───────────
 def test_taker_long_ask_to_bid():
     ep = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
-          "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
+          "asks": ((100.1, 1.0),), "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
     o = MEP.evaluer_episode(ep, sens=1, horizon_ms=1000)
     assert o["status"] == "OK" and o["entry_px"] == 100.1 and o["exit_px"] == 100.4   # long : entrée ASK, sortie BID
     # PnL brut = (bid_futur - ask)/ask, positif ici
@@ -95,7 +95,7 @@ def test_taker_long_ask_to_bid():
 
 def test_taker_short_bid_to_ask():
     ep = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
-          "fwd_bid": {1000: 99.4}, "fwd_ask": {1000: 99.6}}
+          "bids": ((99.9, 1.0),), "fwd_bid": {1000: 99.4}, "fwd_ask": {1000: 99.6}}
     o = MEP.evaluer_episode(ep, sens=-1, horizon_ms=1000)
     assert o["status"] == "OK" and o["entry_px"] == 99.9 and o["exit_px"] == 99.6    # short : entrée BID, sortie ASK
     assert abs(o["gross_bps"] - (99.9 - 99.6) / 99.9 * 1e4) < 1e-3                    # baisse -> short gagne
@@ -118,9 +118,12 @@ def test_no_fabricated_gate_metrics():
 
 # ─────────── 5) alignement par épisode : UNMEASURABLE garde son identité ───────────
 def test_episode_alignment_with_unmeasurable():
-    corpus = [{"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5}},
-              {"coin": "BTC", "ts_ms": 1, "bid": 99.9, "ask": 100.1, "fwd_mid": {}},          # pas de forward
-              {"coin": "BTC", "ts_ms": 2, "bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.2}}]
+    corpus = [{"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1, "asks": ((100.1, 1.0),),
+               "fwd_mid": {1000: 100.5}},
+              {"coin": "BTC", "ts_ms": 1, "bid": 99.9, "ask": 100.1, "asks": ((100.1, 1.0),),
+               "fwd_mid": {}},          # pas de forward
+              {"coin": "BTC", "ts_ms": 2, "bid": 99.9, "ask": 100.1, "asks": ((100.1, 1.0),),
+               "fwd_mid": {1000: 100.2}}]
     eps = MEP.evaluer_episodes(corpus, sens=1, horizon_ms=1000)
     assert len(eps) == len(corpus)                                # MÊME longueur : aucun filtrage silencieux
     assert eps[0]["status"] == "OK" and eps[1]["status"] == "UNMEASURABLE" and eps[2]["status"] == "OK"

@@ -166,13 +166,20 @@ class PortefeuilleGlobal:
 
     # ── cycle de vie ──
     def ouvrir(self, position_id: str, *, coin: str, sens: int, notional: float, prix: float,
-               ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+               ts_ms: float = 0.0, couts: dict | None = None,
+               filled_quantity: float | None = None) -> dict:
         if self._basis_unverified:
             return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         if position_id in self.positions:
             return {"refus": "POSITION_EXISTE"}
         if _positive_finite(notional) is None or _positive_finite(prix) is None:
             return {"refus": "TAILLE_OU_PRIX_INVALIDE"}
+        quantity = float(notional) / float(prix) if filled_quantity is None else _positive_finite(filled_quantity)
+        if (
+            quantity is None
+            or not math.isclose(quantity * float(prix), float(notional), rel_tol=1e-8, abs_tol=1e-8)
+        ):
+            return {"refus": "FILL_QUANTITY_INCOHERENT"}
         marge = self._marge(notional); cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:                  # capital PARTAGÉ : concurrence réelle
             return {"refus": "CAPITAL_INSUFFISANT", "cash": round(self.cash, 4)}
@@ -181,11 +188,13 @@ class PortefeuilleGlobal:
         self.cash -= (marge + cout); self.realized -= cout; self.frais_cumules += cout; self.turnover += abs(notional)
         self.positions[position_id] = {"position_id": position_id, "coin": coin, "sens": int(sens),
                                        "notional": float(notional), "entry_px": float(prix),
-                                       "quantity": float(notional) / float(prix)}
+                                       "quantity": quantity}
         self._marks[coin] = float(prix)
-        return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix, cout_usd=cout, ts_ms=ts_ms)
+        return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix,
+                         quantity=quantity, cout_usd=cout, ts_ms=ts_ms)
 
-    def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+    def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0,
+                couts: dict | None = None, filled_quantity: float | None = None) -> dict:
         if self._basis_unverified:
             return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         p = self.positions.get(position_id)
@@ -193,17 +202,23 @@ class PortefeuilleGlobal:
             return {"refus": "POSITION_ABSENTE"}
         if _positive_finite(notional) is None or _positive_finite(prix) is None:
             return {"refus": "TAILLE_OU_PRIX_INVALIDE"}
+        quantite_ajoutee = float(notional) / float(prix) if filled_quantity is None else _positive_finite(filled_quantity)
+        if (
+            quantite_ajoutee is None
+            or not math.isclose(quantite_ajoutee * float(prix), float(notional), rel_tol=1e-8, abs_tol=1e-8)
+        ):
+            return {"refus": "FILL_QUANTITY_INCOHERENT"}
         marge = self._marge(notional); cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:
             return {"refus": "CAPITAL_INSUFFISANT"}
-        quantite_ajoutee = float(notional) / float(prix)
         tot = p["notional"] + notional
         p["quantity"] = float(p["quantity"]) + quantite_ajoutee
         p["entry_px"] = tot / p["quantity"] if p["quantity"] else prix
         p["notional"] = tot
         self.cash -= (marge + cout); self.realized -= cout; self.frais_cumules += cout; self.turnover += abs(notional)
         self._marks[p["coin"]] = float(prix)
-        return self._evt("ADD", position_id, coin=p["coin"], sens=p["sens"], notional=notional, prix=prix, cout_usd=cout, ts_ms=ts_ms)
+        return self._evt("ADD", position_id, coin=p["coin"], sens=p["sens"], notional=notional, prix=prix,
+                         quantity=quantite_ajoutee, cout_usd=cout, ts_ms=ts_ms)
 
     def _pnl(self, p, prix, notional):
         entry_px = float(p["entry_px"])
@@ -235,7 +250,8 @@ class PortefeuilleGlobal:
         close_position = p["notional"] <= 1e-9
         if close_position:
             self.positions.pop(position_id, None)
-        evt = self._evt(t, position_id, coin=p["coin"], sens=p["sens"], notional=nr, prix=prix, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
+        evt = self._evt(t, position_id, coin=p["coin"], sens=p["sens"], notional=nr, prix=prix,
+                        quantity=quantity_reduite, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
         return evt
 
     def fermer(self, position_id: str, *, prix: float, ts_ms: float = 0.0, couts: dict | None = None) -> dict:
