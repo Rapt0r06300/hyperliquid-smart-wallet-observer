@@ -90,3 +90,53 @@ def test_le_chargeur_lit_le_coffre_aux_bons_champs(tmp_path: Path) -> None:
     assert (m.bid[1], m.ask[1]) == (102.0, 102.5)
     assert list(m.t_tr) == [1_795_000_000_100] and m.cote[0] == -1 and abs(m.usd[0] - 200.4) < 1e-9
     assert "DOGE" not in marches
+
+
+def _coffre_melange(tmp_path: Path) -> list[tuple[int, float, float]]:
+    """Trois fragments micro_bbo qui se recouvrent, lus dans le désordre, avec des instants égaux : le pire cas."""
+    import json
+    import random
+
+    hasard = random.Random(11)
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    (coffre / "f").mkdir(parents=True)
+    lus: list[tuple[int, float, float]] = []
+    shards = []
+    for k in range(3):
+        lignes = []
+        for _ in range(400):
+            t = 1_795_000_000_000 + hasard.randrange(0, 60_000) // 7 * 7          # instants souvent égaux
+            b = round(100 + hasard.random(), 4)
+            lignes.append({"coin": "BTC", "exchange_ts_ms": t, "bid": b, "ask": b + 0.5})
+        lignes.sort(key=lambda x: x["exchange_ts_ms"]) if k == 1 else None       # un trié, deux en désordre
+        (coffre / "f" / f"b{k}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lignes), encoding="utf-8")
+        lus += [(x["exchange_ts_ms"], x["bid"], x["ask"]) for x in lignes]
+        shards.append({"famille": "micro_bbo", "coins": ["BTC"], "jours": ["2026-11-18"],
+                       "shard": f"runtime/coffre_certifie/f/b{k}.jsonl"})
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": shards}), encoding="utf-8")
+    return lus
+
+
+def test_reduire_par_paquets_donne_exactement_la_reduction_unique(tmp_path: Path) -> None:
+    """5/12/2026 (« le plus intelligent ») : la mémoire bornée ne change AUCUNE cotation gardée, même avec des fragments
+    qui se recouvrent, lus dans le désordre, et des instants égaux (le dernier lu l'emporte, comme avant)."""
+    lus = _coffre_melange(tmp_path)
+    t, b, a = P.derniere_de_chaque_seconde(*zip(*lus, strict=True))                # référence : tout, puis une réduction
+    for paquet in (1, 7, 50, 1_000_000):
+        m = P.charger(tmp_path, "2026-11-07", "2026-12-04", dire=lambda _t: None, compacter_tous=paquet)["BTC"]
+        assert list(m.t_cot) == list(t) and list(m.bid) == list(b) and list(m.ask) == list(a), paquet
+
+
+def test_la_lecture_attend_que_la_memoire_revienne_au_lieu_de_mourir(tmp_path: Path, monkeypatch) -> None:
+    import types
+
+    _coffre_melange(tmp_path)
+    libres = iter([1e9, 1e9, 9e9] + [9e9] * 100)
+    attentes: list[float] = []
+    import psutil
+
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=next(libres)))
+    monkeypatch.setattr(P.time, "sleep", lambda s: attentes.append(s))
+    dits: list[str] = []
+    m = P.charger(tmp_path, "2026-11-07", "2026-12-04", dire=dits.append)["BTC"]
+    assert attentes == [10, 10] and any("attend" in d for d in dits) and len(m.t_cot) > 0

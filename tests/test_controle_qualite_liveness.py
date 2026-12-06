@@ -111,5 +111,5 @@ def test_les_rubans_declares_viennent_du_depot_et_non_d_une_liste_tenue_a_la_mai
     assert len(rubans) >= 8, f"declaration suspecte : {len(rubans)} scripts"
     for script, paires in rubans.items():
         assert script.endswith(".py"), script
-        for dossier, fichier in paires:
+        for _dossier, fichier in paires:
             assert fichier and "*" not in fichier

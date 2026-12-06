@@ -95,7 +95,11 @@ jobs:
   restore-safety:
     name: Verify SAFE-only restore
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # This job checks the complete SAFE manifest (currently ~1.8M rows).
+    # The cancelled run processed about 680k rows in 15 minutes; linear
+    # extrapolation puts the preflight near 40 minutes, before test overhead.
+    # Keep a bounded 20-minute margin while remaining on GitHub-hosted runners.
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

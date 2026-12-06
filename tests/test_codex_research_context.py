@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 
 from hl_observer.research.process_memory import ProcessMemoryValidationError
-from hl_observer.research.research_context import _select_family, build_research_context
+from hl_observer.research.research_context import (
+    SEMANTIC_REQUIRED_SOURCE_INPUTS,
+    _select_family,
+    build_research_context,
+    fingerprint_semantic_inputs,
+    semantic_input_paths,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,6 +43,15 @@ def _install_head(root: Path, sha: str) -> None:
     (git_dir / "refs/heads").mkdir(parents=True)
     (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     (git_dir / "refs/heads/main").write_text(sha + "\n", encoding="utf-8")
+
+
+def _semantic_source_inputs(root: Path) -> tuple[dict[str, dict], dict[str, Path]]:
+    paths = semantic_input_paths(root)
+    for name in SEMANTIC_REQUIRED_SOURCE_INPUTS:
+        path = paths[name]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"source:{name}\n", encoding="utf-8")
+    return fingerprint_semantic_inputs(root, paths), paths
 
 
 def test_context_auto_selects_underworked_family_and_stays_compact(tmp_path):
@@ -149,6 +164,65 @@ def test_context_reports_only_fresh_valid_canonical_runtime_data_bbo_surface(tmp
 def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(tmp_path):
     sha = "3" * 40
     _install_head(tmp_path, sha)
+    source_inputs, _ = _semantic_source_inputs(tmp_path)
+    shortlist = tmp_path / "runtime/codex_research/SEMANTIC_SHORTLIST.json"
+    shortlist.parent.mkdir(parents=True, exist_ok=True)
+    shortlist.write_text('{"shortlist":[{"event":"leader-exit"}]}\n', encoding="utf-8")
+    shortlist_output = fingerprint_semantic_inputs(
+        tmp_path, {"shortlist": shortlist}
+    )["shortlist"]
+    status = tmp_path / "runtime/codex_research/SEMANTIC_DISCOVERY_STATUS.json"
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "head": sha,
+                "families": {
+                    "copy_vault": {
+                        "family": "copy_vault",
+                        "generated": 2000,
+                        "shortlisted": 12,
+                        "filtered_before_llm": 1988,
+                        "data_availability_status": "NOT_CHECKED",
+                        "physical_data_verified": False,
+                        "certifying": False,
+                        "source_inputs": source_inputs,
+                        "shortlist_output": shortlist_output,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    context = build_research_context(tmp_path, family="copy_vault")
+    assert context["trial_accounting"]["semantic_candidates_filtered_before_llm"] == 1988
+    assert context["semantic_discovery"]["available"] is True
+    assert context["semantic_discovery"]["data_availability_status"] == "NOT_CHECKED"
+    assert context["semantic_discovery"]["physical_data_verified"] is False
+    assert context["semantic_discovery"]["certifying"] is False
+    assert "raw_records" not in context
+    assert "raw_logs" not in context
+
+    status_payload = json.loads(status.read_text(encoding="utf-8"))
+    for field, value in (
+        ("data_availability_status", "VERIFIED"),
+        ("physical_data_verified", True),
+        ("certifying", True),
+    ):
+        tampered = json.loads(json.dumps(status_payload))
+        tampered["families"]["copy_vault"][field] = value
+        status.write_text(json.dumps(tampered), encoding="utf-8")
+        rejected = build_research_context(tmp_path, family="copy_vault")
+        assert rejected["semantic_discovery"]["available"] is False
+        assert rejected["semantic_discovery"]["data_availability_status"] == "UNKNOWN"
+
+
+def test_context_rejects_semantic_status_when_engine_source_fingerprint_is_stale(tmp_path):
+    sha = "6" * 40
+    _install_head(tmp_path, sha)
+    source_inputs, _ = _semantic_source_inputs(tmp_path)
+    source_inputs["semantic_engine"]["sha256"] = "0" * 64
     status = tmp_path / "runtime/codex_research/SEMANTIC_DISCOVERY_STATUS.json"
     status.parent.mkdir(parents=True)
     status.write_text(
@@ -162,17 +236,55 @@ def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(
                         "generated": 2000,
                         "shortlisted": 12,
                         "filtered_before_llm": 1988,
+                        "source_inputs": source_inputs,
                     }
                 },
             }
         ),
         encoding="utf-8",
     )
+
     context = build_research_context(tmp_path, family="copy_vault")
-    assert context["trial_accounting"]["semantic_candidates_filtered_before_llm"] == 1988
-    assert context["semantic_discovery"]["available"] is True
-    assert "raw_records" not in context
-    assert "raw_logs" not in context
+
+    assert context["semantic_discovery"]["available"] is False
+
+
+def test_context_rejects_semantic_status_when_shortlist_artifact_sha_is_stale(tmp_path):
+    sha = "7" * 40
+    _install_head(tmp_path, sha)
+    source_inputs, _ = _semantic_source_inputs(tmp_path)
+    shortlist = tmp_path / "runtime/codex_research/SEMANTIC_SHORTLIST.json"
+    shortlist.parent.mkdir(parents=True, exist_ok=True)
+    shortlist.write_text('{"shortlist":[{"event":"leader-exit"}]}\n', encoding="utf-8")
+    shortlist_output = fingerprint_semantic_inputs(
+        tmp_path, {"shortlist": shortlist}
+    )["shortlist"]
+    status = tmp_path / "runtime/codex_research/SEMANTIC_DISCOVERY_STATUS.json"
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "head": sha,
+                "families": {
+                    "copy_vault": {
+                        "family": "copy_vault",
+                        "generated": 20,
+                        "shortlisted": 1,
+                        "filtered_before_llm": 19,
+                        "source_inputs": source_inputs,
+                        "shortlist_output": shortlist_output,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    shortlist.write_text('{"shortlist":[]}\n', encoding="utf-8")
+
+    context = build_research_context(tmp_path, family="copy_vault")
+
+    assert context["semantic_discovery"]["available"] is False
 
 
 def test_context_rejects_semantic_status_from_another_head(tmp_path):

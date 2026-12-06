@@ -71,6 +71,38 @@ def resume(limite: int = 20) -> dict[str, Any]:
         }
 
 
+def instantane() -> tuple[dict[str, int], dict[str, str]]:
+    """Copie des compteurs (5/12/2026 : pour rapatrier ceux d'un processus de travail). Lecture seule."""
+    with _verrou:
+        return dict(_compteurs), dict(_derniers)
+
+
+def ecart(avant: tuple[dict[str, int], dict[str, str]]) -> tuple[list[tuple[str, int]], dict[str, str]]:
+    """Ce qui a été compté depuis ``avant``, dans l'ordre où les sites sont apparus."""
+    compteurs_avant, _ = avant
+    with _verrou:
+        nouveaux = [(s, n - compteurs_avant.get(s, 0)) for s, n in _compteurs.items() if n > compteurs_avant.get(s, 0)]
+        return nouveaux, {s: _derniers[s] for s, _ in nouveaux if s in _derniers}
+
+
+def fusionner(delta: tuple[list[tuple[str, int]], dict[str, str]]) -> None:
+    """Ajoute ce qu'un autre processus a compté, avec la même règle que ``noter`` (plafond de sites compris)."""
+    try:
+        comptes, derniers = delta
+        with _verrou:
+            for site, n in comptes:
+                if site in _compteurs:
+                    _compteurs[site] += int(n)
+                elif len(_compteurs) < MAX_SITES:
+                    _compteurs[site] = int(n)
+                else:
+                    continue
+                if derniers.get(site):
+                    _derniers[site] = derniers[site]
+    except Exception:  # noqa: BLE001 — un compteur d'echecs ne doit JAMAIS faire tomber le code
+        return
+
+
 def reinitialiser() -> None:
     """Remet les compteurs à zéro (tests, ou nouvelle session)."""
     with _verrou:
@@ -78,4 +110,4 @@ def reinitialiser() -> None:
         _derniers.clear()
 
 
-__all__ = ["noter", "resume", "reinitialiser", "MAX_SITES"]
+__all__ = ["noter", "resume", "reinitialiser", "instantane", "ecart", "fusionner", "MAX_SITES"]

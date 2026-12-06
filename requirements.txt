@@ -16,6 +16,9 @@ httpx>=0.27,<1
 # qui tourne. `tools/diagnostic_lanceur.py` denoncait deja ce pin perime. Mesure :
 # `extra_headers` (retire en 14+) levait TypeError dans le collecteur Gate.
 websockets>=17,<18
+# Python 3.11–3.13 n'embarque pas compression.zstd ; nécessaire aux lecteurs
+# et conversions du coffre qui utilisent le format Zstandard sans perte.
+zstandard>=0.25,<1; python_version < "3.14"
 
 # CCXT reste disponible uniquement via l'extra discovery de pyproject.toml.
 # Il expose des API d'ordre et ne doit jamais entrer dans l'installation

@@ -1,0 +1,109 @@
+"""Carnets des heures où la collecte était coupée, depuis CryptoHFTData, sans clé (5/12/2026) — Florent : « Il faudra
+que rattrapage répare tout », « Quand je lance le certificateur », « Tu as tous les droits »."""
+from __future__ import annotations
+
+import io
+import json
+import sys
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+for _c in (RACINE / "src", RACINE / "tools"):
+    if str(_c) not in sys.path:
+        sys.path.insert(0, str(_c))
+
+import carnets_externes as CE  # noqa: E402
+
+JOUR_S = 86_400
+H0 = 1_796_000_400                 # 2026-12-01 ≈ 01:00 UTC (multiple de 3600)
+NOW_MS = (H0 + 3 * JOUR_S) * 1000
+
+
+def _catalogue(racine: Path, symboles: list[str]) -> None:
+    p = racine / CE.CATALOGUE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"marches": {CE.MARCHE: {CE.TYPE: symboles}}}), encoding="utf-8")
+
+
+def _parquet() -> bytes:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    sortie = io.BytesIO()
+    pq.write_table(pa.table({"event_time": [1, 1], "side": ["bid", "ask"], "price": ["1.0", "1.1"],
+                             "quantity": ["2", "3"]}), sortie)
+    return sortie.getvalue()
+
+
+def _carte(trous: list[list[int]], coins: list[str]) -> dict:
+    return {"familles": {"bbo": {"nature": "CONTINUE", "trous_s": trous, "coins_noms": coins},
+                         "book_l2": {"nature": "CONTINUE", "trous_s": trous, "coins_noms": coins}}}
+
+
+def test_seules_les_heures_ou_la_collecte_etait_coupee_sont_demandees() -> None:
+    symboles = {"kpepe": "KPEPE", "btc": "BTC"}
+    carte = _carte([[H0 + 100, H0 + 3600 + 5]], ["kPEPE", "BTC", "XYZ_INCONNU"])
+    voulues = CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles=symboles)
+    assert len(voulues) == 4, "2 heures touchées × 2 coins connus du site ; bbo et book_l2 ne doublent rien"
+    assert voulues[0][1] > voulues[-1][1], "les plus récentes d'abord"
+    assert {v[2] for v in voulues} == {"KPEPE", "BTC"}, "nom du SITE (KPEPE), jamais une invention de casse"
+    aujourd_hui = (NOW_MS // 86_400_000) * 86_400
+    assert CE.heures_a_chercher(_carte([[aujourd_hui + 10, aujourd_hui + 20]], ["BTC"]), now_ms=NOW_MS,
+                                symboles=symboles) == [], "le site n'archive pas encore aujourd'hui"
+    assert CE.heures_a_chercher(_carte([[1_700_000_000, 1_700_000_100]], ["BTC"]), now_ms=NOW_MS,
+                                symboles=symboles) == [], "avant le 29/09/2025 : le site n'a rien"
+    incomplete = _carte([[H0, H0 + 10]], ["BTC"])
+    incomplete["familles_incompletes"] = ["bbo", "book_l2"]
+    assert CE.heures_a_chercher(incomplete, now_ms=NOW_MS, symboles=symboles) == []
+
+
+def test_les_octets_du_site_sont_gardes_a_l_identique_sans_cle_et_reprise(tmp_path: Path) -> None:
+    _catalogue(tmp_path, ["BTC"])
+    octets, demandes = _parquet(), []
+
+    def telecharger(fichier: str):
+        demandes.append(fichier)
+        return None if "/02/" in fichier else octets
+
+    carte = _carte([[H0, H0 + 2 * 3600 - 1]], ["BTC"])
+    jour, h1 = CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles={"btc": "BTC"})[-1][:2]
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert bilan["COMBLE"] + bilan["SOURCE_VIDE"] == 2
+    p = CE.chemin(tmp_path, jour, h1, "BTC")
+    if bilan["COMBLE"]:
+        garde = next((tmp_path / CE.DOSSIER).rglob("*.parquet"))
+        assert garde.read_bytes() == octets, "octets du site, à l'identique"
+        (m,) = [json.loads(x) for x in (tmp_path / CE.MANIFESTE).read_text(encoding="utf-8").splitlines()]
+        assert m["avec_compte"] is False and len(m["sha256"]) == 64 and m["data_origin"] == "EXTERNAL_HISTORICAL"
+    assert p.parent.parent.parent.name == CE.TYPE
+    demandes.clear()
+    CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert demandes == [], "rapatrié ou absent chez le site : jamais redemandé"
+
+
+def test_un_refus_du_site_arrete_proprement_et_un_fichier_illisible_n_est_pas_garde(tmp_path: Path) -> None:
+    from collecter_cryptohftdata import Refus
+
+    _catalogue(tmp_path, ["BTC", "ETH"])
+    carte = _carte([[H0, H0 + 10]], ["BTC", "ETH"])
+
+    def refuse(_f):
+        raise Refus("HTTP 429")
+
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=refuse, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert bilan["arret"].startswith("REFUS_DU_SITE") and bilan["COMBLE"] == 0
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=lambda _f: b"pas du parquet", dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert bilan["ECHEC"] == 2 and not list((tmp_path / CE.DOSSIER).rglob("*.parquet")), "illisible : rien d'écrit"
+
+
+def test_le_rythme_sans_compte_est_respecte(tmp_path: Path) -> None:
+    _catalogue(tmp_path, ["A", "B", "C"])
+    carte = _carte([[H0, H0 + 10]], ["A", "B", "C"])
+    pauses = []
+    CE.executer(tmp_path, carte, budget_s=60, telecharger=lambda _f: None, dormir=pauses.append,
+                maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert len(pauses) == 2 and all(abs(p - CE.INTERVALLE_S) < 1e-9 for p in pauses), "60 fichiers par minute au plus"

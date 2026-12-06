@@ -107,6 +107,15 @@ def env_runtime_neutre(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def scellement_un_coeur_par_defaut(monkeypatch: pytest.MonkeyPatch, env_runtime_neutre: None) -> None:
+    """5/12/2026 — le Certificateur scelle sur plusieurs cœurs selon la mémoire et les cœurs DE LA MACHINE. Même règle
+    que ci-dessus : un test ne change pas de chemin selon la machine. Par défaut, le scellement d'origine (un cœur) ;
+    `tests/test_certification_parallele.py` active lui-même le parallèle et prouve qu'il rend EXACTEMENT le même coffre."""
+    monkeypatch.setenv("COFFRE_SANS_PARALLELE", "1")
+    monkeypatch.delenv("COFFRE_TRAVAILLEURS", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def isolate_test_logs_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_runtime_neutre: None
 ) -> None:

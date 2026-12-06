@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -70,9 +71,29 @@ def _lire_json(chemin: Path) -> dict:
 
 def _ecrire_atomique(chemin: Path, contenu: Any) -> None:
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    tmp = chemin.with_name(f"{chemin.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(contenu, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, chemin)
+    payload = json.dumps(contenu, ensure_ascii=False, indent=1)
+    fd, nom_temporaire = tempfile.mkstemp(prefix=f".{chemin.name}.", suffix=".tmp", dir=chemin.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as temporaire:
+            temporaire.write(payload)
+            temporaire.flush()
+            os.fsync(temporaire.fileno())
+        for tentative in range(8):
+            try:
+                os.replace(nom_temporaire, chemin)
+                break
+            except PermissionError:
+                if tentative == 7:
+                    raise
+                time.sleep(0.05 * (tentative + 1))
+    except BaseException:
+        # Une interruption avant os.replace laisse l'ancien état intact et ne
+        # doit pas accumuler de fichiers temporaires à chaque reprise.
+        try:
+            os.unlink(nom_temporaire)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def lire_registre(root: Path) -> list[dict]:

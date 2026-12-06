@@ -757,3 +757,43 @@ def test_un_lanceur_avec_python_portable_est_reconnu_comme_porte_outil():
     assert outils_demarres_par_les_lanceurs(
         {"BAD.cmd": 'py "%~dp0tools\\run_economic_objective_campaigns.py"\\n'}
     ) == []
+
+
+def test_le_certificateur_lance_via_variables_python_et_racine_est_une_porte():
+    """Le .cmd du certificateur passe l'interpréteur, ses options et la racine en variables."""
+    from hl_observer.audit.cablage import outils_demarres_par_les_lanceurs
+
+    lanceurs = {
+        "Certificateur Coffre Fort.cmd": (
+            'set "CV_ROOT=%~dp0"\\n'
+            'set "CV_PYTHON=%CV_ROOT%tools\\python\\python.exe"\\n'
+            'set "CV_PY_ARGS="\\n'
+            '"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\\sceller_coffre_local.py" --root "%CV_ROOT%."\\n'
+        )
+    }
+
+    assert outils_demarres_par_les_lanceurs(lanceurs) == ["tools/sceller_coffre_local.py"]
+
+
+def test_le_vrai_lanceur_certificateur_est_reconnu_et_branche_le_recensement():
+    """Le recensement du coffre doit être classé outil lancé, pas module mort/test-only."""
+    from hl_observer.audit.cablage import outils_demarres_par_les_lanceurs
+
+    root = Path(__file__).resolve().parents[1]
+    texte_cmd = (root / "Certificateur Coffre Fort.cmd").read_text(encoding="utf-8", errors="replace")
+    lanceurs = {"Certificateur Coffre Fort.cmd": texte_cmd}
+    outils = {
+        "tools/sceller_coffre_local.py": "from hl_observer.datasets import recensement_donnees\n",
+    }
+    fichiers = {
+        "src/hl_observer/__main__.py": "from hl_observer import cli\n",
+        "src/hl_observer/cli.py": "app = None\n",
+        "src/hl_observer/datasets/recensement_donnees.py": "SCHEMA = 'hypersmart.recensement_donnees.v2'\n",
+        "tests/test_recensement.py": "from hl_observer.datasets import recensement_donnees\n",
+    }
+
+    assert "tools/sceller_coffre_local.py" in outils_demarres_par_les_lanceurs(lanceurs)
+    verdict = auditer_les_modules(fichiers, lanceurs=lanceurs, outils=outils)
+    assert "hl_observer.datasets.recensement_donnees" in verdict.outilles
+    assert "hl_observer.datasets.recensement_donnees" not in verdict.testes_non_branches
+    assert "hl_observer.datasets.recensement_donnees" not in verdict.orphelins

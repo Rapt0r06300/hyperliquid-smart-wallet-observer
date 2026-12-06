@@ -17,6 +17,7 @@ from __future__ import annotations
 import bisect
 import glob
 import json
+import math
 import statistics
 import sys
 from collections import defaultdict
@@ -32,11 +33,16 @@ MIN_ECHANTILLON = 200            # en dessous : la bande est declaree NON MESURE
 
 
 def _ms(v):
+    if isinstance(v, bool):
+        return None
     try:
         x = float(v)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return None
-    return None if x <= 0 else (x * 1000.0 if x < 1e11 else x)
+    if not math.isfinite(x) or x <= 0:
+        return None
+    result = x * 1000.0 if x < 1e11 else x
+    return result if math.isfinite(result) else None
 
 
 def _lire(motif):
@@ -70,7 +76,7 @@ def main() -> int:
             p = float(mid)
         except (TypeError, ValueError):
             continue
-        if t and coin and p > 0:
+        if t is not None and coin and math.isfinite(p) and p > 0:
             chemins[coin].append((t, p))
     for c in chemins:
         chemins[c].sort()
@@ -85,9 +91,10 @@ def main() -> int:
         try:
             prix0 = float(c.get("current_mid") or 0.0)
             age = float(age)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             continue
-        if not coin or side not in {"LONG", "SHORT"} or not t0 or prix0 <= 0 or coin not in chemins:
+        if (not coin or side not in {"LONG", "SHORT"} or t0 is None or not math.isfinite(prix0)
+                or not math.isfinite(age) or age < 0 or prix0 <= 0 or coin not in chemins):
             continue
 
         serie = chemins[coin]
@@ -97,6 +104,8 @@ def main() -> int:
         prix1 = serie[i][1]
         sens = 1.0 if side == "LONG" else -1.0
         bps = (prix1 - prix0) / prix0 * 10_000.0 * sens        # dans le sens du leader
+        if not math.isfinite(bps):
+            continue
 
         for amin, amax in BANDES:
             if amin <= age < amax:

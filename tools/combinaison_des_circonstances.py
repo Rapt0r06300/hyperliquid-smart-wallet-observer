@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import statistics
@@ -31,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from hl_observer.datasets import flux_compresse as F
 
 RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
@@ -178,7 +181,6 @@ def construire(corpus: Path, dire: Callable[[str], None] = print) -> Path:
     """Chaque signal mesurable : indices au moment d'entrer + mouvement et coût réel à chaque durée. Aucun modèle."""
     import cases_fines_apres_signal as fines
     import derive_apres_signal as base
-    from compression import zstd
 
     # comme la mesure de fond : les tranches préparées sont dans <dossier du rejeu>/phase1
     signaux, compacts = base._lire_le_corpus(corpus / "phase1" if (corpus / "phase1").is_dir() else corpus, dire)
@@ -187,7 +189,7 @@ def construire(corpus: Path, dire: Callable[[str], None] = print) -> Path:
     sortie = corpus / DONNEES
     partiel = sortie.with_name(sortie.name + ".partiel")
     vide, gardes = base.CarnetsCompacts(), 0
-    with zstd.open(partiel, "wt", encoding="utf-8") as flux:
+    with io.TextIOWrapper(F.ouvrir_ecriture_zstd(partiel, niveau=3), encoding="utf-8") as flux:
         for (coin, signal_ms, direction, notionnel, leader, *reste), nombre in zip(signaux, consensus, strict=True):
             mesure = base.mesurer_un_signal(compacts.get(coin, vide), signal_ms, direction, horizons_ms=horizons_ms)
             if "refus" in mesure:

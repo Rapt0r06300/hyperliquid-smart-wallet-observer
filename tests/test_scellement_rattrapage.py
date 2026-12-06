@@ -488,7 +488,8 @@ def test_un_passage_qui_n_a_rien_servi_ne_declenche_pas_un_scellage_pour_rien():
 def test_le_certificateur_passe_bien_sans_scellement_au_rattrapage():
     """Le drapeau doit etre DANS le lanceur : un commentaire ne desactive rien."""
     texte = (RACINE / "Certificateur Coffre Fort.cmd").read_text(encoding="utf-8")
-    ligne = [l for l in texte.splitlines() if "rattrapage_complet.py" in l and "--budget-s" in l]
+    # 5/12/2026 : l'étape 1 passe --jusqu-au-bout au lieu d'un --budget-s (passe complète, sans coupure)
+    ligne = [l for l in texte.splitlines() if "rattrapage_complet.py" in l and "--jusqu-au-bout" in l]
     assert len(ligne) == 1 and "--sans-scellement" in ligne[0], (
         f"ligne de l'etape 1 : {ligne}")
 

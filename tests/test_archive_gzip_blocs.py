@@ -148,7 +148,7 @@ def test_aiguillage_garde_un_statut_vivant_pendant_toute_la_compression(tmp_path
     statuts = []
     monkeypatch.setattr(S, "_ecrire_statut", lambda root, **champs: statuts.append(dict(champs)))
     monkeypatch.setattr(S, "_extraire_compression", lambda args: (args, "compresser-seulement", 10.0))
-    def compresser(root, *, age_min_s, progression_cb):
+    def compresser(root, *, age_min_s, progression_cb, travailleurs=3):  # 6/12 : nombre de processus transmis
         progression_cb({"stage": "COMPRESSION_SCAN", "compression_scannes": 4,
                          "compression_candidats": 1, "compression_octets_total": 1000})
         assert statuts[-1]["active"] is True and statuts[-1]["termine"] is False

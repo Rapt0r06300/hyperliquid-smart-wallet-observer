@@ -92,7 +92,9 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # `--plan` lit les manifestes et affiche le reste a faire, SANS reseau ni ecriture (verrouille par
     # tests/test_coffre_donnees_externes.py::test_le_plan_n_ecrit_rien) : categorie `sur`.
     ("COFFRE_EXTERNE_plan",   "COFFRE_DONNEES_EXTERNES.cmd",       ["--plan"],    90,   "sur"),
-    ("COFFRE_EXTERNE",        "COFFRE_DONNEES_EXTERNES.cmd",       [],          3600,   "lourd"),
+    # 5/12/2026 — sans argument, COFFRE_DONNEES_EXTERNES renvoie vers le Certificateur (« lancé via le certificateur ») :
+    # c'est une passe COMPLÈTE, qui peut durer des heures et publie le code : `danger`, jamais lancée par le harnais.
+    ("COFFRE_EXTERNE",        "COFFRE_DONNEES_EXTERNES.cmd",       [],             0,   "danger"),
     # 30/11/2026 — TELECHARGER_TOUT_CRYPTOHFTDATA : `--plan --hors-ligne` relit le catalogue enregistre, sans reseau, sans
     # cle, sans rien telecharger : `sur`. Le telechargement lui-meme (cle de Florent, des centaines de Go) : `danger`.
     ("CRYPTOHFTDATA_plan",    "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd", ["--plan", "--hors-ligne"], 120, "sur"),

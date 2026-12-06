@@ -230,9 +230,14 @@ def test_la_consigne_donne_des_classements_et_le_bilan_de_ses_propositions_passe
                   {"proposition": {"horizon_ms": 30_000, "stop_loss_bps": 30.0}, "verdict": "mauvaise"}]
     messages = cerveau.textes.consigne_pour_l_ia(lecons, ("horizon_ms", "stop_loss_bps"), DOMAINES, historique, combien=6)
     texte = messages[-1]["content"]
+    systeme = messages[0]["content"]
     assert "3600000 > 1800000 > 900000 > 300000 > 30000" in texte, "les durees, de la meilleure a la pire"
     assert "bonne" in texte and "mauvaise" in texte and "6" in texte
     assert "-4" not in texte and "-20" not in texte, "aucun resultat chiffre a comparer"
+    assert "uniquement le laboratoire Copy-Vault" in systeme and "100 USD, levier x1" in systeme
+    assert "tu ne passes jamais d'ordre" in systeme and "ne peux jamais promouvoir" in systeme
+    assert "pas de gagner sur chaque trade" in systeme and "trades perdants sont normaux" in systeme
+    assert "résultat net par trade" in systeme and "le moins mauvais" in systeme
     schema = cerveau.textes.schema_des_propositions(("horizon_ms", "stop_loss_bps"), DOMAINES, combien=6)
     reglage = schema["properties"]["propositions"]["items"]
     assert reglage["properties"]["horizon_ms"]["enum"] == list(DOMAINES["horizon_ms"]) and reglage["required"] == ["horizon_ms", "stop_loss_bps"]

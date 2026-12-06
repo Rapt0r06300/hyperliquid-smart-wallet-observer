@@ -45,6 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     parseur.add_argument("--budget-s", type=float, default=2700.0, help="durée maximale de conversion (défaut 45 min)")
     parseur.add_argument("--niveau", type=int, default=Z.NIVEAU)
     parseur.add_argument("--fils", type=int, default=0, help="cœurs pour la compression (0 = un seul)")
+    # 5/12/2026 — Florent : « Je crois qu'il n'a rien compressé (attention pas de perte de données !!) », « Fais tout ».
+    # L'étape n'avait jamais tourné dans un passage (217 fragments sur 18 867 en zstd) : tout le coffre en un passage,
+    # le travail de chaque fragment réparti sur plusieurs fils, dans le budget CPU du Certificateur (6 cœurs, 60 %).
+    parseur.add_argument("--jusqu-au-bout", action="store_true", help="aucune limite de temps : tout le coffre éligible")
+    parseur.add_argument("--travailleurs", type=int, default=1,
+                         help="fils de conversion (fragments traités en même temps) ; > 1 seulement dans le budget CPU")
     parseur.add_argument("--audit", action="store_true", help="liste les lecteurs pas encore prêts, sans rien convertir")
     args = parseur.parse_args(argv)
     root = Path(args.root).resolve()
@@ -59,11 +65,23 @@ def main(argv: list[str] | None = None) -> int:
         return 3 if trouves else 0
 
     _priorite_basse()
+    travailleurs = max(1, int(args.travailleurs))
+    if travailleurs > 1:
+        try:
+            from hl_observer.ops import budget_cpu_certificateur as B
+
+            B.borner_ce_processus()            # 6 cœurs physiques, 60 % : la limite fixée par Florent pour le Certificateur
+        except (ImportError, OSError) as exc:
+            print(f"[INFO] budget CPU non posé ({type(exc).__name__}) : conversion sur un seul fil.", flush=True)
+            travailleurs = 1
+    budget = None if args.jusqu_au_bout else args.budget_s
     debut = time.time()
-    print(f"Conversion zstd niveau {args.niveau}, budget {args.budget_s / 60:.0f} min ; "
-          "rien n'est retiré avant relecture identique et inscription dans l'index.", flush=True)
-    bilan = Z.convertir_le_coffre(root, budget_s=args.budget_s, niveau=args.niveau, fils=args.fils,
-                                  dire=lambda texte: print(texte, flush=True))
+    print(f"Conversion zstd niveau {args.niveau}, "
+          + ("jusqu'au bout" if budget is None else f"budget {budget / 60:.0f} min")
+          + f", {travailleurs} fil(s) ; rien n'est retiré avant relecture identique et inscription dans l'index.",
+          flush=True)
+    bilan = Z.convertir_le_coffre(root, budget_s=budget, niveau=args.niveau, fils=args.fils,
+                                  dire=lambda texte: print(texte, flush=True), travailleurs=travailleurs)
     bilan["duree_s"] = round(time.time() - debut, 1)
     rapport = root / RAPPORT
     rapport.parent.mkdir(parents=True, exist_ok=True)

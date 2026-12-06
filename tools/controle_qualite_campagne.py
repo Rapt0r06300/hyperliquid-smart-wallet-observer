@@ -107,7 +107,12 @@ def _rubans_par_script() -> dict[str, list[tuple[str, str]]]:
         return {}
     par_script: dict[str, list[tuple[str, str]]] = {}
     for flux in FLUX:
-        producteur = Path(str(getattr(flux, "producteur", ""))).name
+        # ``producteur`` peut inclure des options (ex. ``collecter_market_lane.py --comptant``).
+        # La clé de vie est le script réellement lancé, tandis que les options restent une
+        # propriété du flux et ne doivent pas empêcher de retrouver son collecteur.
+        commande = str(getattr(flux, "producteur", "")).strip()
+        executable = commande.split(maxsplit=1)[0] if commande else ""
+        producteur = Path(executable).name
         fichier = str(getattr(flux, "fichier", ""))
         dossier = str(getattr(flux, "dossier", ""))
         if producteur and fichier and "*" not in fichier:

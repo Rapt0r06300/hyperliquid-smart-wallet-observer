@@ -109,3 +109,6 @@ COMMIT_HYPERSMART.cmd
 !tests/test_no_private_key_signature_live_toggle.py
 runtime/research_lab/heartbeats/
 runtime/research_lab/micro_heartbeat.json
+
+# Dependances provisoires installees pour les validations locales.
+/.validation-*-dependency-*/

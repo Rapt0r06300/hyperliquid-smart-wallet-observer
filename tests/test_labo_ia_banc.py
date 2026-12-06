@@ -135,3 +135,54 @@ def test_adopter_ecrit_le_reglage_que_le_cerveau_relit(tmp_path: Path) -> None:
     contenu = json.loads(fichier.read_text(encoding="utf-8"))
     assert contenu["note"] == 0.795 and contenu["modele"] == "qwen3:8b" and contenu["mesure_le"]
     assert not list(fichier.parent.glob("*.tmp")), "écriture atomique : aucun fichier provisoire ne reste"
+
+def test_le_banc_mesure_le_modele_et_le_contexte_choisis_par_le_runtime(tmp_path: Path, monkeypatch) -> None:
+    import contextlib
+    import labo_cerveau as cerveau
+    import labo_ia_locale as ia
+    from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant
+
+    racine = tmp_path
+    espace = racine / "espace"
+    campagne = racine / "campagne"
+    campagne.mkdir()
+    etat = racine / "runtime" / "labo_autonome" / "ETAT.json"
+    etat.parent.mkdir(parents=True)
+    etat.write_text(json.dumps({"exploration": {"espace": str(espace)}}), encoding="utf-8")
+    appels: list[dict] = []
+
+    monkeypatch.setattr(cerveau, "moteur_du_labo", lambda: (DOMAINES, None))
+    monkeypatch.setattr(cerveau.juge, "campagne_de", lambda _espace, _racine: campagne)
+    monkeypatch.setattr(cerveau, "lire_la_campagne", lambda _path: [])
+    monkeypatch.setattr(cerveau, "_lecons", lambda _essais, _domaines: (LECONS, ["duree"]))
+    monkeypatch.setattr(cerveau, "noms_pour_l_ia", lambda _lecons, _domaines: ["duree"])
+    monkeypatch.setattr(cerveau, "meilleurs_essais", lambda *_args: [])
+    monkeypatch.setattr(cerveau, "domaines_utiles", lambda domaines: domaines)
+    monkeypatch.setattr(cerveau, "campagnes_du_passe", lambda *_args: [])
+    monkeypatch.setattr(apprenant, "profil_des_reglages", lambda *_args, **_kwargs: PROFIL)
+    monkeypatch.setattr(ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(ia, "meilleur_modele", lambda: "qwen3:14b")
+
+    @contextlib.contextmanager
+    def serveur(**_kwargs):
+        yield True
+
+    monkeypatch.setattr(ia, "serveur_a_la_demande", serveur)
+
+    def demander(*_args, **kwargs):
+        appels.append(kwargs)
+        return {"propositions": [{"duree": 120}], "idee": "hypothèse de test"}
+
+    monkeypatch.setattr(ia, "demander", demander)
+    monkeypatch.setattr(cerveau.textes, "consigne_pour_l_ia", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(cerveau.textes, "schema_des_propositions", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(cerveau, "propositions_valides", lambda reponse, *_args: (reponse["propositions"], 0))
+
+    assert banc.main(["--mesurer", "--root", str(racine), "--combien", "1"]) == 0
+    assert appels
+    assert all(appel.get("modele") == "qwen3:14b" for appel in appels)
+    assert all(appel.get("contexte") == ia.contexte_pour("qwen3:14b") for appel in appels)
+    rapports = list((racine / banc.SORTIE).glob("BANC_*.json"))
+    assert len(rapports) == 1
+    recu = json.loads(rapports[0].read_text(encoding="utf-8"))
+    assert recu["modele"] == "qwen3:14b" and recu["contexte"] == ia.contexte_pour("qwen3:14b")

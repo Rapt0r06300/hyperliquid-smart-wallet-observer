@@ -22,6 +22,21 @@ from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
 INDEX_COFFRE = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 
+
+def _windows_io_path(path: Path) -> Path:
+    """Use AlinaSync's canonical Windows extended-path conversion at I/O boundaries."""
+    try:
+        from tools.restore_alina import _windows_io_path as convert
+    except ModuleNotFoundError:
+        from restore_alina import _windows_io_path as convert
+    return convert(Path(path))
+
+
+def _identite_stat_fichier(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """Capture enough file metadata to detect a replacement or mutation during a read."""
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 class _AuditRegistreAlinaSync:
     """Reconcile every selected SAFE catalog row to AlinaSync's immutable shard registry.
 
@@ -95,9 +110,9 @@ class _AuditRegistreAlinaSync:
                 raise ValueError("compteurs SAFE absents ou invalides")
             # Reuse the exact canonical path sanitizer used by the restore writer.
             try:
-                from tools.restore_alina import _safe_component, _windows_io_path
+                from tools.restore_alina import _safe_component
             except ModuleNotFoundError:
-                from restore_alina import _safe_component, _windows_io_path
+                from restore_alina import _safe_component
 
             uri = database_path.resolve().as_uri() + "?mode=ro"
             connection = sqlite3.connect(uri, uri=True, timeout=1.0)

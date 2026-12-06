@@ -648,7 +648,10 @@ async def _boucle(args: argparse.Namespace) -> int:
         print(f"[l2-lane] reçu de santé final impossible ({type(exc).__name__}).", flush=True)
     if echecs:
         print(f"[l2-lane] {echecs} tâche(s) interrompue(s)", flush=True)
-    return 2 if echecs or not lane.emis else 0
+    # L'absence de frames est un état de couverture à diagnostiquer dans le reçu
+    # de santé, pas une erreur d'exécution du processus. Une lane peut rester
+    # silencieuse pendant sa fenêtre sans que son transport ou ses tâches aient échoué.
+    return 2 if echecs else 0
 
 
 def main(argv: list[str] | None = None) -> int:

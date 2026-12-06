@@ -236,14 +236,18 @@ def _rel(root: Path, chemin: Path) -> str:
     return chemin.relative_to(root).as_posix()
 
 
-def convertir_le_coffre(root: str | Path, *, budget_s: float, niveau: int = NIVEAU, fils: int = 0,
-                        age_min_s: float = AGE_MIN_S, dire: Callable[[str], None] | None = None) -> dict[str, Any]:
-    """Convertit en zstd les fragments gzip éligibles du coffre, dans la limite de ``budget_s`` secondes."""
+def convertir_le_coffre(root: str | Path, *, budget_s: float | None, niveau: int = NIVEAU, fils: int = 0,
+                        age_min_s: float = AGE_MIN_S, dire: Callable[[str], None] | None = None,
+                        travailleurs: int = 1) -> dict[str, Any]:
+    """Convertit en zstd les fragments gzip éligibles du coffre, dans la limite de ``budget_s`` secondes
+    (``None`` : jusqu'au bout). ``travailleurs`` > 1 : le travail propre à chaque fragment (lecture, compression,
+    relecture) est réparti sur autant de fils ; l'index et le retrait des gzip restent dans ce fil-ci, dans l'ordre."""
     from hl_observer.ops import verrou_pid
 
     root, dire = Path(root), dire or (lambda _texte: None)
     bilan: dict[str, Any] = {"statut": "", "convertis": 0, "octets_avant": 0, "octets_apres": 0, "restants": 0,
-                             "ecartes": Counter(), "repris": Counter(), "niveau": niveau, "lecteurs_pas_prets": 0}
+                             "ecartes": Counter(), "repris": Counter(), "niveau": niveau, "lecteurs_pas_prets": 0,
+                             "travailleurs": max(1, int(travailleurs))}
     pas_prets = lecteurs_pas_prets(root)
     if pas_prets:
         bilan.update(statut="REFUS_LECTEURS", lecteurs_pas_prets=len(pas_prets), exemples=pas_prets[:12])
@@ -253,7 +257,9 @@ def convertir_le_coffre(root: str | Path, *, budget_s: float, niveau: int = NIVE
         bilan.update(statut="VERROU_PRIS", explication=explication)
         return _bilan_lisible(bilan)
     try:
-        _convertir_sous_verrou(root, bilan, budget_s=budget_s, niveau=niveau, fils=fils, age_min_s=age_min_s, dire=dire)
+        _convertir_sous_verrou(root, bilan, budget_s=float("inf") if budget_s is None else float(budget_s),
+                               niveau=niveau, fils=fils, age_min_s=age_min_s, dire=dire,
+                               travailleurs=bilan["travailleurs"])
     finally:
         verrou_pid.rendre(root / VERROU)
     return _bilan_lisible(bilan)
@@ -265,8 +271,56 @@ def _bilan_lisible(bilan: dict[str, Any]) -> dict[str, Any]:
     return bilan
 
 
+def _preparer(root: Path, entree: dict[str, Any], *, inacheves: set[str], doublons: set[str], age_min_s: float,
+              niveau: int, fils: int) -> dict[str, Any]:
+    """Le travail propre à UN fragment (vérifications, conversion, relecture identique) ; rien n'est écrit dans
+    l'index ici et aucun gzip n'est retiré. Peut tourner dans un fil de travail : il ne touche qu'à SON fragment."""
+    source = root / str(entree["shard"])
+    destination = source.with_name(F.nom_sans_compression(source.name) + ".zst")
+    raison = None
+    if str(entree.get("batch_id") or "") in inacheves:
+        raison = "passage_inacheve"
+    elif source.name in doublons:
+        raison = "doublons_connus"
+    elif not source.is_file():
+        raison = "absent"
+    elif time.time() - source.stat().st_mtime < age_min_s:
+        raison = "trop_recent"
+    elif F._sha256_fichier(source) != entree.get("sha256"):
+        raison = "different_de_l_index"
+    if raison:
+        return {"ecarte": raison}
+    if destination.exists():
+        sha_contenu, lignes, octets = F._empreinte_du_contenu(source)
+        try:
+            identique = F.format_de(destination) == "zstd" and F._empreinte_du_contenu(destination) == (sha_contenu, lignes, octets)
+        except Exception:  # noqa: BLE001 - un zstd illisible n'est pas adopté, et rien n'est effacé
+            identique = False
+        if not identique:
+            return {"ecarte": "zstd_present_different",
+                    "message": f"   [!] {destination.name} existe déjà et diffère de {source.name} : ni adopté ni effacé."}
+        conversion = {"sha256_contenu": sha_contenu, "lignes": lignes, "octets_contenu": octets,
+                      "sha256_fichier_source": entree.get("sha256"), "octets_zstd": destination.stat().st_size,
+                      "sha256_fichier_zstd": F._sha256_fichier(destination), "niveau": None}
+        return {"conversion": conversion, "source": source, "destination": destination, "repris": "zstd_deja_ecrit_adopte"}
+    try:
+        conversion = F.convertir_en_zstd(source, destination, niveau=niveau, fils=fils)
+    except (F.ConversionNonIdentique, OSError, ValueError) as exc:
+        # Ce fragment seul est écarté ; convertir_en_zstd n'a rien laissé derrière lui, le gzip reste.
+        return {"ecarte": "conversion_echouee",
+                "message": f"   [!] {source.name} : conversion abandonnée ({type(exc).__name__}: {exc}) ; le gzip reste intact."}
+    if conversion["sha256_fichier_source"] != entree.get("sha256"):
+        destination.unlink(missing_ok=True)
+        return {"ecarte": "different_de_l_index"}
+    return {"conversion": conversion, "source": source, "destination": destination}
+
+
 def _convertir_sous_verrou(root: Path, bilan: dict[str, Any], *, budget_s: float, niveau: int, fils: int,
-                           age_min_s: float, dire: Callable[[str], None]) -> None:
+                           age_min_s: float, dire: Callable[[str], None], travailleurs: int = 1) -> None:
+    import functools
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
     debut = time.monotonic()
     index = _lire_json(root / INDEX)                     # relu SOUS le verrou : la dernière version
     if not isinstance(index, dict) or not isinstance(index.get("shards"), list):
@@ -296,71 +350,54 @@ def _convertir_sous_verrou(root: Path, bilan: dict[str, Any], *, budget_s: float
             bilan["repris"]["remplacant_abime_gzip_garde"] += 1
             dire(f"   [!] {original.name} : son remplaçant zstd est absent ou abîmé ; le gzip, seule copie intacte, est gardé.")
 
-    inacheves = _passages_inacheves(root)
-    doublons = _noms_des_doublons_connus(root)
     candidats = sorted((e for e in index["shards"] if isinstance(e, dict) and str(e.get("shard", "")).endswith(".jsonl.gz")),
                        key=lambda e: (str(e.get("batch_id") or ""), str(e.get("shard"))))
+    preparer = functools.partial(_preparer, root, inacheves=_passages_inacheves(root),
+                                 doublons=_noms_des_doublons_connus(root), age_min_s=age_min_s, niveau=niveau, fils=fils)
     en_attente: list[tuple[dict[str, Any], dict[str, Any], Path, dict[str, Any]]] = []
     derniere_inscription = time.monotonic()
     bilan["statut"] = "TERMINE"
-    for rang, entree in enumerate(candidats):
-        if time.monotonic() - debut >= budget_s:
-            bilan["statut"], bilan["restants"] = "BUDGET_ATTEINT", len(candidats) - rang
-            break
-        source = root / str(entree["shard"])
-        destination = source.with_name(F.nom_sans_compression(source.name) + ".zst")
-        raison = None
-        if str(entree.get("batch_id") or "") in inacheves:
-            raison = "passage_inacheve"
-        elif source.name in doublons:
-            raison = "doublons_connus"
-        elif not source.is_file():
-            raison = "absent"
-        elif time.time() - source.stat().st_mtime < age_min_s:
-            raison = "trop_recent"
-        elif F._sha256_fichier(source) != entree.get("sha256"):
-            raison = "different_de_l_index"
-        if raison:
-            bilan["ecartes"][raison] += 1
-            continue
-        if destination.exists():
-            sha_contenu, lignes, octets = F._empreinte_du_contenu(source)
-            try:
-                identique = F.format_de(destination) == "zstd" and F._empreinte_du_contenu(destination) == (sha_contenu, lignes, octets)
-            except Exception:  # noqa: BLE001 - un zstd illisible n'est pas adopté, et rien n'est effacé
-                identique = False
-            if not identique:
-                bilan["ecartes"]["zstd_present_different"] += 1
-                dire(f"   [!] {destination.name} existe déjà et diffère de {source.name} : ni adopté ni effacé.")
+    executeur = ThreadPoolExecutor(max_workers=travailleurs) if travailleurs > 1 else None
+    en_vol: deque = deque()
+    soumis = 0
+    try:
+        while soumis < len(candidats) or en_vol:
+            # garder au plus 2 fragments en vol par fil ; le budget se vérifie AVANT chaque nouveau fragment
+            while soumis < len(candidats) and len(en_vol) < (2 * travailleurs if executeur else 1):
+                if time.monotonic() - debut >= budget_s:
+                    bilan["statut"], bilan["restants"] = "BUDGET_ATTEINT", len(candidats) - soumis
+                    soumis = len(candidats)
+                    break
+                entree = candidats[soumis]
+                soumis += 1
+                en_vol.append((entree, executeur.submit(preparer, entree) if executeur else preparer(entree)))
+            if not en_vol:
+                break
+            entree, travail = en_vol.popleft()          # résultats pris DANS L'ORDRE des candidats
+            resultat = travail.result() if executeur else travail
+            if resultat.get("message"):
+                dire(resultat["message"])
+            if "ecarte" in resultat:
+                bilan["ecartes"][resultat["ecarte"]] += 1
                 continue
-            conversion = {"sha256_contenu": sha_contenu, "lignes": lignes, "octets_contenu": octets,
-                          "sha256_fichier_source": entree.get("sha256"), "octets_zstd": destination.stat().st_size,
-                          "sha256_fichier_zstd": F._sha256_fichier(destination), "niveau": None}
-            bilan["repris"]["zstd_deja_ecrit_adopte"] += 1
-        else:
-            try:
-                conversion = F.convertir_en_zstd(source, destination, niveau=niveau, fils=fils)
-            except (F.ConversionNonIdentique, OSError, ValueError) as exc:
-                # Ce fragment seul est écarté ; convertir_en_zstd n'a rien laissé derrière lui, le gzip reste.
-                bilan["ecartes"]["conversion_echouee"] += 1
-                dire(f"   [!] {source.name} : conversion abandonnée ({type(exc).__name__}: {exc}) ; le gzip reste intact.")
-                continue
-            if conversion["sha256_fichier_source"] != entree.get("sha256"):
-                destination.unlink(missing_ok=True)
-                bilan["ecartes"]["different_de_l_index"] += 1
-                continue
-        nouvelle = dict(entree)
-        nouvelle.update({"shard": _rel(root, destination), "sha256": conversion["sha256_fichier_zstd"],
-                         "octets": conversion["octets_zstd"],
-                         "compression": {"format": "zstd", "niveau": conversion.get("niveau"), "lot": lot,
-                                         "converti_le_ms": int(time.time() * 1000), "depuis": entree["shard"],
-                                         "sha256_depuis": entree.get("sha256"), "octets_depuis": entree.get("octets"),
-                                         "sha256_contenu": conversion["sha256_contenu"], "lignes": conversion["lignes"],
-                                         "octets_contenu": conversion["octets_contenu"]}})
-        en_attente.append((entree, nouvelle, source, conversion))
-        if len(en_attente) >= INSCRIRE_TOUS or time.monotonic() - derniere_inscription >= INSCRIRE_TOUTES_LES_S:
-            _inscrire(root, index, en_attente, lot, bilan, dire)
-            derniere_inscription = time.monotonic()
+            if resultat.get("repris"):
+                bilan["repris"][resultat["repris"]] += 1
+            conversion, source, destination = resultat["conversion"], resultat["source"], resultat["destination"]
+            nouvelle = dict(entree)
+            nouvelle.update({"shard": _rel(root, destination), "sha256": conversion["sha256_fichier_zstd"],
+                             "octets": conversion["octets_zstd"],
+                             "compression": {"format": "zstd", "niveau": conversion.get("niveau"), "lot": lot,
+                                             "converti_le_ms": int(time.time() * 1000), "depuis": entree["shard"],
+                                             "sha256_depuis": entree.get("sha256"), "octets_depuis": entree.get("octets"),
+                                             "sha256_contenu": conversion["sha256_contenu"], "lignes": conversion["lignes"],
+                                             "octets_contenu": conversion["octets_contenu"]}})
+            en_attente.append((entree, nouvelle, source, conversion))
+            if len(en_attente) >= INSCRIRE_TOUS or time.monotonic() - derniere_inscription >= INSCRIRE_TOUTES_LES_S:
+                _inscrire(root, index, en_attente, lot, bilan, dire)
+                derniere_inscription = time.monotonic()
+    finally:
+        if executeur is not None:
+            executeur.shutdown(wait=True)              # aucun fil ne reste derrière l'étape
     _inscrire(root, index, en_attente, lot, bilan, dire)
 
 

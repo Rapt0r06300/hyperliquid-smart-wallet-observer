@@ -39,7 +39,7 @@ APPEL_GUILLEMETS = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
-PREFIXES = ("%~dp0", "%ROOT%", "%CD%", "%~1", ".\\", "./")
+PREFIXES = ("%~dp0", "%CV_ROOT%", "%ROOT%", "%CD%", "%~1", ".\\", "./")
 
 
 def _lanceurs() -> list[Path]:
@@ -84,6 +84,12 @@ def test_aucun_lanceur_n_APPELLE_une_cible_absente():
             if not _cible_existe(brut):
                 manquantes.append(f"{lanceur.name} -> {brut}")
     assert not manquantes, "appel(s) vers une cible absente : " + "; ".join(manquantes)
+
+
+def test_la_racine_du_certificateur_resout_les_cibles_reelles_et_refuse_les_absentes():
+    assert _cible_existe("%CV_ROOT%ALINA_SYNC_COMPLETE.cmd")
+    assert _cible_existe("%CV_ROOT%POUSSER-GITHUB.cmd")
+    assert not _cible_existe("%CV_ROOT%ABSENT.cmd")
 
 
 def test_une_cible_citee_en_commentaire_n_est_PAS_un_appel():

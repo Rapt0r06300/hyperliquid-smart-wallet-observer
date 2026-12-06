@@ -153,6 +153,9 @@ call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" STEP safe-bridge
 set "BRIDGE_RC=!ERRORLEVEL!"
 call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" RESULT safe-bridge "copy_vault_safe_bridge.py" "!BRIDGE_RC!"
 if not "!BRIDGE_RC!"=="0" echo [INFO] Pont SAFE : rien d admissible a convertir (code !BRIDGE_RC!). Detail dans le journal.
+rem Une lane en echec signifie que la synchronisation globale est partielle, meme si le clone et le pont ont reussi.
+rem Code 6 : les donnees deja rapatriees restent utilisables apres certification, mais d autres sources manquent.
+if not "!LANE_FAILURES!"=="0" if "!RC!"=="0" set "RC=6"
 goto :sync_complete
 
 :primary_only
@@ -182,6 +185,10 @@ if not "!RC!"=="0" (
         echo         Cause : du CODE local non committe. AlinaSync ne l ecrase jamais,
         echo                 et ne fait ni reset ni stash : c est voulu.
         echo         Remede : lancer POUSSER-GITHUB.cmd, PUIS relancer AlinaSync.
+    ) else if "!RC!"=="6" (
+        echo [SYNCHRONISATION PARTIELLE] Une ou plusieurs lanes GitHub n ont pas ete rapatriees.
+        echo         Les fichiers deja recuperes ne deviennent exploitables qu apres certification.
+        echo         Detail des lanes : runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log
     ) else if "!RC!"=="-1073741510" (
         echo [INTERROMPU] AlinaSync a ete ARRETE, il n a pas echoue ^(0xC000013A^).
         echo         Cause : Ctrl+C, ou la fenetre a ete fermee pendant le travail.
@@ -201,12 +208,12 @@ if not "!RC!"=="0" (
     echo         Detail complet : runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log
     echo.
 )
-if "!RC!"=="0" (
-    if defined DEFAULT_SAFE_ARGS call :manual_certification_pending
-    if /I "!MODE!"=="--download-safe" call :manual_certification_pending
-    if /I "!MODE!"=="--all-safe" call :manual_certification_pending
-    if /I "!MODE!"=="--unpack-safe" call :manual_certification_pending
-)
+rem Une étape de téléchargement peut avoir récupéré des données même si une autre échoue.
+rem Le scan du coffre reste une action manuelle et ne transforme jamais l'échec en succès.
+if defined DEFAULT_SAFE_ARGS call :manual_certification_pending
+if /I "!MODE!"=="--download-safe" call :manual_certification_pending
+if /I "!MODE!"=="--all-safe" call :manual_certification_pending
+if /I "!MODE!"=="--unpack-safe" call :manual_certification_pending
 call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" EXIT completion "sync-complete" "!RC!"
 rem 23/11/2026 : ouvert d un double-clic, la fenetre se refermait AVANT qu on lise le resultat
 rem (signale comme << AlinaSync s est ferme sans raison >>). Meme convention que POUSSER-GITHUB.cmd.
@@ -215,8 +222,8 @@ endlocal & exit /b %RC%
 
 :manual_certification_pending
 echo.
-echo [ACTION MANUELLE] AlinaSync a termine. Lancez Certificateur Coffre Fort.cmd pour actualiser
-echo                  l'inventaire du coffre et rendre visibles au labo les donnees admissibles.
+echo [ACTION MANUELLE] Lancez Certificateur Coffre Fort.cmd pour rescanner les donnees locales
+echo                  et AlinaSync; seul un nouveau recu confirme la certification et la visibilite labo.
 echo                  Le certificateur ne sera pas demarre automatiquement.
 if /I "!MODE!"=="--download-safe" if not defined UNPACK_REQUESTED (
     echo [INFO] Telechargement seul : lancez aussi ALINA_SYNC_COMPLETE.cmd --unpack-safe avant le certificateur

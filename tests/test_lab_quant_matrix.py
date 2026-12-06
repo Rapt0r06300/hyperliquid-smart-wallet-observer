@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -15,11 +16,7 @@ MATRIX_PATH = ROOT / "docs/audit/LAB_QUANT_120_CHANTIERS.json"
 
 def _function_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    return {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+    return {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def _assert_exact_status_totals(rows: list[dict], totals: dict, allowed: set[str]) -> None:
@@ -44,20 +41,40 @@ def test_matrix_has_all_120_ordered_chantiers_and_exact_status_totals() -> None:
     _assert_exact_status_totals(matrix["additional_tasks"], matrix["additional_overall"], allowed)
 
 
+def test_matrix_has_no_machine_specific_absolute_paths() -> None:
+    matrix = json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
+    windows_absolute = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)")
+
+    def strings(value):
+        if isinstance(value, dict):
+            for child in value.values():
+                yield from strings(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from strings(child)
+        elif isinstance(value, str):
+            yield value
+
+    offending = [value for value in strings(matrix) if windows_absolute.search(value)]
+    assert not offending, f"Machine-specific absolute path in portable matrix: {offending[:5]}"
+    assert matrix["baseline"]["local_repository"] in {".", "<repository-root>"}
+
+
 def test_matrix_validator_rejects_a_stale_additional_status_count() -> None:
     matrix = json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
     matrix["additional_overall"]["NOT_STARTED"] += 1
 
     with pytest.raises(AssertionError):
-        _assert_exact_status_totals(matrix["additional_tasks"], matrix["additional_overall"],
-                                    set(matrix["status_legend"]))
+        _assert_exact_status_totals(
+            matrix["additional_tasks"], matrix["additional_overall"], set(matrix["status_legend"])
+        )
 
 
 def test_hyperlab_ci_runs_the_targeted_safety_and_research_regressions() -> None:
     workflow = (ROOT / ".github/workflows/hyperlab-ci.yml").read_text(encoding="utf-8")
-    suite = workflow.split("Non-régression matrice, PAPER et mesures Copy-Vault", 1)[1].split(
-        "Smoke E2E", 1
-    )[0]
+    suite = workflow.split("Non-régression matrice, PAPER et mesures Copy-Vault", 1)[1].split("Smoke E2E", 1)[
+        0
+    ]
     required = (
         "tests/test_lab_quant_matrix.py",
         "tests/test_copy_vault_research_planner.py",

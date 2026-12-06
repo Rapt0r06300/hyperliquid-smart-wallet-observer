@@ -291,11 +291,12 @@ def publication_epoch_receipt(rows: Sequence[Mapping[str, Any]], *, expected_epo
 def complete_segment_receipt(*, segment_complete: bool, partial_explicit: bool) -> dict[str, Any]:
     """Explicitly partial segments are never silently admitted to replay."""
 
-    valid = bool(segment_complete) and not bool(partial_explicit)
+    typed_flags = type(segment_complete) is bool and type(partial_explicit) is bool
+    valid = typed_flags and segment_complete and not partial_explicit
     return _base(
         "PROVEN" if valid else "REJECTED",
         verdict="REPLAY_SEGMENT_COMPLETE" if valid else "REPLAY_SEGMENT_PARTIAL",
-        segment_complete=bool(segment_complete),
+        segment_complete=segment_complete if type(segment_complete) is bool else None,
     )
 
 
@@ -349,11 +350,14 @@ def future_book_access_receipt(
 def engine_parity_receipt(*, fast_engine_hash: Any, precise_engine_hash: Any, input_hash: Any) -> dict[str, Any]:
     """A fast replay is admissible only when it is equivalent on frozen input."""
 
-    valid = bool(str(input_hash).strip()) and str(fast_engine_hash).strip() == str(precise_engine_hash).strip()
+    identities = (fast_engine_hash, precise_engine_hash, input_hash)
+    valid = all(isinstance(value, str) and bool(value.strip()) for value in identities)
+    if valid:
+        valid = fast_engine_hash.strip() == precise_engine_hash.strip()
     return _base(
         "PROVEN" if valid else "REJECTED",
         verdict="FAST_PRECISE_PARITY" if valid else "FAST_PRECISE_MISMATCH",
-        input_hash=str(input_hash) if valid else None,
+        input_hash=input_hash.strip() if valid else None,
     )
 
 

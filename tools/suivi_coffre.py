@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """SUIVI COFFRE — écran en lecture seule pour le Certificateur et RATTRAPAGE.
 
-Lit le statut du Certificateur, la progression atomique du rattrapage et le dernier
-rapport de couverture. Affiche les compteurs et chemins réellement observés; les
-ETA sont omises quand le total ou un débit fiable sont inconnus. Ne démarre ni
-n'arrête aucun processus. Appuyer sur q pour quitter.
+Lit le statut du Certificateur, la progression et le registre atomique des tâches
+de rattrapage, ainsi que le dernier rapport de couverture. Affiche les compteurs
+réellement observés; les ETA sont omises quand le total ou un débit fiable sont
+inconnus. Ne démarre ni n'arrête aucun processus. Appuyer sur q pour quitter.
 """
 from __future__ import annotations
 
@@ -16,13 +16,15 @@ import json
 import os
 import stat
 import time
-from collections import deque
+from collections import Counter, deque
+from functools import lru_cache
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
 STATUT = RACINE / "runtime" / "coffre_certifie" / "SUIVI_COFFRE.json"
 COUVERTURE = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 PROGRESSION_RATTRAPAGE = Path("runtime") / "data" / "rattrapage_progression.json"
+ETAT_TACHES_RATTRAPAGE = Path("runtime") / "data" / "rattrapage_trous_etat.json"
 PERIME_S = 20.0  # suivi sans battement; l'état du PID verrouillé prime sur cette ancienneté
 SORTIE_TACHE_PERIMEE_S = 15.0
 VERROU_CERTIFICATEUR = Path("runtime") / "data" / "coffre_certificateur.lock"
@@ -338,7 +340,139 @@ def lire_rattrapage_progression(racine: Path) -> dict | None:
     return progression
 
 
-def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float) -> list[str]:
+@lru_cache(maxsize=8)
+def _charger_resume_taches_rattrapage(chemin: str, mtime_ns: int, ctime_ns: int,
+                                      taille: int, inode: int) -> dict | None:
+    """Analyse une version immuable du registre; le cache est invalidé par tout remplacement."""
+    del mtime_ns, ctime_ns, taille, inode  # identité de cache, pas une preuve de fraîcheur scientifique
+    try:
+        registre = json.loads(Path(chemin).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    taches = registre.get("taches") if isinstance(registre, dict) else None
+    if not isinstance(taches, dict):
+        return None
+
+    statuts: Counter[str] = Counter()
+    derniere_tache: tuple[int, str, str] | None = None
+    for cle, ligne in taches.items():
+        if not isinstance(ligne, dict):
+            statuts["INCONNU"] += 1
+            continue
+        statut = ligne.get("statut")
+        statuts[statut if isinstance(statut, str) and statut else "INCONNU"] += 1
+        ms = ligne.get("ms")
+        if type(ms) is int and ms > 0 and (derniere_tache is None or ms > derniere_tache[0]):
+            derniere_tache = (ms, str(cle), str(statut or "INCONNU"))
+
+    return {
+        "taches_total": len(taches),
+        "statuts": dict(statuts),
+        "derniere_tache_ms": derniere_tache[0] if derniere_tache else None,
+        "derniere_tache": derniere_tache[1] if derniere_tache else None,
+        "dernier_statut": derniere_tache[2] if derniere_tache else None,
+    }
+
+
+def _processus_rattrapage_vivant(racine: Path, pid: object) -> bool:
+    """Confirme uniquement le PID dont la ligne de commande désigne ce dépôt précis."""
+    if type(pid) is not int or pid <= 0:
+        return False
+    attendu = str(Path(racine).resolve() / "tools" / "rattrapage_complet.py").replace("/", "\\").casefold()
+    try:
+        import psutil
+
+        commande = psutil.Process(pid).cmdline()
+    except Exception:  # noqa: BLE001 - incertitude sur le processus = non confirmé
+        return False
+    return any(str(argument).strip('"').replace("/", "\\").casefold() == attendu
+               for argument in commande)
+
+
+def lire_etat_taches_rattrapage(racine: Path, *, pid_rattrapage: object = None) -> dict | None:
+    """Lit le registre de tâches atomique et confirme le PID par son chemin de script exact.
+
+    Ce registre décrit les résultats du rattrapage; il n'atteste jamais SAFE ni une certification.
+    Le décodage JSON est mis en cache jusqu'au prochain changement de métadonnées du fichier.
+    """
+    chemin = Path(racine) / ETAT_TACHES_RATTRAPAGE
+    try:
+        info = chemin.lstat()
+        processus_confirme = _processus_rattrapage_vivant(racine, pid_rattrapage)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return None
+        if info.st_size > 32 * 1024 * 1024:
+            return {"illisible": "TAILLE_MAXIMALE", "taille_octets": info.st_size,
+                    "pid": pid_rattrapage, "processus_confirme": processus_confirme}
+        resume = _charger_resume_taches_rattrapage(
+            str(chemin), info.st_mtime_ns, info.st_ctime_ns, info.st_size,
+            int(getattr(info, "st_ino", 0)),
+        )
+    except FileNotFoundError:
+        # Le long audit démarre avant l'inventaire des tâches : le registre peut ne pas
+        # exister alors que le PID confirmé, enregistré dans le battement, vit toujours.
+        processus_confirme = _processus_rattrapage_vivant(racine, pid_rattrapage)
+        if processus_confirme:
+            return {"registre_absent": True, "pid": pid_rattrapage,
+                    "processus_confirme": True}
+        return None
+    except OSError:
+        return None
+    if resume is None:
+        return {"illisible": "REGISTRE_INVALIDE", "pid": pid_rattrapage,
+                "processus_confirme": processus_confirme}
+    return {**resume, "pid": pid_rattrapage, "processus_confirme": processus_confirme}
+
+
+def lignes_etat_taches_rattrapage(etat: dict | None, maintenant_ms: float) -> list[str]:
+    """Expose les écritures de tâches réellement persistées, sans les confondre avec des reçus SAFE."""
+    if not isinstance(etat, dict):
+        return []
+    if etat.get("registre_absent") is True:
+        if etat.get("processus_confirme") is True:
+            return [
+                "  Registre rattrapage : pas encore créé ; processus de ce dépôt vérifié vivant",
+                "  Aucun résultat de tâche enregistré ; activité métier non prouvée pour l'instant",
+            ]
+        return ["  Registre rattrapage : absent ; processus actif non confirmé"]
+    if etat.get("illisible") == "TAILLE_MAXIMALE":
+        statut_processus = ("processus actif vérifié" if etat.get("processus_confirme") is True
+                            else "processus actif non confirmé")
+        return [
+            f"  Registre rattrapage : {statut_processus} ; fichier trop volumineux "
+            f"pour le suivi ({_fmt_volume(etat.get('taille_octets', 0))})",
+            "  Les statuts détaillés ne sont pas disponibles ; aucun pourcentage/ETA inventé.",
+        ]
+    if etat.get("illisible") == "REGISTRE_INVALIDE":
+        return ["  Registre rattrapage : fichier illisible ou schéma inconnu ; aucune progression affirmée."]
+
+    def nombre(valeur: object) -> int:
+        return max(0, valeur) if type(valeur) is int else 0
+
+    if etat.get("processus_confirme") is True:
+        lignes = ["  Registre local du rattrapage : résultats de tâches enregistrés"]
+    else:
+        lignes = ["  Registre local du rattrapage : résultats enregistrés ; processus actif non confirmé"]
+    statuts = etat.get("statuts") if isinstance(etat.get("statuts"), dict) else {}
+    ordre = ("COMBLE", "HORS_PORTEE", "SOURCE_VIDE", "ECHEC", "INCONNU")
+    comptes = [f"{cle} {nombre(statuts.get(cle)):,}".replace(",", " ") for cle in ordre
+               if nombre(statuts.get(cle))]
+    lignes.append(f"  Tâches enregistrées : {nombre(etat.get('taches_total')):,}"
+                  + (" | " + " | ".join(comptes) if comptes else " | aucun résultat enregistré"))
+    derniere_ms = etat.get("derniere_tache_ms")
+    if type(derniere_ms) is int and 0 < derniere_ms <= maintenant_ms:
+        age_s = (maintenant_ms - derniere_ms) / 1000.0
+        cle = str(etat.get("derniere_tache") or "clé inconnue")
+        statut = str(etat.get("dernier_statut") or "INCONNU")
+        lignes.append(f"  Dernier résultat de tâche : {cle} ({statut}), il y a {_fmt_duree(age_s)}")
+        if age_s > 120:
+            lignes.append("  Aucun résultat de tâche récent ; attente en cours possible, activité métier non prouvée")
+    lignes.append("  Ce registre local décrit le rattrapage ; ce n’est pas une preuve de certification SAFE")
+    return lignes
+
+
+def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float,
+                                   etat_taches: dict | None = None) -> list[str]:
     """Rend les compteurs réellement observés, sans ETA extrapolée."""
     if not isinstance(progression, dict) or \
             progression.get("schema") != "hypersmart.rattrapage_progression.v1" or \
@@ -348,9 +482,12 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
 
     age_s = (maintenant_ms - progression["updated_ms"]) / 1000.0
     stage = progression.get("stage")
+    sous_etape = progression.get("sous_etape")
+    stage_detail = (sous_etape if stage == "RATTRAPAGE_TROUS" and isinstance(sous_etape, str)
+                    else stage)
     if age_s < -5:
         etat = "RATTRAPAGE — horloge incohérente, activité non confirmée"
-    elif progression["active"] and stage == "TACHE_RATTRAPAGE" and age_s <= PERIME_S:
+    elif progression["active"] and stage_detail == "TACHE_RATTRAPAGE" and age_s <= PERIME_S:
         sortie_ms = progression.get("derniere_sortie_ms")
         age_sortie = ((maintenant_ms - sortie_ms) / 1000.0
                       if type(sortie_ms) is int and sortie_ms <= maintenant_ms else float("inf"))
@@ -361,6 +498,10 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
             etat = "PROCESSUS DE RATTRAPAGE VIVANT — sortie récente"
     elif progression["active"] and age_s <= PERIME_S:
         etat = "RATTRAPAGE EN COURS — battement récent"
+    elif isinstance(etat_taches, dict) and etat_taches.get("processus_confirme") is True:
+        pid = etat_taches.get("pid")
+        pid_texte = str(pid) if type(pid) is int and pid > 0 else "inconnu"
+        etat = f"RATTRAPAGE EN COURS — processus vérifié vivant (PID {pid_texte})"
     elif progression["active"]:
         etat = f"RATTRAPAGE SANS BATTEMENT RÉCENT — activité non confirmée ({_fmt_duree(age_s)})"
     elif stage == "AUDIT_TERMINE":
@@ -381,7 +522,7 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
         return chemin if len(chemin) <= 88 else "…" + chemin[-87:]
 
     L = [f"  {etat}"]
-    if stage == "PARCOURS_PROJET":
+    if stage_detail == "PARCOURS_PROJET":
         L.append("  Étape : inventaire du dépôt local")
         L.append(f"  Parcours observé : {compteur('entrees_vues'):,} entrées ; "
                  f"{compteur('fichiers_de_donnees'):,} fichiers de données ; "
@@ -390,24 +531,25 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
                  f"liens non suivis : {compteur('liens_symboliques_non_suivis'):,}".replace(",", " "))
         L.append(f"  Dossier en cours : {chemin_court(progression.get('chemin'))}")
         L.append("  ETA non calculée : total d’entrées inconnu avant la fin du parcours")
-    elif stage == "CATALOGUE_SAFE":
+    elif stage_detail == "CATALOGUE_SAFE":
         L.append("  Étape : vérification des partitions du catalogue SAFE")
         L.append(f"  Avancement vérifié : {compteur('partitions_faites'):,}/"
                  f"{compteur('partitions_total'):,} partitions, "
                  f"{compteur('lignes_verifiees'):,} lignes".replace(",", " "))
         L.append("  ETA non calculée : aucun débit stable de vérification n’est établi")
-    elif stage == "PARCOURS_MAGASINS":
+    elif stage_detail == "PARCOURS_MAGASINS":
         magasin = str(progression.get("magasin") or "magasin de données")
         L.append(f"  Étape : inventaire physique de {magasin}")
         L.append(f"  Parcours observé : {compteur('fichiers'):,} fichiers, "
                  f"{compteur('dossiers'):,} dossiers".replace(",", " "))
         L.append(f"  Élément en cours : {chemin_court(progression.get('chemin') or magasin)}")
         L.append("  ETA non calculée : total de fichiers inconnu")
-    elif stage == "TACHE_RATTRAPAGE":
+    elif stage_detail == "TACHE_RATTRAPAGE":
         nom = str(progression.get("tache") or "rattrapage")
         rang, total = compteur("rang"), compteur("total")
         lignes = compteur("lignes_sortie")
-        L.append(f"  Étape : tâche de collecte publique {rang}/{total} — {nom}")
+        rang_formate = f"{rang:,}/{total:,}".replace(",", " ")
+        L.append(f"  Étape : tâche de collecte publique {rang_formate} — {nom}")
         pid = compteur("pid_tache")
         confiance = ("confirmé au dernier battement" if progression["active"] and age_s <= PERIME_S
                      else "activité non confirmée")
@@ -421,20 +563,35 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
             else:
                 L.append("  En attente de la première ligne de sortie")
         L.append("  ETA non calculée : l’attente/réponse de l’API ne fournit pas de débit fiable")
-    elif stage == "TACHE_TERMINEE":
+    elif stage_detail == "TACHE_TERMINEE":
         nom = str(progression.get("tache") or "rattrapage")
         code = progression.get("code")
         L.append(f"  Dernière tâche terminée : {nom} (code {code if type(code) is int else 'inconnu'})")
         L.append(f"  Sortie observée : {compteur('lignes_sortie'):,} ligne(s) reçue(s)".replace(",", " "))
-    elif stage == "RATTRAPAGE_TERMINE":
+    elif stage_detail == "RATTRAPAGE_TERMINE":
         L.append(f"  Tâches réussies pendant ce passage : {compteur('taches_reussies')}")
-    elif stage == "AUDIT_TERMINE":
-        L.append(f"  Résultat : {compteur('entrees_vues'):,} entrées ; "
+    elif stage_detail == "AUDIT_TERMINE":
+        L.append(f"  Résultat du dernier audit : {compteur('entrees_vues'):,} entrées ; "
                  f"{compteur('fichiers_de_donnees'):,} fichiers de données".replace(",", " "))
         verdict = "PROUVÉ" if progression.get("cent_pour_cent_global") is True else "NON PROUVÉ"
-        L.append(f"  Couverture globale du dernier audit : {verdict}")
+        L.append(f"  Couverture globale de ce dernier audit : {verdict}")
     else:
-        L.append(f"  Étape : {stage or 'inconnue'}")
+        libelles = {
+            "INVENTAIRE_TROUS": "inventaire des trous et de leurs sources",
+            "PLAN_TROUS_PRET": "plan de rattrapage prêt",
+            "REPARATION_TROUS": "réparation des trous détectés",
+            "REPARATION_TROUS_TERMINEE": "réparation de cette passe terminée",
+            "RATTRAPAGE_TROUS_ECHEC": "échec de la phase de rattrapage",
+            "RATTRAPAGE_TROUS_INTERRUPPU": "phase de rattrapage interrompue",
+            "RATTRAPAGE_TROUS_TERMINE": "phase de rattrapage terminée",
+        }
+        L.append(f"  Étape : {libelles.get(stage_detail, stage_detail or 'inconnue')}")
+        if stage_detail == "PLAN_TROUS_PRET":
+            L.append(f"  Tâches planifiées : {compteur('taches_total'):,}".replace(",", " "))
+            L.append(f"  Familles incomplètes : {compteur('familles_incompletes')}")
+        elif stage_detail in {"REPARATION_TROUS", "REPARATION_TROUS_TERMINEE"}:
+            L.append(f"  Tâches prévues pour cette passe : {compteur('taches_total'):,}"
+                     .replace(",", " "))
 
     suite = progression.get("suite")
     if suite == "SCELLEMENT_DANS_CE_LANCEMENT":
@@ -442,7 +599,13 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
     elif suite == "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE":
         L.append("  Suite : lancement manuel du Certificateur requis pour examiner les données")
     if age_s >= 0:
-        L.append(f"  Dernier battement : il y a {_fmt_duree(age_s)}")
+        if stage == "AUDIT_TERMINE" and progression["active"] is False:
+            libelle_battement = "Dernier battement de l’audit terminé"
+        elif progression["active"]:
+            libelle_battement = "Dernier battement du rattrapage"
+        else:
+            libelle_battement = "Dernière mise à jour connue du rattrapage"
+        L.append(f"  {libelle_battement} : il y a {_fmt_duree(age_s)}")
     if progression["active"] and age_s <= PERIME_S and type(progression.get("started_ms")) is int:
         duree = max(0.0, (maintenant_ms - progression["started_ms"]) / 1000.0)
         L.append(f"  Durée observée depuis le début : {_fmt_duree(duree)}")
@@ -567,7 +730,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
            certificateur_actif: bool | None = None,
            lecture_processus: dict | None = None,
            progression_lot: dict | None = None, couverture: dict | None = None,
-           rattrapage_progression: dict | None = None) -> list[str]:
+           rattrapage_progression: dict | None = None,
+           rattrapage_taches: dict | None = None) -> list[str]:
     """Construit les lignes de l'écran — FONCTION PURE (testable).
 
     ``plan`` est PASSE, jamais lu ici : c'est ce qui garde cette fonction testable sans fichier.
@@ -576,7 +740,9 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     L.append("=" * 64)
     L.append("  ALINA - SUIVI COFFRE : certification -> coffre (temps reel)")
     L.append("=" * 64)
-    progression_rattrapage = lignes_progression_rattrapage(rattrapage_progression, maintenant_ms)
+    progression_rattrapage = lignes_progression_rattrapage(
+        rattrapage_progression, maintenant_ms, rattrapage_taches)
+    progression_taches = lignes_etat_taches_rattrapage(rattrapage_taches, maintenant_ms)
     horodatage_rattrapage = (rattrapage_progression.get("updated_ms")
                              if isinstance(rattrapage_progression, dict) else None)
     rattrapage_frais = (
@@ -588,6 +754,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     )
     if rattrapage_frais:
         L.extend(progression_rattrapage)
+        L.extend(progression_taches)
         L.extend(lignes_couverture(couverture, maintenant_ms))
         L.extend(lignes_du_plan(plan))
         L.append("=" * 64)
@@ -596,6 +763,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     if not st:
         if progression_rattrapage:
             L.extend(progression_rattrapage)
+        if progression_taches:
+            L.extend(progression_taches)
         elif certificateur_actif is True:
             L.append("  CERTIFICATEUR ACTIF — initialisation du premier suivi")
         else:
@@ -610,12 +779,26 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     age_s = max(0.0, (maintenant_ms - float(st.get("updated_ms") or 0)) / 1000.0)
     termine = bool(st.get("termine"))
     stage = str(st.get("stage") or "?")
+    debut_rattrapage = (rattrapage_progression.get("started_ms")
+                        if isinstance(rattrapage_progression, dict) else None)
+    statut_ms = st.get("updated_ms")
+    statut_precede_rattrapage_vivant = (
+        isinstance(rattrapage_taches, dict)
+        and rattrapage_taches.get("processus_confirme") is True
+        and isinstance(rattrapage_progression, dict)
+        and rattrapage_progression.get("suite") == "SCELLEMENT_DANS_CE_LANCEMENT"
+        and type(debut_rattrapage) is int
+        and type(statut_ms) is int
+        and debut_rattrapage > statut_ms
+    )
     pct_confirme = float(st.get("pct_confirme", st.get("pct", 0.0)) or 0.0)
     pct_estime = st.get("pct_estime")
     pct = float(pct_estime if isinstance(pct_estime, (int, float)) else st.get("pct") or 0.0)
     i, n = int(st.get("i") or 0), int(st.get("n") or 0)
     compression = stage.startswith("COMPRESSION")
-    if termine and certificateur_actif is True:
+    if statut_precede_rattrapage_vivant:
+        etat = "RATTRAPAGE EN COURS — le dernier état Certificateur précède cette passe"
+    elif termine and certificateur_actif is True:
         etat = "ÉTAPE CERTIFICATION TERMINÉE — processus toujours actif (post-traitement)"
     elif termine:
         etat = f"TERMINE (code {st.get('code')})"
@@ -629,9 +812,23 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     else:
         etat = "EN COURS"
     L.append(f"  Etat   : {etat}")
-    L.append(f"  Etape  : {stage}")
+    if statut_precede_rattrapage_vivant:
+        L.append(f"  Dernier état Certificateur (avant cette passe) : {stage}")
+    else:
+        L.append(f"  Etape  : {stage}")
     if progression_rattrapage:
         L.extend(progression_rattrapage)
+    if progression_taches:
+        L.extend(progression_taches)
+    if statut_precede_rattrapage_vivant:
+        L.append("  Certification de cette passe : aucune mesure disponible pour l’instant.")
+        L.append("  Ancien pourcentage, volume et ETA masqués pour éviter des chiffres périmés.")
+        L.append("  " + "-" * 60)
+        L.extend(lignes_couverture(couverture, maintenant_ms))
+        L.extend(lignes_du_plan(plan))
+        L.append("=" * 64)
+        L.append("  q = quitter")
+        return L
     if stage == "SCAN":
         entrees = int(st.get("scan_entrees_vues") or 0)
         donnees = int(st.get("scan_donnees_trouvees") or 0)
@@ -830,7 +1027,35 @@ def _quitter_demande(duree: float) -> bool:
     return False
 
 
-def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None) -> int:
+def _processus_vivant(pid: int) -> bool:
+    try:
+        import psutil
+
+        return psutil.pid_exists(int(pid))
+    except Exception:  # noqa: BLE001 - sans moyen de le savoir, on le croit vivant (la fenêtre reste, « q » la ferme)
+        return True
+
+
+def passage_a_suivre() -> int | None:
+    """La console du lanceur qui a ouvert cette fenêtre : le premier ancêtre ``cmd.exe`` qui n'est pas celle du suivi
+    lui-même. C'est le Certificateur, qu'il ait été lancé directement ou par un renvoi (RATTRAPAGE.cmd,
+    COFFRE_DONNEES_EXTERNES.cmd, CERTIFIER_EN_CONTINU.cmd : même console). None si on ne peut pas le savoir."""
+    try:
+        import psutil
+
+        for ancetre in psutil.Process().parents():
+            with contextlib.suppress(Exception):
+                if ancetre.name().lower() == "cmd.exe" and "suivi_coffre" not in " ".join(ancetre.cmdline()).lower():
+                    return int(ancetre.pid)
+    except Exception:  # noqa: BLE001 - sans psutil : suivi ordinaire
+        return None
+    return None
+
+
+def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None, pid_suivi: int | None = None) -> int:
+    """5/12/2026 (« jamais d'orphelin ») : ouverte par le Certificateur (``pid_suivi``), la fenêtre suit le PASSAGE entier
+    et se ferme quelques secondes après sa fin ; un ancien « terminé » du scellement précédent ne la ferme plus pendant
+    le rattrapage du passage en cours. Ouverte à la main, elle garde sa règle : fin du scellement, ou « q »."""
     fin_affichee = 0
     # La racine du depot : le plan de tranches y est relu a chaque rafraichissement. C'est un
     # petit JSON, et le relire a chaque cycle le montre des que le certificateur l'a ecrit --
@@ -843,6 +1068,8 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None)
         plan = lire_le_plan(racine)
         couverture = lire_couverture(racine)
         rattrapage_progression = lire_rattrapage_progression(racine)
+        rattrapage_taches = lire_etat_taches_rattrapage(
+            racine, pid_rattrapage=(rattrapage_progression or {}).get("pid"))
         certificateur_actif, io_brut = _inspecter_processus_verrou(racine)
         lecture = sonde.actualiser(io_brut)
         progression = sonde_progression.actualiser(st)
@@ -851,10 +1078,18 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None)
                               certificateur_actif=certificateur_actif,
                               lecture_processus=lecture, progression_lot=progression,
                               couverture=couverture,
-                              rattrapage_progression=rattrapage_progression)),
+                              rattrapage_progression=rattrapage_progression,
+                              rattrapage_taches=rattrapage_taches)),
               flush=True)
         # Une fois terminé, on garde l'écran quelques cycles puis on sort.
-        if st and st.get("termine") and certificateur_actif is not True:
+        if pid_suivi is not None:
+            if not _processus_vivant(pid_suivi) and certificateur_actif is not True:
+                fin_affichee += 1
+                if fin_affichee >= 3:
+                    return 0
+            else:
+                fin_affichee = 0
+        elif st and st.get("termine") and certificateur_actif is not True:
             fin_affichee += 1
             if fin_affichee >= 5:
                 return 0
@@ -868,12 +1103,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--statut", default=str(STATUT), help="chemin du SUIVI_COFFRE.json")
     ap.add_argument("--intervalle", type=float, default=1.0)
+    ap.add_argument("--suivre-le-passage", action="store_true",
+                    help="ouverte par le Certificateur : se ferme d'elle-même quand le passage est fini")
     a = ap.parse_args(argv)
+    pid_suivi = passage_a_suivre() if a.suivre_le_passage else None
     try:
         if os.name == "nt":
             with contextlib.suppress(AttributeError, OSError):
                 ctypes.windll.kernel32.SetConsoleTitleW("ALINA - SUIVI COFFRE EN DIRECT")
-        return boucle(Path(a.statut), intervalle=max(0.2, a.intervalle))
+        return boucle(Path(a.statut), intervalle=max(0.2, a.intervalle), pid_suivi=pid_suivi)
     except KeyboardInterrupt:
         return 0
 

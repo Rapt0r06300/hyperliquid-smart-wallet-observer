@@ -40,6 +40,7 @@ import regles_de_survie as RS  # noqa: E402
 import executabilite_petit_compte as EX  # noqa: E402
 
 from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
 
 BASE = Path("runtime") / "reports" / "copy_vault_quant_lab"
 #: V1 (29/11) : archive. Ses fichiers ``COMPTE_PAPER_UNIQUE_GEL.json``, ``COMPTE_PAPER_UNIQUE.json`` et ``.ndjson`` restent.
@@ -376,6 +377,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--sans-ecriture", action="store_true")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: le compte PAPER V2 multi-famille HLP/portage n'est pas un compte Copy-Vault actif.", file=sys.stderr)
+        return 3
     etat = mettre_a_jour(Path(a.root), ecrire=not a.sans_ecriture)
     print(json.dumps(etat, ensure_ascii=False, indent=1))
     if "pnl_usdc" in etat:

@@ -669,6 +669,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--garder-rubans", action="store_true",
                    help="garde les rubans de transit même quand le coffre en détient toutes les lignes")
     p.add_argument("--now-ms", type=int, default=0, help="horloge injectable (tests)")
+    p.add_argument("--appel-par-certificateur", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     root = Path(a.racine).resolve()
     depuis_ms = ms_de(a.depuis)
@@ -710,15 +711,16 @@ def main(argv: list[str] | None = None) -> int:
     nouveaux = sorted(p.name for p in (root / HISTOIRE).glob("externe_*.jsonl.gz")  # zstd-ok: rubans de transit
                       if nom_sans_extension(p.name) not in deja)
 
-    scelles: dict[str, dict] = {
-        nom: {
-            "statut": "EN_ATTENTE_CERTIFICATION_MANUELLE",
-            "deposes": 0,
-            "action": 'double-cliquer « Certificateur Coffre Fort.cmd »',
-        }
-        for nom in nouveaux
-    }
-    if nouveaux:
+    # 5/12/2026, Florent : « coffre données externe doit être lancé via le certificateur ». Appelé par lui, les rubans
+    # sont scellés par SON étape de scellement, juste après, dans le même passage.
+    statut, action = (("SCELLEMENT_DANS_CE_PASSAGE_DU_CERTIFICATEUR", "étape de scellement de ce même passage")
+                      if a.appel_par_certificateur else
+                      ("EN_ATTENTE_CERTIFICATION_MANUELLE", 'double-cliquer « Certificateur Coffre Fort.cmd »'))
+    scelles: dict[str, dict] = {nom: {"statut": statut, "deposes": 0, "action": action} for nom in nouveaux}
+    if nouveaux and a.appel_par_certificateur:
+        print(f"ETAPE 4/4 - {len(nouveaux)} ruban(s) prêt(s) en transit : le Certificateur les scelle à son étape "
+              "suivante, dans ce même passage", flush=True)
+    elif nouveaux:
         print(f"ETAPE 4/4 - {len(nouveaux)} ruban(s) conservé(s) en transit ; "
               "certification à lancer manuellement par double-clic", flush=True)
     else:

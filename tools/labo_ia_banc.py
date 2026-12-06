@@ -258,6 +258,8 @@ def main(argv: list[str] | None = None) -> int:
         if not joignable:
             print("IA injoignable : banc impossible.")
             return 3
+        modele = ia.meilleur_modele()
+        contexte = ia.contexte_pour(modele)
         for variante in variantes:
             appels = []
             for graine in GRAINES:
@@ -266,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
                                                                          meilleurs=meilleurs, style=variante["style"]),
                                       cerveau.textes.schema_des_propositions(noms, domaines, combien=a.combien, style=variante["style"]),
                                       reflexion=variante["reflexion"], temperature=variante["temperature"], graine=graine,
-                                      delai_s=420.0, garder_s=180)
+                                      delai_s=420.0, garder_s=180, modele=modele, contexte=contexte)
                 valides, _refusees = cerveau.propositions_valides(reponse, noms, domaines)
                 rendues = len((reponse or {}).get("propositions") or []) if isinstance(reponse, dict) else 0
                 appels.append({"graine": graine, "demandees": a.combien, "rendues": rendues, "valides": len(valides), "distinctes": len(valides),
@@ -290,14 +292,15 @@ def main(argv: list[str] | None = None) -> int:
               f"           | {pc(s.get('hors_muets'))}      | {pc(s.get('variete'))}   | {pc(s.get('chemin'))}  | {s.get('duree_s') or 0:4.0f} s")
     sortie = a.root / SORTIE / f"BANC_{time.strftime('%Y%m%d_%H%M%S')}.json"
     sortie.parent.mkdir(parents=True, exist_ok=True)
-    sortie.write_text(json.dumps({"mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "modele": ia.MODELE, "essais_du_corpus": len(essais),
-                                  "reglages": noms, "reglages_nets": nets, "resultats": resultats}, ensure_ascii=False, indent=1), encoding="utf-8")
+    sortie.write_text(json.dumps({"mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "modele": modele, "contexte": contexte,
+                                  "essais_du_corpus": len(essais), "reglages": noms, "reglages_nets": nets,
+                                  "resultats": resultats}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\nMeilleure façon : {resultats[0]['variante']['nom']} (note {resultats[0]['note']:.3f}). Détail : {sortie}")
     choix = facon_a_adopter(resultats, en_service)
     if choix is None:
         print(f"Aucune façon ne bat nettement celle en service (marge {MARGE_D_ADOPTION}) : rien ne change.")
     elif a.adopter:
-        fichier = ecrire_le_reglage(a.root, choix, note=resultats[0]["note"], banc_json=str(sortie), modele=ia.MODELE)
+        fichier = ecrire_le_reglage(a.root, choix, note=resultats[0]["note"], banc_json=str(sortie), modele=modele)
         print(f"Mise en service : {choix} ({fichier}). Le cerveau la prend au prochain lot.")
     else:
         print(f"Une façon bat celle en service : {choix}. Relancer avec --adopter pour la mettre en service.")

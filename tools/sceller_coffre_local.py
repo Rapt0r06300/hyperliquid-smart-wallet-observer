@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fnmatch
 import gzip
 import hashlib
@@ -171,6 +172,11 @@ _EXCLUS = {
     "codex_research", "scenarios", "replay", "history", "archive", "archives",
     "EVIDENCE", "audit", "clone_payload", "docs", "tests", "outils de test",
     "src", "tools", "hyper_smart_observer", "agent_efficiency", "heartbeats",
+    # 5/12/2026 — magasin de ticks natifs des autres bourses (plus d'un million de shards, ~17 000 fichiers par paire
+    # et par canal) : vérifié EN PLACE par `_verifier_magasin_ticks`, jamais scellé par ce scan (aucune trace dans
+    # SOURCES_TRAITEES.json). Le parcourir coûtait ~10 min par passage pour un résultat identique
+    # (tests/test_scan_sans_magasin_de_ticks.py).
+    "market_ticks",
 }
 #: garde-fou dur contre un arbre pathologique : au-delà, on arrête le scan.
 _MAX_DOSSIERS_SCAN = 60_000
@@ -660,8 +666,12 @@ def sceller_fichier(
     expected_source_sha256: str | None = None, source_snapshot_octets: int | None = None,
     contenus_coffre: set | None = None,
     progression_cb: Callable[[str, int, int | None, int | None], None] | None = None,
+    pool: Any = None,
 ) -> dict[str, Any] | None:
     """Certifie un fichier source, écrit le shard scellé + la quarantaine.
+
+    ``pool`` (5/12/2026) : des processus de travail (`scellement_parallele`) font le travail propre à chaque ligne ;
+    les décisions et l'écriture restent ici, dans l'ordre — même résultat que sans, plus vite.
 
     Renvoie une entrée de manifeste (ou None si 0 enregistrement déposé).
     Streaming strict : une seule passe, un seul handle de sortie.
@@ -707,64 +717,120 @@ def sceller_fichier(
              _SortieHachee(_octets_shard, h_shard) as _relais, \
              gzip.GzipFile(fileobj=_relais, mode="wb", compresslevel=NIVEAU_GZIP) as _gz, \
              io.TextIOWrapper(_gz, encoding="utf-8", newline="\n") as sortie:
-            for brut in _lire_lignes(
-                source, debut=debut_octets, fin=fin_octets,
-                progression=progression_lignes if progression_cb is not None else None,
-            ):
-                brut = brut.strip()
-                if not brut:
-                    continue
-                stats.entrees += 1
-                if stats.entrees % 250_000 == 0:
-                    _log(log, f"        ... {stats.entrees:,} lignes lues, {ecrits:,} gardees jusqu'ici")
-                try:
-                    record = _charger_json(brut)
-                except (ValueError, UnicodeError):
-                    stats.quarantaine += 1
-                    stats._ajouter_raison("json_invalide")
-                    quar_handle = quar_handle or _ouvrir_quar(quar_abs)
-                    quar_handle.write(json.dumps({"raison": "json_invalide", "ligne": brut[:2000]}) + "\n")
-                    continue
-                norm, decision, raison = certifier_record(
-                    record, famille=famille, source=source_tag, now_ms=now_ms,
-                )
-                if decision == QUARANTAINE:
-                    stats.quarantaine += 1
-                    stats._ajouter_raison(raison or "quarantaine")
-                    quar_handle = quar_handle or _ouvrir_quar(quar_abs)
-                    quar_handle.write(json.dumps({"raison": raison, "record": record}, ensure_ascii=False) + "\n")
-                    continue
-                if rattrapage and not nouvellement_accepte(source.name, norm):
-                    # ruban archivé déjà scellé avec l'ancienne règle : cette ligne y est déjà
-                    stats.doublons += 1
-                    stats._ajouter_raison("deja_couvert_regle_precedente")
-                    continue
-                cle = identite(norm, famille)
-                if cle in deja_vus:
-                    stats.doublons += 1
-                    stats._ajouter_raison("doublon")
-                    continue
-                ligne_scellee = _ecrire_json({**norm, "tier": "LOCAL", "reconciliation_status": "LOCAL_UNRECONCILED"})
-                if contenus_coffre and empreinte_contenu(ligne_scellee.encode("utf-8")) in contenus_coffre:
-                    # deja au coffre A L'OCTET (rotation, ruban reecrit) ; une AUTRE version de meme identite entre
-                    stats.doublons += 1
-                    stats._ajouter_raison("deja_au_coffre_a_l_octet")
-                    continue
-                deja_vus.add(cle)
-                if decision == REPARE:
-                    stats.repares += 1
-                else:
-                    stats.passes += 1
-                sortie.write(ligne_scellee + "\n")
-                ecrits += 1
-                coin = str(norm.get("coin") or "?")
-                coins[coin] = coins.get(coin, 0) + 1
-                tsp = _ts_primaire(norm, famille)
-                jour = _jour_utc(tsp)
-                jours[jour] = jours.get(jour, 0) + 1
-                if tsp:
-                    ts_min = tsp if ts_min is None else min(ts_min, tsp)
-                    ts_max = tsp if ts_max is None else max(ts_max, tsp)
+            if pool is not None:
+                # 5/12/2026 — PLUSIEURS CŒURS, MÊME RÉSULTAT. Le travail propre à chaque ligne (JSON, contrôle,
+                # rattrapage, identité et empreintes, texte scellé, coin, jour) est fait par `scellement_parallele.preparer`
+                # avec les fonctions ci-dessous ; ICI, dans l'ordre du fichier, exactement les décisions de la boucle
+                # d'origine (plus bas, inchangée) : quarantaine, doublons, contenus déjà au coffre, écriture, comptes.
+                import scellement_parallele as _SP
+
+                for ev in _SP.evenements(
+                    pool, _lire_lignes(source, debut=debut_octets, fin=fin_octets,
+                                       progression=progression_lignes if progression_cb is not None else None),
+                    famille=famille, source_tag=source_tag, now_ms=now_ms, rattrapage=rattrapage, nom_source=source.name,
+                ):
+                    if ev is None:
+                        continue
+                    stats.entrees += 1
+                    if stats.entrees % 250_000 == 0:
+                        _log(log, f"        ... {stats.entrees:,} lignes lues, {ecrits:,} gardees jusqu'ici")
+                    genre = ev[0]
+                    if genre == "J":
+                        stats.quarantaine += 1
+                        stats._ajouter_raison("json_invalide")
+                        quar_handle = quar_handle or _ouvrir_quar(quar_abs)
+                        quar_handle.write(json.dumps({"raison": "json_invalide", "ligne": ev[1]}) + "\n")
+                        continue
+                    if genre == "Q":
+                        stats.quarantaine += 1
+                        stats._ajouter_raison(ev[1] or "quarantaine")
+                        quar_handle = quar_handle or _ouvrir_quar(quar_abs)
+                        quar_handle.write(json.dumps({"raison": ev[1], "record": ev[2]}, ensure_ascii=False) + "\n")
+                        continue
+                    if genre == "R":
+                        stats.doublons += 1
+                        stats._ajouter_raison("deja_couvert_regle_precedente")
+                        continue
+                    _genre, tranche, paire, ligne_scellee, contenu, repare, coin, tsp, jour = ev
+                    if deja_vus.contient_precalcule(tranche, paire):
+                        stats.doublons += 1
+                        stats._ajouter_raison("doublon")
+                        continue
+                    if contenus_coffre and contenu in contenus_coffre:
+                        stats.doublons += 1
+                        stats._ajouter_raison("deja_au_coffre_a_l_octet")
+                        continue
+                    deja_vus.ajouter_precalcule(tranche, paire)
+                    if repare:
+                        stats.repares += 1
+                    else:
+                        stats.passes += 1
+                    sortie.write(ligne_scellee + "\n")
+                    ecrits += 1
+                    coins[coin] = coins.get(coin, 0) + 1
+                    jours[jour] = jours.get(jour, 0) + 1
+                    if tsp:
+                        ts_min = tsp if ts_min is None else min(ts_min, tsp)
+                        ts_max = tsp if ts_max is None else max(ts_max, tsp)
+            else:
+                for brut in _lire_lignes(
+                    source, debut=debut_octets, fin=fin_octets,
+                    progression=progression_lignes if progression_cb is not None else None,
+                ):
+                    brut = brut.strip()
+                    if not brut:
+                        continue
+                    stats.entrees += 1
+                    if stats.entrees % 250_000 == 0:
+                        _log(log, f"        ... {stats.entrees:,} lignes lues, {ecrits:,} gardees jusqu'ici")
+                    try:
+                        record = _charger_json(brut)
+                    except (ValueError, UnicodeError):
+                        stats.quarantaine += 1
+                        stats._ajouter_raison("json_invalide")
+                        quar_handle = quar_handle or _ouvrir_quar(quar_abs)
+                        quar_handle.write(json.dumps({"raison": "json_invalide", "ligne": brut[:2000]}) + "\n")
+                        continue
+                    norm, decision, raison = certifier_record(
+                        record, famille=famille, source=source_tag, now_ms=now_ms,
+                    )
+                    if decision == QUARANTAINE:
+                        stats.quarantaine += 1
+                        stats._ajouter_raison(raison or "quarantaine")
+                        quar_handle = quar_handle or _ouvrir_quar(quar_abs)
+                        quar_handle.write(json.dumps({"raison": raison, "record": record}, ensure_ascii=False) + "\n")
+                        continue
+                    if rattrapage and not nouvellement_accepte(source.name, norm):
+                        # ruban archivé déjà scellé avec l'ancienne règle : cette ligne y est déjà
+                        stats.doublons += 1
+                        stats._ajouter_raison("deja_couvert_regle_precedente")
+                        continue
+                    cle = identite(norm, famille)
+                    if cle in deja_vus:
+                        stats.doublons += 1
+                        stats._ajouter_raison("doublon")
+                        continue
+                    ligne_scellee = _ecrire_json({**norm, "tier": "LOCAL", "reconciliation_status": "LOCAL_UNRECONCILED"})
+                    if contenus_coffre and empreinte_contenu(ligne_scellee.encode("utf-8")) in contenus_coffre:
+                        # deja au coffre A L'OCTET (rotation, ruban reecrit) ; une AUTRE version de meme identite entre
+                        stats.doublons += 1
+                        stats._ajouter_raison("deja_au_coffre_a_l_octet")
+                        continue
+                    deja_vus.add(cle)
+                    if decision == REPARE:
+                        stats.repares += 1
+                    else:
+                        stats.passes += 1
+                    sortie.write(ligne_scellee + "\n")
+                    ecrits += 1
+                    coin = str(norm.get("coin") or "?")
+                    coins[coin] = coins.get(coin, 0) + 1
+                    tsp = _ts_primaire(norm, famille)
+                    jour = _jour_utc(tsp)
+                    jours[jour] = jours.get(jour, 0) + 1
+                    if tsp:
+                        ts_min = tsp if ts_min is None else min(ts_min, tsp)
+                        ts_max = tsp if ts_max is None else max(ts_max, tsp)
             if expected_source_sha256 is not None:
                 if source_snapshot_octets is None:
                     raise ValueError("source_snapshot_octets manquant")
@@ -829,9 +895,20 @@ def _ouvrir_quar(path: Path):
 
 
 def _log(handle, message: str) -> None:
-    print(message, flush=True)
+    # 5/12/2026 (audit de vitesse) : l'heure sur les lignes d'étape, pour mesurer chaque phase du scellement.
+    if message.startswith("ETAPE "):
+        message = f"{message}  [{time.strftime('%H:%M:%S')}]"
     if handle is not None:
         handle.write(message + "\n")
+        handle.flush()
+    try:
+        print(message, flush=True)
+    except OSError as exc:
+        # La console CMD peut être fermée/invalide alors que le Certificateur
+        # continue via son ordonnanceur. Le journal de passage est déjà durable.
+        if handle is None or exc.errno not in {errno.EBADF, errno.EINVAL, errno.EPIPE}:
+            raise
+        handle.write(f"[console indisponible : {type(exc).__name__}, errno={exc.errno}]\n")
         handle.flush()
 
 
@@ -1162,8 +1239,8 @@ def _verifier_magasin_ticks(root: Path, coffre: Path, budget_s: float, log) -> d
     """
     # ANNONCE (22/11/2026) : cette etape ne disait rien avant d'avoir fini ; pendant 3 min 29 s
     # l'ecran est reste sur « ETAPE 3/3 » et le certificateur a paru bloque.
-    _log(log, f"   [ticks] verification du magasin de ticks natifs (au plus {budget_s:.0f} s, reprise au "
-              f"prochain passage)...")
+    borne = ("jusqu'au bout" if budget_s >= 86_400 else f"au plus {budget_s:.0f} s, reprise au prochain passage")
+    _log(log, f"   [ticks] verification du magasin de ticks natifs ({borne})...")
     try:
         import verifier_store_ticks
 
@@ -1198,6 +1275,15 @@ def _verifier_magasin_ticks(root: Path, coffre: Path, budget_s: float, log) -> d
         }
         _ecrire_json_atomique(index_path, index)
     return resume
+
+
+def _travailleurs_du_recensement() -> int:
+    """5/12/2026 : processus pour auditer les magasins en même temps (même règle mémoire que le scellement)."""
+    try:
+        import scellement_parallele as SP
+    except ImportError:                           # module absent : les magasins un par un, comme avant
+        return 0
+    return SP.travailleurs_conseilles()
 
 
 def _sniffer_fichier(path: Path) -> tuple[str, str] | None:
@@ -1612,7 +1698,9 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                         dernier_log_recensement = maintenant
 
             _log(log, "  Audit indépendant du dépôt : le parcours local démarre (compteurs actualisés en direct).")
-            recensement_avant = RD.recenser(root, progress_callback=progres_audit)
+            debut_recensement = time.monotonic()
+            recensement_avant = RD.recenser(root, progress_callback=progres_audit, travailleurs=_travailleurs_du_recensement())
+            _log(log, f"  [durée] recensement avant le scellement : {time.monotonic() - debut_recensement:.0f} s")
             deja = {_cle_fichier(f[0]) for f in fichiers}
             ajoutes = 0
             # 23/11 : les archives .gz « à prouver » aussi -- ce passage précharge les identités du coffre sur leur
@@ -1680,6 +1768,23 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                        fichier_octets_total=None, fichier_pct=None, fichier_lignes_lues=0,
                        fichier_debit_mo_s=None, eta_s=None, eta_updated_ms=None,
                        progression_ms=int(time.time() * 1000))
+        # 5/12/2026 — scellement sur plusieurs cœurs (Florent : « une certification plus rapide sans rien casser ni
+        # dégrader ») : le travail propre à chaque ligne part dans des processus de travail ; les décisions de doublon et
+        # l'écriture restent ici, dans l'ordre. Même résultat ligne à ligne ; COFFRE_SANS_PARALLELE=1 rend l'ancien mode.
+        try:
+            import scellement_parallele as SP
+        except ImportError:                       # module absent (copie partielle du projet) : le scellement d'avant
+            SP = None
+        pool_scellement = None
+        n_travailleurs = SP.travailleurs_conseilles() if SP is not None else 0
+        if n_travailleurs and fichiers and SP.utilisable(deja_vus):
+            try:
+                pool_scellement = SP.ouvrir(n_travailleurs)
+                a_fermer.append(lambda: pool_scellement.shutdown(wait=True, cancel_futures=True))
+                _log(log, f"   Scellement sur {n_travailleurs} coeurs de travail (meme resultat, ligne a ligne).")
+            except Exception as exc:  # noqa: BLE001 — sans processus de travail : le scellement d'avant, identique
+                pool_scellement = None
+                _log(log, f"   Scellement sur un seul coeur ({type(exc).__name__}) : meme resultat, plus lent.")
         for i, (source, famille, source_tag) in enumerate(fichiers, 1):
             try:
                 src_etat = _etat_source(source)
@@ -1841,6 +1946,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 expected_source_sha256=sha_src, source_snapshot_octets=taille,
                 contenus_coffre=contenus_coffre,
                 progression_cb=suivi_fichier.publier,
+                pool=pool_scellement,
             )
             faits_octets += taille
             if entree is not None:
@@ -1902,6 +2008,11 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 _maj_local_index(coffre, manifeste_partiel)
                 _ecrire_json_atomique(etat_path, etat)
 
+        if pool_scellement is not None:
+            pool_scellement.shutdown(wait=True)       # mémoire des processus de travail rendue avant le recensement
+            if SP.lots_refaits_ici():
+                _log(log, f"   ATTENTION : {SP.lots_refaits_ici()} lot(s) refait(s) sur le coeur principal (processus de "
+                          "travail tombes) : meme resultat, plus lent.")
         memoire = deja_vus.bilan()
         _log(log, f"   (memoire) identites du passage : {memoire['identites']:,} en {memoire['tranches']:,} tranche(s) ; "
                   f"{memoire['octets_en_memoire'] / 1048576:.1f} Mo en memoire a la fin (budget "
@@ -2040,7 +2151,9 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             # couverture APRES ce passage : ce qui vient d'etre scelle n'est plus « oublie »
             from hl_observer.datasets import recensement_donnees as RD
 
-            apres = RD.recenser(root, progress_callback=progres_audit)
+            debut_recensement = time.monotonic()
+            apres = RD.recenser(root, progress_callback=progres_audit, travailleurs=_travailleurs_du_recensement())
+            _log(log, f"  [durée] recensement après le scellement : {time.monotonic() - debut_recensement:.0f} s")
             recensement_final = apres
             apres["avant_ce_passage"] = {k: recensement_avant[k] for k in ("couverture_pct", "totaux")}                 if recensement_avant else None
             RD.ecrire_rapport(root, apres)
@@ -3083,7 +3196,9 @@ def _aiguiller(nettoye: list[str]) -> int:
             _ecrire_statut(root, **champs)
 
         try:
+            # 6/12/2026 (vitesse) : les processus que la règle mémoire permet (jusqu'à 6) ; sinon 3 comme avant
             bilan = compresser_rubans_figes(root, age_min_s=60.0 * age_min,
+                                            travailleurs=_travailleurs_du_recensement() or 3,
                                             progression_cb=publier_compression)
         except KeyboardInterrupt:
             _ecrire_statut(root, active=False, termine=True, code=130,

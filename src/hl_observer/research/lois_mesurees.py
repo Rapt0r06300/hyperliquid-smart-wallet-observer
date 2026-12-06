@@ -53,7 +53,7 @@ class Loi:
 
     def __post_init__(self) -> None:
         if self.verdict not in VERDICTS:
-            raise ValueError("verdict inconnu: %r (attendu %s)" % (self.verdict, list(VERDICTS)))
+            raise ValueError(f"verdict inconnu: {self.verdict!r} (attendu {list(VERDICTS)})")
 
 
 LOIS: tuple[Loi, ...] = (
@@ -737,9 +737,16 @@ LOIS: tuple[Loi, ...] = (
         mots_cles=("ordre passif recoté", "cotation continue", "maker contre un mouvement", "retour à la moyenne passif", "file d'attente"),
         ou_verifier="tools/cotation_continue_contre_un_mouvement.py (runtime/reports/copy_vault_quant_lab/"
                     "marches_frais_reduits/cotation_continue/COTATION_CONTINUE_RESULTAT.json)"),
+
 )
 
-_PAR_CLE = {l.cle: l for l in LOIS}
+# 5-6/12/2026 : le registre a atteint son plafond de lignes (tests/test_invariants_architecture.py) : les lois suivantes vivent
+# dans `lois_mesurees_suite.py` et rejoignent la même liste, dans le même ordre.
+from hl_observer.research.lois_mesurees_suite import lois_suite as _lois_suite  # noqa: E402
+
+LOIS = LOIS + _lois_suite(Loi, VERDICT_REFUTE)
+
+_PAR_CLE = {loi_item.cle: loi_item for loi_item in LOIS}
 
 
 def loi(cle: str) -> Loi | None:
@@ -747,7 +754,7 @@ def loi(cle: str) -> Loi | None:
 
 
 def par_verdict(verdict: str) -> tuple[Loi, ...]:
-    return tuple(l for l in LOIS if l.verdict == verdict)
+    return tuple(loi_item for loi_item in LOIS if loi_item.verdict == verdict)
 
 
 def chercher(texte: str) -> tuple[Loi, ...]:
@@ -757,49 +764,31 @@ def chercher(texte: str) -> tuple[Loi, ...]:
     verdict le plus contraignant d'abord — on veut voir « déjà réfuté » avant « confirmé ».
     """
     t = " " + str(texte or "").lower() + " "
-    touchees = [l for l in LOIS if any(m in t for m in l.mots_cles)]
+    touchees = [loi_item for loi_item in LOIS if any(m in t for m in loi_item.mots_cles)]
     ordre = {VERDICT_REFUTE: 0, VERDICT_LIMITE: 1, VERDICT_CONFIRME: 2}
-    return tuple(sorted(touchees, key=lambda l: (ordre[l.verdict], l.date)))
+    return tuple(sorted(touchees, key=lambda loi_item: (ordre[loi_item.verdict], loi_item.date)))
 
 
 def avertissement(texte: str) -> str | None:
     """Une phrase à afficher quand une idée retombe sur une loi déjà mesurée. None sinon.
     Ce n'est PAS un interdit : c'est le chiffre à battre, et la donnée qui rouvrirait le dossier."""
-    touchees = [l for l in chercher(texte) if l.verdict != VERDICT_CONFIRME]
+    touchees = [loi_item for loi_item in chercher(texte) if loi_item.verdict != VERDICT_CONFIRME]
     if not touchees:
         return None
-    l = touchees[0]
-    return ("déjà mesuré le %s — %s : %s. Pour rouvrir : %s (voir %s)"
-            % (l.date, l.titre, l.chiffre, l.condition_de_reouverture, l.ou_verifier or "le dépôt"))
+    measured_law = touchees[0]
+    return (
+        f"déjà mesuré le {measured_law.date} — {measured_law.titre} : {measured_law.chiffre}. "
+        f"Pour rouvrir : {measured_law.condition_de_reouverture} "
+        f"(voir {measured_law.ou_verifier or 'le dépôt'})"
+    )
 
 
 def markdown() -> str:
     """Le registre en Markdown — SOURCE UNIQUE. `docs/LOIS_MESUREES.md` est généré d'ici :
     une loi recopiée à la main finirait par diverger de celle qui est testée."""
-    icones = {VERDICT_REFUTE: "🔴", VERDICT_LIMITE: "🟠", VERDICT_CONFIRME: "🟢"}
-    l = ["# Les lois mesurées — ce que NOS chiffres ont déjà tranché", "",
-         "> Généré depuis `src/hl_observer/research/lois_mesurees.py` (source unique).",
-         "> Une loi n'est pas un interdit de penser : c'est un **chiffre à battre**, avec la",
-         "> **donnée** qui justifierait de rouvrir le dossier. Un argument neuf ne suffit pas.",
-         "> Les verdicts de mesure sont historiques; l'autorité `active_scope` décide de l'exécution.",
-         "> Carry et les autres familles désactivées restent `DISABLED_BY_SCOPE` ici.", ""]
-    for v, titre in ((VERDICT_REFUTE, "Réfuté par la mesure"),
-                     (VERDICT_LIMITE, "Réel mais insuffisant en l'état"),
-                     (VERDICT_CONFIRME, "Mesure positive historique — sans autorisation d'exécution")):
-        lois = par_verdict(v)
-        if not lois:
-            continue
-        l += ["## %s %s (%d)" % (icones[v], titre, len(lois)), ""]
-        for x in lois:
-            l += ["### %s — `%s`" % (x.titre, x.cle), "",
-                  "- **le chiffre** : %s" % x.chiffre,
-                  "- **mesuré le** : %s" % x.date,
-                  "- **pour rouvrir** : %s" % x.condition_de_reouverture,
-                  "- **où vérifier** : `%s`" % (x.ou_verifier or "—"), ""]
-    l += ["---", "",
-          "**Sécurité : 0 ordre réel · 0 argent réel · 0 clé privée · 0 signature · "
-          "0 dépôt/retrait.**", ""]
-    return "\n".join(l)
+    from hl_observer.research.lois_mesurees_render import markdown as rendre_markdown
+
+    return rendre_markdown()
 
 
 __all__ = ["Loi", "LOIS", "VERDICTS", "VERDICT_REFUTE", "VERDICT_CONFIRME", "VERDICT_LIMITE",

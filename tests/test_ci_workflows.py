@@ -185,3 +185,9 @@ def test_global_unique_backfill_triggers_when_its_v5_codec_changes():
     txt = _texte("backfill-global-unique-trade-counts.yml")
     push_paths = txt.split("  push:", 1)[1].split("  workflow_dispatch:", 1)[0]
     assert '"tools/global_unique_trade_patch.py"' in push_paths
+
+
+def test_labo_continu_ci_execute_le_test_du_demarrage_ollama_fail_soft():
+    txt = _texte("labo-continu-ci.yml")
+    for test in ("tests/test_labo_ia_locale.py", "tests/test_labo_ia_banc.py"):
+        assert test in txt, f"AI runtime/bank regression missing from CI: {test}"

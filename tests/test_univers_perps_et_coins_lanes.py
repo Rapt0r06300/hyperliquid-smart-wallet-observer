@@ -15,11 +15,12 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
+import generer_coins_lanes as G  # noqa: E402
+import watch_economic_collectors as WATCH  # noqa: E402
+
 from hl_observer.collection import univers_perps as U  # noqa: E402
 from hl_observer.datasets import coffre_certifie as C  # noqa: E402
 from hl_observer.ops import collecteur_registry as REG  # noqa: E402
-import generer_coins_lanes as G  # noqa: E402
-import watch_economic_collectors as WATCH  # noqa: E402
 
 
 def _post(charge):
@@ -155,6 +156,7 @@ def test_les_lanes_ne_s_abonnent_jamais_a_un_marche_inconnu(tmp_path, monkeypatc
     assert abonnes == [["BTC", "xyz:XYZ100", "kPEPE"]]
     sante = json.loads((tmp_path / "runtime" / "data" / "l2_lane_sante_0.json").read_text(encoding="utf-8"))
     assert sante["marches_inconnus_non_abonnes"] == ["KPEPE"]
+    assert sante["carnets_emis"] == 0 and sante["bbo_emis"] == 0
 
 
 def test_le_collecteur_l2_des_leaders_est_lance_par_le_profil_du_lanceur_et_certifie():

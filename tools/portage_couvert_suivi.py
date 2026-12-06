@@ -29,6 +29,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
 import collecter_spot_ctx as S  # noqa: E402
 import facteurs_marche as T  # noqa: E402
 from collecter_asset_ctx import parser_ctx_complet  # noqa: E402
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
 
 GEL = T.RAPPORTS / "PORTAGE_COUVERT_GEL.json"
 SUIVI = T.RAPPORTS / "SUIVI_PORTAGE_COUVERT.json"
@@ -145,6 +146,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--suivi", action="store_true")
     ap.add_argument("--sans-ecriture", action="store_true")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
+        return 3
     if a.geler:
         g = geler(Path(a.root))
         print(json.dumps({"candidats": g["candidats"], "positions": g["positions"]}, ensure_ascii=False, indent=1))

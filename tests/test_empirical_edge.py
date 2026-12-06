@@ -156,3 +156,44 @@ def test_garbage_bands_never_crash_and_never_authorise(monkeypatch, tmp_path):
     edge = edge_from_calibration(signal_age_ms=500)
     assert edge.is_empirical is False
     assert empirical_edge_refusal(edge) != ""
+
+def test_invalid_or_mismatched_calibration_horizons_never_authorize():
+    for value in ("absent", None, True, 0, -1, 30_000.5, 60_000):
+        table = _table([{"age_min_ms": 0, "age_max_ms": 5_000, "edge_bps": 10.0,
+                         "sample_size": MIN_ECHANTILLON, "horizon_ms": value}])
+        edge = edge_from_calibration(signal_age_ms=500, calibration=table)
+        assert edge.is_empirical is False, value
+    table = _table([{"age_min_ms": 0, "age_max_ms": 5_000, "edge_bps": 10.0,
+                     "sample_size": MIN_ECHANTILLON}])
+    table["horizon_ms"] = "30000"
+    assert edge_from_calibration(signal_age_ms=500, calibration=table).is_empirical is False
+
+
+def test_overlapping_calibration_bands_are_rejected_independent_of_order():
+    first = {"age_min_ms": 0, "age_max_ms": 2_000, "edge_bps": 10.0, "sample_size": MIN_ECHANTILLON}
+    conflict = {"age_min_ms": 1_000, "age_max_ms": 3_000, "edge_bps": -20.0, "sample_size": MIN_ECHANTILLON}
+    for bands in ([first, conflict], [conflict, first]):
+        edge = edge_from_calibration(signal_age_ms=1_500, calibration=_table(bands))
+        assert edge.is_empirical is False
+        assert empirical_edge_refusal(edge) != ""
+
+
+def test_permuted_disjoint_bands_keep_the_same_half_open_result():
+    lower = {"age_min_ms": 0, "age_max_ms": 1_000, "edge_bps": 10.0, "sample_size": MIN_ECHANTILLON}
+    upper = {"age_min_ms": 1_000, "age_max_ms": 5_000, "edge_bps": 20.0, "sample_size": MIN_ECHANTILLON}
+    outputs = [edge_from_calibration(signal_age_ms=1_000, calibration=_table(bands))
+               for bands in ([lower, upper], [upper, lower])]
+    assert all(edge.is_empirical and edge.value_bps == 20.0 for edge in outputs)
+
+
+@pytest.mark.parametrize("signal_age_ms", [10**400, float("inf"), float("nan")])
+def test_non_finite_or_unrepresentable_signal_age_fails_closed(signal_age_ms):
+    band = {"age_min_ms": 0, "age_max_ms": 5_000, "edge_bps": 10.0, "sample_size": MIN_ECHANTILLON}
+    edge = edge_from_calibration(signal_age_ms=signal_age_ms, calibration=_table([band]))
+    assert edge.is_empirical is False
+
+
+def test_unrepresentably_large_edge_value_fails_closed():
+    band = {"age_min_ms": 0, "age_max_ms": 5_000, "edge_bps": 10**400, "sample_size": MIN_ECHANTILLON}
+    edge = edge_from_calibration(signal_age_ms=500, calibration=_table([band]))
+    assert edge.is_empirical is False

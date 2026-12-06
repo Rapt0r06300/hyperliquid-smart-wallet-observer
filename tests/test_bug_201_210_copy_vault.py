@@ -61,3 +61,10 @@ def test_bug_209_non_negotiable_tick_is_rejected():
 def test_bug_210_future_book_is_rejected():
     assert future_book_access_receipt(book_ts_ms=10, visible_ts_ms=15, decision_ts_ms=20)["status"] == "PROVEN"
     assert future_book_access_receipt(book_ts_ms=21, visible_ts_ms=21, decision_ts_ms=20)["status"] == "REJECTED"
+
+def test_complete_segment_receipt_refuse_les_indicateurs_non_booleens():
+    for complete, partial in (("false", False), ("true", False), (1, False), (True, "false"), (True, 0), (None, False)):
+        receipt = complete_segment_receipt(segment_complete=complete, partial_explicit=partial)
+        assert receipt["status"] == "REJECTED", (complete, partial)
+    assert complete_segment_receipt(segment_complete=True, partial_explicit=False)["status"] == "PROVEN"
+    assert complete_segment_receipt(segment_complete=False, partial_explicit=True)["status"] == "REJECTED"

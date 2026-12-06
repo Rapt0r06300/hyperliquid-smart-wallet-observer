@@ -1,10 +1,11 @@
-"""BANC DES HYPOTHÈSES — l'outil (4/12/2026). PAPER, lecture seule : aucun ordre, aucune clé, rien d'activé.
+"""Banc général d'hypothèses, conservé pour l'historique et la reproductibilité.
 
 DEMANDE DE FLORENT, le 4/12/2026 : « quand je lance le labo il ne doit jamais s'arrêter, toujours s'auto améliorer avec
-l'aide de l'IA de re tester des stratégies, apprendre, comprendre (...) Et tout doit être noté ». Le pilote du labo lance
-un PASSAGE du banc quand le moteur Copy-Vault n'a plus rien à chercher (au lieu d'« attendre des jours neufs »).
+l'aide de l'IA de re tester des stratégies, apprendre, comprendre (...) Et tout doit être noté ». Ce banc n'appartient
+pas à la famille économique Copy-Vault : ses registres restent archivés, mais ses points d'entrée refusent tout nouveau
+passage sous le périmètre actuel.
 
-UN PASSAGE :
+ANCIEN COMPORTEMENT (archivé, non lancé par le labo actuel) :
   1. met à jour le magasin de barres depuis le coffre (borné ; sauté pendant que le Certificateur travaille) et le cache
      compact du banc (cotations Hyperliquid + flux d'ordres, à la minute) ;
   2. rejuge EN AVANT chaque hypothèse gelée (les jours d'après son gel : la seule preuve) ;
@@ -15,10 +16,8 @@ UN PASSAGE :
   5. réécrit le registre lisible de TOUTES les stratégies (``docs/labo/REGISTRE_DES_STRATEGIES.md`` et ``.csv``).
 Tout est ajouté à ``runtime/research_lab/banc_hypotheses/REGISTRE.jsonl`` (rien n'est jamais réécrit ni effacé).
 
-    python tools/banc_des_hypotheses.py --passage [--combien 12] [--budget-s 900] [--sans-ia]
-    python tools/banc_des_hypotheses.py --etat
-Codes : 0 fait ; 2 un autre passage tourne ; 4 plus rien à mesurer ni à rejuger aujourd'hui ; 5 les barres ne sont
-pas encore dans le coffre (le Certificateur les y dépose, étape 3ter).
+Les options historiques `--passage` et `--etat` sont gardées pour compatibilité de commande, mais répondent
+`DISABLED_BY_SCOPE` (code 3) avant toute lecture de données ou écriture de rapport.
 """
 from __future__ import annotations
 
@@ -643,7 +642,7 @@ def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: M
     return len(a_juger)
 
 
-def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
+def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
             imposees: Sequence[B.Hypothese] = (), dire: Callable[[str], None] = print,
             demander: Callable[..., dict[str, Any] | None] | None = None, maj_magasin: bool = True,
             donnees: str = "auto") -> int:
@@ -764,6 +763,16 @@ def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S,
             registre_des_strategies.ecrire(racine)
 
 
+def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
+            imposees: Sequence[B.Hypothese] = (), dire: Callable[[str], None] = print,
+            demander: Callable[..., dict[str, Any] | None] | None = None, maj_magasin: bool = True,
+            donnees: str = "auto") -> int:
+    """Point d'entrée gardé : les campagnes générales ne sont pas Copy-Vault."""
+    del racine, combien, budget_s, ia, imposees, demander, maj_magasin, donnees
+    dire("DISABLED_BY_SCOPE: banc général hors Copy-Vault ; historique conservé, aucune nouvelle mesure.")
+    return 3
+
+
 def main(argv: list[str] | None = None) -> int:
     for flux in (sys.stdout, sys.stderr):
         if hasattr(flux, "reconfigure"):
@@ -776,15 +785,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--budget-s", type=float, default=BUDGET_S)
     p.add_argument("--sans-ia", action="store_true")
     p.add_argument("--sans-mise-a-jour", action="store_true", help="ne pas lire le coffre (le cache du magasin suffit)")
-    args = p.parse_args(argv)
-    if args.etat:
-        lignes = lire_le_registre(RACINE)
-        mesures = mesures_du_registre(lignes)
-        print(f"{len(mesures)} hypothèses mesurées sur {len(B.toutes_les_hypotheses())} ; "
-              f"{sum(1 for x in lignes if x.get('type') == 'GEL')} gelée(s) ; registre : {DOSSIER / REGISTRE}")
-        return 0
-    return passage(RACINE, combien=args.combien, budget_s=args.budget_s, ia=not args.sans_ia,
-                   dire=lambda t: print(t, flush=True), maj_magasin=not args.sans_mise_a_jour)
+    p.parse_args(argv)
+    print("DISABLED_BY_SCOPE: banc général hors Copy-Vault ; historique conservé.", file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

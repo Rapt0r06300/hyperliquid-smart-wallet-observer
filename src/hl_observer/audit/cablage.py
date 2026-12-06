@@ -376,11 +376,12 @@ def portes_declarees_par_les_lanceurs(lanceurs: dict[str, str], racine: str = "h
 # TOUT-TESTER.cmd) passait pour NON lancé, et tout ce qu'il importe pour MORT. On autorise donc un
 # préfixe `%~dp0` ou `.\`/`./` avant le chemin capturé (la capture reste `tools\x.py`, propre).
 _PYTHON_OUTIL_DANS_UN_LANCEUR = (
-    r"""(?:python(?:\.exe)?|"%HYPERSMART_PYTHON%"|%HYPERSMART_PYTHON%)"""
+    r"""(?:python(?:\.exe)?|"?%(?:[A-Za-z_][A-Za-z0-9_]*_)?PYTHON%"?)"""
 )
 _OUTIL_DANS_UN_LANCEUR = re.compile(
     _PYTHON_OUTIL_DANS_UN_LANCEUR
-    + r"""\s+(?:-\S+\s+)*["\']?(?:%~dp0|\.[\\/])?"""
+    + r"""\s+(?:(?:-\S+|%[A-Za-z_][A-Za-z0-9_]*%)\s+)*["\']?"""
+    + r"""(?:%~dp0|\.[\\/]|%(?:[A-Za-z_][A-Za-z0-9_]*_)?(?:ROOT|DIR|BASE)%)?"""
     + r"""((?:tools|scripts)[/\\][\w\-./\\]+\.py)""",
     re.IGNORECASE,
 )

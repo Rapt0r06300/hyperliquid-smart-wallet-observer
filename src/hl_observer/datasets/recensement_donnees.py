@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 import zlib
@@ -30,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from hl_observer.datasets import detection_par_contenu as DC  # 6/12/2026 : les données lues par leur CONTENU
 from hl_observer.datasets.alina_unpack_contract import (
     sync_report_matches_alinasync_chain,  # noqa: F401 — API legacy
     unpack_report_contract,  # noqa: F401 — API legacy
@@ -42,16 +44,19 @@ from hl_observer.datasets.coffre_certifie import (
 from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, est_un_ruban_compresse
 from hl_observer.datasets.recensement_alinasync_audit import (
     INDEX_COFFRE,
-    _auditer_catalogue_safe,
+    _auditer_catalogue_safe,  # noqa: F401 — appelée via ce module par recensement_parallele (5/12/2026)
     _auditer_chaine_alinasync,
     _auditer_index_local,
     _AuditRegistreAlinaSync,  # noqa: F401 — API legacy
+    _identite_stat_fichier,
     _manifeste_externe,
     _sha256_contenu_gzip,
     _sha256_fichier,
     _sniffer,
     _statuts_recus_magasins,
+    _windows_io_path,
 )
+from hl_observer.datasets.recensement_parallele import auditer_magasins_et_catalogue
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
 EXTENSIONS_DONNEES = (
@@ -60,7 +65,7 @@ EXTENSIONS_DONNEES = (
     ".sqlite", ".sqlite3", ".db", ".db-wal", ".db-shm", ".tar", ".tar.gz", ".zip",  # zstd-ok: extensions
     ".avro", ".orc", ".msgpack", ".pkl", ".pickle", ".bin",
 )
-SUFFIXES_CONTROLE = (".idx.json", ".alina.json")
+SUFFIXES_CONTROLE = (".idx.json", ".alina.json", ".manifest.json")   # 6/12 : manifestes annexes des shards BBO
 NOMS_CONTROLE = {
     "coffre_index.json", "collection_metrics.json", "couverture_projet.json", "data_index.json",
     "data_metrics.json", "data_quality_registry.json", "local_index.json", "manifeste.json",
@@ -71,8 +76,6 @@ NOMS_CONTROLE = {
 RAPPORT = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 ETAT_COFFRE = Path("runtime") / "coffre_certifie" / "SOURCES_TRAITEES.json"
 PREUVES = Path("runtime") / "coffre_certifie" / "PREUVES_SCELLEMENT.json"
-
-
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,7 @@ ZONES: tuple[Zone, ...] = (
     Zone("venv", "ENVIRONNEMENT", "environnement Python"),
     Zone(".git", "ENVIRONNEMENT", "dépôt Git"),
     Zone("node_modules", "ENVIRONNEMENT", "dépendances"),
-)
+) + tuple(Zone(*z) for z in DC.ZONES_APPRISES)
 #: fichiers de FONCTIONNEMENT des collecteurs, posés dans une zone de collecte : des plans, pas des observations
 OPERATIONNELS = {
     "poll_cadence_plan.ndjson": "plan de cadence du sondage des leaders (slots_userfills)",
@@ -160,13 +163,6 @@ PREUVES_INDICATIVES_MAGASINS = {
     "datasets": "catalog/DATA_INDEX.json",
     "catalog": "catalog/DATA_INDEX.json",
 }
-
-
-
-
-
-
-
 
 
 
@@ -251,9 +247,10 @@ def _auditer_magasins_physiques(
                                                 unpacked_proofs.add(unpack_relative[:-len(".alina.json")])
                                                 proof_path = Path(entry.path)
                                                 try:
-                                                    proof_before = entry.stat(follow_symlinks=False)
-                                                    proof_bytes = proof_path.read_bytes()
-                                                    proof_after = os.stat(entry.path, follow_symlinks=False)
+                                                    proof_io = _windows_io_path(proof_path)
+                                                    proof_before = os.stat(proof_io, follow_symlinks=False)
+                                                    proof_bytes = proof_io.read_bytes()
+                                                    proof_after = os.stat(proof_io, follow_symlinks=False)
                                                     proof = json.loads(proof_bytes.decode("utf-8"))
                                                     digest_fields_ok = (
                                                         isinstance(proof, dict)
@@ -265,8 +262,8 @@ def _auditer_magasins_physiques(
                                                         )
                                                         and type(proof.get("jsonl_bytes")) is int
                                                         and proof["jsonl_bytes"] > 0
-                                                        and (proof_before.st_size, proof_before.st_mtime_ns)
-                                                            == (proof_after.st_size, proof_after.st_mtime_ns)
+                                                        and _identite_stat_fichier(proof_before)
+                                                            == _identite_stat_fichier(proof_after)
                                                     )
                                                     if not digest_fields_ok:
                                                         unpacked_invalid_proofs += 1
@@ -274,19 +271,21 @@ def _auditer_magasins_physiques(
                                                         paired_jsonl = proof_path.with_name(
                                                             proof_path.name[:-len(".alina.json")]
                                                         )
-                                                        if paired_jsonl.is_symlink():
+                                                        paired_io = _windows_io_path(paired_jsonl)
+                                                        paired_stat = os.stat(paired_io, follow_symlinks=False)
+                                                        if stat.S_ISLNK(paired_stat.st_mode) or not stat.S_ISREG(
+                                                            paired_stat.st_mode
+                                                        ):
                                                             unpacked_invalid_proofs += 1
-                                                        elif paired_jsonl.is_file():
-                                                            before = paired_jsonl.stat()
+                                                        else:
+                                                            before = paired_stat
                                                             if before.st_size != proof["jsonl_bytes"]:
                                                                 unpacked_size_mismatches += 1
                                                             if verifier_sha:
                                                                 try:
-                                                                    observed_sha = _sha256_fichier(paired_jsonl)
-                                                                    after = paired_jsonl.stat()
-                                                                    if (before.st_size, before.st_mtime_ns) != (
-                                                                        after.st_size, after.st_mtime_ns
-                                                                    ):
+                                                                    observed_sha = _sha256_fichier(paired_io)
+                                                                    after = os.stat(paired_io, follow_symlinks=False)
+                                                                    if _identite_stat_fichier(before) != _identite_stat_fichier(after):
                                                                         unpacked_hash_errors += 1
                                                                     elif observed_sha != proof["jsonl_sha256"]:
                                                                         unpacked_hash_mismatches += 1
@@ -352,7 +351,8 @@ def _auditer_magasins_physiques(
         info["inventaire_physique"] = inventaire
     return erreurs
 #: verdicts qui empêchent les 100 %
-BLOQUANTS = ("INCONNU", "A_SCELLER", "A_PROUVER", "EN_COURS", "EXTERNE_NON_MANIFESTE")
+BLOQUANTS = ("INCONNU", "A_SCELLER", "A_PROUVER", "EN_COURS", "EXTERNE_NON_MANIFESTE", DC.DONNEES_HORS_ZONE,
+             DC.DONNEES_SANS_FAMILLE)
 
 
 def _correspond(rel: str, motif: str) -> bool:
@@ -416,7 +416,6 @@ class Coffre:
             for p in v.get("prefixes_precedents") or []:
                 if isinstance(p, list) and len(p) == 2 and p[0] and p[1]:
                     ens.add((int(p[0]), str(p[1])))
-
 
 
 
@@ -511,10 +510,9 @@ def _verdict_de_la_preuve(preuves: dict, shards_au_coffre: set[str], rel: str, e
 
 
 
-
-def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
+def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200, travailleurs: int = 0,
              progress_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    """Parcourt le projet et rend la couverture. Ne modifie rien."""
+    """Parcourt le projet et rend la couverture. Ne modifie rien (travailleurs >= 2 : magasins en parallele)."""
     root = Path(root).resolve()
     t0 = time.time()
     coffre = Coffre(root)
@@ -531,8 +529,8 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
         shards_au_coffre = set()
     totaux: dict[str, list[int]] = {}
     zones_vues: dict[str, dict[str, Any]] = {}
-    listes: dict[str, list[dict[str, Any]]] = {"INCONNU": [], "A_SCELLER": [], "A_PROUVER": [],
-                                               "EXTERNE_NON_MANIFESTE": []}
+    listes: dict[str, list[dict[str, Any]]] = {"INCONNU": [], "A_SCELLER": [], "A_PROUVER": [], "EXTERNE_NON_MANIFESTE": [],
+                                               DC.DONNEES_HORS_ZONE: [], DC.DONNEES_SANS_FAMILLE: []}
     a_sceller: list[dict[str, Any]] = []
     a_prouver_gz: list[dict[str, Any]] = []
     non_parcourus: dict[str, str] = {}
@@ -668,8 +666,9 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
                     continue
                 z = zone_de(rel)
                 nom_zone = z.motif if z else "(aucune règle)"
-                if z is None:
-                    noter("INCONNU", rel, taille, nom_zone, "dossier sans règle de recensement")
+                if z is None:                      # 6/12/2026 : lu par son CONTENU (detection_par_contenu)
+                    v, d, f = DC.classer(Path(e.path))
+                    noter(v, rel, taille, nom_zone, f"dossier sans règle ; {d}", f)
                 elif z.genre == "EXTERNE":
                     sous = rel[len(z.motif) + 1:]
                     m = manifestes.get(z.motif, {}).get(sous)
@@ -685,9 +684,9 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
                 elif z.genre == "COLLECTE":
                     motif = motif_non_certifie(e.name)
                     fam = detecter_famille(e.name) or (None if motif else _sniffer(Path(e.path)))
-                    if fam is None:
-                        noter("PAR_CONCEPTION" if motif else "INCONNU", rel, taille, nom_zone,
-                              motif or "zone de collecte, famille non reconnue (ni par le nom, ni par le contenu)")
+                    if fam is None:                # sans motif : lu par son CONTENU (6/12/2026)
+                        v, d, f = ("PAR_CONCEPTION", motif, None) if motif else DC.classer(Path(e.path))
+                        noter(v, rel, taille, nom_zone, d, f)
                     else:
                         v, detail = verdict_scellement(Path(e.path), rel, taille, coffre, verifier_sha=verifier_sha)
                         session = rel.split("/")[2] if rel.startswith("runtime/archive/session_") else ""
@@ -727,10 +726,9 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200,
             "preuve_presente": bool(preuve and not (root / preuve).is_symlink() and (root / preuve).is_file()),
             "motif": non_parcourus[rel],
         }
-    erreurs_magasins = _auditer_magasins_physiques(
+    erreurs_magasins, catalogue_safe = auditer_magasins_et_catalogue(   # 5/12 : < 2 travailleurs = appels d'avant
         root, magasins, verifier_sha=verifier_sha, max_listes=max_listes,
-        progress_callback=progress_callback)
-    catalogue_safe = _auditer_catalogue_safe(root, progress_callback=progress_callback)
+        progress_callback=progress_callback, travailleurs=travailleurs)
     unpacked_physical = (magasins.get("runtime/recovery", {}).get("inventaire_physique", {})
                          .get("sorties_alinasync", {}))
     alinasync = _auditer_chaine_alinasync(root, catalogue_safe, unpacked_physical)

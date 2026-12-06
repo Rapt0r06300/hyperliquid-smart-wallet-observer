@@ -10,6 +10,7 @@ compteurs courants — si les deux divergent, `coherent=False` (jamais maquillé
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 COUTS = ("fees_bps", "spread_bps", "slippage_bps", "impact_bps", "funding_bps", "latency_bps")
@@ -54,6 +55,8 @@ class PortefeuillePaper:
                ts_ms: float = 0.0, couts: dict | None = None) -> dict:
         if position_id in self.positions:
             return {"refus": "POSITION_EXISTE", "position_id": position_id}
+        if not math.isfinite(float(notional)) or notional <= 0 or not math.isfinite(float(prix)) or prix <= 0:
+            return {"refus": "TAILLE_OU_PRIX_INVALIDE", "position_id": position_id}
         marge = self._marge(notional)
         cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:                    # capital PARTAGÉ : pas d'ouverture au-delà du cash
@@ -62,7 +65,8 @@ class PortefeuillePaper:
         self.frais_cumules += cout
         self.realized -= cout                                   # les coûts d'ouverture pèsent sur le réalisé
         self.positions[position_id] = {"position_id": position_id, "coin": coin, "sens": int(sens),
-                                       "notional": float(notional), "entry_px": float(prix), "marge": marge}
+                                       "notional": float(notional), "entry_px": float(prix),
+                                       "quantity": float(notional) / float(prix), "marge": marge}
         self._marks[coin] = float(prix)
         return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix,
                          cout_usd=cout, ts_ms=ts_ms)
@@ -72,13 +76,17 @@ class PortefeuillePaper:
         p = self.positions.get(position_id)
         if not p:
             return {"refus": "POSITION_ABSENTE", "position_id": position_id}
+        if not math.isfinite(float(notional)) or notional <= 0 or not math.isfinite(float(prix)) or prix <= 0:
+            return {"refus": "TAILLE_OU_PRIX_INVALIDE", "position_id": position_id}
         marge_sup = self._marge(notional)
         cout = _cost_usd(notional, couts)
         if marge_sup + cout > self.cash + 1e-9:
             return {"refus": "CAPITAL_INSUFFISANT"}
-        # nouveau prix d'entrée pondéré par le notionnel
+        # Le prix moyen est pondéré par les unités achetées, pas par les dollars.
+        quantite_ajoutee = float(notional) / float(prix)
         tot = p["notional"] + notional
-        p["entry_px"] = (p["entry_px"] * p["notional"] + prix * notional) / tot if tot else prix
+        p["quantity"] = float(p["quantity"]) + quantite_ajoutee
+        p["entry_px"] = tot / p["quantity"] if p["quantity"] else prix
         p["notional"] = tot
         p["marge"] += marge_sup
         self.cash -= (marge_sup + cout)
@@ -89,11 +97,18 @@ class PortefeuillePaper:
                          cout_usd=cout, ts_ms=ts_ms)
 
     def _pnl_usd(self, p: dict, prix_sortie: float, notional: float) -> float:
-        """PnL réalisé/latent sur `notional` de la position, du prix d'entrée au prix de sortie, signé."""
-        if p["entry_px"] <= 0:
+        """PnL sur la fraction du coût de base portée par `notional`, en unités réelles."""
+        entry_px = float(p["entry_px"])
+        base_notional = float(p["notional"])
+        quantity = float(p["quantity"])
+        if not all(math.isfinite(value) for value in (entry_px, base_notional, quantity, prix_sortie, notional)):
+            raise ValueError("COST_BASIS_NON_FINITE")
+        if base_notional == 0.0 and quantity == 0.0 and notional == 0.0:
             return 0.0
-        var = (prix_sortie - p["entry_px"]) / p["entry_px"]
-        return p["sens"] * var * notional
+        if entry_px <= 0 or base_notional <= 0 or quantity <= 0:
+            raise ValueError("COST_BASIS_INVALID")
+        fraction = float(notional) / base_notional
+        return int(p["sens"]) * (float(prix_sortie) - entry_px) * quantity * fraction
 
     def reduire(self, position_id: str, *, fraction: float, prix: float, ts_ms: float = 0.0,
                 couts: dict | None = None) -> dict:
@@ -102,6 +117,7 @@ class PortefeuillePaper:
             return {"refus": "POSITION_ABSENTE", "position_id": position_id}
         fraction = max(0.0, min(1.0, float(fraction)))
         notional_reduit = p["notional"] * fraction
+        quantity_reduite = float(p["quantity"]) * fraction
         pnl = self._pnl_usd(p, prix, notional_reduit)
         cout = _cost_usd(notional_reduit, couts)
         marge_liberee = self._marge(notional_reduit)
@@ -109,6 +125,7 @@ class PortefeuillePaper:
         self.realized += pnl - cout
         self.frais_cumules += cout
         p["notional"] -= notional_reduit
+        p["quantity"] = max(0.0, float(p["quantity"]) - quantity_reduite)
         p["marge"] -= marge_liberee
         self._marks[p["coin"]] = float(prix)
         type_evt = "CLOSE" if p["notional"] <= 1e-9 else "REDUCE"   # une réduction totale = CLOSE (ledger honnête)

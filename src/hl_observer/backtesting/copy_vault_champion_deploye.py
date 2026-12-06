@@ -41,10 +41,10 @@ def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _record_proves_current_champion(
+def _record_proves_current_champion_unlocked(
     root: Path, best: Mapping[str, Any], proof: Mapping[str, Any]
 ) -> bool:
-    """Accept only the current, hash-chained champion with a direct live-forward receipt."""
+    """Validate the champion while the caller owns the registry writer lock."""
     try:
         candidate_id = str(best.get("candidate_id") or "")
         candidate_params = best.get("candidate")
@@ -98,16 +98,35 @@ def _record_proves_current_champion(
         lock_path = registry / ".HISTORY.lock"
         if any(path.is_symlink() for path in (registry, current_path, history_path, lock_path)):
             return False
-        # CURRENT_CHAMPION and HISTORY are updated under the same writer lock.
-        # Read both under that lock so a concurrent promotion cannot validate a stale pointer.
-        with SingleWriterFileLock(lock_path):
+        def current_record_is_proven() -> bool:
             current = json.loads(current_path.read_text(encoding="utf-8"))
             if not isinstance(current, Mapping) or dict(current) != dict(proof):
                 return False
             history = _load_improvement_history_unlocked(root)
             return any(row == dict(current) for row in history)
+
+        return current_record_is_proven()
     except Exception:
         return False
+
+
+def _record_proves_current_champion(
+    root: Path, best: Mapping[str, Any], proof: Mapping[str, Any]
+) -> bool:
+    """Accept only the current, hash-chained champion with a direct live-forward receipt."""
+    try:
+        root = Path(root)
+        registry = root / "runtime" / "codex_research" / "copy_vault_improvements"
+        current_path = registry / "CURRENT_CHAMPION.json"
+        history_path = registry / "HISTORY.jsonl"
+        lock_path = registry / ".HISTORY.lock"
+        if any(path.is_symlink() for path in (registry, current_path, history_path, lock_path)):
+            return False
+        with SingleWriterFileLock(lock_path):
+            return _record_proves_current_champion_unlocked(root, best, proof)
+    except Exception:
+        return False
+
 
 def _ecrire_champion_deploye(
     root: str | Path,
@@ -131,58 +150,74 @@ def _ecrire_champion_deploye(
         if not isinstance(params, Mapping):
             return None
         root = Path(root)
-        if not _record_proves_current_champion(root, best, verification):
+        registry = root / "runtime" / "codex_research" / "copy_vault_improvements"
+        current_path = registry / "CURRENT_CHAMPION.json"
+        history_path = registry / "HISTORY.jsonl"
+        lock_path = registry / ".HISTORY.lock"
+        if (
+            not registry.is_dir()
+            or not current_path.is_file()
+            or not history_path.is_file()
+            or any(path.is_symlink() for path in (registry, current_path, history_path, lock_path))
+        ):
             return None
-        runtime_dir = root / CHEMIN_CHAMPION_DEPLOYE[0]
-        if runtime_dir.is_symlink():
-            return None
-        runtime_dir.mkdir(parents=True, exist_ok=True)
-        if runtime_dir.is_symlink():
-            return None
-        cible = runtime_dir / CHEMIN_CHAMPION_DEPLOYE[1]
-        if cible.is_symlink():
-            raise OSError("CHAMPION_DEPLOYE_SYMLINKED")
-        payload: dict[str, Any] = {
-            "schema_version": _SCHEMA_DEPLOY,
-            "lifecycle_status": "CHAMPION_VERIFIED",
-            "ecrit_le_utc": datetime.now(UTC).isoformat(),
-            "candidate_id": best.get("candidate_id"),
-            "params": dict(params),
-            "parameters_sha256": best.get("parameters_sha256"),
-            "overshoot_seuil_bps": params.get("overshoot_seuil_bps"),
-            "score_usd_per_active_day": best.get("score_usd_per_active_day"),
-            "train_daily_mean_net_pnl_usd": (
-                best.get("train", {}).get("daily_mean_net_pnl_usd")
-                if isinstance(best.get("train"), Mapping) else None
-            ),
-            "trial_number": best.get("trial_number"),
-            "paper_read_only": True,
-            "real_execution": False,
-            "applique_par_defaut": False,
-            "verification": dict(verification),
-            "verification_sha256": _canonical_sha256(verification),
-            "note": (
-                "Champion prouvé par le registre courant et un reçu forward PAPER direct. "
-                "Le moteur ne l'applique QUE si HL_APPLY_CHAMPION=1."
-            ),
-        }
-        if extra:
-            for cle, valeur in extra.items():
-                payload.setdefault(str(cle), valeur)
-        texte = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2)
-        descriptor, temp_name = tempfile.mkstemp(
-            prefix=f".{cible.name}.", suffix=".tmp", dir=cible.parent
-        )
-        temp_path = Path(temp_name)
-        handle = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
-        descriptor = None
-        with handle:
-            handle.write(texte)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, cible)
-        temp_path = None
-        return cible
+        # Le reçu doit rester courant jusqu'à la publication atomique. Garder le même verrou
+        # que le registre empêche une promotion concurrente de se glisser entre ces deux actes.
+        with SingleWriterFileLock(lock_path):
+            if not _record_proves_current_champion_unlocked(root, best, verification):
+                return None
+            runtime_dir = root / CHEMIN_CHAMPION_DEPLOYE[0]
+            if runtime_dir.is_symlink():
+                return None
+            runtime_dir.mkdir(parents=True, exist_ok=True)
+            if runtime_dir.is_symlink():
+                return None
+            cible = runtime_dir / CHEMIN_CHAMPION_DEPLOYE[1]
+            if cible.is_symlink():
+                raise OSError("CHAMPION_DEPLOYE_SYMLINKED")
+            payload: dict[str, Any] = {
+                "schema_version": _SCHEMA_DEPLOY,
+                "lifecycle_status": "CHAMPION_VERIFIED",
+                "ecrit_le_utc": datetime.now(UTC).isoformat(),
+                "candidate_id": best.get("candidate_id"),
+                "params": dict(params),
+                "parameters_sha256": best.get("parameters_sha256"),
+                "overshoot_seuil_bps": params.get("overshoot_seuil_bps"),
+                "score_usd_per_active_day": best.get("score_usd_per_active_day"),
+                "train_daily_mean_net_pnl_usd": (
+                    best.get("train", {}).get("daily_mean_net_pnl_usd")
+                    if isinstance(best.get("train"), Mapping) else None
+                ),
+                "trial_number": best.get("trial_number"),
+                "paper_read_only": True,
+                "real_execution": False,
+                "applique_par_defaut": False,
+                "verification": dict(verification),
+                "verification_sha256": _canonical_sha256(verification),
+                "note": (
+                    "Champion prouvé par le registre courant et un reçu forward PAPER direct. "
+                    "Le moteur ne l'applique QUE si HL_APPLY_CHAMPION=1."
+                ),
+            }
+            if extra:
+                for cle, valeur in extra.items():
+                    payload.setdefault(str(cle), valeur)
+            texte = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2
+            )
+            descriptor, temp_name = tempfile.mkstemp(
+                prefix=f".{cible.name}.", suffix=".tmp", dir=cible.parent
+            )
+            temp_path = Path(temp_name)
+            handle = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+            descriptor = None
+            with handle:
+                handle.write(texte)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, cible)
+            temp_path = None
+            return cible
     except Exception:  # fail-soft : jamais bloquer la campagne pour un fichier annexe
         return None
     finally:

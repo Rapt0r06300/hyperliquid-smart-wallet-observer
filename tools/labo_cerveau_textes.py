@@ -183,10 +183,20 @@ def consigne_pour_l_ia(lecons: Mapping[str, Mapping[str, Any]], noms: Sequence[s
     lignes += ["", STYLES[style].format(n=int(combien))]
     return [
         {"role": "system", "content": manuel_ia.avec_manuel(
-            "Tu aides un laboratoire de trading SUR PAPIER (aucun ordre réel) à choisir ses prochains essais. La stratégie "
-            "suit les ordres de gros traders (« leaders ») : elle entre après eux et ressort plus tard. Chaque aller-retour "
-            "coûte des frais ; un réglage n'est bon que si chaque trade rapporte plus qu'il ne coûte. Le laboratoire essaie "
-            "tes propositions sur des données réelles et te dira lesquelles ont marché. Réponds uniquement avec le JSON demandé.")},
+            "Tu aides uniquement le laboratoire Copy-Vault à choisir ses prochains essais, "
+            "en PAPER/read-only : tu proposes des paramètres de recherche, tu ne passes jamais "
+            "d'ordre et tu ne peux jamais promouvoir une stratégie. Le contrat de référence est "
+            "de 100 USD, levier x1, exposition brute maximale de 100 USD. Copy-Vault suit les "
+            "décisions observées de leaders, mais le but est le PnL net robuste du portefeuille "
+            "après frais, spread, slippage et autres coûts applicables, pas de gagner sur chaque "
+            "trade : des trades perdants sont normaux. Les essais actuels se classent à taille de "
+            "mise égale sur le résultat net par trade, car les mesures montrent qu'un classement "
+            "en dollars par jour favorise la réduction de la mise. Si aucune configuration ne "
+            "montre un résultat net positif suffisamment étayé, le meilleur essai reste seulement "
+            "le moins mauvais et ne prouve aucun edge ; ne présente jamais une perte comme un "
+            "profit. Propose des hypothèses admissibles dans les domaines fournis ; le moteur, et "
+            "lui seul, mesure les résultats et applique les garde-fous. Réponds uniquement avec "
+            "le JSON demandé.")},
         {"role": "user", "content": "\n".join(lignes)},
     ]
 

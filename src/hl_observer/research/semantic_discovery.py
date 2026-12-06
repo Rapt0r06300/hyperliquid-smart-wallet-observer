@@ -147,6 +147,9 @@ def _plan_from_values(
             fields["execution"],
         )
     )
+    causal_archetype_key = _semantic_key(
+        (family, fields["event"], fields["target"])
+    )
     mechanism = (
         f"{fields['event']} on {fields['data_surface']} predicts {fields['target']} "
         f"via {fields['temporal_operator']}"
@@ -156,6 +159,7 @@ def _plan_from_values(
         **fields,
         "mechanism": mechanism,
         "mechanism_signature": mechanism_signature,
+        "causal_archetype_key": causal_archetype_key,
         "semantic_key": semantic_key,
         "archetype_key": _semantic_key(
             (family, fields["event"], fields["data_surface"], fields["temporal_operator"])
@@ -367,18 +371,34 @@ def rank_semantic_plans(
 
     candidates.sort(key=lambda item: (-item["priority_score"], item["semantic_key"]))
     selected: list[dict[str, Any]] = []
-    used_archetypes: set[str] = set()
+    used_causal_archetypes: set[str] = set()
+    used_measurement_archetypes: set[str] = set()
     used_mechanisms: set[str] = set()
-    # Spend scarce shortlist slots on distinct causal mechanisms first.
-    # Timing/context variants can otherwise crowd out every challenger.
+    # First cover distinct causal event -> outcome mechanisms. Surface and timing
+    # combinations are useful measurement variants, but must not masquerade as
+    # independent economic mechanisms or crowd them out of the shortlist.
     for candidate in candidates:
         if (
-            candidate["mechanism_signature"] in used_mechanisms
-            or candidate["archetype_key"] in used_archetypes
+            candidate["causal_archetype_key"] in used_causal_archetypes
+            or candidate["mechanism_signature"] in used_mechanisms
+            or candidate["archetype_key"] in used_measurement_archetypes
         ):
             continue
         selected.append(candidate)
-        used_archetypes.add(candidate["archetype_key"])
+        used_causal_archetypes.add(candidate["causal_archetype_key"])
+        used_measurement_archetypes.add(candidate["archetype_key"])
+        used_mechanisms.add(candidate["mechanism_signature"])
+        if len(selected) >= shortlist:
+            return selected
+    # Then add the highest-ranked distinct measurement/execution variants.
+    for candidate in candidates:
+        if (
+            candidate["mechanism_signature"] in used_mechanisms
+            or candidate["archetype_key"] in used_measurement_archetypes
+        ):
+            continue
+        selected.append(candidate)
+        used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
         if len(selected) >= shortlist:
             return selected
@@ -386,15 +406,8 @@ def rank_semantic_plans(
         if candidate["mechanism_signature"] in used_mechanisms:
             continue
         selected.append(candidate)
-        used_archetypes.add(candidate["archetype_key"])
+        used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
-        if len(selected) >= shortlist:
-            return selected
-    for candidate in candidates:
-        if candidate["archetype_key"] in used_archetypes:
-            continue
-        selected.append(candidate)
-        used_archetypes.add(candidate["archetype_key"])
         if len(selected) >= shortlist:
             return selected
     for candidate in candidates:

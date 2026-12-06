@@ -43,7 +43,8 @@ echo ================================================================
 echo.
 
 call "%~dp0tools\launcher_log.cmd" "SUIVI_COFFRE" START monitor "read-only-status-loop" ""
-"%SC_PYTHON%" %SC_PY_ARGS% "%~dp0tools\suivi_coffre.py" --intervalle 1
+rem 5/12/2026 : le Certificateur passe --suivre-le-passage : la fenetre se ferme seule a la fin de son passage.
+"%SC_PYTHON%" %SC_PY_ARGS% "%~dp0tools\suivi_coffre.py" --intervalle 1 %*
 set "RC=%ERRORLEVEL%"
 call "%~dp0tools\launcher_log.cmd" "SUIVI_COFFRE" RESULT monitor "read-only-status-loop" "%RC%"
 call "%~dp0tools\launcher_log.cmd" "SUIVI_COFFRE" EXIT completion "monitor-stopped" "%RC%"

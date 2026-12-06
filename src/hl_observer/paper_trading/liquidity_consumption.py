@@ -92,6 +92,9 @@ class LiquidityConsumptionLedger:
                     reservation=reservation,
                 )
 
+            if _has_duplicate_prices(truth, normalized_side):
+                raise RuntimeError("paper book contains unresolved duplicate price levels")
+
             residual = self._residual_truth(truth, normalized_side)
             result = execute(residual)
             consumptions = self._consume_result(
@@ -203,10 +206,15 @@ class LiquidityConsumptionLedger:
         result: object,
     ) -> tuple[LevelConsumption, ...]:
         raw_fills = tuple(getattr(result, "level_fills", ()) or ())
+        pending: dict[tuple[str, str, str, str, float], float] = {}
         rows: list[LevelConsumption] = []
         for fill in raw_fills:
             price = float(fill.price)
-            quantity = max(0.0, float(fill.filled_quantity))
+            quantity = float(fill.filled_quantity)
+            if not math.isfinite(price) or price <= 0.0:
+                raise RuntimeError("paper fill price is invalid")
+            if not math.isfinite(quantity) or quantity < 0.0:
+                raise RuntimeError("paper fill quantity is invalid")
             if quantity <= 0:
                 continue
             key = self._key(
@@ -218,9 +226,12 @@ class LiquidityConsumptionLedger:
             )
             visible = _visible_quantity(truth, execution_side, price)
             already = self._consumed.get(key, 0.0)
-            if already + quantity > visible + 1e-9:
+            total = pending.get(key, 0.0) + quantity
+            if not math.isfinite(visible) or not math.isfinite(total):
+                raise RuntimeError("paper liquidity reservation is non-finite")
+            if already + total > visible + 1e-9:
                 raise RuntimeError("paper liquidity over-consumption detected")
-            self._consumed[key] = already + quantity
+            pending[key] = total
             rows.append(
                 LevelConsumption(
                     venue=truth.source,
@@ -231,6 +242,11 @@ class LiquidityConsumptionLedger:
                     consumed_quantity=round(quantity, 12),
                 )
             )
+
+        # Validate the complete fill set before mutating shared liquidity.
+        for key, quantity in pending.items():
+            self._consumed[key] = self._consumed.get(key, 0.0) + quantity
+
         return tuple(rows)
 
     @staticmethod
@@ -262,6 +278,16 @@ def _visible_quantity(
         for level_price, size in truth.levels_for_side(execution_side)
         if round(float(level_price), 12) == target
     )
+
+
+def _has_duplicate_prices(truth: ExecutionTruth, execution_side: str) -> bool:
+    seen: set[float] = set()
+    for price, _size in truth.levels_for_side(execution_side):
+        normalized_price = round(float(price), 12)
+        if normalized_price in seen:
+            return True
+        seen.add(normalized_price)
+    return False
 
 
 def _liquidity_base(status: str, **values: Any) -> dict[str, Any]:

@@ -32,8 +32,16 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
     # par le certificateur ») AVANT le catalogue, qui inscrit le tiroir DERIVES.
     # 4/12/2026 : étape 1bis (Florent : « modifie le certificateur pour que tout cela se fasse avant alinasync ») :
     # publier le code puis AlinaSync, APRÈS le rattrapage et AVANT le scellement (qui vérifie le reçu AlinaSync).
-    outils = ["rattrapage_complet.py", "certif_publication.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
-              "coffre_zstd.py", "coffre_derives.py", "catalogue_labo.py", "conduire_labo_par_tranches.py"]
+    # 5/12/2026 : étape 0 (Florent : « REPARER_FICHIERS_MORCELES.cmd [...] aurait dû être ajouté à certification
+    # coffre.cmd ») : la garde du morcellement des rubans de collecte, AVANT le rattrapage.
+    # 5/12/2026 : étape 1ter (« Tout doit passer par certification coffre fort.cmd ») : rubans figés déjà scellés mis de
+    # côté AVANT le scellement, qui les compresse.
+    # 5/12/2026 : étapes 1.1 à 1.3 (externes, quarantaine, preuves) AVANT le scellement ; 2bis (sessions finies mises
+    # de côté puis compressées) APRÈS lui.
+    outils = ["garde_morcellement.py", "rattrapage_complet.py", "coffre_donnees_externes.py", "reparer_quarantaine.py",
+              "prouver_scellement.py", "certif_publication.py", "sceller_coffre_local.py", "archiver_tapes.py",
+              "cryptohftdata_compacteur.py", "coffre_zstd.py", "coffre_derives.py", "catalogue_labo.py",
+              "conduire_labo_par_tranches.py"]
     rangs = []
     for outil in outils:
         appels = [i for i, line in enumerate(actives) if outil in line and line.startswith('"%CV_PYTHON%"')]
@@ -41,15 +49,16 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
         rangs.append(appels[0])
     assert rangs == sorted(rangs), f"ordre des etapes : {dict(zip(outils, rangs, strict=True))}"
     etapes = [line for line in actives if line.startswith("echo === ETAPE ")]
-    assert [e.split("ETAPE ")[1].split(" ")[0] for e in etapes] == ["1/5", "1bis", "2/5", "3/5", "3bis", "3ter", "4/5",
-                                                                     "5/5"]
+    assert [e.split("ETAPE ")[1].split(" ")[0] for e in etapes] == ["0", "1/5", "1.1", "1.2", "1.3", "1bis", "2/5", "2bis", "3/5", "3bis", "3ter",
+                                                                     "4/5", "5/5"]
 
 
 def test_le_rattrapage_ne_scelle_pas_lui_meme_et_s_arrete_proprement():
     texte = CERTIFICATEUR.read_text(encoding="utf-8")
     ligne = next(line for line in _lignes_actives(CERTIFICATEUR)
                  if "rattrapage_complet.py" in line and line.startswith('"%CV_PYTHON%"'))
-    assert "--sans-scellement" in ligne and "--appel-par-certificateur" in ligne and "%RATTRAPAGE_BUDGET%" in ligne
+    # 5/12/2026 : « une passe complète [...] sans rien oublier » : --jusqu-au-bout remplace %RATTRAPAGE_BUDGET% (40 min)
+    assert "--sans-scellement" in ligne and "--appel-par-certificateur" in ligne and "--jusqu-au-bout" in ligne
     # un Ctrl+C pendant l'etape 1 est explique (ce n'est pas une panne) et n'est jamais pris pour un succes muet
     assert 'if "!RC_RATT!"=="130" (' in texte and "AUCUNE DONNEE PERDUE" in texte
     assert 'else if "!RC_RATT!"=="3" (' in texte, "un rattrapage deja en cours doit etre dit"

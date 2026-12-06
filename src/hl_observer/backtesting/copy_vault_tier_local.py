@@ -70,6 +70,12 @@ FAMILLES_EXCLUES_DU_REPLAY: dict[str, str] = {
         "DECOUVERTE_DE_LEADERS : metadonnee d'activite on-chain, sans horloge de marche par coin ; "
         "sa readmission exige une fonction economique ecrite et une jointure as-of prouvee"
     ),
+    # 5/12/2026 : famille scellée depuis le rattrapage du comptant ; elle a un lecteur, mais pas dans le rejeu.
+    "candle_comptant": (
+        "PORTAGE_COUVERT_JAMBE_COMPTANT : bougies 1 h des paires comptant @N, lues par l'etude du portage "
+        "couvert (candidat papier du 2/12) via tools/magasin_barres.py ; le rejeu Copy-Vault ne trade que "
+        "des contrats perpetuels ; sa readmission exige une jambe comptant ecrite dans le rejeu"
+    ),
 }
 
 

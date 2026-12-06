@@ -58,6 +58,19 @@ def _deposes(root: Path) -> list[dict]:
     return out
 
 
+def _certificateur(root: Path) -> None:
+    """Ce que fait l'ÉTAPE de scellement du Certificateur pour les rubans versés (5/12/2026, Florent : « tout doit
+    passer par certificateur » : la réparation ne scelle plus elle-même, elle prépare ; le Certificateur scelle)."""
+    import subprocess
+
+    noms = sorted(x.name for x in (root / RQ.HISTOIRE).glob("*.jsonl.gz"))
+    if noms:
+        cmd = [sys.executable, str(RACINE / "tools" / "sceller_coffre_local.py"), "--root", str(root)]
+        for n in noms:
+            cmd += ["--nom", n]
+        assert subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False).returncode == 0
+
+
 def test_repare_une_fois_ce_qui_manque_et_ne_touche_ni_au_coffre_ni_a_la_quarantaine(tmp_path):
     deja = _trade(1, NOW - 60_000)
     manque = _trade(2, NOW - 50_000)
@@ -72,6 +85,7 @@ def test_repare_une_fois_ce_qui_manque_et_ne_touche_ni_au_coffre_ni_a_la_quarant
     assert RQ.main(["--racine", str(tmp_path), "--plan", "--now-ms", str(NOW)]) == 0
     assert not list((tmp_path / RQ.HISTOIRE).glob("*.jsonl.gz")) and len(_deposes(tmp_path)) == 1   # plan : rien
     assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    _certificateur(tmp_path)
     deposes = _deposes(tmp_path)
     repares = [x for x in deposes if x.get("repare_depuis_quarantaine")]
     assert [x["tid"] for x in repares] == [2]                                  # une seule fois, malgré deux lots
@@ -106,6 +120,7 @@ def test_un_enregistrement_a_checksum_est_repare_sans_etre_modifie_et_une_rotati
         json.dumps({"raison": "px_invalide", "record": bbo}) + "\n", encoding="utf-8")
     _coffre(tmp_path, [])
     assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    _certificateur(tmp_path)
     deposes = _deposes(tmp_path)
     micros = [x for x in deposes if x.get("flux") == "bbo"]
     assert len(micros) == 1 and micros[0]["checksum"] == micro["checksum"]         # entré, checksum intact
@@ -117,5 +132,91 @@ def test_un_second_passage_ne_repare_plus_rien(tmp_path):
     _quarantaine(tmp_path, "20261113T000000Z_a", [{"raison": "timestamp_futur", "record": _trade(2, NOW - 50_000)}])
     _coffre(tmp_path, [])
     assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    _certificateur(tmp_path)
     assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    _certificateur(tmp_path)
     assert [x["tid"] for x in _deposes(tmp_path)] == [2]
+
+
+def test_la_reparation_ne_scelle_jamais_elle_meme(tmp_path, monkeypatch):
+    """5/12/2026, Florent : « tout doit passer par certificateur ». La réparation verse dans runtime/history ; c'est
+    l'étape de scellement du Certificateur, dans le même passage, qui dépose au coffre."""
+    import subprocess
+
+    import pytest
+
+    _quarantaine(tmp_path, "20261113T000000Z_a", [{"raison": "timestamp_futur", "record": _trade(2, NOW - 50_000)}])
+    _coffre(tmp_path, [])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("la réparation a lancé un scellement"))
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert len(list((tmp_path / RQ.HISTOIRE).glob("*.jsonl.gz"))) == 1 and _deposes(tmp_path) == []
+
+
+def test_deux_passages_avant_le_certificateur_ne_versent_qu_une_fois(tmp_path, monkeypatch):
+    """Si le scellement n'a pas eu lieu entre deux réparations (fenêtre fermée, panne), la seconde ne reverse pas ce
+    qui attend déjà le Certificateur dans runtime/history : jamais une ligne en double, même en transit."""
+    _quarantaine(tmp_path, "20261113T000000Z_a", [{"raison": "timestamp_futur", "record": _trade(2, NOW - 50_000)}])
+    _coffre(tmp_path, [])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    plus_tard = RQ.time.time() + 3600.0                     # un autre passage : un autre nom de ruban
+    monkeypatch.setattr(RQ.time, "time", lambda: plus_tard)
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    rubans = list((tmp_path / RQ.HISTOIRE).glob("*.jsonl.gz"))
+    lignes = 0
+    for r in rubans:
+        with gzip.open(r, "rt", encoding="utf-8") as g:
+            lignes += sum(1 for _ in g)
+    assert lignes == 1
+    _certificateur(tmp_path)
+    assert [x["tid"] for x in _deposes(tmp_path)] == [2]
+
+
+def test_une_quarantaine_inchangee_sans_rien_a_verser_n_est_pas_relue(tmp_path, monkeypatch):
+    """6/12/2026 (« Améliore la vitesse […] toutes les étapes ») : 7 millions de lignes relues à chaque passage pour
+    ne rien verser. Même quarantaine, mêmes règles, et le passage précédent n'avait plus rien à verser : rien à relire.
+    Une quarantaine qui change est relue."""
+    import pytest
+
+    deja = _trade(1, NOW - 60_000)
+    _quarantaine(tmp_path, "20261113T000000Z_a", [{"raison": "timestamp_futur", "record": deja}])
+    _coffre(tmp_path, [{**deja, "tier": "LOCAL"}])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0          # rien à verser
+    monkeypatch.setattr(RQ, "candidats", lambda *a, **k: pytest.fail("quarantaine relue alors que rien n'a changé"))
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    monkeypatch.undo()
+    _quarantaine(tmp_path, "20261114T000000Z_b", [{"raison": "timestamp_futur", "record": _trade(2, NOW - 50_000)}])
+    vus = []
+    vrai = RQ.candidats
+    monkeypatch.setattr(RQ, "candidats", lambda *a, **k: (vus.append(1), vrai(*a, **k))[1])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert vus == [1], "un nouveau lot de quarantaine est relu"
+
+
+def test_une_ligne_etiquetee_par_une_ancienne_reparation_est_rendue_exacte_par_son_checksum(tmp_path):
+    """6/12/2026 (Florent : « Le certificateur doit réparer ce qu'il y a dans quarantaine ») : ~550 000 lignes BBO de
+    microstructure portaient l'étiquette `repare_depuis_quarantaine` ajoutée par une ancienne version, qui cassait
+    leur checksum. Mesuré : 300/300 redeviennent EXACTES sans cette seule clé. Rendue telle quelle (le checksum le
+    prouve) ; une ligne dont le checksum reste faux sans l'étiquette n'est PAS réparée."""
+    import hashlib as H
+
+    def somme(r):
+        return H.sha256(json.dumps(r, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+    micro = {"flux": "bbo", "coin": "ETH", "ts_ex": NOW - 50_000, "bid": 2016.3, "bid_sz": 3.5, "bid_n": 4,
+             "ask": 2016.4, "ask_sz": 2.9, "ask_n": 5, "ts_wall_ms": NOW - 49_900, "ts_mono_ns": 1, "seq": 1,
+             "gap": None, "schema_version": 2, "source": "hl_ws_public", "read_only": True, "real_execution": False}
+    micro["checksum"] = somme(micro)
+    etiquetee = {**micro, "repare_depuis_quarantaine": {"lot": "x", "raison_initiale": "timestamp_futur"}}
+    fausse = {**etiquetee, "bid": 9999.0}                     # checksum faux même sans l'étiquette
+    q = tmp_path / RQ.QUARANTAINE / "20261123T171100Z_a"
+    q.mkdir(parents=True)
+    (q / "micro_bbo__micro_bbo.jsonl").write_text(
+        json.dumps({"raison": "checksum_invalide", "record": etiquetee}) + "\n"
+        + json.dumps({"raison": "checksum_invalide", "record": fausse}) + "\n", encoding="utf-8")
+    _coffre(tmp_path, [])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    _certificateur(tmp_path)
+    micros = [x for x in _deposes(tmp_path) if x.get("flux") == "bbo"]
+    assert len(micros) == 1, "la ligne réparée seulement ; celle au checksum faux reste en quarantaine"
+    assert "repare_depuis_quarantaine" not in micros[0] and micros[0]["checksum"] == micro["checksum"]
+    assert all(micros[0][k] == v for k, v in micro.items()), "chaque champ d'origine intact"

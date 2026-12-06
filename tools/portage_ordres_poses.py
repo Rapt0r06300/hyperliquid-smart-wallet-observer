@@ -160,17 +160,52 @@ def mesurer(marches: dict[str, C.Marche]) -> dict[str, Any]:
     return resultats
 
 
-def charger(racine: Path, debut: str, fin: str, dire: Callable[[str], None] = print) -> dict[str, C.Marche]:
-    """Cotations et transactions du coffre (micro_bbo, micro_trades) des marchés du protocole ; des cotations, seule la
-    dernière de chaque seconde est gardée (voir ``derniere_de_chaque_seconde``) ; arrêt propre si la mémoire manque."""
+def _compacter(reduit: tuple[Any, Any, Any] | None, attente: tuple[array, array, array]) -> tuple[Any, Any, Any]:
+    """5/12/2026 : ce qui est déjà réduit (lu AVANT) suivi de l'attente (lue après), réduit à la dernière cotation de
+    chaque seconde. Le tri stable garde l'ordre de lecture à instant égal : le résultat est EXACTEMENT celui d'une seule
+    réduction de tout à la fin (le survivant d'une seconde domine tout ce qu'il a écarté)."""
+    import numpy as np
+
+    t, b, a = (np.frombuffer(x, dtype=d) for x, d in zip(attente, ("i8", "f8", "f8"), strict=True))
+    if reduit is not None:
+        t, b, a = np.concatenate([reduit[0], t]), np.concatenate([reduit[1], b]), np.concatenate([reduit[2], a])
+    return derniere_de_chaque_seconde(t, b, a)
+
+
+def _ceder_la_memoire(seuil_go: float, attente_max_s: float, dire: Callable[[str], None]) -> None:
+    """5/12/2026 (« adapte-toi à ma RAM », collecteurs d'abord) : sous ``seuil_go`` libres, l'étude ATTEND que la mémoire
+    revienne au lieu de mourir ; au-delà de ``attente_max_s``, arrêt propre (rien n'est mesuré)."""
     import psutil
 
+    debut = time.monotonic()
+    annonce = False
+    while psutil.virtual_memory().available / 1e9 < seuil_go:
+        if time.monotonic() - debut > attente_max_s:
+            raise MemoryError(f"moins de {seuil_go} Go libres depuis {attente_max_s:.0f} s : arrêt pour protéger la "
+                              "collecte (rien n'est mesuré)")
+        if not annonce:
+            dire(f"   mémoire libre sous {seuil_go} Go : la mesure attend, les collecteurs passent d'abord")
+            annonce = True
+        time.sleep(10)
+
+
+def charger(racine: Path, debut: str, fin: str, dire: Callable[[str], None] = print, *,
+            compacter_tous: int = 1_000_000, seuil_pause_go: float = 4.0,
+            attente_max_s: float = 3600.0) -> dict[str, C.Marche]:
+    """Cotations et transactions du coffre (micro_bbo, micro_trades) des marchés du protocole ; des cotations, seule la
+    dernière de chaque seconde est gardée (voir ``derniere_de_chaque_seconde``).
+
+    5/12/2026 (Florent : « le plus intelligent », après deux arrêts par manque de mémoire) : les cotations lues sont
+    RÉDUITES par paquets de ``compacter_tous`` (au plus une par seconde et par marché reste en mémoire, quel que soit
+    l'ordre ou le recouvrement des fragments ; même résultat qu'une réduction unique, test à l'appui), et la lecture
+    CÈDE la mémoire aux collecteurs (pause sous ``seuil_pause_go`` libres) au lieu de mourir."""
     from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
     index = json.loads((racine / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
     voulus = set(PROTOCOLE["coins"])
     cles = tuple(f'"coin":{e}"{c}"' for c in voulus for e in ("", " "))
     cot = {c: (array("q"), array("d"), array("d")) for c in voulus}
+    reduites: dict[str, tuple[Any, Any, Any] | None] = {c: None for c in voulus}
     tr = {c: (array("q"), array("d"), array("d"), array("b")) for c in voulus}
     dernier_seau: dict[str, int] = {}
     for famille in ("micro_bbo", "micro_trades"):
@@ -178,8 +213,12 @@ def charger(racine: Path, debut: str, fin: str, dire: Callable[[str], None] = pr
                      and any(debut <= j <= fin for j in s.get("jours") or [])]
         dire(f"{famille} : {len(fragments)} fragments à lire")
         for rang, s in enumerate(fragments, 1):
-            if psutil.virtual_memory().available / 1e9 < 2.0:
-                raise MemoryError("moins de 2 Go libres : arrêt pour protéger la collecte (rien n'est mesuré)")
+            _ceder_la_memoire(seuil_pause_go, attente_max_s, dire)
+            for coin in voulus:
+                if len(cot[coin][0]) >= compacter_tous:
+                    reduites[coin] = _compacter(reduites[coin], cot[coin])
+                    cot[coin] = (array("q"), array("d"), array("d"))
+                    dernier_seau.pop(coin, None)
             with ouvrir_lecture(racine / s["shard"], "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
                     if not any(k in ligne for k in cles):
@@ -209,7 +248,7 @@ def charger(racine: Path, debut: str, fin: str, dire: Callable[[str], None] = pr
                 dire(f"   {famille} : {rang}/{len(fragments)} fragments lus")
     marches = {}
     for coin in sorted(voulus):
-        tt, bb, aa = derniere_de_chaque_seconde(*cot.pop(coin))
+        tt, bb, aa = _compacter(reduites.pop(coin), cot.pop(coin))
         marches[coin] = construire(coin, tt, bb, aa, *tr.pop(coin))
     return marches
 

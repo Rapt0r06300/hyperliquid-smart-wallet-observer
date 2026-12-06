@@ -84,7 +84,8 @@ def test_chaque_fichier_de_donnees_recoit_un_verdict_exact(tmp_path):
     assert verdict["runtime/data/liquidations_confirmees.jsonl"] == "A_SCELLER"
     assert verdict["runtime/archive/session_20261109_100000/asset_ctx_tape.jsonl"] == "A_PROUVER"
     assert verdict["runtime/history/ironflow/funding/data/2026-11.parquet"] == "EXTERNE_NON_MANIFESTE"
-    assert verdict["un_dossier_sans_regle/export.jsonl"] == "INCONNU"
+    # 6/12/2026 : lu par son CONTENU — des lignes horodatées d'aucune famille : bloquant, et dit précisément
+    assert verdict["un_dossier_sans_regle/export.jsonl"] == "DONNEES_SANS_FAMILLE"
     t = r["totaux"]
     assert t["SCELLE_SELON_ETAT"]["fichiers"] == 1
     assert t["SCELLE_SELON_ARCHIVEUR"]["fichiers"] == 1  # garantie historique, octets non relus
@@ -601,6 +602,42 @@ def test_audit_physique_rattrapage_compte_jsonl_preuves_et_partiels_alinasync(tm
     assert physical["safe_gzip_partiels"] == 1
 
 
+def test_audit_alinasync_lit_les_preuves_sur_chemin_windows_long(tmp_path):
+    from restore_alina import _windows_io_path
+
+    unpacked = tmp_path / "runtime/recovery/full/usable/unpacked"
+    prefix_len = len(str(unpacked))
+    component_len = min(200, max(24, 245 - prefix_len - 1))
+    long_dir = unpacked / ("r" * component_len)
+    assert len(str(long_dir)) < 260
+    _windows_io_path(long_dir).mkdir(parents=True)
+
+    content = b'{"event":"long-path-safe"}\n'
+    shard = long_dir / "dataset.jsonl"
+    proof_path = long_dir / "dataset.jsonl.alina.json"
+    _windows_io_path(shard).write_bytes(content)
+    _windows_io_path(proof_path).write_text(json.dumps({
+        "schema": "alina.safe_jsonl_proof.v1",
+        "compressed_sha256": "a" * 64,
+        "jsonl_sha256": hashlib.sha256(content).hexdigest(),
+        "jsonl_bytes": len(content),
+    }), encoding="utf-8")
+    assert len(str(proof_path)) > 260
+    magasins = {"runtime/recovery": {}}
+
+    erreurs = R._auditer_magasins_physiques(
+        tmp_path, magasins, verifier_sha=True, max_listes=10, progress_callback=None,
+    )
+
+    physical = magasins["runtime/recovery"]["inventaire_physique"]["sorties_alinasync"]
+    assert erreurs == 0
+    assert physical["preuves_invalides"] == 0
+    assert physical["jsonl_octets_incoherents"] == 0
+    assert physical["jsonl_sha_verifies"] == 1
+    assert physical["jsonl_sha_differents"] == 0
+    assert physical["jsonl_sha_erreurs"] == 0
+
+
 def test_audit_alinasync_refuse_un_recu_physique_malforme(tmp_path):
     unpacked = tmp_path / "runtime/recovery/full/usable/unpacked/release"
     unpacked.mkdir(parents=True)
@@ -704,7 +741,11 @@ def test_recensement_inclut_json_et_archives_parmi_les_donnees(tmp_path):
     report = R.recenser(tmp_path)
 
     assert report["fichiers_de_donnees"] == 2
-    assert report["totaux"]["INCONNU"]["fichiers"] == 2
+    # 6/12/2026 : le JSON est LU — un objet sans aucune observation horodatée est un état (motif dit) ; l'archive,
+    # que le détecteur ne lit pas, reste INCONNU
+    assert report["totaux"]["INCONNU"]["fichiers"] == 1
+    assert report["listes"]["INCONNU"][0]["fichier"] == "unmapped/evidence.tar.gz"
+    assert report["totaux"]["PAR_CONCEPTION"]["fichiers"] == 1
 
 
 def test_rapport_garde_l_ancien_recu_et_nettoie_son_temporaire_si_le_remplacement_echoue(tmp_path, monkeypatch):

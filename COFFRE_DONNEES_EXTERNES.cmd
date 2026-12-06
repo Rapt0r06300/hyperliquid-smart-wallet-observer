@@ -22,6 +22,19 @@ rem
 rem   --plan : affiche l etat et le reste a faire, sans reseau
 rem            ni ecriture, puis s arrete.
 rem ===================================================================
+rem   5/12/2026, Florent : "coffre donnees externe doit etre lance via le
+rem   certificateur" et "tout doit passer par certificateur". Ce lanceur
+rem   renvoie donc vers "Certificateur Coffre Fort.cmd" : une passe
+rem   complete, donnees externes comprises (etape avant le scellement),
+rem   puis arret. Seul --plan (lecture seule : aucun reseau, aucune
+rem   ecriture) reste servi ici, par le corps d'origine garde ci-dessous.
+rem ===================================================================
+if /I "%~1"=="--plan" goto :plan_seul
+echo Les donnees externes passent par le Certificateur : une passe complete, puis arret.
+call "%~dp0Certificateur Coffre Fort.cmd"
+set "RC=%ERRORLEVEL%"
+endlocal & exit /b %RC%
+:plan_seul
 set "CE_ROOT=%~dp0"
 set "CE_PYTHON="
 if exist "%CE_ROOT%tools\python\python.exe" set "CE_PYTHON=%CE_ROOT%tools\python\python.exe"

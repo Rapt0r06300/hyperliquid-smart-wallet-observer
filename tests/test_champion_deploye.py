@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from hl_observer.alerts.durability import SingleWriterFileLock
 from hl_observer.backtesting import copy_vault_champion_deploye as deploy_module
 from hl_observer.backtesting.copy_vault_local_lab import (
     CHEMIN_CHAMPION_DEPLOYE,
@@ -125,10 +126,18 @@ def test_candidat_train_ne_cree_aucun_fichier_runtime(tmp_path):
 
 
 def test_ecriture_champion_ne_remplace_pas_un_temporaire_preexistant(tmp_path, monkeypatch):
-    monkeypatch.setattr(deploy_module, "_record_proves_current_champion", lambda *_args: True)
+    monkeypatch.setattr(
+        deploy_module,
+        "_record_proves_current_champion_unlocked",
+        lambda *_args, **_kwargs: True,
+    )
     root = tmp_path / "repo"
     runtime = root / "runtime"
     runtime.mkdir(parents=True)
+    registry = root / "runtime/codex_research/copy_vault_improvements"
+    registry.mkdir(parents=True)
+    (registry / "CURRENT_CHAMPION.json").write_text("{}", encoding="utf-8")
+    (registry / "HISTORY.jsonl").write_text("{}\n", encoding="utf-8")
     predictable_temp = runtime / "champion_deploye.json.tmp"
     predictable_temp.write_text("pre-existing-temp-content", encoding="utf-8")
 
@@ -142,16 +151,104 @@ def test_ecriture_champion_ne_remplace_pas_un_temporaire_preexistant(tmp_path, m
 
 
 def test_ecriture_champion_refuse_un_dossier_runtime_symlinke(tmp_path, monkeypatch):
-    monkeypatch.setattr(deploy_module, "_record_proves_current_champion", lambda *_args: True)
+    monkeypatch.setattr(
+        deploy_module,
+        "_record_proves_current_champion_unlocked",
+        lambda *_args, **_kwargs: True,
+    )
     root = tmp_path / "repo"
     runtime = root / "runtime"
     runtime.mkdir(parents=True)
+    registry = root / "runtime/codex_research/copy_vault_improvements"
+    registry.mkdir(parents=True)
+    (registry / "CURRENT_CHAMPION.json").write_text("{}", encoding="utf-8")
+    (registry / "HISTORY.jsonl").write_text("{}\n", encoding="utf-8")
     path_type = type(runtime)
     monkeypatch.setattr(path_type, "is_symlink", lambda self: self == runtime)
 
     written = deploy_module._ecrire_champion_deploye(
         root, _best(), verification={}
     )
+
+    assert written is None
+    assert not (runtime / "champion_deploye.json").exists()
+
+
+def test_publication_reste_sous_le_verrou_du_registre(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    runtime = root / "runtime"
+    runtime.mkdir(parents=True)
+    registry = root / "runtime/codex_research/copy_vault_improvements"
+    registry.mkdir(parents=True)
+    (registry / "CURRENT_CHAMPION.json").write_text("{}", encoding="utf-8")
+    (registry / "HISTORY.jsonl").write_text("{}\n", encoding="utf-8")
+
+    lock_active = False
+
+    class ObservedLock:
+        def __init__(self, path):
+            assert path == registry / ".HISTORY.lock"
+
+        def __enter__(self):
+            nonlocal lock_active
+            assert not lock_active
+            lock_active = True
+
+        def __exit__(self, *_exc):
+            nonlocal lock_active
+            lock_active = False
+
+    def validate_while_locked(*_args):
+        assert lock_active
+        return True
+
+    original_replace = deploy_module.os.replace
+
+    def replace_while_locked(source, destination):
+        assert lock_active
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(deploy_module, "SingleWriterFileLock", ObservedLock)
+    monkeypatch.setattr(
+        deploy_module, "_record_proves_current_champion_unlocked", validate_while_locked
+    )
+    monkeypatch.setattr(deploy_module.os, "replace", replace_while_locked)
+
+    written = deploy_module._ecrire_champion_deploye(root, _best(), verification={})
+
+    assert written == runtime / "champion_deploye.json"
+    assert written.is_file()
+    assert not lock_active
+
+
+def test_publication_refuse_si_registre_courant_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        deploy_module,
+        "_record_proves_current_champion_unlocked",
+        lambda *_args, **_kwargs: True,
+    )
+    root = tmp_path / "repo"
+    (root / "runtime").mkdir(parents=True)
+
+    assert deploy_module._ecrire_champion_deploye(root, _best(), verification={}) is None
+    assert not (root / "runtime/champion_deploye.json").exists()
+
+
+def test_publication_refuse_si_une_promotion_detient_le_verrou(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        deploy_module,
+        "_record_proves_current_champion_unlocked",
+        lambda *_args, **_kwargs: True,
+    )
+    root = tmp_path / "repo"
+    runtime = root / "runtime"
+    registry = runtime / "codex_research/copy_vault_improvements"
+    registry.mkdir(parents=True)
+    (registry / "CURRENT_CHAMPION.json").write_text("{}", encoding="utf-8")
+    (registry / "HISTORY.jsonl").write_text("{}\n", encoding="utf-8")
+
+    with SingleWriterFileLock(registry / ".HISTORY.lock"):
+        written = deploy_module._ecrire_champion_deploye(root, _best(), verification={})
 
     assert written is None
     assert not (runtime / "champion_deploye.json").exists()

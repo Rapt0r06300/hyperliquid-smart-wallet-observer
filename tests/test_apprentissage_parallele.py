@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+
+import pytest
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
@@ -156,6 +160,64 @@ def test_l_etat_publie_est_du_json_valide_meme_sans_aucune_donnee(tmp_path) -> N
     json.loads(texte, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))   # NaN refusé
     json.dumps(e, allow_nan=False)
     assert AP.sans_nan({"a": [float("nan"), 1.0, float("inf")]}) == {"a": [None, 1.0, None]}
+
+
+@pytest.mark.parametrize("point_de_panne", ["fsync", "replace"])
+def test_ecriture_atomique_preserve_l_ancien_etat_et_nettoie_le_temporaire(tmp_path, monkeypatch,
+                                                                           point_de_panne) -> None:
+    cible = tmp_path / "etat.json"
+    ancien = '{"version": 1}\n'
+    cible.write_text(ancien, encoding="utf-8")
+
+    def panne(*args, **kwargs):
+        raise OSError(f"panne injectée à {point_de_panne}")
+
+    monkeypatch.setattr(AP.time, "sleep", lambda _secondes: None)
+    monkeypatch.setattr(AP.os, point_de_panne, panne)
+    with pytest.raises(OSError, match="panne injectée"):
+        AP._ecrire_atomique(cible, {"version": 2})
+
+    assert cible.read_text(encoding="utf-8") == ancien
+    assert list(tmp_path.glob(".etat.json.*.tmp")) == []
+
+
+def test_ecriture_atomique_sync_avant_publication_et_emet_utf8_lf(tmp_path, monkeypatch) -> None:
+    cible = tmp_path / "etat.json"
+    fsync_appels = []
+    vrai_fsync = AP.os.fsync
+
+    def fsync_mesure(fd):
+        fsync_appels.append(fd)
+        return vrai_fsync(fd)
+
+    monkeypatch.setattr(AP.os, "fsync", fsync_mesure)
+    AP._ecrire_atomique(cible, {"mot": "données fiables", "ok": True})
+
+    contenu = cible.read_bytes()
+    assert len(fsync_appels) == 1
+    assert b"donn\xc3\xa9es fiables" in contenu
+    assert b"\r\n" not in contenu
+    assert json.loads(contenu.decode("utf-8")) == {"mot": "données fiables", "ok": True}
+    assert list(tmp_path.glob(".etat.json.*.tmp")) == []
+
+
+def test_ecritures_concurrentes_utilisent_des_temporaires_distincts(tmp_path) -> None:
+    cible = tmp_path / "etat.json"
+    barriere = Barrier(2)
+
+    def ecrire(version: int) -> None:
+        barriere.wait(timeout=5)
+        AP._ecrire_atomique(cible, {"version": version, "charge": "x" * 32_768})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(ecrire, version) for version in (1, 2)]
+        for future in futures:
+            future.result(timeout=10)
+
+    etat = json.loads(cible.read_text(encoding="utf-8"))
+    assert etat["version"] in {1, 2}
+    assert etat["charge"] == "x" * 32_768
+    assert list(tmp_path.glob(".etat.json.*.tmp")) == []
 
 
 def test_le_contexte_d_entree_est_enregistre_sans_changer_le_gain() -> None:

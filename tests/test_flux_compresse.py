@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 from pathlib import Path
 
 import pytest
@@ -28,9 +29,10 @@ def _ecrire(tmp_path: Path, nom: str, format_: str, contenu: bytes = CONTENU) ->
     if format_ == "gzip":
         chemin.write_bytes(gzip.compress(contenu))
     elif format_ == "zstd":
-        from compression import zstd
-
-        chemin.write_bytes(zstd.compress(contenu))
+        source = tmp_path / f".{nom}.fixture"
+        source.write_bytes(contenu)
+        F.convertir_en_zstd(source, chemin)
+        source.unlink()
     else:
         chemin.write_bytes(contenu)
     return chemin
@@ -136,12 +138,27 @@ def test_une_relecture_differente_annule_la_conversion(tmp_path: Path, monkeypat
 
 
 def test_un_zstd_abime_se_dit_a_la_lecture(tmp_path: Path) -> None:
-    from compression import zstd
-
-    abime = tmp_path / "abime.jsonl.zst"
-    abime.write_bytes(zstd.compress(CONTENU)[:-6])
+    abime = _ecrire(tmp_path, "abime.jsonl.zst", "zstd")
+    abime.write_bytes(abime.read_bytes()[:-6])
     with pytest.raises(Exception), F.ouvrir_lecture(abime, "rb") as flux:  # noqa: B017 - la bibliotheque leve son erreur
         flux.read()
+
+
+def test_le_lecteur_zstd_lit_toutes_les_trames_concatenees(tmp_path: Path) -> None:
+    premiere = _ecrire(tmp_path, "premiere.zst", "zstd").read_bytes()
+    seconde = _ecrire(tmp_path, "seconde.zst", "zstd", b"fin de shard\n").read_bytes()
+    concatene = tmp_path / "concatene.zst"
+    concatene.write_bytes(premiere + seconde)
+    with F.ouvrir_lecture(concatene, "rb") as flux:
+        assert flux.read() == CONTENU + b"fin de shard\n"
+
+
+def test_le_lecteur_zstd_ne_ferme_pas_un_fichier_fourni_par_l_appelant(tmp_path: Path) -> None:
+    chemin = _ecrire(tmp_path, "fichier.zst", "zstd")
+    source = io.BytesIO(chemin.read_bytes())
+    with F.ouvrir_lecture(source, "rb") as flux:
+        assert flux.read() == CONTENU
+    assert not source.closed
 
 
 def test_la_conversion_sur_plusieurs_coeurs_rend_le_meme_contenu(tmp_path: Path) -> None:

@@ -60,3 +60,8 @@ def test_bug_219_refusal_reason_is_retained():
 def test_bug_220_final_exposure_is_liquidable():
     assert liquidatable_exposure_receipt(exposure_usd=5, available_exit_liquidity_usd=6, observed_book=True)["status"] == "PROVEN"
     assert liquidatable_exposure_receipt(exposure_usd=7, available_exit_liquidity_usd=6, observed_book=True)["status"] == "REJECTED"
+
+def test_engine_parity_refuse_labsence_didentite_meme_si_les_champs_sont_egaux():
+    for value in (None, "", "   ", 0, False):
+        receipt = engine_parity_receipt(fast_engine_hash=value, precise_engine_hash=value, input_hash=value)
+        assert receipt["status"] == "REJECTED", value

@@ -27,6 +27,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
 
 import facteurs_marche as T  # noqa: E402
 import portage_entre_places_long as L  # noqa: E402
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
 
 SORTIE = T.RAPPORTS / "PORTAGE_ENTRE_PLACES_FIXE.json"
 GRANDES = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ADA", "LINK", "AVAX", "LTC")
@@ -165,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--geler", action="store_true", help="ecrit la regle une seule fois (critere declare passe)")
     ap.add_argument("--suivre", action="store_true", help="suivi PAPER depuis le gel, sur nos releves")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
+        return 3
     if a.geler or a.suivre:
         if a.geler:
             print(json.dumps(geler(Path(a.root)), ensure_ascii=False, indent=1))

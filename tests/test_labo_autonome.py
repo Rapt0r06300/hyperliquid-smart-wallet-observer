@@ -73,8 +73,7 @@ def test_un_corpus_neuf_est_prepare_quand_le_coffre_a_fini_et_porte_deux_jours_d
     pendant = pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
     assert pendant["action"] == "EXPLORER", "le coffre se remplit encore : ses derniers jours ne sont pas complets"
     ferme = pilote.prochaine_action(_etat(_expl(ouverte=False)), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
-    # 4/12/2026 : au lieu d'attendre, le pilote cherche ailleurs (banc des hypotheses) et dit pourquoi
-    assert ferme["action"] == "BANC_DES_HYPOTHESES" and "coffre" in ferme["pourquoi"]
+    assert ferme["action"] == "ATTENDRE" and "Copy-Vault" in ferme["pourquoi"]
 
 
 def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_deja_scelle() -> None:
@@ -88,7 +87,8 @@ def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_
     assert pilote.prochaine_action(ferme, pret)["action"] == "PREPARER_CORPUS"
     assert pilote.prochaine_action(_etat(_expl()), pret)["action"] == "PREPARER_CORPUS", "des jours neufs passent avant un lot de plus"
     pas_pret = _contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_utile_stable=False)
-    assert pilote.prochaine_action(ferme, pas_pret)["action"] == "BANC_DES_HYPOTHESES", "il cherche ailleurs en attendant"
+    attente = pilote.prochaine_action(ferme, pas_pret)
+    assert attente["action"] == "ATTENDRE" and "coffre utile se remplit" in attente["pourquoi"]
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True, coffre_utile_stable=True))[
         "action"] == "PREPARER_CORPUS"
 
@@ -121,7 +121,7 @@ def test_le_coffre_utile_est_stable_apres_trente_minutes_sans_scellement() -> No
 def test_sans_aucun_corpus_le_pilote_en_prepare_un_des_que_le_coffre_est_au_repos() -> None:
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None))["action"] == "PREPARER_CORPUS"
     attente = pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True))
-    assert attente["action"] == "BANC_DES_HYPOTHESES" and "coffre" in attente["pourquoi"]
+    assert attente["action"] == "ATTENDRE" and "coffre utile se remplit" in attente["pourquoi"]
 
 
 def test_une_preparation_commencee_est_reprise_avant_toute_exploration() -> None:
@@ -137,34 +137,27 @@ def test_le_pilote_attend_la_memoire_au_lieu_de_lancer_un_calcul_qui_generait_le
     assert juges["action"] == "JUGER_EN_AVANT", "les juges sont legers : ils n'attendent pas la memoire"
 
 
-def test_quand_tout_est_explore_le_pilote_cherche_ailleurs_au_lieu_d_attendre() -> None:
-    """Florent, le 4/12/2026 : « quand je lance le labo il ne doit jamais s'arrêter ». Le moteur a fermé son corpus :
-    le pilote lance le banc des hypothèses, sauf si la mémoire manque ou si le banc n'a plus rien de neuf (repos)."""
+def test_quand_tout_est_explore_le_pilote_attend_des_jours_copy_vault_certifies() -> None:
+    """Le banc général hors scope ne remplace pas l'attente de données Copy-Vault."""
     ferme = _etat(_expl(4, ouverte=False))
     action = pilote.prochaine_action(ferme, _contexte())
-    assert action["action"] == "BANC_DES_HYPOTHESES" and "jours neufs" in action["pourquoi"]
+    assert action["action"] == "ATTENDRE" and "jours certifiés neufs" in action["pourquoi"]
     court = pilote.prochaine_action(ferme, _contexte(memoire_libre_go=2.0, memoire_requise_banc_go=4.0))
-    assert court["action"] == "ATTENDRE" and "4,0 Go" in court["pourquoi"] and "2,0 Go" in court["pourquoi"]
+    assert court["action"] == "ATTENDRE" and "jours certifiés neufs" in court["pourquoi"]
     repos = pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 5_000.0}, _contexte(maintenant=1_000.0))
-    assert repos["action"] == "ATTENDRE" and "rien de neuf" in repos["pourquoi"]
-    assert pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 500.0}, _contexte(maintenant=1_000.0))["action"] == \
-        "BANC_DES_HYPOTHESES", "le repos fini, il recherche"
+    assert repos["action"] == "ATTENDRE" and "jours certifiés neufs" in repos["pourquoi"]
+    assert pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 500.0}, _contexte(maintenant=1_000.0))["action"] == "ATTENDRE"
 
 
-def test_un_passage_du_banc_est_lance_et_le_pilote_retient_son_poids_ou_se_repose(tmp_path: Path) -> None:
+def test_le_pilote_ne_lance_plus_le_banc_hors_scope_et_en_preserve_l_historique(tmp_path: Path) -> None:
     outils = _Outils(tmp_path)
     conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
-    conducteur.horloge = lambda: 1_000.0
-    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
-    assert conducteur.un_tour()["action"] == "BANC_DES_HYPOTHESES"
-    assert outils.appels[-1][0] == "banc_des_hypotheses.py" and "--passage" in outils.appels[-1][1] and outils.appels[-1][2]
-    etat = conducteur.lire_l_etat()
-    assert etat["banc"] == {"passages": 1, "poids_go": 1.7} and "banc_repos_jusqu_a" not in etat
-    rien = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 4})
-    conducteur = _pilote(tmp_path, rien, _contexte(maintenant=1_000.0))
-    conducteur.horloge = lambda: 1_000.0
-    conducteur.un_tour()
-    assert conducteur.lire_l_etat()["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_DU_BANC_S
+    etat = {"banc": {"passages": 7, "poids_go": 1.7, "note_historique": "gardée"}}
+    resultat = conducteur._banc(etat)
+    assert resultat["code"] == 3 and resultat["statut"] == "DISABLED_BY_SCOPE"
+    assert outils.appels == []
+    assert etat["banc"] == {"passages": 7, "poids_go": 1.7, "note_historique": "gardée",
+                             "statut": "DISABLED_BY_SCOPE", "historique_conserve": True}
 
 
 def test_le_pilote_ne_prepare_pas_de_corpus_quand_le_disque_est_presque_plein() -> None:
@@ -302,13 +295,13 @@ def test_la_fraicheur_des_donnees_se_lit_dans_le_coffre_sans_rien_supposer(tmp_p
     assert vu["externe_jusqu_au"] == "2026-11-29", "le marche le moins avance decide : il faut les deux jambes"
 
 
-def test_le_bilan_dit_ce_qui_depend_de_florent_quand_les_donnees_ont_du_retard() -> None:
+def test_le_bilan_ne_reclame_que_les_jours_certifies_copy_vault() -> None:
     etat = _etat(_expl(2))
     retard = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="18:00", candidats=[],
                                    contexte=_contexte(aujourd_hui="2026-12-05", coffre_jusqu_au="2026-12-01", externe_jusqu_au="2026-11-29"))
     assert "CE QUI DÉPEND DE TOI" in retard
     assert "Le coffre s'arrête au 1/12" in retard and "4 jours" in retard and "certificateur" in retard
-    assert "Les prix externes s'arrêtent au 29/11" in retard and "téléchargement" in retard
+    assert "prix externes" not in retard and "portage" not in retard
     a_jour = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="18:00", candidats=[],
                                    contexte=_contexte(aujourd_hui="2026-12-02", coffre_jusqu_au="2026-12-01", externe_jusqu_au="2026-12-01"))
     assert "CE QUI DÉPEND DE TOI" not in a_jour, "un jour de retard est normal : rien a signaler"
@@ -379,8 +372,8 @@ def test_un_tour_d_exploration_lance_le_moteur_puis_le_juge_et_garde_ce_qu_il_a_
     assert "Meilleure stratégie : -0,30 $ par jour" in bilan and "candidat de test" in bilan
 
 
-def test_les_juges_en_avant_passent_tous_et_la_date_est_retenue_meme_si_l_un_echoue(tmp_path: Path) -> None:
-    outils = _Outils(tmp_path, codes={"portage_suivi_en_avant.py": 1})
+def test_les_juges_en_avant_ne_lancent_que_copy_vault_et_signalent_le_scope(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
     conducteur = _pilote(tmp_path, outils, _contexte())
     _plan_candidat(tmp_path, "2026-12-10")          # 4/12 (n 308) : les juges 8 h lisent leurs signaux, prepares d'abord
     conducteur.ecrire_l_etat(_etat(_expl(1), juges_le=None))
@@ -388,13 +381,15 @@ def test_les_juges_en_avant_passent_tous_et_la_date_est_retenue_meme_si_l_un_ech
     noms = [a[0] for a in outils.appels]
     assert noms[0] == "labo_deux_phases.py", "les signaux des juges 8 h sont prepares avant que les juges passent"
     noms = [n for n in noms if n != "labo_deux_phases.py"]
-    assert noms[:4] == ["goal2_hlp.py", "goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py"]
     assert {"talent_des_leaders.py", "derive_longue_apres_signal.py", "gros_ordres_tenus_8_heures.py"} <= set(noms)
+    assert not {"goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py",
+                "portage_marge_portefeuille_en_avant.py"} & set(noms)
     assert not any(a[2] for a in outils.appels if a[0] != "labo_deux_phases.py"), "aucun juge n'est une etape lourde"
     etat = conducteur.lire_l_etat()
     assert etat["jugements_en_avant_le"] == AUJOURD_HUI
-    assert etat["juges"]["portage_lots"]["code"] == 1 and etat["juges"]["hlp_papier"]["code"] == 0
-    assert etat["juges"]["hlp_papier"]["derniere_ligne"] == "derniere ligne de goal2_hlp.py"
+    for nom in ("hlp_papier", "hlp_prospectif", "portage_lots", "portage_regle_gelee", "portage_marge_portefeuille"):
+        assert etat["juges"][nom]["statut"] == "DISABLED_BY_SCOPE"
+        assert "historique conservé" in etat["juges"][nom]["derniere_ligne"]
 
 
 def test_la_preparation_d_un_corpus_neuf_enchaine_dossier_plan_et_tranches_puis_ouvre_son_exploration(tmp_path: Path) -> None:
@@ -624,12 +619,13 @@ def test_le_bilan_dit_la_meilleure_strategie_en_dollars_et_ne_survend_rien() -> 
     etat = _etat(_expl(2))
     texte = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, heure="13:30",
                                   contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True),
-                                  candidats=["- Dépôt HLP (papier) : 100,00 $ → 100,12 $ en 9,8 jours."])
+                                  candidats=pilote.candidats_du_compte_papier(Path("dossier-vide")))
     assert "13:30" in texte and "PAPER" in texte and "aucun ordre réel" in texte
     assert "Meilleure stratégie : -0,30 $ par jour" in texte and "ne rien faire" in texte
     assert "du 19/11 au 29/11" in texte and "ordres de leaders d'au moins 3 000 $" in texte
     assert "lot n° 3" in texte and "21 min" in texte
-    assert "Dépôt HLP (papier)" in texte
+    assert "COMPTE PAPER COPY-VAULT" in texte and "compte V2 HLP/portage est exclu" in texte
+    assert "100,12 $" not in texte
     assert "2,4 jours neufs" in texte and "fini de se remplir" in texte
     avance = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "lot suivant"}, heure="13:30",
                                    contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_pct=89.9), candidats=[])
@@ -658,7 +654,7 @@ def test_le_bilan_dit_ce_que_le_labo_a_appris_et_ce_qu_il_attend() -> None:
     assert "13/11" in texte and "12 610 essais" in texte
 
 
-def test_les_candidats_du_compte_papier_se_lisent_sur_leurs_fichiers_et_un_fichier_absent_est_dit(tmp_path: Path) -> None:
+def test_les_rapports_multi_familles_restent_archives_et_sont_exclus_du_pnl_officiel(tmp_path: Path) -> None:
     base = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab"
     (base / "goal2").mkdir(parents=True)
     (base / "goal2" / "HLP_PAPIER.ndjson").write_text(
@@ -677,27 +673,16 @@ def test_les_candidats_du_compte_papier_se_lisent_sur_leurs_fichiers_et_un_fichi
         "pistes": {"hlp": {"part": 0.5, "capital_usdc": 50.0, "rendement_pct": None, "gain_usdc": 0.0},
                    "portage_couvert": {"part": 0.4, "capital_usdc": 40.0, "rendement_pct": -0.1107, "gain_usdc": -0.0443},
                    "reserve": {"part": 0.1, "capital_usdc": 10.0, "rendement_pct": 0.0, "gain_usdc": 0.0}}}), encoding="utf-8")
-    toutes = pilote.candidats_du_compte_papier(tmp_path)
-    compte = toutes[0]
-    assert compte.startswith("- Compte papier de 100 $ (50 $ en HLP, 40 $ en portage HYPE + ZEC, 10 $ de réserve ; tenu depuis le 30/11)")
-    assert "-0,04 $ après 1,2 jour" in compte and "HLP pas encore mesuré" in compte and "portage -0,04 $" in compte
-    assert "positif sur 30 jours" in compte and "pas encore 30 jours" in compte
-    lignes = "\n".join(toutes)
-    assert "100,00 $ → 100,12 $ en 9,8 jours" in lignes
-    assert "42 jours jamais regardés" in lignes and "+0,40 %" in lignes and "+3,47 $ par an pour 100 $" in lignes
-    assert "à partir du 3/12" in lignes and "28 jours" in lignes
-    assert "lots ouverts le 1/12 : pas encore lu" in lignes, "le suivi des lots n'a pas de fichier ici : c'est dit"
-    # Quand les 30 jours sont la, le montant sur 30 jours est dit ; une piste mesuree porte son gain.
-    (base / "COMPTE_PAPER_UNIQUE_V2.json").write_text(json.dumps({
-        "capital_usdc": 100.0, "pnl_usdc": 0.61, "gele_le": "2026-11-30", "jours_depuis_le_gel": 31.0,
-        "portage_coins": ["HYPE", "ZEC"], "pistes_non_mesurees": [], "pnl_30_jours_usdc": 0.58,
-        "pistes": {"hlp": {"part": 0.5, "capital_usdc": 50.0, "rendement_pct": 0.9, "gain_usdc": 0.45},
-                   "portage_couvert": {"part": 0.4, "capital_usdc": 40.0, "rendement_pct": 0.4, "gain_usdc": 0.16},
-                   "reserve": {"part": 0.1, "capital_usdc": 10.0, "rendement_pct": 0.0, "gain_usdc": 0.0}}}), encoding="utf-8")
-    plus_tard = pilote.candidats_du_compte_papier(tmp_path)[0]
-    assert "+0,61 $ après 31,0 jours" in plus_tard and "HLP +0,45 $" in plus_tard and "portage +0,16 $" in plus_tard
-    assert "sur les 30 derniers jours : +0,58 $" in plus_tard
-    assert pilote.candidats_du_compte_papier(tmp_path / "vide")[0] == "- Compte papier de 100 $ : pas encore lu."
+    fichiers = [base / "goal2" / "HLP_PAPIER.ndjson", portage / "PORTAGE_ELARGI_VERDICT_FENETRE.json",
+                portage / "PORTAGE_ELARGI_EN_AVANT_PREENREGISTREMENT.json", base / "COMPTE_PAPER_UNIQUE_V2.json"]
+    avant = [f.read_bytes() for f in fichiers]
+    lignes = pilote.candidats_du_compte_papier(tmp_path)
+    assert len(lignes) == 1
+    assert "PnL du portefeuille Copy-Vault" in lignes[0] and "USD au contrat" in lignes[0]
+    assert "compte V2 HLP/portage est exclu du scope" in lignes[0]
+    assert "0.61" not in lignes[0] and "0.3996" not in lignes[0] and "100.12055" not in lignes[0]
+    assert [f.read_bytes() for f in fichiers] == avant, "les rapports historiques restent intacts"
+    assert "Copy-Vault" in pilote.candidats_du_compte_papier(tmp_path / "vide")[0]
 
 
 # ---------------------------------------------------------------------------------------------- les mesures hors moteur
@@ -707,10 +692,10 @@ def _resultat(dossier: Path, nom: str, conclusion: str, tests: int, **reste) -> 
                                encoding="utf-8")
 
 
-def test_les_mesures_hors_moteur_se_lisent_en_clair_et_ne_survendent_pas_une_borne_haute(tmp_path: Path) -> None:
-    """Le 2/12/2026 la recherche a mesure cinq choses sur les marches a frais reduits, hors du moteur. Le bilan du labo
-    doit les dire a quelqu'un qui n'a pas suivi : ce qui a ete mesure, et le verdict -- une borne haute positive
-    n'est PAS une strategie, et sa refutation en fin de file se lit sur la ligne d'apres."""
+def test_le_bilan_ne_lit_que_la_recherche_de_copie_et_archive_les_pistes_generiques(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Le bilan Copy-Vault montre la copie de leaders et n'ingère pas les études génériques de prix/liquidité."""
     assert pilote.mesures_hors_moteur(tmp_path) == [], "rien de mesure : rien a dire"
     dossier = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits"
     dossier.mkdir(parents=True)
@@ -722,15 +707,26 @@ def test_les_mesures_hors_moteur_se_lisent_en_clair_et_ne_survendent_pas_une_bor
     _resultat(dossier, "LIQUIDITE_FRAIS_REDUITS_RESULTAT.json", "BORNE_HAUTE_POSITIVE", 9,
               bornes_hautes_positives=[{"duree_min": 30, "classe": "APRES_UN_MOUVEMENT_DE_20_PB"}])
     _resultat(dossier, "FIN_DE_FILE_RESULTAT.json", "AUCUNE_CASE_NE_PASSE", 12)
+    _resultat(dossier, "FUNDING_TRANSVERSAL_RESULTAT.json", "AUCUNE_CASE", 12)
+    ignores = {dossier / nom for nom in ("RETOUR_APRES_MOUVEMENT_RESULTAT.json", "LIQUIDITE_FRAIS_REDUITS_RESULTAT.json",
+                                         "FIN_DE_FILE_RESULTAT.json", "FUNDING_TRANSVERSAL_RESULTAT.json")}
+    archive_avant = {p: p.read_bytes() for p in ignores}
+    lectures: list[Path] = []
+    lire_json = pilote._lire_json
+
+    def suivre_lecture(chemin: Path):
+        lectures.append(Path(chemin))
+        return lire_json(chemin)
+
+    monkeypatch.setattr(pilote, "_lire_json", suivre_lecture)
     lignes = pilote.mesures_hors_moteur(tmp_path)
     texte = "\n".join(lignes)
     assert "121 marchés" in lignes[0] and "0,9 pb" in lignes[0] and "02/12" in lignes[0]
     assert "Copier les leaders sur ces marchés : rien (0 case sur 24)" in texte
-    assert "Traiter contre un mouvement rapide : rien (0 case sur 24)" in texte
-    assert "borne haute positive (1 case sur 9)" in texte and "pas une stratégie" in texte
-    assert "L'épreuve « fin de file » : réfutée (0 case sur 12)" in texte
-    assert "séance" not in texte, "une mesure pas encore faite ne s'invente pas"
-    assert len(lignes) == 5
+    assert all(p not in lectures for p in ignores)
+    assert all(p.read_bytes() == archive_avant[p] for p in ignores)
+    assert "mouvement rapide" not in texte and "borne haute positive" not in texte and "fin de file" not in texte
+    assert len(lignes) == 2
 
 
 def test_le_bilan_montre_les_mesures_hors_moteur_quand_il_y_en_a() -> None:
@@ -740,7 +736,7 @@ def test_le_bilan_montre_les_mesures_hors_moteur_quand_il_y_en_a() -> None:
     avec = pilote.bilan_en_clair(etat, {"action": "EXPLORER", "pourquoi": "x"}, heure="20:00", contexte=_contexte(), candidats=[],
                                  mesures=["- Copier les leaders sur ces marchés : rien (0 case sur 24), le 02/12."])
     assert "CE QUE LA RECHERCHE A MESURÉ HORS DU MOTEUR" in avec and "rien (0 case sur 24)" in avec
-    assert avec.index("HORS DU MOTEUR") > avec.index("LE COMPTE PAPIER"), "apres le compte papier, avant les juges"
+    assert avec.index("HORS DU MOTEUR") > avec.index("COMPTE PAPER COPY-VAULT"), "apres le compte papier, avant les juges"
 
 
 # ---------------------------------------------------------------------------------------------- le cerveau du labo (2/12/2026)
@@ -793,7 +789,7 @@ def test_le_bilan_montre_ce_que_le_labo_a_appris_de_ses_essais(tmp_path: Path) -
                                  appris=["Dernier lot appris (n° 4) : chaque trade rapporte −13,1 pb après frais.",
                                          "Le carnet complet : docs/labo/CARNET_DU_LABO.md"])
     assert "CE QUE LE LABO A APPRIS DE SES ESSAIS" in avec and "docs/labo/CARNET_DU_LABO.md" in avec and "pas une preuve" in avec
-    assert avec.index("LE MOTEUR COPY-VAULT") < avec.index("A APPRIS DE SES ESSAIS") < avec.index("LE COMPTE PAPIER")
+    assert avec.index("LE MOTEUR COPY-VAULT") < avec.index("A APPRIS DE SES ESSAIS") < avec.index("COMPTE PAPER COPY-VAULT")
     assert pilote.ce_que_le_cerveau_a_appris(tmp_path) == [], "pas encore de memoire : rien n'est invente"
     memoire = tmp_path / "docs" / "labo" / "MEMOIRE_DU_LABO.json"
     memoire.parent.mkdir(parents=True)
@@ -805,20 +801,27 @@ def test_le_bilan_montre_ce_que_le_labo_a_appris_de_ses_essais(tmp_path: Path) -
     assert lignes[-1] == "Le carnet complet : docs/labo/CARNET_DU_LABO.md"
 
 
-def test_le_bilan_dit_aussi_la_mesure_du_funding_des_contrats_d_actions(tmp_path: Path) -> None:
-    """3/12/2026 : la mesure « vendre le funding eleve, acheter le bas » (douze cases, un seul regard) a son propre
-    dossier et son propre format. Le bilan la dit comme les autres : rien, ou des cases a juger sur des jours neufs."""
+def test_le_bilan_copy_vault_ne_relit_pas_le_resultat_historique_de_carry(tmp_path: Path, monkeypatch) -> None:
+    """Le résultat de funding reste archivé, mais ne rentre plus dans le bilan économique Copy-Vault."""
     assert pilote.mesures_hors_moteur(tmp_path) == []
     dossier = tmp_path / "runtime" / "reports" / "copy_vault_quant_lab" / "facteurs_marche" / "funding_transversal"
     dossier.mkdir(parents=True)
     resultat = dossier / "FUNDING_TRANSVERSAL_RESULTAT.json"
-    resultat.write_text(json.dumps({"mesure_le": "2026-12-03T00:43:17+0100", "cases_testees": 12, "retenues": []}), encoding="utf-8")
-    assert pilote.mesures_hors_moteur(tmp_path) == [
-        "- Vendre le funding élevé des contrats d'actions, acheter le bas : rien (0 case sur 12), le 03/12."]
-    resultat.write_text(json.dumps({"mesure_le": "2026-12-03T00:43:17+0100", "cases_testees": 12, "retenues": ["A3_F3_T1", "A7_F3_T7"]}),
-                        encoding="utf-8")
-    ligne = pilote.mesures_hors_moteur(tmp_path)[0]
-    assert "2 cases sur 12 à juger sur des jours neufs (rien n'est prouvé)" in ligne
+    historique = {"mesure_le": "2026-12-03T00:43:17+0100", "cases_testees": 12,
+                  "retenues": ["A3_F3_T1", "A7_F3_T7"]}
+    resultat.write_text(json.dumps(historique), encoding="utf-8")
+    avant = resultat.read_bytes()
+    lectures: list[Path] = []
+    lire_json = pilote._lire_json
+
+    def suivre_lecture(chemin: Path):
+        lectures.append(Path(chemin))
+        return lire_json(chemin)
+
+    monkeypatch.setattr(pilote, "_lire_json", suivre_lecture)
+    assert pilote.mesures_hors_moteur(tmp_path) == []
+    assert resultat not in lectures
+    assert resultat.read_bytes() == avant
 
 
 # ------------------------------------------------- n° 308 : fenetre glissante du moteur et signaux des juges (4/12/2026)
@@ -962,8 +965,8 @@ def test_le_verdict_du_juge_des_leaders_est_garde_et_recopie_dans_chaque_nouveau
     assert (neuf / pilote.RESULTAT_DU_JUGE_DES_LEADERS).read_text(encoding="utf-8") == '{"verdict": "RIEN"}'
 
 
-# ------------------------------------------------- 4/12/2026 : les deux mesures du jour se lisent aussi sur la page du labo
-def test_le_bilan_dit_la_combinaison_des_circonstances_et_l_ordre_passif_recote(tmp_path: Path) -> None:
+# ------------------------------------------------- 4/12/2026 : le résultat Copy-Vault se lit sur la page du labo
+def test_le_bilan_dit_la_combinaison_copy_vault_et_ignore_la_cotation_continue_hors_scope(tmp_path: Path) -> None:
     combinaison = tmp_path / "runtime" / "labo_deux_phases_20261201_230653" / "COMBINAISON_RESULTAT.json"
     combinaison.parent.mkdir(parents=True)
     combinaison.write_text(json.dumps({"mesure_le": "2026-12-04T15:51:25+0100", "bilans": {
@@ -979,34 +982,28 @@ def test_le_bilan_dit_la_combinaison_des_circonstances_et_l_ordre_passif_recote(
     lignes = pilote.mesures_hors_moteur(tmp_path)
     assert any(ligne.startswith("- Combinaison des circonstances d'un signal de leader") and "réfutée (0 case sur 4), le 04/12." in ligne
                for ligne in lignes), lignes
-    assert any(ligne.startswith("- Ordre passif réajusté chaque seconde contre un mouvement rapide")
-               and "1 case sur 6 à juger sur des jours neufs (rien n'est prouvé), le 04/12." in ligne for ligne in lignes), lignes
-    assert len(lignes) == 2, "une mesure invalidée, gardée sous un autre nom, ne se lit pas"
+    assert all("ordre passif" not in ligne for ligne in lignes)
+    assert len(lignes) == 1, "la cotation continue non-Copy-Vault reste archivée et n'est pas lue"
 
 
-def test_la_page_du_labo_resume_le_banc_des_hypotheses_et_dit_ou_tout_est_note(tmp_path: Path) -> None:
+def test_la_page_du_labo_ne_lit_pas_le_registre_historique_du_banc_hors_scope(tmp_path: Path, monkeypatch) -> None:
     registre = tmp_path / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
     registre.parent.mkdir(parents=True)
-    mesure = lambda n, net: {"type": "MESURE", "n": n, "ident": f"h{n}", "en_clair": f"stratégie {n}",  # noqa: E731
-                             "bilan": {"decouverte": {"net_moyen_pb": -3.0}, "confirmation": {"net_moyen_pb": net, "trades": 40}}}
-    lignes = [mesure(1, -8.5), mesure(2, 2.25), {"type": "GEL", "ident": "h2"},
-              {"type": "EN_AVANT", "ident": "h2", "jugement": {"verdict": "TROP_TOT"}}]
+    lignes = [{"type": "MESURE", "ident": "carry", "donnees": "externe", "bilan": {"confirmation": {"net_moyen_pb": 99}}}]
     registre.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lignes) + "\n", encoding="utf-8")
-    ligne = next(x for x in pilote.mesures_hors_moteur(tmp_path) if x.startswith("- Banc des hypothèses"))
-    assert "2 mesurées sur 2 520" in ligne and "1 gelée" in ligne and "0 prometteuse" in ligne
-    assert "« stratégie 2 »" in ligne and "+2,25 pb" in ligne and "pas une preuve" in ligne
-    assert "docs/labo/REGISTRE_DES_STRATEGIES.md" in ligne
+    avant = registre.read_bytes()
+    lectures: list[Path] = []
+    lire_json = pilote._lire_json
+
+    def suivre_lecture(chemin: Path):
+        lectures.append(Path(chemin))
+        return lire_json(chemin)
+
+    monkeypatch.setattr(pilote, "_lire_json", suivre_lecture)
+    assert pilote.mesures_hors_moteur(tmp_path) == []
+    assert registre not in lectures and registre.read_bytes() == avant
 
 
-def test_le_pilote_reessaie_vite_quand_les_barres_du_banc_ne_sont_pas_encore_dans_le_coffre(tmp_path: Path) -> None:
-    """4/12/2026 : le banc ne fait que lire le coffre ; tant que le Certificateur n'y a pas déposé ses barres (code 5),
-    le pilote réessaie 30 minutes plus tard — ce n'est ni un échec ni « plus rien à faire »."""
-    outils = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 5})
-    conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
-    conducteur.horloge = lambda: 1_000.0
-    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
-    conducteur.un_tour()
-    etat = conducteur.lire_l_etat()
-    assert etat["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_APRES_ECHEC_DU_BANC_S and not etat["banc"].get("echecs")
-    attente = pilote.prochaine_action(etat, _contexte(maintenant=1_100.0))
-    assert attente["action"] == "ATTENDRE" and "Certificateur dépose ses barres" in attente["pourquoi"]
+def test_le_labo_ne_reessaie_pas_une_recherche_hors_scope(tmp_path: Path) -> None:
+    action = pilote.prochaine_action(_etat(_expl(4, ouverte=False)), _contexte(coffre_en_remplissage=True))
+    assert action["action"] == "ATTENDRE" and "jours certifiés neufs" in action["pourquoi"]

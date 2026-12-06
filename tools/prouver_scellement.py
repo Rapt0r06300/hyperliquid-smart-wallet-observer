@@ -20,7 +20,6 @@ import gzip
 import hashlib
 import json
 import os
-import subprocess
 import sys
 import time
 import zlib
@@ -158,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plan", action="store_true")
     p.add_argument("--vivants", action="store_true", help="prouve aussi les rotations des dossiers de collecte vivants")
     p.add_argument("--now-ms", type=int, default=0)
+    p.add_argument("--sans-scellement", action="store_true",
+                   help="option conservée (5/12/2026) : la preuve ne scelle jamais, le Certificateur le fait")
     a = p.parse_args(argv)
     root = Path(a.racine).resolve()
     now_ms = a.now_ms or int(time.time() * 1000)
@@ -226,11 +227,12 @@ def main(argv: list[str] | None = None) -> int:
                             "presentes": r["presentes"], "absentes_versees": r["absentes"],
                             "ruban_des_absentes": nom if r["absentes"] else None, "prouve_ms": now_ms}
     code = 0
+    # 5/12/2026, Florent : « tout doit passer par certificateur ». La preuve ne scelle plus elle-même : les lignes
+    # absentes attendent dans runtime/history, que l'étape de scellement du Certificateur dépose au coffre dans le même
+    # passage (la preuve tourne juste avant cette étape). La preuve est notée : elles ne seront jamais reversées.
     if rubans:
-        cmd = [sys.executable, str(RACINE / "tools" / "sceller_coffre_local.py"), "--root", str(root)]
-        for n in rubans:
-            cmd += ["--nom", n]
-        code = subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False).returncode
+        print(f"  {len(rubans)} ruban(s) de lignes absentes prêt(s) dans runtime/history : déposés au coffre par "
+              "l'étape de scellement du Certificateur", flush=True)
     if not a.plan:
         tmp = (root / PREUVES).with_name(PREUVES.name + ".tmp")
         tmp.write_text(json.dumps(preuves, ensure_ascii=False, indent=1), encoding="utf-8")

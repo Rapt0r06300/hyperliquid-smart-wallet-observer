@@ -56,6 +56,9 @@ REFUS_NON_EMPIRIQUE = "EDGE_NOT_EMPIRICAL_NO_TRADE"
 REFUS_CALIBRATION_ABSENTE = "EDGE_CALIBRATION_MISSING_NO_TRADE"
 REFUS_ECHANTILLON_TROP_PETIT = "EDGE_CALIBRATION_SAMPLE_TOO_SMALL_NO_TRADE"
 
+HORIZON_EDGE_MS = 30_000
+REFUS_CALIBRATION_INVALIDE = "EDGE_CALIBRATION_INVALID_NO_TRADE"
+
 # Sous ce nombre d'observations, une "mesure" est du bruit deguise en science.
 MIN_ECHANTILLON = 200
 
@@ -98,6 +101,15 @@ def no_empirical_edge(raison: str, *, note: str = "") -> EmpiricalEdge:
     )
 
 
+def _finite_float(value: Any) -> float | None:
+    """Convert a numeric input without allowing extreme integers to escape as OverflowError."""
+    try:
+        converted = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
+
+
 def load_calibration(path: str | None = None) -> Mapping[str, Any] | None:
     """Charge la table d'edge MESURE (hors echantillon). Absente = etat vide honnete."""
     p = Path(path or os.environ.get(ENV_CALIBRATION_PATH, "") or DEFAUT_CALIBRATION)
@@ -115,62 +127,80 @@ def edge_from_calibration(
     signal_age_ms: float | None,
     calibration: Mapping[str, Any] | None = None,
 ) -> EmpiricalEdge:
-    """Edge attendu, lu dans une table MESUREE -- indexee par la fraicheur du signal.
+    """Return only a point-in-time measurement from a valid, non-overlapping 30s table.
 
-    La fraicheur est la seule dimension dont on ait prouve qu'elle compte (l'edge de copie
-    s'evanouit avec l'age). Toute autre dimension devra etre AJOUTEE APRES avoir ete mesuree,
-    jamais devinee.
+    Bands are sorted before lookup so file order cannot select a contradictory result. Gaps
+    remain unmeasured and therefore never authorize extrapolation.
     """
     table = calibration if calibration is not None else load_calibration()
-    if not table:
+    if not isinstance(table, Mapping) or not table:
         return no_empirical_edge(
             REFUS_CALIBRATION_ABSENTE,
             note="aucune table d'edge mesuree : le bot refuse de trader sur un chiffre invente",
         )
 
-    bandes = table.get("bands")
-    if not isinstance(bandes, list) or not bandes:
+    bands = table.get("bands")
+    if not isinstance(bands, list) or not bands:
         return no_empirical_edge(REFUS_CALIBRATION_ABSENTE, note="table de calibration vide")
 
-    age = float(signal_age_ms) if signal_age_ms is not None else None
-    if age is None or not math.isfinite(age) or age < 0:
+    table_horizon = table.get("horizon_ms")
+    if type(table_horizon) is not int or table_horizon != HORIZON_EDGE_MS:
+        return no_empirical_edge(REFUS_CALIBRATION_INVALIDE, note="horizon de calibration absent, invalide ou incompatible")
+    source = table.get("source")
+    measured_at = table.get("measured_at")
+    if not isinstance(source, str) or not source.strip() or not isinstance(measured_at, str) or not measured_at.strip():
+        return no_empirical_edge(REFUS_CALIBRATION_INVALIDE, note="provenance ou horodatage de calibration absent")
+
+    age = None if isinstance(signal_age_ms, bool) else _finite_float(signal_age_ms)
+    if not isinstance(signal_age_ms, (int, float)) or age is None or age < 0:
         return no_empirical_edge(
             REFUS_NON_EMPIRIQUE,
-            note="age du signal inconnu : sans fraicheur, l'edge de copie n'est pas mesurable",
+            note="age du signal invalide ou inconnu : sans fraicheur, l'edge n'est pas mesurable",
         )
 
-    for bande in bandes:
-        if not isinstance(bande, Mapping):
-            continue
-        try:
-            amin = float(bande.get("age_min_ms", 0))
-            amax = float(bande.get("age_max_ms", float("inf")))
-            valeur = float(bande.get("edge_bps"))
-            n = int(bande.get("sample_size", 0))
-        except (TypeError, ValueError):
-            continue
-        if not (amin <= age < amax):
-            continue
-        if n < MIN_ECHANTILLON:
-            return no_empirical_edge(
-                REFUS_ECHANTILLON_TROP_PETIT,
-                note=f"bande mesuree sur {n} observations (< {MIN_ECHANTILLON}) : c'est du bruit",
+    parsed: list[tuple[int, int, float, int, str]] = []
+    for index, band in enumerate(bands):
+        if not isinstance(band, Mapping):
+            return no_empirical_edge(REFUS_CALIBRATION_INVALIDE, note=f"bande {index} invalide")
+        age_min, age_max = band.get("age_min_ms"), band.get("age_max_ms")
+        value, sample_size = band.get("edge_bps"), band.get("sample_size")
+        band_horizon = band.get("horizon_ms", table_horizon)
+        note = band.get("note", "")
+        value_float = None if isinstance(value, bool) else _finite_float(value)
+        if (type(age_min) is not int or type(age_max) is not int or age_min < 0 or age_max <= age_min
+                or not isinstance(value, (int, float)) or value_float is None
+                or type(sample_size) is not int or sample_size < 0
+                or type(band_horizon) is not int or band_horizon != HORIZON_EDGE_MS
+                or not isinstance(note, str)):
+            return no_empirical_edge(REFUS_CALIBRATION_INVALIDE, note=f"champs invalides dans la bande {index}")
+        parsed.append((age_min, age_max, value_float, sample_size, note))
+
+    parsed.sort(key=lambda band: (band[0], band[1]))
+    for previous, current in zip(parsed, parsed[1:]):
+        if current[0] < previous[1]:
+            return no_empirical_edge(REFUS_CALIBRATION_INVALIDE, note="bandes de calibration chevauchantes")
+
+    for age_min, age_max, value, sample_size, note in parsed:
+        if age_min <= age < age_max:
+            if sample_size < MIN_ECHANTILLON:
+                return no_empirical_edge(
+                    REFUS_ECHANTILLON_TROP_PETIT,
+                    note=f"bande mesuree sur {sample_size} observations (< {MIN_ECHANTILLON}) : c'est du bruit",
+                )
+            return EmpiricalEdge(
+                value_bps=value,
+                is_empirical=True,
+                source=source.strip(),
+                sample_size=sample_size,
+                horizon_ms=HORIZON_EDGE_MS,
+                measured_at=measured_at.strip(),
+                note=note,
             )
-        return EmpiricalEdge(
-            value_bps=valeur,
-            is_empirical=True,
-            source=str(table.get("source") or "OUT_OF_SAMPLE_MEASUREMENT"),
-            sample_size=n,
-            horizon_ms=int(float(bande.get("horizon_ms", table.get("horizon_ms", 0)) or 0)),
-            measured_at=str(table.get("measured_at") or ""),
-            note=str(bande.get("note") or ""),
-        )
 
     return no_empirical_edge(
         REFUS_NON_EMPIRIQUE,
         note=f"aucune bande mesuree ne couvre un signal de {age:.0f} ms",
     )
-
 
 def empirical_edge_refusal(edge: EmpiricalEdge | None) -> str:
     """Le GATE. "" = on peut continuer. Sinon : le motif du refus.
@@ -192,7 +222,9 @@ __all__ = [
     "ENV_CALIBRATION_PATH",
     "ENV_REQUIRE_EMPIRICAL",
     "MIN_ECHANTILLON",
+    "HORIZON_EDGE_MS",
     "REFUS_CALIBRATION_ABSENTE",
+    "REFUS_CALIBRATION_INVALIDE",
     "REFUS_ECHANTILLON_TROP_PETIT",
     "REFUS_NON_EMPIRIQUE",
     "EmpiricalEdge",

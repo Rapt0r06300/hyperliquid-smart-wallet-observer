@@ -50,6 +50,29 @@ from typing import Any
 from hl_observer.ops import remplacement_patient
 
 RACINE = Path(__file__).resolve().parents[1]
+
+#: 5/12/2026, Florent : « le certificateur doit faire une passe entière et s'arrêter. Pas de boucles. Sans rien oublier ».
+#: Appelé par le Certificateur avec --jusqu-au-bout, le rattrapage n'est plus coupé après 40 minutes : chaque tâche va
+#: jusqu'à sa propre fin (données complètes jusqu'à maintenant, profondeur atteinte, ou limite de la source dite telle
+#: quelle). Ce plafond d'une semaine n'est qu'un garde-fou contre une panne ; chaque tâche ne tourne qu'UNE fois.
+JUSQU_AU_BOUT_S = 7 * 24 * 3600.0
+
+
+#: 6/12/2026 (Florent : « Oui fait tout », sur la proposition : 380 690 heures de carnets à chercher sans compte, au
+#: rythme permis, prendraient des jours) : les carnets ont une PART FIXE de 2 h par passage ; la suite reprend au passage
+#: suivant, là où celui-ci s'arrête (état sauvé après chaque heure). Le reste du rattrapage va jusqu'au bout.
+CARNETS_PAR_PASSE_S = 2 * 3600.0
+
+
+def budget_des_carnets(part_s: float) -> float:
+    return min(float(part_s), CARNETS_PAR_PASSE_S)
+
+
+def budgets_du_passage(budget_s: float, *, jusqu_au_bout: bool) -> tuple[float, float]:
+    """(budget de tout le passage, budget des bougies du comptant) en secondes."""
+    if jusqu_au_bout:
+        return JUSQU_AU_BOUT_S, JUSQU_AU_BOUT_S
+    return float(budget_s), 600.0
 sys.path.insert(0, str(RACINE))
 sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
@@ -153,6 +176,65 @@ def ecrire_progression_live(root: Path, **champs: Any) -> None:
         if temporaire is not None:
             with contextlib.suppress(OSError):
                 temporaire.unlink(missing_ok=True)
+
+
+class ProgressionRattrapage:
+    """Maintient un état vivant pendant les phases de rattrapage sans sortie fréquente."""
+
+    def __init__(self, root: Path, *, intervalle_s: float = 1.0) -> None:
+        if intervalle_s <= 0:
+            raise ValueError("intervalle_s doit être strictement positif")
+        self.root = Path(root)
+        self.intervalle_s = float(intervalle_s)
+        self._champs: dict[str, Any] = {}
+        self._verrou = threading.Lock()
+        self._arret = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._demarre = False
+        self._termine = False
+
+    def demarrer(self, **champs: Any) -> None:
+        with self._verrou:
+            if self._demarre:
+                raise RuntimeError("la progression du rattrapage est déjà démarrée")
+            self._champs = {**champs, "active": True}
+            self._demarre = True
+            ecrire_progression_live(self.root, **self._champs)
+        self._thread = threading.Thread(target=self._battre, name="rattrapage-phase-heartbeat", daemon=True)
+        self._thread.start()
+
+    def mettre_a_jour(self, **champs: Any) -> None:
+        # 6/12/2026 (« Un code plus intelligent et plus rapide ») : 2 écritures disque FORCÉES par tâche de réparation
+        # (3 millions sur un plan de 1,5 million) pour un affichage que le battement republie déjà chaque seconde. Une
+        # mise à jour change la mémoire ; seul un changement d'étape (stage, sous_etape) s'écrit tout de suite.
+        with self._verrou:
+            if not self._demarre or self._termine:
+                return
+            change = any(champs.get(k) != self._champs.get(k) for k in ("stage", "sous_etape") if k in champs)
+            self._champs.update(champs)
+            self._champs["active"] = True
+            if change:
+                ecrire_progression_live(self.root, **self._champs)
+
+    def _battre(self) -> None:
+        while not self._arret.wait(self.intervalle_s):
+            with self._verrou:
+                if self._termine:
+                    return
+                self._champs["active"] = True
+                ecrire_progression_live(self.root, **self._champs)
+
+    def terminer(self, **champs: Any) -> None:
+        self._arret.set()
+        if self._thread is not None:
+            self._thread.join(timeout=max(2.0, self.intervalle_s + 1.0))
+        with self._verrou:
+            if not self._demarre or self._termine:
+                return
+            self._champs.update(champs)
+            self._champs["active"] = False
+            self._termine = True
+            ecrire_progression_live(self.root, **self._champs)
 
 
 def commande_pour(tache_nom: str, serie: str, *, root: Path, budget_s: float,
@@ -475,6 +557,17 @@ def afficher_plan(plan: list[dict[str, Any]], *, debit: float) -> None:
     print()
 
 
+def _travailleurs_de_l_audit() -> int:
+    """Processus de l'audit : la règle du scelleur (`scellement_parallele.travailleurs_conseilles` : 6 au plus, 6 Go
+    gardés aux collecteurs) ; module absent ou refus : 0 = un par un, comme avant."""
+    try:
+        import scellement_parallele as SP
+
+        return int(SP.travailleurs_conseilles())
+    except Exception:  # noqa: BLE001 - jamais bloquant : l'audit d'avant, sur un seul processus
+        return 0
+
+
 def auditer_coffre_complet(root: Path, *, appele_par_certificateur: bool = False) -> dict[str, Any]:
     """Mesure fraîche du dépôt, du catalogue SAFE complet et des magasins physiques."""
     from hl_observer.datasets import recensement_donnees as RD
@@ -542,7 +635,9 @@ def auditer_coffre_complet(root: Path, *, appele_par_certificateur: bool = False
             )
 
     try:
-        rapport = RD.recenser(Path(root), progress_callback=progression)
+        # 5/12/2026 (Florent : « Fais tout ») : cet audit durait 50 min sur UN processus ; le scelleur fait le même
+        # recensement en parallèle (magasins et catalogue SAFE), même résultat, même règle mémoire (collecteurs d'abord).
+        rapport = RD.recenser(Path(root), progress_callback=progression, travailleurs=_travailleurs_de_l_audit())
     except BaseException:
         ecrire_progression_live(root, active=False, stage="AUDIT_INTERROMPU", started_ms=started_ms,
                                 suite=suite,
@@ -723,6 +818,186 @@ def afficher_audit_coffre(rapport: dict[str, Any]) -> None:
     print()
 
 
+#: 5/12/2026 — L'ORDRE DU RATTRAPAGE (Florent : « on doit d'abord faire l'inventaire », « tout devra se faire dans un
+#: ordre logique »). Chaque étape ne dépend que des précédentes ; il est affiché au début de chaque passage.
+ORDRE_DU_RATTRAPAGE = (
+    "0. Rubans de collecte : refaits d'un seul tenant s'ils sont trop morcelés sur le disque (ci-dessus)",
+    "1. Audit des fichiers du coffre (ci-dessus)",
+    "2. Inventaire : ce qu'on a, ce qui manque, la source qui peut le rendre, ce qu'on va télécharger",
+    "3. Prix de référence : bougies des contrats, puis du comptant (tout le reste se lit contre un prix)",
+    "4. Coût de portage : funding horaire (après les prix : un funding se lit contre un prix)",
+    "5. Contexte de marché : mark, oracle, open interest",
+    "6. Transactions du marché : trades",
+    "7. Carnets : les heures où la collecte était coupée (le plus lourd, après les données légères)",
+    "8. Activité des leaders : fills, puis mouvements de fonds (lus avec les prix et carnets ci-dessus)",
+    "9. Vers l'avant : bougies et funding jusqu'à maintenant, puis le comptant",
+    "10. Bilan ; le Certificateur scelle (2/5) ; le passage suivant relit la carte et VÉRIFIE chaque trou",
+)
+
+
+def garde_des_rubans(root: Path, *, reparer: bool) -> list[dict[str, Any]]:
+    """5/12/2026 — 0. RUBANS DE COLLECTE. Un ruban trop morcelé sur le disque ne s'agrandit plus (WinError 665) :
+    le collecteur « marché » n'a rien écrit du 1/12 10:05 au 5/12, « L2 des leaders » depuis le 3/12 20:21, sous un
+    bilan « vide ». La garde les refait d'un seul tenant, aux mêmes octets, AVANT tout le reste (garde_morcellement.py).
+    Jamais fatale : une panne est dite, comptée, et le rattrapage continue."""
+    print("  [rattrapage] >>> 0. Rubans de collecte : morcellement du disque", flush=True)
+    try:
+        import garde_morcellement as GM
+
+        return GM.surveiller(Path(root), reparer=reparer)
+    except Exception as exc:  # noqa: BLE001 — jamais fatal
+        from hl_observer.ops.echec_silencieux import noter
+
+        noter("tools/rattrapage_complet.py:garde_des_rubans", exc)
+        print(f"  [morcellement] ÉCHEC ({type(exc).__name__}: {exc}) : la suite du rattrapage continue.")
+        return []
+
+
+def _par_etapes(etapes: list[tuple[float, str, Any]], budget_s: float) -> dict[str, Any]:
+    """Les étapes DANS L'ORDRE ; chacune reçoit sa part du temps qui reste, et le temps qu'une étape n'a pas pris
+    passe aux suivantes (jamais perdu)."""
+    bilan: dict[str, Any] = {}
+    debut = time.time()
+    poids_restants = sum(p for p, _n, _f in etapes)
+    for poids, nom, fonction in etapes:
+        reste = max(0.0, budget_s - (time.time() - debut))
+        part = reste * poids / poids_restants if poids_restants > 0 else 0.0
+        poids_restants -= poids
+        print(f"  [rattrapage] >>> {nom} (budget {part / 60:.0f} min)", flush=True)
+        bilan[nom] = fonction(part)
+    return bilan
+
+
+def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
+                progression_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """5/12/2026 — LE COFFRE, LIGNE PAR LIGNE, À LA SECONDE (Florent : « il ne vérifie pas les données du coffre »,
+    « il faut vraiment chercher comme reproduire les données à la seconde », « aucun trou dans aucune donnée »,
+    « Il faudra que rattrapage répare tout », « on doit tout vérifier et télécharger ce qu'il nous manque, on doit
+    d'abord faire l'inventaire », « tout devra se faire dans un ordre logique »).
+
+    L'INVENTAIRE d'abord (carte des trous lue dans le coffre + ce que chaque source peut rendre), rien n'est téléchargé
+    avant ; puis les RÉPARATIONS dans l'ordre de `ORDRE_DU_RATTRAPAGE` ; les lignes vont dans des fichiers que l'étape
+    2/5 scelle ; le passage suivant relit la carte et VÉRIFIE. Jamais fatal : une panne est dite, comptée, et la suite
+    du rattrapage (vers l'avant) continue."""
+    if progression_callback is not None:
+        progression_callback({"active": True, "stage": "INVENTAIRE_TROUS", "taches_terminees": 0})
+    if not (Path(root) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").is_file():
+        print("  [trous] coffre vide : aucune carte à dresser.")
+        return {"etat": "COFFRE_VIDE"}
+    print()
+    print("=" * 88)
+    print("  ORDRE DE CE RATTRAPAGE")
+    for ligne in ORDRE_DU_RATTRAPAGE:
+        print(f"     {ligne}")
+    print("=" * 88)
+    try:
+        import carnets_externes as CE
+        import carte_des_trous as CT
+        import rattrapage_trous as RT
+        import verifier_fills as VF
+
+        try:
+            import scellement_parallele as SP
+
+            travailleurs = SP.travailleurs_conseilles()
+        except ImportError:
+            travailleurs = 0
+        debut = time.time()
+        # 2. INVENTAIRE — lecture seule
+        print("  [rattrapage] >>> 2. Inventaire", flush=True)
+        carte = CT.construire(Path(root), travailleurs=travailleurs, budget_s=max(0.0, budget_s * 0.6))
+        CT.afficher(carte)
+        print(f"  [trous] carte écrite : {CT.ecrire(Path(root), carte)}")
+        taches = RT.plan(carte)
+        if progression_callback is not None:
+            progression_callback({"active": True, "stage": "PLAN_TROUS_PRET",
+                                  "taches_total": len(taches),
+                                  "familles_incompletes": len(carte.get("familles_incompletes", []))})
+        heures_carnets = CE.heures_a_chercher(carte, now_ms=int(time.time() * 1000),
+                                              symboles=CE.symboles_du_site(Path(root)))
+        inv = RT.inventaire(carte, taches=taches, heures_carnets=len(heures_carnets),
+                            vaults_a_verifier=len(VF.vaults_suivis(Path(root))))
+        RT.afficher_inventaire(inv)
+        print(f"  [trous] inventaire écrit : {RT.ecrire_inventaire(Path(root), inv)}")
+        RT.afficher_registre(carte)
+        if plan_seul:                          # --plan : l'inventaire seul, aucun téléchargement
+            return {"etat": "PLAN_SEUL", "taches": len(taches),
+                    "familles_incompletes": carte.get("familles_incompletes", [])}
+        obtenu, mot = prendre_le_verrou(root)
+        if not obtenu:
+            print(f"  [trous] DEJA EN COURS : {mot} — réparations au passage suivant.")
+            return {"etat": "DEJA_EN_COURS", "taches": len(taches)}
+        try:
+            from hl_observer.collection import collecte_fiable as CF
+
+            limiteur = CF.Limiteur(1.0)
+
+            def pause() -> None:
+                CF.ceder_au_direct()
+                CF.prendre_la_pause(limiteur)
+
+            # 3 à 8. RÉPARATIONS, dans l'ordre ; le temps non pris par une étape passe à la suivante
+            if progression_callback is not None:
+                progression_callback({"active": True, "stage": "REPARATION_TROUS",
+                                      "taches_total": len(taches)})
+            bilan = _par_etapes([
+                (4.0, "3 à 6. Prix, funding, contextes de marché, trades",
+                 lambda part: RT.executer(Path(root), taches, budget_s=part, pause=pause,
+                                          progression_callback=progression_callback)),
+                (3.0, "7. Carnets des heures coupées (CryptoHFTData, sans clé)",
+                 lambda part: CE.executer(Path(root), carte, budget_s=budget_des_carnets(part))),
+                (2.0, "8a. Fills des leaders (vérifiés à la source)",
+                 lambda part: VF.executer(Path(root), budget_s=part, limiteur=limiteur)),
+                (1.0, "8b. Mouvements de fonds des leaders (vérifiés à la source)",
+                 lambda part: VF.executer_ledger(Path(root), budget_s=part, limiteur=limiteur)),
+            ], max(0.0, budget_s - (time.time() - debut)))
+        finally:
+            rendre_le_verrou(root)
+        # 10. BILAN de ce passage ; la carte du passage suivant VÉRIFIE chaque trou annoncé comblé
+        print("  [trous] BILAN de ce passage (vérifié au passage suivant par la carte) :")
+        if progression_callback is not None:
+            progression_callback({"active": True, "stage": "REPARATION_TROUS_TERMINEE",
+                                  "taches_total": len(taches), "etat": "FAIT"})
+        for etape, b in bilan.items():
+            if isinstance(b, dict) and b and all(isinstance(x, dict) and "manquants_ajoutes" in x for x in b.values()):
+                ajoutes = sum(int(x.get("manquants_ajoutes") or 0) for x in b.values())
+                print(f"  [trous] {etape} : {len(b)} vault(s) vérifié(s), {ajoutes} absent(s) ajouté(s)")
+            else:
+                print(f"  [trous] {etape} : {b}")
+        return {"etat": "FAIT", "taches": len(taches), "bilan": bilan,
+                "familles_incompletes": carte.get("familles_incompletes", [])}
+    except Exception as exc:  # noqa: BLE001 — jamais fatal : dit, compté, et la suite du rattrapage continue
+        from hl_observer.ops.echec_silencieux import noter
+
+        noter("tools/rattrapage_complet.py:phase_trous", exc)
+        print(f"  [trous] ÉCHEC ({type(exc).__name__}: {exc}) : la suite du rattrapage continue.")
+        if progression_callback is not None:
+            progression_callback({"active": True, "stage": "RATTRAPAGE_TROUS_ECHEC",
+                                  "erreur": type(exc).__name__})
+        return {"etat": "ECHEC", "erreur": type(exc).__name__}
+
+
+def phase_trous_avec_progression(root: Path, *, budget_s: float, plan_seul: bool,
+                                  suite: str) -> dict[str, Any]:
+    suivi = ProgressionRattrapage(root)
+    suivi.demarrer(stage="INVENTAIRE_TROUS", suite=suite, started_ms=int(time.time() * 1000))
+
+    def publier(evenement: dict[str, Any]) -> None:
+        champs = dict(evenement)
+        champs.pop("active", None)  # une tâche terminée ne termine pas la phase globale
+        sous_etape = champs.pop("stage", "RATTRAPAGE_TROUS")
+        suivi.mettre_a_jour(stage="RATTRAPAGE_TROUS", sous_etape=sous_etape, **champs)
+
+    try:
+        resultat = phase_trous(root, budget_s=budget_s, plan_seul=plan_seul,
+                               progression_callback=publier)
+    except BaseException as exc:
+        suivi.terminer(stage="RATTRAPAGE_TROUS_INTERRUPPU", erreur=type(exc).__name__)
+        raise
+    suivi.terminer(stage="RATTRAPAGE_TROUS_TERMINE", etat=resultat.get("etat", "INCONNU"))
+    return resultat
+
+
 def main(argv: list[str] | None = None) -> int:
     _flux_utf8()
     from hl_observer.ops import budget_ram as BR
@@ -745,15 +1020,22 @@ def main(argv: list[str] | None = None) -> int:
                    help="option historique conservée ; la certification du coffre est manuelle")
     p.add_argument("--appel-par-certificateur", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--une-fois", action="store_true", default=True)
+    p.add_argument("--jusqu-au-bout", action="store_true",
+                   help="passe complète du Certificateur : chaque tâche va jusqu'à sa fin, aucune coupure à 40 min")
     a = p.parse_args(argv)
     root = Path(a.root)
+    a.budget_s, budget_comptant = budgets_du_passage(a.budget_s, jusqu_au_bout=a.jusqu_au_bout)
 
     print("=" * 88)
     print("  RATTRAPAGE COMPLET DES DONNEES — PAPER / LECTURE SEULE")
-    print(f"  {time.strftime('%Y-%m-%d %H:%M:%S')} | budget {a.budget_s / 60:.0f} min | "
+    duree = ("jusqu'au bout (chaque tâche s'arrête quand elle a fini)" if a.jusqu_au_bout
+             else f"budget {a.budget_s / 60:.0f} min")
+    print(f"  {time.strftime('%Y-%m-%d %H:%M:%S')} | {duree} | "
           f"une tache a la fois ({RP.concurrence()})")
     print("=" * 88)
     print(f"  {BR.journal_memoire('memoire')}")
+    # 5/12/2026 : 0. les rubans de collecte d'abord (un ruban qui ne s'agrandit plus fait taire son collecteur)
+    garde_des_rubans(root, reparer=not a.plan)
 
     try:
         audit_coffre = auditer_coffre_complet(
@@ -764,6 +1046,16 @@ def main(argv: list[str] | None = None) -> int:
         return 4
     resume_coffre = resume_audit_coffre(audit_coffre, reference_audit)
     afficher_audit_coffre(audit_coffre)
+    # 5/12/2026 : étapes 2 à 8 (inventaire, puis réparations dans l'ordre) sur la moitié du budget au plus ; le temps
+    # pris est retiré du budget de l'étape 9 (vers l'avant) : la durée totale ne change pas.
+    debut_trous = time.time()
+    suite_trous = ("SCELLEMENT_DANS_CE_LANCEMENT" if a.appel_par_certificateur
+                   else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE")
+    phase_trous_avec_progression(
+        root, budget_s=float(a.budget_s) / 2.0, plan_seul=a.plan, suite=suite_trous,
+    )
+    a.budget_s = max(0.0, float(a.budget_s) - (time.time() - debut_trous))
+    print("  [rattrapage] >>> 9. Vers l'avant : bougies et funding jusqu'à maintenant, puis le comptant", flush=True)
 
     coins = coins_du_livre(root)
     # LE COFFRE FAIT FOI (22/11/2026). Le curseur dit ce qui a ete DEMANDE ; le coffre, ce que le
@@ -921,7 +1213,7 @@ def main(argv: list[str] | None = None) -> int:
                 import rattrapage_comptant
 
                 print()
-                rattrapage_comptant.rattraper(root, budget_s=600.0, dire=lambda t: print(t, flush=True))
+                rattrapage_comptant.rattraper(root, budget_s=budget_comptant, dire=lambda t: print(t, flush=True))
             except Exception as erreur:  # noqa: BLE001 - le comptant ne fait jamais échouer le rattrapage
                 print(f"[rattrapage] bougies du comptant non rattrapées ({type(erreur).__name__}) : reprises au passage "
                       "suivant.", flush=True)

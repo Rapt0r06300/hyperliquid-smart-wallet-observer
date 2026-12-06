@@ -192,7 +192,12 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
     if not executable.is_file():
         yield False
         return
-    processus = lancer(executable, adresse)
+    try:
+        processus = lancer(executable, adresse)
+    except (OSError, subprocess.SubprocessError):
+        # Un échec de démarrage d'Ollama est une absence d'IA, pas un échec du labo.
+        yield False
+        return
     try:
         pret, attendu = False, 0.0
         while attendu < attente_max_s:

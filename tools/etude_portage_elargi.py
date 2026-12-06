@@ -53,6 +53,10 @@ ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
+for _chemin in (ROOT / "src", ROOT / "tools"):
+    if str(_chemin) not in sys.path:
+        sys.path.insert(0, str(_chemin))
 
 import cryptohftdata_compacteur as M  # noqa: E402
 
@@ -601,6 +605,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="n'extrait rien : analyse les jours deja en cache (leger) ; le resultat est PARTIEL et le dit")
     ap.add_argument("--memoire-min-go", type=float, default=3.0, help="refuse de demarrer sous ce seuil de memoire libre")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
+        return 3
     try:
         import psutil as _ps
         libre = _ps.virtual_memory().available / 1e9

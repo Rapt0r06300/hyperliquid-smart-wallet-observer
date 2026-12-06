@@ -6,7 +6,7 @@
 > Les verdicts de mesure sont historiques; l'autorité `active_scope` décide de l'exécution.
 > Carry et les autres familles désactivées restent `DISABLED_BY_SCOPE` ici.
 
-## 🔴 Réfuté par la mesure (27)
+## 🔴 Réfuté par la mesure (29)
 
 ### Lead-lag cross-venue Binance→HL en TAKER scalp : aucun edge (le choc ne précède pas HL) — `cross_venue_leadlag_taker_no_edge`
 
@@ -196,6 +196,20 @@
 - **mesuré le** : 2026-12-04
 - **pour rouvrir** : une file d'attente OBSERVÉE (position réelle dans le carnet, pas supposée) ou un rabais de frais pour l'ordre posé ; nouveau pré-enregistrement, jours jamais regardés
 - **où vérifier** : `tools/cotation_continue_contre_un_mouvement.py (runtime/reports/copy_vault_quant_lab/marches_frais_reduits/cotation_continue/COTATION_CONTINUE_RESULTAT.json)`
+
+### Parier que le contrat d'une action « xyz: » se recolle (ou continue) à l'ouverture de Wall Street après avoir bougé pendant la fermeture (nuit, week-end) — `actions_hors_seance_recollement`
+
+- **le chiffre** : pré-enregistré le 4/12/2026 à 21:56:35, mesuré UNE fois le 5/12/2026 à 18:38 ; 80 marchés « xyz: » (actions et fonds), 1/04 → 4/12/2026, découverte jusqu'au 14/08, confirmation dès le 17/08 ; décision 30 min avant l'ouverture, tenue 1, 2 ou 7 h, mouvement ≥ 0 ou ≥ 100 pb, sens contrer ou suivre, nuit ou week-end. **0 case retenue sur 24** : en confirmation, de −73,4 à +56,8 pb par trade ; toutes les bornes basses de découverte sont négatives (−30,6 à −156,8 pb) ; quelques centimes par jour au mieux, dans un sens ou dans l'autre.
+- **mesuré le** : 2026-12-05
+- **pour rouvrir** : une cotation de la référence pendant la fermeture (marché avant ouverture) ou un rabais de frais ; nouveau pré-enregistrement, jours jamais regardés
+- **où vérifier** : `tools/actions_hors_seance.py (runtime/reports/copy_vault_quant_lab/actions_hors_seance/ACTIONS_HORS_SEANCE_RESULTAT.json)`
+
+### Améliorer le portage couvert en prévoyant mieux le funding (moyenne exponentielle, moyenne rétrécie vers le marché) et en n'entrant que si la prévision paie le passage — `portage_prevision_du_funding_et_entree_qui_paie`
+
+- **le chiffre** : pré-enregistré le 6/12/2026 avant toute lecture, mesuré UNE fois le 6/12 à 00:07 ; mêmes paires, coûts mesurés et filtres que la règle gelée ; 3 prévisions × 2 règles d'entrée ; découverte avant le 20/10/2026, confirmation ensuite. Référence (moyenne 14 j, seuil 12 %/an) : **+2,49 %/an en découverte (borne basse +1,39), +5,8 %/an en confirmation (t 2,46)**. Réglage choisi d'avance par la meilleure borne basse (moyenne exponentielle + entrée qui paie ses coûts, borne +1,56) : **+4,51 %/an en confirmation, MOINS que la référence → non retenu**. Le portage reste positif ; prévoir plus finement ne l'améliore pas. (Un autre réglage fait +6,35 %/an en confirmation mais n'était pas le choix déclaré : le retenir serait choisir après coup.)
+- **mesuré le** : 2026-12-06
+- **pour rouvrir** : une prévision du funding nourrie d'une information NOUVELLE (carnet, positions ouvertes, funding prévu par la bourse), nouveau pré-enregistrement, jours jamais vus
+- **où vérifier** : `tools/portage_optimal.py (runtime/reports/copy_vault_quant_lab/facteurs_marche/portage_optimal/PORTAGE_OPTIMAL_RESULTAT.json)`
 
 ## 🟠 Réel mais insuffisant en l'état (11)
 

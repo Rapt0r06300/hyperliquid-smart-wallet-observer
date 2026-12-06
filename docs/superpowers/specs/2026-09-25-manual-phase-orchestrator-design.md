@@ -58,6 +58,24 @@ reactivation; stored evidence never makes a paused family active. Environment
 variables cannot broaden this scope. The contract remains PAPER / READ-ONLY /
 FAIL-CLOSED and does not stop collectors or restoration processes.
 
+The autonomous lab's daily and forward passes must enforce this boundary at
+their call sites: the legacy HLP-deposit and Carry/portage portfolio tools,
+their V2 mixed-family paper-account writer, and their receipts are not executed,
+read as current candidates, or emitted as economic-result rows in the official
+scoreboard. A clearly labeled `DISABLED_BY_SCOPE` status may remain visible.
+The tools and old reports remain preserved; their executable entrypoints return
+`DISABLED_BY_SCOPE` before reading inputs or writing outputs. The official lab
+must identify its paper capital from `PAPER_EQUITY_USD` and must not present a
+multi-family account's PnL as Copy-Vault evidence.
+
+The generic event hypothesis bank (price movement, imbalance, volume, funding,
+and premium rules without a copied vault decision), along with standalone
+price-reversal and passive-market-making studies, is outside Copy-Vault. The
+autonomous lab must not launch these studies or read their historical results
+as current economic evidence. Their code and records remain available for
+historical inspection; supported CLI and lab call sites fail closed with
+`DISABLED_BY_SCOPE` or omit those archived measurements from the Copy-Vault view.
+
 Local legacy entrypoints are subject to the same boundary as the official campaign. The
 resumable scenario-search loader defaults to Copy-Vault only, rejects unlabeled or unknown
 candidate families, and filters in-memory inputs again before evaluation. Sequential and
@@ -15253,6 +15271,8 @@ Dans les sorties de `copy_vault_discovery_evaluator`, `sample_count` désigne le
 ### 2026-11-28 — Phase gate for the TRAIN-only Copy-Vault discovery evaluator
 
 `tools.copy_vault_discovery_evaluator:evaluate` is a TRAIN-only pre-freeze filter tournament. It accepts only an experiment context whose phase is exactly `train_search`. Missing or different phase (`feasibility`, `walk_forward`, `oos`, `forward` or `certification`) returns `BLOCKED` before report/source reads; the generic experiment runner rejects the incompatible spec before changing compute policy or creating run artifacts. TRAIN-only output must never be relabelled as an OOS, forward or certification result.
+
+Every evaluator rejects `oos`, `forward` and `certification` phases for every evaluator when adaptive search is requested, before cache lookup, evaluator resolution, compute setup or artifact creation. Caller-supplied path strings cannot authenticate receipts or produce `PROVEN`; held-out evaluation consumes only the immutable, validated evidence bound to its phase and run identity.
 
 
 ### 2026-11-28 — Validation des identités avant l’enrichissement causal

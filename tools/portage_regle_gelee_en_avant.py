@@ -33,6 +33,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
         sys.path.insert(0, str(_chemin))
 
 import etude_portage_elargi as E  # noqa: E402
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
 
 SCHEMA = "hypersmart.portage_regle_gelee_en_avant.v1"
 PRE = E.SORTIE / "PORTAGE_ELARGI_EN_AVANT_PREENREGISTREMENT.json"
@@ -117,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache-seulement", action="store_true", help="n'extrait rien : juge sur les jours deja en cache")
     ap.add_argument("--memoire-min-go", type=float, default=3.0, help="refuse de demarrer sous ce seuil de memoire libre")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
+        return 3
     root = Path(a.root)
     print("=== PORTAGE : REGLE GELEE EN AVANT - PAPER / LECTURE SEULE ===", flush=True)
     if a.pre_enregistrer:

@@ -201,9 +201,9 @@ def test_un_zstd_deja_la_mais_different_n_est_ni_adopte_ni_efface(tmp_path: Path
     _coffre(tmp_path, {"20261110T000000Z_aa__bbo.jsonl.gz": b'{"a":1}\n'})
     gz = tmp_path / _index(tmp_path)["shards"][0]["shard"]
     intrus = gz.with_name(F.nom_sans_compression(gz.name) + ".zst")
-    from compression import zstd
-
-    intrus.write_bytes(zstd.compress(b'{"a":999}\n'))
+    source_intrus = tmp_path / "intrus.jsonl"
+    source_intrus.write_bytes(b'{"a":999}\n')
+    F.convertir_en_zstd(source_intrus, intrus, niveau=3)
     bilan = Z.convertir_le_coffre(tmp_path, budget_s=60, niveau=3)
     assert bilan["convertis"] == 0 and bilan["ecartes"] == {"zstd_present_different": 1}
     assert gz.exists() and intrus.exists() and _index(tmp_path)["shards"][0]["shard"].endswith(".gz")

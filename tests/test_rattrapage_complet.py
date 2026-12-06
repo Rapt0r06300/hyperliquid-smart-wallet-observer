@@ -388,7 +388,7 @@ def test_affichage_rattrapage_signale_metadata_symlinks_et_preuves_alinasync(cap
 def test_audit_affiche_la_progression_du_parcours_local(tmp_path, monkeypatch, capsys):
     from hl_observer.datasets import recensement_donnees as RD
 
-    def faux_recensement(root, *, progress_callback):
+    def faux_recensement(root, *, progress_callback, travailleurs=0):
         progress_callback({
             "stage": "PARCOURS_PROJET", "dossiers_vus": 12, "entrees_vues": 345,
             "fichiers_de_donnees": 67, "fichiers_de_controle": 8, "chemin": "runtime/data",
@@ -415,7 +415,7 @@ def test_audit_interrompu_publie_un_etat_non_actif_et_les_derniers_compteurs(tmp
 
     from hl_observer.datasets import recensement_donnees as RD
 
-    def recensement_interrompu(root, *, progress_callback):
+    def recensement_interrompu(root, *, progress_callback, travailleurs=0):
         progress_callback({"stage": "PARCOURS_PROJET", "entrees_vues": 345,
                            "fichiers_de_donnees": 67, "dossiers_vus": 12})
         raise RuntimeError("interruption simulée")
@@ -485,6 +485,7 @@ def test_executer_emet_un_battement_pendant_qu_un_sous_processus_est_silencieux(
 
     assert bilan["code"] == 0
     assert any(e["active"] and e["stage"] == "TACHE_RATTRAPAGE" for e in evenements)
+    assert sum(e["active"] and e["stage"] == "TACHE_RATTRAPAGE" for e in evenements) >= 2
     assert evenements[-1]["active"] is False
     assert evenements[-1]["stage"] == "TACHE_TERMINEE"
 

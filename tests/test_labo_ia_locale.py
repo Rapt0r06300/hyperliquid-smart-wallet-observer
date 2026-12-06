@@ -244,3 +244,15 @@ def test_le_modele_fort_seulement_s_il_est_installe_et_que_la_carte_a_la_place()
     assert ia.meilleur_modele(carte_libre=lambda: 9.0, installes=lambda: tous) == "qwen3:8b", "pas la place : le secours"
     assert ia.meilleur_modele(carte_libre=lambda: 14.7, installes=lambda: {"qwen3:8b"}) == "qwen3:8b", "pas installé"
     assert ia.meilleur_modele(carte_libre=lambda: None, installes=lambda: tous) == "qwen3:8b", "non mesurable : prudence"
+
+def test_echec_du_lancement_ollama_est_un_mode_sans_ia(executable: Path) -> None:
+    faux = _Faux()
+    options = faux.options(executable)
+
+    def echec_lancement(_executable: Path, _adresse: str) -> object:
+        raise OSError("accès refusé au démarrage Ollama")
+
+    options["lancer"] = echec_lancement
+    with ia.serveur_a_la_demande(**options) as joignable:
+        assert joignable is False
+    assert faux.arretes == [], "aucun processus n'a été retourné, rien ne doit être arrêté par nom"

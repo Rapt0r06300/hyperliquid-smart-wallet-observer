@@ -34,6 +34,136 @@ NIVEAU_ZSTD = 19
 #: Les rubans compressés du coffre, sous leurs deux formes.
 SUFFIXES_RUBANS = (".jsonl.gz", ".jsonl.zst")
 _BLOC = 1 << 20
+# La validation de trame passe par decompressobj : un petit bloc d'entrée borne
+# l'expansion temporaire des rubans très compressibles. La sortie reste découpée
+# en blocs plus grands pour éviter un coût excessif au décompresseur.
+_ZSTD_INPUT_BLOCK = 256
+_ZSTD_OUTPUT_BLOCK = 1 << 16
+
+
+def _charger_zstd() -> tuple[Any, bool]:
+    """Retourne l'API Zstandard et indique si elle vient de la bibliothèque standard.
+
+    ``compression.zstd`` n'existe qu'à partir de Python 3.14, alors que le projet
+    supporte Python 3.11+. Les versions plus anciennes utilisent la dépendance
+    runtime ``zstandard`` déclarée dans pyproject.toml. Le format reste identique.
+    """
+    try:
+        from compression import zstd
+    except ImportError:
+        try:
+            import zstandard as zstd
+        except ImportError as exc:
+            raise RuntimeError(
+                "la lecture/conversion Zstandard requiert Python 3.14+ ou le paquet zstandard"
+            ) from exc
+        return zstd, False
+    return zstd, True
+
+
+def _ouvrir_zstd_lecture(filename: Any, *, deja_ouvert: bool) -> IO[bytes]:
+    zstd, est_standard = _charger_zstd()
+    if est_standard:
+        return zstd.open(filename, "rb")
+    source = filename if deja_ouvert else open(filename, "rb")  # noqa: SIM115 - le lecteur rend le flux
+    return _ZstdStrictReader(source, zstd, close_source=not deja_ouvert)
+
+
+def ouvrir_ecriture_zstd(filename: str | Path, *, niveau: int = NIVEAU_ZSTD, fils: int = 0) -> IO[bytes]:
+    """Ouvre un ruban Zstandard binaire en écriture via l'API du Python installé."""
+    zstd, est_standard = _charger_zstd()
+    if est_standard:
+        reglage: dict[str, Any] = {"level": niveau}
+        if fils > 0:
+            reglage = {"options": {zstd.CompressionParameter.compression_level: niveau,
+                                   zstd.CompressionParameter.nb_workers: fils}}
+        return zstd.open(filename, "wb", **reglage)
+    compresseur = zstd.ZstdCompressor(level=niveau, threads=max(0, fils))
+    destination = open(filename, "wb")  # noqa: SIM115 - le writer ferme le fichier détenu
+    return compresseur.stream_writer(destination)
+
+
+class _ZstdStrictReader(io.RawIOBase):
+    """Lecteur incrémental qui refuse les trames tronquées et lit les trames concaténées.
+
+    python-zstandard's ``stream_reader`` peut rendre les octets déjà décodés d'une trame
+    tronquée sans signaler l'absence de fin de trame. ``decompressobj.eof`` permet de
+    conserver une mémoire bornée et de détecter cette corruption au dernier octet.
+    """
+
+    def __init__(self, source: IO[bytes], zstd: Any, *, close_source: bool) -> None:
+        super().__init__()
+        self._source = source
+        self._close_source = close_source
+        self._zstd = zstd
+        self._decoder = zstd.ZstdDecompressor().decompressobj(
+            write_size=_ZSTD_OUTPUT_BLOCK,
+            read_across_frames=False,
+        )
+        self._frame_started = False
+        self._frame_complete = False
+        self._done = False
+        self._pending_input = b""
+        self._output: memoryview | None = None
+        self._output_offset = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def _read_chunk(self) -> None:
+        compressed = self._pending_input
+        self._pending_input = b""
+        if not compressed:
+            compressed = self._source.read(_ZSTD_INPUT_BLOCK)
+        if not compressed:
+            if self._frame_started and not self._frame_complete:
+                raise EOFError("trame Zstandard tronquée : fin de fichier avant la fin de trame")
+            self._done = True
+            return
+        if self._frame_complete:
+            self._decoder = self._zstd.ZstdDecompressor().decompressobj(
+                write_size=_ZSTD_OUTPUT_BLOCK,
+                read_across_frames=False,
+            )
+            self._frame_started = False
+            self._frame_complete = False
+        decompressed = self._decoder.decompress(compressed)
+        self._frame_started = True
+        if self._decoder.eof:
+            self._frame_complete = True
+            self._pending_input = self._decoder.unused_data
+        if decompressed:
+            self._output = memoryview(decompressed)
+            self._output_offset = 0
+
+    def readinto(self, buffer: bytearray | memoryview) -> int:
+        if self.closed:
+            raise ValueError("I/O operation on closed Zstandard reader")
+        view = memoryview(buffer).cast("B")
+        if not view:
+            return 0
+        while self._output is None and not self._done:
+            self._read_chunk()
+        if self._output is None:
+            return 0
+        taille = min(view.nbytes, self._output.nbytes - self._output_offset)
+        view[:taille] = self._output[self._output_offset:self._output_offset + taille]
+        self._output_offset += taille
+        if self._output_offset == self._output.nbytes:
+            self._output = None
+            self._output_offset = 0
+        return taille
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                if self._close_source:
+                    self._source.close()
+            finally:
+                super().close()
 
 
 class ConversionNonIdentique(RuntimeError):
@@ -76,9 +206,7 @@ def ouvrir_lecture(filename: Any, mode: str = "rb", compresslevel: int = 9, enco
     if format_ == "gzip":
         brut: IO[bytes] = gzip.open(filename, "rb")  # noqa: SIM115 - la porte RENVOIE le flux ouvert, comme gzip.open
     elif format_ == "zstd":
-        from compression import zstd
-
-        brut = zstd.open(filename, "rb")  # noqa: SIM115 - idem
+        brut = _ouvrir_zstd_lecture(filename, deja_ouvert=deja_ouvert)
     else:
         brut = filename if deja_ouvert else open(filename, "rb")  # noqa: SIM115 - idem
     if mode != "rt":
@@ -146,13 +274,6 @@ def convertir_en_zstd(source: str | Path, destination: str | Path, *, niveau: in
     Jamais d'écrasement d'un fichier existant, jamais de retrait de ``source`` ; l'écriture passe par un fichier
     ``.partiel`` renommé seulement après vérification. Une relecture différente lève ``ConversionNonIdentique`` et
     ne laisse rien derrière elle. ``fils`` > 0 : compression sur plusieurs cœurs (même format, lisible pareil)."""
-    from compression import zstd
-
-    reglage: dict[str, Any] = {"level": niveau}
-    if fils > 0:
-        reglage = {"options": {zstd.CompressionParameter.compression_level: niveau,
-                               zstd.CompressionParameter.nb_workers: fils}}
-
     source, destination = Path(source), Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} existe déjà : rien n'est remplacé")
@@ -161,7 +282,9 @@ def convertir_en_zstd(source: str | Path, destination: str | Path, *, niveau: in
     sha_fichier_source = _sha256_fichier(source)
     sha_source, lignes, octets = _empreinte_du_contenu(source)
     try:
-        with ouvrir_lecture(source, "rb") as entree, zstd.open(partiel, "wb", **reglage) as sortie:
+        with ouvrir_lecture(source, "rb") as entree, ouvrir_ecriture_zstd(
+            partiel, niveau=niveau, fils=fils
+        ) as sortie:
             while bloc := entree.read(_BLOC):
                 sortie.write(bloc)
         sha_relu, lignes_relues, octets_relus = _empreinte_du_contenu(partiel)
@@ -184,4 +307,5 @@ def convertir_en_zstd(source: str | Path, destination: str | Path, *, niveau: in
 
 
 __all__ = ["MAGIE_GZIP", "MAGIE_ZSTD", "NIVEAU_ZSTD", "SUFFIXES_RUBANS", "ConversionNonIdentique", "cle_d_origine",
-           "convertir_en_zstd", "est_un_ruban_compresse", "format_de", "lister_rubans", "nom_sans_compression", "ouvrir_lecture"]
+           "convertir_en_zstd", "est_un_ruban_compresse", "format_de", "lister_rubans", "nom_sans_compression",
+           "ouvrir_ecriture_zstd", "ouvrir_lecture"]

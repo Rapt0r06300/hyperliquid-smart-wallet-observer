@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""LES CARNETS DES HEURES OÙ LA COLLECTE ÉTAIT COUPÉE, DEPUIS CRYPTOHFTDATA, SANS CLÉ (5/12/2026).
+
+Florent, le 5/12/2026 : « Il faudra que rattrapage répare tout », « Quand je lance le certificateur », « Tu as tous
+les droits ». Hyperliquid ne garde pas l'historique des carnets ni des meilleurs prix ; CryptoHFTData, si : une photo
+complète du carnet toutes les ~12 s, 20 niveaux, l'heure Hyperliquid à la milliseconde, depuis le 29/09/2025, GRATUIT
+avec ou sans compte. Ce module le télécharge SANS COMPTE ni clé (60 fichiers par minute), et seulement ce qui manque :
+* les heures où une famille de carnets (bbo, book_l2, micro_bbo, micro_l2) n'a AUCUNE donnée dans le coffre — la
+  collecte était coupée ; un coin calme qui ne change pas de prix n'émet rien, ce silence-là n'est pas un trou ;
+* pour les coins que cette famille suivait ; les heures les plus récentes d'abord ; jamais au-delà d'hier (le site
+  archive à la journée).
+Chaque fichier est gardé TEL QUE LE SITE LE DONNE (octets identiques, relus et vérifiés lisibles), avec son empreinte
+SHA-256, dans le tiroir EXTERNE du coffre (`externe/cryptohftdata_heures/`). Jamais versé comme une observation
+d'Alina : un carnet du coffre porte NOTRE heure de réception et le délai réel, qu'aucune source externe ne reproduit.
+Un refus du site (403, 418, 429) arrête le passage proprement ; la suite reprend au passage suivant.
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+RACINE = Path(__file__).resolve().parents[1]
+for _c in (RACINE / "src", RACINE / "tools"):
+    if str(_c) not in sys.path:
+        sys.path.insert(0, str(_c))
+
+DOSSIER = Path("runtime") / "coffre_certifie" / "externe" / "cryptohftdata_heures"
+MANIFESTE = DOSSIER / "MANIFESTE.jsonl"
+ETAT = Path("runtime") / "data" / "rattrapage_carnets_etat.json"
+CATALOGUE = (Path("runtime") / "reports" / "copy_vault_quant_lab" / "facteurs_marche" / "externe_cryptohftdata" / "brut"
+             / "CATALOGUE_SYMBOLES.json")
+MARCHE, TYPE = "hyperliquid_futures", "orderbook"
+DEBUT_ARCHIVE_MS = int(dt.datetime(2025, 9, 29, tzinfo=dt.timezone.utc).timestamp() * 1000)
+FAMILLES = ("bbo", "book_l2", "micro_bbo", "micro_l2")
+INTERVALLE_S = 1.05                                   # 60 fichiers par minute sans compte
+HEURE_S = 3600
+
+
+def symboles_du_site(root: Path) -> dict[str, str]:
+    """{nom en minuscules : nom du site} des carnets du perpétuel (catalogue déjà enregistré, aucun réseau)."""
+    with contextlib.suppress(FileNotFoundError, ValueError, KeyError, TypeError):
+        c = json.loads((root / CATALOGUE).read_text(encoding="utf-8"))
+        return {str(s).lower(): str(s) for s in c["marches"][MARCHE][TYPE]}
+    return {}
+
+
+def heures_a_chercher(carte: dict[str, Any], *, now_ms: int, symboles: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(jour, heure, symbole du site) des heures trouées de chaque famille de carnets, les plus récentes d'abord."""
+    fin_archive_s = (now_ms // 86_400_000) * 86_400                 # minuit UTC d'aujourd'hui : le site s'arrête à hier
+    debut_archive_s = DEBUT_ARCHIVE_MS // 1000
+    incompletes = set(carte.get("familles_incompletes") or ())
+    voulues: set[tuple[str, str, str]] = set()
+    for famille in FAMILLES:
+        f = carte.get("familles", {}).get(famille)
+        if not f or famille in incompletes:
+            continue
+        coins = [symboles[c.lower()] for c in f.get("coins_noms", []) if c.lower() in symboles]
+        for a, b in f.get("trous_s", []):
+            h = (int(a) // HEURE_S) * HEURE_S
+            while h <= int(b):
+                if debut_archive_s <= h and h + HEURE_S <= fin_archive_s:
+                    jour = time.strftime("%Y-%m-%d", time.gmtime(h))
+                    heure = time.strftime("%H", time.gmtime(h))
+                    voulues.update((jour, heure, s) for s in coins)
+                h += HEURE_S
+    return sorted(voulues, key=lambda x: (x[0], x[1], x[2]), reverse=True)
+
+
+def chemin(root: Path, jour: str, heure: str, symbole: str) -> Path:
+    return Path(root) / DOSSIER / MARCHE / TYPE / jour / heure / f"{symbole}_{TYPE}.parquet"
+
+
+def charger_etat(root: Path) -> dict[str, Any]:
+    with contextlib.suppress(FileNotFoundError, ValueError):
+        return json.loads((root / ETAT).read_text(encoding="utf-8"))
+    return {"heures": {}}
+
+
+def sauver_etat(root: Path, etat: dict[str, Any]) -> None:
+    from hl_observer.ops import remplacement_patient
+
+    cible = root / ETAT
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = cible.with_name(cible.name + f".{os.getpid()}.tmp")
+    provisoire.write_text(json.dumps(etat, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    remplacement_patient.remplacer(provisoire, cible)
+
+
+def _ranger(root: Path, jour: str, heure: str, symbole: str, octets: bytes, now_ms: int) -> int:
+    """Octets du site gardés à l'identique, relus et vérifiés lisibles ; une ligne de manifeste. Rend les lignes."""
+    import pyarrow.parquet as pq
+
+    table = pq.read_table(io.BytesIO(octets))           # illisible : ValueError / ArrowInvalid, rien n'est écrit
+    cible = chemin(root, jour, heure, symbole)
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = cible.with_name(cible.name + f".{os.getpid()}.tmp")
+    provisoire.write_bytes(octets)
+    if provisoire.read_bytes() != octets:
+        provisoire.unlink()
+        raise OSError("relecture différente des octets reçus")
+    os.replace(provisoire, cible)
+    with (root / MANIFESTE).open("a", encoding="utf-8") as m:
+        m.write(json.dumps({"fichier": cible.relative_to(root).as_posix(), "source": f"cryptohftdata:{MARCHE}/{jour}/"
+                            f"{heure}/{symbole}_{TYPE}.parquet", "sha256": hashlib.sha256(octets).hexdigest(),
+                            "octets": len(octets), "lignes": table.num_rows, "telecharge_ms": now_ms,
+                            "data_origin": "EXTERNAL_HISTORICAL", "causal_observation": False,
+                            "avec_compte": False}) + "\n")
+    return table.num_rows
+
+
+def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger: Callable[[str], bytes | None] | None = None,
+             dormir: Callable[[float], Any] = time.sleep, maintenant: Callable[[], float] = time.time,
+             journal: Callable[[str], Any] = print) -> dict[str, Any]:
+    """Une heure-coin après l'autre, au rythme permis sans compte, dans le budget ; état sauvé après chacune."""
+    if telecharger is None:
+        import collecter_cryptohftdata as CC
+
+        telecharger = CC.telecharger                    # anonyme : acces=None, aucune clé
+    from collecter_cryptohftdata import Refus
+
+    now_ms = int(maintenant() * 1000)
+    symboles = symboles_du_site(root)
+    voulues = heures_a_chercher(carte, now_ms=now_ms, symboles=symboles)
+    etat = charger_etat(root)
+    faites = etat.setdefault("heures", {})
+    a_faire = [v for v in voulues if faites.get("|".join(v), {}).get("statut") not in ("COMBLE", "SOURCE_VIDE")]
+    bilan = {"heures_trouees": len(voulues), "deja_faites": len(voulues) - len(a_faire), "COMBLE": 0,
+             "SOURCE_VIDE": 0, "ECHEC": 0, "arret": None}
+    if not symboles:
+        bilan["arret"] = "CATALOGUE_ABSENT"
+        journal("  [carnets] catalogue des symboles absent : rien à demander")
+        return bilan
+    journal(f"  [carnets] {len(voulues):,} heure(s)-coin(s) trouée(s), {len(a_faire):,} à chercher (sans clé, "
+            f"60/min)".replace(",", " "))
+    debut, dernier = maintenant(), 0.0
+    for jour, heure, symbole in a_faire:
+        if maintenant() - debut >= budget_s:
+            bilan["arret"] = "BUDGET"
+            break
+        attente = INTERVALLE_S - (maintenant() - dernier)
+        if attente > 0:
+            dormir(attente)
+        dernier = maintenant()
+        cle = "|".join((jour, heure, symbole))
+        try:
+            octets = telecharger(f"{MARCHE}/{jour}/{heure}/{symbole}_{TYPE}.parquet")
+            if octets is None:
+                faites[cle] = {"statut": "SOURCE_VIDE"}
+            else:
+                faites[cle] = {"statut": "COMBLE", "lignes": _ranger(root, jour, heure, symbole, octets, now_ms)}
+        except Refus as exc:
+            bilan["arret"] = f"REFUS_DU_SITE ({exc})"
+            journal(f"  [carnets] le site refuse ({exc}) : arrêt propre, la suite au passage suivant")
+            break
+        except Exception as exc:  # noqa: BLE001 — fichier illisible ou réseau : retenté au passage suivant
+            faites[cle] = {"statut": "ECHEC", "erreur": type(exc).__name__}
+        bilan[faites[cle]["statut"]] += 1
+        sauver_etat(root, etat)
+    journal(f"  [carnets] {bilan['COMBLE']} heure(s)-coin(s) rapatriée(s), {bilan['SOURCE_VIDE']} absente(s) chez le "
+            f"site, {bilan['ECHEC']} échec(s){'' if not bilan['arret'] else ' — ' + bilan['arret']}")
+    return bilan
+
+
+def lire_heure(root: Path, jour: str, heure: str, coin: str) -> Any:
+    """Le carnet brut d'une heure d'un coin (table), ou None. Le lecteur du labo pour ces heures-là."""
+    import pyarrow.parquet as pq
+
+    for symbole in {coin, coin.upper(), *symboles_du_site(root).get(coin.lower(), "").split()}:
+        p = chemin(root, jour, heure, symbole)
+        if symbole and p.is_file():
+            return pq.read_table(p)
+    return None
+
+
+__all__ = ["executer", "heures_a_chercher", "lire_heure", "symboles_du_site"]

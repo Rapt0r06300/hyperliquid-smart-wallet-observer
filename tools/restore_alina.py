@@ -128,13 +128,35 @@ def _windows_io_path(path: Path) -> Path:
     return Path("\\\\?\\" + raw)
 
 
+#: 5/12/2026 (Florent : « accélère tout » … « sans casser les données ») : chaque asset était haché DEUX fois par passage
+#: dans ce même processus (scan EXACT_SHA puis restauration SKIPPED_VERIFIED) : 2 × 160,5 Go. L'empreinte calculée ici
+#: est reprise SEULEMENT si le fichier n'a pas bougé depuis (même taille, mêmes dates, même identité de fichier) ; une
+#: empreinte prise pendant qu'il changeait n'est pas retenue. Rien n'est gardé d'un passage à l'autre.
+_EMPREINTES_DU_PROCESSUS: dict[str, tuple[tuple[int, int, int, int], str]] = {}
+_EMPREINTES_VERROU = __import__("threading").Lock()
+
+
+def _identite_du_fichier(st: os.stat_result) -> tuple[int, int, int, int]:
+    return (int(st.st_size), int(st.st_mtime_ns), int(st.st_ctime_ns), int(st.st_ino))
+
+
 def _sha256(path: Path) -> str:
     path = _windows_io_path(path)
+    avant = _identite_du_fichier(path.stat())
+    cle = str(path)
+    with _EMPREINTES_VERROU:
+        connu = _EMPREINTES_DU_PROCESSUS.get(cle)
+    if connu is not None and connu[0] == avant:
+        return connu[1]
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+    resultat = digest.hexdigest()
+    if _identite_du_fichier(path.stat()) == avant:
+        with _EMPREINTES_VERROU:
+            _EMPREINTES_DU_PROCESSUS[cle] = (avant, resultat)
+    return resultat
 
 
 def _git_head_blob(path: Path) -> bytes | None:

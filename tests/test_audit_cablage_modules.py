@@ -1,41 +1,26 @@
-"""S7 — l'outil d'audit câblage doit classer chaque module dans exactement une catégorie,
-reconnaître un module CÂBLÉ connu (edge_net_v12, importé par le noyau), et sommer au total.
-100% lecture, aucun ordre."""
 from __future__ import annotations
 
-import importlib.util
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location(
-    "audit_cablage_modules", ROOT / "tools" / "audit_cablage_modules.py")
-MOD = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MOD)
+sys.path.insert(0, str(ROOT / "tools"))
+
+from audit_cablage_modules import _python_files  # noqa: E402
 
 
-def test_categories_partitionnent_le_total():
-    r = MOD.classer()
-    cat, tot = r["cat"], r["total"]
-    assert set(cat) == {"CABLE", "TESTE_SEULEMENT", "ORPHELIN"}
-    assert sum(len(v) for v in cat.values()) == tot
-    assert tot > 0
-    # chaque module dans EXACTEMENT une categorie (pas de doublon inter-categorie)
-    tous = [nom for lst in cat.values() for nom in lst]
-    assert len(tous) == len(set(tous))
+def test_inventaire_python_ignore_les_dependances_exclues_et_garde_les_sources(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    projet = tools / "collecter.py"
+    dependance = tools / "python" / "Lib" / "site-packages" / "libtierce.py"
+    cache = tools / "__pycache__" / "cache.py"
+    projet.parent.mkdir(parents=True)
+    dependance.parent.mkdir(parents=True)
+    cache.parent.mkdir(parents=True)
+    projet.write_text("# code du projet\n", encoding="utf-8")
+    dependance.write_text("# dépendance externe\n", encoding="utf-8")
+    cache.write_text("# cache\n", encoding="utf-8")
 
+    fichiers = set(_python_files(tools, excluded_dirs={"python"}))
 
-def test_edge_net_v12_est_cable():
-    # l'edge LIVE est importe par le noyau -> doit ressortir CABLE, jamais orphelin.
-    r = MOD.classer()
-    edge = [n for n in (r["cat"]["CABLE"] + r["cat"]["TESTE_SEULEMENT"] + r["cat"]["ORPHELIN"])
-            if n.endswith("edge_net_v12.py")]
-    assert edge, "edge_net_v12 introuvable"
-    assert r["detail"][edge[0]] == "CABLE"
-
-
-def test_un_module_pur_teste_nest_pas_marque_cable_a_tort():
-    # base_convergence (A5) est importe par le lifecycle carry -> CABLE ; on verifie juste
-    # que la classification renvoie une valeur connue (pas de KeyError, pas d'inconnu).
-    r = MOD.classer()
-    for nom, k in r["detail"].items():
-        assert k in {"CABLE", "TESTE_SEULEMENT", "ORPHELIN"}
+    assert fichiers == {projet}

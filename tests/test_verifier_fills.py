@@ -1,0 +1,171 @@
+"""Vérifier les fills de chaque vault suivi contre la source (5/12/2026) — Florent : « il ne vérifie pas les données du
+coffre », « reproduire les données à la seconde », « Fais ce qui est encore possible »."""
+from __future__ import annotations
+
+import gzip
+import json
+import sys
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+for _c in (RACINE / "src", RACINE / "tools"):
+    if str(_c) not in sys.path:
+        sys.path.insert(0, str(_c))
+
+import verifier_fills as VF  # noqa: E402
+
+V = "0xd2c555b02faa9814a6cc9f458dd41f7bc6d0d381"
+NOW = 1_796_400_000_000
+T = NOW - 3 * 86_400_000                 # dans l'horizon de 7 jours
+
+
+def _brut(tid: int, t: int) -> dict:
+    """Un fill tel que l'API userFillsByTime le rend."""
+    return {"coin": "BTC", "px": "51000.0", "sz": "0.01", "side": "B", "time": t, "startPosition": "0.0",
+            "dir": "Open Long", "closedPnl": "0.0", "hash": f"0x{tid:064x}", "oid": 900 + tid, "crossed": True,
+            "fee": "0.1", "tid": tid, "feeToken": "USDC"}
+
+
+def _coffre(racine: Path, tids_connus: list[int]) -> None:
+    from hl_observer.collection import vault_fills_backfill as VB
+
+    lignes = [{**x, "source": "LIVE_POLL"} for x in VB.parser_fills([_brut(t, T + t) for t in tids_connus], vault=V)]
+    chemin = racine / "runtime/coffre_certifie/local/shards/fills_forward/a__vault_fills_poll.jsonl.gz"
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_bytes(gzip.compress(("\n".join(json.dumps(x) for x in lignes) + "\n").encode()))
+    index = {"shards": [{"shard": chemin.relative_to(racine).as_posix(), "famille": "fills_forward",
+                         "ts_min_ms": T, "ts_max_ms": NOW - 86_400_000}]}
+    (racine / "runtime/coffre_certifie/LOCAL_INDEX.json").write_text(json.dumps(index), encoding="utf-8")
+    (racine / "runtime/data").mkdir(parents=True, exist_ok=True)
+    (racine / "runtime/data/vaults_suivis.json").write_text(json.dumps({"vaults": [V]}), encoding="utf-8")
+
+
+class _Limiteur:
+    intervalle_s = 0.0
+
+
+def _poster(pages: list[list[dict]] | Exception, appels: list):
+    def poster(vault, a, b):
+        appels.append((vault, a, b))
+        if isinstance(pages, Exception):
+            raise pages
+        return pages.pop(0) if pages else []
+    return poster
+
+
+def test_seuls_les_fills_absents_du_coffre_sont_ecrits_et_le_curseur_avance(tmp_path: Path, monkeypatch) -> None:
+    import backfill_vault_fills as BVF
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    assert BVF is not None
+    _coffre(tmp_path, [1, 2])
+    appels: list = []
+    bilan = VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                        poster=_poster([[_brut(1, T + 1), _brut(2, T + 2), _brut(3, T + 3)]], appels))
+    assert bilan[V]["etat"] == "COMPLET" and bilan[V]["source"] == 3 and bilan[V]["manquants_ajoutes"] == 1
+    (ligne,) = [json.loads(x) for x in (tmp_path / VF.SORTIE).read_text(encoding="utf-8").splitlines()]
+    assert ligne["tid"] == 3 and ligne["source"] == VF.SOURCE and ligne["causal_forward_eligible"] is False
+    assert appels[0][1] == NOW - VF.HORIZON_J * 86_400_000, "première fois : tout l'horizon"
+    fin = NOW - 86_400_000
+    assert VF.charger_etat(tmp_path)["vaults"][V]["verifie_jusqu_a_ms"] == fin, "vérifié jusqu'au dernier fill scellé"
+    appels.clear()
+    VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                poster=_poster([], appels))
+    assert appels == [], "déjà vérifié jusqu'au dernier fill scellé : aucune requête"
+
+
+def test_une_reponse_incomplete_ou_une_panne_n_avance_rien_de_trop(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.collection import collecte_fiable as CF
+    from hl_observer.collection import vault_fills_backfill as VB
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [])
+    debut = NOW - VF.HORIZON_J * 86_400_000
+    panne = VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                        poster=_poster(OSError("réseau"), []))
+    assert panne[V]["etat"] == "ECHEC"
+    assert VF.charger_etat(tmp_path)["vaults"][V]["verifie_jusqu_a_ms"] == debut, "panne : rien d'acquis"
+    pleines = [[_brut(10_000 + k * VB.CAP_USERFILLS + j, T + k * 10_000 + j) for j in range(VB.CAP_USERFILLS)]
+               for k in range(VF.MAX_PAGES)]
+    quota = VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                        poster=_poster(pleines, []))
+    assert quota[V]["etat"] == "QUOTA_EPUISE"
+    jusqu_a = VF.charger_etat(tmp_path)["vaults"][V]["verifie_jusqu_a_ms"]
+    assert debut < jusqu_a < NOW - 86_400_000, "vu jusqu'au curseur seulement ; la suite au passage suivant"
+
+
+def test_un_fill_ajoute_passe_le_vrai_certificateur(tmp_path: Path, monkeypatch) -> None:
+    import sceller_coffre_local as S
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    monkeypatch.setenv("COFFRE_SANS_PARALLELE", "1")
+    _coffre(tmp_path, [1])
+    VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                poster=_poster([[_brut(1, T + 1), _brut(7, T + 7)]], []))
+    (tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").unlink()    # coffre neuf : seul le fichier ajouté compte
+    assert S.main(["--root", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    index = json.loads((tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    (shard,) = [s for s in index["shards"] if s.get("famille") == "fills_backfill"]
+    assert shard["deposes"] == 1
+    assert '"tid":7' in gzip.decompress((tmp_path / shard["shard"]).read_bytes()).decode("utf-8")
+
+
+def _coffre_ledger(racine: Path, connus: list[dict]) -> None:
+    chemin = racine / "runtime/coffre_certifie/local/shards/vault_ledger/a__vault_ledger.jsonl.gz"
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_bytes(gzip.compress(("\n".join(json.dumps(x) for x in connus) + "\n").encode()))
+    index = json.loads((racine / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    index["shards"].append({"shard": chemin.relative_to(racine).as_posix(), "famille": "vault_ledger",
+                            "ts_min_ms": T, "ts_max_ms": NOW - 86_400_000})
+    (racine / "runtime/coffre_certifie/LOCAL_INDEX.json").write_text(json.dumps(index), encoding="utf-8")
+
+
+def test_les_mouvements_de_fonds_absents_sont_ajoutes_seuls(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.collection import collecte_fiable as CF
+    from hl_observer.collection import vault_ledger as VL
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [])
+    brut = [{"time": T + 5, "hash": "0xaa", "delta": {"type": "vaultDeposit", "vault": V, "user": "0x1", "usdc": "100.0"}},
+            {"time": T + 9, "hash": "0xbb", "delta": {"type": "vaultDeposit", "vault": V, "user": "0x2", "usdc": "50.0"}}]
+    (deja,) = VL.parser_ledger([brut[0]], vault=V)
+    _coffre_ledger(tmp_path, [deja])
+    pages = {"n": 0}
+
+    def poster(vault, a, b):
+        pages["n"] += 1
+        return [x for x in brut if a <= x["time"] <= b]
+
+    bilan = VF.executer_ledger(tmp_path, budget_s=60, now_ms=NOW, poster=poster, limiteur=_Limiteur(),
+                               journal=lambda _t: None)
+    assert bilan[V]["etat"] == "COMPLET" and bilan[V]["manquants_ajoutes"] == 1
+    (ligne,) = [json.loads(x) for x in (tmp_path / VF.SORTIE_LEDGER).read_text(encoding="utf-8").splitlines()]
+    assert ligne["hash"] == "0xbb" and ligne["source"] == VF.SOURCE
+    assert pages["n"] >= 7, "une fenêtre par jour sur l'horizon de 7 jours"
+
+
+def test_une_fenetre_en_echec_arrete_le_curseur_du_ledger(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [])
+    _coffre_ledger(tmp_path, [])
+
+    def poster(vault, a, b):
+        if a > T:
+            raise OSError("réseau")
+        return []
+
+    bilan = VF.executer_ledger(tmp_path, budget_s=60, now_ms=NOW, poster=poster, limiteur=_Limiteur(),
+                               journal=lambda _t: None)
+    assert bilan[V]["etat"] == "ECHEC_PARTIEL"
+    assert VF.charger_etat(tmp_path)["ledger"][V]["verifie_jusqu_a_ms"] < NOW - 86_400_000

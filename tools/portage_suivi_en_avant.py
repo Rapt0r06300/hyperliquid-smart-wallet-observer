@@ -28,6 +28,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
+for _chemin in (ROOT / "src", ROOT / "tools"):
+    if str(_chemin) not in sys.path:
+        sys.path.insert(0, str(_chemin))
+from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
 SORTIE = Path("runtime") / "reports" / "copy_vault_quant_lab" / "facteurs_marche" / "portage_elargi"
 CAPTURE = SORTIE / "PISTES_A_SUIVRE_EN_AVANT_2026-12-01.json"
 SUIVI = SORTIE / "SUIVI_PISTES_EN_AVANT.json"
@@ -187,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--sans-ecriture", action="store_true")
     a = ap.parse_args(argv)
+    if not strategy_can_materialize("carry"):
+        print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
+        return 3
     for lot, r in suivre_tout(Path(a.root), ecrire=not a.sans_ecriture).items():
         print(f"Suivi en avant, lot {lot} : {r['etat']} (jugement a partir de {JOURS_MIN:.0f} jours)", flush=True)
         for nom, p in r["pistes"].items():

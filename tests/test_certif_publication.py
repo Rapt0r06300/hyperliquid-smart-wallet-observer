@@ -76,7 +76,9 @@ def test_le_harnais_des_lanceurs_ne_publie_jamais() -> None:
     assert T.ENV_NO_PAUSE.get("CV_SANS_PUBLICATION") == "1"
 
 
-def _faux_certificateur(tmp_path: Path, *, gardes_rc: int, pousser_rc: int) -> tuple[Path, Path, dict[str, str]]:
+def _faux_certificateur(
+    tmp_path: Path, *, gardes_rc: int, pousser_rc: int, alina_rc: int = 0
+) -> tuple[Path, Path, dict[str, str]]:
     shutil.copy(CERTIFICATEUR, tmp_path / CERTIFICATEUR.name)
     tools = tmp_path / "tools"
     tools.mkdir()
@@ -93,7 +95,7 @@ raise SystemExit(int(os.environ['FAKE_GARDES_RC']) if name == 'certif_publicatio
                    "cryptohftdata_compacteur.py", "catalogue_labo.py", "conduire_labo_par_tranches.py"):
         (tools / script).write_text(stub, encoding="utf-8")
     calls = tmp_path / "calls.txt"
-    for nom, rc in (("POUSSER-GITHUB.cmd", pousser_rc), ("ALINA_SYNC_COMPLETE.cmd", 0)):
+    for nom, rc in (("POUSSER-GITHUB.cmd", pousser_rc), ("ALINA_SYNC_COMPLETE.cmd", alina_rc)):
         (tmp_path / nom).write_text(
             f'@echo off\r\n>>"%FAKE_CERT_CALLS%" echo {nom} pause=%HYPERSMART_PUSH_NO_PAUSE%\r\nexit /b {rc}\r\n',
             encoding="ascii")
@@ -122,6 +124,28 @@ def test_le_vrai_lanceur_enchaine_publication_alinasync_puis_scellement(tmp_path
     assert r.returncode == 0, "une publication ou un AlinaSync manqué n'échoue jamais la certification"
     if pousser_rc:
         assert "Publication du code non faite (code 3)" in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_une_synchro_alinasync_partielle_n_empeche_pas_le_scellement(tmp_path: Path) -> None:
+    """Le code 6 garde le défaut visible et permet au certificateur de scanner ce qui est déjà là."""
+    cmd, calls, env = _faux_certificateur(tmp_path, gardes_rc=0, pousser_rc=0, alina_rc=6)
+    r = subprocess.run(
+        ["cmd", "/c", str(cmd)], cwd=tmp_path, env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60,
+    )
+
+    sequence = calls.read_text(encoding="utf-8").splitlines()
+    assert sequence[:5] == [
+        "rattrapage_complet.py",
+        "certif_publication.py",
+        "POUSSER-GITHUB.cmd pause=1",
+        "ALINA_SYNC_COMPLETE.cmd pause=1",
+        "sceller_coffre_local.py",
+    ], r.stdout[-1600:]
+    assert "AlinaSync non termine (code 6)" in r.stdout
+    assert "on certifie quand meme" in r.stdout
+    assert r.returncode == 0
 
 
 @pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")

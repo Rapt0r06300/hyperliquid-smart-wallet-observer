@@ -244,8 +244,8 @@ def test_root_entrypoints_are_reusable_in_existing_checkout():
     unix = (ROOT / "ALINA_SYNC_COMPLETE.sh").read_text(encoding="utf-8")
     assert 'set "UNIFIED=%ALINA_ROOT%POUSSER-GITHUB.cmd"' in windows
     assert "DEFAULT_SAFE_ARGS=--download-safe --all-safe --unpack-safe" in windows
-    assert "[ACTION MANUELLE] AlinaSync a termine." in windows
-    assert "Certificateur Coffre Fort.cmd pour actualiser" in windows
+    assert "[ACTION MANUELLE] Lancez Certificateur Coffre Fort.cmd" in windows
+    assert "seul un nouveau recu confirme la certification" in windows
     assert "Le certificateur ne sera pas demarre automatiquement." in windows
     assert "ALINA_SYNC_COMPLETE.cmd --unpack-safe" in windows
     active_lines = [line.strip().lower() for line in windows.splitlines()
@@ -264,7 +264,9 @@ def test_root_entrypoints_are_reusable_in_existing_checkout():
     (["--download-safe"], 0, True, True),
     (["--download-safe", "--unpack-safe"], 0, True, False),
     (["--preflight-only"], 0, False, False),
-    (["--download-safe"], 2, False, False),
+    # Even after a partial primary-sync failure, successful secondary data lanes may have
+    # written new local files; the operator must be told to run the certifier manually.
+    (["--download-safe"], 2, True, True),
 ])
 def test_alinasync_indique_le_certificateur_manuel_sans_le_lancer(
     tmp_path, options, sync_rc, manual_notice, unpack_notice,

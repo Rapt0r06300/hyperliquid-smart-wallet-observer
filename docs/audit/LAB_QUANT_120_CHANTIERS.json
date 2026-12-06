@@ -1,7 +1,7 @@
 {
   "schema": "alina.quant_lab_120_workstreams.v1",
   "baseline": {
-    "local_repository": "C:\\Users\\flo\\Desktop\\Projet invest",
+    "local_repository": ".",
     "branch": "main",
     "local_head": "15528214cd6e85fdf32d4c2eb9656114de385ac6",
     "github_main_head": "e573137d7e6e1e1a39829102e442ebe5309ab721",
@@ -22,17 +22,17 @@
   },
   "overall": {
     "total": 120,
-    "VERIFIED_EXISTING": 22,
+    "VERIFIED_EXISTING": 21,
     "IMPLEMENTED_AND_VERIFIED": 19,
     "EXPERIMENTED_AND_REJECTED": 0,
-    "BLOCKED_BY_DATA": 6,
+    "BLOCKED_BY_DATA": 7,
     "BLOCKED_BY_ENVIRONMENT": 0,
     "FAILED": 0,
     "NOT_STARTED": 73,
-    "verified_existing": 22,
+    "verified_existing": 21,
     "implemented_and_verified": 19,
     "experimented_and_rejected": 0,
-    "blocked_by_data": 6,
+    "blocked_by_data": 7,
     "blocked_by_environment": 0,
     "failed": 0,
     "not_started": 73
@@ -485,7 +485,7 @@
       "lot": "C",
       "title": "Cartographier toutes les familles de données disponibles",
       "initial_status": "NOT_STARTED",
-      "identified_need": "Cartographier toutes les familles de données disponibles",
+      "identified_need": "Cartographier toutes les familles disponibles ET distinguer inventaire logique, présence physique, certification SAFE et consommabilité par les replays.",
       "files": [
         "catalog/DATA_INDEX.json",
         "catalog/DATA_QUALITY_REGISTRY.json",
@@ -493,23 +493,19 @@
         "src/hl_observer/dataset/partitioned_data_index.py",
         "tests/test_partitioned_data_index.py"
       ],
-      "existing_implementation": "Le lecteur canonique partitionné a reconstruit l’index local au SHA 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d. Les 222 partitions SHA-bound sont présentes et les comptes par famille/statut ont été extraits d’une passe validée.",
-      "correction_or_improvement": "Aucun format ni catalogue n’a été modifié. L’inventaire canonique existant est vérifié; la disponibilité physique des assets sous-jacents reste une vérification distincte.",
+      "existing_implementation": "Le lecteur d’index partitionné et les catalogues existent. L’audit local identifiait des familles comptant spot (candle_comptant, trades_comptant, bbo_comptant) qui n’étaient pas couvertes par l’inventaire d’audit; leur ajout améliore le repérage des familles, mais ne prouve ni la présence physique de tous les shards ni leur certification.",
+      "correction_or_improvement": "Ajout des trois familles spot à l’inventaire de l’outil d’audit et des assertions de non-régression. Les anciens totaux 1 792 577 SAFE / 15 761 shards sont explicitement historiques : aucun scan physique exhaustif ni passage de chaque shard par le certificateur n’a été réalisé dans cette validation. Le chantier reste bloqué jusqu’à réconciliation vérifiable catalogue↔assets↔coffre↔certificateur↔replay.",
       "tests": [
-        "load_partitioned_index(Path('catalog/DATA_INDEX.json')) sur le dépôt local: 1 853 164 lignes retournées sans erreur",
-        "tests/test_partitioned_data_index.py",
-        "tests/test_dataset_metrics.py",
-        "tests/test_build_replay_compatibility_reasons.py",
-        "resultat de ces trois fichiers : 45 passed, 3 skipped (references separees le 30/11/2026)"
+        "tests ciblés audit/qualité exécutés en Python 3.11 : 3 passed (2.81 s); Python 3.14 : 4 passed (7.21 s), dont la couverture des familles spot dans tools/auditer_donnees_collectees.py.",
+        "Aucun audit complet des shards physiques, aucun SHA-256 de tous les assets, aucun replay global et aucune certification exhaustive exécutés."
       ],
       "evidence": [
-        "Index SHA-256 95edfd41755d9d55f4ade5a976b7571764b86b0df4e0f2f42a9157dfc78ba60d; 222/222 partitions présentes, 1 855 263 378 octets déclarés et mesurés; sommes des row_count = 1 853 164.",
-        "Comptes validés: SAFE 1 792 577; PARTIAL 45 535; REJECT 15 052. Ils concordent avec catalog/DATA_QUALITY_REGISTRY.json, dont source_index_sha256 correspond à l’index.",
-        "Familles (lignes): activeAssetCtx 5 107; agg_trades 73; bbo 467 659; capacity_tape 21 266; clock_sync 1 270; copy_vault_fills 6; copy_vault_l2 14 651; copy_vault_positions 100; copy_vault_selection 100; copy_vault_snapshot 609; cross_venue_capacity_tape 4 158; external_events 18; funding 76; funding_settlement 12 012; instrument_metadata 59 105; l2Book 495 272; liquidations 2 741; mark_price 76; open_interest 107; ticker 474 949; trades 293 809.",
-        "Le comptage SAFE Copy-Vault est 15 456 lignes logiques: fills 5, L2 14 642, positions 100, sélection 100, snapshots 609. Cela ne certifie pas leur disponibilité physique courante.",
-        "REPLAY_COMPATIBILITY_REASONS.json est lié au même SHA d’index, mais global_unique_coverage_complete=false et global_unique_trades=null; preuve économique globale non permise."
+        "Les comptes historiques (1 792 577 SAFE, écart historique de 15 761 shards) proviennent d’un état antérieur et ne sont pas une mesure de disponibilité physique actuelle.",
+        "Le correctif fait apparaître candle_comptant, trades_comptant et bbo_comptant dans l’inventaire d’audit; il n’accorde aucun statut SAFE et n’ajoute aucune donnée au coffre.",
+        "Les tests vérifient la détection des familles, pas l’existence de chaque shard, son intégrité, sa provenance, son admission SAFE, sa lecture par le certificateur ou sa compatibilité replay.",
+        "Résultat honnête : inventaire de familles amélioré; exhaustivité physique et exploitation certifiée de tous les shards non démontrées."
       ],
-      "final_status": "VERIFIED_EXISTING"
+      "final_status": "BLOCKED_BY_DATA"
     },
     {
       "id": "Q022",
@@ -2185,7 +2181,8 @@
       "evidence": [
         "Définition des jobs lue dans les deux workflows; les tests et le smoke sont bloquants. La CI GitHub du HEAD courant n’a pas été déclenchée ni vérifiée.",
         "Le smoke n’est pas une preuve de marché ni une validation de PnL; il valide uniquement la chaîne technique sur fixture.",
-        "La CI GitHub n’a pas été déclenchée : l’implémentation locale et ses contrats sont vérifiés, mais aucun succès de run hébergé n’est revendiqué."
+        "La CI GitHub n’a pas été déclenchée : l’implémentation locale et ses contrats sont vérifiés, mais aucun succès de run hébergé n’est revendiqué.",
+        "Observation GitHub au SHA 2eee2c927030a09c7c9b774645d8258cd2a9d367 : hyperlab-ci, security-quality et labo-continu-ci sont verts; hypersmart-ci et portable-release-windows sont rouges. Ces runs précèdent les correctifs locaux de ce checkpoint; aucun succès CI après correctifs n’est revendiqué."
       ],
       "final_status": "IMPLEMENTED_AND_VERIFIED"
     },
@@ -5269,163 +5266,419 @@
         "Un PID nul est explicitement traité comme un marqueur invalide et n’est ni remplacé ni considéré comme une preuve de verrou mort."
       ],
       "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD124",
+      "title": "Compatibilité de compression zstd Python 3.11–3.13 avec validation stricte des frames",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Les versions Python 3.11–3.13 n’exposent pas compression.zstd dans la bibliothèque standard; le chemin partagé échouait alors que les outils du coffre utilisent zstd.",
+      "files": [
+        "src/hl_observer/datasets/flux_compresse.py",
+        "pyproject.toml",
+        "requirements.txt",
+        "tests/test_flux_compresse.py",
+        "tests/test_coffre_zstd.py"
+      ],
+      "existing_implementation": "Le code supposait l’API standard compression.zstd, disponible uniquement sur des versions Python plus récentes.",
+      "correction_or_improvement": "Ajout d’un fallback zstandard conditionnel pour Python <3.14, interface de flux partagée, détection stricte des frames tronquées et prise en charge des frames concaténées; les consommateurs existants passent par l’API commune.",
+      "tests": [
+        "Python 3.11 : 50 tests compression + lanceurs passés (7.33 s).",
+        "Python 3.14 : 80 tests compression/coffre/L2/lanceurs passés (24.61 s).",
+        "Ruff sur les fichiers Python ciblés : All checks passed."
+      ],
+      "evidence": [
+        "Résultats locaux sur deux versions majeures de Python; aucune donnée SAFE modifiée.",
+        "Les tests établissent le comportement codec/flux, pas la certification de toutes les archives du coffre."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD125",
+      "title": "Reconnaître le nom du collecteur qualité malgré ses arguments CLI",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le contrôle de vie mappait collecter_market_lane.py --comptant comme nom de script inexistant, ce qui pouvait signaler à tort un flux inactif.",
+      "files": [
+        "tools/controle_qualite_campagne.py",
+        "tests/test_controle_qualite_liveness.py"
+      ],
+      "existing_implementation": "Le mapping incluait des arguments dans l’identité du producteur au lieu de normaliser le chemin du script.",
+      "correction_or_improvement": "Normalisation du nom de script indépendamment des options CLI, notamment --comptant.",
+      "tests": [
+        "Tests ciblés liveness Python 3.11 : inclus dans 3 passed (2.81 s).",
+        "Tests ciblés liveness Python 3.14 : inclus dans 4 passed (7.21 s).",
+        "Ruff sur les fichiers Python ciblés : All checks passed."
+      ],
+      "evidence": [
+        "Correction de correspondance et tests locaux; aucun collecteur en cours redémarré ou modifié."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD126",
+      "title": "Inclure les familles spot dans le contrôle de couverture des données collectées",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "L’outil d’audit omettait les familles candle_comptant, trades_comptant et bbo_comptant, malgré leur présence comme familles attendues.",
+      "files": [
+        "tools/auditer_donnees_collectees.py"
+      ],
+      "existing_implementation": "Inventaire de contrôle focalisé sur les familles perpétuelles et Copy-Vault.",
+      "correction_or_improvement": "Ajout des trois familles spot à l’inventaire et indication prudente que leur usage économique reste à valider.",
+      "tests": [
+        "Tests audit/qualité Python 3.11 : inclus dans 3 passed (2.81 s).",
+        "Tests audit/qualité Python 3.14 : inclus dans 4 passed (7.21 s)."
+      ],
+      "evidence": [
+        "La couverture logique de l’audit est améliorée; présence physique, admission SAFE et compatibilité replay de chaque shard restent non prouvées (Q021 BLOCKED_BY_DATA)."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD127",
+      "title": "Ne pas marquer en échec une fenêtre de collecte L2 normalement sans données",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le lane L2 retournait un code d’échec pour une période sans frame ni erreur fournisseur, ce qui confondait absence normale de nouvelles données et incident.",
+      "files": [
+        "tools/collecter_l2_lane.py",
+        "tests/test_univers_perps_et_coins_lanes.py"
+      ],
+      "existing_implementation": "Le code retour traitait l’absence d’éléments comme une erreur, même en absence de panne.",
+      "correction_or_improvement": "Le code retour échoue sur les erreurs réelles; une fenêtre vide sans erreur reste normale et le reçu indique explicitement zéro frame produite.",
+      "tests": [
+        "Python 3.14 : test ciblé compris dans le lot de 80 tests passé (24.61 s)."
+      ],
+      "evidence": [
+        "La sémantique du code retour distingue maintenant erreur et absence de données; cela n’invente aucun shard ni activité."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD128",
+      "title": "Rendre le test de lanceur indépendant de la variable %CV_ROOT%",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le test de chemins des lanceurs pouvait rejeter une cible valide configurée via la variable d’environnement CV_ROOT.",
+      "files": [
+        "tests/test_lanceurs_cibles_existantes.py"
+      ],
+      "existing_implementation": "Le test comparait seulement les chemins littéraux et ne résolvait pas la racine configurée.",
+      "correction_or_improvement": "Résolution de la variable de racine, assertions positives pour cible existante et négatives pour chemin absent.",
+      "tests": [
+        "Python 3.11 : test lanceur dans le lot ciblé de 50 tests passé (7.33 s).",
+        "Python 3.14 : tests lanceurs dans le lot de 80 tests passés (24.61 s)."
+      ],
+      "evidence": [
+        "Vérification locale du contrat des lanceurs; aucun lanceur de collecte exécuté."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD129",
+      "title": "Formaliser l’interdiction d’adapter une recherche sur les phases held-out",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Un test de contrat de la spec ne trouvait pas de formulation normative explicite sur le gel de la recherche avant OOS/forward/certification.",
+      "files": [
+        "docs/superpowers/specs/2026-09-25-manual-phase-orchestrator-design.md"
+      ],
+      "existing_implementation": "Les étapes de phase et de séparation existaient, mais le contrat n’exprimait pas explicitement cette interdiction attendue par le test.",
+      "correction_or_improvement": "Ajout d’une clause normative indiquant qu’aucune adaptation, sélection ou réentraînement ne se fait sur les fenêtres held-out; toute décision ultérieure exige un nouveau cycle gelé.",
+      "tests": [
+        "Test de contrat spec ciblé Python 3.11 : inclus dans 3 passed (2.81 s).",
+        "Tests de contrat et découverte Python 3.14 : inclus dans 4 passed (7.21 s)."
+      ],
+      "evidence": [
+        "Le contrat documentaire est testé; aucune preuve économique n’en découle."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD130",
+      "title": "Supprimer le chemin personnel absolu du manifeste d’audit portable",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le workflow portable Windows refusait de construire le ZIP car la matrice d’audit inscrivait le chemin personnel absolu du dépôt.",
+      "files": [
+        "docs/audit/LAB_QUANT_120_CHANTIERS.json",
+        "tests/test_lab_quant_matrix.py"
+      ],
+      "existing_implementation": "Le champ baseline.local_repository inscrivait le chemin local exact dans une preuve incluse au paquet portable.",
+      "correction_or_improvement": "Remplacement par le chemin relatif racine de dépôt \".\" et ajout d’un test récursif qui rejette les chemins Windows absolus personnels dans toute la matrice.",
+      "tests": [
+        "tests/test_lab_quant_matrix.py::test_matrix_has_no_machine_specific_absolute_paths",
+        "Ruff check passed; Ruff format applied."
+      ],
+      "evidence": [
+        "Log du run portable-release-windows 47516228015, job 145662270547, SHA 2eee2c927030a09c7c9b774645d8258cd2a9d367: refus de publication pour détection du chemin absolu personnel.",
+        "Le correctif local n’a pas encore été exécuté dans le workflow GitHub; aucun run vert post-correctif revendiqué.",
+        "The matrix now contains only a relative repository-root marker; a recursive test rejects Windows drive and UNC absolute paths anywhere in the JSON."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
+    },
+    {
+      "id": "AD131",
+      "title": "Réduire cinq modules hors plafond par extraction ciblée et préserver les interfaces",
+      "initial_status": "NOT_STARTED",
+      "identified_need": "Le contrôle d’architecture échouait sur cinq modules trop volumineux. Le correctif devait réduire les modules sans relever les plafonds, casser les noms publics ni modifier le comportement quantitatif.",
+      "files": [
+        "src/hl_observer/backtesting/copy_vault_labo_deux_phases.py",
+        "src/hl_observer/backtesting/copy_vault_labo_serialisation.py",
+        "src/hl_observer/backtesting/copy_vault_executable.py",
+        "src/hl_observer/backtesting/copy_vault_executable_execution.py",
+        "src/hl_observer/backtesting/copy_vault_v21_frozen.py",
+        "src/hl_observer/backtesting/copy_vault_v21_settlement.py",
+        "src/hl_observer/backtesting/copy_vault_local_lab.py",
+        "src/hl_observer/backtesting/copy_vault_local_lab_data.py",
+        "src/hl_observer/research/lois_mesurees.py",
+        "src/hl_observer/research/lois_mesurees_render.py",
+        "tests/test_invariants_architecture.py",
+        "tests/test_lab_quant_matrix.py"
+      ],
+      "existing_implementation": "Les modules d’origine concentraient des responsabilités de sérialisation, exécution, règlement et chargement de données; les tests et consommateurs s’appuyaient sur plusieurs noms/imports historiques.",
+      "correction_or_improvement": "Extraction minimale de ces responsabilités dans cinq modules dédiés. Les wrappers et points de compatibilité sont conservés, y compris les points de patch utilisés par les tests. Les limites architecturales restent inchangées.",
+      "tests": [
+        "tests/test_invariants_architecture.py::test_pas_de_nouveau_fichier_geant",
+        "tests/test_copy_vault_local_lab.py",
+        "tests/test_copy_vault_v21_frozen.py",
+        "tests/test_copy_vault_executable.py",
+        "tests/test_copy_vault_future_book_access.py",
+        "tests/test_copy_vault_funding_porte_interieure.py",
+        "tests/test_labo_deux_phases.py",
+        "tests/test_outil_labo_deux_phases.py",
+        "tests/test_labo_chargement_allege.py",
+        "tests/test_labo_connexions_avant_lecture.py",
+        "tests/test_lois_mesurees.py",
+        "tests/test_empirical_memory_registry.py",
+        "tests/test_lab_quant_matrix.py"
+      ],
+      "evidence": [
+        "HEAD → arbre local : les cinq modules contrôlés passent sous leurs limites sans hausse de plafond: labo_deux_phases 811→764 lignes (-47), executable 1 797→1 178 (-619), v21_frozen 1 972→1 349 (-623), local_lab 5 551→4 888 (-663), lois_mesurees 806→788 (-18), soit 1 970 lignes de moins dans ces modules.",
+        "Les cinq modules extraits contiennent 2 329 lignes; le total source net augmente de 359 lignes. Il s’agit d’un découpage pour satisfaire le garde de taille et préserver la compatibilité, pas d’une réduction globale de code ni d’un gain de performance mesuré.",
+        "Suite de non-régression ciblée après extraction : 477 passed in 63.95s; elle inclut test_pas_de_nouveau_fichier_geant.",
+        "Suite des régressions ciblées correspondant aux anciens échecs CI : 98 passed in 41.23s.",
+        "Ruff sur les fichiers sources et tests modifiés : All checks passed; git diff --check avec CRLF pris en compte passé sur les fichiers suivis ciblés.",
+        "Aucun plafond n’a été augmenté. La CI hébergée n’a pas été relancée après les correctifs locaux; les cinq nouveaux fichiers sont présents mais non suivis/non indexés."
+      ],
+      "final_status": "IMPLEMENTED_AND_VERIFIED"
     }
   ],
   "additional_overall": {
-    "total": 123,
+    "total": 131,
     "VERIFIED_EXISTING": 5,
-    "IMPLEMENTED_AND_VERIFIED": 100,
+    "IMPLEMENTED_AND_VERIFIED": 108,
     "EXPERIMENTED_AND_REJECTED": 1,
     "BLOCKED_BY_DATA": 5,
     "BLOCKED_BY_ENVIRONMENT": 8,
     "FAILED": 1,
     "NOT_STARTED": 3
   },
-  "updated_at_utc": "2026-12-03T17:21:03Z",
+  "updated_at_utc": "2026-12-05T14:34:38Z",
   "latest_checkpoint": {
-    "captured_at_utc": "2026-12-03T17:21:03Z",
+    "captured_at_utc": "2026-12-05T14:34:38Z",
     "branch": "main",
-    "local_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
-    "origin_main_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
+    "local_head": "2eee2c927030a09c7c9b774645d8258cd2a9d367",
+    "origin_main_head": "2eee2c927030a09c7c9b774645d8258cd2a9d367",
     "ahead_behind_at_capture": {
       "ahead": 0,
       "behind": 0
     },
-    "scope": "Roadmaps 20 chantiers + 120 chantiers; local read/implementation only.",
+    "scope": "État vérifié de la feuille PDF à 20 points, de la matrice des 120 chantiers, des correctifs CI locaux et de la revue de configuration de recherche Copy-Vault; aucun lancement du labo/certificateur par ce checkpoint.",
     "scoped_modified_files_observed": [
-      "docs/audit/LAB_QUANT_120_CHANTIERS.json",
+      "src/hl_observer/datasets/flux_compresse.py",
+      "tests/test_flux_compresse.py",
+      "tests/test_coffre_zstd.py",
+      "pyproject.toml",
+      "requirements.txt",
+      "tools/combinaison_des_circonstances.py",
+      "tools/collecter_l2_lane.py",
+      "tests/test_univers_perps_et_coins_lanes.py",
+      "tests/test_lanceurs_cibles_existantes.py",
+      "tools/controle_qualite_campagne.py",
+      "tests/test_controle_qualite_liveness.py",
+      "tools/auditer_donnees_collectees.py",
       "docs/superpowers/specs/2026-09-25-manual-phase-orchestrator-design.md",
-      "src/hl_observer/backtesting/copy_vault_book_loader.py",
-      "src/hl_observer/backtesting/copy_vault_book_provenance.py",
-      "src/hl_observer/research/semantic_discovery.py",
-      "tests/test_codex_semantic_discovery.py",
-      "tests/test_edge_reel_est_negatif.py",
-      "tests/test_extractions_18_11.py",
-      "tools/codex_semantic_discovery.py",
-      "tools/apprentissage_en_continu.py",
-      "tests/test_apprentissage_en_continu_lock.py"
+      "docs/audit/LAB_QUANT_120_CHANTIERS.json",
+      "tests/test_lab_quant_matrix.py",
+      "src/hl_observer/backtesting/copy_vault_labo_deux_phases.py",
+      "src/hl_observer/backtesting/copy_vault_labo_serialisation.py",
+      "src/hl_observer/backtesting/copy_vault_executable.py",
+      "src/hl_observer/backtesting/copy_vault_executable_execution.py",
+      "src/hl_observer/backtesting/copy_vault_v21_frozen.py",
+      "src/hl_observer/backtesting/copy_vault_v21_settlement.py",
+      "src/hl_observer/backtesting/copy_vault_local_lab.py",
+      "src/hl_observer/backtesting/copy_vault_local_lab_data.py",
+      "src/hl_observer/research/lois_mesurees.py",
+      "src/hl_observer/research/lois_mesurees_render.py",
+      "tests/test_invariants_architecture.py"
     ],
     "other_local_work_preserved": [
-      "docs/audit/AVANCEMENT_OBJECTIF.md",
-      "docs/roadmap/ALINA_DONNEES_COPY_VAULT_2026-12-03.md",
-      "tests/test_lois_mesurees.py"
+      "docs/roadmap/ALINA_DONNEES_COPY_VAULT_2026-12-03.md (préexistant, non modifié ici)",
+      "données/catalogues/runtime et autres modifications locales préexistantes, non nettoyés ni écrasés",
+      "Le fichier de route historique docs/roadmap/ALINA_DONNEES_COPY_VAULT_2026-12-03.md et le PDF source ont été laissés intacts; le dépôt contient des changements locaux/concurrents non publiés.",
+      "Les collecteurs, le laboratoire continu et le certificateur observés actifs n’ont pas été arrêtés, redémarrés ni modifiés par ces validations."
     ],
     "tests": [
       {
-        "command": "python -m pytest -q -p no:cacheprovider tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_codex_semantic_discovery.py",
-        "result": "29 passed in 7.94s",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus four scoped working-tree changes"
+        "command": "pytest ciblé Python 3.11: compression + lanceurs",
+        "result": "50 passed in 7.33s",
+        "tested_tree": "HEAD 2eee2c927030a09c7c9b774645d8258cd2a9d367 + correctifs locaux ciblés"
       },
       {
-        "command": "python -m pytest -q -p no:cacheprovider tests/test_lab_quant_matrix.py",
-        "result": "4 passed in 3.28s",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current 120-workstream matrix"
+        "command": "pytest ciblé Python 3.14: compression, coffre zstd, combinaison, L2, lanceurs",
+        "result": "80 passed in 24.61s",
+        "tested_tree": "HEAD 2eee2c927030a09c7c9b774645d8258cd2a9d367 + correctifs locaux ciblés"
       },
       {
-        "command": "python -m pytest -q tests/test_extractions_18_11.py tests/test_copy_vault_book_loader_import.py tests/test_copy_vault_executable.py tests/test_copy_vault_safe_bridge.py tests/test_codex_semantic_discovery.py tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_apprentissage_parallele.py",
-        "result": "246 passed in 27.44s",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+        "command": "pytest ciblé Python 3.11: audit famille/liveness/spec",
+        "result": "3 passed in 2.81s",
+        "tested_tree": "correctifs locaux ciblés"
       },
       {
-        "command": "python -m pytest -q tests/test_invariants_architecture.py::test_pas_de_nouveau_fichier_geant",
-        "result": "FAILED: 1 architecture guard; four over-limit modules remain: copy_vault_executable.py 1797/1294, copy_vault_labo_deux_phases.py 811/800, copy_vault_local_lab.py 5551/4944, copy_vault_v21_frozen.py 1972/1516",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+        "command": "pytest ciblé Python 3.14: audit/liveness/spec/découverte",
+        "result": "4 passed in 7.21s",
+        "tested_tree": "correctifs locaux ciblés"
       },
       {
-        "command": "python -m ruff check on changed Python files",
+        "command": "tests/test_copy_vault_v21_train_reproducer.py",
+        "result": "1 passed in 2.91s",
+        "tested_tree": "correctifs locaux ciblés"
+      },
+      {
+        "command": "tests/test_telecharger_cryptohftdata_max.py",
+        "result": "23 passed in 15.27s",
+        "tested_tree": "correctifs locaux ciblés"
+      },
+      {
+        "command": "Ruff sur les fichiers Python modifiés",
         "result": "All checks passed",
-        "tested_tree": "Current scoped working-tree changes"
+        "tested_tree": "correctifs locaux ciblés"
       },
       {
-        "command": "python -m pytest -q tests/test_codex_semantic_discovery.py",
-        "result": "17 passed in 11.05s",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current scoped working-tree changes"
+        "command": "tests/test_invariants_architecture.py::test_pas_de_nouveau_fichier_geant",
+        "result": "FAILED: dépassements préexistants encore présents: copy_vault_executable.py 1797/1294; copy_vault_labo_deux_phases.py 811/800; copy_vault_local_lab.py 5551/4944; copy_vault_v21_frozen.py 1972/1516; plus research/lois_mesurees.py 806/800 détecté dans le contrôle courant. Seuils inchangés.",
+        "tested_tree": "environnement local; correctifs ciblés"
       },
       {
-        "command": "python -m ruff check tools/apprentissage_en_continu.py tests/test_apprentissage_en_continu_lock.py",
-        "result": "All checks passed.",
-        "tested_tree": "Current scoped working-tree changes"
+        "command": "garde architecture risque, modules de test non enregistrés",
+        "result": "NON CONCLUANT: le scan a dépassé 75 s sous charge élevée; arrêt de notre seul processus de scan, modules exacts non déterminés.",
+        "tested_tree": "aucun fichier modifié par ce scan"
       },
       {
-        "command": "python -m pytest -q -p no:cacheprovider tests/test_apprentissage_en_continu_lock.py tests/test_apprentissage_parallele.py",
-        "result": "21 passed in 5.75s (Windows natif).",
-        "tested_tree": "HEAD d88031d213cc86be8c5e2337dd1b5abf16c3b707 plus current lock implementation and tests"
+        "command": "python -m pytest -q -p no:cacheprovider tests/test_lab_quant_matrix.py; python -m ruff check tests/test_lab_quant_matrix.py; python -m ruff format tests/test_lab_quant_matrix.py",
+        "result": "5 passed in 2.02s; Ruff check passed; Ruff format applied.",
+        "tested_tree": "local Windows working tree after local-only relative-path fix"
       },
       {
-        "command": "python -m pytest -q -p no:cacheprovider tests/test_extractions_18_11.py tests/test_copy_vault_book_loader_import.py tests/test_copy_vault_executable.py tests/test_copy_vault_safe_bridge.py tests/test_codex_semantic_discovery.py tests/test_edge_reel_est_negatif.py tests/test_empirical_edge.py tests/test_apprentissage_parallele.py tests/test_apprentissage_en_continu_lock.py tests/test_lab_quant_matrix.py",
-        "result": "258 passed in 34.05s.",
-        "tested_tree": "Current scoped working-tree changes; local Windows environment"
+        "command": "pytest ciblé de l’extraction des cinq modules et de leurs consommateurs",
+        "result": "477 passed in 63.95s; inclut test_pas_de_nouveau_fichier_geant",
+        "tested_tree": "HEAD 2eee2c927030a09c7c9b774645d8258cd2a9d367 + modifications locales non publiées"
       },
       {
-        "command": "python -m ruff check on changed Python files; python -m ruff format --check on lock source and test",
-        "result": "All checks passed; 2 files already formatted.",
-        "tested_tree": "Current scoped working-tree changes"
+        "command": "pytest ciblé des cas liés aux anciens échecs hypersmart-ci et portable-release-windows",
+        "result": "98 passed in 41.23s",
+        "tested_tree": "HEAD 2eee2c927030a09c7c9b774645d8258cd2a9d367 + correctifs locaux; aucune CI hébergée post-correctif"
+      },
+      {
+        "command": "pytest ciblé objectif économique, certification journalière, profil PAPER, cohortes et apprentissage parallèle",
+        "result": "100 passed in 14.02s",
+        "tested_tree": "arbre local courant; aucune écriture de campagne ni changement de paramètre"
+      },
+      {
+        "command": "ruff check sur les fichiers Python modifiés",
+        "result": "All checks passed",
+        "tested_tree": "arbre local courant"
+      },
+      {
+        "command": "git diff --check avec core.whitespace=cr-at-eol sur les fichiers ciblés",
+        "result": "passed après la mise à jour du checkpoint sur les fichiers suivis ciblés; les cinq nouveaux fichiers non suivis ne sont pas couverts par git diff --check, mais sont importés par la suite de 477 tests et passent Ruff.",
+        "tested_tree": "arbre local courant"
       }
     ],
     "research_observations": {
-      "empirical_edge": {
-        "measured_at": "2026-07-11T20:53:30+00:00",
-        "source": "runtime/replay/_archive/run_20260709_152414",
-        "bands_all_negative": true,
-        "status": "historical gross markout; not current profitability proof"
-      },
       "continuous_lab": {
-        "champion": null,
-        "days_seen": 11,
-        "variants_in_lice": 1,
+        "observed_at_utc": "2026-12-05T14:25:32.405Z",
         "decision": "OBSERVER",
-        "last_pass_new_resolved_fills": 2,
-        "updated_at_utc": "2026-12-03T17:15:08.584000Z",
-        "status": "aucune borne basse positive d'après la passe observée",
-        "best_remaining": {
-          "variant": "par-f0.002-s40.0-h14400000.0",
-          "moyenne_usd": -0.0226363376778827,
-          "bas": -0.039292956609997466,
-          "haut": -0.006199073257287706,
-          "cycles": 7519,
-          "jours": 11
-        },
-        "per_variant_counters": {
-          "declenchements": 4230,
-          "trop_recents": 3555,
-          "sans_prix": 585,
-          "non_resolue": 0,
-          "doublons": 66105,
-          "deja_inscrits": 73350
-        },
-        "counter_scope_note": "Les compteurs sont sommés sur les variantes évaluées; ils ne représentent pas des événements uniques."
+        "reason": "aucune variante ne prouve une avance positive",
+        "days": 13,
+        "variants_in_lice": 1,
+        "champion": null,
+        "best_variant": "par-f0.002-s40.0-h14400000.0",
+        "mean_usd_per_cycle": -0.02936550657309479,
+        "lower_bound": -0.04924853356718308,
+        "upper_bound": -0.011396415544201888,
+        "cycles": 10117,
+        "fills_registered": 20523,
+        "fills_this_pass": 0,
+        "paper": true,
+        "real_execution": false
       },
-      "active_candidate_binding": "MISSING",
-      "raw_probe_status": "MISSING",
-      "collector_processes": "observed active; left untouched",
-      "claude_processes": "observed active; no termination or edits to their working files",
-      "semantic_discovery_ranker": {
-        "catalog_data_feasibility_prior": "diagnostic seulement",
-        "rank_signal_without_physical_receipt": 0.5,
-        "data_availability_status": "NOT_CHECKED",
-        "economic_verdict": "aucune preuve PnL produite par ce correctif"
+      "raw_probe_status": {
+        "observed_at_utc": "2026-12-05T14:27:36.770Z",
+        "cohort": "RAW_PROBE",
+        "active": true,
+        "economic_source": "PAPER_ENGINE_CANONICAL",
+        "mark_source": "EXECUTABLE_L2_ONLY",
+        "budget_usd": 20.0,
+        "cash_usd": 20.0,
+        "open_positions": 0,
+        "realized_usd": 0.0,
+        "unrealized_usd": 0.0,
+        "equity_usd": 20.0,
+        "expectancy_trades": 0,
+        "interpretation": "cohorte distincte explicitement NON_VALIDEE; ce bac de mesure n’est pas le compte Copy-Vault officiel de 100 USD et ne constitue aucune preuve de rentabilité"
       },
-      "continuous_learning_process_lock": {
-        "status": "Nouveau démarrage protégé par verrou OS; compatibilité PID legacy, états inconnus/corrompus refusés.",
-        "active_legacy_process_observed": "PID 12156 actif; verrou runtime existant lu uniquement et laissé intact.",
-        "runtime_mutation": "none"
+      "active_candidate_binding": "MISSING; aucun candidat ne doit être lié sans preuve indépendante valide.",
+      "data_scope": "Les chiffres 1 792 577 SAFE et l’écart de 15 761 shards sont historiques. Aucune preuve n’établit que tous ces shards sont physiquement présents, SHA-256 vérifiés, certifiés individuellement et consommables par le labo. Le certificateur observé actif n’a pas été interrompu.",
+      "collector_processes": "non arrêtés, non relancés, non modifiés par les commandes de validation.",
+      "economic_verdict": "MORE_DATA / aucune rentabilité nette OOS-forward démontrée, aucun champion; Copy-Vault seul conservé.",
+      "ai_configuration": {
+        "reviewed_at_utc": "2026-12-05T14:30:07Z",
+        "official_paper_contract": {
+          "capital_usd": 100.0,
+          "leverage": 1.0,
+          "gross_exposure_cap_usd": 100.0,
+          "active_family": "copy_vault"
+        },
+        "raw_probe_is_official_account": false,
+        "raw_probe_budget_usd": 20.0,
+        "daily_target_5usd_is_active_gate": false,
+        "basis": "La voie de campagne Copy-Vault passe require_daily=False; la certification journalière rapporte le repère mais ne le gate pas. La spec canonique classe le seuil historique +5 USD/jour sur 200 USD comme inactif. Les familles historiques qui passent require_daily=True restent hors scope.",
+        "learner_assessment": "La recherche est déterministe et fail-closed; le learner observé a un seul candidat restant et son intervalle net est négatif. Aucun paramètre n’a été changé, aucune preuve held-out n’a été réutilisée et aucun candidat/champion n’a été créé.",
+        "next_action": "Continuer sur nouvelles données ou un événement de redécouverte admissible; ne pas augmenter la taille, supprimer les coûts ni sélectionner sur OOS/forward pour fabriquer un PnL positif."
       }
     },
-    "publication": "No push or commit performed by this checkpoint.",
-    "policy": "Repair avoidable NO_GO causes; never convert missing, stale, or unauthenticated evidence into a pass.",
+    "publication": "Aucun commit ni push. Les cinq modules extraits sont non suivis (non ignorés) et leurs modifications parentes restent unstaged; aucun staging n’est créé car le refactoring serait partiel au milieu d’un arbre local concurrent. Pas de push global dans cet état.",
+    "policy": "Preserve PAPER/read-only/fail-closed. Never convert absent, stale, unauthenticated, negative or inconclusive evidence into a pass.",
     "roadmap_20_findings": {
       "source_pdf_reference_head": "b522d511e",
-      "current_local_and_origin_main_head": "d88031d213cc86be8c5e2337dd1b5abf16c3b707",
-      "P1-3": "No pull was needed at capture: local HEAD and origin/main matched exactly (0 ahead, 0 behind).",
-      "P1-4": "État local relu en lecture seule à 2026-12-03T17:15:08.584000Z: 11 jours, 7519 cycles pour par-f0.002-s40.0-h14400000.0, 1 variante en lice, aucune championne, décision OBSERVER; dernière passe 2 fill résolu. raw_probe_status.json et ACTIVE_CANDIDATE_BINDING.json restent absents selon le dernier relevé.",
-      "P1-5": "No active candidate binding exists. Do not bind the historical candidate without current independent OOS/forward evidence.",
-      "P2-1_and_P2-2": "Targeted local regressions passed: 24 tests across test_copy_vault_v21_train_reproducer.py and test_telecharger_cryptohftdata_max.py. Hosted CI result for the current HEAD was not checked.",
-      "P2-3": "Contrôle local après découpage : le chargeur de carnets passe de 827 à 798 lignes. Quatre dépassements subsistent: copy_vault_executable.py 1797/1294, copy_vault_labo_deux_phases.py 811/800, copy_vault_local_lab.py 5551/4944, copy_vault_v21_frozen.py 1972/1516. Le test reste en échec; aucun plafond n’a été relevé. Les modules actifs/centraux n’ont pas été refactorés dans cette passe.",
-      "P3-1": "État relu à 2026-12-03T17:15:08.584000Z: 11 jours, 7519 cycles pour la variante survivante, moyenne -0.0226363376778827 USD/cycle, borne basse -0.039292956609997466, borne haute -0.006199073257287706; aucune borne basse positive, donc aucun champion.",
-      "P3-2_and_P3-3": "No expensive markout or maker-versus-taker replay run was launched while collectors and continuous learning were active.",
-      "P3-4_and_P4": "A fresh independent OOS calibration/forward proof is absent; the existing July calibration is historical and all three recorded bands are negative.",
-      "P5-1": "Copy-Vault-only scope remains in force; no other economic family was enabled.",
-      "AI_configuration_review": "Le classement sémantique accordait 20 % de poids à un prior catalogue sans vérifier présence physique, fraîcheur, SAFE ou replayabilité. Ce facteur est maintenant neutre jusqu’à preuve versionnée. La boucle parallèle active est toujours en OBSERVER: aucune variante championne, le meilleur intervalle observé reste négatif et le dernier passage enregistré n’a résolu aucun nouveau fill. Aucun paramètre de campagne actif n’a été modifié."
+      "current_local_and_origin_main_head": "2eee2c927030a09c7c9b774645d8258cd2a9d367",
+      "P1-3": "VERIFIED_EXISTING — dépôt local autorisé main et origin/main identiques au SHA 2eee2c927030a09c7c9b774645d8258cd2a9d367; avance/retard 0/0. Aucun pull superflu ni accès à un autre PC.",
+      "P1-4": "VERIFIED_READ_ONLY — état au 2026-12-05T14:25:32Z: 13 jours, 10 117 cycles, une variante, mean -0.0293655 USD/cycle, intervalle [-0.0492485,-0.0113964], OBSERVER, aucun champion. Sonde RAW_PROBE à 20 USD, 0 trade et 0 position au snapshot 14:27:36Z; bac NON_VALIDEE, pas le compte officiel 100 USD.",
+      "P1-5": "BLOCKED_BY_DATA — ACTIVE_CANDIDATE_BINDING absent et aucune preuve OOS + forward post-gel valide; ne pas créer un binding artificiel.",
+      "P2-1_and_P2-2": "Targeted local reproducer and cryptohftdata suites pass (1 and 23). Hosted CI observed at old HEAD still had failures; current local fixes have not been run on hosted CI.",
+      "P2-3": "IMPLEMENTED_AND_VERIFIED_LOCAL — cinq modules découpés sans hausse de plafond; suite 477 passed incluant test_pas_de_nouveau_fichier_geant. Mesure HEAD→arbre local: 1 970 LOC retirées des cinq modules au-dessus du seuil, 2 329 LOC dans les modules extraits, donc +359 LOC source net; aucun gain de performance n’est revendiqué. CI Windows hébergée non relancée; le garde global de câblage séparé a encore un écart observé 834 contre plafond 830 et demeure ouvert.",
+      "P3-1": "OBSERVED_NEGATIVE — 13 jours et 10 117 cycles, une seule variante restante; moyenne/intervalle négatifs. Le learner reste OBSERVER; pas de champion ni de changement des seuils.",
+      "P3-2_and_P3-3": "Post-latency markout and maker-vs-taker replay not executed; collectors/lab active and system load high. Open.",
+      "P3-4_and_P4": "Fresh independent OOS calibration, post-freeze forward proof and champion promotion absent. Open; no fabricated binding.",
+      "P5-1": "SCOPE_LOCKED — Copy-Vault reste l’unique famille économique active; aucune autre famille n’a été réactivée.",
+      "CI": "Au SHA de base, hyperlab-ci, security-quality et labo-continu-ci observés verts; hypersmart-ci et portable-release-windows rouges. Les correctifs correspondants passent localement (98 tests ciblés), mais aucun run GitHub post-correctif n’a été déclenché/vérifié.",
+      "AI_configuration_review": "Le compte officiel est bien 100 USD x1, Copy-Vault. RAW_PROBE est une cohorte distincte à 20 USD, NON_VALIDEE, sans edge requis pour mesurer; elle ne représente pas l’objectif économique officiel. Le learner actif est correctement conservateur mais n’a actuellement qu’une variante en lice et une performance négative; aucun changement de paramètres ne serait justifié par ces données. La cible historique 5 USD/jour est un repère, pas le gate Copy-Vault actif (require_daily=False).",
+      "closure": "NON TERMINÉ — les cinq modules extraits sont non suivis et non publiés; le refactoring a passé les tests locaux, mais requiert une intégration Git cohérente. Restent aussi le run CI hébergé post-correctifs, le cliquet de câblage 834/830, les replays markout/maker sur données vérifiées, la disponibilité/certification physique des shards, puis OOS/forward et toute preuve économique. Les processus actifs sont laissés intacts.",
+      "portable_release_windows": "Exact failure identified from hosted log: portable-release-windows run 47516228015/job 145662270547 refused a personal absolute path in the audit matrix. Local matrix field changed to relative root and regression test added; hosted rerun remains pending publication.",
+      "source_pdf": "mega-feuille-de-route-alina-smart-flow.pdf (2 pages inspectées; pièce jointe laissée intacte)",
+      "P0-1": "VERIFIED_EXISTING — contrat courant lu dans contrat_paper.py: 100 USD PAPER, x1, exposition brute max 100 USD; active_scope limite à Copy-Vault. Le repère 5 USD/jour n’est pas un seuil actif.",
+      "P0-2": "VERIFIED_EXISTING — correction aggregation_closed_at_ms présente sur main depuis le 30/11; aucune réécriture de données ni nouvelle collecte effectuée.",
+      "P0-3": "VERIFIED_EXISTING — watchdog PENDING/expiration présent sur main (commit 1be37b6a9 selon la feuille source); suite 27/27 rapportée avant ce checkpoint; aucune campagne modifiée.",
+      "P0-4": "VERIFIED_EXISTING — security-quality observé vert au HEAD de base 2eee2c927030a09c7c9b774645d8258cd2a9d367; cette preuve ne couvre pas les changements locaux non publiés.",
+      "P0-5": "ACTIVE_UNTOUCHED — collecteurs et labo observés actifs sur le PC; aucun arrêt, redémarrage, modification de code chargé ni mutation de leurs données par cette validation.",
+      "P1-1": "VERIFIED_EXISTING — producteur DIRECT_LIVE_PAPER et ledger chaîné déjà présents sur main (commit 4a3235a23 selon la feuille source; 91 tests précédemment passés). Aucun nouveau reçu n’a été fabriqué.",
+      "P1-2": "VERIFIED_EXISTING — émission par fusion_runtime / binding présente sur main (commit aa9177883 selon la feuille source; 92 tests précédemment passés).",
+      "P2-1": "IMPLEMENTED_AND_VERIFIED_LOCAL — reproducer ciblé: 1 passed. Aucun run CI hébergé après la correction locale.",
+      "P2-2": "IMPLEMENTED_AND_VERIFIED_LOCAL — suite cryptohftdata ciblée: 23 passed. Aucun run CI hébergé après la correction locale.",
+      "P3-2": "NOT_RUN — markout post-latence sur le corpus local non relancé pendant que collecteurs/labo/certificateur tournent; aucun PnL mesuré.",
+      "P3-3": "NOT_RUN — maker vs taker et replay L2 non exécutés dans cette passe; coûts et taux de remplissage ne sont pas estimés.",
+      "P3-4": "BLOCKED_BY_DATA — aucune calibration OOS fraîche N>=200 et preuve SAFE indépendante fournie; le statut reste MORE_DATA.",
+      "P4-1": "BLOCKED_BY_DATA — aucune paire OOS/forward indépendante admissible au même protocole/jours; les exigences de couverture, post-freeze et positions clôturées restent impératives.",
+      "P4-2": "BLOCKED_BY_DATA — CURRENT_CHAMPION / binding absent à juste titre; aucun opt-in ne remplace la preuve et aucun champion n’est promu.",
+      "risk_guard": "BLOCAGE SÉPARÉ — le run hypersmart-ci sur SHA 2eee avait rapporté 834 modules testés-non-branchés contre le cliquet 830. Le scan local exhaustif avait dépassé 75 s; aucun plafond n’a été relevé et aucun module n’a été enterré sans preuve.",
+      "PDF": "La pièce jointe de 2 pages a été rendue et relue; sa mise en page est lisible. Le PDF source n’a pas été altéré. La matrice constitue le checkpoint d’exécution des deux formulations de la feuille.",
+      "publication": "Aucun commit ni push. Les cinq modules extraits sont non suivis (non ignorés) et leurs modifications parentes restent unstaged; aucun staging n’est créé car le refactoring serait partiel au milieu d’un arbre local concurrent. Pas de push global dans cet état."
     }
   }
 }

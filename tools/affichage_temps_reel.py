@@ -319,6 +319,40 @@ def _attendre_ou_quitter(duree: float) -> bool:
     return False
 
 
+#: 5/12/2026 : alertes d'écriture refusée (écrites par `collecte_fiable.ajouter_atomique`), récentes = moins de 30 min
+ALERTE_RECENTE_MS = 30 * 60 * 1000
+
+
+def lignes_ecritures_refusees(data_dir: Path, *, maintenant_ms: int | None = None) -> list[str]:
+    """5/12/2026 : l'écran disait « 19/19 actifs » pendant 4 jours de trades perdus (WinError 665, fichier trop morcelé).
+    Une écriture refusée depuis moins de 30 min s'affiche en clair, avec le ruban de suite où la collecte continue.
+    Lecture seule ; dossier absent ou alerte illisible : rien."""
+    import json as _json
+
+    maintenant_ms = int(time.time() * 1000) if maintenant_ms is None else int(maintenant_ms)
+    dossier = Path(data_dir).parent / "alertes_ecriture"
+    lignes: list[str] = []
+    try:
+        fichiers = sorted(dossier.glob("*.json"))
+    except OSError:
+        return []
+    for f in fichiers:
+        try:
+            a = _json.loads(f.read_text(encoding="utf-8"))
+            age_ms = maintenant_ms - int(a.get("derniere_ms") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if not 0 <= age_ms <= ALERTE_RECENTE_MS:
+            continue
+        ruban = f.name[:-5] if f.name.endswith(".json") else f.name
+        code = "665" if "665" in str(a.get("erreur") or "") else str(a.get("erreur") or "?")[:40]
+        suite = a.get("suite")
+        lignes.append(f"  !! ECRITURE REFUSEE : {ruban} (erreur {code}) - {int(a.get('nombre') or 0)} fois, "
+                      f"derniere il y a {age_ms // 60000} min -> "
+                      + (f"la collecte continue dans {suite}" if suite else "DONNEES NON ECRITES"))
+    return lignes
+
+
 def _et(ok: bool) -> str:
     """L etat tel qu il est OBSERVE : la presence d un fichier de verrou ou de PID.
 
@@ -459,6 +493,8 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
             expl = (data_dir / "explorer_autonome.pid").exists()
             print(f"  Superviseur: {_et(sup)}    Poll leaders: {_et(poll)}    "
                   f"Explorer auto: {_et(expl)}")
+            for ligne_alerte in lignes_ecritures_refusees(data_dir):
+                print(ligne_alerte)
             print("-" * 74)
 
             actifs = sorted(meta, key=lambda c: (-(totaux.get(c, 0) > 0), -totaux.get(c, 0), c))

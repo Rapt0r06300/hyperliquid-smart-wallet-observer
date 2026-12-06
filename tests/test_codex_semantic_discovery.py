@@ -174,6 +174,11 @@ def test_shortlist_prioritizes_distinct_mechanisms_before_timing_variants():
     assert len(selected) == 12
     assert len({plan["mechanism_signature"] for plan in selected}) == 12
     assert len({plan["archetype_key"] for plan in selected}) >= 5
+    # A surface/timing combination is not a distinct economic mechanism. Keep
+    # breadth across the causal event -> outcome pair before spending slots on
+    # alternative measurements or execution styles.
+    assert len({(plan["event"], plan["target"]) for plan in selected}) >= 5
+    assert len({plan["causal_archetype_key"] for plan in selected}) >= 5
 
 
 def test_catalog_rejects_invalid_rule_values_outside_declared_axes(tmp_path):

@@ -84,7 +84,7 @@ echo === Certification du coffre-fort "donnees certifiees" (tier LOCAL) ===
 if defined MODE (echo   Source : zones de collecte et archives ; inventaire physique des magasins + verification du catalogue SAFE) else (echo   Source : runtime\data uniquement ; l'audit des magasins reste complet)
 if defined RESET echo   ATTENTION --reset : vide les rubans vivants apres scellage verifie ; ne touche pas seulement a l'affichage.
 if defined RATTRAPAGE (
-  echo   Rattrapage : OUI - les donnees sont COMPLETEES avant d'etre scellees ^(budget %RATTRAPAGE_BUDGET% s^)
+  echo   Rattrapage : OUI - les donnees sont COMPLETEES avant d'etre scellees, jusqu'au bout ^(chaque tache s'arrete quand elle a fini^)
 ) else (
   echo   Rattrapage : non ^(--sans-rattrapage^) - on scelle ce qui est deja la
 )
@@ -95,7 +95,9 @@ if defined PUBLIER (
 )
 echo   PAPER / LECTURE SEULE sur les marches : requetes publiques candleSnapshot et fundingHistory. L'etape 1bis publie
 echo   le CODE sur GitHub ^(jamais de force, reset ni suppression^) et telecharge le SAFE ^(AlinaSync^). Aucun ordre.
-echo   Ordre : 1 completer - 1bis publier le code puis AlinaSync - 2 certifier et sceller - 3 sources externes - 4 catalogue du labo - 5 plan du labo
+echo   Ordre : 0 rubans de collecte - 1 completer jusqu'au bout - 1.1 donnees externes gratuites - 1.2 quarantaine - 1.3 preuves de scellement
+echo           - 1bis publier le code puis AlinaSync - 2 certifier et sceller - 2bis sessions finies compressees - 3 CryptoHFTData
+echo           - 3bis zstd du coffre - 3ter donnees derivees - 4 catalogue du labo - 5 plan du labo - bilan, puis ARRET ^(aucune boucle^)
 echo.
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START preflight "certification-request" ""
 
@@ -110,7 +112,27 @@ rem HERITE du tuyau de sortie, donc le lecteur du harnais attend un EOF qui tard
 rem jour sur RAPPORT-COLLECTEURS, qui faisait la meme chose avec notepad : la passe est restee
 rem bloquee 60 MINUTES. Rien ne change pour l operateur, qui ne definit pas cette variable.
 if /I not "%CV_NO_OPEN%"=="1" (
-  if exist "%CV_ROOT%SUIVI_COFFRE.cmd" start "" "%CV_ROOT%SUIVI_COFFRE.cmd"
+  rem 5/12/2026 ("jamais d'orphelin") : cmd /c + --suivre-le-passage : la fenetre suit CE passage et se ferme seule a sa fin.
+  if exist "%CV_ROOT%SUIVI_COFFRE.cmd" start "" cmd /c ""%CV_ROOT%SUIVI_COFFRE.cmd" --suivre-le-passage"
+)
+
+rem --- ETAPE 0 (5/12/2026) : RUBANS DE COLLECTE TROP MORCELES. Florent : "REPARER_FICHIERS_MORCELES.cmd
+rem     [...] aurait du etre ajoute a certification coffre.cmd". Un ruban eparpille en plus de ~1,5 million de
+rem     morceaux sur le disque ne s'agrandit plus (WinError 665) : le collecteur "marche" n'a rien ecrit du 1/12
+rem     au 5/12, "L2 des leaders" du 3/12 au 5/12. La garde compte les morceaux (1 s) et refait d'un seul tenant,
+rem     aux MEMES OCTETS (SHA-256 compare avant et apres), tout ruban au-dessus de 1 000 000 ; pas d'archive de
+rem     l'ancien (octets identiques ; decision de Florent du 5/12, disque presque plein). Toujours lancee (meme avec
+rem     --sans-rattrapage) ; --plan : mesure seule.
+rem     Jamais bloquante : une anomalie est dite et la certification continue. ---
+if exist "%CV_ROOT%tools\garde_morcellement.py" (
+  echo === ETAPE 0 : rubans de collecte - refaits d'un seul tenant s'ils sont trop morceles ===
+  set "GARDE_ARGS=--reparer"
+  if defined PLAN_SEUL set "GARDE_ARGS="
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\garde_morcellement.py" --root "%CV_ROOT%." !GARDE_ARGS!
+  set "RC_GARDE=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT morcellement "garde_morcellement.py" "!RC_GARDE!"
+  if not "!RC_GARDE!"=="0" echo [AVERTISSEMENT] Garde du morcellement : code !RC_GARDE! ^(detail ci-dessus^) - on continue.
+  echo.
 )
 
 rem --- ETAPE 1 : COMPLETER. Une tache a la fois, garde memoire active, une ligne par coin a
@@ -118,7 +140,9 @@ rem     l'ecran. L'ordre est calcule (jours-coins gagnes par seconde de requete)
 if defined RATTRAPAGE (
   if exist "%CV_ROOT%tools\rattrapage_complet.py" (
     echo === ETAPE 1/5 : completer les donnees manquantes - bougies et funding ===
-    "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --budget-s %RATTRAPAGE_BUDGET% --sans-scellement --appel-par-certificateur %PLAN_SEUL%
+    rem 5/12/2026, Florent : "une passe complete, sans rien oublier" : --jusqu-au-bout remplace le budget de 40 min ;
+    rem     --rattrapage-long et --rattrapage-tres-long n'ont plus d'effet : la passe va toujours au bout.
+    "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --jusqu-au-bout --sans-scellement --appel-par-certificateur %PLAN_SEUL%
     set "RC_RATT=!ERRORLEVEL!"
     call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT rattrapage "rattrapage_complet.py" "!RC_RATT!"
     rem Un rattrapage incomplet n'empeche PAS de certifier : il reprendra au passage suivant, et
@@ -144,6 +168,41 @@ if defined PLAN_SEUL (
   echo [--plan] Plan affiche, aucune ecriture ni scellement.
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "plan-only" "0"
   endlocal & exit /b 0
+)
+rem --- ETAPES 1.1 a 1.3 (5/12/2026) : Florent : "Oui met COFFRE_DONNEES_EXTERNES dans certificateur", "coffre donnees
+rem     externe doit etre lance via le certificateur", "tout doit passer par certificateur", "sans rien oublier une passe
+rem     complete avec tous les cmd et tous les modules". Tout ce qui PREPARE des donnees pour le coffre tourne ici, AVANT
+rem     l'unique scellement de l'etape 2, qui les depose dans ce meme passage. Aucun de ces outils ne scelle lui-meme.
+rem       1.1 donnees externes GRATUITES : Ironflow et les 1ers du mois de Tardis, empreintes verifiees, recoupees avec nos
+rem           donnees sur des seuils fixes d'avance, versees en transit si le coffre ne les a pas ; EXTERNAL_HISTORICAL.
+rem       1.2 quarantaine : les lignes ecartees a tort par une ancienne regle, acceptees aujourd'hui et absentes du coffre ;
+rem           la quarantaine n'est jamais modifiee, rien n'est verse deux fois.
+rem       1.3 preuve de scellement : chaque fichier "a prouver" du recensement est relu ligne a ligne ; seules les lignes
+rem           absentes du coffre sont versees, une seule fois.
+rem     Jamais bloquantes : une anomalie est dite, le passage continue.
+if exist "%CV_ROOT%tools\coffre_donnees_externes.py" (
+  echo === ETAPE 1.1 : donnees externes gratuites - recoltees, recoupees, pretes pour le scellement ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_donnees_externes.py" --racine "%CV_ROOT%." --sans-scellement --appel-par-certificateur
+  set "RC_EXTERNES=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT donnees-externes "coffre_donnees_externes.py" "!RC_EXTERNES!"
+  if not "!RC_EXTERNES!"=="0" echo [AVERTISSEMENT] Donnees externes : code !RC_EXTERNES! ^(detail ci-dessus^) - on continue.
+  echo.
+)
+if exist "%CV_ROOT%tools\reparer_quarantaine.py" (
+  echo === ETAPE 1.2 : quarantaine - lignes ecartees a tort, pretes pour le scellement ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\reparer_quarantaine.py" --racine "%CV_ROOT%." --sans-scellement
+  set "RC_QUARANTAINE=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT quarantaine "reparer_quarantaine.py" "!RC_QUARANTAINE!"
+  if not "!RC_QUARANTAINE!"=="0" echo [AVERTISSEMENT] Quarantaine : code !RC_QUARANTAINE! ^(detail ci-dessus^) - on continue.
+  echo.
+)
+if exist "%CV_ROOT%tools\prouver_scellement.py" (
+  echo === ETAPE 1.3 : preuve de scellement - lignes absentes du coffre, pretes pour le scellement ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\prouver_scellement.py" --racine "%CV_ROOT%." --sans-scellement
+  set "RC_PREUVES=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT preuves "prouver_scellement.py" "!RC_PREUVES!"
+  if not "!RC_PREUVES!"=="0" echo [AVERTISSEMENT] Preuve de scellement : code !RC_PREUVES! ^(detail ci-dessus^) - on continue.
+  echo.
 )
 rem --- ETAPE 1bis (4/12/2026) : Florent, devant "le labo reste fail-closed jusqu'a actualisation AlinaSync" :
 rem     "Alors modifie le certificateur pour que tout cela se fasse avant alinasync !". AlinaSync refuse de tourner tant
@@ -185,7 +244,9 @@ if defined PUBLIER if exist "%CV_ROOT%tools\certif_publication.py" if exist "%CV
 echo === ETAPE 2/5 : certifier et sceller ===
 rem --recensement = zones parcourues controlees + magasins hors parcours declares (COUVERTURE_PROJET.json) ;
 rem             --compresser  = rubans figes des sessions compresses SANS PERTE (gzip par blocs, verifie).
-"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser
+rem 5/12/2026 : --budget-ticks-s 604800 = la verification du magasin de ticks va jusqu'au bout, plus de reprise au
+rem             passage suivant apres 45 s.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." %MODE% %ARCHIVES% %RESET% --recensement --compresser --budget-ticks-s 604800
 set "RC=%ERRORLEVEL%"
 set "RC_SCELLAGE=!RC!"
 rem 4/12/2026 : LOCAL_SCELLE = le coffre LOCAL est scelle et verifie sain (0), ou seul le recu AlinaSync est
@@ -195,6 +256,21 @@ set "LOCAL_SCELLE="
 if "!RC_SCELLAGE!"=="0" set "LOCAL_SCELLE=1"
 if "!RC_SCELLAGE!"=="5" set "LOCAL_SCELLE=1"
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT certification "sceller_coffre_local.py" "%RC%"
+rem --- ETAPE 2bis (5/12/2026) : Florent : "deposer les donnees une fois pretes a etre deposees dans le coffre fort, a la
+rem     fin d'une session", "remplir le coffre fort de donnees compressees sans pertes". Juste APRES le scellement : un
+rem     ruban de collecte dont la session est finie, c'est-a-dire FIGE depuis 10 min et dont le contenu EXACT vient d'etre
+rem     scelle, meme SHA-256, est mis de cote dans runtime\archive\session_*, comme LANCER_COLLECTEURS le fait a chaque
+rem     relance ; puis les rubans figes des archives sont compresses SANS PERTE, relus et verifies avant que le clair ne
+rem     soit retire, dans CE passage. Un ruban encore ecrit ou tenu ouvert reste en place : le bilan dit par qui.
+rem     Seulement si le coffre LOCAL est scelle et sain. Jamais bloquant.
+if exist "%CV_ROOT%tools\archiver_tapes.py" if defined LOCAL_SCELLE (
+  echo === ETAPE 2bis : sessions finies - rubans scelles mis de cote puis compresses sans perte ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\archiver_tapes.py" --root "%CV_ROOT%." --figes-seulement --compresser
+  set "RC_ARCHIVE=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT archive "archiver_tapes.py" "!RC_ARCHIVE!"
+  if not "!RC_ARCHIVE!"=="0" echo [AVERTISSEMENT] Archives : un ruban reste en clair ^(non verifie, rien n'est perdu^) - on continue.
+  echo.
+)
 rem --- ETAPE 3/5 (1/12/2026) : Florent : « toutes nos donnees doivent etre compressees, et ca passera via le
 rem     certificateur ». Sources EXTERNES CryptoHFTData : chaque jour telecharge est certifie EXTERNE (jamais SAFE),
 rem     compresse SANS PERTE au reglage maximal mesure, RELU et compare a l'identique avant le retrait de l'original ;
@@ -211,11 +287,11 @@ if exist "%CV_ROOT%tools\cryptohftdata_compacteur.py" (
 rem --- ETAPE 3bis (4/12/2026) : Florent : « pour le ztd [...] je suis ok », puis « met le dans le certificateur ».
 rem     Le coffre passe du gzip au zstd, SANS PERTE : chaque fragment est relu et compare a l'identique, inscrit dans
 rem     l'index, et seulement ensuite son gzip est retire. Seulement apres un scellement reussi, sous le verrou du
-rem     certificateur, 45 minutes au plus par passage (la suite au passage suivant). REFUSE tant qu'un lecteur du coffre
+rem     certificateur, jusqu'au bout sur 6 coeurs depuis le 5/12/2026 (--jusqu-au-bout). REFUSE tant qu'un lecteur du coffre
 rem     ne sait pas lire le zstd. N'echoue jamais la certification du coffre.
 if exist "%CV_ROOT%tools\coffre_zstd.py" if defined LOCAL_SCELLE (
   echo === ETAPE 3bis : compression zstd du coffre, sans perte ===
-  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_zstd.py" --root "%CV_ROOT%." --budget-s 2700
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_zstd.py" --root "%CV_ROOT%." --jusqu-au-bout --travailleurs 6
   set "RC_ZSTD=!ERRORLEVEL!"
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT zstd "coffre_zstd.py" "!RC_ZSTD!"
   if not "!RC_ZSTD!"=="0" echo [AVERTISSEMENT] Compression zstd non faite ^(code !RC_ZSTD!^) : le coffre reste intact, elle reprendra au passage suivant.
@@ -225,12 +301,13 @@ rem --- ETAPE 3ter (4/12/2026) : Florent : "Toutes les donnees du depot doivent 
 rem     deposees correctement dans le coffre fort" et "Le certificateur est l'outil maitre des donnees qui vont dans le
 rem     coffre". DONNEES DERIVEES DU LABO (barres a la minute de nos fragments, historique externe Hyperliquid en barres,
 rem     funding horaire reel, cache du banc des hypotheses) deposees DANS le coffre (runtime\coffre_certifie\derives),
-rem     sous le verrou du certificateur, 45 minutes au plus par passage (la suite au passage suivant) ; les anciens
-rem     emplacements hors du coffre sont adoptes (deplaces, jamais ecrases). Le labo ne fait que les LIRE.
+rem     sous le verrou du certificateur, jusqu'au bout depuis le 5/12/2026 (avant : 45 minutes puis la suite au passage
+rem     suivant) ; les anciens emplacements hors du coffre sont adoptes (deplaces, jamais ecrases). Le labo ne fait que
+rem     les LIRE.
 rem     N'echoue jamais la certification du coffre.
 if exist "%CV_ROOT%tools\coffre_derives.py" if defined LOCAL_SCELLE (
   echo === ETAPE 3ter : donnees derivees du labo deposees dans le coffre ===
-  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --budget-s 2700
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --jusqu-au-bout
   set "RC_DERIVES=!ERRORLEVEL!"
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT derives "coffre_derives.py" "!RC_DERIVES!"
   if not "!RC_DERIVES!"=="0" echo [AVERTISSEMENT] Donnees derivees non deposees ^(code !RC_DERIVES!^) : le coffre reste intact, elles le seront au passage suivant.
@@ -295,6 +372,26 @@ if "%RC%"=="0" (
 ) else (
   echo [ERREUR] Certification interrompue ^(code %RC_SCELLAGE%^). Voir le log runtime\logs\coffre_certifie\.
 )
+rem --- FIN (5/12/2026) : Florent : "le certificateur ne dois pas tourner en boucle ! Il doit faire une passe entiere
+rem     avec tous les autres cmd et s'arreter proprement quand tout est mis dans le coffre fort". Une seule passe, puis
+rem     ce BILAN (ce qui est au coffre, ce qui est compresse, ce qui reste et pourquoi), puis la fenetre attend qu'on
+rem     l'ait lu. CV_NO_PAUSE=1 pour un appel automatique. Lecture seule ; n'echoue jamais la certification.
+if not defined RC_GARDE set "RC_GARDE=saute"
+if not defined RC_RATT set "RC_RATT=saute"
+if not defined RC_ZSTD set "RC_ZSTD=saute"
+if not defined RC_DERIVES set "RC_DERIVES=saute"
+if not defined RC_CAT set "RC_CAT=saute"
+if not defined RC_EXTERNES set "RC_EXTERNES=saute"
+if not defined RC_QUARANTAINE set "RC_QUARANTAINE=saute"
+if not defined RC_PREUVES set "RC_PREUVES=saute"
+if not defined RC_ARCHIVE set "RC_ARCHIVE=saute"
+if not defined RC_EXT set "RC_EXT=saute"
+if exist "%CV_ROOT%tools\bilan_certificateur.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\bilan_certificateur.py" --root "%CV_ROOT%." --codes "garde=!RC_GARDE! rattrapage=!RC_RATT! externes=!RC_EXTERNES! quarantaine=!RC_QUARANTAINE! preuves=!RC_PREUVES! publication=!RC_PUB! alinasync=!RC_ALINA! scellement=!RC_SCELLAGE! archives=!RC_ARCHIVE! cryptohftdata=!RC_EXT! zstd=!RC_ZSTD! derives=!RC_DERIVES! catalogue=!RC_CAT!"
+if not defined CV_NO_PAUSE (
+  echo.
+  echo Appuie sur une touche pour fermer cette fenetre.
+  pause >nul
+)
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT completion "certification-finished" "%RC%"
 endlocal & exit /b %RC%
 
@@ -317,8 +414,9 @@ echo   --data              limite la certification a runtime\data (collecte cour
 echo   --reset             vide les rubans vivants apres scellage verifie ; ce n'est PAS un simple reset d'affichage
 echo   --sans-rattrapage   ne complete rien : scelle uniquement ce qui est deja la
 echo   --sans-publication  ne publie pas le code et ne lance pas AlinaSync ^(le recu AlinaSync actuel est garde^)
-echo   --rattrapage-long   6 h de rattrapage au lieu de 40 min (pour creuser la profondeur)
-echo   --rattrapage-tres-long   12 h de rattrapage
+echo   --rattrapage-long, --rattrapage-tres-long   PERIMES depuis le 5/12/2026 : le rattrapage va toujours jusqu'au bout
+echo   Une passe : 0 rubans, 1 completer, 1.1 externes gratuites, 1.2 quarantaine, 1.3 preuves, 1bis publication + AlinaSync,
+echo   2 sceller, 2bis sessions finies compressees, 3 CryptoHFTData, 3bis zstd, 3ter derives, 4 catalogue, 5 plan, bilan, ARRET.
 echo   --plan              AFFICHE ce qui manque et ce que ca couterait, puis s'arrete (0 requete)
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT help "usage-returned" "0"
 endlocal & exit /b 0

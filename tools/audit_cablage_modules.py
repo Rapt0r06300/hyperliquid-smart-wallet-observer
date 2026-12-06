@@ -13,6 +13,8 @@ plus que rien. 100% lecture, aucun ordre. La verite complete tourne sous Windows
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,8 +74,24 @@ def _imports_resolus(path: Path, text: str, dotted_self: str | None) -> set[str]
     return out
 
 
+def _python_files(root: Path, *, excluded_dirs: set[str] | None = None) -> Iterator[Path]:
+    """Énumère les sources projet sans traverser caches ou dépendances explicitement exclues."""
+    exclus = {"__pycache__", *(excluded_dirs or set())}
+
+    def _erreur_scan(erreur: OSError) -> None:
+        raise erreur
+
+    for dossier, sous_dossiers, fichiers in os.walk(root, onerror=_erreur_scan):
+        sous_dossiers[:] = [nom for nom in sous_dossiers if nom not in exclus]
+        base = Path(dossier)
+        for nom in fichiers:
+            if nom.endswith(".py"):
+                yield base / nom
+
+
 def classer() -> dict:
-    modules = [p for p in SRC.rglob("*.py") if "__pycache__" not in str(p) and p.name != "__init__.py"]
+    src_files = list(_python_files(SRC))
+    modules = [p for p in src_files if p.name != "__init__.py"]
 
     def _dotted(p: Path) -> str | None:
         try:
@@ -81,8 +99,10 @@ def classer() -> dict:
         except ValueError:
             return None
 
-    prod_files = [p for p in SRC.rglob("*.py") if "__pycache__" not in str(p)]
-    prod_files += [p for p in TOOLS.rglob("*.py") if "__pycache__" not in str(p)]
+    prod_files = src_files
+    # tools/python est l'interpréteur embarqué (ignoré par Git), pas du code Alina.
+    # L'inclure fait analyser toutes les dépendances tierces comme des portes de production.
+    prod_files += list(_python_files(TOOLS, excluded_dirs={"python"}))
     prod_files += list(ROOT.glob("*.py"))
     imports_prod: dict[Path, set[str]] = {
         p: _imports_resolus(p, _lire(p), _dotted(p)) for p in prod_files}
@@ -96,8 +116,9 @@ def classer() -> dict:
     imports_prod[ROOT / "__lanceurs_cmd__"] = cibles_cmd
 
     imports_tests: set[str] = set()
-    for t_ in TESTS.rglob("test_*.py"):
-        imports_tests |= _imports_resolus(t_, _lire(t_), None)
+    for t_ in _python_files(TESTS):
+        if t_.name.startswith("test_"):
+            imports_tests |= _imports_resolus(t_, _lire(t_), None)
 
     def _cite(cibles: set[str], dotted: str) -> bool:
         if dotted in cibles:

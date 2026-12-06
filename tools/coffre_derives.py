@@ -35,6 +35,9 @@ COFFRE = Path("runtime") / "coffre_certifie"
 DERIVES = COFFRE / "derives"
 INDEX = DERIVES / "DERIVES_INDEX.json"
 VERROU = Path("runtime") / "data" / "coffre_certificateur.lock"
+#: 5/12/2026 (« une passe complète [...] sans rien oublier ») : appelé par le Certificateur avec --jusqu-au-bout, chaque
+#: producteur va jusqu'à sa fin ; ce plafond d'une semaine n'est qu'un garde-fou contre une panne.
+JUSQU_AU_BOUT_S = 7 * 24 * 3600.0
 ANCIEN_LABO = Path("runtime") / "research_lab"
 #: Les anciens emplacements, DANS CET ORDRE (les sous-dossiers externes d'abord, puis le reste du magasin).
 ANCIENS: tuple[tuple[Path, Path], ...] = (
@@ -206,12 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Étape 3ter du Certificateur : données dérivées du labo déposées dans le coffre.")
     p.add_argument("--root", default=str(RACINE))
     p.add_argument("--budget-s", type=float, default=2700.0)
+    p.add_argument("--jusqu-au-bout", action="store_true", help="passe complète du Certificateur : aucune coupure à 45 min")
     args = p.parse_args(argv)
     with contextlib.suppress(Exception):
         import psutil
 
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if hasattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS") else 10)
-    bilan = deposer(Path(args.root), budget_s=args.budget_s, dire=lambda t: print(t, flush=True))
+    budget_s = JUSQU_AU_BOUT_S if args.jusqu_au_bout else args.budget_s
+    bilan = deposer(Path(args.root), budget_s=budget_s, dire=lambda t: print(t, flush=True))
     print(f"Données dérivées : {bilan['statut']}" + (f" en {bilan.get('duree_s')} s" if bilan.get("duree_s") else ""), flush=True)
     return 2 if bilan["statut"] == "VERROU_PRIS" else 0
 

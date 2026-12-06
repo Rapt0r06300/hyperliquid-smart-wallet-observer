@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+
 from hl_observer.paper_trading.canonical_execution import (
     CausalMarketSnapshot,
     PaperExecutionIntent,
@@ -91,6 +96,29 @@ def test_two_plans_cannot_overfill_the_same_visible_ask() -> None:
     ) == 1.0
 
 
+def test_concurrent_valid_plans_share_depth_without_overconsumption() -> None:
+    ledger = LiquidityConsumptionLedger()
+    truth = _truth()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(
+            executor.map(
+                lambda name: _execute(_intent(name), truth, ledger),
+                ("concurrent-one", "concurrent-two"),
+            )
+        )
+
+    assert sum(outcome.execution.filled_quantity for outcome in outcomes) == pytest.approx(1.0)
+    assert sorted(outcome.execution.filled_notional_usdc for outcome in outcomes) == [40.0, 60.0]
+    assert ledger.consumed_quantity(
+        venue="hyperliquid",
+        snapshot_id=truth.snapshot_id,
+        coin="HYPE",
+        execution_side="BUY",
+        price=100.0,
+    ) == 1.0
+
+
 def test_same_plan_retry_is_idempotent() -> None:
     ledger = LiquidityConsumptionLedger()
     truth = _truth()
@@ -159,3 +187,77 @@ def test_case_distinct_instruments_have_independent_book_consumption():
     assert lower.execution.filled_notional_usdc == 60.0
     assert upper.execution.filled_notional_usdc == 60.0
     assert {row.coin for row in ledger.snapshot()} == {"kPEPE", "KPEPE"}
+
+
+def test_rejected_multi_level_reservation_is_atomic_and_retryable() -> None:
+    ledger = LiquidityConsumptionLedger()
+    truth = ExecutionTruth.from_levels(
+        coin="HYPE",
+        bids=((99.0, 1.0),),
+        asks=((100.0, 0.5), (101.0, 1.0)),
+        received_ts_ms=NOW_MS,
+        exchange_ts_ms=NOW_MS - 1,
+        source="hyperliquid",
+        snapshot_id="book:atomic",
+        data_origin="RECORDED_REAL",
+    )
+
+    invalid_result = SimpleNamespace(
+        level_fills=(
+            SimpleNamespace(price=100.0, filled_quantity=0.5),
+            SimpleNamespace(price=101.0, filled_quantity=1.01),
+        )
+    )
+    with pytest.raises(RuntimeError, match="over-consumption"):
+        ledger.execute_once(
+            plan_id="invalid-plan",
+            truth=truth,
+            execution_side="BUY",
+            execute=lambda _residual: invalid_result,
+        )
+
+    assert ledger.snapshot() == ()
+    assert ledger.consumed_quantity(
+        venue="hyperliquid",
+        snapshot_id="book:atomic",
+        coin="HYPE",
+        execution_side="BUY",
+        price=100.0,
+    ) == 0.0
+
+    valid_result = SimpleNamespace(
+        level_fills=(
+            SimpleNamespace(price=100.0, filled_quantity=0.5),
+            SimpleNamespace(price=101.0, filled_quantity=1.0),
+        )
+    )
+    outcome = ledger.execute_once(
+        plan_id="retry-plan",
+        truth=truth,
+        execution_side="BUY",
+        execute=lambda _residual: valid_result,
+    )
+    assert outcome.reservation.consumed_quantity == 1.5
+
+
+def test_unresolved_duplicate_price_levels_are_refused_before_execution() -> None:
+    ledger = LiquidityConsumptionLedger()
+    truth = ExecutionTruth.from_levels(
+        coin="HYPE",
+        bids=((99.0, 1.0),),
+        asks=((100.0, 1.0), (100.0, 1.0)),
+        received_ts_ms=NOW_MS,
+        exchange_ts_ms=NOW_MS - 1,
+        source="hyperliquid",
+        snapshot_id="book:duplicate-price",
+        data_origin="RECORDED_REAL",
+    )
+    with pytest.raises(RuntimeError, match="unresolved duplicate price levels"):
+        ledger.execute_once(
+            plan_id="duplicate-plan",
+            truth=truth,
+            execution_side="BUY",
+            execute=lambda _residual: pytest.fail("ambiguous depth must not execute"),
+        )
+
+    assert ledger.snapshot() == ()

@@ -17,8 +17,14 @@ import json
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 import numpy as np
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(_ROOT / "src"))
+from hl_observer.strategies.active_scope import strategy_can_materialize
 
 import goal2_commun as G
 import goal2_depot_vaults as D
@@ -36,7 +42,9 @@ PROSPECTIF_MIN = 6
 #: Depot PAPIER de 100 USD dans HLP : un registre chaine, alimente a chaque lecture. Rien n'y est
 #: jamais recalcule sur le passe : une marque ne s'appuie que sur les points POSTERIEURS a la precedente.
 PAPIER = G.REGISTRE.with_name("HLP_PAPIER.ndjson")
-CAPITAL_PAPIER_USD = 100.0
+from hl_observer.contrat_paper import PAPER_EQUITY_USD
+
+CAPITAL_PAPIER_USD = PAPER_EQUITY_USD
 
 
 def lire() -> dict:
@@ -149,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--segment", default="exploration", choices=("exploration", "validation", "prospectif", "papier"))
     p.add_argument("--sans-registre", action="store_true")
     args = p.parse_args(argv)
+    if not strategy_can_materialize("hlp"):
+        print("DISABLED_BY_SCOPE: HLP ne peut pas produire de PnL ou de suivi PAPER dans le scope courant.", file=sys.stderr)
+        return 3
     if args.segment == "validation" and args.sans_registre:
         print("REFUS : une lecture de la validation est toujours enregistree.", file=sys.stderr)
         return 2

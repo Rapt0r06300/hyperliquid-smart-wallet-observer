@@ -6,7 +6,6 @@ les jours d'apprentissage est dit « pas encore une preuve » ; un fichier absen
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import sys
 import time
@@ -16,9 +15,11 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import meilleure_strategie  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
+from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
 
 #: Un corpus neuf coute plusieurs heures de preparation : il en faut au moins deux jours de plus.
 JOURS_NEUFS_MIN = 2.0
@@ -26,6 +27,7 @@ JOURS_NEUFS_MIN = 2.0
 NOMS_DES_JUGES = {
     "hlp_papier": "dépôt HLP, registre papier", "hlp_prospectif": "dépôt HLP, test prospectif",
     "portage_lots": "portage, lots ouverts le 1/12", "portage_regle_gelee": "portage, règle gelée",
+    "portage_marge_portefeuille": "portage en marge de portefeuille",
     "leaders_5_min": "leaders suivis 5 minutes", "gros_ordres_8h": "gros ordres tenus 8 heures (28 jours)",
     "gros_ordres_8h_90_jours": "gros ordres tenus 8 heures (90 jours)",
 }
@@ -100,14 +102,12 @@ def _en_ce_moment(etat: Mapping[str, Any], action: Mapping[str, Any]) -> str:
         return ("Je prépare un corpus neuf à partir du coffre (plusieurs heures, tranche par tranche ; ce qui est fait est "
                 "gardé si la fenêtre se ferme).")
     if action["action"] == "BANC_DES_HYPOTHESES":
-        return ("Je cherche ailleurs : passage du banc des hypothèses (l'IA choisit les stratégies à mesurer ; chaque résultat "
-                "est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md et .csv).")
+        return "DISABLED_BY_SCOPE : ce banc général est archivé ; le labo poursuit uniquement la recherche Copy-Vault."
     return f"J'attends : {action.get('pourquoi')}."
 
 
 def _ce_qui_depend_de_florent(contexte: Mapping[str, Any]) -> list[str]:
-    """Les donnees que seul Florent fait entrer (certificateur, telechargement) : dites quand elles ont au moins deux
-    jours de retard, avec leur date. Rien n'est affirme quand la fraicheur n'est pas connue."""
+    """Dit quand les jours du coffre Copy-Vault sont en retard ; aucune famille externe désactivée n'est requise ici."""
     def retard(jour: Any) -> int | None:
         try:
             return (datetime.strptime(str(contexte.get("aujourd_hui")), "%Y-%m-%d") - datetime.strptime(str(jour), "%Y-%m-%d")).days
@@ -118,23 +118,16 @@ def _ce_qui_depend_de_florent(contexte: Mapping[str, Any]) -> list[str]:
         return f"{int(jour[8:10])}/{int(jour[5:7])}"
 
     lignes: list[str] = []
-    coffre, externe = contexte.get("coffre_jusqu_au"), contexte.get("externe_jusqu_au")
+    coffre = contexte.get("coffre_jusqu_au")
     if coffre and (retard(coffre) or 0) >= 2:
         lignes.append(f"  - Le coffre s'arrête au {court(coffre)} ({retard(coffre)} jours) : les tests en avant se jugent sur le coffre, et "
                       "seul le certificateur y fait entrer des jours.")
-    if externe and (retard(externe) or 0) >= 2:
-        lignes.append(f"  - Les prix externes s'arrêtent au {court(externe)} ({retard(externe)} jours) : le jugement du portage (règle "
-                      "gelée, jours à partir du 3/12) attend leur téléchargement.")
     return lignes
 
 
 #: Les mesures de la recherche faites HORS du moteur, dans l'ordre ou elles se lisent : fichier de resultat -> titre.
 MESURES_HORS_MOTEUR = (
     ("MARCHES_FRAIS_REDUITS_RESULTAT.json", "Copier les leaders sur ces marchés"),
-    ("RETOUR_APRES_MOUVEMENT_RESULTAT.json", "Traiter contre un mouvement rapide"),
-    ("RETOUR_PAR_SEANCE_RESULTAT.json", "Le même, séance par séance"),
-    ("LIQUIDITE_FRAIS_REDUITS_RESULTAT.json", "Être celui d'en face (ordre passif, en moyenne)"),
-    ("FIN_DE_FILE_RESULTAT.json", "L'épreuve « fin de file »"),
 )
 
 
@@ -176,89 +169,26 @@ def mesures_hors_moteur(racine: Path) -> list[str]:
         else:
             verdict = conclusion
         lignes.append(f"- {titre} : {verdict}, le {_jour_ecrit(resultat)}.")
-    # 3/12/2026 : le funding des contrats d'actions, en coupe (tools/funding_transversal.py) a son dossier et son format.
-    funding = _lire_json(Path(racine) / "runtime" / "reports" / "copy_vault_quant_lab" / "facteurs_marche" / "funding_transversal"
-                         / "FUNDING_TRANSVERSAL_RESULTAT.json")
-    if isinstance(funding, Mapping) and isinstance(funding.get("cases_testees"), int):
-        retenues, tests = len(funding.get("retenues") or []), int(funding["cases_testees"])
-        verdict = (f"rien (0 case sur {tests})" if not retenues else
-                   f"{retenues} case{'s' if retenues > 1 else ''} sur {tests} à juger sur des jours neufs (rien n'est prouvé)")
-        lignes.append(f"- Vendre le funding élevé des contrats d'actions, acheter le bas : {verdict}, "
-                      f"le {_jour_ecrit({'ecrit_a': funding.get('mesure_le')})}.")
-    # 4/12/2026 : deux mesures pré-enregistrées, chacune avec son dossier et son format (cases « retenue(s) » ou non).
+    # Les études génériques de retour de prix, de liquidité passive et de fin de file
+    # restent archivées : elles ne dérivent pas d'une décision de vault Copy-Vault.
+    # 4/12/2026 : seule la combinaison des circonstances d'un signal de leader est admise ici.
     combinaisons = sorted((Path(racine) / "runtime").glob("labo_deux_phases_*/COMBINAISON_RESULTAT.json"))
-    continu = (Path(racine) / "runtime" / "reports" / "copy_vault_quant_lab" / "marches_frais_reduits" / "cotation_continue"
-               / "COTATION_CONTINUE_RESULTAT.json")
-    for chemin, cle, titre in ((combinaisons[-1] if combinaisons else None, "bilans",
-                                "Combinaison des circonstances d'un signal de leader (modèle appris en marche avant)"),
-                               (continu, "resultats", "Ordre passif réajusté chaque seconde contre un mouvement rapide")):
-        resultat = _lire_json(chemin) if chemin is not None else None
-        if not isinstance(resultat, Mapping) or not isinstance(resultat.get(cle), Mapping) or not resultat[cle]:
-            continue
-        cases = [c for c in resultat[cle].values() if isinstance(c, Mapping)]
-        retenues = sum(1 for c in cases if c.get("retenue") is True or c.get("retenu") is True)
+    chemin = combinaisons[-1] if combinaisons else None
+    resultat = _lire_json(chemin) if chemin is not None else None
+    if isinstance(resultat, Mapping) and isinstance(resultat.get("bilans"), Mapping) and resultat["bilans"]:
+        cases = [c for c in resultat["bilans"].values() if isinstance(c, Mapping)]
+        retenues = sum(1 for c in cases if c.get("retenue") is True)
         verdict = (f"réfutée (0 case sur {len(cases)})" if not retenues else
-                   f"{retenues} case{'s' if retenues > 1 else ''} sur {len(cases)} à juger sur des jours neufs (rien n'est prouvé)")
-        lignes.append(f"- {titre} : {verdict}, le {_jour_ecrit({'ecrit_a': resultat.get('mesure_le')})}.")
-    banc = _resume_du_banc(Path(racine))
-    if banc:
-        lignes.append(banc)
+                   f"{retenues} case{'s' if retenues > 1 else ''} à rejuger sur des jours Copy-Vault neufs (rien n'est prouvé)")
+        lignes.append(f"- Combinaison des circonstances d'un signal de leader : {verdict}, "
+                      f"le {_jour_ecrit({'ecrit_a': resultat.get('mesure_le')})}.")
     return lignes
 
 
-#: 4/12/2026 : le banc des hypotheses (``tools/banc_des_hypotheses.py``) cherche quand le moteur a fini ; sa grammaire
-#: (1 440 hypotheses, puis 2 520 avec les familles lentes au funding compte).
-try:
-    from hl_observer.research.banc_hypotheses import toutes_les_hypotheses as _toutes
-
-    HYPOTHESES_DU_BANC = len(_toutes())
-except Exception:  # noqa: BLE001 - la page du labo s'ecrit meme si le module manque
-    HYPOTHESES_DU_BANC = 2520
-
-
 def _resume_du_banc(racine: Path) -> str | None:
-    """Une ligne : combien d'hypotheses le banc a mesurees, gelees, prometteuses en avant, la meilleure en confirmation
-    (dite « pas une preuve ») et ou tout est note. Rien tant que le banc n'a rien mesure."""
-    chemin = racine / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
-    try:
-        brutes = chemin.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    lignes = []
-    for brut in brutes:
-        try:
-            lignes.append(json.loads(brut))
-        except ValueError:
-            continue
-    mesures = {str(x.get("ident")) + ("@externe" if x.get("donnees") == "externe" else ""): x
-               for x in lignes if x.get("type") == "MESURE"}
-    externes = sum(1 for m in mesures.values() if m.get("donnees") == "externe")
-    if not mesures:
-        return None
-    gelees = {str(x.get("ident")) for x in lignes if x.get("type") == "GEL"}
-    avant = {str(x.get("ident")): (x.get("jugement") or {}).get("verdict") for x in lignes if x.get("type") == "EN_AVANT"}
-    prometteuses = sum(1 for v in avant.values() if v == "PROMETTEUSE_EN_AVANT")
-
-    def net(m: Mapping[str, Any], periode: str) -> float | None:
-        valeur = (((m.get("bilan") or {}).get(periode) or {}).get("net_moyen_pb"))
-        return float(valeur) if isinstance(valeur, (int, float)) else None
-
-    def fr(x: float) -> str:
-        return f"{x:+.2f}".rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
-
-    # La plus SOLIDE = le meilleur « plus mauvais des deux » : une hypothese positive sur une seule periode n'est pas
-    # « la meilleure » (4/12/2026 : la n° 1 faisait +39 pb en confirmation et −15 en decouverte).
-    notees = [m for m in mesures.values() if net(m, "decouverte") is not None and net(m, "confirmation") is not None]
-    texte = (f"- Banc des hypothèses (le labo cherche ailleurs quand le moteur a fini) : {len(mesures)} mesurées sur "
-             f"{HYPOTHESES_DU_BANC:,}".replace(",", " ")
-             + (f" (dont {externes} sur l'historique externe de dix mois)" if externes else "")
-             + f" ; {len(gelees)} gelée{'s' if len(gelees) > 1 else ''} ; "
-             f"{prometteuses} prometteuse{'s' if prometteuses > 1 else ''} en avant")
-    if notees:
-        m = max(notees, key=lambda x: min(net(x, "decouverte") or 0.0, net(x, "confirmation") or 0.0))
-        texte += (f" ; la plus solide sur les deux périodes : « {m.get('en_clair')} » découverte {fr(net(m, 'decouverte') or 0.0)} "
-                  f"pb, confirmation {fr(net(m, 'confirmation') or 0.0)} pb par trade (pas une preuve)")
-    return texte + ". Tout est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md (et .csv pour Excel)."
+    """Compatibilité historique : les registres hors scope ne sont plus lus par le bilan officiel."""
+    del racine
+    return None
 
 
 def ce_que_le_cerveau_a_appris(racine: Path) -> list[str]:
@@ -303,7 +233,7 @@ def bilan_en_clair(etat: Mapping[str, Any], action: Mapping[str, Any], *, heure:
     if appris:
         lignes += ["", "CE QUE LE LABO A APPRIS DE SES ESSAIS (chaque lot est choisi d'après les précédents ; ce n'est pas une preuve de gain)"]
         lignes += [f"  {ligne}" for ligne in appris]
-    lignes += ["", "LE COMPTE PAPIER DE 100 $ ET SES CANDIDATS (rien n'est promu avant son critère écrit d'avance)"]
+    lignes += ["", f"COMPTE PAPER COPY-VAULT ({PAPER_EQUITY_USD:g} USD au contrat)"]
     lignes += [f"  {ligne}" for ligne in candidats] or ["  (aucun lu)"]
     mesures = list(mesures)
     if mesures:
@@ -341,70 +271,26 @@ def bilan_en_clair(etat: Mapping[str, Any], action: Mapping[str, Any], *, heure:
     juges = etat.get("juges") or {}
     if juges:
         lignes += ["", f"LES JUGES DES TESTS EN AVANT (dernier passage : {etat.get('jugements_en_avant_le')})"]
-        lignes += [f"  - {NOMS_DES_JUGES.get(nom, nom)} : {j.get('derniere_ligne') or 'rien affiché'}"
-                   + ("" if j.get("code") in (0, 3) else f" [code {j.get('code')}]") for nom, j in juges.items()]
+        lignes += [
+            f"  - {NOMS_DES_JUGES.get(nom, nom)} : "
+            + ("DISABLED_BY_SCOPE — historique conservé, exclu des résultats officiels."
+               if j.get("statut") == "DISABLED_BY_SCOPE"
+               else f"{j.get('derniere_ligne') or 'rien affiché'}"
+               + ("" if j.get("code") in (0, 3) else f" [code {j.get('code')}]"))
+            for nom, j in juges.items()
+        ]
     lignes += ["", "Pour l'arrêter proprement : créer le fichier ARRET.txt à côté de celui-ci, ou fermer sa fenêtre.", ""]
     return "\n".join(lignes)
 
 
-def _compte_papier_unique(base: Path) -> str:
-    """LE compte papier de 100 USD (gele le 30/11/2026 par Florent : 50 HLP + 40 portage HYPE et ZEC + 10 de reserve),
-    tel que le passage quotidien du labo l'a calcule : un seul montant en dollars, puis chaque jambe."""
-    compte = _lire_json(base / "COMPTE_PAPER_UNIQUE_V2.json")
-    try:
-        pistes, non_mesurees = compte["pistes"], set(compte.get("pistes_non_mesurees") or [])
-        gel = str(compte["gele_le"])
-        jours = float(compte["jours_depuis_le_gel"])
-        parts = (f"{float(pistes['hlp']['capital_usdc']):.0f} $ en HLP, {float(pistes['portage_couvert']['capital_usdc']):.0f} $ en portage "
-                 f"{' + '.join(compte.get('portage_coins') or [])}, {float(pistes['reserve']['capital_usdc']):.0f} $ de réserve")
-
-        def jambe(nom: str, cle: str) -> str:
-            return f"{nom} pas encore mesuré" if cle in non_mesurees else f"{nom} {_signe(pistes[cle]['gain_usdc'])} $"
-
-        trente = compte.get("pnl_30_jours_usdc")
-        return (f"- Compte papier de {float(compte['capital_usdc']):.0f} $ ({parts} ; tenu depuis le {int(gel[8:10])}/{int(gel[5:7])}) : "
-                f"{_signe(compte['pnl_usdc'])} $ après {_fr(jours)} jour{'s' if jours >= 2 else ''} "
-                f"({jambe('HLP', 'hlp')} ; {jambe('portage', 'portage_couvert')}). Critère écrit d'avance : positif sur 30 jours glissants — "
-                + ("pas encore 30 jours." if trente is None else f"sur les 30 derniers jours : {_signe(trente)} $."))
-    except (TypeError, KeyError, ValueError, IndexError):
-        return "- Compte papier de 100 $ : pas encore lu."
+def _compte_papier_unique() -> str:
+    """N'affiche pas un compte multi-famille historique comme PnL officiel Copy-Vault."""
+    return (f"- PnL du portefeuille Copy-Vault ({PAPER_EQUITY_USD:g} USD au contrat) : "
+            "aucun reçu canonique n'est fourni par cette vue. Le compte V2 HLP/portage est exclu du scope ; "
+            "ses fichiers historiques restent conservés.")
 
 
 def candidats_du_compte_papier(racine: Path) -> list[str]:
-    """Les candidats officiels du compte papier, lus sur leurs propres fichiers. Un fichier absent est dit, jamais devine."""
-    base = Path(racine) / "runtime" / "reports" / "copy_vault_quant_lab"
-    lignes: list[str] = [_compte_papier_unique(base)]
-    try:
-        marques = [json.loads(x) for x in (base / "goal2" / "HLP_PAPIER.ndjson").read_text(encoding="utf-8").splitlines() if x.strip()]
-        debut, fin = marques[0], marques[-1]
-        jours = (float(fin["ts_ms"]) - float(debut["ts_ms"])) / 86_400_000.0
-        lignes.append(f"- Dépôt HLP (papier) : {_fr(float(debut['capital_usd']), 2)} $ → {_fr(float(fin['capital_usd']), 2)} $ "
-                      f"en {_fr(jours)} jours.")
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        lignes.append("- Dépôt HLP (papier) : pas encore lu.")
-    portage = base / "facteurs_marche" / "portage_elargi"
-    fenetre, protocole = _lire_json(portage / "PORTAGE_ELARGI_VERDICT_FENETRE.json"), _lire_json(portage / "PORTAGE_ELARGI_EN_AVANT_PREENREGISTREMENT.json")
-    en_avant = _lire_json(portage / "PORTAGE_ELARGI_VERDICT_EN_AVANT.json")
-    try:
-        couts = fenetre["regle"]["couts_mesures"]
-        texte = (f"- Portage couvert, règle gelée : confirmée sur {int(fenetre['jours'])} jours jamais regardés "
-                 f"({_signe(couts['net_total_pct'])} %, soit {_signe(couts['annualise_pct'])} $ par an pour 100 $).")
-    except (TypeError, KeyError, ValueError):
-        texte = "- Portage couvert, règle gelée : pas encore lu."
-    if isinstance(en_avant, dict) and en_avant.get("verdict"):
-        texte += f" Suivi en avant : {en_avant['verdict']}."
-    elif isinstance(protocole, dict):
-        with contextlib.suppress(TypeError, KeyError, ValueError):
-            du = str(protocole["protocole"]["du"])
-            texte += (f" Suivi en avant à partir du {int(du[8:10])}/{int(du[5:7])} : "
-                      f"{int(protocole['protocole']['jours_minimum'])} jours au moins avant le jugement.")
-    lignes.append(texte)
-    suivi = _lire_json(portage / "SUIVI_PISTES_EN_AVANT.json")
-    try:
-        pistes = suivi["pistes"]
-        detail = ", ".join(f"{nom} {_signe(p['net_pct_du_capital'])} % en {_fr(float(p['jours']))} j" for nom, p in pistes.items())
-        lignes.append(f"- Portage, lots ouverts le 1/12 : {str(suivi.get('etat')).replace('_', ' ').lower()} "
-                      f"(il faut {float(suivi['jours_minimum']):.0f} jours) — {detail}.")
-    except (TypeError, KeyError, ValueError):
-        lignes.append("- Portage, lots ouverts le 1/12 : pas encore lu.")
-    return lignes
+    """Expose le contrat Copy-Vault sans relire les anciens PnL de familles désactivées."""
+    del racine
+    return [_compte_papier_unique()]

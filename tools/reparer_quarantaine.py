@@ -27,7 +27,6 @@ import gzip
 import hashlib
 import json
 import os
-import subprocess
 import sys
 import time
 import zlib
@@ -84,7 +83,28 @@ def lire_quarantaine(root: Path, familles: set[str] | None) -> Iterator[tuple[st
                 except ValueError:
                     continue
                 if isinstance(x.get("record"), dict):
-                    yield f.parent.name, famille, tronc, str(x.get("raison")), x["record"]
+                    yield f.parent.name, famille, tronc, str(x.get("raison")), sans_notre_etiquette(x["record"])
+
+
+#: 6/12/2026 (Florent : « Le certificateur doit réparer ce qu'il y a dans quarantaine ») : une ancienne version de cet
+#: outil ajoutait cette étiquette aux lignes à checksum, qui le cassait ; ~550 000 lignes BBO de microstructure sont
+#: retournées en quarantaine pour « checksum invalide ». Mesuré : 300/300 redeviennent EXACTES sans cette seule clé.
+ETIQUETTE = "repare_depuis_quarantaine"
+
+
+def _somme_de_controle(enregistrement: dict) -> str:
+    import hashlib
+
+    corps = {k: v for k, v in enregistrement.items() if k != "checksum"}
+    return hashlib.sha256(json.dumps(corps, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def sans_notre_etiquette(rec: dict) -> dict:
+    """La ligne d'ORIGINE si, et seulement si, retirer notre étiquette rend son checksum exact ; sinon, telle quelle."""
+    if ETIQUETTE not in rec or "checksum" not in rec:
+        return rec
+    origine = {k: v for k, v in rec.items() if k != ETIQUETTE}
+    return origine if _somme_de_controle(origine) == origine["checksum"] else rec
 
 
 def candidats(root: Path, familles: set[str] | None, now_ms: int) -> tuple[dict, Counter]:
@@ -142,6 +162,72 @@ def retirer_ce_que_le_coffre_a(root: Path, par: dict, bilan: Counter) -> None:
         bilan[f"deja_au_coffre:{famille}"] += avant - len(lignes)
         bilan[f"a_verser:{famille}"] += len(lignes)
         bilan[f"shards_lus:{famille}"] += len(shards)
+
+
+def empreinte_de_l_entree(root: Path, familles: set[str]) -> str:
+    """Ce dont dépend le résultat, hors coffre : chaque fichier de quarantaine (nom, taille, date), le code des règles
+    de certification et des identités (``coffre_certifie.py``), et les familles demandées."""
+    import hashlib
+
+    h = hashlib.sha256()
+    dossier = root / QUARANTAINE
+    for f in sorted(dossier.rglob("*")) if dossier.is_dir() else []:
+        if f.is_file():
+            st = f.stat()
+            h.update(f"{f.relative_to(dossier).as_posix()}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    h.update(Path(C.__file__).read_bytes())
+    import sceller_coffre_local as S                   # son horloge primaire choisit les fragments comparés
+
+    h.update(Path(S.__file__).read_bytes())
+    h.update(Path(__file__).read_bytes())               # et ce fichier lui-même
+    h.update(json.dumps(sorted(familles)).encode())
+    return h.hexdigest()
+
+
+def _rien_de_neuf(root: Path, entree: str) -> bool:
+    """Vrai si le dernier passage RÉEL avait la même entrée et plus rien à verser (tout au coffre ou en attente)."""
+    try:
+        passages = json.loads((root / RAPPORT).read_text(encoding="utf-8")).get("passages") or []
+    except (OSError, ValueError):
+        return False
+    reels = [p for p in passages if isinstance(p, dict) and not p.get("plan")]
+    if not reels or reels[-1].get("empreinte_entree") != entree:
+        return False
+    return sum(int(v) for k, v in (reels[-1].get("bilan") or {}).items() if str(k).startswith("a_verser:")) == 0
+
+
+def retirer_ce_qui_attend_le_certificateur(root: Path, par: dict, bilan: Counter) -> None:
+    """Retire de ``par`` toute identité déjà versée par une réparation précédente dont le ruban attend encore dans
+    runtime/history (5/12/2026 : la réparation ne scelle plus elle-même, le Certificateur le fait dans le même passage ;
+    si ce scellement n'a pas eu lieu — fenêtre fermée, panne —, la réparation suivante ne reverse rien en double).
+    Un ruban déjà scellé ne change rien : ses identités sont aussi au coffre."""
+    historique: dict[str, Any] = {}
+    try:
+        historique = json.loads((root / RAPPORT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    noms = {str(n) for passage in historique.get("passages") or [] for n in passage.get("rubans") or []}
+    for nom in sorted(noms):
+        chemin = root / HISTOIRE / nom
+        detecte = C.detecter_famille(nom)
+        if detecte is None or not chemin.is_file() or not par.get(detecte[0]):
+            continue
+        famille = detecte[0]
+        lignes = par[famille]
+        avant = len(lignes)
+        try:
+            with ouvrir_lecture(chemin, "rt", encoding="utf-8") as g:
+                for ligne in g:
+                    try:
+                        lignes.pop(_empreinte(C.identite(json.loads(ligne), famille)), None)
+                    except (ValueError, TypeError):
+                        continue
+        except OSError:
+            bilan[f"ruban_en_attente_illisible:{famille}"] += 1
+            continue
+        if avant != len(lignes):
+            bilan[f"deja_verse_en_attente_du_certificateur:{famille}"] += avant - len(lignes)
+            bilan[f"a_verser:{famille}"] -= avant - len(lignes)
 
 
 def verser(root: Path, par: dict, now_ms: int) -> list[str]:
@@ -202,23 +288,35 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--familles", nargs="*", default=[])
     p.add_argument("--plan", action="store_true", help="compte seulement : rien n'est versé ni scellé")
     p.add_argument("--now-ms", type=int, default=0)
+    p.add_argument("--sans-scellement", action="store_true",
+                   help="option conservée (5/12/2026) : la réparation ne scelle jamais, le Certificateur le fait")
     a = p.parse_args(argv)
     root = Path(a.racine).resolve()
     now_ms = a.now_ms or int(time.time() * 1000)
+    # 6/12/2026 (« Améliore la vitesse […] toutes les étapes ») : même quarantaine, mêmes règles et un passage précédent
+    # qui n'avait plus rien à verser donnent le même résultat (le coffre ne fait que grandir) : rien à relire.
+    entree = empreinte_de_l_entree(root, set(a.familles))
+    if not a.plan and _rien_de_neuf(root, entree):
+        print("  quarantaine et règles inchangées depuis le dernier passage, qui n'avait plus rien à verser : "
+              "rien à relire", flush=True)
+        return 0
     par, bilan = candidats(root, set(a.familles) or None, now_ms)
     retirer_ce_que_le_coffre_a(root, par, bilan)
+    retirer_ce_qui_attend_le_certificateur(root, par, bilan)
     for k, v in sorted(bilan.items()):
         print(f"  {k:<50} {v:>12,}", flush=True)
     rubans: list[str] = []
     code = 0
     if not a.plan and any(par.values()):
         rubans = verser(root, par, now_ms)
+        # 5/12/2026, Florent : « tout doit passer par certificateur ». La réparation ne scelle plus elle-même : ses
+        # rubans attendent dans runtime/history, que l'étape de scellement du Certificateur dépose au coffre dans le
+        # même passage (elle tourne juste avant cette étape).
         if rubans:
-            cmd = [sys.executable, str(RACINE / "tools" / "sceller_coffre_local.py"), "--root", str(root)]
-            for n in rubans:
-                cmd += ["--nom", n]
-            code = subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False).returncode
+            print(f"  {len(rubans)} ruban(s) prêt(s) dans runtime/history : déposés au coffre par l'étape de "
+                  "scellement du Certificateur", flush=True)
     rapport = {"genere_ms": int(time.time() * 1000), "plan": a.plan, "bilan": dict(bilan), "rubans": rubans,
+               "empreinte_entree": entree,
                "regle": "recertifiee aujourd'hui + absente du coffre par identite ; quarantaine jamais modifiee"}
     historique = {"passages": []}
     try:

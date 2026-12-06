@@ -33,7 +33,7 @@ def test_un_jugement_consigne_garde_sa_date_et_sa_periode(tmp_path):
     assert ligne["age_du_calcul_h"] == 2.0 and ligne["donnees_jusqu_au"] == "2026-11-29"
 
 
-def test_le_tableau_garde_le_resultat_prouve_et_les_pistes_en_avant(tmp_path):
+def test_le_tableau_exclut_les_familles_hors_scope_sans_lire_leurs_recus(tmp_path):
     noms = [s[0] for s in V.SUIVIS]
     assert "portage juge hors echantillon" in noms and "pistes de portage en avant" in noms
     dossier = tmp_path / V.FM / "portage_elargi"
@@ -48,11 +48,11 @@ def test_le_tableau_garde_le_resultat_prouve_et_les_pistes_en_avant(tmp_path):
                    "HYPE (reference)": {"etat": "TROP_COURT", "net_pct_du_capital": -0.136, "jours": 0.01},
                    "CASSEE": {"erreur": "OSError: x"}}}), encoding="utf-8")
     lignes = {x["suivi"]: x for x in V.tableau(tmp_path, now=10.0)}
-    prouve = lignes["portage juge hors echantillon"]["verdict"]
-    assert "CONFIRME_SUR_FENETRE_JAMAIS_REGARDEE" in prouve and "regle +0.40 %" in prouve and "HYPE + ZEC +0.51 %" in prouve and "42 j" in prouve
-    assert lignes["portage juge hors echantillon"]["donnees_jusqu_au"] == "2026-11-29"
-    pistes = lignes["pistes de portage en avant"]["verdict"]
-    assert pistes.startswith("TROP_COURT") and "DRV -0.36 %" in pistes and "CASSEE illisible" in pistes
+    for nom in V.SUIVIS_HORS_SCOPE:
+        assert lignes[nom]["verdict"] == "DISABLED_BY_SCOPE"
+        assert lignes[nom]["calcule_le"] is None and lignes[nom]["donnees_jusqu_au"] is None
+    assert (dossier / "PORTAGE_ELARGI_VERDICT_FENETRE.json").is_file()
+    assert (dossier / "SUIVI_PISTES_EN_AVANT.json").is_file()
 
 
 def test_le_tableau_suit_aussi_le_lot_purr():

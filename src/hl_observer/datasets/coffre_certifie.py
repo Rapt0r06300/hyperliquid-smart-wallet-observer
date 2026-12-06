@@ -107,6 +107,8 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "copy_vault_twap_lane.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_TWAP"),
     "vault_fills.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),
     "leader_fills_backfill.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),   # leaders lents, incrémental
+    "rattrapage_fills_manquants.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_RATTRAPAGE"),   # 5/12 : fills absents
+    "rattrapage_ledger_manquants.jsonl": (FAMILLE_VAULT_LEDGER, "REST_RATTRAPAGE"),   # 5/12 : mouvements absents
     "node_fills_tape.jsonl": (FAMILLE_FILLS_BACKFILL, "NODE_FILLS"),
     "copy_vault_l2_tape.jsonl": (FAMILLE_BOOK_L2, "HYPERLIQUID_L2_WS"),
     "copy_vault_l2_lane.jsonl": (FAMILLE_BOOK_L2, "HYPERLIQUID_L2_WS"),
@@ -159,6 +161,8 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "externe_ironflow_liquidations.jsonl": (FAMILLE_LIQUIDATION, "EXTERNE_IRONFLOW"),
     "externe_ironflow_candles_1h.jsonl": (FAMILLE_CANDLE, "EXTERNE_IRONFLOW"),
     "externe_tardis_trades.jsonl": (FAMILLE_TRADES, "EXTERNE_TARDIS"),
+    "externe_cryptohftdata_trades.jsonl": (FAMILLE_TRADES, "EXTERNE_CRYPTOHFTDATA"),   # 5/12 : trous rebouchés
+    "externe_cryptohftdata_asset_ctx.jsonl": (FAMILLE_ASSET_CTX, "EXTERNE_CRYPTOHFTDATA"),   # 5/12 : trous rebouchés
 }
 
 #: Étiquette de source des données EXTERNES (jamais une réception par Alina).

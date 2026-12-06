@@ -198,17 +198,26 @@ class IdentitesBornees:
 
     def __contains__(self, identite: Any) -> bool:
         self._verifier_ouvert()
-        cle = self._tranche(identite)
-        if cle not in self._tailles:
-            return False                              # tranche jamais vue : rien à relire
-        return self._vive(cle).contient_empreinte(empreinte(identite))
+        return self.contient_precalcule(self._tranche(identite), empreinte(identite))
 
     def add(self, identite: Any) -> None:
         self._verifier_ouvert()
-        cle = self._tranche(identite)
+        self.ajouter_precalcule(self._tranche(identite), empreinte(identite))
+
+    # 5/12/2026 — scellement sur plusieurs cœurs : la tranche et l'empreinte d'une identité sont calculées dans un
+    # processus de travail (``tranche_d_une_identite`` et ``empreinte``, les mêmes fonctions) ; le processus principal
+    # ne fait plus que vérifier et ajouter, dans l'ordre. `in` et `add` passent eux-mêmes par ici : une seule logique.
+    def contient_precalcule(self, cle: Hashable, paire: tuple[int, int]) -> bool:
+        self._verifier_ouvert()
+        if cle not in self._tailles:
+            return False                              # tranche jamais vue : rien à relire
+        return self._vive(cle).contient_empreinte(paire)
+
+    def ajouter_precalcule(self, cle: Hashable, paire: tuple[int, int]) -> None:
+        self._verifier_ouvert()
         tranche = self._vive(cle, creer=True)
         octets_avant, tampon_avant = tranche.octets_estimes(), tranche.en_tampon
-        if not tranche.ajouter_empreinte(empreinte(identite)):
+        if not tranche.ajouter_empreinte(paire):
             return
         self._tailles[cle] += 1
         self._total += 1

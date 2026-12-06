@@ -46,6 +46,10 @@ FICHIERS_NON_CERTIFIES: dict[str, tuple[str, str]] = {
         "DERIVE", "journal de décisions du moteur PAPER exploratoire : sortie de simulation, pas une observation"),
     "discovery_probe_ledger.jsonl": (
         "DERIVE", "journal de décisions du moteur PAPER (sonde de découverte) : sortie de simulation"),
+    # 5/12/2026 : signalé « INCONNU » par le scelleur (446 Mo) ; c'est le cache de travail de la carte des trous
+    "rattrapage_carte_cache.jsonl": (
+        "DIAGNOSTIC", "cache de travail du rattrapage : couverture de chaque fragment DÉJÀ scellé au coffre "
+                      "(tools/carte_des_trous.py), recalculable, pas une donnée de marché"),
 }
 
 

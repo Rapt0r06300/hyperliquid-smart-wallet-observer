@@ -139,6 +139,125 @@ def test_lire_rattrapage_progression_valide_le_schema_et_les_champs(tmp_path):
     assert sc.lire_rattrapage_progression(tmp_path) is None
 
 
+def test_lire_etat_taches_rattrapage_resume_les_resultats_sans_les_certifier(tmp_path):
+    chemin = tmp_path / "runtime" / "data" / "rattrapage_trous_etat.json"
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text(json.dumps({"taches": {
+        "candle|BTC|1|2": {"statut": "COMBLE", "lignes": 4, "ms": 1_790_000_000_001},
+        "asset_ctx|ETH|1|2": {"statut": "HORS_PORTEE", "lignes": 0, "ms": 1_790_000_000_002},
+        "trades|SOL|1|2": {"statut": "ECHEC", "lignes": 0, "ms": 1_790_000_000_000},
+    }}), encoding="utf-8")
+
+    etat = sc.lire_etat_taches_rattrapage(tmp_path)
+
+    assert etat["taches_total"] == 3
+    assert etat["statuts"] == {"COMBLE": 1, "HORS_PORTEE": 1, "ECHEC": 1}
+    assert etat["derniere_tache"] == "asset_ctx|ETH|1|2"
+    assert etat["processus_confirme"] is False
+    lignes = "\n".join(sc.lignes_etat_taches_rattrapage(etat, 1_790_000_000_003))
+    assert "registre local" in lignes
+    assert "pas une preuve de certification" in lignes
+    assert "COMBLE 1" in lignes and "HORS_PORTEE 1" in lignes
+
+
+def test_suivi_verifie_le_pid_par_chemin_du_script_et_rejette_un_pid_etranger(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    class Processus:
+        def __init__(self, _pid):
+            pass
+
+        def cmdline(self):
+            return ["python.exe", str(tmp_path / "tools" / "rattrapage_complet.py")]
+
+    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(Process=Processus))
+
+    assert sc._processus_rattrapage_vivant(tmp_path, 41248) is True
+    assert sc._processus_rattrapage_vivant(tmp_path / "autre_depot", 41248) is False
+
+
+def test_suivi_ne_montre_pas_audit_termine_si_le_processus_rattrapage_est_vivant():
+    now = 1_790_000_000_000
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": False,
+        "stage": "AUDIT_TERMINE", "updated_ms": now - 5_000_000,
+    }
+    etat_taches = {"processus_confirme": True, "pid": 41248,
+                   "derniere_tache_ms": now - 2_000}
+
+    lignes = sc.lignes_progression_rattrapage(progression, now, etat_taches)
+
+    assert "RATTRAPAGE EN COURS — processus vérifié vivant (PID 41248)" in lignes[0]
+    assert "DERNIER AUDIT DU COFFRE TERMINÉ" not in lignes[0]
+    assert any("Dernier battement de l’audit terminé" in ligne for ligne in lignes)
+    assert not any("Dernier battement : il y a" in ligne for ligne in lignes)
+
+
+def test_rendu_ne_presente_pas_un_ancien_echec_certificateur_comme_le_passage_actuel():
+    now = 1_790_000_000_000
+    ancien_statut = {
+        "stage": "ERREUR INATTENDUE — sortie console indisponible",
+        "termine": True,
+        "code": 1,
+        "updated_ms": now - 6 * 60 * 60 * 1000,
+        "pct": 12.1,
+        "octets_total": 77_070_000_000,
+        "eta_s": 468,
+    }
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1",
+        "active": False,
+        "stage": "AUDIT_TERMINE",
+        "updated_ms": now - 5 * 60 * 60 * 1000,
+        "started_ms": now - 5 * 60 * 60 * 1000,
+        "suite": "SCELLEMENT_DANS_CE_LANCEMENT",
+    }
+    taches = {
+        "processus_confirme": True,
+        "pid": 41248,
+        "taches_total": 10,
+        "statuts": {"COMBLE": 3},
+        "derniere_tache_ms": now - 2_000,
+        "derniere_tache": "asset_ctx|BTC|1|2",
+        "dernier_statut": "COMBLE",
+    }
+
+    out = "\n".join(sc.rendre(
+        ancien_statut,
+        maintenant_ms=now,
+        certificateur_actif=False,
+        rattrapage_progression=progression,
+        rattrapage_taches=taches,
+    ))
+
+    assert "RATTRAPAGE EN COURS — le dernier état Certificateur précède cette passe" in out
+    assert "Dernier état Certificateur (avant cette passe) : ERREUR INATTENDUE" in out
+    assert "TERMINE (code 1)" not in out
+    assert "processus vérifié vivant (PID 41248)" in out
+    assert "pas une preuve de certification SAFE" in out
+    assert "aucune mesure disponible pour l’instant" in out
+    assert "12.1%" not in out and "77.07 Go" not in out and "ETA estimée" not in out
+
+
+def test_lire_etat_taches_rattrapage_invalide_le_cache_apres_nouvelle_ecriture(tmp_path):
+    chemin = tmp_path / "runtime" / "data" / "rattrapage_trous_etat.json"
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text(json.dumps({"taches": {
+        "candle|BTC|1|2": {"statut": "COMBLE", "ms": 1},
+    }}), encoding="utf-8")
+    premiere = sc.lire_etat_taches_rattrapage(tmp_path)
+    chemin.write_text(json.dumps({"taches": {
+        "candle|BTC|1|2": {"statut": "COMBLE", "ms": 1},
+        "candle|ETH|1|2": {"statut": "COMBLE", "ms": 2},
+    }}), encoding="utf-8")
+
+    seconde = sc.lire_etat_taches_rattrapage(tmp_path)
+
+    assert premiere["taches_total"] == 1
+    assert seconde["taches_total"] == 2
+
+
 def test_rendu_tache_rattrapage_affiche_le_processus_et_le_silence_sans_fausse_eta():
     now = 1_790_000_000_000
     progression = {
@@ -158,6 +277,28 @@ def test_rendu_tache_rattrapage_affiche_le_processus_et_le_silence_sans_fausse_e
     assert "SANS SORTIE RÉCENTE" in out
     assert "activité métier non confirmée" in out
     assert "Dernière ligne reçue : il y a 25s" in out
+
+
+def test_rendu_phase_rattrapage_affiche_la_sous_etape_et_la_tache_courante():
+    now = 1_790_000_000_000
+    progression = {
+        "schema": "hypersmart.rattrapage_progression.v1", "active": True,
+        "stage": "RATTRAPAGE_TROUS", "sous_etape": "TACHE_RATTRAPAGE",
+        "updated_ms": now, "started_ms": now - 60_000,
+        "tache": "asset_ctx|BTC", "rang": 7, "total": 20_910,
+        "pid_tache": 41248, "lignes_sortie": 13,
+        "derniere_sortie_ms": now - 2_000,
+        "suite": "SCELLEMENT_DANS_CE_LANCEMENT",
+    }
+
+    out = "\n".join(sc.lignes_progression_rattrapage(progression, now))
+
+    assert "PROCESSUS DE RATTRAPAGE VIVANT — sortie récente" in out
+    assert "asset_ctx|BTC" in out and "7/20 910" in out
+    assert "PID 41248" in out
+    assert "13 ligne(s) reçue(s)" in out
+    assert "Dernière ligne reçue : il y a 2s" in out
+    assert "Suite prévue : le scellement continue" in out
     assert "ETA non calculée" in out
 
 

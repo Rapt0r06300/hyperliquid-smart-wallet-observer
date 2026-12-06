@@ -32,10 +32,8 @@ est la meilleure façon de fabriquer un faux resultat.
 from __future__ import annotations
 
 import bisect
-import hashlib
 import json
-import os
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +50,12 @@ from hl_observer.backtesting.copy_vault_labo_allegement import (
 from hl_observer.backtesting.copy_vault_labo_allegement import (
     alleger_metaordre as _alleger_metaordre,
 )
+from hl_observer.backtesting.copy_vault_labo_serialisation import (
+    _ecrire_jsonl,
+    _empreinte,
+    _flux_jsonl,
+    _lire_jsonl,
+)
 from hl_observer.backtesting.copy_vault_raccords_l2 import raccord_demande, raccorder_les_connexions
 from hl_observer.backtesting.copy_vault_signal_alignment import MAX_BOOK_AGE_MS
 
@@ -66,57 +70,6 @@ FICHIER_CARNETS = "carnets.jsonl"
 #: deviner : deux formats melanges donneraient un corpus dont personne ne connait la composition.
 FORMAT_VERSION = 1
 _MS_PER_UTC_DAY = 86_400_000
-
-
-def _empreinte(chemin: Path) -> str:
-    """L'empreinte d'un fichier, lue par blocs (un ruban peut peser des centaines de Mo)."""
-    h = hashlib.sha256()
-    with open(chemin, "rb") as flux:
-        for bloc in iter(lambda: flux.read(1024 * 1024), b""):
-            h.update(bloc)
-    return h.hexdigest()
-
-
-def _ecrire_jsonl(chemin: Path, lignes: Iterable[Mapping[str, Any]]) -> int:
-    """Ecrit un ruban JSONL et rend le nombre de lignes.
-
-    Ecriture en octets avec un saut de ligne explicite : `Path.write_text` convertirait les fins de
-    ligne sous Windows, et une empreinte calculee ici ne correspondrait plus a celle relue
-    ailleurs. On passe par un fichier temporaire remplace a la fin, pour qu'une interruption ne
-    laisse jamais un ruban tronque passer pour complet.
-    """
-    temporaire = Path(str(chemin) + ".en-cours")
-    compte = 0
-    with open(temporaire, "wb") as flux:
-        for ligne in lignes:
-            flux.write(json.dumps(ligne, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-            flux.write(b"\n")
-            compte += 1
-    os.replace(temporaire, chemin)
-    return compte
-
-
-def _lire_jsonl(chemin: Path) -> list[dict[str, Any]]:
-    """Tout le fichier en memoire. Reserve aux PETITS fichiers (un manifeste)."""
-    with open(chemin, "rb") as flux:
-        return [json.loads(ligne) for ligne in flux if ligne.strip()]
-
-
-def _flux_jsonl(chemin: Path) -> Iterator[dict[str, Any]]:
-    """Les lignes UNE PAR UNE, sans jamais les accumuler.
-
-    C'est la difference entre filtrer et proteger. `_lire_jsonl` materialise la liste entiere
-    AVANT qu'un filtre puisse s'exercer : sur le corpus du 18/11/2026 (4 618 095 metaordres,
-    15,4 Go), un comptage qui ne retenait rien a quand meme fait tomber la RAM libre de 17 a
-    0,8 Go en 90 secondes -- parce que la liste intermediaire, elle, etait bien construite.
-    Un filtre place apres un chargement complet ne protege rien.
-    """
-    with open(chemin, "rb") as flux:
-        for ligne in flux:
-            if ligne.strip():
-                yield json.loads(ligne)
-
-
 
 
 def carnets_utiles(

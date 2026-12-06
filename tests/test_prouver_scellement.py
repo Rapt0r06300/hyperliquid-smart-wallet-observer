@@ -60,6 +60,19 @@ def _deposes(root: Path) -> list[dict]:
     return out
 
 
+def _certificateur(root: Path) -> None:
+    """Ce que fait l'ÉTAPE de scellement du Certificateur pour les lignes absentes versées (5/12/2026, Florent : « tout
+    doit passer par certificateur » : la preuve ne scelle plus elle-même)."""
+    import subprocess
+
+    noms = sorted(x.name for x in (root / P.HISTOIRE).glob("*.jsonl.gz"))
+    if noms:
+        cmd = [sys.executable, str(RACINE / "tools" / "sceller_coffre_local.py"), "--root", str(root)]
+        for n in noms:
+            cmd += ["--nom", n]
+        assert subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False).returncode == 0
+
+
 def test_un_fichier_entierement_au_coffre_est_prouve_sans_rien_verser(tmp_path):
     lignes = [_ligne(i) for i in range(30)]
     _session(tmp_path, lignes)
@@ -78,12 +91,27 @@ def test_seules_les_lignes_absentes_entrent_une_fois_puis_le_fichier_est_scelle(
     _session(tmp_path, lignes)
     _coffre(tmp_path, lignes[:20])                                          # 10 lignes jamais scellées
     assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert len(_deposes(tmp_path)) == 20                                    # la preuve prépare, elle ne scelle pas
+    _certificateur(tmp_path)
     deposes = _deposes(tmp_path)
     assert sorted(x["ts_ms"] for x in deposes) == sorted(x["ts_ms"] for x in lignes)   # 30, aucune en double
     assert sum(1 for x in deposes if x.get("prouve_absent_du_coffre")) == 10
     assert R.recenser(tmp_path)["cent_pour_cent_parcours"]
     assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0          # rien de plus au 2e passage
+    _certificateur(tmp_path)
     assert len(_deposes(tmp_path)) == 30
+
+
+def test_la_preuve_ne_scelle_jamais_elle_meme(tmp_path, monkeypatch):
+    """5/12/2026, Florent : « tout doit passer par certificateur »."""
+    import subprocess
+
+    lignes = [_ligne(i) for i in range(30)]
+    _session(tmp_path, lignes)
+    _coffre(tmp_path, lignes[:20])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("la preuve a lancé un scellement"))
+    assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert len(list((tmp_path / P.HISTOIRE).glob("*.jsonl.gz"))) == 1 and len(_deposes(tmp_path)) == 20
 
 
 def test_une_preuve_ne_vaut_que_pour_le_contenu_prouve(tmp_path):

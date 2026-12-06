@@ -51,6 +51,19 @@ SUIVIS = (
     ("portage PURR en avant", FM / "portage_elargi" / "SUIVI_PISTES_EN_AVANT_2026-12-01-PURR.json", _pistes_en_avant),
 )
 
+# These reports belong to Carry, HLP deposit, or research-only portfolio tracks.
+# Their source files remain archived, but the official Copy-Vault daily view must
+# not read or present their measurements as active economic evidence.
+SUIVIS_HORS_SCOPE = frozenset({
+    "compte PAPER V2",
+    "portage couvert",
+    "portage entre places, fixe",
+    "volume 4 h (recherche)",
+    "portage juge hors echantillon",
+    "pistes de portage en avant",
+    "portage PURR en avant",
+})
+
 
 def _jour(ts) -> str | None:
     return dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).strftime("%Y-%m-%d %H:%M") if isinstance(ts, (int, float)) else None
@@ -60,6 +73,10 @@ def tableau(root: Path, now: float | None = None, suivis=SUIVIS) -> list[dict]:
     t = time.time() if now is None else now
     lignes = []
     for nom, chemin, extraire in suivis:
+        if nom in SUIVIS_HORS_SCOPE:
+            lignes.append({"suivi": nom, "verdict": "DISABLED_BY_SCOPE", "calcule_le": None,
+                           "donnees_jusqu_au": None, "famille": "non Copy-Vault"})
+            continue
         p = root / chemin
         if not p.is_file():
             lignes.append({"suivi": nom, "verdict": "ABSENT", "calcule_le": None, "donnees_jusqu_au": None})

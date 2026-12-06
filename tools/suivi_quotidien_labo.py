@@ -2,8 +2,8 @@ r"""Passage quotidien LEGER du labo (29/11/2026). PAPER, lecture seule ; moins d
 
 Ce que le labo complet ne peut plus faire a cote des collecteurs (ses etudes prennent ~9 Go), ce passage le fait en
 quelques minutes : (1) recompter les journees observees en direct, pour que l'ecran de suivi dise ou en est la
-collecte ; (2) faire avancer le suivi PAPER des strategies gelees des facteurs de marche (jours posterieurs au gel).
-(3) mesurer ce qu'a rapporte, depuis son gel, un depot egal dans les vaults retenus par la regle de selection.
+collecte ; (2) actualiser les controles et suivis Copy-Vault admissibles ; (3) mesurer les vaults retenus par la regle
+de selection. Les anciennes pistes HLP, carry et recherche-only restent archivees mais ne sont pas executees ici.
 Il n'ouvre JAMAIS le hors-echantillon, ne promeut rien et ne touche a aucun collecteur.
 """
 from __future__ import annotations
@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
+
+from hl_observer.strategies.active_scope import require_active_strategy, strategy_can_materialize  # noqa: E402
 
 
 MARQUEUR = Path("runtime") / "reports" / "copy_vault_quant_lab" / "SUIVI_QUOTIDIEN_DERNIER.json"
@@ -74,6 +76,7 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
     if libre < memoire_min_go:
         bilan["etapes"]["tout"] = f"REPORTE : {libre:.1f} Go libres, il en faut {memoire_min_go} (les collecteurs passent avant)"
         return bilan
+    require_active_strategy("copy_vault")
     bilan["etapes"]["jours_observes"] = "code " + str(C.main(["--root", str(root), "--memoire-min-go", str(memoire_min_go)]))
     gels = sorted((root / T.RAPPORTS).glob("PROTOCOLE_GELE*.json"))
     gels = [g for g in gels if g.name.count(".") == 1]                 # les gels perimes gardent un second point
@@ -94,26 +97,27 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
         s = L.suivre(root, ecrire=True)
         bilan["etapes"]["suivi_listings"] = (f"{s['listings_depuis_le_gel']} listing(s) depuis le gel, "
                                              f"{s['evenements_termines']} termine(s), net moyen {s['net_moyen_pct']} %")
-    import facteurs_marche_4h as Q
+    bilan["etapes"]["suivi_4h"] = "DISABLED_BY_SCOPE: piste de recherche hors Copy-Vault"
+    if strategy_can_materialize("carry"):
+        import portage_couvert_suivi as PC
 
-    if (root / T.RAPPORTS / "ECHELLE_4H_GEL.json").exists():          # cellule candidate a l'echelle 4 heures
-        s = Q.suivre(root, ecrire=True)
-        bilan["etapes"]["suivi_4h"] = (f"{s['jours_de_suivi']} j de suivi, net {s['net_bps_par_jour']} bps/jour "
-                                       f"(attendu {s['attendu_bps_par_jour']})")
-    import portage_couvert_suivi as PC
+        if (root / PC.GEL).exists():
+            s = PC.suivre(root, ecrire=True)
+            bilan["etapes"]["suivi_portage"] = f"{s['etat']} ; net {s.get('net_pct_du_capital')} % du capital"
+    else:
+        bilan["etapes"]["suivi_portage"] = "DISABLED_BY_SCOPE: carry"
+    if strategy_can_materialize("carry"):
+        import portage_entre_places_fixe as PF
 
-    if (root / PC.GEL).exists():                                      # portage couvert : vrais prix des deux jambes
-        s = PC.suivre(root, ecrire=True)
-        bilan["etapes"]["suivi_portage"] = f"{s['etat']} ; net {s.get('net_pct_du_capital')} % du capital"
-    import portage_entre_places_fixe as PF
-
-    if (root / PF.GEL).exists():                                      # 30/11 : ecart de funding entre places, position fixe
-        try:
-            s = PF.suivre(root, ecrire=True)
-            bilan["etapes"]["suivi_portage_entre_places"] = (f"{s['heures_suivies']} h suivies, net {s['net_bps_du_notionnel']} bps "
-                                                             f"du notionnel (frais d'entree et de sortie compris)")
-        except (OSError, KeyError, ValueError) as exc:
-            bilan["etapes"]["suivi_portage_entre_places"] = f"ECHEC {type(exc).__name__}"
+        if (root / PF.GEL).exists():
+            try:
+                s = PF.suivre(root, ecrire=True)
+                bilan["etapes"]["suivi_portage_entre_places"] = (f"{s['heures_suivies']} h suivies, net {s['net_bps_du_notionnel']} bps "
+                                                                 f"du notionnel (frais d'entree et de sortie compris)")
+            except (OSError, KeyError, ValueError) as exc:
+                bilan["etapes"]["suivi_portage_entre_places"] = f"ECHEC {type(exc).__name__}"
+    else:
+        bilan["etapes"]["suivi_portage_entre_places"] = "DISABLED_BY_SCOPE: carry"
     import puissance_du_moteur as PM
 
     try:                                                              # « Labo » 30 : puissance a cote du dernier rapport du moteur
@@ -130,11 +134,7 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
                                       ", ".join(f"{k} {v}" for k, v in sorted(ce["total"].items())) or "aucune")
     except OSError as exc:
         bilan["etapes"]["erreurs"] = f"ECHEC {type(exc).__name__}"
-    import compte_paper_unique as CU
-
-    e = CU.mettre_a_jour(root)                                        # le chiffre unique : PnL du bot depuis le gel
-    bilan["etapes"]["compte_paper_unique"] = (f"PnL {e['pnl_usdc']} USDC sur {e['capital_usdc']:.0f} ({e['jours_depuis_le_gel']} j) ; "
-                                              f"30 jours : {e['pnl_30_jours_usdc']} ; non mesurees : {e['pistes_non_mesurees']}")
+    bilan["etapes"]["compte_paper_unique"] = "DISABLED_BY_SCOPE: ancien compte multi-famille HLP/portage ; aucune mise a jour ni ecriture"
     import habilete_des_leaders as HL
 
     if (root / HL.GEL).exists():                                      # leaders geles le 29/11 : test en avant, jours d'apres seulement
@@ -149,14 +149,7 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
         bilan["etapes"]["paper_direct"] = " ; ".join(dp["pourquoi_aucun_trade"])[:300]
     except OSError as exc:
         bilan["etapes"]["paper_direct"] = f"ECHEC {type(exc).__name__}"
-    import verifier_prix_paper as VP
-
-    try:                                                              # « Survie » 26 : prix d'entree PAPER contre notre carnet
-        vp = VP.mesurer(root, ecrire=True)
-        etats = [x["etat"] for x in vp["portage_couvert_jambe_contrat"].values()]
-        bilan["etapes"]["prix_paper"] = ", ".join(f"{e} x{etats.count(e)}" for e in sorted(set(etats)))
-    except (OSError, ValueError, KeyError) as exc:
-        bilan["etapes"]["prix_paper"] = f"ECHEC {type(exc).__name__}"
+    bilan["etapes"]["prix_paper"] = "DISABLED_BY_SCOPE: controle de prix attache au portage historique"
     import listes_publiques_hl as LP
 
     try:                                                              # idees 35 et 68 (accord du 30/11) : listes publiques
@@ -168,14 +161,17 @@ def passage(root: Path, *, memoire_min_go: float = 2.0) -> dict:
         bilan["etapes"]["listes_publiques"] = msg
     except (OSError, ValueError, KeyError) as exc:
         bilan["etapes"]["listes_publiques"] = f"ECHEC {type(exc).__name__}"
-    import portage_suivi_en_avant as PA
+    if strategy_can_materialize("carry"):
+        import portage_suivi_en_avant as PA
 
-    if PA.captures(root):                                             # 1/12 : lots de pistes (DRV, NVDA, PURR), juges EN AVANT
-        try:
-            s = PA.suivre_tout(root, ecrire=True)
-            bilan["etapes"]["suivi_pistes_en_avant"] = PA.resume_tout(s)
-        except (OSError, KeyError, ValueError) as exc:
-            bilan["etapes"]["suivi_pistes_en_avant"] = f"ECHEC {type(exc).__name__}"
+        if PA.captures(root):
+            try:
+                s = PA.suivre_tout(root, ecrire=True)
+                bilan["etapes"]["suivi_pistes_en_avant"] = PA.resume_tout(s)
+            except (OSError, KeyError, ValueError) as exc:
+                bilan["etapes"]["suivi_pistes_en_avant"] = f"ECHEC {type(exc).__name__}"
+    else:
+        bilan["etapes"]["suivi_pistes_en_avant"] = "DISABLED_BY_SCOPE: carry"
     import verdicts_du_jour as VJ
 
     try:                                                              # « Labo » 34 : chaque verdict vivant, avec sa date

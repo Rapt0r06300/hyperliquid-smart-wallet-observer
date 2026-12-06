@@ -26,6 +26,48 @@ from hl_observer.ops import remplacement_patient
 ROOT = Path(__file__).resolve().parents[1]
 COFFRE = Path("runtime") / "coffre_certifie"
 CATALOGUE = COFFRE / "CATALOGUE_LABO.json"
+#: 5/12/2026, Florent : « remplir le coffre fort de données compressées sans pertes et facilement lisibles pour l'IA et
+#: pour le labo ». La même carte que CATALOGUE_LABO.json, en clair : une IA ou une personne sait en une lecture ce que
+#: contient le coffre, depuis quand, combien, où, et par quel lecteur passer. Réécrite à chaque passage (étape 4).
+LISEZ_MOI = COFFRE / "LISEZ_MOI_DU_COFFRE.md"
+
+
+def _nombre(n: object) -> str:
+    try:
+        return f"{int(n):,}".replace(",", " ")
+    except (TypeError, ValueError):
+        return "?"
+
+
+def rendre_lisez_moi(catalogue: dict) -> str:
+    """La carte du coffre en Markdown, tirée du catalogue (aucune autre source : elle ne peut pas le contredire)."""
+    import time as _t
+
+    quand = _t.strftime("%d/%m/%Y %H:%M", _t.localtime(int(catalogue.get("genere_ms") or 0) / 1000))
+    lignes = ["# Coffre-fort des données : ce qu'il contient et comment le lire", "",
+         f"Écrit par le Certificateur à chaque passage (étape 4, catalogue du labo), le {quand}. Source : "
+         f"`{CATALOGUE.as_posix()}` (même contenu, en JSON). Les preuves d'intégrité (SHA-256) sont dans les index du "
+         "coffre, pas ici.", "",
+         "## Comment lire une donnée", "",
+         "- Tout fichier du coffre est compressé SANS PERTE (gzip `.jsonl.gz` ou zstd `.jsonl.zst`), une ligne JSON par "
+         "enregistrement. Toujours l'ouvrir par la porte commune : "
+         "`from hl_observer.datasets.flux_compresse import ouvrir_lecture` puis "
+         "`with ouvrir_lecture(chemin, \"rt\", encoding=\"utf-8\") as f: for ligne in f: ...`.",
+         "- Chaque famille indique son LECTEUR : passer par lui plutôt que relire les fichiers à sa façon.",
+         "- Le labo ne fait que LIRE le coffre ; tout ce qui y entre passe par le Certificateur.", "",
+         "## Règles", ""]
+    lignes += [f"- {r}" for r in catalogue.get("regles") or []]
+    lignes += ["", "## Volume par tiroir", "", "| Tiroir / origine | Familles | Taille |", "|---|---:|---:|"]
+    for nom, t in sorted((catalogue.get("par_tiroir") or {}).items()):
+        lignes.append(f"| {nom} | {t.get('familles', '?')} | {int(t.get('octets') or 0) / 1e9:.2f} Go |")
+    lignes += ["", "## Familles", "",
+          "| Famille | Tiroir | Origine | Du | Au | Lignes | Taille | Où | Lecteur |", "|---|---|---|---|---|---:|---:|---|---|"]
+    for e in sorted(catalogue.get("familles") or [], key=lambda x: (str(x.get("tiroir")), str(x.get("famille")))):
+        cellules = [e.get("famille"), e.get("tiroir"), e.get("origine"), e.get("premier_jour") or "?",
+                    e.get("dernier_jour") or "?", _nombre(e.get("lignes")), f"{int(e.get('octets') or 0) / 1e9:.2f} Go",
+                    f"`{e.get('ou')}`" if e.get("ou") else "?", e.get("lecteur") or "?"]
+        lignes.append("| " + " | ".join(str(c).replace("|", "/").replace(chr(10), " ") for c in cellules) + " |")
+    return chr(10).join(lignes) + chr(10)
 SCHEMA = "hypersmart.catalogue_labo.v1"
 REGLES = [
     "Origine ALINA = enregistre par nos collecteurs ; origine EXTERNE = source externe validee a part, JAMAIS SAFE, "
@@ -185,9 +227,15 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.root)
     catalogue = construire(root)
     _ecrire_atomique(root / CATALOGUE, catalogue)
+    carte = root / LISEZ_MOI
+    carte.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = carte.with_name(carte.name + ".tmp")
+    provisoire.write_text(rendre_lisez_moi(catalogue), encoding="utf-8", newline=chr(10))
+    provisoire.replace(carte)
     inscrit = inscrire_tiroir_externe(root)
     derives = inscrire_tiroir_derives(root)
     print(f"CATALOGUE DU LABO : {len(catalogue['familles'])} famille(s) -> {CATALOGUE}", flush=True)
+    print(f"   carte en clair pour l'IA et le labo : {LISEZ_MOI}", flush=True)
     for tiroir, t in sorted(catalogue["par_tiroir"].items()):
         print(f"   {tiroir:30s} {t['familles']:4d} famille(s) {t['octets'] / 1e9:9.2f} Go", flush=True)
     print(f"   tiroir EXTERNE dans COFFRE_INDEX.json : {'inscrit' if inscrit else 'rien a inscrire'}", flush=True)

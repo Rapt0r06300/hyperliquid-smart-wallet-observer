@@ -85,6 +85,9 @@ OVERSIZE_HISTORICAL_CEILINGS = {
     "market_data/live_l2_service.py": 865,
     "datasets/v2_pipeline.py": 892,
     "hyperliquid/rest_info_client.py": 875,
+    # 2026-12-05 : 806 -> 805. Ce module dépassait déjà le seuil à HEAD; la sortie Markdown
+    # vient d'être extraite dans lois_mesurees_render.py. Plafond abaissé sous HEAD, jamais relevé.
+    "research/lois_mesurees.py": 805,
 }
 
 
@@ -105,8 +108,8 @@ def test_pas_de_nouveau_doublon_de_nom():
     # creates a false collision, unlike two unrelated cost_model.py modules.
     collisions = {k: v for k, v in by.items() if len(v) > 1}
     assert len(collisions) <= MAX_STEMS_EN_COLLISION, (
-        "nouveau doublon de nom introduit (%d > %d) : %s"
-        % (len(collisions), MAX_STEMS_EN_COLLISION, sorted(collisions)[:5]))
+        f"nouveau doublon de nom introduit ({len(collisions)} > {MAX_STEMS_EN_COLLISION}) : "
+        f"{sorted(collisions)[:5]}")
 
 
 def test_pas_de_nouvel_orphelin():
@@ -115,8 +118,8 @@ def test_pas_de_nouvel_orphelin():
     orphelins = sorted(r["cat"]["ORPHELIN"])
     n = len(orphelins)
     assert n <= MAX_ORPHELINS, (
-        "nouveaux orphelins (%d > %d). Liste complète pour corriger le câblage au lieu de relever le plafond :\n- %s"
-        % (n, MAX_ORPHELINS, "\n- ".join(orphelins))
+        f"nouveaux orphelins ({n} > {MAX_ORPHELINS}). Liste complète pour corriger le câblage au lieu "
+        f"de relever le plafond :\n- {chr(10).join(orphelins)}"
     )
 
 
@@ -136,5 +139,5 @@ def test_pas_de_nouveau_fichier_geant():
             trop_gros.append((rel, n, cap))
     assert not trop_gros, (
         "fichier nouveau > 800 lignes ou dette historique agrandie "
-        "(module, lignes, plafond existant): %s" % trop_gros
+        f"(module, lignes, plafond existant): {trop_gros}"
     )

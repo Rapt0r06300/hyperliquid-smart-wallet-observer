@@ -1,6 +1,7 @@
 """Compact, local-only resume context for Codex Discovery V3.2."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -21,6 +22,20 @@ DEFAULT_LEDGER = Path("runtime/codex_research/HYPOTHESIS_LEDGER.jsonl")
 DEFAULT_PROCESS_MEMORY = Path("runtime/codex_research/PROCESS_MEMORY.jsonl")
 HISTORICAL_PROCESS_MEMORY = Path("docs/quant/HISTORICAL_EXPERIMENT_MEMORY.jsonl")
 SEMANTIC_STATUS = Path("runtime/codex_research/SEMANTIC_DISCOVERY_STATUS.json")
+SEMANTIC_SHORTLIST = Path("runtime/codex_research/SEMANTIC_SHORTLIST.json")
+DEFAULT_SEMANTIC_CATALOG = Path(
+    ".agents/skills/alina-quant-research/references/semantic-catalog-v32.json"
+)
+SEMANTIC_CODE_INPUTS = {
+    "semantic_engine": Path("src/hl_observer/research/semantic_discovery.py"),
+    "semantic_cli": Path("tools/codex_semantic_discovery.py"),
+    "active_scope": Path("src/hl_observer/strategies/active_scope.py"),
+    "hypothesis_ledger_code": Path("src/hl_observer/research/hypothesis_ledger.py"),
+    "process_memory_code": Path("src/hl_observer/research/process_memory.py"),
+    "research_context_code": Path("src/hl_observer/research/research_context.py"),
+}
+SEMANTIC_REQUIRED_SOURCE_INPUTS = frozenset({"catalog", *SEMANTIC_CODE_INPUTS})
+_FINGERPRINT_CHUNK_BYTES = 1024 * 1024
 _DATA_HINTS = (
     "data/bbo_synchro.jsonl",
     "runtime/data/bbo_synchro.jsonl",
@@ -39,6 +54,70 @@ _BBO_HINTS = frozenset(
     }
 )
 _BBO_MAX_AGE_SECONDS = 300.0
+
+
+def semantic_input_paths(
+    repo_root: str | Path,
+    *,
+    catalog_path: str | Path | None = None,
+    ledger_path: str | Path | None = None,
+    process_memory_path: str | Path | None = None,
+    historical_process_memory_path: str | Path | None = None,
+) -> dict[str, Path]:
+    """Return every data and code input that can change semantic discovery."""
+    root = Path(repo_root).resolve()
+
+    def resolve(value: str | Path | None, default: Path) -> Path:
+        candidate = Path(value) if value is not None else default
+        return candidate if candidate.is_absolute() else root / candidate
+
+    inputs = {
+        "catalog": resolve(catalog_path, DEFAULT_SEMANTIC_CATALOG),
+        "hypothesis_ledger": resolve(ledger_path, DEFAULT_LEDGER),
+        "runtime_process_memory": resolve(process_memory_path, DEFAULT_PROCESS_MEMORY),
+        "historical_process_memory": resolve(
+            historical_process_memory_path, HISTORICAL_PROCESS_MEMORY
+        ),
+    }
+    inputs.update({name: root / path for name, path in SEMANTIC_CODE_INPUTS.items()})
+    return inputs
+
+
+def fingerprint_semantic_inputs(
+    repo_root: str | Path, inputs: dict[str, Path]
+) -> dict[str, dict[str, int | str | None]]:
+    """Hash the exact, bounded set of source and data files used by discovery."""
+    root = Path(repo_root).resolve()
+    fingerprints: dict[str, dict[str, int | str | None]] = {}
+    for name, path in inputs.items():
+        resolved = path.resolve()
+        try:
+            display_path = resolved.relative_to(root).as_posix()
+        except ValueError:
+            display_path = f"external/{resolved.name}"
+
+        digest = hashlib.sha256()
+        size_bytes = 0
+        try:
+            with resolved.open("rb") as handle:
+                while chunk := handle.read(_FINGERPRINT_CHUNK_BYTES):
+                    digest.update(chunk)
+                    size_bytes += len(chunk)
+        except FileNotFoundError:
+            fingerprints[name] = {
+                "path": display_path,
+                "status": "MISSING",
+                "size_bytes": None,
+                "sha256": None,
+            }
+            continue
+        fingerprints[name] = {
+            "path": display_path,
+            "status": "VERIFIED",
+            "size_bytes": size_bytes,
+            "sha256": digest.hexdigest(),
+        }
+    return fingerprints
 
 
 def _git_dir(repo_root: Path) -> Path | None:
@@ -135,11 +214,21 @@ def _next_actions(status: dict[str, Any]) -> list[str]:
     return ["continue_v31_controller", "generate_semantic_shortlist"]
 
 
-def _semantic_status(repo_root: Path, family: str, head: str) -> dict[str, Any]:
+def _semantic_status(
+    repo_root: Path,
+    family: str,
+    head: str,
+    *,
+    ledger_path: Path | None = None,
+    process_memory_path: Path | None = None,
+) -> dict[str, Any]:
     path = repo_root / SEMANTIC_STATUS
     empty = {
         "available": False,
         "family": family,
+        "data_availability_status": "UNKNOWN",
+        "physical_data_verified": False,
+        "certifying": False,
         "generated": 0,
         "shortlisted": 0,
         "filtered_before_llm": 0,
@@ -160,6 +249,58 @@ def _semantic_status(repo_root: Path, family: str, head: str) -> dict[str, Any]:
     family_payload = payload["families"].get(family)
     if not isinstance(family_payload, dict) or family_payload.get("family") != family:
         return empty
+    # A valid hypothesis shortlist is not evidence that its required market
+    # data exists, is physically present, or has passed certification.
+    if (
+        family_payload.get("data_availability_status") != "NOT_CHECKED"
+        or family_payload.get("physical_data_verified") is not False
+        or family_payload.get("certifying") is not False
+    ):
+        return empty
+
+    try:
+        expected_inputs = fingerprint_semantic_inputs(
+            repo_root,
+            semantic_input_paths(
+                repo_root,
+                ledger_path=ledger_path,
+                process_memory_path=process_memory_path,
+            ),
+        )
+    except OSError:
+        return empty
+    recorded_inputs = family_payload.get("source_inputs")
+    if not isinstance(recorded_inputs, dict) or recorded_inputs != expected_inputs:
+        return empty
+    if any(
+        expected_inputs[name]["status"] != "VERIFIED"
+        for name in SEMANTIC_REQUIRED_SOURCE_INPUTS
+    ):
+        return empty
+    output = family_payload.get("shortlist_output")
+    if not isinstance(output, dict) or output.get("status") != "VERIFIED":
+        return empty
+    output_path = output.get("path")
+    if not isinstance(output_path, str) or output_path.startswith("external/"):
+        return empty
+    resolved_output = (repo_root / output_path).resolve()
+    try:
+        relative_output = resolved_output.relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        return empty
+    try:
+        current_output = fingerprint_semantic_inputs(
+            repo_root, {"shortlist": resolved_output}
+        )["shortlist"]
+    except OSError:
+        return empty
+    if (
+        output != current_output
+        or output.get("path") != relative_output
+        or type(output.get("size_bytes")) is not int
+        or output["size_bytes"] <= 0
+    ):
+        return empty
 
     values: dict[str, int] = {}
     for key in ("generated", "shortlisted", "filtered_before_llm"):
@@ -167,7 +308,16 @@ def _semantic_status(repo_root: Path, family: str, head: str) -> dict[str, Any]:
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             return empty
         values[key] = value
-    return {"available": True, "family": family, **values}
+    return {
+        "available": True,
+        "family": family,
+        "source_inputs_verified": True,
+        "shortlist_path": relative_output,
+        "data_availability_status": "NOT_CHECKED",
+        "physical_data_verified": False,
+        "certifying": False,
+        **values,
+    }
 
 
 def _last_nonblank_json_object(path: Path) -> bool:
@@ -242,7 +392,13 @@ def build_research_context(
     rejected = all_status["stage_counts"].get("REJECTED", 0)
     blocked = all_status["stage_counts"].get("BLOCKED", 0)
     head = _read_head(root)
-    semantic = _semantic_status(root, selected_family, head)
+    semantic = _semantic_status(
+        root,
+        selected_family,
+        head,
+        ledger_path=ledger_target,
+        process_memory_path=process_target,
+    )
 
     return {
         "schema_version": 1,

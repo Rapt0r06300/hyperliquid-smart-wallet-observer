@@ -7,6 +7,7 @@ le ledger reconstruit au snapshot courant (`coherent` calculé, JAMAIS codé Tru
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -40,6 +41,8 @@ class PortefeuilleGlobal:
         self.positions = st.get("positions", {})             # PERSISTANTES : reprises telles quelles après crash
         self._marks = st.get("marks", {})
         self.turnover = st.get("turnover", 0.0)
+        self._basis_unverified: set[str] = set()
+        self._restaurer_quantites_legacy()
 
     # ── persistance ──
     def _charger(self) -> dict:
@@ -47,6 +50,96 @@ class PortefeuilleGlobal:
             return json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+
+    def _restaurer_quantites_legacy(self) -> None:
+        """Recover exact open units for old snapshots from their append-only event ledger."""
+        legacy_ids = {
+            str(position_id)
+            for position_id, position in self.positions.items()
+            if not _position_basis_valid(position)
+        }
+        if not legacy_ids:
+            return
+        if not self.ledger_path.is_file():
+            self._basis_unverified = legacy_ids
+            return
+
+        rebuilt: dict[str, dict] = {}
+        closed_ids: set[str] = set()
+        try:
+            with self.ledger_path.open("r", encoding="utf-8") as ledger_file:
+                for line in ledger_file:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise ValueError("portfolio ledger row is not an object")
+                    position_id = str(event.get("position_id") or "")
+                    if position_id not in legacy_ids:
+                        continue
+                    event_type = event.get("type")
+                    if event_type in {"OPEN", "ADD"}:
+                        notional = _positive_finite(event.get("notional"))
+                        price = _positive_finite(event.get("prix"))
+                        coin = str(event.get("coin") or "")
+                        sens = event.get("sens")
+                        if notional is None or price is None or not coin or type(sens) is not int:
+                            raise ValueError("portfolio ledger entry cannot prove cost basis")
+                        quantity = notional / price
+                        if not math.isfinite(quantity) or quantity <= 0.0:
+                            raise ValueError("portfolio ledger quantity is invalid")
+                        if event_type == "OPEN":
+                            rebuilt[position_id] = {
+                                "basis": notional,
+                                "quantity": quantity,
+                                "coin": coin,
+                                "sens": sens,
+                            }
+                            closed_ids.discard(position_id)
+                        else:
+                            current = rebuilt.get(position_id)
+                            if current is None or current["coin"] != coin or current["sens"] != sens:
+                                raise ValueError("portfolio ADD has no matching open position")
+                            current["basis"] += notional
+                            current["quantity"] += quantity
+                    elif event_type in {"REDUCE", "CLOSE"}:
+                        current = rebuilt.get(position_id)
+                        notional = _positive_finite(event.get("notional"))
+                        if current is None or notional is None or notional > current["basis"] + 1e-8:
+                            raise ValueError("portfolio reduction cannot be reconciled")
+                        fraction = min(1.0, notional / current["basis"])
+                        current["basis"] = max(0.0, current["basis"] - notional)
+                        current["quantity"] *= 1.0 - fraction
+                        if event_type == "CLOSE" or current["basis"] <= 1e-8:
+                            rebuilt.pop(position_id, None)
+                            closed_ids.add(position_id)
+                    else:
+                        raise ValueError("unknown portfolio event prevents basis recovery")
+        except (OSError, UnicodeError, ValueError, TypeError, json.JSONDecodeError):
+            self._basis_unverified = legacy_ids
+            return
+
+        for position_id in legacy_ids:
+            position = self.positions[position_id]
+            recovered = rebuilt.get(position_id)
+            expected_basis = _positive_finite(position.get("notional"))
+            raw_basis = _finite_number(position.get("notional"))
+            if recovered is None and raw_basis == 0.0 and position_id in closed_ids:
+                self.positions.pop(position_id, None)
+                continue
+            if (
+                recovered is None
+                or expected_basis is None
+                or abs(recovered["basis"] - expected_basis) > max(1e-7, expected_basis * 1e-9)
+                or recovered["coin"] != position.get("coin")
+                or recovered["sens"] != position.get("sens")
+                or not math.isfinite(recovered["quantity"])
+                or recovered["quantity"] <= 0.0
+            ):
+                self._basis_unverified.add(position_id)
+                continue
+            position["quantity"] = recovered["quantity"]
+            position["entry_px"] = recovered["basis"] / recovered["quantity"]
 
     def _sauver(self):
         tmp = self.state_path.with_suffix(".json.tmp")
@@ -74,8 +167,12 @@ class PortefeuilleGlobal:
     # ── cycle de vie ──
     def ouvrir(self, position_id: str, *, coin: str, sens: int, notional: float, prix: float,
                ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+        if self._basis_unverified:
+            return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         if position_id in self.positions:
             return {"refus": "POSITION_EXISTE"}
+        if _positive_finite(notional) is None or _positive_finite(prix) is None:
+            return {"refus": "TAILLE_OU_PRIX_INVALIDE"}
         marge = self._marge(notional); cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:                  # capital PARTAGÉ : concurrence réelle
             return {"refus": "CAPITAL_INSUFFISANT", "cash": round(self.cash, 4)}
@@ -83,40 +180,62 @@ class PortefeuilleGlobal:
             return {"refus": "LIMITE_CONCENTRATION_COIN", "coin": coin}
         self.cash -= (marge + cout); self.realized -= cout; self.frais_cumules += cout; self.turnover += abs(notional)
         self.positions[position_id] = {"position_id": position_id, "coin": coin, "sens": int(sens),
-                                       "notional": float(notional), "entry_px": float(prix)}
+                                       "notional": float(notional), "entry_px": float(prix),
+                                       "quantity": float(notional) / float(prix)}
         self._marks[coin] = float(prix)
         return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix, cout_usd=cout, ts_ms=ts_ms)
 
     def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+        if self._basis_unverified:
+            return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         p = self.positions.get(position_id)
         if not p:
             return {"refus": "POSITION_ABSENTE"}
+        if _positive_finite(notional) is None or _positive_finite(prix) is None:
+            return {"refus": "TAILLE_OU_PRIX_INVALIDE"}
         marge = self._marge(notional); cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:
             return {"refus": "CAPITAL_INSUFFISANT"}
+        quantite_ajoutee = float(notional) / float(prix)
         tot = p["notional"] + notional
-        p["entry_px"] = (p["entry_px"] * p["notional"] + prix * notional) / tot if tot else prix
+        p["quantity"] = float(p["quantity"]) + quantite_ajoutee
+        p["entry_px"] = tot / p["quantity"] if p["quantity"] else prix
         p["notional"] = tot
         self.cash -= (marge + cout); self.realized -= cout; self.frais_cumules += cout; self.turnover += abs(notional)
         self._marks[p["coin"]] = float(prix)
         return self._evt("ADD", position_id, coin=p["coin"], sens=p["sens"], notional=notional, prix=prix, cout_usd=cout, ts_ms=ts_ms)
 
     def _pnl(self, p, prix, notional):
-        return 0.0 if p["entry_px"] <= 0 else p["sens"] * (prix - p["entry_px"]) / p["entry_px"] * notional
+        entry_px = float(p["entry_px"])
+        base_notional = float(p["notional"])
+        quantity = float(p["quantity"])
+        if not all(math.isfinite(value) for value in (entry_px, base_notional, quantity, prix, notional)):
+            raise RuntimeError("COST_BASIS_NON_FINITE")
+        if base_notional == 0.0 and quantity == 0.0 and float(notional) == 0.0:
+            return 0.0
+        if entry_px <= 0.0 or base_notional <= 0.0 or quantity <= 0.0:
+            raise RuntimeError("COST_BASIS_UNVERIFIED")
+        fraction = float(notional) / base_notional
+        return int(p["sens"]) * (float(prix) - entry_px) * quantity * fraction
 
     def reduire(self, position_id: str, *, fraction: float, prix: float, ts_ms: float = 0.0, couts: dict | None = None) -> dict:
+        if self._basis_unverified:
+            return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         p = self.positions.get(position_id)
         if not p:
             return {"refus": "POSITION_ABSENTE"}
         fraction = max(0.0, min(1.0, float(fraction)))
         nr = p["notional"] * fraction
+        quantity_reduite = float(p["quantity"]) * fraction
         pnl = self._pnl(p, prix, nr); cout = _cost_usd(nr, couts); ml = self._marge(nr)
         self.cash += ml + pnl - cout; self.realized += pnl - cout; self.frais_cumules += cout; self.turnover += abs(nr)
-        p["notional"] -= nr; self._marks[p["coin"]] = float(prix)
+        p["notional"] -= nr; p["quantity"] = max(0.0, float(p["quantity"]) - quantity_reduite)
+        self._marks[p["coin"]] = float(prix)
         t = "CLOSE" if p["notional"] <= 1e-9 else "REDUCE"
-        evt = self._evt(t, position_id, coin=p["coin"], sens=p["sens"], notional=nr, prix=prix, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
-        if p["notional"] <= 1e-9:
+        close_position = p["notional"] <= 1e-9
+        if close_position:
             self.positions.pop(position_id, None)
+        evt = self._evt(t, position_id, coin=p["coin"], sens=p["sens"], notional=nr, prix=prix, cout_usd=cout, pnl_usd=pnl, ts_ms=ts_ms)
         return evt
 
     def fermer(self, position_id: str, *, prix: float, ts_ms: float = 0.0, couts: dict | None = None) -> dict:
@@ -138,6 +257,8 @@ class PortefeuilleGlobal:
         self._sauver()
 
     def pnl_latent(self) -> float:
+        if self._basis_unverified:
+            raise RuntimeError("COST_BASIS_UNVERIFIED: " + ", ".join(sorted(self._basis_unverified)))
         return sum(self._pnl(p, self._marks.get(p["coin"], p["entry_px"]), p["notional"]) for p in self.positions.values())
 
     def equity(self) -> float:
@@ -173,16 +294,64 @@ class PortefeuilleGlobal:
                         cash -= (m + cout); realized -= cout; marge += m; n[t] += 1
                     elif t in ("REDUCE", "CLOSE"):
                         cash += (m + pnl - cout); realized += pnl - cout; marge = max(0.0, marge - m); n[t] += 1
-        coherent = abs(cash - self.cash) < 1e-4 and abs(realized - self.realized) < 1e-4
-        roi_total = (self.equity() - self.capital_initial) / self.capital_initial * 100.0 if self.capital_initial else None
+        basis_verified = not self._basis_unverified
+        current_equity = None
+        latent = None
+        if basis_verified:
+            try:
+                latent = self.pnl_latent()
+                current_equity = self.cash + self.marge_engagee() + latent
+            except (RuntimeError, ValueError, TypeError, OverflowError):
+                basis_verified = False
+        coherent = basis_verified and abs(cash - self.cash) < 1e-4 and abs(realized - self.realized) < 1e-4
+        roi_total = (
+            (current_equity - self.capital_initial) / self.capital_initial * 100.0
+            if current_equity is not None and self.capital_initial
+            else None
+        )
         deploye = max(self.capital_initial - self.cash, 1e-9)
         return {"capital_initial": round(self.capital_initial, 4), "cash_snapshot": round(self.cash, 4),
                 "cash_ledger": round(cash, 4), "realized_snapshot": round(self.realized, 4),
-                "realized_ledger": round(realized, 4), "equity": round(self.equity(), 4),
+                "realized_ledger": round(realized, 4),
+                "pnl_latent": round(latent, 4) if latent is not None else None,
+                "equity": round(current_equity, 4) if current_equity is not None else None,
                 "drawdown_usd": round(self.max_drawdown, 4), "positions_ouvertes": len(self.positions),
                 "roi_total_pct": (round(roi_total, 4) if roi_total is not None else None),
                 "roi_deploye_pct": round(self.realized / deploye * 100.0, 4), "turnover": round(self.turnover, 4),
-                "evenements": n, "coherent": bool(coherent)}
+                "evenements": n, "cost_basis_verified": bool(basis_verified),
+                "cost_basis_unverified_positions": sorted(self._basis_unverified),
+                "coherent": bool(coherent)}
+
+
+def _positive_finite(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number > 0.0 else None
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _position_basis_valid(position: object) -> bool:
+    if not isinstance(position, dict):
+        return False
+    notional = _positive_finite(position.get("notional"))
+    entry_px = _positive_finite(position.get("entry_px"))
+    quantity = _positive_finite(position.get("quantity"))
+    if notional is None or entry_px is None or quantity is None:
+        return False
+    return abs(entry_px * quantity - notional) <= max(1e-7, notional * 1e-9)
 
 
 __all__ = ["PortefeuilleGlobal", "COUTS"]

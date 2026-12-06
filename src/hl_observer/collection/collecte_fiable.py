@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import tempfile
 import time
 import urllib.error
@@ -159,6 +160,101 @@ def ajouter_atomique(chemin: str | Path, texte: str, *, fins_texte: bool = True,
     donnees = texte.encode("utf-8")
     if not donnees:
         return 0
+    cible = _SUITES.get(str(p), p)
+    try:
+        return _ecrire_en_fin(cible, donnees, fsync)
+    except OSError as exc:
+        # 5/12/2026 : une écriture refusée (WinError 665, fichier trop morcelé) passait pour une coupure du réseau
+        # chez les collecteurs (« vide », « rien à signaler ») pendant 2 à 4 jours. Elle laisse désormais une trace
+        # lisible, que la garde du Certificateur affiche.
+        if getattr(exc, "winerror", None) != ERREUR_MORCELLEMENT:
+            _signaler_ecriture_refusee(cible, exc)
+            raise
+        # 5/12/2026, Florent : « Oula répare tout ». Le ruban refusé ne peut être ni renommé ni refait tant qu'il est
+        # tenu ouvert : la collecte CONTINUE dans son ruban de SUITE (<ruban>_<chiffres>.jsonl, même famille pour le
+        # Certificateur, qui scelle les deux), à partir de la première ligne non écrite : rien de perdu, rien de doublé.
+        try:
+            suite = _suite_de(p, cible)
+        except OSError:
+            _signaler_ecriture_refusee(cible, exc)
+            raise exc from None
+        _signaler_ecriture_refusee(cible, exc, suite=suite)
+        _SUITES[str(p)] = suite
+        reprise = donnees.rfind(b"\n", 0, int(getattr(exc, "octets_ecrits", 0) or 0)) + 1
+        try:
+            _ecrire_en_fin(suite, donnees[reprise:], fsync)
+        except OSError as exc_suite:
+            _signaler_ecriture_refusee(suite, exc_suite)
+            raise
+        return len(donnees)
+
+
+#: 5/12/2026 — ERROR_FILE_SYSTEM_LIMITATION : NTFS refuse d'agrandir un fichier éparpillé en trop de morceaux
+#: (mesuré : 1 650 747 morceaux pour copy_vault_trades_lane.jsonl, muet du 1/12 au 5/12).
+ERREUR_MORCELLEMENT = 665
+#: ruban refusé -> son ruban de suite, pour CE processus (le refusé n'est plus retenté à chaque ligne)
+_SUITES: dict[str, Path] = {}
+_ROTATION_SUITE = re.compile(r"_\d{10,}$")
+
+
+def _suite_de(p: Path, refusee: Path) -> Path:
+    """Le ruban de suite de ``p`` : celui qu'annonce ``alertes_ecriture/<ruban>.suite`` s'il existe et n'est pas
+    lui-même refusé (un collecteur relancé reprend la même suite), sinon un nouveau ``<ruban>_<ms>.jsonl``, annoncé.
+    Consulté seulement APRÈS un refus : à la session suivante, un ruban neuf et écrivable reprend sa place."""
+    marque = p.parent.parent / DOSSIER_ALERTES_ECRITURE / f"{p.name}.suite"
+    with contextlib.suppress(OSError, ValueError):
+        nom = marque.read_text(encoding="utf-8").strip()
+        annoncee = p.parent / nom
+        if nom and Path(nom).name == nom and annoncee != refusee and annoncee.exists():
+            return annoncee
+    base = _ROTATION_SUITE.sub("", p.stem)
+    numero = int(time.time() * 1000)
+    suite = p.parent / f"{base}_{numero}{p.suffix}"
+    while suite.exists() or suite == refusee:
+        numero += 1
+        suite = p.parent / f"{base}_{numero}{p.suffix}"
+    marque.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = marque.with_name(f"{marque.name}.{os.getpid()}.tmp")
+    provisoire.write_text(suite.name, encoding="utf-8")
+    os.replace(provisoire, marque)
+    return suite
+
+
+#: dossier (frère de ``data``) des alertes d'écriture refusée : ``runtime/alertes_ecriture/<fichier>.json``
+DOSSIER_ALERTES_ECRITURE = "alertes_ecriture"
+_ALERTES_ECRITURE: dict[str, dict[str, Any]] = {}
+_ALERTE_PERIODE_S = 60.0
+
+
+def _signaler_ecriture_refusee(p: Path, exc: OSError, *, suite: Path | None = None) -> None:
+    """Compte l'écriture refusée et l'écrit (au plus une fois par minute et par fichier ; tout de suite quand la collecte
+    part dans un ruban de suite). Ne lève jamais."""
+    try:
+        _noter("collection/collecte_fiable.py:ajouter_atomique_refusee", exc)
+        maintenant = int(time.time() * 1000)
+        a = _ALERTES_ECRITURE.setdefault(str(p), {"fichier": str(p), "nombre": 0, "premiere_ms": maintenant,
+                                                  "ecrite_ms": 0})
+        a["nombre"] += 1
+        a["derniere_ms"] = maintenant
+        a["erreur"] = f"{type(exc).__name__}: {exc}"[:500]
+        a["pid"] = os.getpid()
+        if suite is not None:
+            a["suite"] = suite.name
+            a["note"] = "la collecte continue dans le ruban de suite ; le Certificateur scelle les deux"
+        if suite is None and maintenant - a["ecrite_ms"] < _ALERTE_PERIODE_S * 1000:
+            return
+        a["ecrite_ms"] = maintenant
+        cible = p.parent.parent / DOSSIER_ALERTES_ECRITURE / f"{p.name}.json"
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        provisoire = cible.with_name(f"{cible.name}.{os.getpid()}.tmp")
+        provisoire.write_text(json.dumps({k: v for k, v in a.items() if k != "ecrite_ms"}, ensure_ascii=False),
+                              encoding="utf-8")
+        os.replace(provisoire, cible)
+    except Exception:  # noqa: BLE001 — l'alerte ne doit jamais masquer ni remplacer l'erreur d'origine
+        return
+
+
+def _ecrire_en_fin(p: Path, donnees: bytes, fsync: bool) -> int:
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes
@@ -166,13 +262,19 @@ def ajouter_atomique(chemin: str | Path, texte: str, *, fins_texte: bool = True,
         k32 = _kernel32()
         h = k32.CreateFileW(str(p), 0x0004 | 0x00100000, 0x1 | 0x2 | 0x4, None, 4, 0x80, None)
         if h is None or h == wintypes.HANDLE(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
+            erreur = ctypes.WinError(ctypes.get_last_error())
+            erreur.octets_ecrits = 0
+            raise erreur
+        deja = 0       # 5/12/2026 : octets réellement écrits avant un refus (la suite reprend à la ligne suivante)
         try:
             for morceau in _morceaux(donnees):
                 ecrit = wintypes.DWORD(0)
-                if not k32.WriteFile(h, morceau, len(morceau), ctypes.byref(ecrit), None) \
-                        or ecrit.value != len(morceau):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                ok = k32.WriteFile(h, morceau, len(morceau), ctypes.byref(ecrit), None)
+                deja += int(ecrit.value)
+                if not ok or ecrit.value != len(morceau):
+                    erreur = ctypes.WinError(ctypes.get_last_error())
+                    erreur.octets_ecrits = deja
+                    raise erreur
             if fsync and not k32.FlushFileBuffers(h):
                 _noter("collection/collecte_fiable.py:ajouter_atomique_fsync")
         finally:
