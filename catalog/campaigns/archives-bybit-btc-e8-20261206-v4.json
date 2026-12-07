@@ -37,10 +37,21 @@
       "prior_code_sha": "851dfc319b5e1eb17034e48c5e628e8e7558f795",
       "prior_status": "PENDING",
       "prior_status_reason": "created"
+    },
+    {
+      "at": "2026-12-07T07:09:36.390874Z",
+      "from": "PENDING",
+      "reason": "worker_started",
+      "to": "RUNNING"
     }
   ],
   "kind": "official_archive_collection",
-  "lease": null,
+  "lease": {
+    "acquired_at": "2026-12-07T07:09:36.390803Z",
+    "expires_at": "2026-12-07T12:54:36.390803Z",
+    "lease_token_sha256": "0107ce3eac53a2bac7dfb5a480417a0ee1328ff61f5683d950db64960f9dafda",
+    "owner_run_id": "47767038496"
+  },
   "limits": {
     "max_attempts": 12,
     "max_chunks": 24,
@@ -58,9 +69,9 @@
   "real_execution": false,
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
-  "status": "PENDING",
-  "status_reason": "refresh_collect_after_code_fix",
+  "status": "RUNNING",
+  "status_reason": "worker_started",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-06T21:56:29.758615Z",
+  "updated_at": "2026-12-07T07:09:36.390874Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
