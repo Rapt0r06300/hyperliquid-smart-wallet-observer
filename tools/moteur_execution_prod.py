@@ -177,6 +177,10 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
         return {**base, "status": "NO_DATA", "reason": "ENTRY_BBO_INVALID", "net_bps": None}
     mid = (bid + ask) / 2.0
     maker = modele_exec != "taker"
+    filled_notional = 0.0
+    filled_quantity = 0.0
+    frac = 0.0
+    exit_px, src_exit = prix_exit_executable(ep, sens=sens, horizon_ms=horizon_ms)
     # ── ENTRÉE exécutable ──
     if maker:
         entry_px = bid if sens > 0 else ask          # passif : on POSTE du bon côté (économise le spread d'entrée)
@@ -189,11 +193,15 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     if not maker:
         if not cote_entree:
             return {**base, "status": "UNMEASURABLE", "reason": "ENTRY_DEPTH_MISSING", "net_bps": None,
-                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0}
+                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0,
+                    "exit_source": src_exit, "exit_px": exit_px,
+                    "approximate": src_exit != "FWD_BOOK", "promotable": False}
         vp = vwap_profondeur(cote_entree, requested_notional)
         if not vp["valid"]:
             return {**base, "status": "UNMEASURABLE", "reason": vp["reason"], "net_bps": None,
-                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0}
+                    "fill": 0.0, "filled_notional_usd": 0.0, "filled_quantity": 0.0,
+                    "exit_source": src_exit, "exit_px": exit_px,
+                    "approximate": src_exit != "FWD_BOOK", "promotable": False}
         available_fill_frac = float(vp["rempli_frac"])
         if vp["vwap"] is None or available_fill_frac + 1e-12 < minimum_fill:
             return {**base, "status": "NO_FILL", "reason": "BELOW_MIN_FILL_RATIO", "net_bps": None,
@@ -210,7 +218,6 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     else:
         slippage_bps = _num(ep.get("slippage_bps")) or 0.0
     # ── SORTIE exécutable ──
-    exit_px, src_exit = prix_exit_executable(ep, sens=sens, horizon_ms=horizon_ms)
     if exit_px is None:
         return {**base, "status": src_exit if src_exit == "NO_DATA" else "UNMEASURABLE",
                 "reason": src_exit, "net_bps": None, "entry_px": entry_px,
@@ -221,9 +228,10 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
         from recherche_18h_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
         f = maker_risk_averse_fill if modele_exec == "maker_risk_averse" else maker_probabiliste_fill
         frac = float(f(_num(ep.get("queue_devant_sz")) or 0.0, _num(ep.get("vol_traversant_sz")) or 0.0))
-        if not math.isfinite(frac) or frac < minimum_fill:
+        if not math.isfinite(frac) or frac < minimum_fill or frac > 1.0:
             return {**base, "status": "NO_FILL", "net_bps": None, "fill": 0.0,
-                    "reason": "BELOW_MIN_FILL_RATIO", "available_fill_frac": max(0.0, frac),
+                    "reason": "INVALID_MAKER_FILL_RATIO" if frac > 1.0 else "BELOW_MIN_FILL_RATIO",
+                    "available_fill_frac": max(0.0, frac),
                     "filled_notional_usd": 0.0, "filled_quantity": 0.0,
                     "entry_px": entry_px, "exit_px": exit_px}
         filled_notional = requested_notional * frac

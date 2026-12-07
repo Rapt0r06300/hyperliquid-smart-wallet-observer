@@ -23,6 +23,7 @@ Lecture seule côté marché ; aucune écriture hors de ``runtime/history`` (rub
 from __future__ import annotations
 
 import argparse
+import bisect
 import gzip
 import hashlib
 import json
@@ -137,16 +138,40 @@ def candidats(root: Path, familles: set[str] | None, now_ms: int) -> tuple[dict,
     return par, bilan
 
 
+def _fenetres(instants: Any) -> tuple[list[int], list[int]]:
+    """Chaque instant ± 1 jour, fusionnés en intervalles disjoints et triés : (débuts, fins)."""
+    debuts: list[int] = []
+    fins: list[int] = []
+    for x in sorted(set(instants)):
+        if fins and x - JOUR <= fins[-1]:
+            fins[-1] = x + JOUR
+        else:
+            debuts.append(x - JOUR)
+            fins.append(x + JOUR)
+    return debuts, fins
+
+
+def _recouvre(debuts: list[int], fins: list[int], s_min: float, s_max: float) -> bool:
+    """Vrai si [s_min, s_max] touche l'un des intervalles disjoints triés."""
+    k = bisect.bisect_right(debuts, s_max) - 1
+    return k >= 0 and fins[k] >= s_min
+
+
 def retirer_ce_que_le_coffre_a(root: Path, par: dict, bilan: Counter) -> None:
-    """Retire de ``par`` toute identité déjà au coffre (shards de la famille qui recouvrent la période)."""
+    """Retire de ``par`` toute identité déjà au coffre (shards de la famille qui recouvrent la période).
+
+    7/12/2026 (Florent : certification « ultra rapide », « sans casser les données ») : la « période » était tout
+    l'écart entre la plus ancienne et la plus récente ligne (bbo : 4 752 morceaux, 38 Go, pour des lignes de 4 jours).
+    Même règle qu'avant — la copie au coffre d'une ligne est à ± 1 jour d'elle —, appliquée à CHAQUE ligne : seuls les
+    morceaux qui recouvrent la fenêtre d'au moins une ligne sont relus, une partie de ceux d'avant, jamais d'autres.
+    Quoi qu'il arrive, le scelleur reste l'arbitre des doublons : rien ne peut être perdu."""
     index = json.loads((root / INDEX).read_text(encoding="utf-8"))
     for famille, lignes in par.items():
         if not lignes:
             continue
-        tmin = min(v[0] for v in lignes.values()) - JOUR
-        tmax = max(v[0] for v in lignes.values()) + JOUR
+        debuts, fins = _fenetres(v[0] for v in lignes.values())
         shards = [s for s in index.get("shards", []) if s.get("famille") == famille
-                  and (s.get("ts_max_ms") or 0) >= tmin and (s.get("ts_min_ms") or 9e18) <= tmax]
+                  and _recouvre(debuts, fins, s.get("ts_min_ms") or 9e18, s.get("ts_max_ms") or 0)]
         avant = len(lignes)
         for s in shards:
             try:

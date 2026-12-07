@@ -800,3 +800,119 @@ def test_avec_assez_d_essais_notes_la_part_statistique_vient_du_substitut_sinon_
     assert any(c["source"] == "statistique" and "incertitude" in c for c in plan["choix"])
     peu = composer(essais=[cerveau.alleger(e) for e in premiers_essais(cerveau.substitut.NOTES_MIN - 1)])
     assert peu["statistique"]["methode"] == "penchants_additifs"
+
+
+# ------------------------------------------------------------------ gelées : réutiliser et améliorer (6/12/2026)
+GEL = {"horizon_ms": 300_000, "signed_depth_imbalance_minimum": 0.2, "stop_loss_bps": 90.0, "core_notional_usd": 60.0,
+       "bounds": {"train_end_ms": 1}, "coin_daily_limit": 2}
+
+
+def _registre_des_gels(racine: Path, gels: list[tuple[str, dict]], *, illisible: bool = True) -> Path:
+    chemin = racine / cerveau.REGISTRE_DES_GELS
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    lignes = [json.dumps({"family": "copy_vault", "candidate_id": ident,
+                          "candidate": {"freeze": {"campaign_id": ident, "family": "copy_vault", "parameters": p}}})
+              for ident, p in gels]
+    if illisible:
+        lignes.insert(1, "{coupée")
+    lignes.append(json.dumps({"family": "autre_famille", "candidate": {"freeze": {"campaign_id": "x", "parameters": GEL}}}))
+    chemin.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    return chemin
+
+
+def test_les_reglages_geles_sont_relus_du_plus_recent_au_plus_ancien(tmp_path: Path) -> None:
+    """Florent (6/12/2026) : « chaque trouvaille doit être gelée, réutilisée, améliorée ». Le moteur gèle déjà
+    (``copy_vault_improvements/HISTORY.jsonl``) ; le cerveau relit ces gels — une ligne coupée ou d'une autre famille
+    est ignorée, jamais une raison de s'arrêter."""
+    _registre_des_gels(tmp_path, [("cv-a-000000000001", GEL), ("cv-b-000000000002", {**GEL, "horizon_ms": 900_000})])
+    geles = cerveau.reglages_geles(tmp_path)
+    assert [g[0] for g in geles] == ["cv-b-000000000002", "cv-a-000000000001"]
+    assert geles[1][1]["horizon_ms"] == 300_000
+    assert cerveau.reglages_geles(tmp_path / "absent") == []
+
+
+def test_les_voisins_d_un_gel_ne_changent_qu_un_reglage_d_un_cran_et_disent_leur_parent() -> None:
+    voisins = cerveau.voisins_des_gels([("cv-a-000000000001", GEL)], DOMAINES)
+    attendus = {("horizon_ms", 30_000), ("horizon_ms", 900_000), ("signed_depth_imbalance_minimum", 0.0),
+                ("signed_depth_imbalance_minimum", 0.3), ("stop_loss_bps", 30.0), ("stop_loss_bps", 200.0),
+                ("core_notional_usd", 30.0)}
+    assert {(v["reglage"], v["proposition"][v["reglage"]]) for v in voisins} == attendus
+    for v in voisins:
+        assert v["parent"] == "cv-a-000000000001"
+        assert set(v["proposition"]) == set(DOMAINES), "seuls les réglages du domaine, tous présents"
+        assert sum(v["proposition"][n] != GEL[n] for n in DOMAINES) == 1, "un seul réglage change"
+
+
+def test_un_lot_reprend_les_voisins_des_gels_a_des_points_exacts_avec_leur_parent() -> None:
+    voisins = cerveau.voisins_des_gels([("cv-a-000000000001", GEL)], DOMAINES)
+    plan = composer(voisins_geles=voisins, resultats_des_sources={"gelee": {"succes": 3, "essais": 4}})
+    geles = [c for c in plan["choix"] if c["source"] == "gelee"]
+    assert geles, "les gels sont réutilisés"
+    for c in geles:
+        assert c["parent"] == "cv-a-000000000001" and c["correspondance"] == "exacte"
+        assert all(tirage(c["indice"])[n] == c["proposition"][n] for n in c["proposition"]), "le point porte EXACTEMENT le voisin"
+    assert plan["gelee"]["retenues"] == len(geles) and len(plan["choix"]) == 20
+
+
+def test_la_part_des_gels_est_meritee_et_ils_sont_ecartes_du_juge_de_l_hypothese(tmp_path: Path) -> None:
+    """Mesuré le 4/12 sur le banc : les voisines des meilleures ont fait PIRE que le hasard (elles suivent le bruit).
+    La part des gels se mérite donc comme celle des autres sources (plancher 15 %), et ces essais, choisis d'après des
+    résultats, n'entrent jamais dans le jugement de l'hypothèse écrite d'avance."""
+    racine, espace, _campagne = _monde(tmp_path, premiers_essais())
+    _registre_des_gels(racine, [("cv-a-000000000001", GEL)], illisible=False)
+    plan = _preparer(racine, espace)
+    geles = {c["indice"] for c in plan["choix"] if c["source"] == "gelee"}
+    assert geles and geles <= cerveau.juge.indices_choisis(espace)
+    registre = [json.loads(x) for x in (espace / cerveau.REGISTRE).read_text(encoding="utf-8").splitlines()]
+    assert {c["parent"] for c in registre[-1]["choix"] if c["source"] == "gelee"} == {"cv-a-000000000001"}
+    assert "gelee" in cerveau.SOURCES
+
+
+def test_un_gel_issu_d_un_voisin_est_note_comme_amelioration_de_son_parent(tmp_path: Path) -> None:
+    """La boucle se lit : quand le moteur gèle un essai qui était le VOISIN d'un gel (nouveau plus-haut), le cerveau écrit
+    « gel X : amélioration de Y, réglage Z changé » dans le bilan du lot et dans sa mémoire. Le lien se fait par les
+    réglages EXACTS (jamais par un numéro deviné) ; l'ancien gel reste au registre."""
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    registre_gels = _registre_des_gels(racine, [("cv-a-000000000001", GEL)], illisible=False)
+    plan = _preparer(racine, espace)
+    voisin = next(c for c in plan["choix"] if c["source"] == "gelee")
+    _jouer(campagne, plan)
+    with registre_gels.open("a", encoding="utf-8") as flux:              # le moteur gèle le voisin : nouveau plus-haut
+        flux.write(json.dumps({"family": "copy_vault", "candidate": {"freeze": {
+            "campaign_id": "cv-a-000000999999", "family": "copy_vault",
+            "parameters": {**GEL, **voisin["proposition"]}}}}) + "\n")
+    bilan = cerveau.conclure(racine, espace, domaines=DOMAINES, heure=lambda: "06/12/2026 à 21:30", dire=lambda _t: None)
+    change = next(n for n in DOMAINES if voisin["proposition"][n] != GEL[n])
+    attendu = {"gel": "cv-a-000000999999", "parent": "cv-a-000000000001", "reglage": change,
+               "de": GEL[change], "a": voisin["proposition"][change], "lot": 1}
+    assert bilan["filiation"] == [attendu]
+    memoire = json.loads((racine / cerveau.MEMOIRE).read_text(encoding="utf-8"))
+    assert memoire["filiation"] == [attendu]
+    assert [g[0] for g in cerveau.reglages_geles(racine)] == ["cv-a-000000999999", "cv-a-000000000001"], \
+        "l'ancien gel reste : jamais remplacé"
+    carnet = (racine / cerveau.CARNET).read_text(encoding="utf-8")
+    assert (f"Nouveau gel (exploratoire, pas une preuve)** : cv-a-000000999999, voisin du gel cv-a-000000000001 "
+            f"({change} : {GEL[change]} → {voisin['proposition'][change]})") in carnet, "lisible dans le carnet du labo"
+    assert "voisins des gels" in carnet
+
+
+def test_tout_essai_positif_meme_de_quelques_centimes_est_gele_et_devient_un_parent(tmp_path: Path) -> None:
+    """Florent (6/12/2026) : « Même si on arrive à gagner des centimes à droite et à gauche je prends » — pour le LABO.
+    Mesuré : le moteur ne gèle que les nouveaux plus-hauts ; l'essai n° 305276 (+0,101 $/jour, 33 trades) n'a pas été
+    gelé parce qu'un autre faisait +0,119. Le cerveau gèle désormais TOUT essai positif après frais (assez de trades pour
+    être noté), une seule fois, sans toucher au registre du moteur ; ces gels deviennent des parents comme les autres."""
+    racine = tmp_path
+    _registre_des_gels(racine, [("cv-a-000000000001", GEL)], illisible=False)
+    essais = [cerveau.alleger(e) for e in premiers_essais(30)]
+    positif = {**essais[3], "daily_mean_usd_per_active_day": 0.101, "closed_trade_count": 33}
+    deja_gele = {**essais[4], "parameters": {**GEL}, "daily_mean_usd_per_active_day": 0.119, "closed_trade_count": 42}
+    trop_peu = {**essais[5], "daily_mean_usd_per_active_day": 0.5, "closed_trade_count": 5}
+    essais = [*essais[:3], positif, deja_gele, trop_peu, *essais[6:]]
+    nouveaux = cerveau.geler_les_positifs(racine, "85f89262c6f1abcd", essais)
+    assert [g["id"] for g in nouveaux] == [f"labo-85f89262c6f1-{positif['sequence_index']:012d}"]
+    assert nouveaux[0]["usd_par_jour"] == 0.101 and "pas une preuve" in nouveaux[0]["statut"]
+    assert cerveau.geler_les_positifs(racine, "85f89262c6f1abcd", essais) == [], "une seule fois"
+    parents = dict(cerveau.reglages_geles(racine))
+    assert nouveaux[0]["id"] in parents and "cv-a-000000000001" in parents, "les deux registres donnent des parents"
+    registre_moteur = (racine / cerveau.REGISTRE_DES_GELS).read_text(encoding="utf-8")
+    assert "labo-85f89262c6f1" not in registre_moteur, "le registre du moteur n'est jamais touché"

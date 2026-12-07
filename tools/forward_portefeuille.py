@@ -15,6 +15,7 @@ simplement parce qu'un appel de campagne se termine. Produit un ledger d'événe
 from __future__ import annotations
 
 import json
+import hashlib
 import inspect
 import math
 import os
@@ -37,10 +38,52 @@ def _evaluer_avec_notionnel(evaluer, episode, *, sens, horizon_ms, notional_usd)
     return evaluer(episode, **arguments)
 
 
+def _signal_id(candidat, episode, episode_coin):
+    """Stable identity for one strategy/market/episode admission, independent of list order."""
+    trial_id = candidat.get("trial_id")
+    if not isinstance(trial_id, str) or not trial_id.strip():
+        return None
+    native_id = episode.get("episode_id")
+    if isinstance(native_id, str) and native_id.strip():
+        episode_identity = {"kind": "native", "id": native_id.strip()}
+    else:
+        try:
+            canonical_episode = json.dumps(
+                episode, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+            )
+        except (TypeError, ValueError, OverflowError):
+            return None
+        episode_identity = {
+            "kind": "content_sha256",
+            "sha256": hashlib.sha256(canonical_episode.encode("utf-8")).hexdigest(),
+        }
+    identity = {
+        "trial_id": trial_id.strip(),
+        "candidate_coin": candidat.get("coin"),
+        "regime": candidat.get("regime"),
+        "direction": candidat.get("direction"),
+        "horizon_ms": candidat.get("horizon_ms"),
+        "episode_coin": episode_coin,
+        "episode": episode_identity,
+    }
+    try:
+        canonical_identity = json.dumps(
+            identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return hashlib.sha256(canonical_identity.encode("utf-8")).hexdigest()
+
+
 def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
              max_par_candidat=None, stop_event=None):
     """Construit les signaux EXÉCUTABLES et PROMOUVABLES (status OK + promotable + exit_source FWD_BOOK) pour
     tous les candidats figés. `max_par_candidat=None` -> aucune limite (FX-6). Un APPROXIMATE n'entre jamais."""
+    if max_par_candidat is not None:
+        if type(max_par_candidat) is not int or max_par_candidat < 0:
+            raise ValueError("max_par_candidat doit être None ou un entier positif/nul")
+        if max_par_candidat == 0:
+            return []
     sigs = []
     for c in geles:
         if stop_event is not None and stop_event.is_set():
@@ -48,6 +91,19 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
         sub = filtrer(corpus_fwd, coin=c.get("coin"), regime=c.get("regime"))
         n = 0
         for ep in sub:
+            episode_coin = ep.get("coin")
+            if not isinstance(episode_coin, str) or not episode_coin.strip():
+                continue
+            episode_coin = episode_coin.strip()
+            candidate_coin = c.get("coin")
+            if candidate_coin is not None:
+                if not isinstance(candidate_coin, str) or not candidate_coin.strip():
+                    continue
+                if candidate_coin.strip().casefold() != episode_coin.casefold():
+                    continue
+            signal_id = _signal_id(c, ep, episode_coin)
+            if signal_id is None:
+                continue
             o = _evaluer_avec_notionnel(
                 evaluer,
                 ep,
@@ -73,6 +129,13 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
                 continue
             if filled_quantity is not None and (not math.isfinite(filled_quantity) or filled_quantity <= 0.0):
                 continue
+            try:
+                entry_ts = float(o["entry_ts"])
+                exit_ts = float(o["exit_ts"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(entry_ts) or not math.isfinite(exit_ts) or exit_ts < entry_ts:
+                continue
             reported_request = o.get("requested_notional_usd")
             if reported_request is not None:
                 try:
@@ -83,8 +146,9 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
                     request_value, float(notional_usd), rel_tol=1e-9, abs_tol=1e-8
                 ):
                     continue
-            sigs.append({"trial_id": c["trial_id"], "coin": c["coin"], "sens": c["direction"],
-                         "horizon_ms": c["horizon_ms"], "entry_ts": o["entry_ts"], "exit_ts": o["exit_ts"],
+            sigs.append({"trial_id": c["trial_id"], "signal_id": signal_id,
+                         "coin": episode_coin, "sens": c["direction"],
+                         "horizon_ms": c["horizon_ms"], "entry_ts": entry_ts, "exit_ts": exit_ts,
                          "entry_px": o["entry_px"], "exit_px": o["exit_px"],
                          "filled_notional_usd": filled_notional,
                          "filled_quantity": filled_quantity,
@@ -158,7 +222,18 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
     sigs = _signaux(geles, corpus_fwd, filtrer=filtrer, evaluer=evaluer,
                     notional_usd=notional_par_trade,
                     max_par_candidat=max_par_candidat, stop_event=stop_event)
-    n_ouverts = n_refuses = 0
+    n_ouverts = n_refuses = n_dedoublonnes = 0
+
+    if fermer_tout_a_la_fin:
+        maintenant = float("inf")
+    elif maintenant_ms is not None:
+        maintenant = float(maintenant_ms)
+        if not math.isfinite(maintenant):
+            raise ValueError("maintenant_ms doit être un timestamp fini")
+    else:
+        maintenant = max((s["entry_ts"] for s in sigs), default=0.0)
+    sigs_en_attente = [s for s in sigs if s["entry_ts"] > maintenant]
+    sigs_admissibles = [s for s in sigs if s["entry_ts"] <= maintenant]
 
     def _fermer_du(ts):
         nonlocal pending
@@ -171,34 +246,34 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
         if store is not None and fermes:
             store.retirer(fermes)                            # les sorties consommées quittent le disque
 
-    for s in sigs:
+    for s in sigs_admissibles:
         if stop_event is not None and stop_event.is_set():
             break
         _fermer_du(s["entry_ts"])                            # libère le capital des positions arrivées à échéance
-        pid = "%s:%s" % (s["trial_id"], s["entry_ts"])
+        pid = "%s:%s" % (s["trial_id"], s["signal_id"])
         r = pf.ouvrir(pid, coin=s["coin"], sens=s["sens"], notional=s["filled_notional_usd"],
                       prix=s["entry_px"], ts_ms=s["entry_ts"], couts=s["couts"],
-                      filled_quantity=s["filled_quantity"])
+                      filled_quantity=s["filled_quantity"], signal_id=s["signal_id"])
         if r.get("refus"):
-            n_refuses += 1
+            if r.get("refus") == "SIGNAL_DEJA_TRAITE":
+                n_dedoublonnes += 1
+            else:
+                n_refuses += 1
         else:
             n_ouverts += 1
             pending.append((s["exit_ts"], pid, s["exit_px"]))
             if store is not None:                            # PERSISTE la sortie planifiée (survit au crash)
-                store.ajouter(position_id=pid, exit_ts=s["exit_ts"], exit_px=s["exit_px"],
+                store.ajouter(position_id=pid, signal_id=s["signal_id"],
+                              exit_ts=s["exit_ts"], exit_px=s["exit_px"],
                               horizon_ms=s.get("horizon_ms"), candidat=s["trial_id"], regle="HORIZON")
 
     # échéances RÉELLEMENT atteintes : on ne ferme que les sorties mûres (exit_ts <= maintenant). Les positions
     # dont l'échéance n'est pas encore arrivée restent OUVERTES et PERSISTÉES (reprises au prochain cycle/redémarrage).
-    if fermer_tout_a_la_fin:
-        maintenant = float("inf")
-    elif maintenant_ms is not None:
-        maintenant = float(maintenant_ms)
-    else:
-        maintenant = max((s["entry_ts"] for s in sigs), default=0.0)   # dernier instant de marché observé
     _fermer_du(maintenant)
 
     return {"portefeuille": pf, "n_signaux": len(sigs), "n_ouverts": n_ouverts, "n_refuses": n_refuses,
+            "n_signaux_en_attente": len(sigs_en_attente),
+            "n_signaux_dedoublonnes": n_dedoublonnes,
             "n_sorties_en_attente": len(pending), "reconciliation": pf.reconcilier()}
 
 

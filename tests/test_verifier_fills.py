@@ -169,3 +169,34 @@ def test_une_fenetre_en_echec_arrete_le_curseur_du_ledger(tmp_path: Path, monkey
                                journal=lambda _t: None)
     assert bilan[V]["etat"] == "ECHEC_PARTIEL"
     assert VF.charger_etat(tmp_path)["ledger"][V]["verifie_jusqu_a_ms"] < NOW - 86_400_000
+
+
+def test_un_arret_demande_finit_le_vault_en_cours_puis_s_arrete(tmp_path: Path, monkeypatch) -> None:
+    """7/12/2026 : fills et mouvements de fonds tournent pendant les réparations locales ; un arrêt demandé laisse
+    finir le vault en cours (lignes écrites, curseur sauvé), puis s'arrête avant le suivant."""
+    import threading
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [1])
+    autre = "0x" + "e" * 40
+    (tmp_path / "runtime/data/vaults_suivis.json").write_text(json.dumps({"vaults": [V, autre]}), encoding="utf-8")
+    arret, vus = threading.Event(), []
+
+    def poster(vault, a, b):
+        vus.append(vault)
+        arret.set()
+        return []
+
+    bilan = VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                        poster=poster, arret=arret)
+    assert len(bilan) == 1 and len(set(vus)) == 1, "un seul vault : celui en cours, fini"
+    assert len(VF.charger_etat(tmp_path)["vaults"]) == 1, "son curseur est sauvé"
+    _coffre_ledger(tmp_path, [])
+    arret.clear()
+    vus.clear()
+    ledger = VF.executer_ledger(tmp_path, budget_s=60, now_ms=NOW, poster=poster, limiteur=_Limiteur(),
+                                journal=lambda _t: None, arret=arret)
+    assert len(ledger) == 1 and len(set(vus)) == 1

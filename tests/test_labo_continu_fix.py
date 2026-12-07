@@ -186,7 +186,7 @@ def test_sorties_persistees_et_reprise_sans_fermeture_manuelle(tmp_path):
     # (les positions dont l'échéance tombe avant une entrée ULTÉRIEURE mûrissent naturellement — c'est correct ;
     #  ce qu'on interdit, c'est de TOUT fermer en fin de passe alors que l'échéance n'est pas arrivée).
     r1 = FP.simuler(geles, _corp_fwd(4), filtrer=fil, evaluer=_ev_ok, portefeuille=pf1,
-                    pending_path=pend, maintenant_ms=900.0)
+                    pending_path=pend, maintenant_ms=1350.0)
     assert r1["n_sorties_en_attente"] >= 1 and pend.exists()
     assert len(json.loads(pend.read_text(encoding="utf-8"))) >= 1     # sortie non mûre persistée sur disque
     # "reprise" : nouvelle simulation, capital neuf, MÊME fichier pending, maintenant très avancé -> fermeture AUTO
@@ -332,6 +332,50 @@ def test_suivi_live_cumul_survit_aux_cycles(tmp_path):
     assert RCL.RegistreCandidatsLive(tmp_path).etat["c1"]["n_episodes_live"] == 2   # cumul persistant
 
 
+def test_suivi_live_ne_recompte_pas_une_identite_evincee_du_ring(tmp_path):
+    for index, event_ids in enumerate((("a", "b", "c"), ("c", "a", "b"), ("b", "c", "a"))):
+        rundir = tmp_path / ("run-%d" % index)
+        reg = RCL.RegistreCandidatsLive(rundir)
+        reg.figer("c1", freeze_exchange_ts=1.0)
+        nets = {"a": 1.0, "b": 2.0, "c": 3.0}
+        reg.suivre("c1", paires=[(event_id, nets[event_id]) for event_id in event_ids], cap_vus=2)
+        evicted_id = next(event_id for event_id in event_ids if event_id not in reg.etat["c1"]["vus"])
+
+        reopened = RCL.RegistreCandidatsLive(rundir)
+        reopened.suivre("c1", paires=[(evicted_id, 99.0)], cap_vus=2)
+        assert reopened.etat["c1"]["n_episodes_live"] == 3
+        assert reopened.etat["c1"]["pnl_live_bps"] == 6.0
+
+        reopened.suivre("c1", paires=[("new-event", 4.0)], cap_vus=2)
+        assert reopened.etat["c1"]["n_episodes_live"] == 4
+        assert reopened.etat["c1"]["pnl_live_bps"] == 10.0
+
+
+def test_suivi_live_recovers_durable_identity_journal_after_snapshot_failure(tmp_path, monkeypatch):
+    reg = RCL.RegistreCandidatsLive(tmp_path)
+    reg.figer("c1", freeze_exchange_ts=1.0)
+    reg.suivre("c1", paires=[("before-crash", 2.0)])
+    interrupted = RCL.RegistreCandidatsLive(tmp_path)
+
+    def fail_snapshot():
+        raise OSError("simulated checkpoint interruption")
+
+    monkeypatch.setattr(interrupted, "_sauver", fail_snapshot)
+    try:
+        interrupted.suivre("c1", paires=[("durable-before-snapshot", 3.0)])
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the injected snapshot failure must interrupt this cycle")
+
+    recovered = RCL.RegistreCandidatsLive(tmp_path)
+    assert recovered.etat["c1"]["n_episodes_live"] == 2
+    assert recovered.etat["c1"]["pnl_live_bps"] == 5.0
+    recovered.suivre("c1", paires=[("durable-before-snapshot", 300.0)])
+    assert recovered.etat["c1"]["n_episodes_live"] == 2
+    assert recovered.etat["c1"]["pnl_live_bps"] == 5.0
+
+
 # ═══════════════ GR-2 — pré-forward diagnostic n'alimente PAS le global ═══════════════
 def test_pre_forward_ne_nourrit_pas_le_portefeuille_global(tmp_path):
     rd = tmp_path / "rd"
@@ -438,6 +482,25 @@ def test_promotion_live_complete_accorde_pass(tmp_path):
     assert r["n_promus"] == 1 and r["global_reconcilie"] is True
     f = json.loads((tmp_path / "campagnes" / "camp-0001-aa" / "resultats" / "final_verdicts.json").read_text())[0]
     assert f["verdict"] == "PASS_FORWARD_PAPER" and f["live_confirme"] is True and f["n_ops_ledger"] >= 1
+
+
+def test_positive_episode_registry_cannot_override_negative_executed_ledger(tmp_path):
+    _camp_verdict(tmp_path, "c1", "PASS_PRE_FORWARD")
+    reg = RCL.RegistreCandidatsLive(tmp_path)
+    reg.figer("c1", freeze_exchange_ts=1000.0)
+    reg.suivre("c1", paires=[("episode-%d" % i, 1.0) for i in range(40)], maintenant_ms=4000.0)
+    portfolio = PG.PortefeuilleGlobal(tmp_path / "global_portfolio")
+    portfolio.ouvrir("c1:executed-loss", coin="BTC", sens=1, notional=50.0, prix=100.0, ts_ms=2000.0)
+    portfolio.fermer("c1:executed-loss", prix=99.0, ts_ms=3000.0)
+
+    result = RC._promouvoir_pass_live(tmp_path)
+
+    assert result["n_promus"] == 0
+    final = json.loads(
+        (tmp_path / "campagnes" / "camp-0001-aa" / "resultats" / "final_verdicts.json").read_text()
+    )[0]
+    assert final["criteres_live"]["pnl_ledger_execute_net_usd>0"] is False
+    assert abs(final["pnl_ledger_execute_net_usd"] + 0.5) < 1e-8
 
 
 def test_pnl_negatif_jamais_promu(tmp_path):

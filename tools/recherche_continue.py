@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import signal
 import sys
@@ -773,6 +774,92 @@ def _open_close_candidat(gp_dir: Path, cid: str) -> tuple:
     return n_open, n_close
 
 
+def _pnl_net_execute_candidat(gp_dir: Path, cid: str) -> dict:
+    """Rebuild net realized PnL from complete strict-ledger positions of this candidate only.
+
+    Episode-register markouts are diagnostics, not portfolio fills. Any unreadable or internally inconsistent
+    candidate ledger makes the economic result unverifiable and therefore unusable for promotion.
+    """
+    ledger_path = Path(gp_dir) / "ledger.jsonl"
+    result = {
+        "verifiable": False,
+        "reason": "LEDGER_ABSENT",
+        "pnl_net_closed_usd": None,
+        "closed_positions": 0,
+        "open_positions": 0,
+        "n_open": 0,
+        "n_close": 0,
+    }
+    if not ledger_path.is_file():
+        return result
+
+    positions = {}
+    try:
+        with ledger_path.open("r", encoding="utf-8") as ledger_file:
+            for line in ledger_file:
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if not isinstance(event, dict):
+                    raise ValueError("LEDGER_ROW_NOT_OBJECT")
+                position_id = str(event.get("position_id") or "")
+                if not position_id.startswith(str(cid) + ":"):
+                    continue
+                event_type = event.get("type")
+                if event_type not in {"OPEN", "ADD", "REDUCE", "CLOSE"}:
+                    raise ValueError("LEDGER_EVENT_TYPE_INVALID")
+                if "cout_usd" not in event or "notional" not in event:
+                    raise ValueError("LEDGER_COST_OR_NOTIONAL_MISSING")
+                cost = float(event["cout_usd"])
+                notional = float(event["notional"])
+                if not math.isfinite(cost) or cost < 0.0 or not math.isfinite(notional) or notional <= 0.0:
+                    raise ValueError("LEDGER_COST_OR_NOTIONAL_INVALID")
+
+                current = positions.get(position_id)
+                if event_type == "OPEN":
+                    if current is not None:
+                        raise ValueError("LEDGER_POSITION_OPEN_DUPLICATED")
+                    positions[position_id] = {"net": -cost, "notional": notional, "closed": False}
+                    result["n_open"] += 1
+                    continue
+                if current is None or current["closed"]:
+                    raise ValueError("LEDGER_POSITION_LIFECYCLE_INVALID")
+                if event_type == "ADD":
+                    current["net"] -= cost
+                    current["notional"] += notional
+                    continue
+
+                if notional > current["notional"] + max(1e-8, current["notional"] * 1e-9):
+                    raise ValueError("LEDGER_REDUCTION_EXCEEDS_POSITION")
+                remaining = max(0.0, current["notional"] - notional)
+                if event_type == "CLOSE" and remaining > max(1e-8, current["notional"] * 1e-9):
+                    raise ValueError("LEDGER_CLOSE_DOES_NOT_FLATTEN_POSITION")
+
+                if "pnl_usd" not in event:
+                    raise ValueError("LEDGER_REALIZED_PNL_MISSING")
+                pnl = float(event["pnl_usd"])
+                if not math.isfinite(pnl):
+                    raise ValueError("LEDGER_REALIZED_PNL_INVALID")
+                current["net"] += pnl - cost
+                current["notional"] = remaining
+                if event_type == "CLOSE":
+                    current["closed"] = True
+                    result["n_close"] += 1
+    except (OSError, UnicodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        result["reason"] = "LEDGER_UNVERIFIABLE:%s" % str(exc)[:100]
+        return result
+
+    closed = [position["net"] for position in positions.values() if position["closed"]]
+    result.update({
+        "verifiable": True,
+        "reason": None,
+        "pnl_net_closed_usd": round(sum(closed), 8),
+        "closed_positions": len(closed),
+        "open_positions": sum(not position["closed"] for position in positions.values()),
+    })
+    return result
+
+
 def _suivi_candidats_live(rundir: Path, prets_live: list) -> dict:
     """FX-5 + GR + PF-2/PF-3 : registre RUN-LEVEL des candidats figés, suivi CUMULATIF, et alimentation de DEUX
     portefeuilles ISOLÉS depuis le SEUL vrai live (épisodes CanonicalStore FWD_BOOK après freeze) :
@@ -876,22 +963,43 @@ def _promouvoir_pass_live(rundir: Path) -> dict:
                 pnl, roi, pf = c.get("pnl_live_bps"), c.get("roi_live_pct"), c.get("pf_live")
                 ic, dd, duree = c.get("ic_bas_live"), c.get("dd_live_bps"), float(c.get("duree_live_ms") or 0.0)
                 n_live = int(c.get("n_episodes_live", 0))
-                n_open, n_close = _open_close_candidat(strict_dir, f.get("trial_id"))   # OPEN+CLOSE du MÊME candidat
+                execution = _pnl_net_execute_candidat(strict_dir, f.get("trial_id"))
+                n_open, n_close = execution["n_open"], execution["n_close"]
+                pnl_execute = execution["pnl_net_closed_usd"]
                 crit = {
-                    "n_post_freeze>=30": n_live >= MIN_LIVE_EPISODES_POUR_PASS,
-                    "pnl_live>0": (pnl is not None and pnl > 0),
-                    "roi_live>0": (roi is not None and roi > 0),
-                    "pf_live_suffisant": (pf >= PF_MIN_LIVE) if pf is not None else (pnl is not None and pnl > 0),
-                    "ic_bas_live>0": (ic is not None and ic > 0),
-                    "drawdown_borne": (dd is not None and dd <= DD_MAX_LIVE_BPS),
-                    "duree_live_min": (duree >= DUREE_LIVE_MIN_MS),
+                    "diagnostic_n_post_freeze>=30": n_live >= MIN_LIVE_EPISODES_POUR_PASS,
+                    "diagnostic_pnl_live>0": (pnl is not None and pnl > 0),
+                    "diagnostic_roi_live>0": (roi is not None and roi > 0),
+                    "diagnostic_pf_live_suffisant": (pf >= PF_MIN_LIVE) if pf is not None else (pnl is not None and pnl > 0),
+                    "diagnostic_ic_bas_live>0": (ic is not None and ic > 0),
+                    "diagnostic_drawdown_borne": (dd is not None and dd <= DD_MAX_LIVE_BPS),
+                    "diagnostic_duree_live_min": (duree >= DUREE_LIVE_MIN_MS),
                     "open_ET_close_meme_candidat": (n_open >= 1 and n_close >= 1),   # point 5 : ≥1 OPEN ET ≥1 CLOSE
+                    "ledger_execution_verifiable": execution["verifiable"],
+                    "ledger_positions_toutes_fermees": (
+                        execution["verifiable"] and execution["closed_positions"] >= 1
+                        and execution["open_positions"] == 0
+                    ),
+                    "pnl_ledger_execute_net_usd>0": (
+                        execution["verifiable"] and execution["closed_positions"] >= 1
+                        and execution["open_positions"] == 0 and pnl_execute is not None and pnl_execute > 0.0
+                    ),
                     "global_reconcilie": global_ok,
                 }
-                f["criteres_live"] = crit
+                details = {
+                    "criteres_live": crit,
+                    "pnl_ledger_execute_net_usd": pnl_execute,
+                    "ledger_execution": execution,
+                    "diagnostic_pnl_live_bps": pnl,
+                }
+                for key, value in details.items():
+                    if f.get(key) != value:
+                        f[key] = value
+                        change = True
                 if all(crit.values()):
                     f["verdict"] = "PASS_FORWARD_PAPER"; f["live_confirme"] = True
                     f["n_episodes_live"] = n_live; f["pnl_live_bps"] = pnl; f["roi_live_pct"] = roi
+                    f["pnl_execute_net_usd"] = pnl_execute
                     f["pf_live"] = pf; f["ic_bas_live"] = ic; f["dd_live_bps"] = dd
                     f["n_open"] = n_open; f["n_close"] = n_close; f["n_ops_ledger"] = n_open + n_close
                     f.setdefault("raisons", []).append("LIVE_CONFIRMED")

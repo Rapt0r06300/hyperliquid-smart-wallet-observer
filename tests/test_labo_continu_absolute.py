@@ -33,8 +33,10 @@ def test_approximate_positive_result_never_reaches_holdout_or_pass(tmp_path):
 
 
 def test_promotable_flow_separates_measured_from_promotable():
-    ep_appx = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5}}
-    ep_book = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1, "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
+    ep_appx = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+               "asks": ((100.1, 1.0),), "fwd_mid": {1000: 100.5}}
+    ep_book = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+               "asks": ((100.1, 1.0),), "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
     eps = MEP.evaluer_episodes([ep_appx, ep_book], sens=1, horizon_ms=1000)
     assert len(PL._nets_ok(eps)) == 2          # diagnostic : les deux mesurés
     assert len(PL._nets_promo(eps)) == 1        # promouvable : seul le FWD_BOOK
@@ -185,7 +187,8 @@ import jobs_continue as JOBS  # noqa: E402
 
 def _ctx_corpus():
     corpus = [{"coin": ("BTC" if i % 2 else "ETH"), "regime": ("vol" if i % 3 else "calme"), "ts_ms": float(i),
-               "bid": 99.9, "ask": 100.1, "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}} for i in range(40)]
+               "bid": 99.9, "ask": 100.1, "asks": ((100.1, 1.0),),
+               "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}} for i in range(40)]
     return {"corpus": corpus,
             "evaluer_promo": lambda c, s, h: PL._nets_promo(PL.nets_exact(c, sens=s, horizon_ms=h))}
 

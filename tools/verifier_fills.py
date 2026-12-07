@@ -141,8 +141,11 @@ def verifier_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int, *, tid
 
 def executer(root: Path, *, budget_s: float, now_ms: int | None = None, poster: Callable | None = None,
              limiteur: Any = None, journal: Callable[[str], Any] = print,
-             maintenant: Callable[[], float] = time.time) -> dict[str, Any]:
-    """Chaque vault suivi, du plus en retard au plus à jour, dans le budget ; l'état est sauvé après chaque vault."""
+             maintenant: Callable[[], float] = time.time, arret: Any = None) -> dict[str, Any]:
+    """Chaque vault suivi, du plus en retard au plus à jour, dans le budget ; l'état est sauvé après chaque vault.
+
+    ``arret`` (7/12/2026) : la vérification tourne pendant les réparations locales ; un arrêt demandé laisse finir le
+    vault en cours (lignes écrites, curseur sauvé), puis s'arrête avant le suivant."""
     import backfill_vault_fills as BVF
 
     from hl_observer.collection import collecte_fiable as CF
@@ -169,6 +172,9 @@ def executer(root: Path, *, budget_s: float, now_ms: int | None = None, poster: 
     for v in a_faire:
         if maintenant() - debut_passe >= budget_s:
             journal("  [fills] budget atteint : la suite au passage suivant")
+            break
+        if arret is not None and arret.is_set():
+            journal("  [fills] arrêt demandé : la suite au passage suivant")
             break
         r = verifier_un_vault(root, v, debuts[v], fin, tids=tids.get(v), poster=poster, limiteur=limiteur,
                               now_ms=now_ms)
@@ -256,7 +262,7 @@ def verifier_ledger_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int,
 
 def executer_ledger(root: Path, *, budget_s: float, now_ms: int | None = None, poster: Callable | None = None,
                     limiteur: Any = None, journal: Callable[[str], Any] = print,
-                    maintenant: Callable[[], float] = time.time) -> dict[str, Any]:
+                    maintenant: Callable[[], float] = time.time, arret: Any = None) -> dict[str, Any]:
     import backfill_vault_fills as BVF
 
     from hl_observer.collection import collecte_fiable as CF
@@ -278,6 +284,9 @@ def executer_ledger(root: Path, *, budget_s: float, now_ms: int | None = None, p
     for v in a_faire:
         if maintenant() - debut_passe >= budget_s:
             journal("  [ledger] budget atteint : la suite au passage suivant")
+            break
+        if arret is not None and arret.is_set():
+            journal("  [ledger] arrêt demandé : la suite au passage suivant")
             break
         r = verifier_ledger_un_vault(root, v, debuts[v], fin, connus=connus.get(v, set()), poster=poster,
                                      limiteur=limiteur, now_ms=now_ms)

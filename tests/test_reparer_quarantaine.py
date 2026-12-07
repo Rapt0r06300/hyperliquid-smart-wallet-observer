@@ -220,3 +220,36 @@ def test_une_ligne_etiquetee_par_une_ancienne_reparation_est_rendue_exacte_par_s
     assert len(micros) == 1, "la ligne réparée seulement ; celle au checksum faux reste en quarantaine"
     assert "repare_depuis_quarantaine" not in micros[0] and micros[0]["checksum"] == micro["checksum"]
     assert all(micros[0][k] == v for k, v in micro.items()), "chaque champ d'origine intact"
+
+
+def test_seuls_les_morceaux_des_jours_de_la_quarantaine_sont_relus(tmp_path):
+    """7/12/2026 (Florent : « certification aussi » ultra rapide, « sans casser les données ») — mesuré dans la passe
+    du 7/12 : la réparation relisait TOUS les morceaux d'une famille entre la plus ancienne et la plus récente ligne de
+    quarantaine (bbo : 4 752 morceaux, 38 Go) alors que ses lignes tiennent sur 4 jours. Une ligne du coffre de même
+    identité est à ± 1 jour de la ligne de quarantaine (même règle qu'avant) : seuls les morceaux qui recouvrent ces
+    jours (± 1 jour) peuvent la contenir. Un morceau d'un autre jour n'est plus ouvert ; le résultat est le même."""
+    from collections import Counter
+
+    C, J, famille = RQ.C, RQ.JOUR, "trades_marche"
+    present, absent = _trade(1, NOW - 40 * J), _trade(2, NOW)
+
+    def morceau(nom: str, lignes: list[dict], debut: int, fin: int, *, ecrit: bool = True) -> dict:
+        rel = f"runtime/coffre_certifie/local/shards/{famille}/{nom}.jsonl.gz"
+        if ecrit:
+            p = tmp_path / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(p, "wt", encoding="utf-8") as g:
+                g.writelines(json.dumps(x) + "\n" for x in lignes)
+        return {"famille": famille, "shard": rel, "ts_min_ms": debut, "ts_max_ms": fin}
+
+    index = {"shards": [morceau("jour_moins_40", [present], NOW - 40 * J - 3_600_000, NOW - 40 * J + 3_600_000),
+                        morceau("jour_moins_20", [], NOW - 20 * J, NOW - 20 * J + 3_600_000, ecrit=False),
+                        morceau("aujourd_hui", [], NOW - 3_600_000, NOW)]}
+    (tmp_path / RQ.INDEX).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / RQ.INDEX).write_text(json.dumps(index), encoding="utf-8")
+    par = {famille: {RQ._empreinte(C.identite(x, famille)): (x["exchange_ts_ms"], "lane") for x in (present, absent)}}
+    bilan: Counter = Counter()
+    RQ.retirer_ce_que_le_coffre_a(tmp_path, par, bilan)
+    assert list(par[famille].values()) == [(NOW, "lane")], "même résultat : la ligne déjà au coffre est retirée"
+    assert bilan[f"shard_illisible:{famille}"] == 0, "le morceau d'un jour sans quarantaine n'est jamais ouvert"
+    assert bilan[f"shards_lus:{famille}"] == 2

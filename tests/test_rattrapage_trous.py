@@ -571,3 +571,107 @@ def test_le_rattrapage_s_arrete_proprement_avant_de_remplir_le_disque(tmp_path, 
     assert 0 < len(faites) <= 11, f"{len(faites)} tâches faites : l'arrêt vient trop tard"
     assert sorted(ecrites) == sorted(faites), "chaque tâche faite a ses lignes, aucune ligne sans sa tâche"
     assert any("disque" in m for m in messages), messages
+
+
+def test_les_lignes_ecrites_directement_en_texte_sont_les_memes_octets_que_json_dumps(tmp_path, monkeypatch):
+    """6/12/2026, mesuré en passe réelle : 38 trous/s, ~400 lignes par trou, chacune bâtie en dictionnaire puis passée
+    à json.dumps. Florent : « Même si on arrive à gagner des centimes à droite et à gauche je prends ». Les lignes sont
+    écrites en TEXTE sur un modèle que json.dumps fabrique lui-même : EXACTEMENT les mêmes octets dans le fichier, sur un
+    jour trié, un jour NON trié, des valeurs en texte (« nan », vide, « 1e3 », « inf »), un jour absent, un coin absent."""
+    import rattrapage_lignes as RL
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    _tiroir_externe(tmp_path, jour_ms)
+    _vider_les_gardes(RT2)
+    monkeypatch.setattr(RT2, "_budget_magasin", lambda: 2**30)
+    fenetres = [(jour_ms + a, jour_ms + b) for a, b in (
+        (0, 60_000), (30_000, 300_000), (1_000, 1_000), (-50_000, -1), (0, 86_400_000 - 1),
+        (86_400_000 - 400_000, 86_400_000 + 900_000), (86_400_000 + 5_000, 86_400_000 + 7_000_000),
+        (2 * 86_400_000 - 1, 2 * 86_400_000 + 10))]
+    vus = 0
+    for coin in ("BTC", "ETH", "eth", "KPEPE", "xyz:TSLA", "DOGE"):
+        for a, b in fenetres:
+            for texte, dicts in ((RL.contextes_texte(tmp_path, coin, a, b), RT2.contextes_externes(tmp_path, coin, a, b)),
+                                 (RL.trades_texte(tmp_path, coin, a, b), RT2.trades_externes(tmp_path, coin, a, b))):
+                if dicts is None:
+                    assert texte is None
+                    continue
+                attendu = "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in dicts)
+                assert texte == (attendu, len(dicts)), f"{coin} {a}-{b} : octets différents"
+                vus += len(dicts)
+    assert vus > 500
+
+    # de bout en bout : le fichier écrit par le rattrapage est le même, octet pour octet
+    sorties = {}
+    for nom, lecteur in (("rapide", None), ("avant", "origine")):
+        racine = tmp_path / nom
+        _tiroir_externe(racine, jour_ms)
+        _vider_les_gardes(RT2)
+        t = {"cle": "x", "famille": "asset_ctx", "coin": "BTC", "debut_ms": jour_ms,
+             "fin_ms": jour_ms + 86_400_000 * 2 - 1}                  # les deux jours présents, pas le 3e (absent)
+        import cryptohftdata_compacteur as CH
+
+        def origine(root, marche, jeu, *, debut, fin, symboles, colonnes):
+            return CH.charger(root, marche, jeu, debut=debut, fin=fin, symboles=symboles, colonnes=colonnes)
+
+        assert RT2.reboucher_contextes(t, racine, now_ms=0, charger=None if lecteur is None else origine)[0] == "COMBLE"
+        sorties[nom] = (racine / RT2.SORTIE_CONTEXTES).read_bytes()
+    assert sorties["rapide"] == sorties["avant"] and len(sorties["avant"]) > 10_000
+    _vider_les_gardes(RT2)
+
+
+def test_sans_budget_le_jour_precedent_est_libere_avant_de_lire_le_suivant(tmp_path, monkeypatch):
+    """6/12/2026, mesuré en passe réelle : 3,5 Go pour le rattrapage sur les gros jours d'avril (5,6 millions de lignes),
+    la machine à 3,4 Go libres. Le magasin lisait le jour suivant PUIS relâchait le précédent : deux jours à la fois au
+    passage. Sans budget, le précédent du même jeu est relâché AVANT la lecture (un jour à la fois) ; les lignes ne
+    changent pas (un jour relâché se relit au besoin)."""
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    _tiroir_externe(tmp_path, jour_ms)
+    _vider_les_gardes(RT2)
+    fenetres = [(jour_ms + 60_000, jour_ms + 400_000), (jour_ms + 86_400_000 + 60_000, jour_ms + 86_400_000 + 400_000),
+                (jour_ms + 120_000, jour_ms + 300_000)]
+    large = [RT2.contextes_externes(tmp_path, "BTC", a, b) for a, b in fenetres]
+    _vider_les_gardes(RT2)
+    monkeypatch.setattr(RT2, "_budget_magasin", lambda: 0)
+    vraie_lecture = RT2._MagasinDesJours._lire
+    deja_la: list[list[str]] = []
+
+    def lire(self, root, marche, jeu, jour, colonnes, colonne_ts):
+        deja_la.append([k[3] for k in self._jours if k[2] == jeu])
+        return vraie_lecture(self, root, marche, jeu, jour, colonnes, colonne_ts)
+
+    monkeypatch.setattr(RT2._MagasinDesJours, "_lire", lire)
+    serre = [RT2.contextes_externes(tmp_path, "BTC", a, b) for a, b in fenetres]
+    assert serre == large, "mêmes lignes"
+    assert all(not present for present in deja_la), f"un jour du même jeu encore en mémoire à la lecture : {deja_la}"
+    _vider_les_gardes(RT2)
+
+
+def test_la_table_du_jour_est_regroupee_et_l_open_interest_n_est_lu_qu_aux_instants_de_la_fenetre(tmp_path, monkeypatch):
+    """6/12/2026, PROFIL sur un vrai jour d'avril (600 fenêtres) : 49 % du temps dans `take` — la table lue en 44
+    morceaux par colonne recopiait toute la colonne à chaque fenêtre (28,4 ms ; regroupée une fois : 0,15 ms, même
+    résultat) — et ~25 % à bâtir, pour chaque coin, le dictionnaire de TOUT son open interest du jour. Désormais : table
+    regroupée au chargement ; open interest cherché seulement aux instants de la fenêtre (le dernier du fichier pour un
+    même instant, comme avant). Mêmes lignes (les tests d'équivalence le gardent)."""
+    import rattrapage_lignes as RL
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    _tiroir_externe(tmp_path, jour_ms)
+    _vider_les_gardes(RT2)
+    monkeypatch.setattr(RT2, "_budget_magasin", lambda: 2**30)
+    avant = RT2.contextes_externes(tmp_path, "BTC", jour_ms + 60_000, jour_ms + 150_000)
+    entree = RT2._jour_du_magasin(tmp_path, "mark_price", RT2._jours(jour_ms, jour_ms)[0], RT2.COLONNES_MARQUES,
+                                  "event_time")
+    assert all(colonne.num_chunks == 1 for colonne in entree["table"].columns), "regroupée une fois au chargement"
+    conversions = {"n": 0}
+    vrai = RT2._nombre
+    monkeypatch.setattr(RT2, "_nombre", lambda v: (conversions.__setitem__("n", conversions["n"] + 1), vrai(v))[1])
+    _vider_les_gardes(RT2)
+    texte = RL.contextes_texte(tmp_path, "BTC", jour_ms + 60_000, jour_ms + 150_000)
+    assert texte[0] == "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in avant)
+    assert conversions["n"] <= 4 * max(1, texte[1]) + 8, f"{conversions['n']} conversions pour {texte[1]} lignes"
+    _vider_les_gardes(RT2)

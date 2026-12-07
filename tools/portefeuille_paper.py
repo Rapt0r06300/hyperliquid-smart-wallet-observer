@@ -34,6 +34,7 @@ class PortefeuillePaper:
         self.levier = float(levier)
         self.positions: dict[str, dict] = {}
         self.ledger: list[dict] = []
+        self._signal_ids: set[str] = set()
         self.realized = 0.0
         self.frais_cumules = 0.0
         self.pic_equity = float(capital_initial)
@@ -53,7 +54,12 @@ class PortefeuillePaper:
     # ── cycle de vie ──
     def ouvrir(self, position_id: str, *, coin: str, sens: int, notional: float, prix: float,
                ts_ms: float = 0.0, couts: dict | None = None,
-               filled_quantity: float | None = None) -> dict:
+               filled_quantity: float | None = None, signal_id: str | None = None) -> dict:
+        if signal_id is not None:
+            if not isinstance(signal_id, str) or len(signal_id) != 64:
+                return {"refus": "SIGNAL_ID_INVALIDE", "position_id": position_id}
+            if signal_id in self._signal_ids:
+                return {"refus": "SIGNAL_DEJA_TRAITE", "position_id": position_id}
         if position_id in self.positions:
             return {"refus": "POSITION_EXISTE", "position_id": position_id}
         if not math.isfinite(float(notional)) or notional <= 0 or not math.isfinite(float(prix)) or prix <= 0:
@@ -76,8 +82,12 @@ class PortefeuillePaper:
                                        "notional": float(notional), "entry_px": float(prix),
                                        "quantity": quantity, "marge": marge}
         self._marks[coin] = float(prix)
-        return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix,
-                         quantity=quantity, cout_usd=cout, ts_ms=ts_ms)
+        event_kwargs = {"coin": coin, "sens": sens, "notional": notional, "prix": prix,
+                        "quantity": quantity, "cout_usd": cout, "ts_ms": ts_ms}
+        if signal_id is not None:
+            self._signal_ids.add(signal_id)
+            event_kwargs["signal_id"] = signal_id
+        return self._evt("OPEN", position_id, **event_kwargs)
 
     def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0,
                 couts: dict | None = None, filled_quantity: float | None = None) -> dict:

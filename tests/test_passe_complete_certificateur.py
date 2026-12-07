@@ -250,3 +250,39 @@ def test_la_progression_du_rattrapage_n_ecrit_plus_le_disque_a_chaque_tache(tmp_
     assert len(ecrites) <= 4, f"{len(ecrites)} écritures pour 1 001 mises à jour"
     assert ecrites[-1]["stage"] == "FINI" and ecrites[-1]["rang"] == 1000, "la dernière valeur est bien publiée"
     assert any(e.get("sous_etape") == "BUDGET_ECOULE" for e in ecrites), "un changement d'étape s'écrit tout de suite"
+
+
+def test_la_progression_n_ecrit_pas_le_disque_quand_la_sous_etape_alterne_a_chaque_tache(tmp_path: Path,
+                                                                                           monkeypatch) -> None:
+    """6/12/2026, MESURÉ en passe réelle (19:50-19:52) : 59 tâches/s au lieu de milliers — chaque tâche publie
+    « TACHE_RATTRAPAGE » puis « TACHE_TERMINEE » : la sous-étape ALTERNE, et la règle « écrire à chaque changement de
+    sous-étape » faisait encore 2 écritures forcées (fsync) par tâche, même pour une tâche déjà faite sautée (~7 h sur
+    1,55 million). Mon premier test gardait la même sous-étape. Désormais : tout de suite au changement d'ÉTAPE ;
+    sinon au plus une écriture par intervalle (le battement publie la dernière valeur) ; la valeur finale toujours."""
+    ecrites: list[dict] = []
+    monkeypatch.setattr(rattrapage_complet, "ecrire_progression_live", lambda root, **c: ecrites.append(dict(c)))
+    suivi = rattrapage_complet.ProgressionRattrapage(tmp_path, intervalle_s=3600.0)
+    suivi.demarrer(stage="INVENTAIRE_TROUS")
+    for k in range(1000):
+        suivi.mettre_a_jour(stage="RATTRAPAGE_TROUS", sous_etape="TACHE_RATTRAPAGE", rang=k)
+        suivi.mettre_a_jour(stage="RATTRAPAGE_TROUS", sous_etape="TACHE_TERMINEE", rang=k, statut="DEJA_COMBLE")
+    suivi.mettre_a_jour(stage="CARNETS", sous_etape="DEBUT")
+    suivi.terminer(stage="FINI")
+    assert len(ecrites) <= 5, f"{len(ecrites)} écritures pour 2 000 mises à jour qui alternent"
+    assert any(e.get("stage") == "CARNETS" for e in ecrites), "un changement d'étape s'écrit tout de suite"
+    assert ecrites[-1]["stage"] == "FINI" and ecrites[-1]["rang"] == 999, "la dernière valeur est publiée"
+
+
+def test_appele_par_le_certificateur_le_rattrapage_ne_reaudite_pas_les_magasins(tmp_path: Path, monkeypatch) -> None:
+    """6/12/2026, mesuré : 24 à 27 min d'audit des magasins à CHAQUE lancement du rattrapage, pour un rapport que rien
+    ne lit ; le scelleur refait le recensement complet dans le même passage. Appelé par le Certificateur : le parcours
+    seul (≈ 10 s), dit dans le rapport. Lancé à la main : l'audit complet, comme avant."""
+    from hl_observer.datasets import recensement_donnees as RD
+
+    appels: list[dict] = []
+    monkeypatch.setattr(RD, "recenser", lambda root, **k: (appels.append(k), {"totaux": {}, "listes": {}})[1])
+    monkeypatch.setattr(rattrapage_complet, "ecrire_progression_live", lambda *a, **k: None)
+    par_certificateur = rattrapage_complet.auditer_coffre_complet(tmp_path, appele_par_certificateur=True)
+    rattrapage_complet.auditer_coffre_complet(tmp_path, appele_par_certificateur=False)
+    assert appels[0]["audit_des_magasins"] is False and appels[1]["audit_des_magasins"] is True
+    assert "scelleur" in par_certificateur["audit_des_magasins"]

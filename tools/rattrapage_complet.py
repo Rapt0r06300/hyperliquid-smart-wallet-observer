@@ -192,6 +192,7 @@ class ProgressionRattrapage:
         self._thread: threading.Thread | None = None
         self._demarre = False
         self._termine = False
+        self._derniere_ecriture = time.monotonic()
 
     def demarrer(self, **champs: Any) -> None:
         with self._verrou:
@@ -207,14 +208,18 @@ class ProgressionRattrapage:
         # 6/12/2026 (« Un code plus intelligent et plus rapide ») : 2 écritures disque FORCÉES par tâche de réparation
         # (3 millions sur un plan de 1,5 million) pour un affichage que le battement republie déjà chaque seconde. Une
         # mise à jour change la mémoire ; seul un changement d'étape (stage, sous_etape) s'écrit tout de suite.
+        # 6/12/2026, MESURÉ en passe réelle : la sous-étape ALTERNE à chaque tâche (TACHE_RATTRAPAGE, TACHE_TERMINEE) —
+        # « écrire à chaque changement de sous-étape » faisait encore 2 écritures forcées par tâche (59 tâches/s, ~7 h).
+        # Tout de suite au changement d'ÉTAPE ; sinon au plus une écriture par intervalle ; le battement fait le reste.
         with self._verrou:
             if not self._demarre or self._termine:
                 return
-            change = any(champs.get(k) != self._champs.get(k) for k in ("stage", "sous_etape") if k in champs)
+            etape = "stage" in champs and champs["stage"] != self._champs.get("stage")
             self._champs.update(champs)
             self._champs["active"] = True
-            if change:
+            if etape or time.monotonic() - self._derniere_ecriture >= self.intervalle_s:
                 ecrire_progression_live(self.root, **self._champs)
+                self._derniere_ecriture = time.monotonic()
 
     def _battre(self) -> None:
         while not self._arret.wait(self.intervalle_s):
@@ -637,7 +642,14 @@ def auditer_coffre_complet(root: Path, *, appele_par_certificateur: bool = False
     try:
         # 5/12/2026 (Florent : « Fais tout ») : cet audit durait 50 min sur UN processus ; le scelleur fait le même
         # recensement en parallèle (magasins et catalogue SAFE), même résultat, même règle mémoire (collecteurs d'abord).
-        rapport = RD.recenser(Path(root), progress_callback=progression, travailleurs=_travailleurs_de_l_audit())
+        # 6/12/2026 (« Le rattrapage doit être ultra rapide sans casser les données ») : mesuré, l'audit des magasins
+        # prenait 24 à 27 min à CHAQUE lancement pour ce rapport, que rien ne lit (un message d'erreur du lanceur le
+        # cite) ; appelé par le Certificateur, le scelleur refait le recensement complet dans le même passage : ici le
+        # parcours seul (≈ 10 s, mêmes verdicts fichier par fichier). Lancé à la main : l'audit complet, comme avant.
+        rapport = RD.recenser(Path(root), progress_callback=progression, travailleurs=_travailleurs_de_l_audit(),
+                              audit_des_magasins=not appele_par_certificateur)
+        rapport["audit_des_magasins"] = ("fait par le scelleur dans ce passage du Certificateur"
+                                         if appele_par_certificateur else "fait ici")
     except BaseException:
         ecrire_progression_live(root, active=False, stage="AUDIT_INTERROMPU", started_ms=started_ms,
                                 suite=suite,
@@ -868,6 +880,76 @@ def _par_etapes(etapes: list[tuple[float, str, Any]], budget_s: float) -> dict[s
     return bilan
 
 
+class _LimiteurPartage:
+    """7/12/2026 : le limiteur Hyperliquid est partagé par les réparations locales (bougies, funding) et la voie des
+    fills, qui tournent désormais ensemble. La réservation d'un créneau se fait sous verrou (jamais deux requêtes sur
+    le même créneau, donc jamais plus d'une requête par intervalle au total) ; l'attente se fait hors verrou."""
+
+    def __init__(self, limiteur: Any) -> None:
+        self._limiteur = limiteur
+        self._verrou = threading.Lock()
+        self.intervalle_s = getattr(limiteur, "intervalle_s", 0.0)
+
+    def attente(self, maintenant: float | None = None) -> float:
+        with self._verrou:
+            return self._limiteur.attente(maintenant)
+
+    def patienter(self, dormir: Callable[[float], Any] | None = None, maintenant: float | None = None) -> float:
+        reste = self.attente(maintenant)
+        if reste > 0:
+            (dormir or time.sleep)(reste)
+        return reste
+
+
+def _en_parallele(locale: tuple[str, Any], voies: list[list[tuple[str, Any]]], budget_s: float) -> dict[str, Any]:
+    """7/12/2026 (Florent : « Le rattrapage doit être ultra rapide sans casser les données ») — mesuré dans la passe du
+    6/12 : réparations locales 52 min, PUIS carnets 2 h, PUIS fills et mouvements de fonds des heures, bout à bout.
+
+    Les réparations LOCALES (processeur, disque) dans ce fil ; chaque VOIE réseau (une source : ses étapes l'une après
+    l'autre) dans son propre fil, en même temps. Le débit pris à chaque source ne change pas (même cadence, même
+    limiteur) : seule l'attente cesse de s'additionner. Une panne n'abandonne pas le travail des autres : chacun va au
+    bout, puis la première panne est relancée (dite et comptée par l'appelant, comme avant). Une panne LOCALE demande
+    aux voies de s'arrêter à leur prochain contrôle (``arret``) : chaque étape finit son fichier ou son vault en cours,
+    rien n'est coupé au milieu d'une écriture."""
+    debut = time.time()
+    arret = threading.Event()
+    bilan: dict[str, Any] = {}
+    pannes: list[BaseException] = []
+
+    def reste() -> float:
+        return max(0.0, budget_s - (time.time() - debut))
+
+    def voie(etapes: list[tuple[str, Any]]) -> None:
+        for nom, fonction in etapes:
+            if arret.is_set():
+                return
+            print(f"  [rattrapage] >>> {nom} (en même temps que les réparations locales)", flush=True)
+            try:
+                bilan[nom] = fonction(reste(), arret)
+            except BaseException as exc:  # noqa: BLE001 — relancée par le fil principal, après les autres
+                pannes.append(exc)
+                return
+
+    fils = [threading.Thread(target=voie, args=(etapes,), name=f"rattrapage-voie-{i}")
+            for i, etapes in enumerate(voies)]
+    for f in fils:
+        f.start()
+    nom, fonction = locale
+    try:
+        print(f"  [rattrapage] >>> {nom} (budget {reste() / 60:.0f} min)", flush=True)
+        bilan[nom] = fonction(reste())
+    except BaseException as exc:
+        arret.set()
+        pannes.insert(0, exc)
+    finally:
+        for f in fils:
+            f.join()
+    if pannes:
+        raise pannes[0]
+    ordre = [nom] + [n for etapes in voies for n, _f in etapes]
+    return {n: bilan[n] for n in ordre if n in bilan}
+
+
 def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
                 progression_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """5/12/2026 — LE COFFRE, LIGNE PAR LIGNE, À LA SECONDE (Florent : « il ne vérifie pas les données du coffre »,
@@ -930,27 +1012,30 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
         try:
             from hl_observer.collection import collecte_fiable as CF
 
-            limiteur = CF.Limiteur(1.0)
+            limiteur = _LimiteurPartage(CF.Limiteur(1.0))
 
             def pause() -> None:
                 CF.ceder_au_direct()
                 CF.prendre_la_pause(limiteur)
 
-            # 3 à 8. RÉPARATIONS, dans l'ordre ; le temps non pris par une étape passe à la suivante
+            # 3 à 8. RÉPARATIONS — 7/12/2026 : les locales ici ; chaque source réseau dans sa voie, EN MÊME TEMPS
+            # (CryptoHFTData : carnets ; Hyperliquid : fills puis mouvements de fonds, au même limiteur partagé)
             if progression_callback is not None:
                 progression_callback({"active": True, "stage": "REPARATION_TROUS",
                                       "taches_total": len(taches)})
-            bilan = _par_etapes([
-                (4.0, "3 à 6. Prix, funding, contextes de marché, trades",
+            bilan = _en_parallele(
+                ("3 à 6. Prix, funding, contextes de marché, trades",
                  lambda part: RT.executer(Path(root), taches, budget_s=part, pause=pause,
                                           progression_callback=progression_callback)),
-                (3.0, "7. Carnets des heures coupées (CryptoHFTData, sans clé)",
-                 lambda part: CE.executer(Path(root), carte, budget_s=budget_des_carnets(part))),
-                (2.0, "8a. Fills des leaders (vérifiés à la source)",
-                 lambda part: VF.executer(Path(root), budget_s=part, limiteur=limiteur)),
-                (1.0, "8b. Mouvements de fonds des leaders (vérifiés à la source)",
-                 lambda part: VF.executer_ledger(Path(root), budget_s=part, limiteur=limiteur)),
-            ], max(0.0, budget_s - (time.time() - debut)))
+                [[("7. Carnets des heures coupées (CryptoHFTData, sans clé)",
+                   lambda part, arret: CE.executer(Path(root), carte, budget_s=budget_des_carnets(part),
+                                                   arret=arret))],
+                 [("8a. Fills des leaders (vérifiés à la source)",
+                   lambda part, arret: VF.executer(Path(root), budget_s=part, limiteur=limiteur, arret=arret)),
+                  ("8b. Mouvements de fonds des leaders (vérifiés à la source)",
+                   lambda part, arret: VF.executer_ledger(Path(root), budget_s=part, limiteur=limiteur,
+                                                          arret=arret))]],
+                max(0.0, budget_s - (time.time() - debut)))
         finally:
             rendre_le_verrou(root)
         # 10. BILAN de ce passage ; la carte du passage suivant VÉRIFIE chaque trou annoncé comblé

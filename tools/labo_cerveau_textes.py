@@ -38,7 +38,7 @@ LIBELLES: dict[str, str] = {
     "reference_lag_ms": "ancienneté tolérée du prix de référence",
     "leader_min_prior_closed_pnl_usd": "gain passé exigé du leader",
 }
-NOMS_DES_SOURCES = {"statistique": "statistique", "ia": "IA locale", "hasard": "hasard",
+NOMS_DES_SOURCES = {"statistique": "statistique", "ia": "IA locale", "hasard": "hasard", "gelee": "voisins des gels",
                     "hypothese": "hypothèse écrite d'avance", "suite": "suite du moteur"}
 MARQUE = "<!-- PASSAGES : le plus récent en premier -->"
 ENTETE = "\n".join([
@@ -279,6 +279,10 @@ def entree_du_carnet(bilan: Mapping[str, Any], lecons: Mapping[str, Mapping[str,
         f"{avant.get('essais', 0)} essais avant lui)",
         "",
         f"- **Essais du lot** : {bilan['essais_du_lot']} ({essais_par_source}).",
+        *(f"- **Gelé (positif, même minime ; jours d'apprentissage, pas une preuve)** : {g['id']}, "
+          f"{g['usd_par_jour']:+.3f} $ par jour sur {g['trades']} trades." for g in (bilan.get("gels_positifs") or [])),
+        *(f"- **Nouveau gel (exploratoire, pas une preuve)** : {f['gel']}, voisin du gel {f['parent']} "
+          f"({f['reglage']} : {f['de']} → {f['a']})." for f in (bilan.get("filiation") or [])),
         f"- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot {pb(bilan.get('mediane_pb_du_lot'))}, "
         f"meilleur du lot {pb(bilan.get('meilleur_pb_du_lot'))}. Avant ce lot : médiane {pb(avant.get('mediane_pb'))}, "
         f"meilleur {pb(avant.get('meilleur_pb'))} sur {avant.get('essais', 0)} essais.",

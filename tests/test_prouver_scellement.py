@@ -164,3 +164,19 @@ def test_une_preuve_interrompue_retire_son_ruban_temporaire(tmp_path, monkeypatc
         P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)])
     assert not list((tmp_path / P.HISTOIRE).glob("*.part"))
     assert not (tmp_path / P.PREUVES).exists()
+
+
+def test_la_preuve_ne_reaudite_pas_les_magasins_et_prouve_la_meme_chose(tmp_path, monkeypatch):
+    """6/12/2026 (« certification aussi » ultra rapide) : l'étape des preuves ne lit que la liste « À PROUVER » du
+    recensement (le parcours des fichiers) ; l'audit des magasins (24 à 27 min mesurées) n'y servait à rien. Sans lui :
+    la même preuve, les mêmes lignes au coffre."""
+    lignes = [_ligne(i) for i in range(30)]
+    _session(tmp_path, lignes)
+    _coffre(tmp_path, lignes)
+    vrai = R.recenser
+    appels: list[dict] = []
+    monkeypatch.setattr(R, "recenser", lambda root, **k: (appels.append(k), vrai(root, **k))[1])
+    assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert appels and all(k.get("audit_des_magasins") is False for k in appels)
+    monkeypatch.setattr(R, "recenser", vrai)
+    assert "A_PROUVER" not in R.recenser(tmp_path)["totaux"] and len(_deposes(tmp_path)) == 30

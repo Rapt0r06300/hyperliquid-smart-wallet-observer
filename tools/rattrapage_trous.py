@@ -33,7 +33,7 @@ import os
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -193,6 +193,17 @@ def _vider_paquets(root: Path) -> None:
         from hl_observer.collection.collecte_fiable import ajouter_atomique
 
         ajouter_atomique(Path(root) / JOURNAL_ETAT, "".join(lignes_journal), fins_texte=False)
+
+
+def _ajouter_texte(chemin: Path, texte: str) -> None:
+    """Des lignes DÉJÀ écrites en texte (``rattrapage_lignes``) : mêmes paquets, même mode texte que ``_ajouter``."""
+    if _PAQUETS.actif:
+        _PAQUETS.sorties.setdefault(Path(chemin), []).append(texte)
+        _PAQUETS.taille += len(texte)
+        return
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    with chemin.open("a", encoding="utf-8") as sortie:
+        sortie.write(texte)
 
 
 def _ajouter(chemin: Path, lignes: list[dict[str, Any]]) -> None:
@@ -360,11 +371,22 @@ class _MagasinDesJours:
         if cle in self._jours:
             self._jours.move_to_end(cle)
             return self._jours[cle]
+        budget = _budget_magasin()
+        # 6/12/2026, mesuré : 3,5 Go sur les gros jours d'avril, deux jours à la fois au passage. Si le budget ne tient
+        # pas un jour de plus (estimé à la taille du dernier de ce jeu), les jours de CE jeu sont relâchés AVANT la
+        # lecture ; un jour relâché se relit au besoin (mêmes lignes).
+        meme_jeu = [k for k in self._jours if k[2] == jeu]
+        if meme_jeu:
+            octets = sum(e["octets"] for e in self._jours.values())
+            attendu = self._jours[meme_jeu[-1]]["octets"]
+            for vieille in meme_jeu:
+                if octets + attendu <= budget:
+                    break
+                octets -= self._jours.pop(vieille)["octets"]
         entree = self._lire(root, marche, jeu, jour, colonnes, colonne_ts)
         if entree is None:
             return None
         self._jours[cle] = entree
-        budget = _budget_magasin()
         cles = list(self._jours)
         self.octets = sum(e["octets"] for e in self._jours.values())
         for i, vieille in enumerate(cles):
@@ -404,7 +426,9 @@ class _MagasinDesJours:
                 morceaux.setdefault(str(brut).lower(), []).append(ordre[bornes[k]:bornes[k + 1]])
         rangs = {bas: (r[0] if len(r) == 1 else np.sort(np.concatenate(r))) for bas, r in morceaux.items()}
         ts = np.asarray(CH.en_millisecondes(horodatage), dtype=np.int64)
-        valeurs_table = table.drop_columns(["symbol", colonne_ts])
+        # 6/12/2026, PROFIL : lue en ~44 morceaux par colonne, la table recopiait toute la colonne à chaque fenêtre
+        # (`take` 28,4 ms) ; regroupée UNE fois ici (46 ms par jour), `take` prend 0,15 ms — même résultat.
+        valeurs_table = table.drop_columns(["symbol", colonne_ts]).combine_chunks()
         octets = int(valeurs_table.nbytes) + int(ts.nbytes) + int(ordre.nbytes)
         return {"table": valeurs_table, "ts": ts, "rangs": rangs, "coins": {}, "octets": octets}
 
@@ -431,19 +455,24 @@ _MAGASIN = _MagasinDesJours()
 def _fenetre_du_coin(entree: dict[str, Any], du_coin: tuple[Any, Any, bool], debut_ms: int,
                      fin_ms: int) -> tuple[list[dict[str, Any]], list[int]]:
     """Les lignes du coin dans [debut_ms, fin_ms], dans l'ORDRE du fichier, avec leur horodatage en ms."""
+
+    choisis, temps = _selection(du_coin, debut_ms, fin_ms)
+    if len(choisis) == 0:
+        return [], []
+    return entree["table"].take(choisis).to_pylist(), temps.tolist()
+
+
+def _selection(du_coin: tuple[Any, Any, bool], debut_ms: int, fin_ms: int) -> tuple[Any, Any]:
+    """(rangs dans le fichier, horodatages) des lignes du coin dans [debut_ms, fin_ms], dans l'ORDRE du fichier."""
     import numpy as np
 
     rangs, ts, trie = du_coin
     if trie:                                       # lignes contiguës : une découpe, sans rien parcourir
         i = int(np.searchsorted(ts, debut_ms, "left"))
         j = int(np.searchsorted(ts, fin_ms, "right"))
-        choisis, temps = rangs[i:j], ts[i:j]
-    else:                                          # non trié : la même sélection, le même ordre
-        garde = np.nonzero((ts >= debut_ms) & (ts <= fin_ms))[0]
-        choisis, temps = rangs[garde], ts[garde]
-    if len(choisis) == 0:
-        return [], []
-    return entree["table"].take(choisis).to_pylist(), temps.tolist()
+        return rangs[i:j], ts[i:j]
+    garde = np.nonzero((ts >= debut_ms) & (ts <= fin_ms))[0]      # non trié : la même sélection, le même ordre
+    return rangs[garde], ts[garde]
 
 
 def _jour_du_magasin(root: Path, jeu: str, jour: str, colonnes: tuple[str, ...], colonne_ts: str) -> Any:
@@ -473,14 +502,41 @@ def _oi_du_coin(root: Path, jour: str, coin: str) -> Any:
         return {}                                  # coin absent ce jour-là : aucune valeur, comme avant
     cle = ("oi", str(coin).lower())
     if cle not in entree:
+        # 6/12/2026, PROFIL : bâtir le dictionnaire de TOUT l'open interest du jour du coin coûtait ~25 % du temps ;
+        # seuls les instants de la fenêtre servent. Ici : ses instants triés (tri STABLE) et, pour chacun, la ligne du
+        # fichier de sa DERNIÈRE occurrence — la règle « le dernier gagne » de la boucle d'avant ; ``_valeurs_oi``
+        # ne convertit que les valeurs demandées.
+        import numpy as np
+
         rangs, ts, _ = du_coin
-        valeurs = entree["table"].column("sum_open_interest").take(rangs).to_pylist()
-        par_instant: dict[int, float | None] = {}
-        for instant, valeur in zip(ts.tolist(), valeurs, strict=True):
-            par_instant[instant] = _nombre(valeur)
-        entree[cle] = par_instant
-        entree["octets"] += 100 * len(par_instant)  # estimation de la place d'un dictionnaire Python
+        ordre = np.argsort(ts, kind="stable")
+        tries = ts[ordre]
+        dernier = np.ones(len(tries), dtype=bool)
+        if len(tries) > 1:
+            dernier[:-1] = tries[1:] != tries[:-1]
+        entree[cle] = (tries[dernier], rangs[ordre[dernier]], entree["table"].column("sum_open_interest"))
+        entree["octets"] += int(tries.nbytes) * 2
     return entree[cle]
+
+
+def _valeurs_oi(recherche: Any, temps: Sequence[int]) -> list[float | None]:
+    """L'open interest de chaque instant demandé (None s'il n'y en a pas) : par le dictionnaire du lecteur d'origine,
+    ou par les instants triés du magasin (seules les valeurs trouvées sont converties, par ``_nombre``)."""
+    if isinstance(recherche, Mapping):
+        return [recherche.get(ts) for ts in temps]
+    import numpy as np
+
+    instants, lignes, colonne = recherche
+    sortie: list[float | None] = [None] * len(temps)
+    if not len(temps) or not len(instants):
+        return sortie
+    voulus = np.asarray(temps, dtype=np.int64)
+    k = np.searchsorted(instants, voulus)
+    trouves = np.nonzero((k < len(instants)) & (instants[np.minimum(k, len(instants) - 1)] == voulus))[0]
+    if len(trouves):
+        for i, v in zip(trouves.tolist(), colonne.take(lignes[k[trouves]]).to_pylist(), strict=True):
+            sortie[i] = _nombre(v)
+    return sortie
 
 
 @__import__("functools").lru_cache(maxsize=400)
@@ -499,8 +555,8 @@ def _oi_par_le_lecteur(root: str, jour: str, coin: str) -> dict[int, float | Non
     return par_instant
 
 
-def _valeur_oi(recherche: dict[int, float | None], ts: int) -> float | None:
-    return recherche.get(ts)
+def _valeur_oi(recherche: Any, ts: int) -> float | None:
+    return _valeurs_oi(recherche, [ts])[0]
 
 
 def _trades_prepares(root: Path, coin: str, debut_ms: int, fin_ms: int) -> list[dict[str, Any]] | None | bool:
@@ -533,11 +589,11 @@ def _contextes_prepares(root: Path, coin: str, debut_ms: int, fin_ms: int) -> li
         oi = _oi_du_coin(root, jour, coin)
         if oi is None:
             return False
-        for r, ts in zip(*_fenetre_du_coin(entree, du_coin, debut_ms, fin_ms), strict=True):
+        rangees, temps = _fenetre_du_coin(entree, du_coin, debut_ms, fin_ms)
+        for r, ts, valeur_oi in zip(rangees, temps, _valeurs_oi(oi, temps), strict=True):
             mark, oracle = _nombre(r.get("mark_price")), _nombre(r.get("index_price"))
             if not ((mark or 0) > 0 or (oracle or 0) > 0):
                 continue                               # ni mark ni oracle : rien à dater, jamais réparé
-            valeur_oi = _valeur_oi(oi, ts)
             lignes.append({"coin": coin, "ts_ms": ts, "mark": mark, "oracle": oracle,
                            "funding": _nombre(r.get("funding_rate")), "oi": valeur_oi,
                            "open_interest": valeur_oi, "premium_bps": None, "vol24h": None,
@@ -633,6 +689,17 @@ def _nombre(valeur: Any) -> float | None:
 
 def reboucher_contextes(t: dict[str, Any], root: Path, *, charger=None, now_ms: int) -> tuple[str, int]:
     del now_ms                                     # pas d'heure de réception : ce n'est pas une observation d'Alina
+    if charger is None:                            # 6/12/2026 : lignes écrites en texte, mêmes octets (rattrapage_lignes)
+        import rattrapage_lignes as RL
+
+        texte = RL.contextes_texte(root, t["coin"], t["debut_ms"], t["fin_ms"])
+        if texte is not False:
+            if texte is None:
+                return "HORS_PORTEE", 0
+            if not texte[1]:
+                return "SOURCE_VIDE", 0
+            _ajouter_texte(root / SORTIE_CONTEXTES, texte[0])
+            return "COMBLE", texte[1]
     lignes = contextes_externes(root, t["coin"], t["debut_ms"], t["fin_ms"], charger=charger)
     if lignes is None:
         return "HORS_PORTEE", 0
@@ -643,6 +710,17 @@ def reboucher_contextes(t: dict[str, Any], root: Path, *, charger=None, now_ms: 
 
 
 def reboucher_trades(t: dict[str, Any], root: Path, *, charger=None, now_ms: int) -> tuple[str, int]:
+    if charger is None:                            # 6/12/2026 : lignes écrites en texte, mêmes octets (rattrapage_lignes)
+        import rattrapage_lignes as RL
+
+        texte = RL.trades_texte(root, t["coin"], t["debut_ms"], t["fin_ms"])
+        if texte is not False:
+            if texte is None:
+                return "HORS_PORTEE", 0
+            if not texte[1]:
+                return "SOURCE_VIDE", 0
+            _ajouter_texte(root / SORTIE_TRADES, texte[0])
+            return "COMBLE", texte[1]
     lignes = trades_externes(root, t["coin"], t["debut_ms"], t["fin_ms"], charger=charger)
     if lignes is None:
         return "HORS_PORTEE", 0                    # aucun jour externe sur cette fenêtre

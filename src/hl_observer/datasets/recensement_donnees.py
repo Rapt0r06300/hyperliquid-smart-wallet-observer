@@ -511,7 +511,8 @@ def _verdict_de_la_preuve(preuves: dict, shards_au_coffre: set[str], rel: str, e
 
 
 def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200, travailleurs: int = 0,
-             progress_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+             progress_callback: Callable[[dict[str, Any]], None] | None = None,
+             audit_des_magasins: bool = True) -> dict[str, Any]:
     """Parcourt le projet et rend la couverture. Ne modifie rien (travailleurs >= 2 : magasins en parallele)."""
     root = Path(root).resolve()
     t0 = time.time()
@@ -726,12 +727,12 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200, t
             "preuve_presente": bool(preuve and not (root / preuve).is_symlink() and (root / preuve).is_file()),
             "motif": non_parcourus[rel],
         }
-    erreurs_magasins, catalogue_safe = auditer_magasins_et_catalogue(   # 5/12 : < 2 travailleurs = appels d'avant
+    erreurs_magasins, catalogue_safe = auditer_magasins_et_catalogue(   # 6/12 : sans audit = « non vérifiés ici »
         root, magasins, verifier_sha=verifier_sha, max_listes=max_listes,
-        progress_callback=progress_callback, travailleurs=travailleurs)
+        progress_callback=progress_callback, travailleurs=travailleurs) if audit_des_magasins else (0, {})
     unpacked_physical = (magasins.get("runtime/recovery", {}).get("inventaire_physique", {})
                          .get("sorties_alinasync", {}))
-    alinasync = _auditer_chaine_alinasync(root, catalogue_safe, unpacked_physical)
+    alinasync = _auditer_chaine_alinasync(root, catalogue_safe, unpacked_physical) if audit_des_magasins else {}
     audits_locaux = (magasins.get("runtime/coffre_certifie/local", {})
                      .get("inventaire_physique", {}).get("réconciliation_local_index", {}))
     integrite_magasins_ok = (

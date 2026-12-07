@@ -116,6 +116,18 @@ def scellement_un_coeur_par_defaut(monkeypatch: pytest.MonkeyPatch, env_runtime_
 
 
 @pytest.fixture(autouse=True)
+def disque_libre_neutre(monkeypatch: pytest.MonkeyPatch, env_runtime_neutre: None) -> None:
+    """7/12/2026 — la garde du disque du rattrapage (trous et carnets : arrêt propre sous 120 Go libres) lit le VRAI
+    disque. Le 7/12 à 118 Go libres, un test des carnets a changé de chemin selon la machine. Même règle que ci-dessus :
+    par défaut un disque large ; les tests de la garde posent eux-mêmes leur espace libre (monkeypatch après celui-ci)."""
+    if not {"rattrapage_trous", "carnets_externes", "rattrapage_complet"} & set(sys.modules):
+        return
+    import rattrapage_trous
+
+    monkeypatch.setattr(rattrapage_trous, "_espace_libre", lambda _root: 1 << 50)
+
+
+@pytest.fixture(autouse=True)
 def isolate_test_logs_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_runtime_neutre: None
 ) -> None:

@@ -795,3 +795,52 @@ def test_les_rubans_cross_venue_sont_hors_perimetre_et_jamais_inconnus():
     for nom in ("bbo_synchro.jsonl", "cross_venue_atomic_bbo.jsonl", "cross_venue_atomic_bbo.jsonl.gz"):
         assert motif_non_certifie(nom)[0] == "HORS_PERIMETRE", nom
     assert motif_non_certifie("bbo_tape.jsonl") is None                 # la BBO Hyperliquid reste certifiee
+
+
+def test_sans_audit_des_magasins_le_parcours_rend_les_memes_verdicts_sans_toucher_aux_magasins(tmp_path, monkeypatch):
+    """6/12/2026 (Florent : « Le rattrapage doit être ultra rapide sans casser les données, certification aussi »).
+    Mesuré : l'audit des magasins dure 24 à 27 min et le rattrapage le refaisait à chaque lancement pour un RAPPORT que
+    rien ne lit (seul un message d'erreur du lanceur le cite) ; le scelleur refait le recensement complet dans le même
+    passage. Sans audit des magasins : mêmes verdicts fichier par fichier, magasins dits « non vérifiés ici »."""
+    _ecrire(tmp_path / "runtime/data/asset_ctx_tape.jsonl")
+    _ecrire(tmp_path / "runtime/data/liquidations_confirmees.jsonl")
+    _ecrire(tmp_path / "un_dossier_sans_regle/export.jsonl")
+    _ecrire(tmp_path / "runtime/data/market_ticks/hl/btc.jsonl.gz")
+    complet = R.recenser(tmp_path)
+
+    def interdit(*a, **k):
+        raise AssertionError("les magasins ne doivent pas être audités")
+
+    monkeypatch.setattr(R, "auditer_magasins_et_catalogue", interdit)
+    monkeypatch.setattr(R, "_auditer_chaine_alinasync", interdit)
+    rapide = R.recenser(tmp_path, audit_des_magasins=False)
+    for cle in ("totaux", "zones", "listes", "a_sceller", "a_prouver_gz", "fichiers_de_donnees", "non_parcourus"):
+        assert rapide[cle] == complet[cle], cle
+    assert not rapide["cent_pour_cent"] and rapide["magasins_non_verifies"], "jamais 100 % sans l'audit des magasins"
+
+
+def test_le_scelleur_ne_fait_l_audit_complet_qu_une_fois_et_ecrit_toujours_une_couverture_complete(tmp_path, monkeypatch):
+    """6/12/2026 (« certification aussi » ultra rapide) : le recensement d'AVANT le scellement ne sert qu'à trouver les
+    fichiers à sceller ou à prouver (le parcours) ; l'audit des magasins (24 à 27 min) n'y servait pas. Il reste fait
+    pour la couverture officielle : APRÈS le scellement, ou, s'il n'y a rien de nouveau, juste avant de l'écrire."""
+    import sceller_coffre_local as S
+
+    oublie = tmp_path / "runtime/data/bbo_shards/asset_ctx_tape_1795000000000.jsonl.gz"
+    oublie.parent.mkdir(parents=True)
+    with gzip.open(oublie, "wb") as g:
+        g.write(_ecrire(tmp_path / "tmp_source.jsonl", 20))
+    (tmp_path / "tmp_source.jsonl").unlink()
+    vrai = R.recenser
+    appels: list[bool] = []
+    monkeypatch.setattr(R, "recenser", lambda root, **k: (appels.append(k.get("audit_des_magasins", True)),
+                                                          vrai(root, **k))[1])
+    assert S.main(["--root", str(tmp_path), "--now-ms", str(NOW), "--recensement"]) == 0
+    assert appels == [False, True], "avant : parcours seul ; après : audit complet"
+    rapport = json.loads((tmp_path / R.RAPPORT).read_text(encoding="utf-8"))
+    assert rapport["couverture_pct"] == 100.0 and rapport["catalogue_safe"] is not None
+    assert "runtime/coffre_certifie/local" in rapport["magasins_non_verifies"]
+    appels.clear()
+    assert S.main(["--root", str(tmp_path), "--now-ms", str(NOW), "--recensement"]) == 0      # rien de nouveau
+    assert appels == [False, True], "rien de nouveau : l'audit complet juste avant d'écrire la couverture"
+    index = json.loads((tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    assert sum(s["deposes"] for s in index["shards"]) == 20, "rien en double"

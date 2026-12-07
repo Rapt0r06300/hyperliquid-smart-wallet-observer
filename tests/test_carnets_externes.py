@@ -107,3 +107,45 @@ def test_le_rythme_sans_compte_est_respecte(tmp_path: Path) -> None:
     CE.executer(tmp_path, carte, budget_s=60, telecharger=lambda _f: None, dormir=pauses.append,
                 maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
     assert len(pauses) == 2 and all(abs(p - CE.INTERVALLE_S) < 1e-9 for p in pauses), "60 fichiers par minute au plus"
+
+
+def test_les_carnets_s_arretent_proprement_avant_de_remplir_le_disque(tmp_path: Path, monkeypatch) -> None:
+    """6/12/2026 : la phase des carnets n'avait pas la garde du disque des trous (120 Go libres), alors qu'elle passe
+    juste après eux, quand la réserve est atteinte. Sous la réserve : arrêt propre, la suite au passage suivant ; rien
+    de ce qui est rapatrié n'est perdu."""
+    import rattrapage_trous as RT
+
+    _catalogue(tmp_path, ["BTC", "ETH", "SOL"])
+    carte = _carte([[H0, H0 + 3 * 3600 - 1]], ["BTC", "ETH", "SOL"])
+    libre = {"octets": RT.RESERVE_DISQUE_OCTETS + 3 * 2**20}
+    monkeypatch.setattr(RT, "_espace_libre", lambda root: libre["octets"])
+    octets = _parquet()
+
+    def telecharger(fichier: str):
+        libre["octets"] -= 2**20                    # chaque heure rapatriée « prend » 1 Mo
+        return octets
+
+    bilan = CE.executer(tmp_path, carte, budget_s=3600, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert bilan["arret"] == "DISQUE" and 0 < bilan["COMBLE"] <= 4, "arrêt dès que l'espace passe sous la réserve"
+    gardes = list((tmp_path / CE.DOSSIER).rglob("*.parquet"))
+    assert len(gardes) == bilan["COMBLE"], "chaque heure notée rapatriée est bien sur le disque"
+
+
+def test_un_arret_demande_finit_le_fichier_en_cours_puis_s_arrete(tmp_path: Path) -> None:
+    """7/12/2026 : les carnets tournent pendant les réparations locales ; si celles-ci tombent en panne, l'arrêt est
+    demandé et les carnets s'arrêtent avant le fichier suivant, jamais au milieu d'une écriture."""
+    import threading
+
+    _catalogue(tmp_path, ["BTC", "ETH", "SOL"])
+    carte = _carte([[H0, H0 + 3 * 3600 - 1]], ["BTC", "ETH", "SOL"])
+    arret, octets = threading.Event(), _parquet()
+
+    def telecharger(fichier: str):
+        arret.set()                                   # l'arrêt arrive PENDANT le premier fichier
+        return octets
+
+    bilan = CE.executer(tmp_path, carte, budget_s=3600, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None, arret=arret)
+    assert bilan["arret"] == "ARRET_DEMANDE" and bilan["COMBLE"] == 1, "le fichier en cours est fini et gardé"
+    assert len(list((tmp_path / CE.DOSSIER).rglob("*.parquet"))) == 1

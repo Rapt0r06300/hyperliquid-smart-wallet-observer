@@ -164,7 +164,9 @@ def main(argv: list[str] | None = None) -> int:
     now_ms = a.now_ms or int(time.time() * 1000)
     from hl_observer.datasets import recensement_donnees as R
 
-    rapport = R.recenser(root, max_listes=1_000_000)
+    # 6/12/2026 (« certification aussi » ultra rapide) : seule la liste « À PROUVER » sert ici (le parcours des
+    # fichiers) ; l'audit des magasins (24 à 27 min mesurées) n'y servait à rien — mêmes verdicts sans lui.
+    rapport = R.recenser(root, max_listes=1_000_000, audit_des_magasins=False)
     a_prouver = rapport["listes"].get("A_PROUVER", [])
     print(f"  {len(a_prouver)} fichier(s) a prouver", flush=True)
     coffre = Coffre(root)

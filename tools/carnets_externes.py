@@ -119,8 +119,11 @@ def _ranger(root: Path, jour: str, heure: str, symbole: str, octets: bytes, now_
 
 def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger: Callable[[str], bytes | None] | None = None,
              dormir: Callable[[float], Any] = time.sleep, maintenant: Callable[[], float] = time.time,
-             journal: Callable[[str], Any] = print) -> dict[str, Any]:
-    """Une heure-coin après l'autre, au rythme permis sans compte, dans le budget ; état sauvé après chacune."""
+             journal: Callable[[str], Any] = print, arret: Any = None) -> dict[str, Any]:
+    """Une heure-coin après l'autre, au rythme permis sans compte, dans le budget ; état sauvé après chacune.
+
+    ``arret`` (7/12/2026) : les carnets tournent pendant les réparations locales ; un arrêt demandé laisse finir le
+    fichier en cours, puis s'arrête avant le suivant (jamais au milieu d'une écriture)."""
     if telecharger is None:
         import collecter_cryptohftdata as CC
 
@@ -142,9 +145,20 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
     journal(f"  [carnets] {len(voulues):,} heure(s)-coin(s) trouée(s), {len(a_faire):,} à chercher (sans clé, "
             f"60/min)".replace(",", " "))
     debut, dernier = maintenant(), 0.0
+    import rattrapage_trous as RT  # 6/12/2026 : la même garde du disque que les trous (120 Go libres)
+
     for jour, heure, symbole in a_faire:
         if maintenant() - debut >= budget_s:
             bilan["arret"] = "BUDGET"
+            break
+        if arret is not None and arret.is_set():
+            bilan["arret"] = "ARRET_DEMANDE"
+            journal("  [carnets] arrêt demandé : le fichier en cours est fini, la suite au passage suivant")
+            break
+        if RT._espace_libre(root) < RT.RESERVE_DISQUE_OCTETS:
+            bilan["arret"] = "DISQUE"
+            journal(f"  [carnets] disque : moins de {RT.RESERVE_DISQUE_OCTETS / 2**30:.0f} Go libres ; arrêt propre, "
+                    "la suite au passage suivant (après le scellement et la compression)")
             break
         attente = INTERVALLE_S - (maintenant() - dernier)
         if attente > 0:

@@ -1699,7 +1699,11 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
 
             _log(log, "  Audit indépendant du dépôt : le parcours local démarre (compteurs actualisés en direct).")
             debut_recensement = time.monotonic()
-            recensement_avant = RD.recenser(root, progress_callback=progres_audit, travailleurs=_travailleurs_du_recensement())
+            # 6/12/2026 (« certification aussi » ultra rapide) : ici seuls servent les fichiers à sceller ou à prouver (le
+            # PARCOURS) ; l'audit des magasins (24 à 27 min mesurées) est fait pour la couverture officielle : après le
+            # scellement, ou, s'il n'y a rien de nouveau, juste avant de l'écrire (plus bas).
+            recensement_avant = RD.recenser(root, progress_callback=progres_audit, travailleurs=_travailleurs_du_recensement(),
+                                            audit_des_magasins=False)
             _log(log, f"  [durée] recensement avant le scellement : {time.monotonic() - debut_recensement:.0f} s")
             deja = {_cle_fichier(f[0]) for f in fichiers}
             ajoutes = 0
@@ -2033,6 +2037,11 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             if not (args.nom or args.famille):
                 _verifier_magasin_ticks(root, coffre, args.budget_ticks_s, log)
             if args.recensement and recensement_avant is not None:
+                # 6/12/2026 : la couverture officielle porte TOUJOURS l'audit complet (magasins compris)
+                debut_recensement = time.monotonic()
+                recensement_avant = RD.recenser(root, progress_callback=progres_audit,
+                                                travailleurs=_travailleurs_du_recensement())
+                _log(log, f"  [durée] recensement complet (rien de nouveau) : {time.monotonic() - debut_recensement:.0f} s")
                 RD.ecrire_rapport(root, recensement_avant)
             code_final = _finaliser_certification(
                 root, [], recensement_avant, total.resume(), log, stage_succes="RIEN DE NOUVEAU",

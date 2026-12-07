@@ -29,6 +29,7 @@ Aucun ordre, aucune cle. L'IA ne parle qu'a la machine, et ce qu'elle rend n'est
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import statistics
@@ -82,7 +83,113 @@ REGLAGE = Path("docs") / "labo" / "REGLAGE_DE_L_IA.json"
 REGLAGE_PAR_DEFAUT: dict[str, Any] = {"style": "actuel", "temperature": 0.7, "reflexion": True}
 #: Un essai d'une AUTRE campagne (autre corpus) pese au plus un quart, et toute la campagne au plus cent essais.
 POIDS_DU_PASSE_MAX, EQUIVALENT_DU_PASSE, ESSAIS_DU_PASSE_MAX = 0.25, 100.0, 5_000
-SOURCES = ("statistique", "ia", "hasard")
+SOURCES = ("statistique", "ia", "hasard", "gelee")
+#: 6/12/2026 (Florent : « chaque trouvaille doit être gelée, réutilisée, améliorée, etc. et retrouver une nouvelle
+#: stratégie et ainsi de suite »). Le moteur gèle déjà ses trouvailles (gel exploratoire, jamais remplacé) dans ce
+#: registre ; le cerveau en reprend les VOISINS (un réglage au cran voisin, le parent noté) : source « gelee », dont la
+#: part se MÉRITE comme les autres (plancher) — mesuré le 4/12 sur le banc, des voisines des meilleures ont fait pire que
+#: le hasard. Un voisin qui bat son parent est gelé à son tour par le moteur (nouveau plus-haut) : la filiation se lit au
+#: registre des choix. Le reste du lot continue de chercher du neuf (statistique, IA, hasard).
+REGISTRE_DES_GELS = Path("runtime") / "codex_research" / "copy_vault_improvements" / "HISTORY.jsonl"
+
+
+#: 6/12/2026 (Florent : « Même si on arrive à gagner des centimes à droite et à gauche je prends » — pour le labo).
+#: Mesuré : le moteur ne gèle que les nouveaux plus-hauts ; l'essai n° 305276 (+0,101 $/jour, 33 trades) ne l'a pas été
+#: parce qu'un autre faisait +0,119. Le cerveau gèle donc TOUT essai positif après frais (assez de trades pour être noté),
+#: une seule fois, dans SON registre (celui du moteur, chaîné de reçus, n'est jamais touché). Pas une preuve.
+GELS_DU_LABO = CACHE_DU_PASSE / "GELS_POSITIFS.jsonl"
+STATUT_DU_GEL = "GEL EXPLORATOIRE : positif après frais sur les jours d'apprentissage — pas une preuve"
+
+
+def _lignes_json(chemin: Path) -> list[dict[str, Any]]:
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    sortie = []
+    for ligne in texte.splitlines():
+        with contextlib.suppress(ValueError):
+            x = json.loads(ligne)
+            if isinstance(x, dict):
+                sortie.append(x)
+    return sortie
+
+
+def reglages_geles(racine: Path) -> list[tuple[str, dict[str, Any]]]:
+    """(identifiant, réglages) de chaque gel Copy-Vault — ceux du moteur et ceux du cerveau (tout positif) —, du plus
+    récent au plus ancien ; une ligne illisible ou d'une autre famille est ignorée."""
+    gels: list[tuple[float, int, str, dict[str, Any]]] = []
+    for rang, x in enumerate(_lignes_json(Path(racine) / REGISTRE_DES_GELS)):
+        gel = (x.get("candidate") or {}).get("freeze") or {}
+        if isinstance(gel, Mapping) and gel.get("family") == "copy_vault" and isinstance(gel.get("parameters"), Mapping) \
+                and gel.get("campaign_id"):
+            gels.append((float(gel.get("frozen_at_ms") or 0), rang, str(gel["campaign_id"]), dict(gel["parameters"])))
+    for rang, x in enumerate(_lignes_json(Path(racine) / GELS_DU_LABO)):
+        if x.get("famille") == "copy_vault" and isinstance(x.get("parameters"), Mapping) and x.get("id"):
+            gels.append((float(x.get("gel_ms") or 0), rang, str(x["id"]), dict(x["parameters"])))
+    return [(ident, reglages) for _ms, _rang, ident, reglages in sorted(gels, key=lambda g: (g[0], g[1]), reverse=True)]
+
+
+def geler_les_positifs(racine: Path, campagne: str, essais: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Gèle (une seule fois) chaque essai POSITIF après frais avec assez de trades pour être noté, qu'aucun gel ne porte
+    encore ; rend les gels ajoutés."""
+    geles = reglages_geles(racine)
+    connus = {ident for ident, _r in geles}
+    nouveaux = []
+    for e in essais:
+        moyenne, reglages, indice = e.get("daily_mean_usd_per_active_day"), e.get("parameters"), e.get("sequence_index")
+        if not isinstance(moyenne, (int, float)) or moyenne <= 0 or not isinstance(reglages, Mapping) \
+                or not isinstance(indice, int) or int(e.get("closed_trade_count") or 0) < apprenant.TRADES_MIN:
+            continue
+        ident = f"labo-{str(campagne)[:12]}-{indice:012d}"
+        if ident in connus or any(all(g.get(n) == v for n, v in reglages.items()) for _i, g in geles):
+            continue                                  # déjà gelé (par le moteur ou par le cerveau)
+        nouveaux.append({"id": ident, "famille": "copy_vault", "campagne": str(campagne)[:16], "sequence_index": indice,
+                         "parameters": dict(reglages), "usd_par_jour": round(float(moyenne), 6),
+                         "estimation_prudente_usd_par_jour": e.get("daily_lcb_usd_per_active_day"),
+                         "trades": int(e.get("closed_trade_count") or 0), "jours_actifs": e.get("active_day_count"),
+                         "gel_ms": int(time.time() * 1000), "statut": STATUT_DU_GEL})
+        connus.add(ident)
+    if nouveaux:
+        chemin = Path(racine) / GELS_DU_LABO
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        with chemin.open("a", encoding="utf-8", newline="\n") as flux:   # jamais réécrit : on ajoute devant rien
+            flux.write("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in nouveaux))
+    return nouveaux
+
+
+def filiation_des_gels(geles: Sequence[tuple[str, Mapping[str, Any]]], choix_joues: Sequence[Mapping[str, Any]],
+                       lot: int) -> list[dict[str, Any]]:
+    """Les gels nés d'un VOISIN de gel joué dans ce lot : reconnus par leurs réglages EXACTS (ceux du voisin), avec le
+    parent et le réglage changé ; l'ancien gel n'est jamais remplacé."""
+    parents = {ident: reglages for ident, reglages in geles}
+    sortie = []
+    for c in choix_joues:
+        proposition, parent = c.get("proposition"), c.get("parent")
+        if c.get("source") != "gelee" or not isinstance(proposition, Mapping) or parent not in parents:
+            continue
+        for ident, reglages in geles:
+            if ident != parent and all(nom in reglages and reglages[nom] == v for nom, v in proposition.items()):
+                change = next((nom for nom, v in proposition.items() if parents[parent].get(nom) != v), None)
+                sortie.append({"gel": ident, "parent": parent, "reglage": change,
+                               "de": parents[parent].get(change), "a": proposition.get(change), "lot": int(lot)})
+    return sortie
+
+
+def voisins_des_gels(geles: Sequence[tuple[str, Mapping[str, Any]]],
+                     domaines: Mapping[str, Sequence[Any]]) -> list[dict[str, Any]]:
+    """Pour chaque gel (dans l'ordre donné), les réglages qui ne changent QU'UN réglage du domaine, au cran voisin."""
+    sortie: list[dict[str, Any]] = []
+    for ident, reglages in geles:
+        base = {nom: reglages[nom] for nom in domaines if nom in reglages and reglages[nom] in list(domaines[nom])}
+        if set(base) != set(domaines):
+            continue                                  # un gel d'un autre domaine de réglages : rien de voisin ici
+        for nom, valeurs in domaines.items():
+            k = list(valeurs).index(base[nom])
+            for j in (k - 1, k + 1):
+                if 0 <= j < len(valeurs):
+                    sortie.append({"proposition": {**base, nom: valeurs[j]}, "parent": ident, "reglage": nom})
+    return sortie
 #: Les reglages qui ne changent que la TAILLE reelle de la mise (LU DANS LE MOTEUR le 2/12/2026 : la mise ajustee a la
 #: volatilite vaut de 0,5 a 1,5 fois la mise reglee). MESURE sur 192 essais : -12,5 pb sans, -17,5 pb avec la cible la
 #: plus haute -- la perte grossit avec la mise, le trade ne vaut ni plus ni moins. Les essais sont donc compares A
@@ -335,7 +442,8 @@ def points_exacts(tirage: Callable[[int], Mapping[str, Any] | None], depart: int
 def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tuple[Sequence[Mapping[str, Any]], float]],
                     domaines: Mapping[str, Sequence[Any]], tirage: Callable[[int], Mapping[str, Any] | None], taille: int,
                     resultats_des_sources: Mapping[str, Mapping[str, Any]], exclus_du_jugement: set[int],
-                    propositions_ia: Sequence[Mapping[str, Any]] | None, graine: int) -> dict[str, Any]:
+                    propositions_ia: Sequence[Mapping[str, Any]] | None, graine: int,
+                    voisins_geles: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Les ``taille`` points de la suite a essayer, chacun avec sa source. Rien n'est ecrit ici."""
     premier = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0) + 1
     deja = {apprenant.cle_des_reglages(e["parameters"]) for e in essais if isinstance(e.get("parameters"), Mapping)}
@@ -354,8 +462,25 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     reste = max(0, int(taille) - len(pris))
     # 2. Le reste se partage selon les resultats mesures de chaque source.
     propositions = [dict(p) for p in (propositions_ia or [])]
-    sources = ["statistique", "hasard", *(["ia"] if propositions else [])]
+    voisins = [dict(v) for v in (voisins_geles or [])]
+    sources = ["statistique", "hasard", *(["ia"] if propositions else []), *(["gelee"] if voisins else [])]
     parts = apprenant.repartir(reste, resultats_des_sources, plancher=PLANCHER, sources=sources)
+    # 6/12/2026 : les voisins des gels, à des points de la suite qui les portent EXACTEMENT (sinon ce ne serait plus un
+    # voisin), jamais un réglage déjà essayé ; ce qui ne trouve pas sa place revient à la statistique et au hasard.
+    retenues_gelees = 0
+    if voisins and parts.get("gelee"):
+        exacts_g = points_exacts(tirage, premier, [v["proposition"] for v in voisins],
+                                 portee=PORTEE_DE_LA_RECHERCHE_EXACTE, interdits=essayes)
+        for rang, voisin in enumerate(voisins):
+            if retenues_gelees >= parts["gelee"]:
+                break
+            indice = next((i for i in exacts_g.get(rang, []) if i not in pris), None)
+            if indice is None:
+                continue
+            pris.add(indice)
+            retenues_gelees += 1
+            choix.append({"indice": indice, "source": "gelee", "note": None, "proposition": voisin["proposition"],
+                          "parent": voisin["parent"], "reglage": voisin["reglage"], "correspondance": "exacte", "ecarts": 0})
     retenues = exactes = 0
     a_essayer = propositions[:parts.get("ia", 0)]
     exacts = points_exacts(tirage, premier, a_essayer, portee=PORTEE_DE_LA_RECHERCHE_EXACTE, interdits=essayes) if a_essayer else {}
@@ -375,7 +500,7 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
         choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition,
                       "correspondance": "exacte" if ecarts == 0 else "voisine", "ecarts": ecarts})
     utiles = domaines_utiles(domaines)
-    a_partager = max(0, reste - retenues)
+    a_partager = max(0, reste - retenues - retenues_gelees)
     appris_et_hasard = parts["statistique"] + parts["hasard"]
     part_du_hasard = (parts["hasard"] / appris_et_hasard) if appris_et_hasard else 0.0
     libres = [(indice, reglages) for indice, reglages in points if indice not in pris]
@@ -396,7 +521,9 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     choix.sort(key=lambda c: c["indice"])
     return {"premier_indice_du_bassin": premier, "premier_indice": choix[0]["indice"] if choix else None, "choix": choix,
             "parts": parts, "quota_hypothese": len(de_la_region), "statistique": methode,
-            "ia": {"proposees": len(propositions), "retenues": retenues, "exactes": exactes}}
+            "ia": {"proposees": len(propositions), "retenues": retenues, "exactes": exactes},
+            "gelee": {"proposees": len(voisins), "retenues": retenues_gelees,
+                      "parents": sorted({c["parent"] for c in choix if c["source"] == "gelee"})}}
 
 
 def progresse(bilan: Mapping[str, Any] | None) -> bool:
@@ -567,7 +694,8 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
     valides, contraires = filtrer_selon_les_lecons(valides, lecons)       # le labo verifie les idees de l'IA
     plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage, taille=int(taille),
                            resultats_des_sources=memoire.get("sources") or {}, exclus_du_jugement=exclus,
-                           propositions_ia=valides, graine=lot)
+                           propositions_ia=valides, graine=lot,
+                           voisins_geles=voisins_des_gels(reglages_geles(racine), domaines))
     plan.update(schema=SCHEMA, lot=lot, repris=False, taille=int(taille), campagne=campagne.name[:16],
                 ecrit_le=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 ia={**plan["ia"], "etat": reponse.get("etat"), "idee": reponse.get("idee") or "", "refusees": int(reponse.get("refusees") or 0),
@@ -584,7 +712,7 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
         _ecrire_json(espace / LOT, plan)
         with (espace / REGISTRE).open("a", encoding="utf-8", newline="\n") as flux:      # ecrit EN DERNIER : le lot est pret
             flux.write(json.dumps({"schema": SCHEMA, "lot": lot, "ecrit_le": plan["ecrit_le"], "premier_indice": plan["premier_indice"],
-                                   "parts": plan["parts"], "choix": [{cle: c[cle] for cle in ("indice", "source", "proposition") if cle in c}
+                                   "parts": plan["parts"], "choix": [{cle: c[cle] for cle in ("indice", "source", "proposition", "parent") if cle in c}
                                                                      for c in plan["choix"]]}, ensure_ascii=False) + "\n")
     return plan
 
@@ -656,7 +784,10 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
              "conclu_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "essais_du_lot": len(joues), "par_source": par_source,
              "mediane_pb_du_lot": du_lot["mediane_pb"], "meilleur_pb_du_lot": du_lot["meilleur_pb"], "meilleur_pb": meilleur,
              "avant": avant, "lots_sans_progres": sans_progres, "progresse": sans_progres < PATIENCE,
-             "ia": plan.get("ia") if plan.get("lot") == numero else {}}
+             "ia": plan.get("ia") if plan.get("lot") == numero else {},
+             "gels_positifs": [{"id": g["id"], "usd_par_jour": g["usd_par_jour"], "trades": g["trades"]}
+                               for g in geler_les_positifs(racine, campagne.name, essais)],
+             "filiation": filiation_des_gels(reglages_geles(racine), [c for c, _e in joues], numero)}
     # --- la memoire (chiffres), qui voyage avec le depot
     memoire = _lire_json(racine / MEMOIRE) or {}
     memoire.update(schema="hypersmart.labo_cerveau.memoire.v1", ecrit_le=bilan["conclu_le"],
@@ -673,7 +804,15 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
     fiche.update(essais=len(essais), meilleur_pb=meilleur, corpus=bilan["corpus"])
     lecons, ordre = _lecons(essais, domaines)
     memoire["lecons"] = lecons
-    notes_du_lot = [float(egales[c["indice"]]) for c, _e in joues if egales.get(c["indice"]) is not None]
+    connus = {f["gel"] for f in memoire.get("filiation") or []}
+    memoire["filiation"] = [*(memoire.get("filiation") or []), *(f for f in bilan["filiation"] if f["gel"] not in connus)]
+    for g in bilan["gels_positifs"]:
+        dire(f"   >>> GELÉ (positif, même minime) : {g['id']}, {g['usd_par_jour']:+.3f} $/jour sur {g['trades']} trades — "
+             "jours d'apprentissage, pas une preuve.")
+    for f in bilan["filiation"]:
+        dire(f"   >>> Nouveau GEL {f['gel']} : voisin du gel {f['parent']} ({f['reglage']} {f['de']} → {f['a']}). "
+             "Gel exploratoire : seuls les jours d'après prouvent.")
+    notes_du_lot =[float(egales[c["indice"]]) for c, _e in joues if egales.get(c["indice"]) is not None]
     passees = (memoire.setdefault("ia", {}).setdefault("propositions", []))
     for choix, essai in joues:
         if choix["source"] == "ia":

@@ -42,6 +42,9 @@ class PortefeuilleGlobal:
         self._marks = st.get("marks", {})
         self.turnover = st.get("turnover", 0.0)
         self._basis_unverified: set[str] = set()
+        self._signal_ids: set[str] = set()
+        self._signal_ids_loaded = False
+        self._signal_ledger_valid = True
         self._restaurer_quantites_legacy()
 
     # ── persistance ──
@@ -154,6 +157,30 @@ class PortefeuilleGlobal:
         with self.ledger_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(evt, ensure_ascii=False) + "\n")
 
+    def _charger_signal_ids(self) -> bool:
+        """Load stable forward admission identities from the authoritative append-only ledger once."""
+        if self._signal_ids_loaded:
+            return self._signal_ledger_valid
+        self._signal_ids_loaded = True
+        if not self.ledger_path.is_file():
+            return True
+        try:
+            with self.ledger_path.open("r", encoding="utf-8") as ledger_file:
+                for line in ledger_file:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise ValueError("portfolio ledger row is not an object")
+                    signal_id = event.get("signal_id")
+                    if signal_id is not None:
+                        if not isinstance(signal_id, str) or len(signal_id) != 64:
+                            raise ValueError("portfolio ledger signal identity is invalid")
+                        self._signal_ids.add(signal_id)
+        except (OSError, UnicodeError, ValueError, TypeError, json.JSONDecodeError):
+            self._signal_ledger_valid = False
+        return self._signal_ledger_valid
+
     # ── marge / expositions ──
     def _marge(self, notional: float) -> float:
         return abs(notional) / self.levier
@@ -167,7 +194,14 @@ class PortefeuilleGlobal:
     # ── cycle de vie ──
     def ouvrir(self, position_id: str, *, coin: str, sens: int, notional: float, prix: float,
                ts_ms: float = 0.0, couts: dict | None = None,
-               filled_quantity: float | None = None) -> dict:
+               filled_quantity: float | None = None, signal_id: str | None = None) -> dict:
+        if signal_id is not None:
+            if not isinstance(signal_id, str) or len(signal_id) != 64:
+                return {"refus": "SIGNAL_ID_INVALIDE"}
+            if not self._charger_signal_ids():
+                return {"refus": "SIGNAL_LEDGER_INVERIFIABLE"}
+            if signal_id in self._signal_ids:
+                return {"refus": "SIGNAL_DEJA_TRAITE"}
         if self._basis_unverified:
             return {"refus": "COUT_REVENU_INVERIFIABLE", "positions": sorted(self._basis_unverified)}
         if position_id in self.positions:
@@ -190,8 +224,12 @@ class PortefeuilleGlobal:
                                        "notional": float(notional), "entry_px": float(prix),
                                        "quantity": quantity}
         self._marks[coin] = float(prix)
+        if signal_id is not None:
+            self._signal_ids.add(signal_id)
         return self._evt("OPEN", position_id, coin=coin, sens=sens, notional=notional, prix=prix,
-                         quantity=quantity, cout_usd=cout, ts_ms=ts_ms)
+                         quantity=quantity, cout_usd=cout, ts_ms=ts_ms, **(
+                             {"signal_id": signal_id} if signal_id is not None else {}
+                         ))
 
     def ajouter(self, position_id: str, *, notional: float, prix: float, ts_ms: float = 0.0,
                 couts: dict | None = None, filled_quantity: float | None = None) -> dict:
