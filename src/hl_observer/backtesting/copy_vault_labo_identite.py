@@ -14,7 +14,7 @@ CE QUE FAIT CE MODULE.
   * ``selection_en_conflit`` : la selection d'ordres (notionnel minimum du leader, nombre de leaders) n'entre pas
     dans l'empreinte de selection du moteur. Deux selections sur le meme corpus partageraient donc une campagne, et le
     moteur continuerait la meme sequence de parametres sur d'autres signaux sans que rien ne le dise. Une campagne
-    garde la selection de ses premieres tentatives ; une autre selection est refusee.
+    garde la première sélection enregistrée, même tant qu'aucune tentative n'est écrite.
 
 Aucun controle du moteur n'est retire : il recalcule toujours l'empreinte de selection a partir de l'index et de
 l'inventaire DECLARES et refuse s'ils ne concordent pas.
@@ -22,12 +22,13 @@ l'inventaire DECLARES et refuse s'ils ne concordent pas.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hl_observer.ops.echec_silencieux import noter as _noter_echec
+from hl_observer.alerts.durability import AlertSpineError, SingleWriterFileLock, WriterBusy, jsonl_append_fsync
 
 #: Dans le dossier du rejeu : un releve par corpus explore (JSONL, en ajout seulement).
 RELEVES = "INDEX_DU_COFFRE_DU_REJEU.jsonl"
@@ -38,56 +39,67 @@ SCHEMA_SELECTION = "hypersmart.labo_deux_phases.selection_du_rejeu.v1"
 _RECUS = ("TRIALS.jsonl", "ATTEMPTS.jsonl")
 
 
+class IdentiteRejeuInvalide(ValueError):
+    """Le rejeu ne peut pas attribuer ce corpus à une provenance persistée."""
+
+
 def _hexa(valeur: Any) -> str:
-    texte = str(valeur or "").lower()
+    texte = valeur.lower() if isinstance(valeur, str) else ""
     return texte if len(texte) == 64 and all(c in "0123456789abcdef" for c in texte) else ""
 
 
 def index_du_rejeu(espace: str | Path, inventaire_sha256: str, index_actuel_sha256: str, *,
                    horloge: Any = time.time) -> str:
-    """L'empreinte de l'index du coffre que CE dossier de rejeu declare pour CE corpus.
-
-    Deja relevee pour cet inventaire : elle est rendue telle quelle. Sinon l'empreinte actuelle est relevee, ecrite a
-    la suite, et rendue. Un releve illisible est ignore, jamais efface ; un releve impossible a ecrire ne fait pas
-    echouer le manifeste (l'empreinte actuelle est rendue, comme avant ce module)."""
+    """Fige un seul index par inventaire ; aucune attribution non enregistrée en cas d'erreur."""
+    inventaire, actuel = _hexa(inventaire_sha256), _hexa(index_actuel_sha256)
+    if not inventaire or not actuel:
+        raise IdentiteRejeuInvalide("RELEVE_INDEX_EMPREINTE_INVALIDE")
     fichier = Path(espace) / RELEVES
     try:
-        lignes = fichier.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lignes = []
-    for ligne in reversed(lignes):
-        try:
-            releve = json.loads(ligne)
-        except ValueError:
-            continue
-        if (isinstance(releve, dict) and releve.get("source_asset_inventory_sha256") == inventaire_sha256
-                and _hexa(releve.get("source_index_sha256"))):
-            return _hexa(releve["source_index_sha256"])
-    instant = float(horloge())
-    try:
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        with fichier.open("a", encoding="utf-8", newline="\n") as flux:
-            flux.write(json.dumps({
-                "schema": SCHEMA_RELEVE, "source_asset_inventory_sha256": inventaire_sha256,
-                "source_index_sha256": index_actuel_sha256, "releve_a": instant,
+        with SingleWriterFileLock(fichier.with_suffix(".lock")):
+            memorises: dict[str, str] = {}
+            try:
+                with fichier.open(encoding="utf-8") as flux:
+                    for numero, ligne in enumerate(flux, 1):
+                        if not ligne.strip():
+                            continue
+                        releve = json.loads(ligne)
+                        if not isinstance(releve, dict) or releve.get("schema") != SCHEMA_RELEVE:
+                            raise IdentiteRejeuInvalide(f"RELEVE_INDEX_FORMAT_INVALIDE:{numero}")
+                        cle = _hexa(releve.get("source_asset_inventory_sha256"))
+                        ancien = _hexa(releve.get("source_index_sha256"))
+                        if not cle or not ancien:
+                            raise IdentiteRejeuInvalide(f"RELEVE_INDEX_EMPREINTE_INVALIDE:{numero}")
+                        if memorises.setdefault(cle, ancien) != ancien:
+                            raise IdentiteRejeuInvalide(f"RELEVE_INDEX_CONTRADICTOIRE:{numero}")
+            except FileNotFoundError:
+                pass
+            if inventaire in memorises:
+                return memorises[inventaire]
+            instant = float(horloge())
+            if not math.isfinite(instant) or instant < 0:
+                raise IdentiteRejeuInvalide("RELEVE_INDEX_HORLOGE_INVALIDE")
+            jsonl_append_fsync(fichier, {
+                "schema": SCHEMA_RELEVE, "source_asset_inventory_sha256": inventaire,
+                "source_index_sha256": actuel, "releve_a": instant,
                 "releve_le": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(instant)),
-                "note": "releve au premier manifeste de ce corpus dans ce dossier ; garde ensuite",
-            }, ensure_ascii=False, sort_keys=True) + "\n")
-    except OSError as exc:
-        _noter_echec("backtesting/copy_vault_labo_identite.py:releve_de_l_index", exc)   # l'empreinte du moment est rendue
-    return index_actuel_sha256
+            })
+            return actuel
+    except (OSError, AlertSpineError, WriterBusy, json.JSONDecodeError, UnicodeError) as exc:
+        raise IdentiteRejeuInvalide("RELEVE_INDEX_NON_PERSISTE_OU_ILLISIBLE") from exc
 
 
 def _normaliser(selection: Mapping[str, Any]) -> dict[str, Any]:
     minimum, leaders = selection.get("min_notionnel_leader_usd"), selection.get("max_leaders")
-    return {"min_notionnel_leader_usd": float(minimum) if minimum else None,
-            "max_leaders": int(leaders) if leaders else None}
-
-
-def _dire(selection: Mapping[str, Any]) -> str:
-    minimum, leaders = selection["min_notionnel_leader_usd"], selection["max_leaders"]
-    ordres = "tous les ordres des leaders" if minimum is None else f"les ordres de leaders d'au moins {minimum:.0f} USD"
-    return ordres + ("" if leaders is None else f", {leaders} leaders au plus")
+    if minimum is not None:
+        if isinstance(minimum, bool):
+            raise ValueError("notionnel booléen")
+        minimum = float(minimum)
+        if not math.isfinite(minimum) or minimum < 0:
+            raise ValueError("notionnel invalide")
+    if leaders is not None and (type(leaders) is not int or leaders < 0):
+        raise ValueError("nombre de leaders invalide")
+    return {"min_notionnel_leader_usd": minimum or None, "max_leaders": leaders or None}
 
 
 def _a_des_tentatives(campagne: Path) -> bool:
@@ -95,38 +107,51 @@ def _a_des_tentatives(campagne: Path) -> bool:
         try:
             if (campagne / nom).stat().st_size > 0:
                 return True
-        except OSError:
+        except FileNotFoundError:
             continue
     return False
 
 
 def selection_en_conflit(campagne: str | Path, selection: Mapping[str, Any]) -> str | None:
-    """``None`` si ``selection`` peut etre exploree dans ``campagne`` ; sinon le motif du refus.
-
-    La selection est ecrite dans le dossier de campagne. Tant que la campagne n'a aucune tentative, elle peut encore
-    changer (il n'y a rien avec quoi se melanger) ; ensuite seule la meme selection continue la campagne."""
-    campagne, voulue = Path(campagne), _normaliser(selection)
+    """Vérifie ou enregistre la première sélection de la campagne, sous verrou."""
+    campagne = Path(campagne)
+    try:
+        voulue = _normaliser(selection)
+    except (ValueError, TypeError, OverflowError):
+        return "SELECTION_DEMANDEE_INVALIDE"
     fichier = campagne / SELECTION
-    connue: Any = None
     try:
-        connue = json.loads(fichier.read_text(encoding="utf-8")).get("selection")
-    except (OSError, ValueError, AttributeError):
-        connue = None
-    if isinstance(connue, dict):
-        connue = _normaliser(connue)
-        if connue == voulue:
-            return None
-        if _a_des_tentatives(campagne):
-            return (f"SELECTION_DIFFERENTE_DANS_LA_MEME_CAMPAGNE: cette campagne explore deja {_dire(connue)} ; "
-                    f"y ranger {_dire(voulue)} continuerait la meme sequence de parametres sur d'autres signaux")
-    try:
-        campagne.mkdir(parents=True, exist_ok=True)
-        provisoire = fichier.with_suffix(".json.tmp")
-        provisoire.write_text(json.dumps({
-            "schema": SCHEMA_SELECTION, "selection": voulue, "ecrit_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "note": "selection d'ordres des tentatives de cette campagne ; une autre selection est refusee",
-        }, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        provisoire.replace(fichier)
-    except OSError as exc:
-        _noter_echec("backtesting/copy_vault_labo_identite.py:selection_du_rejeu", exc)   # la selection reste acceptee
+        with SingleWriterFileLock(fichier.with_suffix(".lock")):
+            try:
+                document = json.loads(fichier.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                document = None
+                if _a_des_tentatives(campagne):
+                    return "SELECTION_ORIGINALE_ABSENTE_AVEC_TENTATIVES"
+            else:
+                if not isinstance(document, dict) or document.get("schema") != SCHEMA_SELECTION:
+                    return "SELECTION_ORIGINALE_ILLISIBLE"
+                connue = document.get("selection")
+                if not isinstance(connue, dict):
+                    return "SELECTION_ORIGINALE_ILLISIBLE"
+                try:
+                    connue = _normaliser(connue)
+                except (ValueError, TypeError, OverflowError):
+                    return "SELECTION_ORIGINALE_ILLISIBLE"
+                return None if connue == voulue else "SELECTION_DIFFERENTE_DANS_LA_MEME_CAMPAGNE"
+
+            provisoire = fichier.with_suffix(".json.tmp")
+            try:
+                provisoire.write_text(json.dumps({
+                    "schema": SCHEMA_SELECTION, "selection": voulue,
+                    "ecrit_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "note": "première sélection réservée pour cette campagne",
+                }, ensure_ascii=False, indent=1, allow_nan=False) + "\n", encoding="utf-8")
+                provisoire.replace(fichier)
+            finally:
+                provisoire.unlink(missing_ok=True)
+    except (ValueError, UnicodeError):
+        return "SELECTION_ORIGINALE_ILLISIBLE"
+    except (OSError, WriterBusy):
+        return "SELECTION_NON_PERSISTEE_OU_JOURNAUX_INACCESSIBLES"
     return None
