@@ -164,6 +164,31 @@ class FusionRuntimeResult:
         }
 
 
+def _frozen_forward_mode_requested(payload: FusionRuntimeInput) -> bool:
+    """An invalid configured binding is still a frozen-mode request, not legacy mode."""
+    if payload.forward_candidate_binding is not None:
+        return True
+    if payload.forward_receipt_root is None:
+        return False
+
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        ACTIVE_CANDIDATE_BINDING_RELPATH,
+    )
+    path = Path(payload.forward_receipt_root)
+    try:
+        # lstat also sees dangling symlinks; none should reopen legacy admission.
+        for part in ACTIVE_CANDIDATE_BINDING_RELPATH:
+            path = path / part
+            if path.is_symlink():
+                return True
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return True
+
+
 def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeResult:
     evaluation_now_ms = (
         int(payload.evaluation_time_ms)
@@ -268,6 +293,27 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
             equity_usdt=float(payload.current_equity),
             drawdown_usdt=max(0.0, float(payload.peak_equity) - float(payload.current_equity)),
         )
+    elif _frozen_forward_mode_requested(payload):
+        # Fusion receives votes and BBO, not V21's certified fills and L2 tapes.
+        # Neither the consensus engine nor its experimental alternatives may
+        # substitute their policy for a requested frozen Copy-Vault candidate.
+        no_trade.append("COPY_VAULT_FROZEN_V21_ENGINE_UNAVAILABLE")
+        paper_engine = FusionPaperEngineSummary(
+            decisions=(),
+            accepted_count=0,
+            equity_usdt=float(payload.current_equity),
+            drawdown_usdt=max(0.0, float(payload.peak_equity) - float(payload.current_equity)),
+        )
+        close_order = _build_consensus_close_order(
+            payload.open_positions,
+            conflict=conflict,
+            leader_votes=conflict_votes,
+            ordered_events=ordered_events,
+            available_ids=external_ids,
+        )
+        if close_order is not None:
+            paper_orders.append(controller.run_once(StrategyDecision(close_order.strategy_id, close_order)))
+            paper_order_strategy_ids.append(close_order.strategy_id)
     else:
         _adm_floor = compute_admission_floor_for_fusion(
             funding_signals=funding, triangular=triangular,
@@ -286,21 +332,6 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
             starting_cash_usdt=float(payload.current_equity),
             admission_floor_power=_adm_floor,
         )
-        if payload.forward_receipt_root is not None and paper_engine.decisions:
-            try:
-                from hl_observer.backtesting.copy_vault_live_forward_receipt import (
-                    maybe_emit_direct_live_paper_receipt_for_runtime,
-                )
-                _forward_receipt = maybe_emit_direct_live_paper_receipt_for_runtime(
-                    payload.forward_receipt_root,
-                    paper_summary=paper_engine,
-                    observed_at_ms=conflict_context_ms,
-                    binding=payload.forward_candidate_binding,
-                    now_ms=evaluation_now_ms,
-                )
-            except Exception:
-                from hl_observer.ops.echec_silencieux import noter as _noter_echec
-                _noter_echec("hl_observer/strategies/fusion_runtime.py:forward_receipt")
         # Capture AVANT toute reassignation par le chemin distille (cf. plus bas).
         _refus_moteur_copy = tuple(paper_engine.refusal_reasons)
         # ---------------------------------------------------------------------------------

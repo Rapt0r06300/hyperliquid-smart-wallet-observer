@@ -531,3 +531,37 @@ def test_fusion_runtime_does_not_certify_an_unbound_summary(
         )
     )
     assert res_pre.forward_observation_receipt is None
+
+
+def test_frozen_candidate_never_dispatches_generic_paper_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hl_observer.strategies import fusion_runtime as runtime
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("generic consensus fallback used a frozen candidate")
+
+    monkeypatch.setattr(runtime, "run_copy_votes_through_paper_engine", unexpected)
+    monkeypatch.setattr(runtime, "run_distilled_opportunities_through_paper_engine", unexpected)
+    monkeypatch.setattr(runtime, "_journaliser_fills_leaders", lambda *_args: None)
+    close_calls = []
+    monkeypatch.setattr(
+        runtime, "_build_consensus_close_order",
+        lambda positions, **_kwargs: close_calls.append(positions),
+    )
+    manifest = tmp_path / "runtime" / "paper_forward" / "ACTIVE_CANDIDATE_BINDING.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{", encoding="utf-8")
+    for root, binding in ((tmp_path, None), (None, {})):
+        payload = runtime.FusionRuntimeInput(
+            session_id="frozen-candidate", leader_votes=(), price_events=(),
+            funding_rows=(), triangular_edges=(),
+            open_positions=({"coin": "BTC"},),
+            forward_receipt_root=root, forward_candidate_binding=binding,
+        )
+        result = runtime.run_fusion_strategy_runtime(payload)
+        assert not result.paper_engine.decisions
+        assert not result.paper_orders
+        assert result.forward_observation_receipt is None
+        assert "COPY_VAULT_FROZEN_V21_ENGINE_UNAVAILABLE" in result.no_trade_reasons
+    assert close_calls == [({"coin": "BTC"},), ({"coin": "BTC"},)]
