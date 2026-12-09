@@ -18,7 +18,9 @@ encore une preuve ». Rien n'est gele ni promu ici.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -35,7 +37,11 @@ TRADES_MIN = 10
 def _nombre(valeur: Any) -> float | None:
     if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
         return None
-    return float(valeur)
+    try:
+        nombre = float(valeur)
+    except OverflowError:
+        return None
+    return nombre if math.isfinite(nombre) else None
 
 
 def _fiche(essai: Mapping[str, Any]) -> dict[str, Any]:
@@ -57,14 +63,14 @@ class _Etat:
     def voir(self, essai: Mapping[str, Any]) -> None:
         self.essais += 1
         usd, trades = _nombre(essai.get("daily_mean_usd_per_active_day")), essai.get("closed_trade_count")
-        if usd is None or type(trades) is not int or trades < TRADES_MIN:
+        jours = essai.get("active_day_count")
+        if usd is None or type(trades) is not int or trades < TRADES_MIN or type(jours) is not int or jours < 1:
             return
         self.comptes += 1
         self.positifs += usd > 0.0
         prudente = _nombre(essai.get("daily_lcb_usd_per_active_day"))
         self.prometteurs += prudente is not None and prudente > 0.0      # meme l'estimation prudente est en gain
-        jours = essai.get("active_day_count")
-        if type(jours) is int and (self.jours_max is None or jours > self.jours_max):
+        if self.jours_max is None or jours > self.jours_max:
             self.jours_max = jours
         if self.meilleur is None or usd > self.meilleur["usd_par_jour"]:      # a egalite : le premier trouve reste
             self.meilleur = _fiche(essai)
@@ -97,17 +103,21 @@ def _essais(nombre: int) -> str:
 
 def phrase(resume: Mapping[str, Any]) -> str:
     """La ligne a montrer. Une perte est dite comme une perte ; un gain est dit « pas encore une preuve »."""
+    if erreur := resume.get("journal_erreur"):
+        return f"Meilleure stratégie : classement suspendu ({erreur})."
     if not resume["essais"]:
         return "Meilleure stratégie : aucun essai enregistré pour l'instant."
     m = resume["meilleur"]
     if m is None:
-        return (f"Meilleure stratégie : aucune pour l'instant ({_essais(resume['essais'])}, aucun n'a fait au moins "
-                f"{TRADES_MIN} trades).")
+        return (f"Meilleure stratégie : aucune pour l'instant ({_essais(resume['essais'])}, aucun n'a "
+                f"un résultat mesurable avec au moins {TRADES_MIN} trades).")
     detail = (f"essai n° {m['numero']} : {m['trades']} trades en {m['jours']} jours, tenus {_duree(m['duree_ms'])}"
               + (f", mise {m['mise_usd']:.0f} $" if m["mise_usd"] is not None else ""))
-    debut = f"Meilleure stratégie : {_dollars(m['usd_par_jour'])} par jour ({detail})."
-    if m["usd_par_jour"] <= 0.0:
-        return f"{debut} Toutes perdent pour l'instant : ne rien faire (0 $) fait mieux. {_essais(resume['essais'])}."
+    debut = f"Meilleure stratégie : {_dollars(m['usd_par_jour'])} par jour actif TRAIN ({detail})."
+    if m["usd_par_jour"] < 0.0:
+        return f"{debut} Toutes les stratégies mesurées perdent : s'abstenir fait mieux. {_essais(resume['essais'])}."
+    if m["usd_par_jour"] == 0.0:
+        return f"{debut} Aucun gain mesuré : faire mieux que l'abstention n'est pas démontré."
     prudente = (f" Estimation prudente : {_dollars(m['estimation_prudente'])}."
                 if m["estimation_prudente"] is not None else "")
     return (f"{debut}{prudente} Mesuré sur les jours d'apprentissage : pas encore une preuve. "
@@ -115,49 +125,98 @@ def phrase(resume: Mapping[str, Any]) -> str:
 
 
 def titre(resume: Mapping[str, Any]) -> str:
+    if resume.get("journal_erreur"):
+        return "TRAIN : classement suspendu"
     if not resume["essais"]:
         return "Meilleure : aucun essai"
     if resume["meilleur"] is None:
         return f"Meilleure : aucune · {_essais(resume['essais'])}"
-    return f"Meilleure : {_dollars(resume['meilleur']['usd_par_jour'])}/jour · {_essais(resume['essais'])}"
+    return f"TRAIN : {_dollars(resume['meilleur']['usd_par_jour'])}/jour actif · {_essais(resume['essais'])}"
 
 
 class Suivi:
     """Suit un ``TRIALS.jsonl`` qui grandit : ne relit jamais ce qu'il a lu, attend qu'une ligne soit complete."""
 
     def __init__(self, chemin: Path) -> None:
-        self.chemin, self._position, self._reste, self._etat, self._dit = Path(chemin), 0, b"", _Etat(), None
+        self.chemin = Path(chemin)
+        self._identite: tuple[int, int] | None = None
+        self._lecture_erreur: str | None = None
+        self._horodatage: tuple[int, int] | None = None
+        self._reinitialiser()
+
+    def _reinitialiser(self) -> None:
+        self._position, self._reste, self._ancre = 0, b"", b""
+        self._etat, self._dit = _Etat(), None
+        self._erreur: str | None = None
+        self._ids: dict[int, bytes] = {}
 
     def lire(self) -> bool:
-        """Lit ce qui a ete ajoute depuis la derniere fois. Vrai si au moins un essai complet est arrive."""
+        """Suit le fichier courant et annonce un changement d'état, pas une ligne partielle."""
+        ancienne_erreur = self._lecture_erreur
         try:
             with self.chemin.open("rb") as flux:
+                stat = os.fstat(flux.fileno())
+                identite = (stat.st_dev, stat.st_ino)
+                reinitialiser = identite != self._identite or stat.st_size < self._position
+                if stat.st_size == self._position and self._horodatage is not None:
+                    reinitialiser |= self._horodatage != (stat.st_mtime_ns, stat.st_ctime_ns)
+                if not reinitialiser and self._ancre:
+                    flux.seek(self._position - len(self._ancre))
+                    reinitialiser = flux.read(len(self._ancre)) != self._ancre
+                if reinitialiser:
+                    self._reinitialiser()
+                    self._identite = identite
                 flux.seek(self._position)
                 ajout = flux.read()
                 self._position = flux.tell()
+                self._ancre = (self._ancre + ajout)[-128:]
+                fin = os.fstat(flux.fileno())
+                self._horodatage = (fin.st_mtime_ns, fin.st_ctime_ns) if fin.st_size == self._position else None
+        except FileNotFoundError:
+            if self._identite is not None:
+                self._lecture_erreur = "journal temporairement absent"
+            return self._lecture_erreur != ancienne_erreur
         except OSError:
-            return False
+            self._lecture_erreur = "journal temporairement inaccessible"
+            return self._lecture_erreur != ancienne_erreur
+
+        self._lecture_erreur = None
         *completes, self._reste = (self._reste + ajout).split(b"\n")
         vus = 0
+        erreur_avant = self._erreur
         for ligne in completes:
             if not ligne.strip():
                 continue
             try:
                 essai = json.loads(ligne)
             except ValueError:
+                self._erreur = self._erreur or "ligne complète illisible"
                 continue
-            if isinstance(essai, Mapping):
-                self._etat.voir(essai)
-                vus += 1
-        return vus > 0
+            numero = essai.get("trial_number") if isinstance(essai, Mapping) else None
+            if type(numero) is not int or numero <= 0:
+                self._erreur = self._erreur or "identifiant d'essai invalide"
+                continue
+            empreinte = hashlib.sha256(json.dumps(essai, sort_keys=True).encode("utf-8")).digest()
+            if numero in self._ids:
+                if self._ids[numero] != empreinte:
+                    self._erreur = self._erreur or f"essai {numero} contradictoire"
+                continue
+            self._ids[numero] = empreinte
+            self._etat.voir(essai)
+            vus += 1
+        return bool(vus or reinitialiser or self._erreur != erreur_avant or ancienne_erreur)
 
     def resume(self) -> dict[str, Any]:
-        return self._etat.resume()
+        resume = self._etat.resume()
+        if erreur := self._lecture_erreur or self._erreur:
+            resume.update(journal_erreur=erreur, meilleur=None)
+        return resume
 
     def annonce(self, *, force: bool = False) -> str | None:
         """La phrase, seulement quand le meilleur a change (ou ``force``) : pas une ligne par essai."""
         resume = self.resume()
-        cle = (resume["meilleur"] or {}).get("numero"), resume["meilleur"] is None and resume["essais"] > 0
+        cle = (resume.get("journal_erreur"), (resume["meilleur"] or {}).get("numero"),
+               resume["meilleur"] is None and resume["essais"] > 0)
         if not force and cle == self._dit:
             return None
         self._dit = cle
