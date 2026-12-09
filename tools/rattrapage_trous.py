@@ -122,14 +122,24 @@ def plan(carte: dict[str, Any]) -> list[dict[str, Any]]:
                 coin, _, intervalle = cle.rpartition("|")
                 pas = PAS_MS.get(intervalle)
                 if not coin or pas is None or (famille == "candle" and intervalle not in SORTIES_BOUGIES) \
-                        or (famille == "candle_comptant" and intervalle != "1h"):
+                        or (famille in {"candle_comptant", "funding_history"} and intervalle != "1h"):
                     continue
             else:
                 coin, intervalle, pas = cle, "", MINUTE_MS
-            for a, b in trous:
-                taches.append({"famille": famille, "coin": coin, "intervalle": intervalle,
-                               "debut_ms": int(a) * pas, "fin_ms": (int(b) + 1) * pas - 1,
-                               "cle": f"{famille}|{cle}|{int(a)}|{int(b)}"})
+            if not isinstance(trous, (list, tuple)):
+                raise ValueError(f"carte des trous : intervalles invalides pour {famille}/{cle}")
+            serie: dict[str, dict[str, Any]] = {}
+            for bornes in trous:
+                if not isinstance(bornes, (list, tuple)) or len(bornes) != 2:
+                    raise ValueError(f"carte des trous : intervalle incomplet pour {famille}/{cle}")
+                a, b = bornes
+                if type(a) is not int or type(b) is not int or not 0 <= a <= b:
+                    raise ValueError(f"carte des trous : bornes invalides pour {famille}/{cle}")
+                identifiant = f"{famille}|{cle}|{a}|{b}"
+                serie[identifiant] = {"famille": famille, "coin": coin, "intervalle": intervalle,
+                                      "debut_ms": a * pas, "fin_ms": (b + 1) * pas - 1,
+                                      "cle": identifiant}
+            taches.extend(serie.values())
     # l'ordre logique : les PRIX d'abord (bougies des contrats, puis du comptant), le funding ensuite (il se lit contre
     # un prix), puis le contexte de marché, puis les trades ; dans chaque famille, du plus ancien au plus récent
     ordre = {"candle": 0, "candle_comptant": 1, "funding_history": 2, "asset_ctx": 3, "trades_marche": 4}
@@ -742,16 +752,21 @@ INTERVALLE_SAUVEGARDE_S = 60.0
 def charger_etat(root: Path) -> dict[str, Any]:
     etat: dict[str, Any] = {"taches": {}}
     with contextlib.suppress(FileNotFoundError, ValueError):
-        etat = json.loads((root / ETAT).read_text(encoding="utf-8"))
-    taches = etat.setdefault("taches", {})
-    with contextlib.suppress(FileNotFoundError):
-        for ligne in (root / JOURNAL_ETAT).read_text(encoding="utf-8").splitlines():
+        lu = json.loads((root / ETAT).read_text(encoding="utf-8"))
+        if isinstance(lu, dict) and isinstance(lu.get("taches"), dict):
+            etat = lu
+    taches = {cle: r for cle, r in etat["taches"].items() if isinstance(r, dict)}
+    with contextlib.suppress(FileNotFoundError), (root / JOURNAL_ETAT).open("rb") as f:
+        for ligne in f:
+            if not ligne.endswith(b"\n"):
+                break
             try:
                 x = json.loads(ligne)
             except ValueError:
-                continue                            # ligne coupée par un arrêt brutal : cette tâche sera refaite
+                continue
             if isinstance(x, dict) and isinstance(x.get("cle"), str) and isinstance(x.get("resultat"), dict):
                 taches[x["cle"]] = x["resultat"]
+    etat["taches"] = taches
     return etat
 
 
