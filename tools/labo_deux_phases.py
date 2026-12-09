@@ -32,9 +32,12 @@ import argparse
 import gc
 import hashlib
 import json
+import math
+import re
 import sys
 import time
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -101,11 +104,45 @@ def _memoire_libre_go() -> float | None:
     return psutil.virtual_memory().available / 1e9
 
 
+def _lire_json_strict(chemin: Path) -> Any:
+    def objet(paires: list[tuple[str, Any]]) -> dict[str, Any]:
+        resultat: dict[str, Any] = {}
+        for cle, valeur in paires:
+            if cle in resultat:
+                raise ValueError(f"CLE_JSON_DUPLIQUEE:{cle}")
+            resultat[cle] = valeur
+        return resultat
+
+    def constante(texte: str) -> Any:
+        raise ValueError(f"CONSTANTE_JSON_NON_FINIE:{texte}")
+
+    def decimal(texte: str) -> float:
+        valeur = float(texte)
+        if not math.isfinite(valeur):
+            constante(texte)
+        return valeur
+
+    return json.loads(chemin.read_text(encoding="utf-8"), object_pairs_hook=objet,
+                      parse_constant=constante, parse_float=decimal)
+
+
+def _alias(objet: Mapping[str, Any], cle: str, ancien: str) -> Any:
+    if cle in objet and ancien in objet and (
+        type(objet[cle]) is not type(objet[ancien]) or objet[cle] != objet[ancien]
+    ):
+        raise ValueError(f"ALIAS_CONTRADICTOIRES:{cle}:{ancien}")
+    return objet.get(cle, objet.get(ancien))
+
+
 def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None,
                      exiger_provenance: bool = True) -> list[tuple[int, int]]:
-    plan = json.loads(chemin.read_text(encoding="utf-8"))
+    plan = _lire_json_strict(chemin)
     if not isinstance(plan, dict):
         raise ValueError("PLAN_ILLISIBLE")
+    if "real_execution" in plan and plan["real_execution"] is not False:
+        raise ValueError("PLAN_EXECUTION_REELLE_INTERDITE")
+    if "paper_read_only" in plan and plan["paper_read_only"] is not True:
+        raise ValueError("PLAN_HORS_PAPER_READ_ONLY")
     declare_une_source = (
         plan.get("schema") == "hypersmart.plan_tranches_coffre.v1"
         or any(cle in plan for cle in ("local_index_sha256", "catalogue_coffre_sha256"))
@@ -115,14 +152,14 @@ def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None,
 
         if refus := verifier_plan_coffre(plan, verifier_coffre):
             raise ValueError(refus)
-    brut = plan.get("tranches", plan.get("plan"))
+    brut = _alias(plan, "tranches", "plan")
     if not isinstance(brut, list) or not brut:
         raise ValueError("PLAN_SANS_TRANCHES")
     tranches: list[tuple[int, int]] = []
     for rang, item in enumerate(brut, start=1):
         if isinstance(item, dict):
-            debut = item.get("debut_ms", item.get("depuis_ms"))
-            fin = item.get("fin_ms", item.get("jusqu_a_ms"))
+            debut = _alias(item, "debut_ms", "depuis_ms")
+            fin = _alias(item, "fin_ms", "jusqu_a_ms")
         elif isinstance(item, list) and len(item) == 2:
             debut, fin = item
         else:
@@ -141,6 +178,17 @@ DEMANDE = "DEMANDE.json"
 RESULTATS = "RESULTATS_PHASE2.jsonl"
 
 
+def _jour_demande_valide(jour: Any) -> bool:
+    if not isinstance(jour, str):
+        return False
+    if not jour:
+        return True
+    try:
+        return date.fromisoformat(jour).isoformat() == jour
+    except ValueError:
+        return False
+
+
 def _demande_de(dossier: Path) -> str | None:
     """Le jour de debut demande pour ce rejeu ("" = fenetre complete) ; None si le dossier n'est pas un rejeu lisible."""
     fichier = dossier / DEMANDE
@@ -148,8 +196,10 @@ def _demande_de(dossier: Path) -> str | None:
         # D'avant le 1/12/2026 au soir : un rejeu de fenetre complete, reconnu a son plan.
         return "" if (dossier / "plan_tranches.json").exists() else None
     try:
-        return str(json.loads(fichier.read_text(encoding="utf-8")).get("depuis_utc") or "")
-    except (OSError, ValueError, AttributeError):
+        demande = _lire_json_strict(fichier)
+        jour = demande.get("depuis_utc") if isinstance(demande, dict) else None
+        return jour if _jour_demande_valide(jour) else None
+    except (OSError, ValueError):
         return None
 
 
@@ -160,14 +210,25 @@ def dossier_du_rejeu(root: Path, *, neuf: bool = False, depuis_utc: str = "", ma
     quels. Un corpus de replication (`depuis_utc`) ne reprend jamais un rejeu d'une autre fenetre : les deux
     experiences ne se melangent pas. La demande est ecrite a la creation, avant meme que le plan existe.
     """
+    if not _jour_demande_valide(depuis_utc):
+        raise ValueError("DEBUT_UTC_INVALIDE (attendu AAAA-MM-JJ)")
     base = Path(root) / "runtime"
     if not neuf and base.is_dir():
         candidats = [d for d in base.glob(PREFIXE_REJEU + "*")
-                     if d.is_dir() and not (d / RESULTATS).exists() and _demande_de(d) == depuis_utc]
+                     if not d.is_symlink() and d.is_dir()
+                     and not (d / RESULTATS).exists() and _demande_de(d) == depuis_utc]
         if candidats:
             return max(candidats, key=lambda d: d.stat().st_mtime)
-    dossier = base / (PREFIXE_REJEU + time.strftime("%Y%m%d_%H%M%S", time.localtime(maintenant)))
-    dossier.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True)
+    nom = PREFIXE_REJEU + time.strftime("%Y%m%d_%H%M%S", time.localtime(maintenant))
+    suffixe = 0
+    while True:
+        dossier = base / (f"{nom}_{suffixe:03d}" if suffixe else nom)
+        try:
+            dossier.mkdir()
+            break
+        except FileExistsError:
+            suffixe += 1
     (dossier / DEMANDE).write_text(json.dumps(
         {"depuis_utc": depuis_utc, "cree_a": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(maintenant))},
         ensure_ascii=False, indent=1), encoding="utf-8")
@@ -186,7 +247,8 @@ def _tranche_prete(dossier: Path, debut: int, fin: int, *, sans_carnets: bool = 
             return False
         m = json.loads((dossier / MANIFESTE).read_text(encoding="utf-8"))
         if not isinstance(m, dict) or (
-            m.get("format_version") != FORMAT_VERSION or m.get("identite") != dossier.name
+            type(m.get("format_version")) is not int or m["format_version"] != FORMAT_VERSION
+            or m.get("identite") != dossier.name
             or type(m.get("tranche_debut_ms")) is not int or m["tranche_debut_ms"] != debut
             or type(m.get("tranche_fin_ms")) is not int or m["tranche_fin_ms"] != fin
         ):
@@ -195,7 +257,8 @@ def _tranche_prete(dossier: Path, debut: int, fin: int, *, sans_carnets: bool = 
                            (FICHIER_CARNETS, "sha256_carnets")):
             fichier = dossier / nom
             taille_sha = m.get(champ)
-            if not isinstance(taille_sha, str) or len(taille_sha) != 64 or not fichier.is_file():
+            if (not isinstance(taille_sha, str) or re.fullmatch(r"[0-9a-f]{64}", taille_sha) is None
+                    or not fichier.is_file()):
                 return False
             if verifier_octets:
                 with fichier.open("rb") as flux:
@@ -216,9 +279,10 @@ def _garder_resultat(chemin: Path, ligne: dict[str, Any]) -> None:
 
 def _nombre(valeur: Any) -> float | None:
     try:
-        return float(valeur)
-    except (TypeError, ValueError):
+        nombre = float(valeur)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return nombre if math.isfinite(nombre) else None
 
 
 def phase_1(
@@ -411,13 +475,23 @@ def phase_1(
 
 
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
-    """Les points de la suite choisis par le cerveau du labo (``tools/labo_cerveau.py``), dans l'ordre. Fichier
-    absent ou illisible : liste vide, le lot se fait alors comme avant (la suite du moteur, point apres point)."""
-    try:
-        choix = json.loads(Path(fichier).read_text(encoding="utf-8"))["choix"]
-        return sorted({int(ligne["indice"]) for ligne in choix})
-    except (OSError, ValueError, TypeError, KeyError):
+    """Une demande explicite illisible ne devient pas un lot décidé par défaut."""
+    if fichier is None:
         return []
+    try:
+        plan = _lire_json_strict(fichier)
+    except OSError as exc:
+        raise ValueError("FICHIER_CHOIX_ILLISIBLE") from exc
+    choix = plan.get("choix") if isinstance(plan, dict) else None
+    if not isinstance(choix, list) or not choix:
+        raise ValueError("LISTE_CHOIX_INVALIDE_OU_VIDE")
+    indices: set[int] = set()
+    for ligne in choix:
+        indice = ligne.get("indice") if isinstance(ligne, dict) else None
+        if type(indice) is not int or indice < 1:
+            raise ValueError("INDICE_CHOISI_INVALIDE")
+        indices.add(indice)
+    return sorted(indices)
 
 
 def tirage_limite_aux_points_choisis(tirage_du_moteur: Any, indices: Any) -> Any:
@@ -595,13 +669,30 @@ def main(argv: list[str] | None = None) -> int:
 def _conduire(args: argparse.Namespace) -> int:
     workspace = args.workspace.resolve()
     if args.dossier_du_rejeu is not None:
-        dossier = dossier_du_rejeu(workspace, neuf=args.neuf, depuis_utc=args.depuis_utc or "")
+        try:
+            dossier = dossier_du_rejeu(workspace, neuf=args.neuf, depuis_utc=args.depuis_utc or "")
+        except (OSError, ValueError) as exc:
+            print(f"[REFUS] Dossier de rejeu : {exc}")
+            return 2
         args.dossier_du_rejeu.parent.mkdir(parents=True, exist_ok=True)
         args.dossier_du_rejeu.write_text(str(dossier), encoding="utf-8")   # lu par le lanceur (`set /p`)
         print(dossier)
         return 0
     sortie = (args.sortie or workspace / "runtime/labo_phase1").resolve()
     plan = (args.plan or workspace / "runtime/reports/plan_tranches.json").resolve()
+
+    if args.phase in ("2", "tout") and args.max_trials <= 0:
+        print("[REFUS] --max-trials doit être strictement positif.")
+        return 2
+    if args.cerveau and args.indices_choisis is not None:
+        print("[REFUS] Choisir --cerveau ou --indices-choisis, pas les deux.")
+        return 2
+    try:
+        indices_explicites = (lire_les_indices_choisis(args.indices_choisis)
+                             if args.phase in ("2", "tout") else [])
+    except ValueError as exc:
+        print(f"[REFUS] Choix d'essais : {exc}")
+        return LAB_NON_MESURABLE if args.contrat_lanceur else 2
 
     if args.max_tranches is not None and (args.phase != "1" or args.max_tranches <= 0):
         print("[REFUS] --max-tranches doit être strictement positif et réservé à la préparation seule.")
@@ -670,21 +761,23 @@ def _conduire(args: argparse.Namespace) -> int:
         espace_plan = (args.espace.resolve() if args.espace else sortie.parent) / "plan_tranches.json"
         plan_rejeu = (plan if args.plan is not None or args.phase == "tout"
                       else espace_plan if espace_plan.is_file() else plan)
-        if args.plan is not None or args.phase == "tout" or args.contrat_lanceur or espace_plan.is_file():
-            try:
-                attendues = {_nom_de_tranche(i, d, f): (d, f)
-                             for i, (d, f) in enumerate(_tranches_du_plan(plan_rejeu), 1)}
-                presentes = {p.name for p in sortie.iterdir() if p.is_dir()}
-                invalides = [nom for nom, (d, f) in attendues.items() if nom in presentes
-                             and not _tranche_prete(sortie / nom, d, f, verifier_octets=False)]
-                if attendues.keys() != presentes or invalides:
-                    raise ValueError(
-                        f"absentes={sorted(attendues.keys() - presentes)[:4]}, "
-                        f"étrangères={sorted(presentes - attendues.keys())[:4]}, "
-                        f"invalides={invalides[:4]}")
-            except (OSError, ValueError) as exc:
-                print(f"[REFUS] Corpus différent du plan {plan_rejeu} : {exc}")
-                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
+        try:
+            canonique = (workspace / "runtime/reports/plan_tranches.json").resolve()
+            tranches = _tranches_du_plan(
+                plan_rejeu, verifier_coffre=workspace if plan_rejeu == canonique else None)
+            attendues = {_nom_de_tranche(i, d, f): (d, f)
+                         for i, (d, f) in enumerate(tranches, 1)}
+            presentes = {p.name for p in sortie.iterdir() if p.is_dir()}
+            invalides = [nom for nom, (d, f) in attendues.items() if nom in presentes
+                         and not _tranche_prete(sortie / nom, d, f, verifier_octets=False)]
+            if attendues.keys() != presentes or invalides:
+                raise ValueError(
+                    f"absentes={sorted(attendues.keys() - presentes)[:4]}, "
+                    f"étrangères={sorted(presentes - attendues.keys())[:4]}, "
+                    f"invalides={invalides[:4]}")
+        except (OSError, ValueError) as exc:
+            print(f"[REFUS] Corpus différent du plan {plan_rejeu} : {exc}")
+            return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
         if sans_carnets:
             # 4/12/2026 (n° 308) : sans carnets, aucun signal n'est executable ; explorer ce corpus rendrait « rien ne
@@ -760,8 +853,7 @@ def _conduire(args: argparse.Namespace) -> int:
                 print(f"[REFUS] Lot du cerveau non mesurable : {exc}", flush=True)
                 return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         else:
-            lot_choisi = ({"indices_choisis": lire_les_indices_choisis(args.indices_choisis)}
-                          if args.indices_choisis is not None else {})
+            lot_choisi = {"indices_choisis": indices_explicites} if indices_explicites else {}
         resultat = phase_2(espace, sortie, max_trials=args.max_trials, continu=args.continu,
                            journal_des_essais=(workspace / "runtime" / "codex_research" / "copy_vault_continuous_lab"
                                                / str(digest) / "TRIALS.jsonl") if digest else None, **lot_choisi)
