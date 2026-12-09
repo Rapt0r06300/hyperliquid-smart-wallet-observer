@@ -477,3 +477,56 @@ def test_un_index_ILLISIBLE_ne_fabrique_pas_un_catalogue_optimiste(tmp_path):
     )
 
     assert _catalogue_tranchable(tmp_path)["raison"] == "LOCAL_INDEX_ILLISIBLE"
+
+
+def test_bornes_inversees_ne_prouvent_pas_un_fragment_hors_fenetre():
+    fragment = {"famille": "funding_history", "shard": "inverse", "ts_min_ms": T0 + 500,
+                "ts_max_ms": T0 - 500}
+    sel = T.selectionner([fragment], famille="funding_history", debut_ms=T0, fin_ms=T0 + 5)
+    assert sel["sans_bornes"] == [fragment] and sel["ecartes_temps"] == 0
+
+
+def test_la_corruption_n_est_pas_comptee_comme_un_fragment_lu(tmp_path):
+    e = _ecrire_shard(tmp_path, "illisible", [_funding("BTC", T0 - 2)])
+    chemin = tmp_path / e["shard"]
+    with gzip.open(chemin, "ab") as flux:
+        flux.write(b"[]\n")
+    e["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    resultat = T.charger(tmp_path, [e], famille="funding_history")
+    assert resultat["n"] == 1 and not resultat["lecture_complete"]
+    assert resultat["shards_ouverts"] == 1 and resultat["shards_lus"] == 0
+    assert resultat["lignes_invalides"] == 1
+    assert resultat["shards_refuses"] == [
+        {"shard": e["shard"], "motif": "ENREGISTREMENT_JSONL_INVALIDE", "ligne": 2}]
+    contexte = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}], famille="funding_history")
+    assert contexte["raison"] == "TRANCHE_INCOMPLETE" and contexte["resultats"][0]["contexte"] is None
+
+
+def test_la_lecture_invalide_utf8_est_explicitement_refusee(tmp_path):
+    e = _ecrire_shard(tmp_path, "utf8", [_funding("BTC", T0)])
+    chemin = tmp_path / e["shard"]
+    with gzip.open(chemin, "ab") as flux:
+        flux.write(b"\xff\n")
+    e["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    r = T.charger(tmp_path, [e], famille="funding_history")
+    assert not r["lecture_complete"] and r["shards_lus"] == 0
+    assert r["shards_refuses"][0]["motif"] == "ENCODAGE_INVALIDE"
+
+
+def test_une_erreur_de_lecture_sha_n_est_pas_une_fin_de_charge_ordinaire(tmp_path, monkeypatch):
+    e = _ecrire_shard(tmp_path, "sha", [_funding("BTC", T0)])
+    def refuse(_chemin):
+        raise PermissionError("test")
+    monkeypatch.setattr(T, "_sha256", refuse)
+    r = T.charger(tmp_path, [e], famille="funding_history")
+    assert not r["lecture_complete"] and r["n"] == 0
+    assert r["shards_refuses"][0]["motif"] == "SHA_LECTURE_IMPOSSIBLE"
+
+
+def test_un_plafond_exact_n_est_pas_une_troncature(tmp_path):
+    e = _ecrire_shard(tmp_path, "plafond_exact", [_funding("BTC", T0)])
+    r = T.charger(tmp_path, [e], famille="funding_history", max_lignes=1)
+    assert r["lecture_complete"] and r["shards_lus"] == 1
+    r = T.contexte_as_of(tmp_path, [e, {**e, "ts_min_ms": None}],
+                          [{"coin": "BTC", "signal_ms": T0 + 1}], famille="funding_history")
+    assert r["raison"] == "TRANCHE_INCOMPLETE" and r["resultats"][0]["contexte"] is None
