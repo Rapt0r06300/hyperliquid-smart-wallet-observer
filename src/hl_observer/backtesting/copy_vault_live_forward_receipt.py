@@ -94,6 +94,8 @@ def _paper_summary_evidence_digest(paper_summary: FusionPaperEngineSummary) -> t
     decision_rows = summary_dict.get("decisions")
     if not isinstance(decision_rows, list) or not decision_rows:
         raise ValueError("LIVE_FORWARD_PAPER_DECISIONS_REQUIRED")
+    if len(decision_rows) != len(decisions):
+        raise ValueError("LIVE_FORWARD_PAPER_DECISION_COUNT_MISMATCH")
     canonical_decisions = []
     for row in decision_rows:
         if not isinstance(row, Mapping):
@@ -101,17 +103,24 @@ def _paper_summary_evidence_digest(paper_summary: FusionPaperEngineSummary) -> t
         ev_hash = row.get("evidence_hash")
         if not isinstance(ev_hash, str) or not ev_hash.strip():
             raise ValueError("LIVE_FORWARD_PAPER_EVIDENCE_HASH_REQUIRED")
+        accepted = row.get("accepted")
+        if type(accepted) is not bool:
+            raise ValueError("LIVE_FORWARD_PAPER_DECISION_ACCEPTANCE_INVALID")
         canonical_decisions.append({
-            "accepted": bool(row.get("accepted")),
+            "accepted": accepted,
+            "candidate_attribution": (row.get("decision_context") or {}).get("copy_vault_frozen_candidate"),
             "evidence_hash": ev_hash,
             "equity_usdt": row.get("equity_usdt"),
             "drawdown_usdt": row.get("drawdown_usdt"),
             "reason_codes": list(row.get("reason_codes") or ()),
         })
+    accepted_count = summary_dict.get("accepted_count")
+    if not _is_strict_int(accepted_count) or accepted_count != sum(row["accepted"] for row in canonical_decisions):
+        raise ValueError("LIVE_FORWARD_PAPER_ACCEPTED_COUNT_MISMATCH")
     evidence_payload = {
         "paper_only": True,
         "real_execution": False,
-        "accepted_count": int(summary_dict.get("accepted_count") or 0),
+        "accepted_count": accepted_count,
         "equity_usdt": summary_dict.get("equity_usdt"),
         "drawdown_usdt": summary_dict.get("drawdown_usdt"),
         "decisions": canonical_decisions,
@@ -119,7 +128,7 @@ def _paper_summary_evidence_digest(paper_summary: FusionPaperEngineSummary) -> t
     return (
         _canonical_sha256(evidence_payload),
         len(canonical_decisions),
-        int(summary_dict.get("accepted_count") or 0),
+        accepted_count,
     )
 
 
@@ -211,6 +220,8 @@ def emit_direct_live_paper_receipt(
     obs_list = list(observation_timestamps_ms)
     if not obs_list or not all(_is_strict_int(ts) and ts > 0 for ts in obs_list):
         raise ValueError("LIVE_FORWARD_OBSERVATIONS_INVALID")
+    if len(set(obs_list)) != len(obs_list):
+        raise ValueError("LIVE_FORWARD_OBSERVATIONS_DUPLICATED")
     first_obs = min(obs_list)
     last_obs = max(obs_list)
     if first_obs <= frozen_at_ms:
@@ -316,7 +327,7 @@ def verify_direct_live_paper_receipt(
             or not _is_strict_int(receipt.get("paper_decision_count"))
             or int(receipt["paper_decision_count"]) < 1
             or not _is_strict_int(receipt.get("paper_accepted_count"))
-            or int(receipt["paper_accepted_count"]) < 0
+            or not 0 <= int(receipt["paper_accepted_count"]) <= int(receipt["paper_decision_count"])
         ):
             return False
 
@@ -331,6 +342,8 @@ def verify_direct_live_paper_receipt(
         ):
             return False
         if not (first_obs > frozen_at and last_obs >= first_obs):
+            return False
+        if obs_count > last_obs - first_obs + 1 or ((obs_count == 1) != (first_obs == last_obs)):
             return False
         if last_obs > current_ms or expires_at <= current_ms:
             return False
@@ -493,6 +506,27 @@ def load_active_forward_candidate_binding(root: str | Path) -> dict[str, Any] | 
         return None
 
 
+def _runtime_candidate_matches(paper_summary: FusionPaperEngineSummary, binding: Mapping[str, Any]) -> bool:
+    """A binding is a requested candidate, not proof of what the engine used."""
+    candidate_id = binding.get("candidate_id")
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
+        return False
+    expected = {key: binding.get(key) for key in _REQUIRED_DIGEST_FIELDS}
+    if not all(_is_sha256_hex(value) for value in expected.values()):
+        return False
+    decisions = getattr(paper_summary, "decisions", ())
+    if not decisions:
+        return False
+    for decision in decisions:
+        context = getattr(decision, "decision_context", None)
+        proof = context.get("copy_vault_frozen_candidate") if isinstance(context, Mapping) else None
+        if not isinstance(proof, Mapping) or proof.get("candidate_id") != candidate_id:
+            return False
+        if any(proof.get(key) != value for key, value in expected.items()):
+            return False
+    return True
+
+
 def maybe_emit_direct_live_paper_receipt_for_runtime(
     root: str | Path,
     *,
@@ -505,7 +539,7 @@ def maybe_emit_direct_live_paper_receipt_for_runtime(
     if not getattr(paper_summary, "decisions", None):
         return None
     active = dict(binding) if isinstance(binding, Mapping) else load_active_forward_candidate_binding(root)
-    if not active:
+    if not active or not _runtime_candidate_matches(paper_summary, active):
         return None
     return emit_direct_live_paper_receipt(
         root,

@@ -452,7 +452,7 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
     assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=now_ms + 1_000) is False
 
 
-def test_fusion_runtime_auto_emits_direct_live_paper_receipt_from_active_binding(
+def test_fusion_runtime_does_not_certify_an_unbound_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from hl_observer.backtesting.copy_vault_live_forward_receipt import (
@@ -503,10 +503,8 @@ def test_fusion_runtime_auto_emits_direct_live_paper_receipt_from_active_binding
             forward_receipt_root=tmp_path,
         )
     )
-    assert res.forward_observation_receipt is not None
-    assert res.forward_observation_receipt["candidate_id"] == "cand-runtime-1"
-    assert res.forward_observation_receipt["observation_mode"] == "DIRECT_LIVE_PAPER"
-    assert tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH).exists()
+    assert res.forward_observation_receipt is None
+    assert not tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH).exists()
 
     # Pre-freeze observation must fail closed without crashing the runtime
     pre_ts = frozen_at_ms - 1_000
