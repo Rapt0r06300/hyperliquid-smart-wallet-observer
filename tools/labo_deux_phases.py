@@ -65,6 +65,16 @@ from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
 #: En dessous, la phase 1 s'arrete entre deux tranches plutot que d'etouffer la machine.
 #: Une tranche non preparee se rattrape au prochain lancement ; un collecteur tue, non.
 RAM_LIBRE_MINIMALE_GO = 2.5
+LAB_RETRY_RAM = 33
+LAB_NON_MESURABLE = 34
+
+
+def _code_arret_preparation(motif: str | None, *, contrat_lanceur: bool) -> int:
+    if motif == "RAM_INSUFFISANTE":
+        return LAB_RETRY_RAM if contrat_lanceur else 3
+    return LAB_NON_MESURABLE if contrat_lanceur else 3
+
+
 #: 4/12/2026 (n° 308) : marque posee dans chaque tranche preparee SANS carnets L2 (`--sans-carnets`). Ces tranches ne
 #: servent qu'aux juges en avant qui lisent les signaux seuls (prix tires des bougies du coffre) ; le moteur les refuse.
 MARQUE_SANS_CARNETS = "SANS_CARNETS.json"
@@ -171,6 +181,7 @@ def phase_1(
     faits: list[dict[str, Any]] = []
     sautees = 0
     arret: str | None = None
+    motif_arret: str | None = None
 
     dernier_rang = premier_rang + len(tranches) - 1
     for index, (debut, fin) in enumerate(tranches, start=premier_rang):
@@ -183,6 +194,7 @@ def phase_1(
         libre = _memoire_libre_go()
         if libre is not None and libre < RAM_LIBRE_MINIMALE_GO:
             # On s'arrete AVANT de charger, pas pendant : la collecte tourne a cote.
+            motif_arret = "RAM_INSUFFISANTE"
             arret = f"RAM_INSUFFISANTE ({libre:.1f} Go libres < {RAM_LIBRE_MINIMALE_GO})"
             print(f"   [ARRET] {arret} — {dernier_rang - index + 1} tranche(s) restante(s)")
             break
@@ -349,6 +361,7 @@ def phase_1(
         "carnets_gardes": gardes,
         "allegement": (1 - gardes / lues) if lues else None,
         "arret": arret,
+        "motif_arret": motif_arret,
     }
 
 
@@ -499,6 +512,8 @@ def main(argv: list[str] | None = None) -> int:
     parseur.add_argument("--sortie", type=Path, default=None,
                          help="ou vivent les tranches preparees")
     parseur.add_argument("--phase", choices=("1", "2", "tout"), default="tout")
+    parseur.add_argument("--contrat-lanceur", action="store_true",
+                         help="codes distincts pour reprise RAM (33) et refus non mesurable (34)")
     parseur.add_argument("--max-tranches", type=int, default=None)
     parseur.add_argument("--max-trials", type=int, default=128)
     parseur.add_argument("--continu", action="store_true",
@@ -613,7 +628,9 @@ def _conduire(args: argparse.Namespace) -> int:
             if args.phase == "tout":
                 print("    phase 2 NON lancee : un corpus incomplet donnerait un resultat "
                       "mesure sur moins de donnees que prevu, sans le dire.")
-            return 3       # 1/12/2026 : meme pour « --phase 1 » seule. Rendre 0 ici fabriquait un succes ; le lanceur reprend sur 3.
+            motif = bilan.get("motif_arret") or "PREPARATION_INCOMPLETE"
+            print(f"    [ETAT PREPARATION] {motif}", flush=True)
+            return _code_arret_preparation(motif, contrat_lanceur=getattr(args, "contrat_lanceur", False))
 
     if args.phase in ("2", "tout"):
         sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
@@ -702,6 +719,8 @@ def _conduire(args: argparse.Namespace) -> int:
         if resultat.get("candidates_tested", 0) == 0:
             print("    [ATTENTION] aucun candidat essaye : le resultat n'est pas un PnL, "
                   "c'est un refus. Lire la raison ci-dessus.")
+            if getattr(args, "contrat_lanceur", False):
+                return LAB_NON_MESURABLE
     return 0
 
 

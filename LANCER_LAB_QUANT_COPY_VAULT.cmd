@@ -218,7 +218,7 @@ rem   - Le dossier du rejeu est choisi par l'outil : le plus recent sans resulta
 rem   - ALINA_LAB_2P_DEPUIS=AAAA-MM-JJ : ne rejouer qu'a partir de ce jour UTC (corpus de replication).
 rem   - ALINA_LAB_2P_NEUF=1 : toujours un dossier neuf (2/12/2026 : quand le coffre s'est rempli depuis le dernier
 rem     rejeu, reprendre l'ancien dossier reprendrait aussi son ancien plan de tranches).
-rem   - Quand la memoire manque, le garde arrete l'etape (code 15) ou l'outil s'arrete seul (code 3) : on ATTEND que
+rem   - Quand la memoire manque, le garde arrete l'etape (code 15) ou l'outil confirme le manque de RAM (code 33) : on ATTEND que
 rem     la memoire revienne et on REPREND, sans rien demander. Les collecteurs passent d'abord.
 rem   - Le dossier est lu dans un fichier : un for /f couperait le chemin de python.exe au premier espace.
 set "ALINA_LAB_2P_FICHIER=%TEMP%\alina_lab_2p_%RANDOM%%RANDOM%.txt"
@@ -233,7 +233,7 @@ if not defined ALINA_LAB_2P exit /b 2
 echo   Dossier du rejeu : %ALINA_LAB_2P%
 set /a ALINA_LAB_2P_TOURS=0
 :two_phase_prepare
-"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 4.5
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 4.5 --max-min 15
 set "ALINA_LAB_GARDE_RC=%ERRORLEVEL%"
 if not "%ALINA_LAB_GARDE_RC%"=="0" (
     echo [REFUS] Garde memoire : preparation non lancee ^(code %ALINA_LAB_GARDE_RC%^).
@@ -241,16 +241,16 @@ if not "%ALINA_LAB_GARDE_RC%"=="0" (
 )
 if not exist "%ALINA_LAB_2P%\plan_tranches.json" "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\conduire_labo_par_tranches.py" "%~dp0." --depuis-le-coffre --depuis-utc "%ALINA_LAB_2P_DEPUIS%" --sortie "%ALINA_LAB_2P%\plan_tranches.json"
 if not exist "%ALINA_LAB_2P%\plan_tranches.json" (
-  echo [MORE_DATA] Plan de tranches indisponible : rien a rejouer.
-  exit /b 3
+  echo [MORE_DATA] Plan de tranches indisponible : rien a rejouer. Pas de relance memoire.
+  exit /b 34
 )
-start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 1 --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --journal "%ALINA_LAB_2P%\phase1.log"
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 1 --contrat-lanceur --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --journal "%ALINA_LAB_2P%\phase1.log"
 set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
 if "%ALINA_LAB_2P_RC%"=="0" goto :two_phase_explore
-if not "%ALINA_LAB_2P_RC%"=="3" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
+if not "%ALINA_LAB_2P_RC%"=="33" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
 set /a ALINA_LAB_2P_TOURS+=1
-if %ALINA_LAB_2P_TOURS% GEQ 400 (
-  echo [MORE_DATA] Preparation interrompue 400 fois par manque de memoire : abandon. Rien n'est perdu, relancer plus tard.
+if %ALINA_LAB_2P_TOURS% GEQ 6 (
+  echo [MORE_DATA] Preparation interrompue 6 fois par manque de memoire : abandon. Rien n'est perdu, relancer plus tard.
   exit /b 3
 )
 echo [PAUSE MEMOIRE] Preparation interrompue pour proteger les collecteurs. Reprise automatique des que la memoire revient.
@@ -258,13 +258,13 @@ goto :two_phase_prepare
 :two_phase_explore
 set /a ALINA_LAB_2P_ESSAIS=0
 :two_phase_explore_tour
-"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 6.0
+"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 6.0 --max-min 15
 set "ALINA_LAB_GARDE_RC=%ERRORLEVEL%"
 if not "%ALINA_LAB_GARDE_RC%"=="0" (
     echo [REFUS] Garde memoire : exploration non lancee ^(code %ALINA_LAB_GARDE_RC%^).
     exit /b %ALINA_LAB_GARDE_RC%
 )
-start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --contrat-lanceur --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
 set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
 if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
 set /a ALINA_LAB_2P_ESSAIS+=1
