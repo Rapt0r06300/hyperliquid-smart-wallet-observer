@@ -59,11 +59,13 @@ from hl_observer.backtesting.copy_vault_labo_budget import (  # noqa: E402
     BudgetLaboInvalide,
     taille_selon_la_memoire,
 )
+from hl_observer.backtesting.copy_vault_labo_identite import IdentiteRejeuInvalide  # noqa: E402
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
     FICHIER_CARNETS,
     FICHIER_METAORDRES,
     FORMAT_VERSION,
     MANIFESTE,
+    TranchePreparéeInvalide,
     ecart_avec_le_manifeste,
     manifeste_de_provenance_locale,
     preparer_tranche,
@@ -716,16 +718,21 @@ def _conduire(args: argparse.Namespace) -> int:
                   + ("TOUS les ordres des leaders" if choix["min_notionnel_leader_usd"] is None
                      else f"les ordres de leaders d'au moins {choix['min_notionnel_leader_usd']:,.0f} USD")
                   + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go")
-        if args.espace is not None:
-            espace.mkdir(parents=True, exist_ok=True)
-            manifeste_de_provenance_locale(
-                workspace, corpus=sortie, sortie=espace / "SAFE_INPUT_MANIFEST.json",
-                max_leaders=args.max_leaders, min_notionnel_leader=args.min_notionnel)
         try:
-            manifeste = json.loads((espace / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            manifeste = {}
-        refus = ecart_avec_le_manifeste(manifeste, workspace, sortie) if isinstance(manifeste, dict) else "ILLISIBLE"
+            if args.espace is not None:
+                espace.mkdir(parents=True, exist_ok=True)
+                manifeste_de_provenance_locale(
+                    workspace, corpus=sortie, sortie=espace / "SAFE_INPUT_MANIFEST.json",
+                    max_leaders=args.max_leaders, min_notionnel_leader=args.min_notionnel)
+            try:
+                manifeste = json.loads((espace / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                manifeste = {}
+            refus = (ecart_avec_le_manifeste(manifeste, workspace, sortie)
+                     if isinstance(manifeste, dict) else "ILLISIBLE")
+        except (IdentiteRejeuInvalide, TranchePreparéeInvalide, OSError) as exc:
+            print(f"[REFUS] Provenance non mesurable : {exc}", flush=True)
+            return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         if refus:
             print(f"[REFUS] {refus}")
             print(f"        Le manifeste de {espace} ne decrit pas le corpus {sortie} : l'explorer rangerait ses")
