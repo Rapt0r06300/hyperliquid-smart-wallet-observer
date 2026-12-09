@@ -412,3 +412,45 @@ def test_coffre_sans_marche_utile_ne_lit_rien(tmp_path):
 
     rows, audit = carnets_du_coffre(tmp_path, coins=["BTC"], debut_ms=1, fin_ms=2, instants_par_coin={})
     assert rows == {} and audit["raison"] == "AUCUN_MARCHE_UTILE" and audit["lignes_lues"] == 0
+
+
+def test_phase2_refuse_un_second_manifeste(tmp_path):
+    d = tmp_path / "t001"
+    preparer_tranche(metaordres=[_ordre("BTC", 100)], carnets={}, sortie=d)
+    m = d / MANIFESTE
+    m.write_bytes(m.read_bytes() * 2)
+    with pytest.raises(TranchePreparéeInvalide, match="plus d'un objet"):
+        charger_tranches_preparees(tmp_path)
+
+
+def test_la_provenance_ne_declare_pas_un_ruban_manquant_comme_complet(tmp_path):
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import _actifs_du_corpus
+
+    d = tmp_path / "t001"
+    preparer_tranche(metaordres=[_ordre("BTC", 100)], carnets={}, sortie=d)
+    (d / FICHIER_CARNETS).unlink()
+    with pytest.raises(TranchePreparéeInvalide, match="carnets.jsonl absent"):
+        _actifs_du_corpus(tmp_path, tmp_path)
+
+
+def test_phase2_refuse_deux_versions_du_meme_metaordre(tmp_path):
+    for i, notional in enumerate(("40", "80"), 1):
+        ordre = {**_ordre("BTC", 100, notional=notional), "metaorder_id":"meme-identite"}
+        preparer_tranche(metaordres=[ordre], carnets={}, sortie=tmp_path / f"t00{i}")
+    with pytest.raises(TranchePreparéeInvalide, match="métaordre contradictoire"):
+        charger_tranches_preparees(tmp_path)
+
+
+def test_phase2_rapproche_l_effectif_lu_et_le_manifeste(tmp_path):
+    d = tmp_path / "t001"
+    m = preparer_tranche(metaordres=[_ordre("BTC", 100)], carnets={}, sortie=d)
+    (d / MANIFESTE).write_text(json.dumps({**m,"metaordres":2}), encoding="utf-8")
+    with pytest.raises(TranchePreparéeInvalide, match="1/2 objets"):
+        charger_tranches_preparees(tmp_path)
+
+
+def test_phase2_refuse_un_carnet_classe_sous_le_mauvais_marche(tmp_path):
+    d = tmp_path / "t001"
+    preparer_tranche(metaordres=[_ordre("BTC",100)], carnets={"BTC":[{**_carnet(99),"coin":"ETH"}]}, sortie=d)
+    with pytest.raises(TranchePreparéeInvalide, match="marché ou horodatage"):
+        charger_tranches_preparees(tmp_path)
