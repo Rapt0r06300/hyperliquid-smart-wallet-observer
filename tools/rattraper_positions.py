@@ -27,6 +27,7 @@ import argparse
 import bisect
 import collections
 import json
+import math
 import sys
 import time
 from collections.abc import Iterable
@@ -54,39 +55,62 @@ Fill = tuple[int, Decimal, Decimal]   # (instant, position avant, position aprè
 
 
 def _d(valeur: Any) -> Decimal | None:
-    if valeur is None or isinstance(valeur, bool):
+    if type(valeur) not in (int, float, str, Decimal):
         return None
     try:
-        return Decimal(valeur) if isinstance(valeur, str) else Decimal(repr(float(valeur)))
+        nombre = Decimal(str(valeur)) if isinstance(valeur, float) else Decimal(valeur)
+        return nombre if nombre.is_finite() and (not nombre or -400 <= nombre.adjusted() <= 400) else None
     except (InvalidOperation, ValueError, TypeError):
         return None
 
 
 def egal(a: Decimal, b: Decimal) -> bool:
-    return abs(a - b) <= Decimal("1e-9") * max(Decimal(1), abs(a), abs(b))
+    return abs(a - b) <= Decimal("1e-9")
+
+
+class ChaineAmbigue(ValueError):
+    """Plusieurs fills dans le regard peuvent avoir la même position de départ."""
 
 
 def _chaine(depart: Decimal, fills: list[Fill]) -> list[int]:
-    """Ordre d'exécution : depuis ``depart``, le prochain fill est celui qui part de la position courante (parmi ceux
-    des ``REGARD_MS`` suivants le plus ancien restant). S'arrête au premier fill introuvable."""
+    """Ordre prouvé par continuité, sans départager deux candidats par ordre de fichier."""
     reste = sorted(range(len(fills)), key=lambda i: fills[i][0])
     ordre: list[int] = []
     pos = depart
     while reste:
-        premier = fills[reste[0]][0]
-        k = next((i for i in reste if fills[i][0] <= premier + REGARD_MS and egal(fills[i][1], pos)), None)
-        if k is None:
+        limite = fills[reste[0]][0] + REGARD_MS
+        suivant = None
+        for i in reste:
+            if fills[i][0] > limite:
+                break
+            if egal(fills[i][1], pos):
+                if suivant is not None:
+                    raise ChaineAmbigue("plusieurs suites compatibles dans le regard")
+                suivant = i
+        if suivant is None:
             break
-        ordre.append(k)
-        reste.remove(k)
-        pos = fills[k][2]
+        ordre.append(suivant)
+        reste.remove(suivant)
+        pos = fills[suivant][2]
     return ordre
 
 
 def enchainer(s0: Decimal, s1: Decimal, fills: list[Fill], t0: int, t1: int) -> tuple[bool, list[tuple[int, Decimal]], str]:
     """Un coin, une fenêtre ]t0, t1[ entre deux photos observées (s0, s1). Renvoie (preuve tenue, événements
     strictement intérieurs (instant, position après), raison du rejet)."""
+    if type(t0) is not int or type(t1) is not int or not 0 < t0 < t1:
+        return False, [], "bornes d'ancres invalides"
+    if _d(s0) is None or _d(s1) is None:
+        return False, [], "position d'ancre invalide"
+    try:
+        return _enchainer(s0, s1, fills, t0, t1)
+    except ChaineAmbigue:
+        return False, [], "ordre des fills ambigu"
+
+
+def _enchainer(s0: Decimal, s1: Decimal, fills: list[Fill], t0: int, t1: int) -> tuple[bool, list, str]:
     fills = sorted(f for f in fills if t0 - BORD_MS <= f[0] <= t1 + BORD_MS)
+    retenus = None
     au_bord = [f for f in fills if f[0] <= t0 + BORD_MS]
     for j in range(len(au_bord) + 1):            # les j premiers fills du bord d'entrée sont déjà dans la photo d'avant
         prefixe, suite = fills[:j], fills[j:]
@@ -112,7 +136,11 @@ def enchainer(s0: Decimal, s1: Decimal, fills: list[Fill], t0: int, t1: int) -> 
                 if t0 < ts < t1:
                     dernier = max(dernier, ts)
                     evenements.append((dernier, apres))
-            return True, evenements, ""
+            if retenus is not None and retenus != evenements:
+                raise ChaineAmbigue("plusieurs rattachements aux photos")
+            retenus = evenements
+    if retenus is not None:
+        return True, retenus, ""
     if not fills:
         return False, [], "la position change sans aucun fill"
     return False, [], "chaîne rompue ou ancre contredite (fill manquant)"
@@ -131,8 +159,12 @@ def rattraper_fenetre(vault: str, etat0: dict[str, Decimal], etat1: dict[str, De
             raisons.append(f"{coin} : {raison}")
             continue
         for rang, (ts, szi) in enumerate(evenements):
+            taille = float(szi)
+            if not math.isfinite(taille) or (taille == 0 and szi != 0):
+                raisons.append(f"{coin} : position hors plage du format de sortie")
+                break
             lignes.append({
-                "schema_version": SCHEMA, "vault": vault, "coin": coin, "szi": float(szi), "ts_ms": int(ts),
+                "schema_version": SCHEMA, "vault": vault, "coin": coin, "szi": taille, "ts_ms": int(ts),
                 "rang": rang, "entry_px": None, "position_value": None, "unrealized_pnl": None,
                 "received_at_ms": None, "exchange_ts_ms": None, "source": SOURCE,
                 "data_origin": "RATTRAPEE_DEPUIS_FILLS_DE_LA_SOURCE", "causal_forward_eligible": False,
@@ -155,8 +187,10 @@ def _perp(coin: str) -> bool:
 
 
 def _instant_photo(r: dict[str, Any]) -> int | None:
-    t = r.get("exchange_ts_ms") or r.get("received_at_ms")
-    return int(t) if isinstance(t, int) and t > 0 else None
+    t = r.get("exchange_ts_ms")
+    if t is None:
+        t = r.get("received_at_ms")
+    return t if type(t) is int and t > 0 else None
 
 
 def _charger(brut: bytes) -> Any:
@@ -170,20 +204,33 @@ def _charger(brut: bytes) -> Any:
 def _shards(root: Path, familles: Iterable[str]) -> list[dict[str, Any]]:
     index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
     voulues = set(familles)
-    return [s for s in index.get("shards", []) if s.get("famille") in voulues]
+    if not isinstance(index, dict) or not isinstance(index.get("shards"), list):
+        raise ValueError("inventaire LOCAL_INDEX invalide")
+    retenus = []
+    for s in index["shards"]:
+        if not isinstance(s, dict) or not isinstance(s.get("famille"), str):
+            raise ValueError("fragment LOCAL_INDEX sans famille")
+        if s["famille"] in voulues:
+            if not isinstance(s.get("shard"), str) or not s["shard"].strip():
+                raise ValueError("fragment LOCAL_INDEX sans chemin")
+            retenus.append(s)
+    return retenus
 
 
 def _lignes(root: Path, chemin: Path) -> Iterable[dict[str, Any]]:
     from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
     with ouvrir_lecture(root / chemin if not chemin.is_absolute() else chemin, "rb") as flux:
-        for brut in flux:
+        for numero, brut in enumerate(flux, 1):
+            if not brut.strip():
+                continue
             try:
                 r = _charger(brut)
-            except ValueError:
-                continue
-            if isinstance(r, dict):
-                yield r
+            except ValueError as exc:
+                raise ValueError(f"{chemin.name}:{numero} : JSON illisible") from exc
+            if not isinstance(r, dict):
+                raise ValueError(f"{chemin.name}:{numero} : ligne non objet")
+            yield r
 
 
 def instants_observes(root: Path) -> dict[tuple[str, str], list[int]]:
@@ -192,19 +239,21 @@ def instants_observes(root: Path) -> dict[tuple[str, str], list[int]]:
     for s in _shards(root, ("position",)):
         for r in _lignes(root, Path(s["shard"])):
             t, coin = _instant_photo(r), str(r.get("coin") or "")
-            if t is not None and coin:
-                vus[(str(r.get("vault") or "").lower(), _dex(coin))].add(t)
+            vault = r.get("vault")
+            if t is not None and _perp(coin) and isinstance(vault, str) and vault.strip():
+                vus[(vault.lower(), _dex(coin))].add(t)
     return {k: sorted(v) for k, v in vus.items()}
 
 
 def fenetres_avec_fills(root: Path, instants: dict[tuple[str, str], list[int]], fait: set[str],
-                        ) -> dict[tuple[str, str, int, int], dict[str, list[Fill]]]:
+                        *, rejets: set[tuple[str, str, int, int]] | None = None) -> dict[tuple[str, str, int, int], dict[str, list[Fill]]]:
     """Les fenêtres ]photo, photo suivante[ de plus d'``ECART_MIN_MS`` qui contiennent au moins un fill à
     l'intérieur, avec tous leurs fills (bords compris), dédoublonnés par (coin, tid)."""
     sources = [Path(s["shard"]) for s in _shards(root, ("fills_forward", "fills_backfill"))]
     if (root / FILLS_EN_ATTENTE).is_file():
         sources.append(root / FILLS_EN_ATTENTE)       # fills retrouvés à la source, scellés au même passage
-    vus: set[tuple[str, str, Any]] = set()
+    # Les identités et leurs valeurs sont conservées sur les fenêtres utiles seulement.
+    conflits: set[tuple[str, str, int, int]] = set()
     par_fenetre: dict[tuple[str, str, int, int], dict[str, dict[Any, Fill]]] = collections.defaultdict(dict)
     interieur: set[tuple[str, str, int, int]] = set()
     for chemin in sources:
@@ -213,12 +262,15 @@ def fenetres_avec_fills(root: Path, instants: dict[tuple[str, str], list[int]], 
             vault = str(r.get("vault") or "").lower()
             liste = instants.get((vault, _dex(coin)))
             ts = r.get("ts_ms")
-            if not liste or not _perp(coin) or not isinstance(ts, int) or r.get("signe") not in (1, -1):
+            if not liste or not _perp(coin):
                 continue
+            if type(ts) is not int or ts <= 0:
+                raise ValueError("fill d'un vault suivi sans instant valide")
             avant = _d(r.get("startPosition") if r.get("startPosition") is not None else r.get("start_position"))
             taille = _d(r.get("sz"))
-            if avant is None or taille is None:
-                continue
+            signe, tid = r.get("signe"), r.get("tid")
+            valide = (avant is not None and taille is not None and taille > 0
+                      and type(signe) is int and signe in (1, -1) and type(tid) is int and tid >= 0)
             i = bisect.bisect_right(liste, ts) - 1
             for w in (i - 1, i, i + 1):
                 if w < 0 or w + 1 >= len(liste) or liste[w + 1] - liste[w] <= ECART_MIN_MS:
@@ -229,15 +281,21 @@ def fenetres_avec_fills(root: Path, instants: dict[tuple[str, str], list[int]], 
                 cle = (vault, _dex(coin), a, b)
                 if f"{vault}|{_dex(coin)}|{a}|{b}" in fait:
                     continue
-                id_fill = (coin, r.get("tid"), r.get("hash"), ts)
-                if (cle, id_fill) in vus:
+                if not valide:
+                    conflits.add(cle)
                     continue
-                vus.add((cle, id_fill))
-                par_fenetre[cle].setdefault(coin, {})[id_fill] = (ts, avant, avant + int(r["signe"]) * taille)
+                serie = par_fenetre[cle].setdefault(coin, {})
+                fill = (ts, avant, avant + signe * taille)
+                if tid in serie and serie[tid] != fill:
+                    conflits.add(cle)
+                else:
+                    serie[tid] = fill
                 if a + BORD_MS < ts < b - BORD_MS:
                     interieur.add(cle)
+    if rejets is not None:
+        rejets.update(conflits)
     return {cle: {coin: list(f.values()) for coin, f in coins.items()} for cle, coins in par_fenetre.items()
-            if cle in interieur}
+            if cle in interieur and cle not in conflits}
 
 
 def etats_aux_ancres(root: Path, ancres: set[tuple[str, str, int]]) -> dict[tuple[str, str, int], dict[str, Decimal]]:
@@ -248,8 +306,14 @@ def etats_aux_ancres(root: Path, ancres: set[tuple[str, str, int]]) -> dict[tupl
             coin, t = str(r.get("coin") or ""), _instant_photo(r)
             cle = (str(r.get("vault") or "").lower(), _dex(coin), t)
             szi = _d(r.get("szi"))
-            if cle in etats and szi is not None and szi != 0:
-                etats[cle][coin] = szi
+            if cle not in etats or not _perp(coin):
+                continue
+            if szi is None:
+                raise ValueError("ancre de position invalide, ne peut pas valoir zéro")
+            ancien = etats[cle].get(coin)
+            if ancien is not None and ancien != szi:
+                raise ValueError("ancres contradictoires pour un même instant et marché")
+            etats[cle][coin] = szi
     return etats
 
 
@@ -261,10 +325,13 @@ def executer(root: Path, *, ecrire: bool = True, dire=print) -> dict[str, Any]:
     dire("  [positions] photos observées du coffre…")
     instants = instants_observes(root)
     dire(f"  [positions] {len(instants)} couple(s) vault/plateforme ; fills du coffre et retrouvés…")
-    fenetres = fenetres_avec_fills(root, instants, fait)
+    conflits: set[tuple[str, str, int, int]] = set()
+    fenetres = fenetres_avec_fills(root, instants, fait, rejets=conflits)
     ancres = {(v, x, a) for v, x, a, _b in fenetres} | {(v, x, b) for v, x, _a, b in fenetres}
     etats = etats_aux_ancres(root, ancres)
-    bilan = collections.Counter()
+    bilan = collections.Counter(rejetees=len(conflits))
+    if conflits:
+        dire(f"  [positions] {len(conflits)} fenêtre(s) refusée(s) : fills invalides ou contradictoires")
     lignes_ecrites = 0
     rejets: list[str] = []
     sortie = None
