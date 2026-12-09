@@ -443,7 +443,13 @@ LOIS: tuple[Loi, ...] = (
                 "doublés** ; sur les 282 jours d'avant : +2,53 %/an [+0,60 ; +4,52] à 99 %, +4,45 %/an "
                 "[+1,62 ; +7,09] sur la moitié jamais utilisée pour choisir, pire baisse −0,22 %, Sharpe "
                 "dégonflé 0,93 à 1,00 pour 9 essais, **probabilité de sur-ajustement 5,5 à 10,7 %**. En dollars : "
-                "2,5 à 4,5 USD par an pour 100 USD. Suivi en avant papier jugé le 29/12/2026",
+                "2,5 à 4,5 USD par an pour 100 USD. Suivi en avant papier jugé le 29/12/2026. **9/12/2026 "
+                "(protocole écrit le 4/12, un seul regard)** : la jambe CONTRAT en ordre posé coûte 3,83 à 4,19 pb "
+                "par passage au lieu de 4,68 pb en traversant (BTC, ETH, SOL, XRP, 100 USD, attente 1 à 60 min puis "
+                "on traverse, mouvement subi compté) ; économie RETENUE dans les 4 attentes, 0,51 à 0,87 pb par "
+                "passage sur les 12 jours jamais regardés (23/11 → 4/12), soit ~1,7 pb sur les 27 pb d'un "
+                "aller-retour ; la jambe comptant n'est pas encore mesurable ; le 20/11 manque (trou permanent du "
+                "coffre)",
         date="2026-07-13",
         condition_de_reouverture="preuve historique conservée; carry est actuellement "
                                  "DISABLED_BY_SCOPE et ce registre ne l'active pas. Toute "
@@ -456,7 +462,8 @@ LOIS: tuple[Loi, ...] = (
                                  "pipeline de carry n'est réactivé "
                                  "(docs/audit/CANDIDATS_OFFICIELS_DU_COMPTE_PAPIER.md)",
         mots_cles=("carry", "delta neutre", "funding", "basis", "spot perp"),
-        ou_verifier="funding/delta_neutral_carry.py + backtesting/carry_backtest.py"),
+        ou_verifier="funding/delta_neutral_carry.py + backtesting/carry_backtest.py + tools/portage_ordres_poses.py "
+                    "(runtime/reports/copy_vault_quant_lab/portage_ordres_poses/PORTAGE_ORDRES_POSES_RESULTAT.json)"),
 
     Loi(cle="portage_purr_marge_de_securite",
         titre="Portage PURR (jeton acheté, contrat vendu) : sans levier ne suffit pas, il faut une marge double",
