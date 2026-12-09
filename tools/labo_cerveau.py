@@ -49,7 +49,12 @@ import labo_cerveau_textes as textes  # noqa: E402
 import labo_ia_locale as ia  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
 
-from hl_observer.alerts.durability import SingleWriterFileLock  # noqa: E402
+from hl_observer.alerts.durability import (  # noqa: E402
+    AlertSpineError,
+    SingleWriterFileLock,
+    WriterBusy,
+    jsonl_append_fsync,
+)
 from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant  # noqa: E402
 from hl_observer.backtesting import copy_vault_labo_substitut as substitut  # noqa: E402
 
@@ -101,6 +106,10 @@ REGISTRE_DES_GELS = Path("runtime") / "codex_research" / "copy_vault_improvement
 #: une seule fois, dans SON registre (celui du moteur, chaîné de reçus, n'est jamais touché). Pas une preuve.
 GELS_DU_LABO = CACHE_DU_PASSE / "GELS_POSITIFS.jsonl"
 STATUT_DU_GEL = "GEL EXPLORATOIRE : positif après frais sur les jours d'apprentissage — pas une preuve"
+
+
+class LotNonMesurable(ValueError):
+    """Le registre de choix ne permet pas de lancer de nouveaux essais attribuables."""
 
 
 def _lignes_json(chemin: Path) -> list[dict[str, Any]]:
@@ -371,8 +380,11 @@ def propositions_valides(reponse: Any, noms: Sequence[str], domaines: Mapping[st
     vues: set[str] = set()
     refusees = 0
     for proposition in reponse["propositions"]:
-        if not isinstance(proposition, Mapping) or any(
-                nom not in proposition or isinstance(proposition[nom], bool) or proposition[nom] not in domaines[nom] for nom in noms):
+        if (not isinstance(proposition, Mapping)
+                or set(proposition) - {*noms, "raison"}
+                or ("raison" in proposition and not isinstance(proposition["raison"], str))
+                or any(nom not in proposition or isinstance(proposition[nom], bool)
+                       or proposition[nom] not in domaines[nom] for nom in noms)):
             refusees += 1
             continue
         propre = {nom: domaines[nom][list(domaines[nom]).index(proposition[nom])] for nom in noms}
@@ -541,7 +553,7 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
                          dire: Callable[[str], None] = print) -> dict[str, Any]:
     """Allume l'IA locale, lui demande ``combien`` propositions, l'eteint. Tout echec rend un etat, jamais une erreur."""
     debut = time.time()
-    vide = {"propositions": [], "refusees": 0, "idee": "", "modele": ia.MODELE}
+    vide = {"propositions": [], "refusees": 0, "idee": "", "modele": None}
     assez, raison = ia.place_suffisante()
     if not assez:                                     # jamais au detriment des collecteurs : le lot se compose sans elle
         dire(f"   IA locale : pas allumée ({raison}) ; ce lot se compose sans elle.")
@@ -649,26 +661,66 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
              tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
              proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
              ecrire: bool = True, sans_ia: bool = False) -> dict[str, Any] | None:
+    options = dict(taille=taille, domaines=domaines, tirage=tirage, proposer=proposer,
+                   dire=dire, ecrire=ecrire, sans_ia=sans_ia)
+    if not ecrire:
+        return _preparer_sous_verrou(racine, espace, **options)
+    try:
+        with SingleWriterFileLock(Path(espace) / "CERVEAU_PREPARATION.lock"):
+            return _preparer_sous_verrou(racine, espace, **options)
+    except WriterBusy as exc:
+        raise LotNonMesurable("préparation ou conclusion de lot déjà en cours") from exc
+
+
+def _choix_du_registre(choix: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [{cle: c[cle] for cle in ("indice", "source", "proposition", "parent") if cle in c}
+            for c in choix]
+
+
+def _plan_concorde(plan: Any, dernier: Mapping[str, Any], campagne: str) -> bool:
+    if (not isinstance(plan, dict) or plan.get("lot") != dernier.get("lot")
+            or plan.get("campagne") != campagne[:16]):
+        return False
+    choix = plan.get("choix")
+    if not isinstance(choix, list) or not choix or not all(isinstance(c, Mapping) for c in choix):
+        return False
+    try:
+        if _signature_lot(_choix_du_registre(choix)) != _signature_lot(dernier["choix"]):
+            return False
+        preuve = dernier.get("signature_plan")
+        if preuve is None:
+            return True  # pour un ancien lot : seule la projection des choix est prouvable
+        return _signature_lot(plan) == preuve
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, Sequence[Any]] | None = None,
+             tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
+             proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
+             ecrire: bool = True, sans_ia: bool = False) -> dict[str, Any] | None:
     """Compose le lot suivant et l'inscrit au registre AVANT qu'il ne soit joue. Un lot interrompu est repris tel quel."""
     racine, espace = Path(racine), Path(espace)
     if domaines is None or tirage is None:
         domaines, tirage = moteur_du_labo()
     campagne = juge.campagne_de(espace, racine)
     essais = lire_la_campagne(campagne / "TRIALS.jsonl")
-    registre = lire_le_registre(espace)
+    try:
+        registre = lire_le_registre(espace)
+    except (OSError, ValueError) as exc:
+        raise LotNonMesurable("registre des choix illisible") from exc
     conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
     if registre and registre[-1].get("lot") not in conclus:
         dernier = registre[-1]
         plan = _lire_json(espace / LOT)
+        if not _plan_concorde(plan, dernier, campagne.name):
+            raise LotNonMesurable("plan du lot ouvert absent ou différent du registre")
         if _essais_plannifies(dernier["choix"], essais) is not None and ecrire:
             conclure(racine, espace, domaines=domaines, dire=dire)
             conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
         if dernier.get("lot") not in conclus:
-            if isinstance(plan, dict) and plan.get("lot") == dernier.get("lot"):
-                dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
-                return {**plan, "repris": True}
-            dire("   Cerveau : lot ouvert et plan absent ou incohérent, aucun nouveau lot créé.")
-            return None
+            dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
+            return {**plan, "repris": True}
     lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
     memoire = _lire_json(racine / MEMOIRE) or {}
     passe = campagnes_du_passe(racine, campagne, domaines)
@@ -683,42 +735,49 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
     part_prevue = apprenant.repartir(max(0, int(taille) - quota_de_l_hypothese(essais, exclus, int(taille))), memoire.get("sources") or {},
                                      plancher=PLANCHER, sources=["statistique", "hasard", "ia"])["ia"]
     combien = part_prevue + MARGE_DE_PROPOSITIONS
+    reglage_utilise = None
     if sans_ia or not noms:
         reponse = {"etat": "NON_DEMANDEE" if sans_ia else "PAS_ENCORE_DE_LECONS", "propositions": [], "refusees": 0, "idee": "", "duree_s": 0.0}
     else:
         historique = [p for p in ((memoire.get("ia") or {}).get("propositions") or [])][-20:]
+        reglage_utilise = reglage_de_l_ia(racine)
         reponse = (proposer or proposer_avec_ollama)(lecons=lecons, noms=noms, domaines=domaines, historique=historique,
                                                      combien=combien, graine=lot,
                                                      meilleurs=meilleurs_essais(essais, noms, domaines),
-                                                     reglage=reglage_de_l_ia(racine),
+                                                     reglage=dict(reglage_utilise),
                                                      notes=[str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
                                                             if note.get("lecon")][-3:]
                                                      + [f"REJETÉE par le labo ({note.get('raison')}) : {note.get('lecon')}"
                                                         for note in ((memoire.get("ia") or {}).get("lecons_rejetees") or [])[-2:]])
-    valides, _refus = propositions_valides({"propositions": reponse.get("propositions") or []}, noms, domaines)
+    valides, refus_supplementaires = propositions_valides(reponse, noms, domaines)
+    refus = int(reponse.get("refusees") or 0) + refus_supplementaires
     valides, contraires = filtrer_selon_les_lecons(valides, lecons)       # le labo verifie les idees de l'IA
     plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage, taille=int(taille),
                            resultats_des_sources=memoire.get("sources") or {}, exclus_du_jugement=exclus,
                            propositions_ia=valides, graine=lot,
                            voisins_geles=voisins_des_gels(reglages_geles(racine), domaines))
+    appel_effectue = reponse.get("etat") not in {"NON_DEMANDEE", "PAS_ENCORE_DE_LECONS", "PAS_DE_PLACE", "ABSENTE"}
     plan.update(schema=SCHEMA, lot=lot, repris=False, taille=int(taille), campagne=campagne.name[:16],
                 ecrit_le=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                ia={**plan["ia"], "etat": reponse.get("etat"), "idee": reponse.get("idee") or "", "refusees": int(reponse.get("refusees") or 0),
-                    "contraires": contraires, "reglage": reglage_de_l_ia(racine),
-                    "duree_s": reponse.get("duree_s"), "modele": reponse.get("modele") or ia.MODELE, "reglages": list(noms)})
+                ia={**plan["ia"], "etat": reponse.get("etat"), "idee": reponse.get("idee") or "", "refusees": refus,
+                    "contraires": contraires, "reglage": reglage_utilise if appel_effectue else None,
+                    "duree_s": reponse.get("duree_s"), "modele": reponse.get("modele") if appel_effectue else None, "reglages": list(noms)})
     compte = {source: sum(1 for c in plan["choix"] if c["source"] == source) for source in ("hypothese", *SOURCES)}
     dire(f"   Cerveau : lot n° {lot} = {len(plan['choix'])} essais (" + ", ".join(
         f"{textes.NOMS_DES_SOURCES[s]} {n}" for s, n in compte.items() if n) + f"). IA : {reponse.get('etat')}"
-        + (f", {len(valides)} propositions gardées, {reponse.get('refusees', 0)} refusées (hors domaine), {contraires} écartées "
+        + (f", {len(valides)} propositions gardées, {refus} refusées (hors domaine), {contraires} écartées "
            f"(contraires à ce que le labo a mesuré), {reponse.get('duree_s')} s" if reponse.get("etat") == "OK" else "") + ".")
     if not plan["choix"]:
         return None
     if ecrire:
-        _ecrire_json(espace / LOT, plan)
-        with (espace / REGISTRE).open("a", encoding="utf-8", newline="\n") as flux:      # ecrit EN DERNIER : le lot est pret
-            flux.write(json.dumps({"schema": SCHEMA, "lot": lot, "ecrit_le": plan["ecrit_le"], "premier_indice": plan["premier_indice"],
-                                   "parts": plan["parts"], "choix": [{cle: c[cle] for cle in ("indice", "source", "proposition", "parent") if cle in c}
-                                                                     for c in plan["choix"]]}, ensure_ascii=False) + "\n")
+        try:
+            ligne = {"schema": SCHEMA, "lot": lot, "ecrit_le": plan["ecrit_le"],
+                     "premier_indice": plan["premier_indice"], "parts": plan["parts"],
+                     "signature_plan": _signature_lot(plan), "choix": _choix_du_registre(plan["choix"])}
+            _ecrire_json(espace / LOT, plan)
+            jsonl_append_fsync(espace / REGISTRE, ligne)  # dernier, après le plan atomique
+        except (AlertSpineError, OSError, TypeError, ValueError) as exc:
+            raise LotNonMesurable("impossible d'enregistrer le plan et son reçu") from exc
     return plan
 
 
