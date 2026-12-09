@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import sys
 import time
@@ -53,6 +54,9 @@ from hl_observer.backtesting.copy_vault_coffre_vers_labo import (  # noqa: E402
     positions_du_coffre,
 )
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
+    FICHIER_CARNETS,
+    FICHIER_METAORDRES,
+    FORMAT_VERSION,
     MANIFESTE,
     ecart_avec_le_manifeste,
     manifeste_de_provenance_locale,
@@ -89,28 +93,37 @@ def _memoire_libre_go() -> float | None:
     return psutil.virtual_memory().available / 1e9
 
 
-def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None) -> list[tuple[int, int]]:
+def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None,
+                     exiger_provenance: bool = True) -> list[tuple[int, int]]:
     plan = json.loads(chemin.read_text(encoding="utf-8"))
     if not isinstance(plan, dict):
         raise ValueError("PLAN_ILLISIBLE")
-    if verifier_coffre is not None:
+    declare_une_source = (
+        plan.get("schema") == "hypersmart.plan_tranches_coffre.v1"
+        or any(cle in plan for cle in ("local_index_sha256", "catalogue_coffre_sha256"))
+    )
+    if verifier_coffre is not None and (exiger_provenance or declare_une_source):
         from tools.conduire_labo_par_tranches import verifier_plan_coffre
 
         if refus := verifier_plan_coffre(plan, verifier_coffre):
             raise ValueError(refus)
-    brut = plan.get("tranches") or plan.get("plan") or []
+    brut = plan.get("tranches", plan.get("plan"))
+    if not isinstance(brut, list) or not brut:
+        raise ValueError("PLAN_SANS_TRANCHES")
     tranches: list[tuple[int, int]] = []
-    for item in brut:
+    for rang, item in enumerate(brut, start=1):
         if isinstance(item, dict):
             debut = item.get("debut_ms", item.get("depuis_ms"))
             fin = item.get("fin_ms", item.get("jusqu_a_ms"))
-        elif isinstance(item, (list, tuple)) and len(item) >= 2:
-            debut, fin = item[0], item[1]
+        elif isinstance(item, list) and len(item) == 2:
+            debut, fin = item
         else:
-            continue
-        if debut is None or fin is None:
-            continue
-        tranches.append((int(debut), int(fin)))
+            raise ValueError(f"TRANCHE_MAL_FORMEE:{rang}")
+        if type(debut) is not int or type(fin) is not int or debut < 0 or fin < debut:
+            raise ValueError(f"BORNES_TRANCHE_INVALIDES:{rang}")
+        if tranches and debut <= tranches[-1][1]:
+            raise ValueError(f"TRANCHES_DESORDONNEES_OU_CHEVAUCHANTES:{rang}")
+        tranches.append((debut, fin))
     return tranches
 
 
@@ -158,6 +171,33 @@ def _nom_de_tranche(index: int, debut: int, fin: int) -> str:
     return f"t{index:03d}_{debut}_{fin}"
 
 
+def _tranche_prete(dossier: Path, debut: int, fin: int, *, sans_carnets: bool = False,
+                  verifier_octets: bool = True) -> bool:
+    try:
+        if (dossier / MARQUE_SANS_CARNETS).exists() != sans_carnets:
+            return False
+        m = json.loads((dossier / MANIFESTE).read_text(encoding="utf-8"))
+        if not isinstance(m, dict) or (
+            m.get("format_version") != FORMAT_VERSION or m.get("identite") != dossier.name
+            or type(m.get("tranche_debut_ms")) is not int or m["tranche_debut_ms"] != debut
+            or type(m.get("tranche_fin_ms")) is not int or m["tranche_fin_ms"] != fin
+        ):
+            return False
+        for nom, champ in ((FICHIER_METAORDRES, "sha256_metaordres"),
+                           (FICHIER_CARNETS, "sha256_carnets")):
+            fichier = dossier / nom
+            taille_sha = m.get(champ)
+            if not isinstance(taille_sha, str) or len(taille_sha) != 64 or not fichier.is_file():
+                return False
+            if verifier_octets:
+                with fichier.open("rb") as flux:
+                    if hashlib.file_digest(flux, "sha256").hexdigest() != taille_sha:
+                        return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _garder_resultat(chemin: Path, ligne: dict[str, Any]) -> None:
     """AJOUTE le resultat d'un passage de phase 2 a son journal. Avant le 1/12/2026 il n'etait qu'affiche : la
     fenetre fermee, le statut, la raison et le nombre de candidats essayes etaient perdus."""
@@ -203,7 +243,7 @@ def phase_1(
     for index, (debut, fin) in enumerate(tranches, start=premier_rang):
         nom = _nom_de_tranche(index, debut, fin)
         dossier = sortie / nom
-        if reprendre and (dossier / MANIFESTE).exists():
+        if reprendre and _tranche_prete(dossier, debut, fin, sans_carnets=sans_carnets):
             sautees += 1
             continue
 
@@ -216,15 +256,7 @@ def phase_1(
             break
 
         print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
-        # LES FILLS VIENNENT DU COFFRE. Le pipeline lit `runtime/data/vault_fills_live.jsonl`, qui
-        # ne retient que la source `LIVE_WS` (demarree le 17/11 19:10) : 2 journees. Le coffre
-        # porte `fills_forward` -- 21,6 M de lignes sur 23 journees -- avec en plus `LIVE_POLL`,
-        # une collecte par interrogation active depuis le 13/11 et tout aussi causale. Mesure du
-        # 18/11/2026 : 30 minutes du coffre rendent 6 876 metaordres causaux, soit 3,6 fois ce que
-        # six journees du ruban local donnaient. Il ne manquait pas de donnees, mais un chemin.
-        # LA POSITION DU LEADER AVANT CHAQUE FILL, lue et non supposee. Sans elle, la distinction
-        # entre une ouverture et un renforcement est indecidable pour 99,6 % des fills -- et la
-        # politique gelee ne copie QUE les renforcements. C'etait la cause racine du refus unanime.
+        # Les positions du Coffre distinguent ouverture et renforcement.
         positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
         if motif := refus_coffre(positions_audit, "positions"):
             arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
@@ -232,17 +264,7 @@ def phase_1(
         if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
             print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
                   f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
-        # LA QUEUE DE DISTRIBUTION, QUI MANQUAIT (19/11/2026). La famille "position" ne couvre
-        # que 179 coins sur les 1 648 qui portent des fills : 6 194 061 fills etaient jetes
-        # faute de position connue, soit 44 % des lignes lues, et toujours les MEMES coins --
-        # un biais de selection, pas seulement un trou. "fills_backfill" porte start_position
-        # sur 81,3 % de ses lignes et comble cette queue.
-        #
-        # ETAT, JAMAIS SIGNAL : ces fills ne sont connus qu apres coup (chaque ligne porte
-        # "causal_forward_eligible: False"), donc ils ne deviennent JAMAIS des evenements
-        # a copier -- FAMILLES_DE_FILLS reste ("fills_forward",). Ils ne repondent qu a la
-        # question « que detenait le leader avant SON fill », dont la reponse ne depend pas du
-        # moment ou nous l avons apprise. La causalite reste imposee par position_avant.
+        # Les positions dérivées servent d'état, jamais de signal.
         derivees, audit_derivees = positions_depuis_les_fills(
             workspace, debut_ms=debut, fin_ms=fin)
         if motif := refus_coffre(audit_derivees, "positions_derivees"):
@@ -301,11 +323,7 @@ def phase_1(
             ]
             print(f"        notionnel >= {min_notionnel:.0f} USD : {len(metaordres)} signal(aux) "
                   f"retenu(s) sur {avant}", flush=True)
-        # LES CARNETS VIENNENT DU COFFRE. `load_observed_books` lit `runtime/data/*.jsonl`, qui
-        # ne commence qu'au 17/11 18:35 ; le coffre porte `bbo` et `book_l2` depuis le 26/10.
-        # Branchee sur les rubans locaux, la phase 1 preparait du vide pour toute tranche
-        # anterieure -- en rendant honnetement « 0/0 », ce qui se lit comme « pas de carnets »
-        # alors que la cause etait « pas regarde au bon endroit ».
+        # Lire les carnets du Coffre autour des signaux retenus.
         instants: dict[str, list[int]] = {}
         for ordre in metaordres:
             instants.setdefault(str(ordre["coin"]), []).append(int(ordre["signal_ts_ms"]))
@@ -331,28 +349,22 @@ def phase_1(
                   f"{carnets_audit['carnets_gardes']} carnet(s) retenu(s) "
                   f"sur {carnets_audit['coins_avec_carnets']} coin(s)", flush=True)
 
-        manifeste = preparer_tranche(
-            metaordres=metaordres, carnets=carnets, sortie=dossier,
-            tranche=(debut, fin), identite=nom)
         if sans_carnets:
+            dossier.mkdir(parents=True, exist_ok=True)
             (dossier / MARQUE_SANS_CARNETS).write_text(json.dumps({
                 "schema": "hypersmart.tranche_sans_carnets.v1", "tranche": [debut, fin],
                 "pourquoi": "signaux seuls, pour les juges en avant ; aucun carnet L2 lu : le moteur refuse ce corpus",
                 "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n", encoding="utf-8")
+        manifeste = preparer_tranche(
+            metaordres=metaordres, carnets=carnets, sortie=dossier,
+            tranche=(debut, fin), identite=nom)
+        if not sans_carnets:
+            (dossier / MARQUE_SANS_CARNETS).unlink(missing_ok=True)
         audit = manifeste["audit_carnets"]
-        # L'ALLEGEMENT REEL SE MESURE SUR LES LIGNES LUES AU COFFRE, pas sur `carnets_vus` :
-        # `carnets_utiles` ne voit que des carnets DEJA filtres en flux, donc elle en ecarte
-        # ~0 % et afficher ce taux laisserait croire que le tri ne sert a rien. Mesure du
-        # 18/11/2026 sur t001 : 1 820 054 lignes lues au coffre -> 23 046 retenues, soit 98,7 %
-        # ecartees. C'est ce chiffre-la qui dit si la phase 1 gagne quelque chose.
         lues = int(carnets_audit.get("lignes_lues") or 0)
         retenues = int(carnets_audit.get("carnets_gardes") or audit["carnets_gardes"])
         manifeste["audit_coffre"] = dict(carnets_audit)
         taux = f" ({1 - retenues / lues:.1%} ecartees)" if lues else ""
-        # DIRE POURQUOI ELLES SONT ECARTEES (20/11/2026). « 99,1 % ecartees » sans motif ne
-        # permet pas de distinguer une SELECTION saine -- un carnet ne sert que s il repond a
-        # une ancre de signal -- d une PERTE silencieuse. Le rejet le plus massif n etait meme
-        # pas compte. On affiche desormais les trois motifs, du plus gros au plus petit.
         motifs = " ; ".join(
             f"{libelle}={carnets_audit[cle]:,}".replace(",", " ")
             for cle, libelle in (
@@ -603,6 +615,10 @@ def _conduire(args: argparse.Namespace) -> int:
     sortie = (args.sortie or workspace / "runtime/labo_phase1").resolve()
     plan = (args.plan or workspace / "runtime/reports/plan_tranches.json").resolve()
 
+    if args.max_tranches is not None and (args.phase != "1" or args.max_tranches <= 0):
+        print("[REFUS] --max-tranches doit être strictement positif et réservé à la préparation seule.")
+        return 2
+
     if args.phase in ("1", "tout"):
         if not plan.exists():
             print(f"[REFUS] plan absent : {plan}")
@@ -611,17 +627,12 @@ def _conduire(args: argparse.Namespace) -> int:
             return 2
         plan_canonique = (workspace / "runtime/reports/plan_tranches.json").resolve()
         try:
-            tranches = (
-                _tranches_du_plan(plan, verifier_coffre=workspace)
-                if plan == plan_canonique else _tranches_du_plan(plan)
-            )
+            tranches = _tranches_du_plan(
+                plan, verifier_coffre=workspace, exiger_provenance=plan == plan_canonique)
         except (OSError, ValueError, TypeError) as exc:
             print(f"[REFUS] Plan du labo non valide : {exc}")
             return LAB_NON_MESURABLE if getattr(args, "contrat_lanceur", False) else 2
-        # UN DOSSIER, UN SEUL PLAN (1/12/2026). La phase 2 fusionne TOUS les dossiers du corpus : si un plan plus
-        # recent decoupe autrement, ses tranches s'ajoutent aux anciennes et deux decoupages sont explores a la fois.
-        # Les noms se comparent au plan ENTIER, avant `--max-tranches` : un essai court ne rend pas etrangeres les
-        # tranches deja preparees plus loin.
+        # Comparer au plan entier, même pour une préparation limitée.
         du_plan = {_nom_de_tranche(i, d, f) for i, (d, f) in enumerate(tranches, start=1)}
         etrangeres = (sorted(p.name for p in sortie.iterdir() if p.is_dir() and p.name not in du_plan)
                       if sortie.is_dir() else [])
@@ -669,6 +680,24 @@ def _conduire(args: argparse.Namespace) -> int:
             return _code_arret_preparation(motif, contrat_lanceur=getattr(args, "contrat_lanceur", False))
 
     if args.phase in ("2", "tout"):
+        espace_plan = (args.espace.resolve() if args.espace else sortie.parent) / "plan_tranches.json"
+        plan_rejeu = (plan if args.plan is not None or args.phase == "tout"
+                      else espace_plan if espace_plan.is_file() else plan)
+        if args.plan is not None or args.phase == "tout" or args.contrat_lanceur or espace_plan.is_file():
+            try:
+                attendues = {_nom_de_tranche(i, d, f): (d, f)
+                             for i, (d, f) in enumerate(_tranches_du_plan(plan_rejeu), 1)}
+                presentes = {p.name for p in sortie.iterdir() if p.is_dir()}
+                invalides = [nom for nom, (d, f) in attendues.items() if nom in presentes
+                             and not _tranche_prete(sortie / nom, d, f, verifier_octets=False)]
+                if attendues.keys() != presentes or invalides:
+                    raise ValueError(
+                        f"absentes={sorted(attendues.keys() - presentes)[:4]}, "
+                        f"étrangères={sorted(presentes - attendues.keys())[:4]}, "
+                        f"invalides={invalides[:4]}")
+            except (OSError, ValueError) as exc:
+                print(f"[REFUS] Corpus différent du plan {plan_rejeu} : {exc}")
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
         if sans_carnets:
             # 4/12/2026 (n° 308) : sans carnets, aucun signal n'est executable ; explorer ce corpus rendrait « rien ne
@@ -676,8 +705,6 @@ def _conduire(args: argparse.Namespace) -> int:
             print(f"[REFUS] {sortie} porte {len(sans_carnets)} tranche(s) preparee(s) sans carnets (ex. {sans_carnets[0]}) :")
             print("        ce dossier sert aux juges en avant (signaux seuls), jamais au moteur.")
             return 2
-        # LE MANIFESTE DOIT DECRIRE LE CORPUS QU'ON EXPLORE (1/12/2026). Avec `--espace`, celui de CE corpus est ecrit
-        # dans le dossier du rejeu et le moteur y travaille : le manifeste de la racine, suivi par Git, n'est pas touche.
         espace = (args.espace or workspace).resolve()
         if args.budget_memoire and args.min_notionnel is None:
             if args.espace is None:
