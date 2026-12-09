@@ -3668,7 +3668,7 @@ def evaluate_current_copy_vault(
         "reason": (
             result.get("objective_status")
             if economically_proven or result.get("economically_proven") is not True
-            else "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+            else _forward_economic_proof_block_reason(proof_context)
         ),
         "economically_proven": economically_proven,
         "validation": result.get("validation"),
@@ -4134,6 +4134,17 @@ def _has_live_forward_observation_receipt(
     )
 
 
+def _forward_economic_proof_block_reason(
+    result: Mapping[str, Any], *, root: Path | None = None
+) -> str | None:
+    if not _has_live_forward_observation_receipt(result, root=root):
+        return "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+    # The v2 ledger authenticates candidate decisions, not settled trades,
+    # complete UTC days or net daily PnL. A historical replay or caller-supplied
+    # series must never borrow that receipt to become an economic proof.
+    return "PAPER_FORWARD_SETTLED_PNL_NOT_BOUND_TO_RECEIPT"
+
+
 def _has_complete_economic_proof(
     result: Mapping[str, Any], *, root: Path | None = None
 ) -> bool:
@@ -4145,7 +4156,7 @@ def _has_complete_economic_proof(
         or result.get("real_execution") is not False
         or result.get("data_complete") is not True
         or decimal_value(result.get("paper_capital_usd")) != Decimal(str(PAPER_CAPITAL_USD))
-        or not _has_live_forward_observation_receipt(result, root=root)
+        or _forward_economic_proof_block_reason(result, root=root) is not None
     ):
         return False
     for segment_name in ("validation", "oos", "forward"):
@@ -4333,11 +4344,12 @@ def record_frozen_candidate(
         "proof_block_reason": (
             None
             if economic_proven
-            else "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
-            if not _has_live_forward_observation_receipt(economic_result, root=root)
-            else "CHALLENGER_COMPARISON_NOT_PROMOTION_ELIGIBLE"
-            if paired_comparison.get("promotion_eligible") is not True
-            else "ECONOMIC_PROOF_GATES_NOT_SATISFIED"
+            else (
+                _forward_economic_proof_block_reason(economic_result, root=root)
+                or ("CHALLENGER_COMPARISON_NOT_PROMOTION_ELIGIBLE"
+                    if paired_comparison.get("promotion_eligible") is not True
+                    else "ECONOMIC_PROOF_GATES_NOT_SATISFIED")
+            )
         ),
         "candidate": economic_result.get("selected_candidate"),
         "parameters_sha256": (

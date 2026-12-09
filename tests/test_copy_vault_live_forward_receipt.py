@@ -11,7 +11,6 @@ import pytest
 from hl_observer.backtesting import copy_vault_local_lab as local_lab
 from hl_observer.backtesting.copy_vault_champion_deploye import (
     CHEMIN_CHAMPION_DEPLOYE,
-    _ecrire_champion_deploye,
 )
 from hl_observer.backtesting.copy_vault_live_forward_receipt import (
     LIVE_FORWARD_LEDGER_RELPATH,
@@ -122,7 +121,7 @@ def _proven_candidate_payload(
     }
 
 
-def test_end_to_end_authoritative_direct_live_paper_receipt_promotes_champion(
+def test_authoritative_observation_alone_does_not_promote_champion(
     tmp_path: Path,
 ) -> None:
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
@@ -170,8 +169,9 @@ def test_end_to_end_authoritative_direct_live_paper_receipt_promotes_champion(
 
     # Without root (self-attested call), proof is still refused!
     assert local_lab._has_complete_economic_proof(payload) is False
-    # With authoritative root, proof succeeds!
-    assert local_lab._has_complete_economic_proof(payload, root=tmp_path) is True
+    # The ledger authenticates the observation, not the reported PnL.
+    assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=now_ms)
+    assert local_lab._has_complete_economic_proof(payload, root=tmp_path) is False
 
     day_ms = 86_400_000
     day0 = ((frozen_at_ms // day_ms) - 2) * day_ms
@@ -239,27 +239,16 @@ def test_end_to_end_authoritative_direct_live_paper_receipt_promotes_champion(
         },
     }
     recorded = local_lab.record_frozen_candidate(tmp_path, "run-live-1", payload, current_baseline)
-    assert recorded["lifecycle_status"] == "CHAMPION_VERIFIED"
-    assert recorded["classification"] == "ECONOMICALLY_PROVEN_IMPROVEMENT"
-    assert recorded["economically_proven"] is True
-    assert recorded["proof_block_reason"] is None
+    assert recorded["lifecycle_status"] == "CANDIDATE_FROZEN"
+    assert recorded["classification"] != "ECONOMICALLY_PROVEN_IMPROVEMENT"
+    assert recorded["economically_proven"] is False
+    assert recorded["proof_block_reason"] == "PAPER_FORWARD_SETTLED_PNL_NOT_BOUND_TO_RECEIPT"
 
     current_champion = (
         tmp_path / "runtime" / "codex_research" / "copy_vault_improvements" / "CURRENT_CHAMPION.json"
     )
-    assert current_champion.exists()
-
-    deployed_path = _ecrire_champion_deploye(
-        tmp_path,
-        payload["selected_candidate"],
-        verification=recorded,
-    )
-    assert deployed_path == tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE)
-    assert deployed_path.exists()
-    deployed = json.loads(deployed_path.read_text(encoding="utf-8"))
-    assert deployed["params"] == params
-    assert deployed["paper_read_only"] is True
-    assert deployed["real_execution"] is False
+    assert not current_champion.exists()
+    assert not tmp_path.joinpath(*CHEMIN_CHAMPION_DEPLOYE).exists()
 
 
 def test_fusion_adapter_emits_authoritative_direct_live_paper_receipt(

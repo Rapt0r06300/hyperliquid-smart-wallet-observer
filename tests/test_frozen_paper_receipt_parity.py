@@ -62,3 +62,48 @@ def test_v2_receipt_verifies_only_exact_frozen_parameters_and_time():
             altered = copy.deepcopy(proof)
             altered["selected_candidate"]["freeze"].update(changes)
             assert not receipt.verify_direct_live_paper_receipt(altered, root=root, now_ms=1201)
+
+
+def test_v2_decision_receipt_cannot_prove_unrelated_daily_pnl():
+    from datetime import UTC, datetime
+
+    from hl_observer.backtesting import copy_vault_local_lab as lab
+
+    parameters, digests, active = _case()
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    frozen_at = now - 60_000
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        row = receipt.emit_direct_live_paper_receipt(
+            root, **active, frozen_at_ms=frozen_at, paper_summary=_summary(active),
+            observation_timestamps_ms=[now - 1000], now_ms=now,
+        )
+        segment_flags = {"eligible": True, "heldout_evaluated": True, "retuned_on_heldout": False}
+        result = {
+            **digests, "status": "PROVEN", "economically_proven": True,
+            "heldout_evaluated": True, "data_complete": True, "paper_capital_usd": 100,
+            "paper_read_only": True, "real_execution": False,
+            "validation": dict(segment_flags), "oos": dict(segment_flags),
+            "forward_observation_receipt": row,
+            "forward": {
+                **segment_flags, "observed_live": True, "observation_mode": "DIRECT_LIVE_PAPER",
+                "receipt_sha256": row["receipt_sha256"],
+                "calendar_day_statistics": {
+                    "status": "MEASURABLE", "calendar_day_count": 1,
+                    "calendar_day_starts_ms": [((frozen_at // 86_400_000) - 1) * 86_400_000],
+                    "calendar_day_net_pnl_usd_exact_decimal": ["9.99"],
+                },
+            },
+            "selected_candidate": {"freeze": {
+                "campaign_id": active["candidate_id"], "frozen_at_ms": frozen_at,
+                "parameters": parameters, "parameters_sha256": digests["parameters_sha256"],
+            }},
+        }
+        assert receipt.verify_direct_live_paper_receipt(result, root=root, now_ms=now)
+        assert not lab._has_complete_economic_proof(result, root=root)
+        assert lab._forward_economic_proof_block_reason(result, root=root) == (
+            "PAPER_FORWARD_SETTLED_PNL_NOT_BOUND_TO_RECEIPT"
+        )
+        assert lab._forward_economic_proof_block_reason(result) == (
+            "NO_AUTHENTICATED_LIVE_FORWARD_PAPER_RECEIPT"
+        )
