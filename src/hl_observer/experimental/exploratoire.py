@@ -18,6 +18,7 @@ from typing import Any
 
 from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.experimental import moteur_paper as MP
+from hl_observer.experimental.table_paper import charger_table_paper
 from hl_observer.experimental.signaux import (
     _allmids,
     _carnet_l2_frais,
@@ -77,15 +78,7 @@ def charger_table_prelim(root: Path) -> dict[str, dict]:
     par coin, avec risque calibré. Priorité à la table GELÉE VERSIONNÉE (anti-réoptimisation : le forward
     ne se réoptimise jamais après coup) ; repli sur la table live seulement pour l'amorçage. Vide → la
     cohorte n'ouvre RIEN (deny-by-default, jamais forcé)."""
-    for rel in (PRELIM_GELE_RELPATH, PRELIM_RELPATH):
-        try:
-            d = json.loads((root / rel).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        t = {str(k).upper(): v for k, v in (d.get("table") or d).items() if isinstance(v, dict)}
-        if t:
-            return t
-    return {}
+    return charger_table_paper(root / rel for rel in (PRELIM_GELE_RELPATH, PRELIM_RELPATH))
 
 
 def charger_store(root: Path) -> dict:

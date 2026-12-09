@@ -33,6 +33,7 @@ from hl_observer.experimental.cohort_paper_bridge import (
 from hl_observer.experimental.cohort_paper_bridge import (
     build_engine as _build_canonical_engine,
 )
+from hl_observer.experimental.table_paper import charger_table_paper
 from hl_observer.experimental.signaux import (
     _allmids,
     _carnet_l2_frais,
@@ -131,15 +132,7 @@ def _ledger(coh: Cohorte, root: Path, evt: dict) -> None:
 
 
 def charger_table(coh: Cohorte, root: Path) -> dict[str, dict]:
-    t: dict[str, dict] = {}
-    for rel in coh.tables:
-        try:
-            d = json.loads((root / "runtime" / "data" / rel).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        t = {str(k).upper(): v for k, v in (d.get("table") or d).items() if isinstance(v, dict)}
-        if t:
-            break
+    t = charger_table_paper(root / "runtime" / "data" / rel for rel in coh.tables)
     if coh is PROBE and t:
         # ANTI-DOUBLE-COMPTAGE : PROBE ne trade JAMAIS un coin déjà géré par ALPHA (ex. ADA/SOL).
         # ALPHA a la priorité ; PROBE se réserve les AUTRES coins liquides.

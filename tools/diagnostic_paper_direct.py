@@ -22,7 +22,8 @@ DATA = Path("runtime") / "data"
 SORTIE = Path("runtime") / "reports" / "copy_vault_quant_lab" / "DIAGNOSTIC_PAPER_DIRECT.json"
 COHORTES = {"ALPHA_PAPER": "exploratory_paper", "DISCOVERY_PROBE": "discovery_probe", "RAW_PROBE": "raw_probe"}
 TABLES = ("copy_prelim_gele_v1.json", "copy_prelim_edge.json", "copy_prelim_probe.json")
-TABLE_VIEILLE_JOURS = 3.0
+sys.path.insert(0, str(ROOT / "src"))
+from hl_observer.experimental.table_paper import lire_table_paper  # noqa: E402
 
 
 def _json(chemin: Path):
@@ -62,20 +63,21 @@ def diagnostiquer(root: Path, *, now: float | None = None) -> dict:
                                    "etat_il_y_a_minutes": None if not s.get("ts_ms") else round((t - s["ts_ms"] / 1000) / 60, 1),
                                    **motifs_de_refus(d / f"{prefixe}_ledger.jsonl")}
     for nom in TABLES:
-        s = _json(d / nom)
-        if s is None:
-            sortie["tables_d_avantage"][nom] = "ABSENTE"
-            continue
-        age = None if not s.get("maj_ms") else round((t - s["maj_ms"] / 1000) / 86_400, 1)
-        sortie["tables_d_avantage"][nom] = {"age_jours": age, "coins_positifs": s.get("n_coins_positifs"),
-                                            "vieille": age is None or age > TABLE_VIEILLE_JOURS}
+        table, verdict, age_ms = lire_table_paper(d / nom, maintenant_ms=int(t * 1000))
+        sortie["tables_d_avantage"][nom] = {
+            "age_jours": None if age_ms is None else round(age_ms / 86_400_000, 1),
+            "coins_positifs": len(table), "vieille": verdict == "PERIMEE", "verdict": verdict,
+        }
     g = (_json(d / "raw_shadow_variantes.json") or {}).get("grille") or []
     nets = [x.get("net_bps_moyen") for x in g if isinstance(x.get("net_bps_moyen"), (int, float))]
     sortie["grille_de_controle_du_moteur"] = {"cases": len(nets), "cases_positives": sum(1 for x in nets if x > 0),
                                               "meilleure_case_bps": max(nets) if nets else None, "pire_case_bps": min(nets) if nets else None}
     causes = []
-    if all(v == "ABSENTE" or v["vieille"] for v in sortie["tables_d_avantage"].values()):
-        causes.append("aucune table d'avantage fraiche : ALPHA et PROBE n'ont aucun candidat autorise")
+    etats = sortie["tables_d_avantage"]
+    alpha = etats[TABLES[0]]["verdict"]
+    alpha_admis = alpha == "ADMIS" or (alpha == "ABSENTE" and etats[TABLES[1]]["verdict"] == "ADMIS")
+    if not alpha_admis and etats[TABLES[2]]["verdict"] != "ADMIS":
+        causes.append("aucune table d'avantage admissible : ALPHA et PROBE n'ont aucun candidat autorise")
     if nets and not any(x > 0 for x in nets):
         causes.append("la grille de controle du moteur est negative partout : il n'y a pas d'avantage a traiter")
     tous = Counter()

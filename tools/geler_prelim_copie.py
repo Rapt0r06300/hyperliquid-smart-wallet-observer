@@ -28,8 +28,13 @@ def geler(root: Path, *, forcer: bool = False) -> dict:
         live = json.loads((root / LIVE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"statut": "PAS_DE_TABLE_LIVE", "note": "lancer d'abord pipeline_copie_reel pour produire la table"}
-    table = live.get("table") or {}
+    if not isinstance(live, dict) or type(live.get("maj_ms")) is not int or live["maj_ms"] <= 0:
+        return {"statut": "PROVENANCE_SOURCE_INVALIDE"}
+    table = live.get("table")
+    if not isinstance(table, dict) or not table:
+        return {"statut": "PAS_DE_TABLE_LIVE"}
     payload = {"version": "v1", "gele_le_ms": int(time.time() * 1000), "source_prix": live.get("source_prix"),
+               "source_maj_ms": live["maj_ms"],
                "n_coins": len(table), "coins": sorted(table),
                "note": "TABLE GELEE IMMUABLE — le forward ne se réoptimise jamais dessus. Chaque coin porte "
                        "son edge net préliminaire + le risque calibré (stop=MAE_p75, TP=MFE_p50).",
