@@ -147,7 +147,7 @@ def selectionner(shards: Iterable[Mapping[str, Any]], *, famille: str,
                 ecartes_coin += 1
                 continue
         tmin, tmax = _entier(s.get("ts_min_ms")), _entier(s.get("ts_max_ms"))
-        if tmin is None or tmax is None:
+        if tmin is None or tmax is None or tmin < 0 or tmin > tmax:
             # On ne peut PAS prouver qu'il est hors fenetre : il sort a part, jamais en silence.
             sans_bornes.append(dict(s))
             continue
@@ -214,12 +214,16 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
 
     Bornes INCLUSIVES ``[debut_ms, fin_ms]``. ``compteurs``, si fourni, reçoit le coût payé :
     ``shards_lus``, ``shards_refuses`` (avec motif), ``lignes_sans_horloge``, ``lignes_hors_coin``,
-    ``lignes_hors_fenetre``. Un shard dont le SHA-256 diverge est refusé ENTIER, jamais à moitié lu.
+    ``lignes_hors_fenetre``. Les lignes émises avant un refus tardif servent au diagnostic ;
+    l'appelant doit vérifier l'absence de refus avant de publier un résultat.
+    ``shards_lus`` ne compte que les fragments parcourus jusqu'au bout.
     """
     racine = Path(root).resolve()
     voulus = {str(c) for c in coins} if coins else None
     c = compteurs if compteurs is not None else {}
     c.setdefault("shards_lus", 0)
+    c.setdefault("shards_ouverts", 0)
+    c.setdefault("lignes_invalides", 0)
     c.setdefault("shards_refuses", [])
     c.setdefault("lignes_sans_horloge", 0)
     c.setdefault("lignes_hors_coin", 0)
@@ -240,22 +244,30 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
             if not isinstance(attendu, str) or len(attendu) != 64:
                 c["shards_refuses"].append({"shard": rel, "motif": "SHA_ABSENT"})
                 continue
-            if _sha256(chemin) != attendu:
+            try:
+                reel = _sha256(chemin)
+            except OSError:
+                c["shards_refuses"].append({"shard": rel, "motif": "SHA_LECTURE_IMPOSSIBLE"})
+                continue
+            if reel != attendu:
                 c["shards_refuses"].append({"shard": rel, "motif": "SHA_DIVERGENT"})
                 continue
-        c["shards_lus"] += 1
-        ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
+        acheve = False
         try:
-            with ouvrir(chemin, "rt", encoding="utf-8") as fh:
-                for brut in fh:
+            with ouvrir_lecture(chemin, "rt", encoding="utf-8") as fh:
+                c["shards_ouverts"] += 1
+                for numero, brut in enumerate(fh, start=1):
                     if not brut.strip():
                         continue
                     try:
                         ligne = json.loads(brut)
                     except ValueError:
-                        continue
+                        ligne = None
                     if not isinstance(ligne, dict):
-                        continue
+                        c["lignes_invalides"] += 1
+                        c["shards_refuses"].append(
+                            {"shard": rel, "motif": "ENREGISTREMENT_JSONL_INVALIDE", "ligne": numero})
+                        break
                     if voulus is not None and str(ligne.get("coin") or "") not in voulus:
                         c["lignes_hors_coin"] += 1
                         continue
@@ -271,9 +283,14 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                         c["lignes_hors_fenetre"] += 1
                         continue
                     yield ligne
+                else:
+                    acheve = True
+        except UnicodeError:
+            c["shards_refuses"].append({"shard": rel, "motif": "ENCODAGE_INVALIDE"})
         except (OSError, EOFError, gzip.BadGzipFile):
             c["shards_refuses"].append({"shard": rel, "motif": "LECTURE_INTERROMPUE"})
-            continue
+        else:
+            c["shards_lus"] += int(acheve)
 
 
 def charger(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
@@ -289,15 +306,18 @@ def charger(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: s
     plafond = max(1, int(max_lignes))
     for ligne in flux(root, shards, famille=famille, coins=coins, debut_ms=debut_ms,
                       fin_ms=fin_ms, verifier_sha=verifier_sha, compteurs=compteurs):
-        lignes.append(ligne)
         if len(lignes) >= plafond:
             tronque = True
             break
+        lignes.append(ligne)
     lignes.sort(key=lambda r: instant_de(r, famille) or 0)
     return {
         "schema": SCHEMA, "famille": str(famille), "horloge": champ,
         "lignes": lignes, "n": len(lignes), "shards_lus": compteurs["shards_lus"],
         "shards_refuses": compteurs["shards_refuses"], "tronque": tronque,
+        "shards_ouverts": compteurs["shards_ouverts"],
+        "lignes_invalides": compteurs["lignes_invalides"],
+        "lecture_complete": not (tronque or compteurs["shards_refuses"] or compteurs["lignes_sans_horloge"]),
         "max_lignes": int(max_lignes),
         # 16/11 : une ligne non datable est COMPTEE. Avant, les 37 M lignes de carnets et de
         # cotations disparaissaient ici sans laisser de trace.
@@ -370,7 +390,8 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
     sel = selectionner(index_shards, famille=famille, coins=coins, debut_ms=debut, fin_ms=fin)
     tranche = charger(root, sel["retenus"], famille=famille, coins=coins,
                       debut_ms=debut, fin_ms=fin, max_lignes=max_lignes)
-    resultats = jointure_as_of(evenements, tranche["lignes"],
+    complete = tranche["lecture_complete"] and not sel["sans_bornes"]
+    resultats = jointure_as_of(evenements, tranche["lignes"] if complete else (),
                                horloge_evenement=horloge_evenement,
                                horloge_serie=tranche["horloge"])
     avec = sum(1 for r in resultats if r["contexte"] is not None)
@@ -378,12 +399,14 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
         "schema": SCHEMA, "famille": str(famille), "resultats": resultats,
         "couverture": {"evenements": len(resultats), "avec_contexte": avec,
                        "sans_contexte": len(resultats) - avec},
-        "tranche": {k: tranche[k] for k in ("n", "shards_lus", "tronque", "shards_refuses")},
+        "tranche": {**{k: tranche[k] for k in ("n", "shards_lus", "shards_ouverts", "tronque",
+                                               "shards_refuses", "lignes_invalides", "lignes_sans_horloge")},
+                    "lecture_complete": complete},
         "selection": {"retenus": len(sel["retenus"]), "sans_bornes": len(sel["sans_bornes"]),
                       "octets_retenus": sel["octets_retenus"],
                       "octets_sans_bornes": sel["octets_sans_bornes"]},
         "fenetre_ms": [debut, fin],
-        "raison": "OK",
+        "raison": "OK" if complete else "TRANCHE_INCOMPLETE",
     }
 
 
