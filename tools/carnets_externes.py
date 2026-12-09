@@ -60,19 +60,39 @@ def heures_a_chercher(carte: dict[str, Any], *, now_ms: int, symboles: dict[str,
     debut_archive_s = DEBUT_ARCHIVE_MS // 1000
     incompletes = set(carte.get("familles_incompletes") or ())
     voulues: set[tuple[str, str, str]] = set()
+    def ajouter(intervalles, coins, *, unite_s: int):
+        if not coins or not isinstance(intervalles, (list, tuple)):
+            return
+        for bornes in intervalles:
+            if not isinstance(bornes, (list, tuple)) or len(bornes) != 2:
+                continue
+            a, b = bornes
+            if type(a) is not int or type(b) is not int or not 0 <= a <= b:
+                continue
+            # Les intervalles sont fermés. Une dernière minute est donc
+            # couverte jusqu'à sa dernière seconde, et non son premier tick.
+            h = max(debut_archive_s, (a * unite_s // HEURE_S) * HEURE_S)
+            fin = min((b + 1) * unite_s - 1, fin_archive_s - HEURE_S)
+            while h <= fin:
+                jour = time.strftime("%Y-%m-%d", time.gmtime(h))
+                heure = time.strftime("%H", time.gmtime(h))
+                voulues.update((jour, heure, s) for s in coins)
+                h += HEURE_S
+
     for famille in FAMILLES:
         f = carte.get("familles", {}).get(famille)
         if not f or famille in incompletes:
             continue
-        coins = [symboles[c.lower()] for c in f.get("coins_noms", []) if c.lower() in symboles]
-        for a, b in f.get("trous_s", []):
-            h = (int(a) // HEURE_S) * HEURE_S
-            while h <= int(b):
-                if debut_archive_s <= h and h + HEURE_S <= fin_archive_s:
-                    jour = time.strftime("%Y-%m-%d", time.gmtime(h))
-                    heure = time.strftime("%H", time.gmtime(h))
-                    voulues.update((jour, heure, s) for s in coins)
-                h += HEURE_S
+        coins = [symboles[c.lower()] for c in f.get("coins_noms", []) if isinstance(c, str) and c.lower() in symboles]
+        ajouter(f.get("trous_s", []), coins, unite_s=1)
+        # Pour ces familles CONTINUE, les séries sont par marché en minutes.
+        # Un autre marché peut couvrir la même seconde sans combler ce trou.
+        trous_par_coin = f.get("trous_coins_min")
+        if isinstance(trous_par_coin, dict):
+            for coin, intervalles in trous_par_coin.items():
+                symbole = symboles.get(coin.lower()) if isinstance(coin, str) else None
+                if symbole is not None:
+                    ajouter(intervalles, (symbole,), unite_s=60)
     return sorted(voulues, key=lambda x: (x[0], x[1], x[2]), reverse=True)
 
 

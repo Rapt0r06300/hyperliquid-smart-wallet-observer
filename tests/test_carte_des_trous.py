@@ -149,3 +149,28 @@ def test_le_cache_de_la_carte_est_declare_au_certificateur_comme_fichier_de_trav
     nom = C.CACHE.name
     assert nom in FICHIERS_NON_CERTIFIES and FICHIERS_NON_CERTIFIES[nom][0] == "DIAGNOSTIC"
     assert any(f.fichier == nom for f in CD.FLUX), "la couverture du projet doit le connaître aussi"
+
+
+def test_fragment_absent_ou_illisible_ne_devient_pas_une_carte_complete(tmp_path: Path, monkeypatch) -> None:
+    _coffre(tmp_path, {
+        "absent.jsonl.gz": ("micro_l2", [_bbo(T0)]),
+        "illisible.jsonl.gz": ("book_l2", [_bbo(T0)]),
+        "intact.jsonl.gz": ("bbo", [_bbo(T0)]),
+    })
+    base = tmp_path / "runtime/coffre_certifie/local/shards"
+    (base / "micro_l2/absent.jsonl.gz").unlink()
+    (base / "book_l2/illisible.jsonl.gz").write_bytes(b"corrompu")
+
+    def analyser(argument):
+        chemin, famille = argument
+        if Path(chemin).name == "illisible.jsonl.gz":
+            raise EOFError("simulation de fichier tronqué")
+        return {"famille": famille, "lignes": 1, "sans_horodatage": 0, "illisibles": 0,
+                "secondes": [[T0, T0]], "coins": {"BTC": [[T0 // 60, T0 // 60]]}}
+
+    monkeypatch.setattr(C, "analyser_fragment", analyser)
+    carte = C.construire(tmp_path, journal=lambda _msg: None)
+    assert carte["familles_incompletes"] == ["book_l2", "micro_l2"]
+    assert carte["fragments_absents_par_famille"] == {"micro_l2": 1}
+    assert carte["fragments_illisibles_par_famille"] == {"book_l2": 1}
+    assert carte["familles"]["bbo"]["fragments"] == 1

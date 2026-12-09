@@ -228,3 +228,38 @@ def test_ancien_recu_reutilise_les_octets_sans_redemander(tmp_path: Path) -> Non
     assert bilan["deja_faites"] == 1
     assert demandes == []
     assert CE.charger_etat(tmp_path)["heures"][cle]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_le_rattrapage_cible_eth_si_btc_masque_son_trou(tmp_path: Path, monkeypatch) -> None:
+    import carte_des_trous as CT
+
+    m = H0 // 60
+    # Trou ETH sur la dernière minute de 01 h et la première de 02 h.
+    # BTC tient la famille couverte et ne doit déclencher aucun téléchargement.
+    fragment = {"famille": "book_l2", "lignes": 100, "sans_horodatage": 0, "illisibles": 0,
+                "secondes": [[H0, H0 + 7200]],
+                "coins": {"BTC": [[m, m + 120]], "ETH": [[m, m + 58], [m + 61, m + 120]]}}
+    carte = CT.assembler([fragment])
+    assert carte["familles"]["book_l2"]["trous_s"] == []
+    _catalogue(tmp_path, ["BTC", "ETH"])
+    demandes = []
+    data = b"fixture-carnet-ETH"
+
+    def telecharger(nom):
+        demandes.append(nom)
+        return data
+
+    def ranger(root, jour, heure, symbole, octets, now_ms):
+        cible = CE.chemin(root, jour, heure, symbole)
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        cible.write_bytes(octets)
+        return 2
+
+    monkeypatch.setattr(CE, "_ranger", ranger)
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None)
+    assert bilan["COMBLE"] == 2
+    assert {nom.split("/")[-2] for nom in demandes} == {"01", "02"}
+    assert all(nom.endswith("/ETH_orderbook.parquet") for nom in demandes)
+    carte["familles_incompletes"] = ["book_l2"]
+    assert CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles={"btc": "BTC", "eth": "ETH"}) == []

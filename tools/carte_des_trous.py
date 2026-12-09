@@ -179,19 +179,24 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
     fragments = [(p, f) for p, f in fragments_du_coffre(root) if not familles or f in familles]
     chemin_cache = Path(cache) if cache is not None else root / CACHE
     deja = _lire_cache(chemin_cache)
-    a_lire, resultats, absents = [], [], 0
+    a_lire, resultats = [], []
+    absents: dict[str, int] = {}
+    illisibles: dict[str, int] = {}
     for chemin, famille in fragments:
         try:
             cle = _cle(chemin, famille)
+        except FileNotFoundError:
+            absents[famille] = absents.get(famille, 0) + 1
+            continue
         except OSError:
-            absents += 1
+            illisibles[famille] = illisibles.get(famille, 0) + 1
             continue
         if cle in deja:
             resultats.append(deja[cle])
         else:
             a_lire.append((chemin, famille, cle))
     journal(f"  [carte] {len(fragments):,} fragments ; {len(resultats):,} déjà connus, {len(a_lire):,} à lire"
-            f"{f', {absents} absents du disque' if absents else ''}".replace(",", " "))
+            f"{f', {sum(absents.values())} absents du disque' if absents else ''}".replace(",", " "))
     debut = time.monotonic()
     non_lus: dict[str, int] = {}
     chemin_cache.parent.mkdir(parents=True, exist_ok=True)
@@ -219,7 +224,12 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
                             futur_reste.cancel()
                             non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
                         break
-                    garder(cle, futur.result())
+                    try:
+                        resultat = futur.result()
+                    except (OSError, EOFError, ValueError):
+                        illisibles[_f] = illisibles.get(_f, 0) + 1
+                    else:
+                        garder(cle, resultat)
                     if i % 200 == 0 or i == len(futurs):
                         journal(f"  [carte] {i:,}/{len(futurs):,} fragments lus ({time.monotonic() - debut:.0f} s)"
                                 .replace(",", " "))
@@ -229,7 +239,12 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
                         for _c, f_reste, _k in a_lire[i - 1:]:
                             non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
                         break
-                    garder(cle, analyser_fragment((str(c), f)))
+                    try:
+                        resultat = analyser_fragment((str(c), f))
+                    except (OSError, EOFError, ValueError):
+                        illisibles[f] = illisibles.get(f, 0) + 1
+                    else:
+                        garder(cle, resultat)
                     if i % 200 == 0 or i == len(a_lire):
                         journal(f"  [carte] {i:,}/{len(a_lire):,} fragments lus ({time.monotonic() - debut:.0f} s)"
                                 .replace(",", " "))
@@ -241,7 +256,21 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
                 f"({', '.join(sorted(non_lus))} : familles INCOMPLÈTES, jamais rebouchées sur une carte partielle)"
                 .replace(",", " "))
     carte = assembler(resultats)
-    carte["familles_incompletes"] = sorted(non_lus)
+    lignes_invalides: dict[str, int] = {}
+    for r in resultats:
+        invalides = r["sans_horodatage"] + r["illisibles"]
+        if invalides:
+            f = r["famille"]
+            lignes_invalides[f] = lignes_invalides.get(f, 0) + invalides
+    if absents or illisibles or lignes_invalides:
+        journal(f"  [carte] preuves de lecture incomplètes : {sum(absents.values())} fragment(s) absent(s), "
+                f"{sum(illisibles.values())} illisible(s), {sum(lignes_invalides.values())} ligne(s) invalides")
+    carte["familles_incompletes"] = sorted(
+        set(non_lus) | set(absents) | set(illisibles) | set(lignes_invalides)
+    )
+    carte["fragments_absents_par_famille"] = absents
+    carte["fragments_illisibles_par_famille"] = illisibles
+    carte["lignes_invalides_par_famille"] = lignes_invalides
     return carte
 
 
