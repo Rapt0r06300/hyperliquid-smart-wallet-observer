@@ -33,7 +33,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +125,37 @@ def instant_de(ligne: Mapping[str, Any], famille: str) -> int | None:
         if instant is not None:
             return instant
     return None
+
+
+# Pour ces familles l'horloge de l'index date le marché, pas l'arrivée au labo.
+_HORLOGES_RECEPTION = {
+    "trades_marche": ("received_at_ms",),
+    "book_l2": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_bbo": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_l2": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_trades": ("received_at_ms", "recv_wall_ts_ms"),
+    "venue_book": ("received_at_ms",),
+    "allmids": ("received_at_ms", "hl_received_at_ms"),
+    "candle": ("received_at_ms",),
+}
+
+
+def _instant_disponible(ligne: Mapping[str, Any], famille: str) -> int | None:
+    evenement = instant_de(ligne, famille)
+    if evenement is None or evenement < 0:
+        return None
+    champs = _HORLOGES_RECEPTION.get(famille)
+    if champs is None:
+        return evenement
+    observations = [_entier(ligne.get(champ)) for champ in champs]
+    reception = max((i for i in observations if i is not None), default=-1)
+    if reception < evenement:
+        return None
+    if famille == "candle":
+        cloture = _entier(ligne.get("close_ts_ms"))
+        if cloture is None or not evenement <= cloture <= reception:
+            return None
+    return reception
 
 
 def selectionner(shards: Iterable[Mapping[str, Any]], *, famille: str,
@@ -326,8 +357,10 @@ def charger(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: s
 
 
 def jointure_as_of(evenements: Sequence[Mapping[str, Any]], serie: Sequence[Mapping[str, Any]],
-                   *, horloge_evenement: str, horloge_serie: str,
-                   par_coin: bool = True) -> list[dict[str, Any]]:
+                   *, horloge_evenement: str,
+                   horloge_serie: str | Callable[[Mapping[str, Any]], int | None],
+                   par_coin: bool = True, age_max_ms: int | None = None,
+                   compteurs: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Pour chaque événement, la DERNIÈRE valeur de contexte connue **strictement avant** lui.
 
     Aucune valeur postérieure ne peut entrer : c'est toute la différence entre une mesure et une
@@ -336,28 +369,46 @@ def jointure_as_of(evenements: Sequence[Mapping[str, Any]], serie: Sequence[Mapp
     """
     import bisect
 
-    par_cle: dict[str, list[tuple[int, Mapping[str, Any]]]] = {}
+    if age_max_ms is not None and (type(age_max_ms) is not int or age_max_ms < 0):
+        raise ValueError("age_max_ms doit être un entier positif ou nul")
+    audit = compteurs if compteurs is not None else {}
+    for compteur in ("sans_horloge_disponible", "sans_coin", "instants_ambigus", "contexte_trop_ancien"):
+        audit.setdefault(compteur, 0)
+    par_cle: dict[str, dict[int, Mapping[str, Any] | None]] = {}
     for ligne in serie or ():
-        instant = _entier(ligne.get(horloge_serie))
-        if instant is None:
+        instant = _entier(horloge_serie(ligne) if callable(horloge_serie) else ligne.get(horloge_serie))
+        if instant is None or instant < 0:
+            audit["sans_horloge_disponible"] += 1
             continue
-        cle = str(ligne.get("coin") or "") if par_coin else ""
-        par_cle.setdefault(cle, []).append((instant, ligne))
-    for v in par_cle.values():
-        v.sort(key=lambda t: t[0])
-    index = {k: [t[0] for t in v] for k, v in par_cle.items()}
+        cle = str(ligne.get("coin") or "").strip() if par_coin else ""
+        if par_coin and not cle:
+            audit["sans_coin"] += 1
+            continue
+        dates = par_cle.setdefault(cle, {})
+        if instant not in dates:
+            dates[instant] = ligne
+        elif dates[instant] is not None and dates[instant] != ligne:
+            dates[instant] = None  # ne pas inventer l'ordre à timestamp égal
+            audit["instants_ambigus"] += 1
+    index = {k: sorted(v) for k, v in par_cle.items()}
 
     sortie: list[dict[str, Any]] = []
     for ev in evenements or ():
         instant = _entier(ev.get(horloge_evenement))
-        cle = str(ev.get("coin") or "") if par_coin else ""
+        cle = str(ev.get("coin") or "").strip() if par_coin else ""
         contexte = None
         age = None
         if instant is not None and cle in index:
             i = bisect.bisect_left(index[cle], instant) - 1   # STRICTEMENT avant
             if i >= 0:
-                vu, contexte = par_cle[cle][i]
-                age = instant - vu
+                vu = index[cle][i]
+                valeur = par_cle[cle][vu]
+                anciennete = instant - vu
+                if valeur is not None:
+                    if age_max_ms is not None and anciennete > age_max_ms:
+                        audit["contexte_trop_ancien"] += 1
+                    else:
+                        contexte, age = valeur, anciennete
         sortie.append({"evenement": ev, "contexte": contexte, "age_ms": age})
     return sortie
 
@@ -385,15 +436,18 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
                 "selection": {"retenus": 0, "sans_bornes": 0},
                 "raison": "AUCUN_EVENEMENT_HORODATE"}
     coins = sorted({str(e.get("coin")) for e in evenements if e.get("coin")}) or None
-    debut = min(instants) - max(0, int(marge_avant_ms))
+    marge = max(0, int(marge_avant_ms))
+    debut = min(instants) - marge
     fin = max(instants)
     sel = selectionner(index_shards, famille=famille, coins=coins, debut_ms=debut, fin_ms=fin)
     tranche = charger(root, sel["retenus"], famille=famille, coins=coins,
                       debut_ms=debut, fin_ms=fin, max_lignes=max_lignes)
     complete = tranche["lecture_complete"] and not sel["sans_bornes"]
+    audit_jointure: dict[str, int] = {}
     resultats = jointure_as_of(evenements, tranche["lignes"] if complete else (),
                                horloge_evenement=horloge_evenement,
-                               horloge_serie=tranche["horloge"])
+                               horloge_serie=lambda ligne: _instant_disponible(ligne, famille),
+                               age_max_ms=marge, compteurs=audit_jointure)
     avec = sum(1 for r in resultats if r["contexte"] is not None)
     return {
         "schema": SCHEMA, "famille": str(famille), "resultats": resultats,
@@ -406,6 +460,7 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
                       "octets_retenus": sel["octets_retenus"],
                       "octets_sans_bornes": sel["octets_sans_bornes"]},
         "fenetre_ms": [debut, fin],
+        "audit_jointure": audit_jointure,
         "raison": "OK" if complete else "TRANCHE_INCOMPLETE",
     }
 
