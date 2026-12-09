@@ -53,6 +53,12 @@ from hl_observer.backtesting.copy_vault_coffre_vers_labo import (  # noqa: E402
     fills_du_coffre,
     positions_du_coffre,
 )
+from hl_observer.backtesting.copy_vault_labo_budget import (  # noqa: E402
+    CHOIX_DE_LA_TAILLE,
+    BudgetLaboInsuffisant,
+    BudgetLaboInvalide,
+    taille_selon_la_memoire,
+)
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
     FICHIER_CARNETS,
     FICHIER_METAORDRES,
@@ -402,30 +408,6 @@ def phase_1(
     }
 
 
-#: Le notionnel minimum choisi selon la memoire, ecrit UNE fois dans le dossier du rejeu : en changer d'un lot a
-#: l'autre eparpillerait les essais entre plusieurs campagnes.
-CHOIX_DE_LA_TAILLE = "TAILLE_SELON_LA_MEMOIRE.json"
-
-
-def taille_selon_la_memoire(espace: Path, demande: str, *, planifier: Any, memoire_libre: Any) -> float | None:
-    """Le notionnel minimum du leader que la memoire impose (``None`` = aucun : tout le corpus tient). ``demande`` :
-    « auto » (une part de la memoire libre) ou un budget en Go. Deja choisi pour ce dossier : repris tel quel."""
-    from hl_observer.backtesting.copy_vault_labo_budget import budget_go, choisir_la_taille
-
-    fichier = Path(espace) / CHOIX_DE_LA_TAILLE
-    if fichier.is_file():
-        return json.loads(fichier.read_text(encoding="utf-8"))["min_notionnel_leader_usd"]
-    libre = float(memoire_libre())
-    budget = budget_go(libre) if str(demande).strip().lower() == "auto" else float(demande)
-    choix = choisir_la_taille(planifier, budget)
-    Path(espace).mkdir(parents=True, exist_ok=True)
-    with fichier.open("x", encoding="utf-8", newline="\n") as flux:
-        flux.write(json.dumps({"schema": "hypersmart.labo_deux_phases.taille_selon_la_memoire.v1",
-                               "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "demande": str(demande),
-                               "memoire_libre_go": round(libre, 2), **choix}, ensure_ascii=False, indent=1) + "\n")
-    return choix["min_notionnel_leader_usd"]
-
-
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
     """Les points de la suite choisis par le cerveau du labo (``tools/labo_cerveau.py``), dans l'ordre. Fichier
     absent ou illisible : liste vide, le lot se fait alors comme avant (la suite du moteur, point apres point)."""
@@ -718,15 +700,22 @@ def _conduire(args: argparse.Namespace) -> int:
                 planifier_sur,
             )
 
-            args.min_notionnel = taille_selon_la_memoire(
-                espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
-                planifier=planifier_sur(sortie, max_leaders=args.max_leaders))
+            try:
+                args.min_notionnel = taille_selon_la_memoire(
+                    espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
+                    planifier=planifier_sur(sortie, max_leaders=args.max_leaders),
+                    corpus=sortie, max_leaders=args.max_leaders)
+            except BudgetLaboInsuffisant as exc:
+                print(f"[PAUSE MEMOIRE] {exc}", flush=True)
+                return _code_arret_preparation("RAM_INSUFFISANTE", contrat_lanceur=args.contrat_lanceur)
+            except BudgetLaboInvalide as exc:
+                print(f"[REFUS MEMOIRE] {exc}", flush=True)
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
             choix = json.loads((espace / CHOIX_DE_LA_TAILLE).read_text(encoding="utf-8"))
-            print(f"[MEMOIRE] {choix['memoire_libre_go']} Go libres, budget {choix['budget_go']:.1f} Go -> le labo travaille sur "
+            print(f"[MEMOIRE] choix vérifié, budget initial {choix['budget_go']:.3g} Go : "
                   + ("TOUS les ordres des leaders" if choix["min_notionnel_leader_usd"] is None
                      else f"les ordres de leaders d'au moins {choix['min_notionnel_leader_usd']:,.0f} USD")
-                  + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go"
-                  + ("" if choix["tient"] else " (au-dessus du budget : le plus petit corpus possible)"))
+                  + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go")
         if args.espace is not None:
             espace.mkdir(parents=True, exist_ok=True)
             manifeste_de_provenance_locale(
