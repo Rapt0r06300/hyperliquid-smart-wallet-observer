@@ -14,6 +14,7 @@ Ce qui est verifie ici, et pourquoi chaque point compte :
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -344,3 +345,70 @@ def test_deux_tranches_rendent_le_meme_corpus_qu_une_seule_passe(tmp_path: Path)
     assert vus_ordres == ref_ordres, "un signal a ete perdu ou invente par le decoupage"
     assert vus_carnets == ref_carnets, "un carnet a ete perdu ou invente par le decoupage"
     assert audit["metaordres"] == len(ordres)
+
+
+# ── Frontière entre le Coffre et la préparation du rejeu ──
+def _carnet_du_coffre(t, *, recu=None, epoque=0, **extra):
+    row = {"coin":"BTC", "exchange_ts_ms":t, "bid":99.0, "ask":101.0, "capacity_usd":200.0,
+           "connection_id":"lane", "l2_gap_epoch":epoque, **extra}
+    if recu is not None:
+        row["received_at_ms"] = recu
+    return row
+
+
+def _lire_l2_du_coffre(tmp_path, lignes, **options):
+    from hl_observer.backtesting.copy_vault_coffre_vers_labo import carnets_du_coffre
+
+    fragment = tmp_path / "fragment_labo.jsonl"
+    fragment.write_text("".join(json.dumps(x) + "\n" for x in lignes), encoding="utf-8")
+    index = tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    dates = [x["exchange_ts_ms"] for x in lignes]
+    index.write_text(json.dumps({"shards":[{"famille":"book_l2", "shard":fragment.name,
+        "ts_min_ms":min(dates), "ts_max_ms":max(dates),
+        "sha256":hashlib.sha256(fragment.read_bytes()).hexdigest()}]}), encoding="utf-8")
+    return carnets_du_coffre(tmp_path, coins=["BTC"], debut_ms=1_000_000, fin_ms=1_000_010,
+                            familles=("book_l2",), fenetre_ms=10, **options)
+
+
+def test_coffre_causal_conserve_l_heure_de_reception_et_trace_l_index(tmp_path):
+    t = 1_000_000
+    rows, audit = _lire_l2_du_coffre(tmp_path, [
+        _carnet_du_coffre(t, recu=t+1, causal_observation=True),
+        _carnet_du_coffre(t, causal_observation=True),
+        _carnet_du_coffre(t, recu=t-1, causal_observation=True),
+    ])
+    assert len(rows["BTC"]) == 1 and rows["BTC"][0]["ts_ms"] == t+1
+    assert rows["BTC"][0]["source_index_ts_ms"] == t
+    assert audit["ecartes_reception_invalide"] == 2 and audit["non_explique"] == 0
+
+
+def test_coffre_causal_retrouve_le_fragment_au_bord_de_la_fenetre(tmp_path):
+    t = 1_000_000
+    rows, audit = _lire_l2_du_coffre(tmp_path, [_carnet_du_coffre(t-20, recu=t-5)])
+    assert rows["BTC"][0]["ts_ms"] == t-5 and audit["lignes_lues"] == 1
+
+
+def test_coffre_preserve_le_budget_par_epoque(tmp_path):
+    t = 1_000_000
+    rows, audit = _lire_l2_du_coffre(tmp_path, [
+        _carnet_du_coffre(t-2, epoque=0),
+        _carnet_du_coffre(t-1, epoque=1),
+    ], instants_par_coin={"BTC":[t]})
+    assert [r["l2_gap_epoch"] for r in rows["BTC"]] == [0,1] and audit["non_explique"] == 0
+
+
+def test_coffre_top_invalide_ne_prend_pas_la_place_du_carnet_utilisable(tmp_path):
+    t = 1_000_000
+    rows, audit = _lire_l2_du_coffre(tmp_path, [
+        _carnet_du_coffre(t-1, ask="NaN"), _carnet_du_coffre(t-2),
+    ], instants_par_coin={"BTC":[t]})
+    assert rows["BTC"][0]["ts_ms"] == t-2 and audit["ecartes_top_invalide"] == 1
+    assert audit["non_explique"] == 0
+
+
+def test_coffre_sans_marche_utile_ne_lit_rien(tmp_path):
+    from hl_observer.backtesting.copy_vault_coffre_vers_labo import carnets_du_coffre
+
+    rows, audit = carnets_du_coffre(tmp_path, coins=["BTC"], debut_ms=1, fin_ms=2, instants_par_coin={})
+    assert rows == {} and audit["raison"] == "AUCUN_MARCHE_UTILE" and audit["lignes_lues"] == 0
