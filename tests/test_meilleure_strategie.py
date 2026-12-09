@@ -52,19 +52,19 @@ def test_la_phrase_dit_le_montant_en_dollars_et_ne_survend_rien() -> None:
     perd = outil.phrase(outil.meilleure([_essai(149_331, -0.3, trades=42), _essai(149_332, -2.0)]))
     assert perd.startswith("Meilleure stratégie : -0,30 $ par jour")
     assert "essai n° 149331" in perd and "42 trades en 5 jours" in perd and "tenus 15 min" in perd and "mise 50 $" in perd
-    assert "ne rien faire" in perd and "2 essais" in perd
+    assert "s'abstenir" in perd and "2 essais" in perd
 
     gagne = outil.phrase(outil.meilleure([_essai(7, +0.42, borne=-0.12, duree_ms=30_000), _essai(8, -1.0), _essai(9, +0.1)]))
     assert gagne.startswith("Meilleure stratégie : +0,42 $ par jour") and "tenus 30 s" in gagne
     assert "Estimation prudente : -0,12 $" in gagne and "pas encore une preuve" in gagne and "2 en gain" in gagne
 
     assert outil.phrase(outil.meilleure([_essai(1, +5.0, trades=2)])) == (
-        "Meilleure stratégie : aucune pour l'instant (1 essai, aucun n'a fait au moins 10 trades).")
+        "Meilleure stratégie : aucune pour l'instant (1 essai, aucun n'a un résultat mesurable avec au moins 10 trades).")
     assert outil.phrase(outil.meilleure([])) == "Meilleure stratégie : aucun essai enregistré pour l'instant."
 
 
 def test_le_titre_tient_en_une_ligne_courte() -> None:
-    assert outil.titre(outil.meilleure([_essai(1, -0.3), _essai(2, -2.0)])) == "Meilleure : -0,30 $/jour · 2 essais"
+    assert outil.titre(outil.meilleure([_essai(1, -0.3), _essai(2, -2.0)])) == "TRAIN : -0,30 $/jour actif · 2 essais"
     assert outil.titre(outil.meilleure([])) == "Meilleure : aucun essai"
 
 
@@ -81,7 +81,10 @@ def test_le_suivi_lit_les_nouvelles_lignes_sans_relire_et_attend_une_ligne_compl
     with journal.open("ab") as flux:
         flux.write(moitie[20:] + b"\n" + b"{illisible}\n")
     assert suivi.lire() is True
-    assert suivi.resume()["essais"] == 3 and suivi.resume()["meilleur"]["numero"] == 3, "la ligne illisible est ignoree"
+    assert suivi.resume()["essais"] == 3 and suivi.resume()["meilleur"] is None
+    annonce = suivi.annonce()
+    assert annonce and "classement suspendu" in annonce and "illisible" in annonce
+    assert outil.titre(suivi.resume()) == "TRAIN : classement suspendu"
 
 
 def test_l_annonce_ne_se_repete_pas_quand_rien_ne_change(tmp_path: Path) -> None:
@@ -130,3 +133,38 @@ def test_la_fenetre_du_labo_dit_la_meilleure_strategie_au_fil_des_essais(tmp_pat
     assert lignes[-1].startswith(">>> Meilleure stratégie : -0,40 $ par jour") and "3 essais" in lignes[-1], "le bilan du lot"
     assert len(lignes) == 3, "pas une ligne par essai : seulement quand le meilleur change, puis le bilan"
     assert "Funding : 53 537" in sortie, "les messages du moteur restent affiches"
+
+
+def test_le_suivi_repart_sur_le_fichier_remplace_ou_reecrit(tmp_path: Path) -> None:
+    journal = tmp_path / "TRIALS.jsonl"
+    suivi = outil.Suivi(journal)
+    journal.write_text(json.dumps(_essai(1, 4.0)) + "\n", encoding="utf-8")
+    assert suivi.lire() and suivi.resume()["meilleur"]["numero"] == 1
+    journal.write_text(json.dumps(_essai(2, 1.0)) + "\n", encoding="utf-8")
+    assert suivi.lire() and suivi.resume()["essais"] == 1
+    assert suivi.resume()["meilleur"]["numero"] == 2
+    nouveau = tmp_path / "nouveau.jsonl"
+    nouveau.write_text("", encoding="utf-8")
+    nouveau.replace(journal)
+    assert suivi.lire() and suivi.resume()["meilleur"] is None
+
+
+def test_le_suivi_ne_compte_pas_le_doublon_et_signale_la_contradiction(tmp_path: Path) -> None:
+    journal = tmp_path / "TRIALS.jsonl"
+    suivi = outil.Suivi(journal)
+    ligne = json.dumps(_essai(1, 1.0)) + "\n"
+    journal.write_text(ligne * 2, encoding="utf-8")
+    assert suivi.lire() and suivi.resume()["essais"] == 1
+    with journal.open("a", encoding="utf-8") as flux:
+        flux.write(json.dumps(_essai(1, 9.0)) + "\n")
+    assert suivi.lire() and suivi.resume()["meilleur"] is None
+    assert "contradictoire" in (suivi.annonce() or "")
+
+
+def test_le_classement_distingue_zero_et_ignore_les_metriques_invalides() -> None:
+    resume = outil.meilleure([_essai(1, float("nan")), _essai(2, float("inf")),
+                              _essai(3, 5.0, jours=0), _essai(4, 0.0, borne=float("inf"))])
+    assert resume["comptes"] == 1 and resume["meilleur"]["numero"] == 4
+    texte = outil.phrase(resume)
+    assert "jour actif TRAIN" in texte and "Aucun gain mesuré" in texte
+    assert "perdent" not in texte
