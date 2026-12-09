@@ -331,7 +331,6 @@ def _paired_daily_comparison_receipt(
         ):
             mismatch_reason = "MATCHED_COMPARISON_HELDOUT_INVALID"
             continue
-        forward_authenticated = False
         if segment_name == "forward":
             from hl_observer.backtesting.copy_vault_live_forward_receipt import (
                 verify_direct_live_paper_receipt,
@@ -339,7 +338,6 @@ def _paired_daily_comparison_receipt(
             if not verify_direct_live_paper_receipt(candidat, root=root):
                 mismatch_reason = "MATCHED_COMPARISON_FORWARD_NOT_AUTHENTICATED"
                 continue
-            forward_authenticated = True
         strategy_hashes = (
             baseline.get("comparison_strategy_parameters_sha256"),
             candidat.get("comparison_strategy_parameters_sha256"),
@@ -500,14 +498,13 @@ def _paired_daily_comparison_receipt(
             "same_dataset_costs_execution_and_window": True,
             "paper_capital_usd": contract["paper_capital_usd"],
             "paper_leverage": contract["paper_leverage"],
-            "promotion_eligible": bool(
-                forward_authenticated and mean_difference > 0 and (lcb is None or lcb > 0)
-            ),
+            # Observation v2 can authenticate decisions, not the paired
+            # series of settled net daily PnL. Preserve the comparison as a
+            # diagnostic without lending it an economic promotion claim.
+            "promotion_eligible": False,
             "promotion_block_reason": (
-                None
-                if (forward_authenticated and mean_difference > 0 and (lcb is None or lcb > 0))
-                else "FORWARD_IMPROVEMENT_NOT_POSITIVE"
-                if forward_authenticated
+                "PAPER_FORWARD_SETTLED_PNL_NOT_BOUND_TO_RECEIPT"
+                if segment_name == "forward"
                 else "AUTHENTICATED_FROZEN_FORWARD_RECEIPT_REQUIRED"
             ),
             "paper_read_only": True,

@@ -238,6 +238,12 @@ def test_authoritative_observation_alone_does_not_promote_champion(
             },
         },
     }
+    paired = local_lab._paired_daily_comparison_receipt(current_baseline, payload, root=tmp_path)
+    assert paired["status"] == "PAIRED_HELDOUT"
+    assert paired["segment"] == "forward"
+    assert paired["promotion_eligible"] is False
+    assert paired["promotion_block_reason"] == "PAPER_FORWARD_SETTLED_PNL_NOT_BOUND_TO_RECEIPT"
+
     recorded = local_lab.record_frozen_candidate(tmp_path, "run-live-1", payload, current_baseline)
     assert recorded["lifecycle_status"] == "CANDIDATE_FROZEN"
     assert recorded["classification"] != "ECONOMICALLY_PROVEN_IMPROVEMENT"
