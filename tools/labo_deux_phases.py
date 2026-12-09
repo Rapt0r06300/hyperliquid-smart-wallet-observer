@@ -88,8 +88,15 @@ def _memoire_libre_go() -> float | None:
     return psutil.virtual_memory().available / 1e9
 
 
-def _tranches_du_plan(chemin: Path) -> list[tuple[int, int]]:
+def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None) -> list[tuple[int, int]]:
     plan = json.loads(chemin.read_text(encoding="utf-8"))
+    if not isinstance(plan, dict):
+        raise ValueError("PLAN_ILLISIBLE")
+    if verifier_coffre is not None:
+        from tools.conduire_labo_par_tranches import verifier_plan_coffre
+
+        if refus := verifier_plan_coffre(plan, verifier_coffre):
+            raise ValueError(refus)
     brut = plan.get("tranches") or plan.get("plan") or []
     tranches: list[tuple[int, int]] = []
     for item in brut:
@@ -581,7 +588,15 @@ def _conduire(args: argparse.Namespace) -> int:
             print("        produire d'abord : tools/conduire_labo_par_tranches.py "
                   ". --depuis-le-coffre --sortie <plan>")
             return 2
-        tranches = _tranches_du_plan(plan)
+        plan_canonique = (workspace / "runtime/reports/plan_tranches.json").resolve()
+        try:
+            tranches = (
+                _tranches_du_plan(plan, verifier_coffre=workspace)
+                if plan == plan_canonique else _tranches_du_plan(plan)
+            )
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"[REFUS] Plan du labo non valide : {exc}")
+            return LAB_NON_MESURABLE if getattr(args, "contrat_lanceur", False) else 2
         # UN DOSSIER, UN SEUL PLAN (1/12/2026). La phase 2 fusionne TOUS les dossiers du corpus : si un plan plus
         # recent decoupe autrement, ses tranches s'ajoutent aux anciennes et deux decoupages sont explores a la fois.
         # Les noms se comparent au plan ENTIER, avant `--max-tranches` : un essai court ne rend pas etrangeres les

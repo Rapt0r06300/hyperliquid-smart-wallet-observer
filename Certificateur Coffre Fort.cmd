@@ -344,12 +344,16 @@ if "%RC%"=="0" (
   rem --- ETAPE 3 (18/11/2026) : annoncer le decoupage que le prochain rejeu du labo fera.
   rem     Lu dans l'INDEX du coffre, sans ouvrir un shard (0,4 s). Ne lance PAS le labo :
   rem     un rejeu dure des heures et demande de la memoire ; le plan dit ce qui sera fait.
-  rem     N'echoue JAMAIS la certification : un coffre bien scelle ne doit pas etre declare
-  rem     en echec parce qu'un affichage a manque.
+  rem     Le scellement reste valide, mais le statut global refuse un rejeu sans plan frais.
   echo === ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\conduire_labo_par_tranches.py" "%CV_ROOT%." --depuis-le-coffre --sortie "%CV_ROOT%runtime\reports\plan_tranches.json"
   set "RC_PLAN=!ERRORLEVEL!"
-  if not "!RC_PLAN!"=="0" echo   [INFO] Plan indisponible pour l instant : la certification reste valide.
+  if not "!RC_PLAN!"=="0" (
+    echo   [INCOMPLET] Coffre scelle, mais plan de rejeu non valide. Regenerer avant de lancer le labo.
+    set "RC=34"
+  ) else (
+    echo   [OK] Plan du prochain rejeu publie.
+  )
   call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"
 ) else if "%RC_SCELLAGE%"=="5" (
   echo [INCOMPLET] Les donnees locales ont ete scellees, mais les preuves SAFE AlinaSync sont absentes, perimees ou non reconciliees.
@@ -381,12 +385,13 @@ if not defined RC_RATT set "RC_RATT=saute"
 if not defined RC_ZSTD set "RC_ZSTD=saute"
 if not defined RC_DERIVES set "RC_DERIVES=saute"
 if not defined RC_CAT set "RC_CAT=saute"
+if not defined RC_PLAN set "RC_PLAN=saute"
 if not defined RC_EXTERNES set "RC_EXTERNES=saute"
 if not defined RC_QUARANTAINE set "RC_QUARANTAINE=saute"
 if not defined RC_PREUVES set "RC_PREUVES=saute"
 if not defined RC_ARCHIVE set "RC_ARCHIVE=saute"
 if not defined RC_EXT set "RC_EXT=saute"
-if exist "%CV_ROOT%tools\bilan_certificateur.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\bilan_certificateur.py" --root "%CV_ROOT%." --codes "garde=!RC_GARDE! rattrapage=!RC_RATT! externes=!RC_EXTERNES! quarantaine=!RC_QUARANTAINE! preuves=!RC_PREUVES! publication=!RC_PUB! alinasync=!RC_ALINA! scellement=!RC_SCELLAGE! archives=!RC_ARCHIVE! cryptohftdata=!RC_EXT! zstd=!RC_ZSTD! derives=!RC_DERIVES! catalogue=!RC_CAT!"
+if exist "%CV_ROOT%tools\bilan_certificateur.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\bilan_certificateur.py" --root "%CV_ROOT%." --codes "garde=!RC_GARDE! rattrapage=!RC_RATT! externes=!RC_EXTERNES! quarantaine=!RC_QUARANTAINE! preuves=!RC_PREUVES! publication=!RC_PUB! alinasync=!RC_ALINA! scellement=!RC_SCELLAGE! archives=!RC_ARCHIVE! cryptohftdata=!RC_EXT! zstd=!RC_ZSTD! derives=!RC_DERIVES! catalogue=!RC_CAT! plan=!RC_PLAN!"
 if not defined CV_NO_PAUSE (
   echo.
   echo Appuie sur une touche pour fermer cette fenetre.

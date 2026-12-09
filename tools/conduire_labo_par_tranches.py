@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -126,11 +127,14 @@ def densite_depuis_le_coffre(
     nombre de shards concernes est publie : sans lui, on ne saurait pas si le plan vaut 99 % ou 60 %.
     """
     try:
-        charge = json.loads(Path(index).read_text(encoding="utf-8"))
+        index_bytes = Path(index).read_bytes()
+        index_sha256 = hashlib.sha256(index_bytes).hexdigest()
+        charge = json.loads(index_bytes.decode("utf-8"))
+        del index_bytes
     except (OSError, ValueError) as exc:
         return {"densite": {}, "raison": f"INDEX_ILLISIBLE:{type(exc).__name__}",
                 "shards_lus": 0, "shards_repartis": 0, "lignes": 0}
-    shards = charge.get("shards")
+    shards = charge.get("shards") if isinstance(charge, dict) else None
     if not isinstance(shards, list):
         return {"densite": {}, "raison": "INDEX_SANS_SHARDS",
                 "shards_lus": 0, "shards_repartis": 0, "lignes": 0}
@@ -193,6 +197,7 @@ def densite_depuis_le_coffre(
                 hors_lignes += portion
     return {
         "densite": densite, "raison": None, "shards_lus": lus,
+        "index_sha256": index_sha256,
         "shards_repartis": repartis, "shards_sans_bornes": sans_bornes,
         "shards_hors_fenetre": hors_fenetre, "lignes": lignes,
         "lignes_hors_fenetre": hors_lignes,
@@ -622,6 +627,41 @@ def borne_demandee(depuis_ms: int | None, motif: str, jour_utc: str) -> tuple[in
     return demande, f"{motif};A_PARTIR_DU_{jour_utc}_DEMANDE"
 
 
+def _sha256_fichier(chemin: Path) -> str:
+    digest = hashlib.sha256()
+    with chemin.open("rb") as flux:
+        for bloc in iter(lambda: flux.read(1024 * 1024), b""):
+            digest.update(bloc)
+    return digest.hexdigest()
+
+
+def verifier_plan_coffre(plan: dict[str, Any], workspace: Path) -> str | None:
+    coffre = workspace / "runtime/coffre_certifie"
+    for cle, nom in (("local_index_sha256", "LOCAL_INDEX.json"), ("catalogue_coffre_sha256", "COFFRE_INDEX.json")):
+        try:
+            if plan.get(cle) != _sha256_fichier(coffre / nom):
+                return f"PLAN_PERIME_OU_NON_LIE:{nom}"
+        except OSError:
+            return f"PLAN_SOURCE_ILLISIBLE:{nom}"
+    return None
+
+
+def _ecrire_plan_atomique(destination: Path, plan: dict[str, Any]) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporaire: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="", dir=destination.parent,
+            prefix=destination.name + ".", suffix=".tmp", delete=False,
+        ) as flux:
+            temporaire = Path(flux.name)
+            json.dump(plan, flux, ensure_ascii=False, indent=2, default=str)
+        temporaire.replace(destination)
+    finally:
+        if temporaire is not None:
+            temporaire.unlink(missing_ok=True)
+
+
 def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
     """Le plan annonce par le CERTIFICATEUR : ce que le prochain rejeu du labo decoupera.
 
@@ -644,6 +684,14 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
         except ValueError as exc:
             print(f"  PLAN INDISPONIBLE : {exc}")
             return 2
+    destination = Path(args.sortie) if args.sortie else None
+    canonique = destination is not None and destination.resolve() == (RACINE / "runtime/reports/plan_tranches.json").resolve()
+    catalogue = index.with_name("COFFRE_INDEX.json")
+    try:
+        catalogue_sha256 = _sha256_fichier(catalogue) if canonique else None
+    except OSError as exc:
+        print(f"  PLAN INDISPONIBLE : CATALOGUE_ILLISIBLE:{type(exc).__name__}")
+        return 2
     mesure = densite_depuis_le_coffre(index, pas_ms=pas, depuis_ms=depuis)
     if mesure["raison"] is not None:
         print(f"  PLAN INDISPONIBLE : {mesure['raison']} ({index})")
@@ -670,12 +718,11 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
     if mesure["part_repartie"]:
         print(f"     part APPROXIMEE     : {mesure['part_repartie'] * 100:.0f} % des shards"
               " chevauchent plusieurs pas, leurs lignes sont reparties au prorata")
-    if args.sortie:
-        destination = Path(args.sortie)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with open(destination, "w", encoding="utf-8", newline="") as flux:
-            json.dump({
+    if destination is not None:
+        plan = {
                 "schema": "hypersmart.plan_tranches_coffre.v1",
+                "local_index_sha256": mesure.get("index_sha256"),
+                "catalogue_coffre_sha256": catalogue_sha256,
                 "source": "LOCAL_INDEX", "fenetre_depuis_ms": depuis, "motif_fenetre": motif,
                 "pas_ms": pas, "budget_lignes": args.budget,
                 # Le plan decrit le travail MAXIMAL : les fills bruts du coffre incluent les
@@ -689,7 +736,11 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
                 "tranches": [list(t) for t in tranches], "couverture": couv,
                 "mesure": {k: v for k, v in mesure.items() if k != "densite"},
                 "paper_read_only": True, "real_execution": False,
-            }, flux, ensure_ascii=False, indent=2, default=str)
+        }
+        if canonique and (refus := verifier_plan_coffre(plan, RACINE)):
+            print(f"  PLAN INDISPONIBLE : {refus}")
+            return 2
+        _ecrire_plan_atomique(destination, plan)
         print(f"     plan ecrit          : {destination}")
     return 0
 
