@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,35 @@ METADATA_INVALID = "METADATA_INVALID"
 PAYLOAD_INVALID = "PAYLOAD_INVALID"
 SHA_CHANGED_DURING_READ = "SHA_CHANGED_DURING_READ"
 TICK_RECORD_SCHEMA = "hypersmart.tick.v1"
+VALIDATION_MAX_S = 2.0
+#: 8/12/2026 — version des règles de vérification d'un morceau (`verifier_shard`, `_sha256_et_stats_ticks`).
+#: Un verdict d'invalidité n'est réutilisé que s'il a été rendu avec CES règles : changer une règle = changer cette
+#: valeur, et tous les morceaux invalides sont relus. Mesuré : 298 247 morceaux invalides relus à chaque passe.
+REGLES_VERIFICATION = "2026-12-08.2"   # .2 : manifeste sous-compté par la reprise d'un fichier en cours (voir plus bas)
+#: 8/12/2026 — marque laissée sur un morceau accepté au schéma de REPRISE PROUVÉ (compte et bornes MESURÉS, manifeste
+#: jamais réécrit). Mesuré : 33 553 morceaux refusés, 600 sur 600 de ce schéma, empreinte SHA-256 conforme, lignes de
+#: tête présentes dans aucun autre morceau (150 sur 150).
+MANIFESTE_SOUS_COMPTE = "manifeste_sous_compte_reprise_fichier_en_cours:compte_et_bornes_mesures"
+#: Verdicts déterministes : même fichier + même manifeste + mêmes règles = même verdict.
+VERDICTS_IMMUABLES = frozenset({"PAYLOAD_INVALID", "METADATA_INVALID"})
+
+#: 7/12/2026 (« certification aussi » ultra rapide) : chaque ligne de chaque morceau était validée avec ``json.loads``
+#: (étape 3/3 du Certificateur : des heures à 100 % d'un cœur). Le lecteur rapide d'abord, la lecture standard pour ce
+#: qu'il refuse : exactement les mêmes lignes acceptées ou refusées. Absent = comportement d'avant.
+try:                                   # pragma: no cover - dépend de l'environnement
+    import orjson as _orjson
+except ImportError:                    # pragma: no cover
+    _orjson = None
+
+
+def _charger_ligne(ligne: bytes) -> Any:
+    """Comme ``json.loads`` : même résultat, mêmes refus (``ValueError``), plus vite."""
+    if _orjson is not None:
+        try:
+            return _orjson.loads(ligne)
+        except ValueError:
+            pass
+    return json.loads(ligne)
 
 
 def _connexion(path: Path) -> sqlite3.Connection:
@@ -83,7 +112,7 @@ def _connexion(path: Path) -> sqlite3.Connection:
         ("sha256_actuel", "TEXT"), ("metadata_issues_json", "TEXT"),
         ("present", "INTEGER NOT NULL DEFAULT 1"), ("disparu_ms", "INTEGER"),
         ("disparu_reason", "TEXT"), ("empreinte_shard", "TEXT"), ("empreinte_manifeste", "TEXT"),
-        ("sha256_manifeste", "TEXT"),
+        ("sha256_manifeste", "TEXT"), ("regles_verification", "TEXT"),
     ):
         if nom not in colonnes_shards:
             cnx.execute(f"ALTER TABLE shards ADD COLUMN {nom} {type_sql}")
@@ -293,9 +322,13 @@ class _LecteurHachant:
 
 
 def _sha256_et_stats_ticks(
-    shard: Path, mesures: dict[str, Any] | None = None,
+    shard: Path, mesures: dict[str, Any] | None = None, *, bornes: tuple[int, int] | None = None,
+    compteurs: dict[str, int] | None = None,
 ) -> tuple[str, int, int | None, int | None]:
-    """Valide le JSONL métier et calcule les compteurs lors de l'unique lecture gzip."""
+    """Valide le JSONL métier et calcule les compteurs lors de l'unique lecture gzip. Avec ``bornes`` (les bornes de
+    réception DÉCLARÉES par le manifeste), ``compteurs`` reçoit le nombre de lignes avant, dans et après elles."""
+    if compteurs is not None:
+        compteurs.update(avant_bornes=0, dans_bornes=0, apres_bornes=0)
     digest = hashlib.sha256()
     nombre = 0
     premier: int | None = None
@@ -313,7 +346,7 @@ def _sha256_et_stats_ticks(
                 for numero, ligne in enumerate(contenu, 1):
                     if not ligne.endswith(b"\n"):
                         raise ValueError(f"ligne JSONL sans terminateur à la ligne {numero}")
-                    evenement = json.loads(ligne)
+                    evenement = _charger_ligne(ligne)
                     if not isinstance(evenement, dict) or evenement.get("schema_version") != TICK_RECORD_SCHEMA:
                         raise ValueError(f"événement ticks invalide à la ligne {numero}")
                     recu = evenement.get("received_ts_ms")
@@ -322,6 +355,9 @@ def _sha256_et_stats_ticks(
                     nombre += 1
                     premier = recu if premier is None else min(premier, recu)
                     dernier = recu if dernier is None else max(dernier, recu)
+                    if bornes is not None and compteurs is not None:
+                        compteurs["avant_bornes" if recu < bornes[0] else
+                                  "apres_bornes" if recu > bornes[1] else "dans_bornes"] += 1
     finally:
         if mesures is not None:
             total_s = time.perf_counter() - debut_traitement
@@ -614,7 +650,10 @@ def verifier_shard(
             infos["integrite_taille"] = "OK" if expected_bytes == taille else "DIFFERENT"
             if expected_bytes != taille:
                 return TAILLE_DIFFERENTE, infos
-        actual_sha, actual_count, actual_first, actual_last = _sha256_et_stats_ticks(shard, mesures)
+        compteurs: dict[str, int] = {}
+        bornes = (first_ms, last_ms) if type(first_ms) is int and type(last_ms) is int else None
+        actual_sha, actual_count, actual_first, actual_last = _sha256_et_stats_ticks(
+            shard, mesures, bornes=bornes, compteurs=compteurs)
         manifeste_relu = manifeste.read_bytes()
         shard_apres = _empreinte_fichier(shard) if verifier_stabilite else shard_avant
         manifeste_apres = _empreinte_fichier(manifeste) if verifier_stabilite else manifeste_avant
@@ -654,9 +693,28 @@ def verifier_shard(
             infos["metadata_issues"].append("empty_received_bounds_mismatch")
     elif actual_first != first_ms or actual_last != last_ms:
         infos["metadata_issues"].append("received_bounds_mismatch")
+    if issues and _reprise_prouvee(issues, event_count, first_ms, last_ms, actual_count, actual_first, actual_last,
+                                   compteurs):
+        # 8/12/2026 — le SEUL schéma accepté malgré un manifeste faux : un écrivain relancé a repris le fichier en
+        # cours (corrigé dans `TickDatasetWriter`). Empreinte conforme (vérifiée plus haut), lignes en trop toutes
+        # AVANT les bornes déclarées, lignes dans les bornes = compte déclaré : compte et bornes MESURÉS, marque visible.
+        infos["metadata_issues"] = [*issues, MANIFESTE_SOUS_COMPTE]
+        infos["evenements"], infos["premier_ms"], infos["dernier_ms"] = actual_count, actual_first, actual_last
+        return OK, infos
     if issues:
         return METADATA_INVALID, infos
     return OK, infos
+
+
+def _reprise_prouvee(issues: list[str], declares: Any, premier: Any, dernier: Any, lus: int, premier_lu: int | None,
+                     dernier_lu: int | None, compteurs: dict[str, int]) -> bool:
+    """Le manifeste ne déclare que les lignes du dernier processus d'écriture : rien d'autre ne cloche, les lignes en
+    plus sont toutes AVANT la première réception déclarée, et celles dans les bornes sont exactement le compte déclaré."""
+    return (set(issues) <= {"event_count_mismatch", "received_bounds_mismatch"} and "event_count_mismatch" in issues
+            and type(declares) is int and declares > 0 and lus > declares
+            and type(premier) is int and type(dernier) is int and premier_lu is not None and premier_lu < premier
+            and dernier_lu == dernier and compteurs.get("dans_bornes") == declares
+            and compteurs.get("apres_bornes") == 0 and compteurs.get("avant_bornes") == lus - declares)
 
 
 def _relatif(root: Path, path: Path) -> str:
@@ -725,7 +783,7 @@ def _dossiers_instrument(
 #: (LIKE ignore la casse, l'index non) : il relisait toute la table à chaque dossier — 166 ms sur
 #: 581 578 lignes, contre 0,03 ms par plage. Les bornes : `/` (0x2F) puis `0` (0x30), son suivant.
 REQUETE_SHARDS_DU_DOSSIER = (
-    "SELECT chemin, octets, mtime_ns, statut, empreinte_shard, empreinte_manifeste FROM shards "
+    "SELECT chemin, octets, mtime_ns, statut, empreinte_shard, empreinte_manifeste, regles_verification FROM shards "
     "WHERE chemin >= ? AND chemin < ? AND present = 1"
 )
 
@@ -733,7 +791,7 @@ REQUETE_SHARDS_DU_DOSSIER = (
 def shards_connus(cnx: sqlite3.Connection, relatif: str) -> dict[str, tuple[int, int, str, str | None, str | None]]:
     """Preuves du dossier : anomalies incluses afin de pouvoir les retenter."""
     return {
-        ligne[0]: (ligne[1], ligne[2], ligne[3], ligne[4], ligne[5])
+        ligne[0]: (ligne[1], ligne[2], ligne[3], ligne[4], ligne[5], ligne[6])
         for ligne in cnx.execute(REQUETE_SHARDS_DU_DOSSIER, (relatif + "/shards/", relatif + "/shards0"))
     }
 
@@ -751,7 +809,8 @@ def _liste_shards_manifestee(meta: Any) -> list[str] | None:
     return sorted(noms) if len(set(noms)) == len(noms) else None
 
 
-def verifier_store(root: Path, *, budget_s: float = 45.0, horloge=time.monotonic) -> dict[str, Any]:
+def verifier_store(root: Path, *, budget_s: float = 45.0, horloge=time.monotonic,
+                   progression: Any = None, intervalle_progression_s: float = 1.0) -> dict[str, Any]:
     """Un passage borné de vérification ; renvoie (et écrit) l'état d'ensemble du magasin.
 
     Lève ``VerificationEnCours`` si une autre vérification tient la base d'état au-delà de
@@ -776,14 +835,15 @@ def verifier_store(root: Path, *, budget_s: float = 45.0, horloge=time.monotonic
                 raise OSError(
                     f"magasin non parcouru : chemin non répertoire ou point de réanalyse ({STORE.as_posix()})"
                 )
-            return _verifier(root, store, budget_s, horloge)
+            return _verifier(root, store, budget_s, horloge, progression, intervalle_progression_s)
     except sqlite3.OperationalError as exc:
         if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
             raise
         raise VerificationEnCours("une autre vérification du magasin de ticks est en cours") from exc
 
 
-def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, Any]:
+def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: Any = None,
+              intervalle_progression_s: float = 1.0) -> dict[str, Any]:
     debut_passage_ms = int(time.time() * 1000)
     debut_passage_perf = time.perf_counter()
     cnx = _connexion(root / ETAT)
@@ -797,6 +857,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, An
         cnx.close()
         raise
     debut = horloge()
+    derniere_validation = time.monotonic()
     mesures = {
         "decouverte_repertoires_s": 0.0,
         "lecture_compressee_s": 0.0,
@@ -811,9 +872,24 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, An
     en_cours: dict[tuple[str, str], list[int]] = {}
     epuise = False
     dossiers_vus: set[str] = set()
-    for source, canal, dossier in _dossiers_instrument(
+    dossiers_connus = int(cnx.execute("SELECT COUNT(*) FROM dossiers").fetchone()[0] or 0)
+
+    def _avec_avancement(dossiers: Any) -> Any:
+        """7/12/2026 (« L'écran est bug je crois ») : après chaque dossier, l'avancement est donné à ``progression``
+        (au plus une fois par ``intervalle_progression_s``) ; sans lui, l'écran restait figé des heures."""
+        derniere = 0.0
+        for faits, element in enumerate(dossiers, 1):
+            yield element
+            if progression is not None and time.monotonic() - derniere >= intervalle_progression_s:
+                derniere = time.monotonic()
+                with suppress(Exception):  # le suivi ne doit jamais interrompre la vérification
+                    progression({"ticks_dossiers_faits": faits, "ticks_dossiers_connus": dossiers_connus,
+                                 "ticks_controles": controles, "ticks_anomalies": anomalies,
+                                 "ticks_dossier": element[2].relative_to(store).as_posix()})
+
+    for source, canal, dossier in _avec_avancement(_dossiers_instrument(
         store, root, scannes, erreurs_inventaire, mesures
-    ):
+    )):
         relatif = dossier.relative_to(root).as_posix()
         dossiers_vus.add(relatif)
         courant = dossier / "ticks.current.jsonl"
@@ -1039,27 +1115,47 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, An
                 and sidecar_fp is not None and preuve[4] == sidecar_fp
             ):
                 continue  # Le SHA reste prouvé pour cette génération de fichier et ce sidecar immuables.
+            if (
+                preuve and preuve[2] in VERDICTS_IMMUABLES and shard_fp is not None
+                and preuve[3] == shard_fp
+                and sidecar_fp is not None and preuve[4] == sidecar_fp
+                and len(preuve) > 5 and preuve[5] == REGLES_VERIFICATION
+            ):
+                # 8/12/2026 : même fichier, même manifeste, mêmes règles -> même verdict. Il reste en base (compté
+                # comme anomalie dans les totaux), il n'est plus relu à chaque passe.
+                continue
             if horloge() - debut > budget_s:
                 epuise = True
                 termine = enumeration_fiable = False
                 break
-            statut, infos = verifier_shard(
-                chemin_shard, empreinte_shard_pre=shard_fp, empreinte_manifeste_pre=sidecar_fp,
-                # Chaque checkpoint durable doit être sûr même si le processus s'arrête
-                # avant le snapshot de fin du dossier.
-                verifier_stabilite=True, mesures=mesures,
-            )
+            try:
+                statut, infos = verifier_shard(
+                    chemin_shard, empreinte_shard_pre=shard_fp, empreinte_manifeste_pre=sidecar_fp,
+                    # Chaque checkpoint durable doit être sûr même si le processus s'arrête
+                    # avant le snapshot de fin du dossier.
+                    verifier_stabilite=True, mesures=mesures,
+                )
+            except BaseException:
+                # 7/12/2026 : validation groupée (VALIDATION_MAX_S) — une coupure (erreur, Ctrl+C) valide d'abord
+                # les preuves déjà faites, chacune complète : elles survivent comme avant, la base n'est pas laissée
+                # verrouillée par une transaction ouverte.
+                cnx.commit()
+                raise
             cnx.execute(
                 "INSERT OR REPLACE INTO shards "
                 "(chemin,source,canal,octets,mtime_ns,sha256,evenements,premier_ms,dernier_ms,statut,"
                 "integrite_sha256,integrite_taille,sha256_actuel,metadata_issues_json,present,disparu_ms,"
-                "disparu_reason,empreinte_shard,empreinte_manifeste,sha256_manifeste) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL,NULL,?,?,?)",
+                "disparu_reason,empreinte_shard,empreinte_manifeste,sha256_manifeste,regles_verification) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL,NULL,?,?,?,?)",
                 (cle, source, canal, taille_shard, mtime_shard, infos.get("sha256"), infos.get("evenements"),
                  infos.get("premier_ms"), infos.get("dernier_ms"), statut, infos.get("integrite_sha256"),
                  infos.get("integrite_taille"), infos.get("sha256_actuel"),
                  json.dumps(sorted(set(infos.get("metadata_issues", []))), ensure_ascii=False, separators=(",", ":")),
-                 infos.get("empreinte_shard"), infos.get("empreinte_manifeste"), infos.get("sha256_manifeste")),
+                 # 8/12/2026 : un verdict d'invalidité n'enregistrait AUCUNE empreinte (impossible de le réutiliser) ;
+                 # on garde celles lues avant la vérification — le contrôle de stabilité de fin de dossier les compare.
+                 infos.get("empreinte_shard") or (shard_fp if statut in VERDICTS_IMMUABLES else None),
+                 infos.get("empreinte_manifeste") or (sidecar_fp if statut in VERDICTS_IMMUABLES else None),
+                 infos.get("sha256_manifeste"), REGLES_VERIFICATION),
             )
             mutations = True
             controles += 1
@@ -1068,7 +1164,12 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge) -> dict[str, An
             # Checkpoint fragmentaire : un arrêt au milieu du dossier ne refait pas les
             # SHA déjà prouvés. Le dossier et le périmètre restent incomplets jusqu'à
             # validation de l'inventaire et du snapshot de rotation ci-dessous.
-            cnx.commit()
+            # 7/12/2026 : au plus toutes les VALIDATION_MAX_S (avant : après CHAQUE morceau, 4 ms mesurées par
+            # validation, ~17 min au rattrapage du 7/12). Un arrêt brutal ne perd que ces dernières secondes,
+            # refaites au passage suivant ; une preuve n'est jamais enregistrée sans avoir été faite.
+            if time.monotonic() - derniere_validation >= VALIDATION_MAX_S:
+                cnx.commit()
+                derniere_validation = time.monotonic()
             if snapshot_ntfs is not None:
                 en_attente_stabilite.append((cle, statut, shard_fp, sidecar_fp))
         if snapshot_ntfs is not None and en_attente_stabilite:

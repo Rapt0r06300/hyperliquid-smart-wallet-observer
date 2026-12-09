@@ -686,6 +686,9 @@ LECTEURS = {
     "venue_book": "PAS ENCORE LU : les cotations Binance de bbo, plus fines, sont deja dans carnet_bbo",
     "position": "PAS ENCORE LU : positions des leaders (snapshot couvre deja levier et perte)",
     "vault_ledger": "magasin evenements_mouvements_vaults (depots, retraits ; montant vide s'il est inconnu)",
+    "twap": "PAS ENCORE LU : statuts des TWAP des comptes suivis (collecte unique du 29/11, scellee le 8/12)",
+    "spot_ctx": "PAS ENCORE LU : 18 lignes d'essai du contexte du comptant (29/11)",
+    "position_rattrapee": "PAS ENCORE LU : positions rattrapees depuis les fills (fenetres sans photo, double preuve)",
 }
 
 

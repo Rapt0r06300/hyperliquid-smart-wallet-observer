@@ -171,7 +171,7 @@ def verifier_fail_closed(racine: Path) -> dict:
     22/11/2026 -- DEUX FAUX POSITIFS DE CE VALIDATEUR, corriges, tous deux deja connus du
     depot :
 
-    * il lisait des ETIQUETTES comme des diagnostics. `audit_report.py`, `securite_18h.py`
+    * il lisait des ETIQUETTES comme des diagnostics. `audit_report.py`, `securite_recherche.py`
       et `garde_fous_recherche.py` citent `private_key`, `eth_account`, `sign_l1_action` et
       l'URL `/exchange` PARCE QU'ILS LES INTERDISENT. Une liste de noms a exempter serait
       fragile -- il faudrait l'allonger a chaque nouvelle garde. On distingue donc par le

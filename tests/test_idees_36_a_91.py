@@ -23,7 +23,7 @@ import flux_microstructure as FM        # noqa: E402
 import leaders_entites as LE            # noqa: E402
 import exits_risque as ER               # noqa: E402
 import garde_fous_recherche as GF       # noqa: E402
-import validation_18h as V18            # noqa: E402
+import validation_recherche as V18            # noqa: E402
 
 
 # ═══════════════ IDEA-36 → 40 : vérité du PnL ═══════════════

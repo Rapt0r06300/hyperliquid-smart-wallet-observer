@@ -95,6 +95,10 @@ DOSSIERS_COLLECTE = (
     Path("runtime") / "data",
     Path("runtime") / "research_lab" / "data",   # microstructure Hyperliquid
     Path("runtime") / "history",                 # bougies de backfill
+    # 8/12/2026 : TWAP et contexte du comptant, sous-dossiers jamais visités (31 760 TWAP hors coffre). Lus SUR PLACE :
+    # le collecteur des TWAP relit son fichier, rien ici ne le déplace ni ne le compresse.
+    Path("runtime") / "research_lab" / "data" / "twap",
+    Path("runtime") / "research_lab" / "data" / "spot_ctx",
 )
 LOG_RELDIR = Path("runtime") / "logs" / "coffre_certifie"
 
@@ -463,6 +467,40 @@ def _sha256_prefixe(path: Path, octets: int, *, progression: Callable[[int], Non
     return h.hexdigest()
 
 
+def _sha256_prefixes(path: Path, longueurs: Any, *,
+                     progression: Callable[[int], None] | None = None) -> dict[int, str]:
+    """SHA-256 de chacun des préfixes demandés, en UNE seule lecture du flux (7/12/2026).
+
+    Mesuré pendant la passe du 7/12 : chaque rotation bbo_tape (~75 Mo) était décompressée jusqu'à 8 fois, une par
+    longueur de début connue. L'empreinte de chaque longueur est notée au passage. Une longueur que le flux n'atteint
+    pas (archive plus courte, lecture en échec) n'a pas d'empreinte : elle n'est pas reconnue, exactement comme
+    avant."""
+    bornes = sorted({int(n) for n in longueurs if int(n) > 0})
+    resultat: dict[int, str] = {}
+    if not bornes:
+        return resultat
+    h = hashlib.sha256()
+    lus = 0
+    try:
+        with ouvrir_lecture(path, "rb") as handle:
+            for borne in bornes:
+                while lus < borne:
+                    bloc = handle.read(min(4 * 1024 * 1024, borne - lus))
+                    if not bloc:
+                        return resultat
+                    h.update(bloc)
+                    lus += len(bloc)
+                    if progression is not None:
+                        try:
+                            progression(lus)
+                        except Exception:  # noqa: BLE001 - le suivi ne doit jamais interrompre le scellage
+                            pass
+                resultat[borne] = h.copy().hexdigest()
+    except OSError:
+        pass
+    return resultat
+
+
 def _fin_derniere_ligne(path: Path, taille: int) -> int:
     """Plus grand offset ``<= taille`` situé juste après un saut de ligne (0 si aucun)."""
     with path.open("rb") as handle:
@@ -531,13 +569,16 @@ def _reprise_append_only(source: Path, fin: int | None, etat: dict[str, Any], *,
             if exacte:
                 candidats = [c for c in candidats if c[0] <= longueur]
             candidats.sort(key=lambda c: (abs(c[0] - longueur), -c[0]))
-        for octets, sha in candidats[:max(essais, 8)]:
-            try:
-                cb = (lambda lus, total=octets: progression(lus, total)) if progression else None
-                if _sha256_prefixe(source, octets, progression=cb) == sha:
+        # 7/12/2026 : les longueurs essayées sont hachées en UNE lecture (avant : une décompression par longueur) ;
+        # même ordre d'essai, même réponse ; une longueur non atteinte n'est pas reconnue, comme avant.
+        essayes = candidats[:max(essais, 8)]
+        if essayes:
+            plus_long = max(octets for octets, _sha in essayes)
+            cb = (lambda lus: progression(lus, plus_long)) if progression else None
+            empreintes = _sha256_prefixes(source, [octets for octets, _sha in essayes], progression=cb)
+            for octets, sha in essayes:
+                if empreintes.get(octets) == sha:
                     return octets
-            except OSError:
-                continue                     # archive plus courte que ce prefixe : ce n'est pas le sien
         return 0
     for octets, sha in candidats[:essais]:
         cb = (lambda lus, total=octets: progression(lus, total)) if progression else None
@@ -555,17 +596,27 @@ def _horodatage_large(record: dict[str, Any], famille: str) -> int | None:
     return int(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else None
 
 
-def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja_vus, faits: set) -> int | None:
-    """Identités du coffre (famille) sur la période RÉELLE d'une archive : la plus ancienne et la plus récente de ses lignes.
+def _charger_ligne_exacte(texte: Any) -> Any:
+    """Comme ``json.loads``, plus vite : ``orjson`` d'abord, la bibliothèque standard pour ce qu'il refuse (entier
+    hors 64 bits, NaN…). Les mêmes lignes sont acceptées, avec le même contenu (mesuré le 19/11 : 100 % identique)."""
+    if _orjson is not None:
+        try:
+            return _orjson.loads(texte)
+        except ValueError:
+            pass
+    return json.loads(texte)
 
-    23/11/2026 : la première version supposait « première ligne -> horodatage de rotation du nom, sinon + 6 h ». Une
-    archive de session sans horodatage dans son nom (``vault_episodes.jsonl.gz``) couvre des MOIS : 16 093 lignes
-    déjà au coffre ont été redéposées. La période se LIT sur toutes les lignes (une lecture de plus), jamais supposée."""
+
+def _periode_des_lignes(source: Path, famille: str) -> tuple[int | None, int | None]:
+    """Plus ancienne et plus récente ligne d'un fichier, lues sur TOUTES ses lignes (jamais supposées), en ms.
+
+    7/12/2026 : sortie de `_precharger_identites_fenetre` telle quelle ; seule la lecture JSON passe au lecteur rapide
+    (3,0 s → 1,5 s pour une rotation bbo_tape de 17 Mo, même période)."""
     debut_ms = fin_ms = None
     maintenant = int(time.time() * 1000)
     for brut in _lire_lignes(source):
         try:
-            rec = json.loads(brut)
+            rec = _charger_ligne_exacte(brut)
             t = _horodatage_large(rec, famille)
             if t is None:
                 # l'horloge BRUTE peut porter un autre nom (``time`` des fills Hyperliquid) : c'est celle de la ligne
@@ -581,6 +632,16 @@ def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja
             t //= 1000
         debut_ms = t if debut_ms is None else min(debut_ms, t)
         fin_ms = t if fin_ms is None else max(fin_ms, t)
+    return debut_ms, fin_ms
+
+
+def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja_vus, faits: set) -> int | None:
+    """Identités du coffre (famille) sur la période RÉELLE d'une archive : la plus ancienne et la plus récente de ses lignes.
+
+    23/11/2026 : la première version supposait « première ligne -> horodatage de rotation du nom, sinon + 6 h ». Une
+    archive de session sans horodatage dans son nom (``vault_episodes.jsonl.gz``) couvre des MOIS : 16 093 lignes
+    déjà au coffre ont été redéposées. La période se LIT sur toutes les lignes (une lecture de plus), jamais supposée."""
+    debut_ms, fin_ms = _periode_des_lignes(source, famille)
     if debut_ms is None:
         return None     # période illisible : l'appelant NE DÉPOSE RIEN (échec fermé), le fichier reste à prouver
     index = _lire_json(coffre / "LOCAL_INDEX.json") or {}
@@ -892,6 +953,18 @@ def sceller_fichier(
 def _ouvrir_quar(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     return path.open("w", encoding="utf-8")
+
+
+def _journal_sans_repetition(handle, texte: str, memoire: dict[str, Any], maintenant: float, *,
+                             battement_s: float = 60.0) -> bool:
+    """8/12/2026 (« Aucun écran ne doit bug ») : au passage du 7/12, 756 fois la MÊME ligne « Audit magasin en
+    parallele : catalogue SAFE : 0 fichiers » (une toutes les 2 s). Une ligne identique n'est réécrite qu'au bout de
+    ``battement_s`` (on voit que ça tourne) ; une ligne nouvelle s'écrit tout de suite."""
+    if texte == memoire.get("texte") and maintenant - float(memoire.get("t", 0.0)) < battement_s:
+        return False
+    _log(handle, texte)
+    memoire.update(texte=texte, t=maintenant)
+    return True
 
 
 def _log(handle, message: str) -> None:
@@ -1244,7 +1317,14 @@ def _verifier_magasin_ticks(root: Path, coffre: Path, budget_s: float, log) -> d
     try:
         import verifier_store_ticks
 
-        resume = verifier_store_ticks.verifier_store(root, budget_s=budget_s)
+        # 7/12/2026 (« L'écran est bug je crois ») : l'étape publie son avancement dans le suivi live.
+        _ecrire_statut(root, active=True, termine=False, stage="VERIFICATION_TICKS", ticks_dossiers_faits=0,
+                       ticks_controles=0, ticks_anomalies=0, ticks_dossier="")
+        resume = verifier_store_ticks.verifier_store(
+            root, budget_s=budget_s,
+            progression=lambda champs: _ecrire_statut(root, active=True, termine=False,
+                                                      stage="VERIFICATION_TICKS", **champs),
+        )
     except Exception as exc:  # noqa: BLE001 - le coffre LOCAL ne doit pas dépendre de ce contrôle
         if type(exc).__name__ == "VerificationEnCours":
             _log(log, "   [ticks] une autre verification du magasin de ticks est deja en cours : "
@@ -1649,6 +1729,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             from hl_observer.datasets import recensement_donnees as RD
             dernier_log_catalogue = 0
             dernier_log_recensement = 0.0
+            memoire_magasins: dict[str, Any] = {}
 
             def progres_audit(evenement: dict[str, Any]) -> None:
                 nonlocal dernier_log_catalogue, dernier_log_recensement
@@ -1692,9 +1773,10 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                                    scan_magasin=magasin, scan_magasin_dossiers=dossiers,
                                    scan_magasin_fichiers=fichiers, scan_chemin=chemin,
                                    progression_ms=int(time.time() * 1000))
-                    if maintenant - dernier_log_recensement >= 2.0:
-                        _log(log, f"  Audit magasin {magasin} : {fichiers:,} fichiers, "
-                                  f"{dossiers:,} dossiers | {chemin[-100:]}".replace(",", " "))
+                    if maintenant - dernier_log_recensement >= 2.0 and _journal_sans_repetition(
+                            log, f"  Audit magasin {magasin} : {fichiers:,} fichiers, "
+                                 f"{dossiers:,} dossiers | {chemin[-100:]}".replace(",", " "), memoire_magasins,
+                            maintenant):
                         dernier_log_recensement = maintenant
 
             _log(log, "  Audit indépendant du dépôt : le parcours local démarre (compteurs actualisés en direct).")

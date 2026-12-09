@@ -1,6 +1,6 @@
 # HyperSmart Security Audit Deep
 
-Generated: 2026-12-01T01:04:24.347879+00:00
+Generated: 2026-12-09T13:02:13.684745+00:00
 
 ## Findings
 - OK `no_exchange_path`: matches=0

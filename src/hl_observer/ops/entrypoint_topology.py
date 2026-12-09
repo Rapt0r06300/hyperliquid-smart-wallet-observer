@@ -77,7 +77,7 @@ ENTRYPOINT_ROLES: dict[str, EntrypointRole] = {
     "tools/launchers/INSTALLER_ALINA_RUNNER_WINDOWS.cmd": EntrypointRole.COMPAT,
     "tools/launchers/LANCER-CODEX-RESEARCH.cmd": EntrypointRole.MAINTENANCE,
     "tools/launchers/LANCER-RECHERCHE-14H.cmd": EntrypointRole.COMPAT,
-    "tools/launchers/LANCER-RECHERCHE-18H.cmd": EntrypointRole.COMPAT,
+    "tools/launchers/LANCER-RECHERCHE-MISSION-BORNEE.cmd": EntrypointRole.COMPAT,
     "tools/launchers/LANCER-RECHERCHE-CONTINUE-ADMIN.cmd": EntrypointRole.COMPAT,
     "tools/launchers/LANCER-RECHERCHE-CONTINUE.cmd": EntrypointRole.OFFICIAL_RESEARCH,
     "tools/launchers/LANCER_COCKPIT_ALINA.cmd": EntrypointRole.COMPAT,

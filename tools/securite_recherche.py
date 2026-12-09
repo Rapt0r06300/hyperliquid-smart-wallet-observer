@@ -57,11 +57,11 @@ def scanner_fichier(p: Path) -> list[dict]:
 
 #: fichiers RÉELLEMENT exécutés par le run 18 h (la chaîne + le moteur réutilisé). Scanner CEUX-LÀ prouve la
 #: sécurité du run — un run ne peut pas exécuter du code qu'il n'importe pas.
-CHAINE_18H = ("tools/config_18h.py", "tools/securite_18h.py", "tools/catalogue_archives_18h.py",
-              "tools/validation_18h.py", "tools/recherche_18h_mecanismes.py", "tools/replay_18h.py",
-              "tools/registre_18h.py", "tools/recherche_18h.py", "tools/rapport_18h.py",
+CHAINE_RECHERCHE = ("tools/config_recherche.py", "tools/securite_recherche.py", "tools/catalogue_archives_recherche.py",
+              "tools/validation_recherche.py", "tools/recherche_mecanismes.py", "tools/replay_recherche.py",
+              "tools/registre_recherche.py", "tools/recherche_mission_bornee.py", "tools/rapport_recherche.py",
               "tools/recherche_14h_mecanismes.py")
-PAQUETS_18H = ("src/hl_observer/experimental", "src/hl_observer/research_parallel")
+PAQUETS_RECHERCHE = ("src/hl_observer/experimental", "src/hl_observer/research_parallel")
 
 
 def auditer(root: str | Path, *, sous_dossiers=None) -> dict:
@@ -70,8 +70,8 @@ def auditer(root: str | Path, *, sous_dossiers=None) -> dict:
     root = Path(root)
     findings, fichiers = [], []
     if sous_dossiers is None:                       # défaut : la chaîne 18 h + les paquets moteur réutilisés
-        fichiers += [root / f for f in CHAINE_18H]
-        for paq in PAQUETS_18H:
+        fichiers += [root / f for f in CHAINE_RECHERCHE]
+        for paq in PAQUETS_RECHERCHE:
             base = root / paq
             if base.exists():
                 fichiers += [p for p in base.rglob("*.py") if "__pycache__" not in p.parts]

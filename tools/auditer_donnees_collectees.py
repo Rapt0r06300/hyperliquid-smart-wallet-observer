@@ -56,6 +56,10 @@ INVENTAIRE: list[tuple[str, list[str], str]] = [
     ("bbo_comptant", ["copy_vault_comptant_bbo_lane.jsonl"],
      "meilleurs prix acheteur/vendeur au comptant : spread de la jambe spot; usage labo à valider"),
     ("funding_history", ["funding_1h.jsonl"], "funding horaire : coût de PORTAGE sur toute position qui chevauche une frontière"),
+    # 8/12/2026 (« Répare tout ») : familles ajoutées au Certificateur
+    ("twap", ["twap_historique.jsonl"], "statuts des TWAP des comptes suivis (collecte du 29/11) ; usage labo à valider"),
+    ("position_rattrapee", ["rattrapage_positions.jsonl"],
+     "positions rattrapées depuis les fills (double preuve) : fenêtres sans photo ; jamais causales"),
     ("allmids", ["hl_allmids_tape.jsonl"], "prix de référence de tous les coins : edge forward de copie"),
     ("trades_marche", ["copy_vault_trades_lane.jsonl"], "trades publics : IMPACT de marché réel, intensité"),
     # ---- Cross-venue : dislocation réelle ----

@@ -127,5 +127,5 @@ def test_cmd_menu_et_verifier_finalisation(tmp_path):
 
 # ─────────── 14h/18h intacts ───────────
 def test_14h_18h_intacts_ultimate():
-    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-14H.cmd").exists() and (RACINE / "tools/launchers/LANCER-RECHERCHE-18H.cmd").exists()
-    import recherche_18h  # noqa: F401
+    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-14H.cmd").exists() and (RACINE / "tools/launchers/LANCER-RECHERCHE-MISSION-BORNEE.cmd").exists()
+    import recherche_mission_bornee  # noqa: F401

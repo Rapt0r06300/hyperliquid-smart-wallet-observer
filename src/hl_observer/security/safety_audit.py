@@ -78,7 +78,7 @@ POLICY_SCAN_EXEMPTIONS: dict[str, frozenset[str]] = {
     "hyper_smart_observer/app/safety.py": frozenset({"exchange_endpoint"}),
     "hyper_smart_observer/simulation/diagnostic_log.py": frozenset({"exchange_endpoint"}),
     "tools/audit_report.py": frozenset({"exchange_endpoint", "mainnet_order_method"}),
-    "tools/securite_18h.py": frozenset({"exchange_endpoint"}),
+    "tools/securite_recherche.py": frozenset({"exchange_endpoint"}),
     "tools/valider_chaine_bout_en_bout.py": frozenset({"exchange_endpoint"}),
 }
 

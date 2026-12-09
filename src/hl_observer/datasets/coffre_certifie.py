@@ -42,8 +42,12 @@ from hl_observer.datasets.coffre_familles_contexte import (  # noqa: F401
     certifier_dispersion,
     certifier_liquidation,
     certifier_overshoot,
+    certifier_spot_ctx,
+    certifier_twap,
     certifier_venue,
 )
+from hl_observer.datasets.coffre_famille_rattrapee import (  # noqa: F401
+    FAMILLE_POSITION_RATTRAPEE, SCHEMA_POSITION_RATTRAPEE, certifier_position_rattrapee, identite_position_rattrapee)
 from hl_observer.datasets.coffre_registre_fichiers import (  # noqa: F401
     FICHIERS_NON_CERTIFIES,
     VERSIONS_CERTIFICATEUR,
@@ -78,7 +82,9 @@ from hl_observer.datasets.coffre_socle import (  # noqa: F401
     FAMILLE_OVERSHOOT,
     FAMILLE_POSITION,
     FAMILLE_SNAPSHOT,
+    FAMILLE_SPOT_CTX,
     FAMILLE_TRADES,
+    FAMILLE_TWAP,
     FAMILLE_VAULT_LEDGER,
     FAMILLE_VAULT_PORTFOLIO,
     FAMILLE_VENUE,
@@ -105,6 +111,7 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "vault_fills_poll.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_POLL"),
     "vault_fills_live.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_WS"),
     "copy_vault_twap_lane.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_TWAP"),
+    "twap_historique.jsonl": (FAMILLE_TWAP, "twapHistory"),   # 8/12 : TWAP des comptes suivis (research_lab)
     "vault_fills.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),
     "leader_fills_backfill.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),   # leaders lents, incrémental
     "rattrapage_fills_manquants.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_RATTRAPAGE"),   # 5/12 : fills absents
@@ -119,6 +126,7 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "copy_vault_snapshots_lane.jsonl": (FAMILLE_SNAPSHOT, "CLEARINGHOUSE_WS"),
     "copy_vault_orders_lane.jsonl": (FAMILLE_LEADER_ORDERS, "OPEN_ORDERS_WS"),   # intentions des leaders
     "copy_vault_positions_lane.jsonl": (FAMILLE_POSITION, "CLEARINGHOUSE_WS"),
+    "rattrapage_positions.jsonl": (FAMILLE_POSITION_RATTRAPEE, "RATTRAPAGE_FILLS"),   # 8/12 : rattrapées (preuve)
     "copy_vault_trades_lane.jsonl": (FAMILLE_TRADES, "HYPERLIQUID_TRADES_WS"),
     "copy_vault_candle_lane.jsonl": (FAMILLE_CANDLE, "HYPERLIQUID_CANDLE_WS"),
     "hl_allmids_tape.jsonl": (FAMILLE_ALLMIDS, "HYPERLIQUID_ALLMIDS"),
@@ -244,7 +252,13 @@ def sniffer_famille(record: Any) -> tuple[str, str] | None:
     # INTÉGRITÉ : une donnée estimée/inférée n'est JAMAIS certifiable comme SAFE.
     if not _source_certifiable(record):
         return None
+    if record.get("source") == "twapHistory" and "twap_id" in record:            # 8/12/2026
+        return (FAMILLE_TWAP, "twapHistory")
+    if record.get("source") == "spotMetaAndAssetCtxs" and "paire" in record:     # 8/12/2026
+        return (FAMILLE_SPOT_CTX, "spotMetaAndAssetCtxs")
     sv = record.get("schema_version")
+    if sv == SCHEMA_POSITION_RATTRAPEE:      # 8/12/2026 : avant les positions observées (mêmes champs szi/coin/vault)
+        return (FAMILLE_POSITION_RATTRAPEE, "RATTRAPAGE_FILLS")
     # Carnet L2 : schéma explicite OU niveaux bid/ask
     if sv == "hypersmart.copy_vault_l2.v1" or ("bids5" in record and "asks5" in record):
         return (FAMILLE_BOOK_L2, "HYPERLIQUID_L2_WS")
@@ -629,6 +643,13 @@ def identite(record: dict[str, Any], famille: str) -> tuple[Any, ...]:
                 record.get("received_at_ms"), record.get("szi"))
     if famille == FAMILLE_ALLMIDS:
         return ("allmids", record.get("ts_ms"), record.get("n"))
+    if famille == FAMILLE_TWAP:   # 8/12 : un statut d'un TWAP ; relu plus tard (collecte_ms) = même événement
+        return ("twap", record.get("user"), record.get("twap_id"), record.get("statut"),
+                record.get("ts_ms"), record.get("taille_executee"))   # ts_ms = statut_s × 1000 (validation)
+    if famille == FAMILLE_SPOT_CTX:
+        return ("spot_ctx", record.get("paire"), record.get("ts_ms"))
+    if famille == FAMILLE_POSITION_RATTRAPEE:
+        return identite_position_rattrapee(record)
     if famille == FAMILLE_ASSET_CTX:
         return ("assetctx", record.get("coin"), record.get("ts_ms"))
     if famille == FAMILLE_LIQUIDATION:
@@ -687,6 +708,12 @@ def certifier_record(
         return certifier_allmids(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_ASSET_CTX:
         return certifier_asset_ctx(record, source=source, now_ms=now_ms)
+    if famille == FAMILLE_TWAP:
+        return certifier_twap(record, source=source, now_ms=now_ms)
+    if famille == FAMILLE_SPOT_CTX:
+        return certifier_spot_ctx(record, source=source, now_ms=now_ms)
+    if famille == FAMILLE_POSITION_RATTRAPEE:
+        return certifier_position_rattrapee(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_LIQUIDATION:
         return certifier_liquidation(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_OVERSHOOT:
@@ -764,6 +791,7 @@ __all__ = [
     "FAMILLE_VAULT_PORTFOLIO", "certifier_portfolio_history",
     "FAMILLE_LEADER_ORDERS", "certifier_leader_orders",
     "FAMILLE_FUNDING_HISTORY", "certifier_funding_history",
+    "FAMILLE_TWAP", "FAMILLE_SPOT_CTX", "certifier_twap", "certifier_spot_ctx", "FAMILLE_POSITION_RATTRAPEE",
     "FICHIERS_NON_CERTIFIES", "motif_non_certifie", "nouvellement_accepte", "rattrapage_par_identite",
     "FAMILLE_MICRO_BBO", "FAMILLE_MICRO_L2", "FAMILLE_MICRO_TRADES",
     "certifier_micro_bbo", "certifier_micro_l2", "certifier_micro_trade",

@@ -1,6 +1,6 @@
 """RIGUEUR DE LA RECHERCHE — étages, multiple testing, benchmarks, ablation, simplicité (IDEA-41 → 51).
 
-`validation_18h` fournit déjà walk-forward + purge/embargo (43), bootstrap-bloc (47), placebos (48),
+`validation_recherche` fournit déjà walk-forward + purge/embargo (43), bootstrap-bloc (47), placebos (48),
 stabilité des paramètres (51 partiel) et le gate PASS/KILL. Ce module ajoute la DISCIPLINE autour :
 
   • IDEA-41 : le workflow en étages est explicite et ORDONNÉ — on ne saute jamais une étape ;

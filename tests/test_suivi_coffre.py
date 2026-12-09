@@ -588,3 +588,108 @@ def test_rendu_dit_la_memoire_des_listes_anti_doublons_du_certificateur():
     assert "anti-doublons" not in "\n".join(sc.rendre(sans, maintenant_ms=now))
     illisible = {**st, "memoire_identites_mo": None}
     assert "anti-doublons" not in "\n".join(sc.rendre(illisible, maintenant_ms=now))
+
+
+def test_rendu_verification_des_ticks_montre_l_avancement_sans_eta_inventee():
+    """7/12/2026 — Florent (photo de l'écran) : « L'écran est bug je crois ». L'étape 3/3 (ticks natifs) ne publiait
+    rien : l'écran restait figé sur le dernier fichier scellé (« dernière progression il y a 6h50 ») pendant des
+    heures de travail réel. Elle montre maintenant dossiers parcourus et morceaux vérifiés ; pas de pourcentage ni
+    d'ETA inventés (le total n'est connu qu'à la fin du parcours)."""
+    now = time.time() * 1000
+    st = {"stage": "VERIFICATION_TICKS", "termine": False, "updated_ms": now,
+          "ticks_dossiers_faits": 613, "ticks_dossiers_connus": 2064, "ticks_controles": 41_250,
+          "ticks_anomalies": 2, "ticks_dossier": "binance_usdm_public_readonly/trades/SOL",
+          # restes du scellement (le statut live est fusionné) : jamais affichés pendant les ticks
+          "eta_s": 300, "eta_updated_ms": now - 7 * 3600_000, "debit_mo_s": 10.9,
+          "progression_ms": now - 7 * 3600_000, "memoire_identites_mo": 125.0, "memoire_contenus_mo": 25.0,
+          "fichier_lignes_lues": 1234, "i": 4658, "n": 4658, "fichier": "micro_trades_1.jsonl.gz",
+          "octets_faits": 272 * 2**30, "octets_total": 273 * 2**30, "octets_estimes_faits": 272 * 2**30,
+          "fichier_octets_lus": 5_500_000, "fichier_phase": "DOUBLON VÉRIFIÉ"}
+    out = "\n".join(sc.rendre(st, maintenant_ms=now))
+    for perime in ("Débit moyen estimé du lot", "Dernière progression mesurée", "anti-doublons", "Lignes lues",
+                   "Fichiers : 4658/4658", "  En cours : micro_trades", "Volume source confirmé",
+                   "Volume estimé avec fichier courant", "Fichier courant lu"):
+        assert perime not in out, perime
+    assert "EN COURS" in out and "Etape  : VERIFICATION_TICKS" in out
+    assert "613 dossier(s) parcouru(s) sur ~2 064 connus" in out
+    assert "41 250 morceau(x) vérifié(s) à ce passage" in out and "2 anomalie(s)" in out
+    assert "binance_usdm_public_readonly/trades/SOL" in out
+    assert "ETA estimée" not in out
+
+
+def test_une_etape_muette_du_certificateur_est_affichee_et_les_vieux_chiffres_masques():
+    """7/12/2026 — Florent : « Aucun écran ne doit bug ». Quarantaine (1 h 19), preuves (27 min), AlinaSync (1 h 47)
+    ne publient aucun compteur : l'écran montrait les chiffres d'une étape passée comme s'ils étaient actuels. Il dit
+    maintenant QUELLE étape tourne (processus réel) et masque ce qui est antérieur à son début."""
+    now = time.time() * 1000
+    ancien = {"stage": "CERTIFICATION", "pct": 99.7, "pct_confirme": 99.7, "i": 4658, "n": 4658,
+              "fichier": "micro_trades_1.jsonl.gz", "octets_faits": 272 * 2**30, "octets_total": 273 * 2**30,
+              "eta_s": 300, "eta_updated_ms": now - 3600_000, "termine": False, "updated_ms": now - 3600_000}
+    etape = {"script": "reparer_quarantaine.py", "pid": 42000, "depuis_ms": now - 600_000,
+             "libelle": sc.LIBELLES_ETAPES["reparer_quarantaine.py"]}
+    out = "\n".join(sc.rendre(ancien, maintenant_ms=now, certificateur_actif=True, etape_en_cours=etape))
+    assert "Réparation de la quarantaine" in out and "processus actif depuis" in out
+    for perime in ("99.7%", "Fichiers : 4658/4658", "micro_trades_1", "ETA estimée", "Volume source confirmé"):
+        assert perime not in out, perime
+    assert "masqués" in out
+
+
+def test_une_etape_qui_publie_garde_son_affichage_et_dit_son_nom():
+    now = time.time() * 1000
+    st = {"stage": "CERTIFICATION", "pct": 42.0, "i": 12, "n": 50, "fichier": "vault_fills.jsonl",
+          "octets_faits": 5_000_000, "octets_total": 12_000_000, "debit_mo_s": 3.2, "eta_s": 140,
+          "termine": False, "updated_ms": now}
+    etape = {"script": "sceller_coffre_local.py", "pid": 29788, "depuis_ms": now - 600_000,
+             "libelle": sc.LIBELLES_ETAPES["sceller_coffre_local.py"]}
+    out = "\n".join(sc.rendre(st, maintenant_ms=now, certificateur_actif=True, etape_en_cours=etape))
+    assert "42.0%" in out and "12/50" in out and "Scellement" in out
+
+
+def test_l_etape_du_passage_est_le_dernier_programme_lance_par_le_certificateur():
+    enfants = [(10, ["python.exe", "-u", "C:/p/tools/rattrapage_complet.py", "--root", "."], 1000.0),
+               (11, ["python.exe", "C:/p/tools/reparer_quarantaine.py", "--racine", "."], 2000.0)]
+    e = sc.etape_du_passage(4242, enfants=enfants)
+    assert e == {"script": "reparer_quarantaine.py", "pid": 11, "depuis_ms": 2_000_000,
+                 "libelle": "Réparation de la quarantaine"}
+    assert sc.etape_du_passage(4242, enfants=[]) is None and sc.etape_du_passage(None) is None
+    inconnu = sc.etape_du_passage(1, enfants=[(5, ["python.exe", "x/tools/outil_neuf.py"], 3.0)])
+    assert inconnu["libelle"] == "outil_neuf.py", "un programme inconnu est montré par son nom, jamais caché"
+
+
+def test_une_etape_active_qui_ne_publie_plus_ne_montre_pas_ses_vieux_chiffres():
+    """7/12/2026 (« Aucun écran ne doit bug ») : filet général. Le scelleur publie d'habitude, mais une partie peut
+    être muette (vérification des ticks avant le 7/12) : processus actif, rien publié depuis plus que PERIME_S →
+    les anciens chiffres sont masqués et l'écran dit depuis quand rien n'a été publié."""
+    now = time.time() * 1000
+    vieux = now - 7 * 3600_000
+    st = {"stage": "CERTIFICATION", "pct": 99.7, "pct_confirme": 99.7, "i": 4658, "n": 4658,
+          "fichier": "micro_trades_1.jsonl.gz", "octets_faits": 272 * 2**30, "octets_total": 273 * 2**30,
+          "eta_s": 300, "eta_updated_ms": vieux, "termine": False, "updated_ms": vieux, "progression_ms": vieux}
+    etape = {"script": "sceller_coffre_local.py", "pid": 29788, "depuis_ms": now - 14 * 3600_000,
+             "libelle": sc.LIBELLES_ETAPES["sceller_coffre_local.py"]}
+    activite = {"read_mo_s": 2.9, "io_scope": "certificateur + workers", "window_s": 4, "pid": 29788,
+                "read_bytes": 1_620_000_000_000, "cpu_percent": 62.0, "cpu_window_s": 4, "process_count": 1}
+    out = "\n".join(sc.rendre(st, maintenant_ms=now, certificateur_actif=True, etape_en_cours=etape,
+                              lecture_processus=activite))
+    assert "Scellement" in out and "rien publié depuis 7h00m" in out
+    assert "Activité CPU observée : 62% d'un cœur" in out and "Lecture disque (certificateur + workers) : 2.9" in out
+    for perime in ("99.7%", "Fichiers : 4658/4658", "micro_trades_1", "ETA estimée", "Volume source confirmé"):
+        assert perime not in out, perime
+
+
+def test_pendant_un_passage_l_ecran_ne_demande_pas_de_relancer_le_certificateur():
+    """7/12/2026 (« Aucun écran ne doit bug ») : pendant que le Certificateur tourne, « relancez le Certificateur
+    manuellement » était un conseil faux ; le passage en cours refait ce recensement à sa fin."""
+    now = time.time() * 1000
+    rapport = {"schema": "hypersmart.recensement_donnees.v2", "fichiers_de_donnees": 103_766, "couverture_pct": 95.591,
+               "totaux": {"A_PROUVER": {"fichiers": 52}}, "preuves_non_relues": 5511, "magasins_non_verifies": {},
+               "genere_ms": int(now - 66 * 3600_000),
+               "fraicheur_recensement": {"statut": "PERIME", "sources_modifiees": ["SYNC_REPORT"]}}
+    hors_passage = "\n".join(sc.lignes_couverture(rapport, now))
+    assert "relancez le Certificateur manuellement" in hors_passage
+    pendant = "\n".join(sc.lignes_couverture(rapport, now, passage_en_cours=True))
+    assert "relancez" not in pendant and "le passage en cours le refait à sa fin" in pendant
+    etape = {"script": "reparer_quarantaine.py", "pid": 1, "depuis_ms": now - 60_000, "libelle": "Réparation"}
+    ecran = "\n".join(sc.rendre({"stage": "CERTIFICATION", "updated_ms": now - 3600_000, "termine": False},
+                                maintenant_ms=now, certificateur_actif=True, couverture=rapport, etape_en_cours=etape))
+    assert "relancez" not in ecran

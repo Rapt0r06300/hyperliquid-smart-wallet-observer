@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 RACINE = Path(__file__).resolve().parents[1]
 for chemin in (RACINE / "src", RACINE / "tools"):
@@ -22,6 +23,20 @@ from hl_observer.experimental import registre_essais as RE  # noqa: E402
 
 H, J = D.HEURE_MS, D.JOUR_MS
 J0 = 20_000
+
+
+@pytest.fixture
+def tmp_path():
+    """9/12/2026 : un dossier de travail COURT. Sous xdist, le `tmp_path` habituel (…\\pytest-of-flo\\pytest-N\\popen-gwN\\
+    <nom du test>\\) plus les noms de cache de l'outil (jusqu'à 162 caractères, plus le nom temporaire) dépassait la limite
+    Windows de 260 caractères : 10 tests échouaient dans la suite et passaient seuls. En production le chemin le plus long
+    fait ~197 caractères (racine du projet 34) : l'outil n'est pas en cause, seul le dossier de test l'était."""
+    import shutil
+    import tempfile
+
+    dossier = Path(tempfile.mkdtemp(prefix="dcv"))
+    yield dossier
+    shutil.rmtree(dossier, ignore_errors=True)
 
 
 def _shard(root: Path, famille: str, nom: str, lignes: list[dict]) -> dict:

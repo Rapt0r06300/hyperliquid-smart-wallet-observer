@@ -117,13 +117,13 @@ def test_un_fill_ajoute_passe_le_vrai_certificateur(tmp_path: Path, monkeypatch)
     assert '"tid":7' in gzip.decompress((tmp_path / shard["shard"]).read_bytes()).decode("utf-8")
 
 
-def _coffre_ledger(racine: Path, connus: list[dict]) -> None:
+def _coffre_ledger(racine: Path, connus: list[dict], ts_min_ms: int = T) -> None:
     chemin = racine / "runtime/coffre_certifie/local/shards/vault_ledger/a__vault_ledger.jsonl.gz"
     chemin.parent.mkdir(parents=True, exist_ok=True)
     chemin.write_bytes(gzip.compress(("\n".join(json.dumps(x) for x in connus) + "\n").encode()))
     index = json.loads((racine / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
     index["shards"].append({"shard": chemin.relative_to(racine).as_posix(), "famille": "vault_ledger",
-                            "ts_min_ms": T, "ts_max_ms": NOW - 86_400_000})
+                            "ts_min_ms": ts_min_ms, "ts_max_ms": NOW - 86_400_000})
     (racine / "runtime/coffre_certifie/LOCAL_INDEX.json").write_text(json.dumps(index), encoding="utf-8")
 
 
@@ -200,3 +200,70 @@ def test_un_arret_demande_finit_le_vault_en_cours_puis_s_arrete(tmp_path: Path, 
     ledger = VF.executer_ledger(tmp_path, budget_s=60, now_ms=NOW, poster=poster, limiteur=_Limiteur(),
                                 journal=lambda _t: None, arret=arret)
     assert len(ledger) == 1 and len(set(vus)) == 1
+
+
+def test_la_verification_profonde_retrouve_un_fill_d_un_ancien_trou_et_reprend(tmp_path: Path, monkeypatch) -> None:
+    """8/12/2026 — Florent : « Il ne faut pas de trou ! ». La vérification ordinaire ne regarde que les 7 derniers
+    jours ; les trous des 20-22/11 restaient hors de portée. Le mode PROFOND vérifie une période ancienne choisie contre
+    la source (l'API garde les 10 000 fills les plus récents), verse les fills absents dans la sortie que le
+    Certificateur scelle, note ce qui est fait, et ne redemande rien au passage suivant."""
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [1, 2])
+    ancien = NOW - 15 * 86_400_000                   # hors de l'horizon de 7 jours
+    appels: list = []
+    poster = _poster([[_brut(9, ancien)]], appels)
+    assert VF.executer(tmp_path, budget_s=60, now_ms=NOW, limiteur=_Limiteur(), journal=lambda _t: None,
+                       poster=_poster([], [])) is not None
+    assert not (tmp_path / VF.SORTIE).exists() or "\"tid\": 9" not in (tmp_path / VF.SORTIE).read_text(encoding="utf-8")
+    debut, fin = NOW - 20 * 86_400_000, NOW - 10 * 86_400_000
+    bilan = VF.executer_profond(tmp_path, debut_ms=debut, fin_ms=fin, now_ms=NOW, poster=poster,
+                                limiteur=_Limiteur(), journal=lambda _t: None)
+    assert bilan[V]["manquants_ajoutes"] == 1 and bilan[V]["etat"] == "COMPLET"
+    (ligne,) = [json.loads(x) for x in (tmp_path / VF.SORTIE).read_text(encoding="utf-8").splitlines()
+                if json.loads(x).get("tid") == 9]
+    assert ligne["source"] == VF.SOURCE and ligne["causal_forward_eligible"] is False, "rattrapé, jamais « en direct »"
+    assert appels[0][1] == debut and appels[0][2] <= fin
+    appels.clear()
+    assert VF.executer_profond(tmp_path, debut_ms=debut, fin_ms=fin, now_ms=NOW, poster=poster,
+                               limiteur=_Limiteur(), journal=lambda _t: None) == {}
+    assert appels == [], "période déjà vérifiée : rien n'est redemandé"
+
+
+def test_la_verification_profonde_du_ledger_retrouve_un_ancien_mouvement_et_reprend(tmp_path: Path,
+                                                                                     monkeypatch) -> None:
+    """8/12/2026 — même trou que les fills : les mouvements de fonds plus vieux que 7 jours n'étaient jamais
+    revérifiés. Le mode PROFOND du ledger vérifie une période ancienne choisie, n'ajoute que l'absent, ne touche pas
+    au curseur ordinaire et ne redemande rien une fois la période faite."""
+    from hl_observer.collection import collecte_fiable as CF
+    from hl_observer.collection import vault_ledger as VL
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    _coffre(tmp_path, [])
+    ancien = NOW - 15 * 86_400_000
+    brut = [{"time": ancien, "hash": "0xaa", "delta": {"type": "vaultDeposit", "vault": V, "user": "0x1", "usdc": "1"}},
+            {"time": ancien + 9, "hash": "0xbb", "delta": {"type": "vaultDeposit", "vault": V, "user": "0x2",
+                                                           "usdc": "2"}}]
+    (deja,) = VL.parser_ledger([brut[0]], vault=V)
+    _coffre_ledger(tmp_path, [deja], ts_min_ms=ancien)
+    appels: list = []
+
+    def poster(vault, a, b):
+        appels.append((a, b))
+        return [x for x in brut if a <= x["time"] <= b]
+
+    debut, fin = NOW - 20 * 86_400_000, NOW - 10 * 86_400_000
+    bilan = VF.executer_ledger_profond(tmp_path, debut_ms=debut, fin_ms=fin, now_ms=NOW, poster=poster,
+                                       limiteur=_Limiteur(), journal=lambda _t: None)
+    assert bilan[V]["etat"] == "COMPLET" and bilan[V]["manquants_ajoutes"] == 1
+    (ligne,) = [json.loads(x) for x in (tmp_path / VF.SORTIE_LEDGER).read_text(encoding="utf-8").splitlines()]
+    assert ligne["hash"] == "0xbb" and ligne["causal_forward_eligible"] is False
+    assert min(a for a, _b in appels) == debut and max(b for _a, b in appels) <= fin
+    assert V not in VF.charger_etat(tmp_path).get("ledger", {}), "le curseur ordinaire n'est pas touché"
+    appels.clear()
+    assert VF.executer_ledger_profond(tmp_path, debut_ms=debut, fin_ms=fin, now_ms=NOW, poster=poster,
+                                      limiteur=_Limiteur(), journal=lambda _t: None) == {}
+    assert appels == []

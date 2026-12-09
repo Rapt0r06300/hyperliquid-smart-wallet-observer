@@ -18,7 +18,7 @@ import dashboard_flow as DF  # noqa: E402
 import familles_continue as FAM  # noqa: E402
 import heartbeat_collecteur as HB  # noqa: E402
 import moteur_execution_prod as MEP  # noqa: E402
-import pipeline_18h as PL  # noqa: E402
+import pipeline_recherche as PL  # noqa: E402
 import progres_live as PROG  # noqa: E402
 import rapport_arret_continue as RAC  # noqa: E402
 import recherche_continue as RC  # noqa: E402

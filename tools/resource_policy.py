@@ -81,11 +81,11 @@ def apply_environment_caps(*, salad_active: bool | None = None) -> dict:
     """Pose des plafonds conservateurs pour le processus et ses futurs enfants."""
     policy = effective_policy(salad_active=salad_active)
     values = {
-        "HYPERSMART_18H_MAX_CPU_PERCENT": policy["max_cpu_percent"],
-        "HYPERSMART_18H_MAX_RAM_GB": policy["max_ram_gb"],
-        "HYPERSMART_18H_MAX_WORKERS": policy["max_workers"],
-        "HYPERSMART_18H_MAX_SOURCES_PER_BOOTSTRAP": policy["max_sources_per_bootstrap"],
-        "HYPERSMART_18H_MAX_BOOTSTRAP_MEGABYTES": policy["max_bootstrap_megabytes"],
+        "HYPERSMART_RECHERCHE_MAX_CPU_PERCENT": policy["max_cpu_percent"],
+        "HYPERSMART_RECHERCHE_MAX_RAM_GB": policy["max_ram_gb"],
+        "HYPERSMART_RECHERCHE_MAX_WORKERS": policy["max_workers"],
+        "HYPERSMART_RECHERCHE_MAX_SOURCES_PER_BOOTSTRAP": policy["max_sources_per_bootstrap"],
+        "HYPERSMART_RECHERCHE_MAX_BOOTSTRAP_MEGABYTES": policy["max_bootstrap_megabytes"],
         "HYPERSMART_DASHBOARD_REFRESH_MS": policy["dashboard_refresh_ms"],
         "HYPERSMART_RESOURCE_PRIORITY": policy["priority"],
         "HYPERSMART_RESOURCE_NEVER_IDLE": "1",

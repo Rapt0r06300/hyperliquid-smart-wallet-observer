@@ -239,7 +239,7 @@ def cataloguer_complet(
     octets + événements + completeness_ratio."""
     import sys as _sys
     _sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import lecteurs_18h as LEC
+    import lecteurs_recherche as LEC
     root, rundir = Path(root), Path(rundir)
     (rundir / "catalogue").mkdir(parents=True, exist_ok=True)
     (rundir / "results").mkdir(parents=True, exist_ok=True)
@@ -266,7 +266,7 @@ def cataloguer_complet(
                     continue
                 # anti self-ingestion : ne jamais cataloguer les SORTIES du labo (ses propres runs) comme des
                 # sources de recherche -> sinon le corpus grossit tout seul a chaque cycle. Les ledgers/logs
-                # utiles restent lus par logs_18h ; les donnees marche vivent dans runtime/data.
+                # utiles restent lus par logs_recherche ; les donnees marche vivent dans runtime/data.
                 if ("continuous" in p.parts) or any("overnight" in part for part in p.parts):
                     continue
                 candidats.append(p)

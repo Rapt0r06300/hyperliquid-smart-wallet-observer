@@ -25,6 +25,7 @@ observation : on n'invente pas d'avance. PAPER ; aucun ordre ; aucun réseau.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -89,10 +90,8 @@ def _ecrire_atomique(chemin: Path, contenu: Any) -> None:
     except BaseException:
         # Une interruption avant os.replace laisse l'ancien état intact et ne
         # doit pas accumuler de fichiers temporaires à chaque reprise.
-        try:
+        with contextlib.suppress(FileNotFoundError):   # déjà parti : rien à nettoyer (pas une panne)
             os.unlink(nom_temporaire)
-        except FileNotFoundError:
-            pass
         raise
 
 

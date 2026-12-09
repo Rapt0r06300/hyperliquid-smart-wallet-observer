@@ -15,7 +15,7 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "tools"))
 sys.path.insert(0, str(RACINE / "src"))
 
-import pipeline_18h as PL                     # noqa: E402
+import pipeline_recherche as PL                     # noqa: E402
 import recherche_continue as RC               # noqa: E402
 import canonical_store as CS                  # noqa: E402
 import jobs_continue as JOBS                  # noqa: E402

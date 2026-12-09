@@ -10,15 +10,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import config_18h as CFG            # noqa: E402
-import securite_18h as SEC          # noqa: E402
-import catalogue_archives_18h as CAT  # noqa: E402
-import validation_18h as V18        # noqa: E402
-import recherche_18h_mecanismes as MEC  # noqa: E402
-import replay_18h as RPL            # noqa: E402
-import registre_18h as REG          # noqa: E402
-import recherche_18h as ORCH        # noqa: E402
-import rapport_18h as RAP           # noqa: E402
+import config_recherche as CFG            # noqa: E402
+import securite_recherche as SEC          # noqa: E402
+import catalogue_archives_recherche as CAT  # noqa: E402
+import validation_recherche as V18        # noqa: E402
+import recherche_mecanismes as MEC  # noqa: E402
+import replay_recherche as RPL            # noqa: E402
+import registre_recherche as REG          # noqa: E402
+import recherche_mission_bornee as ORCH        # noqa: E402
+import rapport_recherche as RAP           # noqa: E402
 
 
 # ── sécurité ──
@@ -26,8 +26,8 @@ def test_zero_execution_reelle_dans_le_code_18h():
     # strict sur la CHAÎNE 18 h (mes fichiers) : 0 signature/clé/ordre/écriture réseau/seed
     root = Path(__file__).resolve().parents[1]
     findings = []
-    for nom in ("config_18h", "securite_18h", "catalogue_archives_18h", "validation_18h",
-                "recherche_18h_mecanismes", "replay_18h", "registre_18h", "recherche_18h", "rapport_18h"):
+    for nom in ("config_recherche", "securite_recherche", "catalogue_archives_recherche", "validation_recherche",
+                "recherche_mecanismes", "replay_recherche", "registre_recherche", "recherche_mission_bornee", "rapport_recherche"):
         findings += SEC.scanner_fichier(root / "tools" / (nom + ".py"))
     dangereux = [f for f in findings if f["categorie"] in ("SIGNATURE", "CLE_PRIVEE", "ORDRE", "APPEL_RESEAU_ECRITURE", "SEED")]
     assert dangereux == [], dangereux
@@ -218,7 +218,7 @@ def test_preservation_14h_intacte():
     root = Path(__file__).resolve().parents[1]
     assert (root / "tools" / "launchers" / "LANCER-RECHERCHE-14H.cmd").exists()
     assert (root / "tools" / "recherche_14h.py").exists()
-    txt = (root / "tools" / "recherche_18h.py").read_text(encoding="utf-8")
+    txt = (root / "tools" / "recherche_mission_bornee.py").read_text(encoding="utf-8")
     assert "overnight_18h" in txt and "overnight_14h" not in txt
 
 
@@ -228,14 +228,14 @@ def test_finalize_ecrit_rapport_et_manifeste(tmp_path, monkeypatch):
     ORCH.demarrer(tmp_path, exiger_flux=False)
     fin = ORCH.finaliser(tmp_path)
     assert fin["finalisation"] in ("OK", "FINALIZATION_PARTIAL")
-    assert (tmp_path / "RAPPORT-RECHERCHE-18H.md").exists()
+    assert (tmp_path / "RAPPORT-RECHERCHE.md").exists()
     rd = tmp_path / ORCH.RUN_ROOT_REL
     manifs = list(rd.rglob("SHA256_MANIFEST_FINAL.json"))
     assert manifs and "code_sha" in json.loads(manifs[0].read_text())
 
 
 # ═══════════════ LOT18H-WIRING : la boucle produit un VRAI travail ═══════════════
-import pipeline_18h as PL  # noqa: E402
+import pipeline_recherche as PL  # noqa: E402
 
 
 def _run(tmp_path, monkeypatch):
@@ -265,7 +265,7 @@ def test_loop_executes_trials_not_only_heartbeat(tmp_path, monkeypatch):
     ORCH._active_path(tmp_path).write_text(json.dumps(ident))
     (rd / "run_identity.json").write_text(json.dumps(ident))
     ORCH.boucle(tmp_path, intervalle_s=0.0, max_cycles=1)
-    import registre_18h as REG
+    import registre_recherche as REG
     c = REG.compter(rd)
     hb = json.loads((rd / "logs" / "heartbeat.json").read_text())
     assert c["preregistres"] > 0 and c["resultats"] > 0, "la boucle DOIT produire des trials, pas qu'un heartbeat"
@@ -280,15 +280,18 @@ def test_discovery_calls_fast_screen_and_survivors_call_exact_replay(tmp_path):
 
 
 def test_subsecond_horizons_are_distinct():
+    # 8/12/2026 : le moteur d'exécution (durci le 6/12) rend NON MESURABLE une entrée preneuse sans profondeur de
+    # carnet (ENTRY_DEPTH_MISSING) ; l'épisode porte donc le carnet que ce test supposait implicitement.
     ep = {"bid": 99.9, "ask": 100.1, "fwd_mid": {250: 100.5, 1000: 100.05},
-          "fees_bps": 1, "slippage_bps": 0.5}
+          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]], "fees_bps": 1, "slippage_bps": 0.5}
     r250 = PL.moteur_exact(ep, sens=1, horizon_ms=250)
     r1000 = PL.moteur_exact(ep, sens=1, horizon_ms=1000)
     assert r250["net_bps"] != r1000["net_bps"]      # 250 ms ≠ 1 s (prix forward distincts)
 
 
 def test_maker_model_changes_actual_fills():
-    ep = {"bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5}, "queue_devant_sz": 1000, "vol_traversant_sz": 200}
+    ep = {"bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5}, "queue_devant_sz": 1000, "vol_traversant_sz": 200,
+          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]]}   # 8/12 : carnet d'entrée exigé (ENTRY_DEPTH_MISSING)
     taker = PL.moteur_exact(ep, sens=1, horizon_ms=1000, modele_exec="taker")
     maker = PL.moteur_exact(ep, sens=1, horizon_ms=1000, modele_exec="maker_risk_averse")
     assert taker["fill"] == 1.0 and maker["statut"] == "NO_FILL"   # file devant > flux -> pas servi
@@ -306,7 +309,7 @@ def test_placebo_recomputes_prices_and_costs(tmp_path):
 
 
 def test_single_terminal_result_per_trial_and_retry_not_in_dsr(tmp_path):
-    import registre_18h as REG
+    import registre_recherche as REG
     e = REG.preenregistrer(tmp_path, {"family": "OFI", "variant": "v", "params": {"h": 1}})
     tid = e["trial_id"]
     REG.enregistrer_resultat(tmp_path, tid, {"sharpe": 0.5, "verdict": "OK"})
@@ -338,7 +341,7 @@ def test_report_contains_non_empty_horizon_matrix_and_manifest(tmp_path, monkeyp
     rd = _run(tmp_path, monkeypatch)
     PL.executer_pipeline_complet(tmp_path, rd, PL.corpus_fixtures(), code_sha="t")
     fin = ORCH.finaliser(tmp_path)
-    md = (tmp_path / "RAPPORT-RECHERCHE-18H.md").read_text(encoding="utf-8")
+    md = (tmp_path / "RAPPORT-RECHERCHE.md").read_text(encoding="utf-8")
     assert "Matrice par horizon (ms)" in md and "Holdout" in md
     man = json.loads(list((tmp_path / ORCH.RUN_ROOT_REL).rglob("SHA256_MANIFEST_FINAL.json"))[0].read_text())
     assert man["contient_rapport"] and any("RAPPORT" in k for k in man["fichiers"])
@@ -347,7 +350,7 @@ def test_report_contains_non_empty_horizon_matrix_and_manifest(tmp_path, monkeyp
 
 def test_finalize_partial_if_report_fails(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch)
-    import rapport_18h as RAP
+    import rapport_recherche as RAP
     monkeypatch.setattr(RAP, "construire_rapport", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     fin = ORCH.finaliser(tmp_path)
     assert fin["finalisation"] == "FINALIZATION_PARTIAL"   # l'erreur n'est PAS masquée par OK

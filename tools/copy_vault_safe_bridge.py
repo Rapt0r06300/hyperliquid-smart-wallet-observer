@@ -93,6 +93,11 @@ def _read_json_with_digest(path: Path) -> tuple[dict[str, Any], str]:
     return result, hashlib.sha256(raw).hexdigest()
 
 
+def _sans_version_du_code(fiche: dict[str, Any]) -> dict[str, Any]:
+    """La fiche d'origine sans la version du code qui l'a écrite : ce qui décrit les DONNÉES."""
+    return {k: v for k, v in fiche.items() if k != "git_sha"}
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise SafeBridgeError(f"missing or symlinked evidence: {path}")
@@ -1108,8 +1113,11 @@ def build_safe_copy_workspace(
         if final.exists():
             existing = _read_json(final / "runtime" / "reports" / "datasets" / "SELECTION_PROVENANCE.json")
             decision_output = final / decisions["path"]
+            # 7/12/2026 — AlinaSync code 6 (« inconsistent ») : le dossier porte le nom des DONNÉES choisies, mais la
+            # fiche contenait aussi la version du code ; catalogue inchangé + un nouveau commit = refus (21, 22, 23/11,
+            # 7/12). Tout le reste est comparé comme avant, et chaque fichier produit doit être identique à l'octet.
             if (
-                existing != provenance
+                _sans_version_du_code(existing) != _sans_version_du_code(provenance)
                 or any(_digest(final / row["path"]) != row["sha256"] for row in outputs.values())
                 or _digest(decision_output) != decisions["sha256"]
             ):

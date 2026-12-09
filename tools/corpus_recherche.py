@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import lecteurs_18h as LEC  # noqa: E402
+import lecteurs_recherche as LEC  # noqa: E402
 
 HORIZONS_MS = (100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000, 30000, 60000,
                120000, 300000, 900000, 1800000, 3600000)
@@ -155,11 +155,14 @@ def construire(
                 cs["utilises"] += 1
                 if typ == "BBO":
                     b, a = _num(d, "bid", "hl_bid"), _num(d, "ask", "hl_ask")
+                    # 8/12/2026 : les VRAIES tailles du meilleur niveau (nos lignes BBO les portent) ; absentes = None
+                    bs, az = _num(d, "bid_sz", "hl_bid_sz"), _num(d, "ask_sz", "hl_ask_sz")
                     ts = prov["recv_ts"] or prov["exchange_ts"]
                     if b and a and a > b > 0 and ts is not None:
                         c = prov["coin"] or "?"
                         bbo_par_coin.setdefault(c, []).append(
-                            (float(ts) / (1e6 if ts > 1e14 else 1.0), b, a, prov)
+                            (float(ts) / (1e6 if ts > 1e14 else 1.0), b, a, prov,
+                             bs if bs and bs > 0 else None, az if az and az > 0 else None)
                         )
                 if len(lineage_seeds) < 50:
                     lineage_seeds.append(prov)
@@ -208,9 +211,9 @@ def _episodes_depuis_bbo(bbo_par_coin: dict, *, progress_callback=None, stop_eve
         if stop_event is not None and stop_event.is_set():
             break
         ticks.sort(key=lambda x: x[0])
-        mids = [(ts, (b + a) / 2.0, b, a, prov) for ts, b, a, prov in ticks]
+        mids = [(ts, (b + a) / 2.0, b, a, prov, bs, az) for ts, b, a, prov, bs, az in ticks]
         timestamps = [ligne[0] for ligne in mids]
-        for i, (ts, mid, bid, ask, prov) in enumerate(mids):
+        for i, (ts, mid, bid, ask, prov, bid_sz, ask_sz) in enumerate(mids):
             if stop_event is not None and stop_event.is_set():
                 break
             faits += 1
@@ -224,11 +227,21 @@ def _episodes_depuis_bbo(bbo_par_coin: dict, *, progress_callback=None, stop_eve
             if not fwd or mid <= 0:
                 continue
             spread = (ask - bid) / mid
-            eps.append({"coin": coin, "regime": ("vol" if spread > 0.0006 else "calme"), "ts_ms": ts,
-                        "bid": bid, "ask": ask, "bid_sz": 3000.0, "ask_sz": 3000.0,
-                        "queue_devant_sz": 200.0, "vol_traversant_sz": 600.0,
-                        "fees_bps": 1.5, "slippage_bps": 0.8, "impact_bps": 0.2, "latence_bps": 0.3,
-                        "fwd_mid": fwd, "fwd_bid": fwd_b, "fwd_ask": fwd_a, "provenance": prov})
+            # 8/12/2026 (« aucune donnée inventée ») : avant, bid_sz/ask_sz = 3000, file 200 et flux 600 INVENTÉS ; le
+            # moteur d'exécution (durci le 6/12) refuse une profondeur complétée par hypothèse, donc TOUTE entrée
+            # preneuse était non mesurable. Désormais : la profondeur est le meilleur niveau OBSERVÉ avec sa vraie
+            # taille ; sans taille, pas de profondeur (non mesurable, dit) ; file et flux inconnus = None (le modèle
+            # « faiseur » prudent ne remplit alors rien).
+            episode = {"coin": coin, "regime": ("vol" if spread > 0.0006 else "calme"), "ts_ms": ts,
+                       "bid": bid, "ask": ask, "bid_sz": bid_sz, "ask_sz": ask_sz,
+                       "queue_devant_sz": None, "vol_traversant_sz": None,
+                       "fees_bps": 1.5, "slippage_bps": 0.8, "impact_bps": 0.2, "latence_bps": 0.3,
+                       "fwd_mid": fwd, "fwd_bid": fwd_b, "fwd_ask": fwd_a, "provenance": prov}
+            if ask_sz:
+                episode["asks"] = [[ask, ask_sz]]
+            if bid_sz:
+                episode["bids"] = [[bid, bid_sz]]
+            eps.append(episode)
             maintenant = time.monotonic()
             if maintenant - dernier_affichage >= 0.5:
                 _publier_progression(

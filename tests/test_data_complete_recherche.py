@@ -14,18 +14,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import lecteurs_18h as LEC          # noqa: E402
-import catalogue_archives_18h as CAT  # noqa: E402
-import corpus_18h as COR            # noqa: E402
-import logs_18h as LOGS             # noqa: E402
-import lineage_18h as LIN           # noqa: E402
-import pipeline_18h as PL           # noqa: E402
+import lecteurs_recherche as LEC          # noqa: E402
+import catalogue_archives_recherche as CAT  # noqa: E402
+import corpus_recherche as COR            # noqa: E402
+import logs_recherche as LOGS             # noqa: E402
+import lineage_recherche as LIN           # noqa: E402
+import pipeline_recherche as PL           # noqa: E402
 
 
 def _bbo(coin, ts, mid, snap=False):
     sp = mid * 0.0006
+    # 8/12/2026 : comme nos vraies lignes BBO, la fixture porte les tailles du meilleur niveau (le corpus n'en invente
+    # plus : sans elles, aucune entrée preneuse n'est mesurable).
     return {"venue": "HL", "coin": coin, "ts_wall_ms": ts, "exchange_ts": ts - 5,
-            "bid": mid - sp / 2, "ask": mid + sp / 2, "isSnapshot": snap, "reconnect_id": 1}
+            "bid": mid - sp / 2, "ask": mid + sp / 2, "bid_sz": 2.0, "ask_sz": 2.0,
+            "isSnapshot": snap, "reconnect_id": 1}
 
 
 def _fixtures(root: Path):
@@ -111,7 +114,7 @@ def test_corpus_dedup_selon_source(tmp_path):
 
 
 def test_e2e_donnees_completes_toutes_sources_vers_rapport(tmp_path, monkeypatch):
-    import recherche_18h as ORCH
+    import recherche_mission_bornee as ORCH
     _fixtures(tmp_path)
     monkeypatch.setattr(ORCH, "RACINE", tmp_path)
     rd = Path(ORCH.demarrer(tmp_path, exiger_flux=False)["rundir"])
@@ -131,5 +134,5 @@ def test_e2e_donnees_completes_toutes_sources_vers_rapport(tmp_path, monkeypatch
     assert lignee and any(x.get("statut") == "AUDITABLE" for x in lignee)
     # rapport contient la section d'utilisation des données
     fin = ORCH.finaliser(tmp_path)
-    md = (tmp_path / "RAPPORT-RECHERCHE-18H.md").read_text(encoding="utf-8")
+    md = (tmp_path / "RAPPORT-RECHERCHE.md").read_text(encoding="utf-8")
     assert "UTILISATION DE TOUTES LES DONNÉES" in md and "Sources : détectées" in md

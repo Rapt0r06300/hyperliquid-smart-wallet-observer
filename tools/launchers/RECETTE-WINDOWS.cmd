@@ -32,7 +32,7 @@ pause
 
 echo.
 echo [3/9] SUITE DE TESTS non-Windows (doit etre 100%% verte)
-python -m pytest -q tests\test_labo_continu_absolute.py tests\test_labo_continu_fix.py tests\test_labo_continu_prod_truth.py tests\test_labo_continu_ultimate.py tests\test_labo_continu_final.py tests\test_data_complete_18h.py
+python -m pytest -q tests\test_labo_continu_absolute.py tests\test_labo_continu_fix.py tests\test_labo_continu_prod_truth.py tests\test_labo_continu_ultimate.py tests\test_labo_continu_final.py tests\test_data_complete_recherche.py
 pause
 
 echo.

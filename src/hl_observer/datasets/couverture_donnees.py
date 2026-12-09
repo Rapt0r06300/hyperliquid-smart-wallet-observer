@@ -222,6 +222,17 @@ FLUX: tuple[Flux, ...] = (
     Flux("copy_vault_comptant_bbo_lane.jsonl", DATA, "tools/collecter_market_lane.py --comptant",
          "cotations (meilleurs prix acheteur/vendeur) du COMPTANT en direct", "bbo_comptant", DISPONIBLE,
          "portage couvert : écart acheteur/vendeur et ordres posés de la jambe comptant"),
+    # 8/12/2026 — « Répare tout » : les TWAP étaient des données SANS FAMILLE (sous-dossier jamais visité par le scelleur).
+    Flux("twap_historique.jsonl", f"{LAB}/twap", "tools/collecter_twap.py",
+         "statuts des TWAP des comptes suivis (twapHistory : activé, fini, interrompu…), collecte unique du 29/11 ; "
+         "le collecteur relit ce fichier, il est scellé SUR PLACE", "twap", DISPONIBLE,
+         "aucun calcul ne le lit encore (exclu du rejeu avec motif : copy_vault_tier_local.FAMILLES_EXCLUES_DU_REPLAY)"),
+    # 8/12/2026 — « on invente pas on rattrape ! » : positions des fenêtres sans photo, rattrapées depuis les fills avec
+    # double preuve (chaîne startPosition + photos observées avant et après), dans leur PROPRE famille.
+    Flux("rattrapage_positions.jsonl", DATA, "tools/rattraper_positions.py",
+         "positions des vaults RATTRAPÉES depuis les fills de la source (taille seulement, aucune heure de réception)",
+         "position_rattrapee", DISPONIBLE,
+         "pas encore lue : l'étude de réplication lente doit joindre positions observées + rattrapées (dites telles)"),
     Flux("externe_ironflow_candles_1h.jsonl", HISTORY, "tools/coffre_donnees_externes.py",
          "bougies 1 h (Ironflow), heures absentes de notre coffre", "candle", DISPONIBLE,
          f"{LABO_PRINCIPAL} (signal de contexte compté À PART : signaux_externes_par_famille)"),
@@ -273,6 +284,9 @@ EQUIVALENT_SAFE: dict[str, tuple[str, ...]] = {
     "candle_comptant": (),                 # 4/12/2026 : rattrapé sur ce PC seulement, aucune contrepartie cloud
     "trades_comptant": (),                 # 4/12/2026 : enregistré sur ce PC seulement
     "bbo_comptant": (),
+    "twap": (),                            # 8/12/2026 : collecté sur ce PC seulement
+    "spot_ctx": (),                        # 8/12/2026 : reconnu par son contenu (tools/collecter_spot_ctx.py), ce PC seul
+    "position_rattrapee": (),              # 8/12/2026 : rattrapée sur ce PC depuis les fills, aucune contrepartie cloud
     "trades_marche": ("trades",),
     "micro_bbo": ("bbo",),
     "micro_l2": ("l2Book",),

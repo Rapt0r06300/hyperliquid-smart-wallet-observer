@@ -121,7 +121,7 @@ IGNORER = ("continuous", "heartbeats", "overnight_18h", "overnight_14h", "overni
 def scanner_nouveautes(root: Path, rundir: Path, *, dossiers=DOSSIERS_INGESTION, max_events_par_source: int = 100_000) -> dict:
     """Parcourt les sources JSONL et n'extrait que les NOUVEAUX événements par source (offsets). Rend
     {new_events, par_source, n_new, sources_avec_nouveaute}. Les non-JSONL sont suivis par identité (sha/taille)."""
-    import catalogue_archives_18h as CAT
+    import catalogue_archives_recherche as CAT
     root = Path(root)
     new_events, par_source, avec = [], {}, 0
     snap = _charger(rundir)                   # snapshot pour LIRE les sig d'identité précédents

@@ -1,6 +1,6 @@
 """LABORATOIRE DE RECHERCHE CONTINU (Flo 26/07). PLUS de limite de durée : démarre au CMD, travaille en
 cycles sans cesse, affiche tout en direct, et ne produit le rapport final Markdown QUE sur Ctrl+C (ou
-`stop <run_id>`). ADDITIF : ne casse NI le mode 14 h NI le mode 18 h. Réutilise entièrement pipeline_18h
+`stop <run_id>`). ADDITIF : ne casse NI le mode 14 h NI le mode 18 h. Réutilise entièrement pipeline_recherche
 (catalogue complet, lecteurs, corpus, dédup, accounting, FAST_SCREEN, EXACT_REPLAY, validation, holdout,
 forward paper, logs, lineage, PnL/ROI). Écrit UNIQUEMENT sous runtime/research_lab/continuous/<run_id>/.
 
@@ -33,9 +33,9 @@ sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
 from hl_observer.research_parallel import isolation as ISO  # noqa: E402
-import config_18h as CFG  # noqa: E402
+import config_recherche as CFG  # noqa: E402
 import resource_policy as RES  # noqa: E402
-import securite_18h as SEC  # noqa: E402
+import securite_recherche as SEC  # noqa: E402
 
 RUN_ROOT_REL = ISO.LAB_REL / "continuous"
 CYCLE_PHASES = ("INGESTION", "NORMALISATION", "INDEXATION", "DISCOVERY", "FAST_SCREEN", "EXACT_REPLAY",
@@ -197,7 +197,7 @@ def _identite_active(root: Path) -> dict | None:
 def _code_sha() -> str:
     h = hashlib.sha256()
     for p in sorted((RACINE / "tools").glob("*.py")):
-        if "18h" in p.name or "continue" in p.name:
+        if "recherche" in p.name or "continue" in p.name or "18h" in p.name:
             h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
@@ -266,7 +266,7 @@ def _curseurs(rundir: Path) -> dict:
 def _maj_curseurs_et_nouveaute(root: Path, rundir: Path) -> tuple[bool, dict]:
     """COMPAT (mode continu précédent) : détecte une nouveauté grossière (taille des sources) et met à jour un
     curseur séparé. Le cycle réel utilise désormais les curseurs PRÉCIS par offset (voir _scanner_nouveautes)."""
-    import catalogue_archives_18h as CAT
+    import catalogue_archives_recherche as CAT
     cur = _curseurs(rundir)
     nouveaute = False
     apercu = CAT.apercu_rapide(root)
@@ -418,7 +418,7 @@ def executer_cycle(root: Path, rundir: Path, *, cycle: int, code_sha: str,
     données (curseurs), génère des variantes NOUVELLES (scheduler → jamais de cycle vide), teste les
     familles élargies (prédicat honnête) sur les fenêtres impactées, enregistre les champions, ne
     double-compte pas. Rend le résumé du cycle."""
-    import pipeline_18h as PL
+    import pipeline_recherche as PL
     import familles_continue as FAM
     import curseurs_continue as CUR
     try:
@@ -475,7 +475,7 @@ def executer_cycle(root: Path, rundir: Path, *, cycle: int, code_sha: str,
     (camp_dir / "campaign.json").write_text(json.dumps({
         "campaign_id": camp_id, "cycle": cycle, "data_cutoff_ms": int(t0 * 1000), "code_sha": code_sha,
         "config_hash": hashlib.sha256(json.dumps(CYCLE_PHASES).encode()).hexdigest()[:12],
-        "criteres": __import__("validation_18h").SEUILS, "n_new_events": scan["n_new"],
+        "criteres": __import__("validation_recherche").SEUILS, "n_new_events": scan["n_new"],
         "sources_avec_nouveaute": scan["sources_avec_nouveaute"], "affected_windows": fen,
         "n_variantes_nouvelles": len(variantes), "files_consommees": plan["files_consommees"],
         "read_only": True, "real_execution": False}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -564,7 +564,7 @@ def _corpus_reel_du_run(rundir: Path):
     """Corpus RÉEL du run (FX-3) : épisodes historiques (historique/episodes.jsonl) + épisodes live MÛRIS et
     consommés (canonical/ready.jsonl, FWD_BOOK). Fixtures SEULEMENT en dernier repli, et alors marqué SYNTHÉTIQUE
     pour que ses résultats n'entrent JAMAIS dans les compteurs réels du dashboard. Rend (corpus, source)."""
-    import pipeline_18h as PL
+    import pipeline_recherche as PL
     rundir = Path(rundir)
     corp = []
     hist = rundir / "historique" / "episodes.jsonl"
@@ -594,7 +594,7 @@ def _travail_de_fond(rundir: Path, camp_dir: Path) -> dict:
     revalidation/analyse rejets) sur le corpus RÉEL du run et les champions. Jamais d'idle. Défensif."""
     try:
         import jobs_continue as JOBS
-        import pipeline_18h as PL
+        import pipeline_recherche as PL
         import familles_continue as FAM
         import champions_continue as CH
         corp, _corp_source = _corpus_reel_du_run(rundir)       # FX-3 : corpus réel (historique + live mûri)
@@ -629,7 +629,7 @@ def _outils_recherche(rundir: Path, camp_dir: Path) -> dict:
     d'une évaluation promouvable), écrit leur tableau d'état. Défensif."""
     try:
         import outils_recherche as OUT
-        import pipeline_18h as PL
+        import pipeline_recherche as PL
         import statistics
         corp, corp_source = _corpus_reel_du_run(rundir)        # FX-3 : corpus RÉEL du run, plus de fixtures en prod
         def _eval(params, budget: float = 1.0):
@@ -869,7 +869,7 @@ def _suivi_candidats_live(rundir: Path, prets_live: list) -> dict:
     try:
         import registre_candidats_live as RCL
         import champions_continue as CH
-        import pipeline_18h as PL
+        import pipeline_recherche as PL
         import portefeuille_global as PG
         import forward_portefeuille as FPF
         import moteur_execution_prod as MEP
@@ -1041,7 +1041,7 @@ def _checkpoint(rundir: Path, cycle: int, camp_id: str) -> None:
 def construire_etat(root: Path, rundir: Path, ident: dict, *, cycle: int, phase: str,
                     tache_t0: float, cycle_t0: float) -> dict:
     """Agrège les compteurs RÉELS depuis les campagnes/ledgers/fichiers pour le dashboard + LIVE-RESEARCH-STATE."""
-    import registre_18h as REG
+    import registre_recherche as REG
     tot = {"preregistres": 0, "resultats": 0, "fast_screen": 0, "exact_replays": 0, "survivants": 0,
            "forward_events": 0, "n_pass": 0, "sources_detectees": 0, "sources_utilisees": 0, "events_utilises": 0,
            "combinaisons_preparees": 0}
@@ -2098,7 +2098,7 @@ def finaliser(root: Path, *, partial: bool = False, raison: str = "ctrl-c") -> d
         _prov = {}
         try:
             import cablage_idees as CAB
-            _prov = CAB.manifeste(RACINE, rundir, config_economique={"seuils": __import__("validation_18h").SEUILS})
+            _prov = CAB.manifeste(RACINE, rundir, config_economique={"seuils": __import__("validation_recherche").SEUILS})
         except Exception:  # noqa: BLE001
             _prov = {}
         _ecrire_atomique(

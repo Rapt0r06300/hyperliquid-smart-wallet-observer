@@ -1,4 +1,9 @@
-"""ORCHESTRATEUR du labo de recherche AUTONOME 18 h (Flo 26/07).
+"""⚠ PÉRIMÉ (8/12/2026) — remplacé par la recherche CONTINUE (`tools/recherche_continue.py`,
+`tools/launchers/LANCER-RECHERCHE-CONTINUE.cmd`) : Florent veut une recherche sans limite de durée, qui améliore
+sans cesse les stratégies (« recherche tout court »). Gardé (rien n'est supprimé) ; son pipeline et ses modules
+sont ceux de la recherche continue, renommés sans « 18h ».
+
+ORCHESTRATEUR de l'ancienne mission de recherche AUTONOME de 18 h (Flo 26/07).
 
 Chaîne NOUVELLE et ISOLÉE (n'altère JAMAIS le 14 h ni ses hashes). Écrit uniquement sous
 runtime/research_lab/overnight_18h/<run_id>/. Réutilise l'infra testée : isolation, validation (DSR/PBO/WF),
@@ -30,8 +35,8 @@ sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
 from hl_observer.research_parallel import isolation as ISO  # noqa: E402
-import config_18h as CFG  # noqa: E402
-import securite_18h as SEC  # noqa: E402
+import config_recherche as CFG  # noqa: E402
+import securite_recherche as SEC  # noqa: E402
 
 RUN_ROOT_REL = ISO.LAB_REL / "overnight_18h"
 DUREE_TOTALE_S = 18 * 3600
@@ -94,7 +99,7 @@ def dry_run(root: Path) -> dict:
     rap["ressources"] = CFG.limites(str(root))
     # aperçu catalogue RAPIDE (comptage borné, sans SHA ni parse profond, n'écrit rien)
     try:
-        import catalogue_archives_18h as CAT
+        import catalogue_archives_recherche as CAT
         rap["catalogue_apercu"] = CAT.apercu_rapide(root)
     except Exception as e:  # noqa: BLE001
         rap["catalogue_apercu"] = {"erreur": str(e)[:160]}
@@ -173,8 +178,8 @@ def demarrer(root: Path, *, exiger_flux: bool = True) -> dict:
     _active_path(root).write_text(json.dumps(ident, ensure_ascii=False, indent=1), encoding="utf-8")
     # catalogue réel + partitions scellées
     try:
-        import catalogue_archives_18h as CAT
-        import validation_18h as V18
+        import catalogue_archives_recherche as CAT
+        import validation_recherche as V18
         resume = CAT.cataloguer(root, rundir)
         # bornes temporelles à partir des sources parsées
         ts_min = min((e for e in _cat_ts(rundir, "min")), default=t0 * 1000 - DUREE_TOTALE_S * 1000)
@@ -310,13 +315,13 @@ def finaliser(root: Path) -> dict:
     # ORDRE P10 : 1) résultats déjà écrits par le pipeline ; 2) RAPPORT ; 3) sécurité ; 4) hashes ; 5) MANIFESTE EN DERNIER.
     etat = "OK"
     try:
-        import rapport_18h as RAP
+        import rapport_recherche as RAP
         md = RAP.construire_rapport(rundir, manifeste=None)   # le manifeste final n'existe pas encore (écrit en dernier)
     except Exception as e:  # noqa: BLE001 — une erreur de rapport n'est PAS masquée par 'OK'
-        md = "# RAPPORT-RECHERCHE-18H\n\n(rapport PARTIEL — erreur : %s)\n\nSécurité : 0 ordre réel.\n" % (str(e)[:160])
+        md = "# RAPPORT-RECHERCHE\n\n(rapport PARTIEL — erreur : %s)\n\nSécurité : 0 ordre réel.\n" % (str(e)[:160])
         etat = "FINALIZATION_PARTIAL"
-    (root / "RAPPORT-RECHERCHE-18H.md").write_text(md, encoding="utf-8")
-    (rundir / ("RAPPORT-RECHERCHE-18H_%s.md" % ident.get("run_id", "run"))).write_text(md, encoding="utf-8")
+    (root / "RAPPORT-RECHERCHE.md").write_text(md, encoding="utf-8")
+    (rundir / ("RAPPORT-RECHERCHE_%s.md" % ident.get("run_id", "run"))).write_text(md, encoding="utf-8")
     sec = SEC.auditer(root)                                   # re-scan sécurité à la finalisation
     if not sec["securise"]:
         etat = "FINALIZATION_FAILED"
@@ -325,8 +330,8 @@ def finaliser(root: Path) -> dict:
     for f in sorted(rundir.rglob("*")):
         if f.is_file() and f.name != "SHA256_MANIFEST_FINAL.json":
             manifeste[str(f.relative_to(rundir))] = {"sha256": _sha256(f), "octets": f.stat().st_size}
-    manifeste["__RAPPORT_RACINE__/RAPPORT-RECHERCHE-18H.md"] = {
-        "sha256": _sha256(root / "RAPPORT-RECHERCHE-18H.md"), "octets": (root / "RAPPORT-RECHERCHE-18H.md").stat().st_size}
+    manifeste["__RAPPORT_RACINE__/RAPPORT-RECHERCHE.md"] = {
+        "sha256": _sha256(root / "RAPPORT-RECHERCHE.md"), "octets": (root / "RAPPORT-RECHERCHE.md").stat().st_size}
     (rundir / "manifeste" / "SHA256_MANIFEST_FINAL.json").write_text(
         json.dumps({"etat": etat, "code_sha": _code_sha(), "securise": sec["securise"],
                     "contient_rapport": True, "fichiers": manifeste}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -335,7 +340,7 @@ def finaliser(root: Path) -> dict:
     except OSError:
         pass
     return {"finalisation": etat, "fichiers_scelles": len(manifeste), "securise": sec["securise"],
-            "rapport": str(root / "RAPPORT-RECHERCHE-18H.md")}
+            "rapport": str(root / "RAPPORT-RECHERCHE.md")}
 
 
 def _sha256(p: Path) -> str:
@@ -406,7 +411,7 @@ def loop_lock_actif(rundir: Path) -> bool:
 
 
 def _corpus_pour_run(root: Path):
-    import pipeline_18h as PL
+    import pipeline_recherche as PL
     return PL.corpus_depuis_archives(root)
 
 
@@ -414,14 +419,14 @@ def _executer_travail(root: Path, ident: dict, rundir: Path) -> dict:
     """Exécute le PIPELINE RÉEL sur TOUTES les données (LOT18H-DATA-COMPLETE) : catalogue complet → corpus
     canonique consommé → discovery→freeze→validation→holdout→forward→reconcile → logs → lignée → CSVs.
     Idempotent : ne relance pas si pipeline_resume.json existe déjà."""
-    import pipeline_18h as PL
+    import pipeline_recherche as PL
     if (rundir / "resultats" / "pipeline_resume.json").exists():
         return json.loads((rundir / "resultats" / "pipeline_resume.json").read_text(encoding="utf-8"))
     return PL.executer_pipeline_donnees_completes(root, rundir, code_sha=ident.get("code_sha", "?"))
 
 
 def _compteurs(rundir: Path) -> dict:
-    import registre_18h as REG
+    import registre_recherche as REG
     c = REG.compter(rundir)
     resume = {}
     try:

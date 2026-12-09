@@ -12,7 +12,7 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "tools"))
 sys.path.insert(0, str(RACINE / "src"))
 
-import pipeline_18h as PL             # noqa: E402
+import pipeline_recherche as PL             # noqa: E402
 import moteur_execution_prod as MEP   # noqa: E402
 import metriques_pepites as MP        # noqa: E402
 import recherche_continue as RC       # noqa: E402
@@ -394,7 +394,7 @@ def test_ctrl_c_during_each_phase_produces_report(tmp_path):
 
 
 def test_no_real_execution_surface():
-    import securite_18h as SEC
+    import securite_recherche as SEC
     mods = ("canonical_store", "portefeuille_global", "jobs_continue", "outils_recherche", "dashboard_flow",
             "metriques_pepites", "moteur_execution_prod")
     dangereux = []

@@ -47,7 +47,7 @@ def _disk_libre_gb(chemin: str = ".") -> float:
 
 
 def _envf(cle: str, defaut: float) -> float:
-    v = os.environ.get("HYPERSMART_18H_%s" % cle)
+    v = os.environ.get("HYPERSMART_RECHERCHE_%s" % cle) or os.environ.get("HYPERSMART_18H_%s" % cle)   # ancien nom
     if v is None:
         return float(defaut)
     try:
@@ -57,7 +57,7 @@ def _envf(cle: str, defaut: float) -> float:
 
 
 def limites(chemin: str = ".") -> dict:
-    """Limites effectives (défauts prudents auto ou surcharge env HYPERSMART_18H_*).
+    """Limites effectives (défauts prudents auto ou surcharge env HYPERSMART_RECHERCHE_* ; l'ancien nom HYPERSMART_18H_* est encore lu).
     Défauts : CPU 75 % · RAM = total−4 Go (min 2) · workers = cœurs−1 (min 1, cap 12) · disque libre ≥ 5 Go."""
     ncpu = _cpu_count()
     ram = _ram_gb()

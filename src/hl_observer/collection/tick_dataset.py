@@ -222,6 +222,32 @@ class TickDatasetWriter:
         self._records_since_manifest = 0
         self._first_received_ts_ms: int | None = None
         self._last_received_ts_ms: int | None = None
+        self._reprendre_le_fichier_en_cours()
+
+    def _reprendre_le_fichier_en_cours(self) -> None:
+        """8/12/2026 — un collecteur relancé reprend le fichier en cours resté plein (l'ancien processus a été coupé
+        avant de fermer son morceau) et écrit à sa suite. Le compte et les bornes vivaient seulement EN MÉMOIRE : le
+        manifeste du morceau ne déclarait que les lignes du nouveau processus (mesuré : 33 553 morceaux refusés
+        ``METADATA_INVALID``, de vrais ticks uniques). Ils repartent désormais de ce que contient déjà le fichier."""
+        try:
+            if not self.current_path.is_file() or self.current_path.stat().st_size == 0:
+                return
+            with self.current_path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    try:
+                        record = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    received = record.get("received_ts_ms") if isinstance(record, dict) else None
+                    if type(received) is not int:
+                        continue
+                    self._current_records += 1
+                    self._first_received_ts_ms = (received if self._first_received_ts_ms is None
+                                                  else min(self._first_received_ts_ms, received))
+                    self._last_received_ts_ms = (received if self._last_received_ts_ms is None
+                                                 else max(self._last_received_ts_ms, received))
+        except OSError:
+            return
 
     def append(self, envelope: TickEnvelope) -> int:
         return self.append_batch((envelope,))

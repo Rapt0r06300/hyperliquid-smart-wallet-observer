@@ -976,6 +976,7 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
         import carnets_externes as CE
         import carte_des_trous as CT
         import rattrapage_trous as RT
+        import rattraper_positions as RPOS
         import verifier_fills as VF
 
         try:
@@ -1034,7 +1035,10 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
                    lambda part, arret: VF.executer(Path(root), budget_s=part, limiteur=limiteur, arret=arret)),
                   ("8b. Mouvements de fonds des leaders (vérifiés à la source)",
                    lambda part, arret: VF.executer_ledger(Path(root), budget_s=part, limiteur=limiteur,
-                                                          arret=arret))]],
+                                                          arret=arret)),
+                  # 8/12/2026 (« on invente pas on rattrape ! ») : depuis les fills vérifiés juste avant, double preuve
+                  ("8c. Positions des vaults rattrapées depuis les fills (double preuve)",
+                   lambda part, arret: RPOS.executer(Path(root)))]],
                 max(0.0, budget_s - (time.time() - debut)))
         finally:
             rendre_le_verrou(root)

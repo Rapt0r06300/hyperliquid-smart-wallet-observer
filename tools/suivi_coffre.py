@@ -26,6 +26,9 @@ COUVERTURE = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 PROGRESSION_RATTRAPAGE = Path("runtime") / "data" / "rattrapage_progression.json"
 ETAT_TACHES_RATTRAPAGE = Path("runtime") / "data" / "rattrapage_trous_etat.json"
 PERIME_S = 20.0  # suivi sans battement; l'état du PID verrouillé prime sur cette ancienneté
+#: 7/12/2026 (« Aucun écran ne doit bug ») : processus actif mais rien publié depuis plus longtemps → les anciens
+#: chiffres sont masqués (une partie sans compteur, jamais des chiffres d'avant présentés comme actuels).
+MUET_APRES_S = 120.0
 SORTIE_TACHE_PERIMEE_S = 15.0
 VERROU_CERTIFICATEUR = Path("runtime") / "data" / "coffre_certificateur.lock"
 
@@ -612,7 +615,7 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
     return L
 
 
-def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
+def lignes_couverture(rapport: dict | None, maintenant_ms: float, *, passage_en_cours: bool = False) -> list[str]:
     if not rapport:
         return ["  Couverture des données : rapport absent ou illisible"]
     if rapport.get("schema") != "hypersmart.recensement_donnees.v2":
@@ -647,7 +650,10 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float) -> list[str]:
         sources = fraicheur.get("sources_modifiees")
         sources = sources if isinstance(sources, list) else []
         detail = ", ".join(str(source) for source in sources[:4]) or "source de données"
-        lignes.append(f"  Mise à jour après le scan : {detail} ; relancez le Certificateur manuellement")
+        # 7/12/2026 : pendant un passage, ce conseil était faux — le passage en cours refait le recensement.
+        suite = ("le passage en cours le refait à sa fin" if passage_en_cours
+                 else "relancez le Certificateur manuellement")
+        lignes.append(f"  Mise à jour après le scan : {detail} ; {suite}")
     elif fraicheur_statut != "AUCUN_CHANGEMENT_DETECTE":
         lignes[0] += " — fraîcheur non vérifiée"
     alinasync = rapport.get("alinasync")
@@ -731,12 +737,14 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
            lecture_processus: dict | None = None,
            progression_lot: dict | None = None, couverture: dict | None = None,
            rattrapage_progression: dict | None = None,
-           rattrapage_taches: dict | None = None) -> list[str]:
+           rattrapage_taches: dict | None = None,
+           etape_en_cours: dict | None = None) -> list[str]:
     """Construit les lignes de l'écran — FONCTION PURE (testable).
 
     ``plan`` est PASSE, jamais lu ici : c'est ce qui garde cette fonction testable sans fichier.
     """
     L: list[str] = []
+    passage_en_cours = isinstance(etape_en_cours, dict)
     L.append("=" * 64)
     L.append("  ALINA - SUIVI COFFRE : certification -> coffre (temps reel)")
     L.append("=" * 64)
@@ -755,7 +763,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     if rattrapage_frais:
         L.extend(progression_rattrapage)
         L.extend(progression_taches)
-        L.extend(lignes_couverture(couverture, maintenant_ms))
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
         L.extend(lignes_du_plan(plan))
         L.append("=" * 64)
         L.append("  q = quitter")
@@ -772,7 +780,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         if not progression_rattrapage:
             L.append("  Pour démarrer manuellement : double-cliquer sur Certificateur Coffre Fort.cmd")
         L.append("  " + "-" * 60)
-        L.extend(lignes_couverture(couverture, maintenant_ms))
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
         L.extend(lignes_du_plan(plan))
         L.append("=" * 64)
         return L
@@ -791,6 +799,17 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         and type(statut_ms) is int
         and debut_rattrapage > statut_ms
     )
+    # 7/12/2026 (Florent : « Aucun écran ne doit bug ») : l'étape RÉELLE du Certificateur (processus lancé par sa
+    # console). Une étape qui ne publie rien (quarantaine, preuves, AlinaSync…) commencée APRÈS le dernier état
+    # publié : ces chiffres sont antérieurs, ils sont masqués au lieu d'être montrés comme actuels.
+    etape_vivante = etape_en_cours if isinstance(etape_en_cours, dict) else None
+    depuis_etape = etape_vivante.get("depuis_ms") if etape_vivante else None
+    statut_precede_etape = (
+        etape_vivante is not None and not statut_precede_rattrapage_vivant
+        and etape_vivante.get("script") not in PUBLIENT_LEUR_ETAT
+        and isinstance(depuis_etape, (int, float)) and isinstance(statut_ms, (int, float))
+        and statut_ms < depuis_etape
+    )
     pct_confirme = float(st.get("pct_confirme", st.get("pct", 0.0)) or 0.0)
     pct_estime = st.get("pct_estime")
     pct = float(pct_estime if isinstance(pct_estime, (int, float)) else st.get("pct") or 0.0)
@@ -798,6 +817,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     compression = stage.startswith("COMPRESSION")
     if statut_precede_rattrapage_vivant:
         etat = "RATTRAPAGE EN COURS — le dernier état Certificateur précède cette passe"
+    elif statut_precede_etape:
+        etat = f"EN COURS — étape « {etape_vivante.get('libelle') or etape_vivante.get('script')} »"
     elif termine and certificateur_actif is True:
         etat = "ÉTAPE CERTIFICATION TERMINÉE — processus toujours actif (post-traitement)"
     elif termine:
@@ -812,6 +833,38 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     else:
         etat = "EN COURS"
     L.append(f"  Etat   : {etat}")
+    if etape_vivante is not None and isinstance(depuis_etape, (int, float)):
+        L.append(f"  Étape du Certificateur : {etape_vivante.get('libelle') or etape_vivante.get('script')} — "
+                 f"processus actif depuis {time.strftime('%H:%M', time.localtime(depuis_etape / 1000))} "
+                 f"({_fmt_duree(max(0.0, (maintenant_ms - depuis_etape) / 1000.0))})")
+    muet = (not termine and certificateur_actif is True and age_s > MUET_APRES_S
+            and not statut_precede_rattrapage_vivant and not statut_precede_etape)
+    if muet:
+        L.append(f"  Le processus travaille mais rien publié depuis {_fmt_duree(age_s)} : partie sans compteur.")
+        L.append(f"  Dernier état publié ({stage}) : ancien — pourcentage, volume et ETA masqués.")
+        # ce qui est MESURÉ maintenant sur le processus : la preuve qu'il travaille
+        if lecture_processus and isinstance(lecture_processus.get("read_mo_s"), (int, float)):
+            L.append(f"  Lecture disque ({lecture_processus.get('io_scope', 'certificateur')}) : "
+                     f"{lecture_processus['read_mo_s']:.1f} Mo/s (fenêtre {lecture_processus.get('window_s', 0):.0f}s)")
+        if lecture_processus and isinstance(lecture_processus.get("cpu_percent"), (int, float)):
+            L.append(f"  Activité CPU observée : {lecture_processus['cpu_percent']:.0f}% d'un cœur"
+                     f" (fenêtre {lecture_processus.get('cpu_window_s', 0):.0f}s)")
+        L.append("  " + "-" * 60)
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
+        L.extend(lignes_du_plan(plan))
+        L.append("=" * 64)
+        L.append("  q = quitter")
+        return L
+    if statut_precede_etape:
+        L.append("  Cette étape ne publie pas encore de compteur : son processus est suivi tant qu'il tourne.")
+        L.append(f"  Dernier état publié par le scelleur ({stage}) : antérieur à cette étape — pourcentage, volume "
+                 "et ETA masqués.")
+        L.append("  " + "-" * 60)
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
+        L.extend(lignes_du_plan(plan))
+        L.append("=" * 64)
+        L.append("  q = quitter")
+        return L
     if statut_precede_rattrapage_vivant:
         L.append(f"  Dernier état Certificateur (avant cette passe) : {stage}")
     else:
@@ -824,7 +877,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         L.append("  Certification de cette passe : aucune mesure disponible pour l’instant.")
         L.append("  Ancien pourcentage, volume et ETA masqués pour éviter des chiffres périmés.")
         L.append("  " + "-" * 60)
-        L.extend(lignes_couverture(couverture, maintenant_ms))
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
         L.extend(lignes_du_plan(plan))
         L.append("=" * 64)
         L.append("  q = quitter")
@@ -836,6 +889,20 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         L.append(f"  Inventaire des données : {donnees:,} fichier(s) trouvé(s) parmi "
                  f"{entrees:,} entrées, {dossiers:,} dossier(s)".replace(",", " "))
         L.append("  ETA : calculée après l'inventaire (le total de fichiers est encore inconnu)")
+    elif stage == "VERIFICATION_TICKS":
+        # 7/12/2026 (« L'écran est bug je crois ») : l'étape 3/3 ne publiait rien, l'écran restait figé des heures.
+        faits = int(st.get("ticks_dossiers_faits") or 0)
+        connus = int(st.get("ticks_dossiers_connus") or 0)
+        controles = int(st.get("ticks_controles") or 0)
+        anomalies = int(st.get("ticks_anomalies") or 0)
+        dossier = str(st.get("ticks_dossier") or "")
+        L.append("  Étape 3/3 : vérification en place du magasin de ticks natifs "
+                 "(chaque morceau relu et comparé à son manifeste)")
+        L.append(f"  {faits:,} dossier(s) parcouru(s) sur ~{connus:,} connus ; {controles:,} morceau(x) vérifié(s) "
+                 f"à ce passage ; {anomalies:,} anomalie(s)".replace(",", " "))
+        if dossier:
+            L.append(f"  Dossier en cours : {dossier if len(dossier) <= 88 else '…' + dossier[-87:]}")
+        L.append("  ETA non calculée : le nombre de morceaux à relire n'est connu qu'à la fin du parcours")
     elif stage == "COMPRESSION_SCAN":
         scannes = int(st.get("compression_scannes") or 0)
         candidats = int(st.get("compression_candidats") or 0)
@@ -907,28 +974,31 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         if stage == "CERTIFICATION" and isinstance(pct_fichier, (int, float)):
             L.append(f"  Fichier courant : {barre(pct_fichier, 20)} {float(pct_fichier):4.1f}% "
                      f"({st.get('fichier_phase') or 'phase en cours'})")
-    if n:
-        L.append(f"  Fichiers : {i}/{n}")
-    fich = str(st.get("fichier") or "")
-    if fich and not termine:
-        L.append(f"  En cours : {fich}")
-    of, ot = float(st.get("octets_faits") or 0), float(st.get("octets_total") or 0)
-    if ot and not compression:
-        L.append(f"  Volume source confirmé : {_fmt_volume(of)} / {_fmt_volume(ot)}"
-                 " (fichiers terminés)")
-    octets_estimes = st.get("octets_estimes_faits")
-    if isinstance(octets_estimes, (int, float)) and ot:
-        L.append(f"  Volume estimé avec fichier courant : {_fmt_volume(octets_estimes)} / {_fmt_volume(ot)}")
-    fichier_lus = st.get("fichier_octets_lus")
-    fichier_total = st.get("fichier_octets_total")
-    if isinstance(fichier_lus, (int, float)):
-        detail = f"  Fichier courant lu : {_fmt_volume(fichier_lus)}"
-        if isinstance(fichier_total, (int, float)) and fichier_total > 0:
-            detail += f" / {_fmt_volume(fichier_total)} ({min(100.0, fichier_lus / fichier_total * 100):.1f}%)"
-        phase_fichier = str(st.get("fichier_phase") or "").strip()
-        if phase_fichier:
-            detail += f" — {phase_fichier}"
-        L.append(detail)
+    # 7/12/2026 : fichiers, volumes et fichier courant appartiennent au scellement des fichiers ; pendant
+    # l'étape des ticks ce sont des restes du statut fusionné, jamais affichés comme actuels.
+    if stage != "VERIFICATION_TICKS":
+        if n:
+            L.append(f"  Fichiers : {i}/{n}")
+        fich = str(st.get("fichier") or "")
+        if fich and not termine:
+            L.append(f"  En cours : {fich}")
+        of, ot = float(st.get("octets_faits") or 0), float(st.get("octets_total") or 0)
+        if ot and not compression:
+            L.append(f"  Volume source confirmé : {_fmt_volume(of)} / {_fmt_volume(ot)}"
+                     " (fichiers terminés)")
+        octets_estimes = st.get("octets_estimes_faits")
+        if isinstance(octets_estimes, (int, float)) and ot:
+            L.append(f"  Volume estimé avec fichier courant : {_fmt_volume(octets_estimes)} / {_fmt_volume(ot)}")
+        fichier_lus = st.get("fichier_octets_lus")
+        fichier_total = st.get("fichier_octets_total")
+        if isinstance(fichier_lus, (int, float)):
+            detail = f"  Fichier courant lu : {_fmt_volume(fichier_lus)}"
+            if isinstance(fichier_total, (int, float)) and fichier_total > 0:
+                detail += f" / {_fmt_volume(fichier_total)} ({min(100.0, fichier_lus / fichier_total * 100):.1f}%)"
+            phase_fichier = str(st.get("fichier_phase") or "").strip()
+            if phase_fichier:
+                detail += f" — {phase_fichier}"
+            L.append(detail)
     if lecture_processus and isinstance(lecture_processus.get("read_mo_s"), (int, float)):
         L.append(f"  Lecture disque ({lecture_processus.get('io_scope', 'certificateur')}) : "
                  f"{lecture_processus['read_mo_s']:.1f} Mo/s"
@@ -957,17 +1027,20 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         if int(progression_lot.get("nouveaux_octets") or 0) == 0:
             L.append("  Aucun fichier terminé dans cette fenêtre; le travail CPU/disque reste affiché séparément.")
     lignes_fichier = st.get("fichier_lignes_lues")
-    if isinstance(lignes_fichier, int) and not termine:
+    # 7/12/2026 : le statut live est FUSIONNÉ ; pendant les ticks, les restes du scellement (débit, ETA, mémoire,
+    # lignes, dernière progression) ne sont jamais affichés comme s'ils étaient d'aujourd'hui.
+    ticks = stage == "VERIFICATION_TICKS"
+    if isinstance(lignes_fichier, int) and not termine and not ticks:
         L.append(f"  Lignes lues dans le fichier courant : {lignes_fichier:,}".replace(",", " "))
     # 3/12/2026 : le certificateur a pris 25 Go sans que rien ne le montre. Il publie désormais ce que ses deux listes
     # anti-doublons occupent (bornées : elles cèdent la mémoire à la machine) ; on le dit pendant la certification.
     memoire_identites, memoire_contenus = st.get("memoire_identites_mo"), st.get("memoire_contenus_mo")
-    if (not termine and isinstance(memoire_identites, (int, float)) and isinstance(memoire_contenus, (int, float))
+    if (not termine and not ticks and isinstance(memoire_identites, (int, float)) and isinstance(memoire_contenus, (int, float))
             and not isinstance(memoire_identites, bool) and not isinstance(memoire_contenus, bool)):
         L.append(f"  Mémoire de ses listes anti-doublons : {memoire_identites + memoire_contenus:.0f} Mo "
                  f"(identités {memoire_identites:.0f} Mo, contenus du coffre {memoire_contenus:.0f} Mo)")
     deb = float(st.get("debit_mo_s") or 0.0)
-    if deb and not termine:
+    if deb and not termine and not ticks:
         L.append(f"  Débit moyen estimé du lot : {deb:.1f} Mo/s")
     if not termine:
         eta_brut = max(0.0, float(st.get("eta_s") or 0.0))
@@ -977,6 +1050,8 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         eta_restant = max(0.0, eta_brut - age_eta)
         if not (certificateur_actif is True or age_s <= PERIME_S):
             L.append("  ETA estimée : indisponible (certificateur non actif ou état non vérifié)")
+        elif ticks:
+            pass  # ETA déjà dite inconnue avec les compteurs des ticks
         elif eta_brut:
             if eta_brut and age_eta >= eta_brut:
                 L.append("  ETA estimée : projection dépassée — attente de la prochaine mesure")
@@ -989,7 +1064,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
         else:
             L.append("  ETA estimée : en attente d'une mesure de débit")
         progression_ms = st.get("progression_ms")
-        if isinstance(progression_ms, (int, float)):
+        if isinstance(progression_ms, (int, float)) and not ticks:
             age_progression = max(0.0, (maintenant_ms - float(progression_ms)) / 1000.0)
             L.append(f"  Dernière progression mesurée : il y a {_fmt_duree(age_progression)}")
         elif isinstance(st.get("updated_ms"), (int, float)) and not termine:
@@ -1006,7 +1081,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
                  f"  |  ecartees : {resume.get('quarantaine', '?')}"
                  f"  |  doublons : {resume.get('doublons', '?')}")
     L.append("  " + "-" * 60)
-    L.extend(lignes_couverture(couverture, maintenant_ms))
+    L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=passage_en_cours))
     L.extend(lignes_du_plan(plan))
     L.append("=" * 64)
     L.append("  q = quitter")
@@ -1034,6 +1109,75 @@ def _processus_vivant(pid: int) -> bool:
         return psutil.pid_exists(int(pid))
     except Exception:  # noqa: BLE001 - sans moyen de le savoir, on le croit vivant (la fenêtre reste, « q » la ferme)
         return True
+
+
+#: 7/12/2026 (« Aucun écran ne doit bug ») : nom lisible de chaque programme lancé par la console du Certificateur.
+LIBELLES_ETAPES = {
+    "rattrapage_complet.py": "Rattrapage (réparations)",
+    "coffre_donnees_externes.py": "Données externes",
+    "reparer_quarantaine.py": "Réparation de la quarantaine",
+    "prouver_scellement.py": "Preuves de scellement",
+    "certif_publication.py": "Publication : gardes",
+    "alina_git_code_sync.py": "Publication du code",
+    "sync_complete_clone.py": "AlinaSync : synchronisation du clone",
+    "telecharger_fills_lanes_github.py": "AlinaSync : fills du cloud",
+    "telecharger_l2_lanes_github.py": "AlinaSync : carnets du cloud",
+    "telecharger_explorer_github.py": "AlinaSync : explorateur du cloud",
+    "telecharger_lanes_certifiees_github.py": "AlinaSync : lanes certifiées du cloud",
+    "enrichir_fills.py": "AlinaSync : enrichissement des fills",
+    "copy_vault_safe_bridge.py": "AlinaSync : pont SAFE vers le labo",
+    "sceller_coffre_local.py": "Scellement",
+    "archiver_tapes.py": "Archivage et compression des sessions",
+    "bilan_certificateur.py": "Bilan du passage",
+}
+#: Ces étapes publient leur propre avancement (SUIVI_COFFRE.json, rattrapage_progression.json).
+PUBLIENT_LEUR_ETAT = frozenset({"sceller_coffre_local.py", "rattrapage_complet.py"})
+
+
+def _enfants_python(pid: int) -> list[tuple[int, list[str], float]]:
+    import psutil
+
+    enfants = []
+    for e in psutil.Process(int(pid)).children(recursive=False):
+        with contextlib.suppress(Exception):
+            if e.name().lower() == "python.exe":
+                enfants.append((e.pid, e.cmdline(), e.create_time()))
+    return enfants
+
+
+def etape_du_passage(pid: int | None, *, enfants: list | None = None) -> dict | None:
+    """Le dernier programme Python lancé par la console du Certificateur ``pid`` : son script, depuis quand. Un
+    programme inconnu est montré par son nom, jamais caché. None si rien ne tourne ou si on ne peut pas le savoir."""
+    if pid is None:
+        return None
+    try:
+        liste = enfants if enfants is not None else _enfants_python(pid)
+    except Exception:  # noqa: BLE001 - sans moyen de le savoir : l'écran garde son affichage habituel
+        return None
+    candidats = []
+    for p, ligne, cree in liste:
+        script = next((Path(str(x)).name for x in ligne if str(x).lower().endswith(".py")), None)
+        if script and script != "suivi_coffre.py":
+            candidats.append((float(cree), int(p), script))
+    if not candidats:
+        return None
+    cree, p, script = max(candidats)
+    return {"script": script, "pid": p, "depuis_ms": int(cree * 1000), "libelle": LIBELLES_ETAPES.get(script, script)}
+
+
+def _passage_certificateur() -> int | None:
+    """Fenêtre ouverte à la main : la console du Certificateur, si elle tourne."""
+    try:
+        import psutil
+
+        for proc in psutil.process_iter(["name", "cmdline"]):
+            with contextlib.suppress(Exception):
+                if (proc.info["name"] or "").lower() == "cmd.exe" and \
+                        "certificateur coffre fort.cmd" in " ".join(proc.info["cmdline"] or []).lower():
+                    return int(proc.pid)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
 
 
 def passage_a_suivre() -> int | None:
@@ -1071,6 +1215,7 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None,
         rattrapage_taches = lire_etat_taches_rattrapage(
             racine, pid_rattrapage=(rattrapage_progression or {}).get("pid"))
         certificateur_actif, io_brut = _inspecter_processus_verrou(racine)
+        etape = etape_du_passage(pid_suivi if pid_suivi is not None else _passage_certificateur())
         lecture = sonde.actualiser(io_brut)
         progression = sonde_progression.actualiser(st)
         os.system("cls" if os.name == "nt" else "clear")
@@ -1079,7 +1224,8 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None,
                               lecture_processus=lecture, progression_lot=progression,
                               couverture=couverture,
                               rattrapage_progression=rattrapage_progression,
-                              rattrapage_taches=rattrapage_taches)),
+                              rattrapage_taches=rattrapage_taches,
+                              etape_en_cours=etape)),
               flush=True)
         # Une fois terminé, on garde l'écran quelques cycles puis on sort.
         if pid_suivi is not None:

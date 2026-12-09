@@ -983,3 +983,30 @@ def test_drapeau_absent_et_collecteur_contradictoire_reste_en_quarantaine(tmp_pa
     _corpus(tmp_path, [_envelope("copy_vault_fills"), _sans_drapeau(True), _envelope("copy_vault_l2")])
     report = build_safe_copy_workspace(tmp_path)
     assert report["counts"]["copy_vault_fills"] == 1 and report["input_decisions"]["quarantined"] == 1
+
+
+def test_une_nouvelle_version_du_code_ne_rend_pas_incoherent_le_meme_espace(tmp_path: Path, monkeypatch) -> None:
+    """7/12/2026 — AlinaSync code 6 à 06:40 : « existing Copy-Vault workspace is inconsistent ». L'espace porte le nom
+    des DONNÉES choisies, mais sa fiche d'origine contient aussi la version du code (git_sha) : catalogue inchangé
+    depuis le 5/12, un seul nouveau commit, et le pont refusait (déjà vu les 21, 22 et 23/11). Mêmes données, mêmes
+    fichiers produits octet pour octet : l'espace est cohérent, il est réutilisé tel quel."""
+    _corpus(tmp_path, [_envelope("copy_vault_fills"), _envelope("copy_vault_l2")])
+    monkeypatch.setattr(bridge_module, "_git_head_sha", lambda _root: "a" * 40)
+    premier = build_safe_copy_workspace(tmp_path)
+    monkeypatch.setattr(bridge_module, "_git_head_sha", lambda _root: "b" * 40)
+    second = build_safe_copy_workspace(tmp_path)
+    assert second["status"] == "SAFE_COPY_WORKSPACE_READY" and second["workspace"] == premier["workspace"]
+    fiche = json.loads((Path(premier["workspace"]) / "runtime/reports/datasets/SELECTION_PROVENANCE.json").read_text())
+    assert fiche["git_sha"] == "a" * 40, "la fiche d'origine n'est jamais réécrite"
+
+
+def test_un_fichier_produit_different_reste_une_incoherence(tmp_path: Path, monkeypatch) -> None:
+    """Le garde-fou reste entier pour les DONNÉES : un fichier produit qui ne correspond plus est refusé (NO_GO)."""
+    _corpus(tmp_path, [_envelope("copy_vault_fills"), _envelope("copy_vault_l2")])
+    monkeypatch.setattr(bridge_module, "_git_head_sha", lambda _root: "a" * 40)
+    espace = Path(build_safe_copy_workspace(tmp_path)["workspace"])
+    with (espace / "runtime/data/copy_vault_l2_tape.jsonl").open("a", encoding="utf-8") as f:
+        f.write("\n")
+    monkeypatch.setattr(bridge_module, "_git_head_sha", lambda _root: "b" * 40)
+    with pytest.raises(SafeBridgeError, match="existing Copy-Vault workspace is inconsistent"):
+        build_safe_copy_workspace(tmp_path)

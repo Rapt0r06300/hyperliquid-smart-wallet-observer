@@ -213,8 +213,13 @@ def test_sans_cache_ni_lecture_hlp_est_refuse(tmp_path, monkeypatch) -> None:
     import goal2_hlp as HLP
 
     monkeypatch.setattr(HLP, "BRUT", tmp_path / "absent.json")
+    # 8/12/2026 : depuis la garde de périmètre (« CopyVault SEUL »), HLP fermé répond d'abord DISABLED_BY_SCOPE (3) ;
+    # le refus « pas de cache » (2) se vérifie périmètre OUVERT, l'autre réponse périmètre fermé.
+    monkeypatch.setattr(HLP, "strategy_can_materialize", lambda _famille: True)
     assert HLP.main(["--sans-registre"]) == 2
     assert HLP.main(["--segment", "validation", "--sans-registre"]) == 2
+    monkeypatch.setattr(HLP, "strategy_can_materialize", lambda _famille: False)
+    assert HLP.main(["--sans-registre"]) == 3, "périmètre fermé : jamais de PnL ni de suivi HLP"
 
 
 def test_quatre_periodes_prospectives_gagnantes_ne_font_pas_une_preuve(capsys) -> None:

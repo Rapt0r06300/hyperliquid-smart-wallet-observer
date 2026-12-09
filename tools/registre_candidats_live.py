@@ -39,9 +39,9 @@ def _profit_factor(nets) -> float | None:
 
 
 def _ic_bas(nets) -> float | None:
-    """Borne basse de l'IC 95 % de la médiane par bootstrap-bloc (réutilise validation_18h ; None si trop peu)."""
+    """Borne basse de l'IC 95 % de la médiane par bootstrap-bloc (réutilise validation_recherche ; None si trop peu)."""
     try:
-        import validation_18h as V18
+        import validation_recherche as V18
         return V18.bootstrap_bloc([float(x) for x in nets]).get("ic_bas")
     except Exception:  # noqa: BLE001
         return None

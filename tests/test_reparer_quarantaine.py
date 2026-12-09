@@ -253,3 +253,37 @@ def test_seuls_les_morceaux_des_jours_de_la_quarantaine_sont_relus(tmp_path):
     assert list(par[famille].values()) == [(NOW, "lane")], "même résultat : la ligne déjà au coffre est retirée"
     assert bilan[f"shard_illisible:{famille}"] == 0, "le morceau d'un jour sans quarantaine n'est jamais ouvert"
     assert bilan[f"shards_lus:{famille}"] == 2
+
+
+def test_une_amelioration_du_scelleur_sans_rapport_ne_fait_pas_tout_relire(tmp_path, monkeypatch):
+    """8/12/2026 — mesuré : l'étape quarantaine (1 h 19, 0 ligne à verser) était refaite à chaque passe parce que son
+    empreinte d'entrée prenait le fichier ENTIER du scelleur, modifié à chaque amélioration. Elle ne dépend que de deux
+    fonctions du scelleur (`_ts_primaire`, `_tronc`) : une modification ailleurs ne fait plus tout relire ; une
+    modification de ces fonctions, si."""
+    import shutil
+
+    import pytest
+    import sceller_coffre_local as S
+
+    deja = _trade(1, NOW - 60_000)
+    _quarantaine(tmp_path, "20261113T000000Z_a", [{"raison": "timestamp_futur", "record": deja}])
+    _coffre(tmp_path, [{**deja, "tier": "LOCAL"}])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0          # rien à verser
+    copie = tmp_path / "sceller_coffre_local.py"
+    shutil.copyfile(S.__file__, copie)
+    with copie.open("a", encoding="utf-8") as f:
+        f.write("\n# amélioration sans rapport avec la quarantaine\n")
+    monkeypatch.setattr(S, "__file__", str(copie))
+    monkeypatch.setattr(RQ, "candidats", lambda *a, **k: pytest.fail("tout relu pour une modification sans rapport"))
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    monkeypatch.undo()
+
+    def autre_horloge(record, famille):
+        return record.get("received_at_ms")
+
+    monkeypatch.setattr(S, "_ts_primaire", autre_horloge)
+    vus = []
+    vrai = RQ.candidats
+    monkeypatch.setattr(RQ, "candidats", lambda *a, **k: (vus.append(1), vrai(*a, **k))[1])
+    assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
+    assert vus == [1], "l'horloge qui date une ligne a changé : la quarantaine est relue"

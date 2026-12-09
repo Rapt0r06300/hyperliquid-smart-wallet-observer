@@ -28,7 +28,7 @@ Les scripts ci-dessous sont conservés pour les workflows, les diagnostics, la r
 - `LANCER_REPLAY_176GO.cmd`
 - `LANCER-CODEX-RESEARCH.cmd`
 - `LANCER-RECHERCHE-14H.cmd`
-- `LANCER-RECHERCHE-18H.cmd`
+- `LANCER-RECHERCHE-MISSION-BORNEE.cmd`
 - `LANCER-RECHERCHE-CONTINUE-ADMIN.cmd`
 - `LANCER-RECHERCHE-CONTINUE.cmd`
 - `POUSSER_TOUT_LE_TRAVAIL.cmd`

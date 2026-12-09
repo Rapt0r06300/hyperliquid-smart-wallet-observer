@@ -176,3 +176,66 @@ def certifier_dispersion(record: Any, *, source: str, now_ms: int,
     out["ts_ms"] = ts
     out["source"] = str(record.get("source") or source)
     return out, PASS, ""
+
+
+def certifier_twap(record: Any, *, source: str, now_ms: int,
+                   ) -> tuple[dict[str, Any] | None, str, str]:
+    """8/12/2026 — TWAP d'un compte suivi (historique ``twapHistory``) : un ÉVÉNEMENT de statut (activé, fini,
+    interrompu…). Daté par l'heure de ce statut (``statut_s``, en secondes, reprise telle quelle en ``ts_ms``).
+    Valide si compte, identifiant, coin, statut et heure du statut sont présents, et les tailles cohérentes."""
+    if not isinstance(record, dict):
+        return None, QUARANTAINE, "non_objet"
+    compte = str(record.get("user") or "").strip().lower()
+    if not (compte.startswith("0x") and len(compte) == 42):
+        return None, QUARANTAINE, "compte_absent"
+    # 9/12/2026 : la source ne donne pas d'identifiant à certaines vraies TWAP (570 sur 31 760, dont 284 exécutées) ;
+    # absent, il est accepté (l'identité reste unique) ; présent, il doit être un entier positif.
+    if record.get("twap_id") is not None and _entier_positif(record.get("twap_id")) is None:
+        return None, QUARANTAINE, "twap_id_invalide"
+    coin = _canonical_coin(record.get("coin"))
+    if not coin:
+        return None, QUARANTAINE, "coin_absent"
+    statut = record.get("statut")
+    if not isinstance(statut, str) or not statut.strip():
+        return None, QUARANTAINE, "statut_absent"
+    statut_s = _entier_positif(record.get("statut_s"))
+    if statut_s is None:
+        return None, QUARANTAINE, "heure_du_statut_absente"
+    ts = statut_s * 1000
+    if ts > now_ms + _FUTUR_TOLERANCE_MS:
+        return None, QUARANTAINE, "timestamp_futur"
+    taille = _nombre_fini(record.get("taille"))
+    if taille is None or taille <= 0:
+        return None, QUARANTAINE, "taille_invalide"
+    executee = _nombre_fini(record.get("taille_executee"))
+    if executee is None or executee < 0:
+        return None, QUARANTAINE, "taille_executee_invalide"
+    out = dict(record)
+    out["coin"] = coin
+    out["ts_ms"] = ts
+    out["source"] = str(record.get("source") or source)
+    return out, PASS, ""
+
+
+def certifier_spot_ctx(record: Any, *, source: str, now_ms: int,
+                       ) -> tuple[dict[str, Any] | None, str, str]:
+    """8/12/2026 — contexte du COMPTANT (``spotMetaAndAssetCtxs``) : une paire, un instant, et au moins un prix
+    (mark ou mid) > 0."""
+    if not isinstance(record, dict):
+        return None, QUARANTAINE, "non_objet"
+    paire = str(record.get("paire") or "").strip()
+    if not paire:
+        return None, QUARANTAINE, "paire_absente"
+    ts = _entier_positif(record.get("ts_ms"))
+    if ts is None:
+        return None, QUARANTAINE, "timestamp_absent"
+    if ts > now_ms + _FUTUR_TOLERANCE_MS:
+        return None, QUARANTAINE, "timestamp_futur"
+    mark = _nombre_fini(record.get("mark"))
+    mid = _nombre_fini(record.get("mid"))
+    if (mark is None or mark <= 0) and (mid is None or mid <= 0):
+        return None, QUARANTAINE, "ni_mark_ni_mid"
+    out = dict(record)
+    out["ts_ms"] = ts
+    out["source"] = str(record.get("source") or source)
+    return out, PASS, ""

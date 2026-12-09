@@ -24,13 +24,18 @@ import rattrapage_trous as RT  # noqa: E402
 NOMS = ["3 à 6. Prix, funding, contextes de marché, trades",
         "7. Carnets des heures coupées (CryptoHFTData, sans clé)",
         "8a. Fills des leaders (vérifiés à la source)",
-        "8b. Mouvements de fonds des leaders (vérifiés à la source)"]
+        "8b. Mouvements de fonds des leaders (vérifiés à la source)",
+        "8c. Positions des vaults rattrapées depuis les fills (double preuve)"]
 
 
-def _preparer(tmp_path: Path, monkeypatch, *, trous, carnets, fills, ledger) -> None:
+def _preparer(tmp_path: Path, monkeypatch, *, trous, carnets, fills, ledger, positions=None) -> None:
     import carnets_externes as CE
     import carte_des_trous as CT
+    import rattraper_positions as RPOS
     import verifier_fills as VF
+
+    if positions is not None:
+        monkeypatch.setattr(RPOS, "executer", positions)
 
     (tmp_path / "runtime" / "coffre_certifie").mkdir(parents=True)
     (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text("{}", encoding="utf-8")
@@ -69,7 +74,8 @@ def test_les_etapes_reseau_tournent_pendant_les_reparations_locales(tmp_path: Pa
               trous=_etape(j, "trous", 0.5, {"asset_ctx": {"COMBLE": 1}}),
               carnets=_etape(j, "carnets", 0.4, {"COMBLE": 2}),
               fills=_etape(j, "fills", 0.3, {}),
-              ledger=_etape(j, "ledger", 0.15, {}))
+              ledger=_etape(j, "ledger", 0.15, {}),
+              positions=_etape(j, "positions", 0.0, {"rattrapees": 0, "rejetees": 0, "lignes": 0}))
     t0 = time.monotonic()
     resultat = RC.phase_trous(tmp_path, budget_s=10 * 3600)
     duree = time.monotonic() - t0
@@ -80,6 +86,7 @@ def test_les_etapes_reseau_tournent_pendant_les_reparations_locales(tmp_path: Pa
     assert j["carnets"]["debut"] < j["trous"]["fin"], "les carnets n'attendent plus la fin des réparations locales"
     assert j["fills"]["debut"] < j["trous"]["fin"], "les fills non plus"
     assert j["ledger"]["debut"] >= j["fills"]["fin"], "fills puis mouvements : même source (Hyperliquid), l'un après l'autre"
+    assert j["positions"]["debut"] >= j["ledger"]["fin"], "8/12 : les positions se rattrapent depuis les fills vérifiés"
     assert duree < 0.85, f"{duree:.2f} s : en file, ce serait 1,35 s"
     assert j["carnets"]["kwargs"]["budget_s"] == RC.CARNETS_PAR_PASSE_S, "la part fixe des carnets (2 h) est gardée"
     lim_fills, lim_ledger = j["fills"]["kwargs"]["limiteur"], j["ledger"]["kwargs"]["limiteur"]
@@ -94,11 +101,11 @@ def test_une_panne_reseau_est_dite_sans_abandonner_les_reparations_locales(tmp_p
         raise RuntimeError("panne réseau")
 
     _preparer(tmp_path, monkeypatch, trous=_etape(j, "trous", 0.2, {}), carnets=_etape(j, "carnets", 0.05, {}),
-              fills=fills_en_panne, ledger=_etape(j, "ledger", 0.0, {}))
+              fills=fills_en_panne, ledger=_etape(j, "ledger", 0.0, {}), positions=_etape(j, "positions", 0.0, {}))
     resultat = RC.phase_trous(tmp_path, budget_s=3600)
     assert resultat == {"etat": "ECHEC", "erreur": "RuntimeError"}, "dite, comptée, comme avant"
     assert "fin" in j["trous"] and "fin" in j["carnets"], "le travail des autres étapes va au bout, rien de perdu"
-    assert "ledger" not in j, "comme avant : après une panne des fills, les mouvements ne partent pas"
+    assert "ledger" not in j and "positions" not in j, "après une panne des fills, la suite de la voie ne part pas"
 
 
 def test_une_panne_locale_arrete_les_etapes_reseau_a_leur_prochain_controle(tmp_path: Path, monkeypatch) -> None:

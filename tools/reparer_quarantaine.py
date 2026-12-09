@@ -201,9 +201,16 @@ def empreinte_de_l_entree(root: Path, familles: set[str]) -> str:
             st = f.stat()
             h.update(f"{f.relative_to(dossier).as_posix()}|{st.st_size}|{st.st_mtime_ns}\n".encode())
     h.update(Path(C.__file__).read_bytes())
+    import inspect
+
     import sceller_coffre_local as S                   # son horloge primaire choisit les fragments comparés
 
-    h.update(Path(S.__file__).read_bytes())
+    # 8/12/2026 : seules les deux fonctions du scelleur dont dépend cette réparation (`_ts_primaire` date une ligne,
+    # `_tronc` nomme un ruban ; leurs constantes viennent de coffre_certifie.py, pris en entier ci-dessus). Avant : le
+    # fichier ENTIER du scelleur, modifié à chaque amélioration → 1 h 19 refaites à chaque passe pour 0 ligne à verser.
+    for fonction in (S._ts_primaire, S._tronc):
+        h.update(inspect.getsource(fonction).encode("utf-8"))
+    h.update(S._ROTATION.pattern.encode("utf-8"))
     h.update(Path(__file__).read_bytes())               # et ce fichier lui-même
     h.update(json.dumps(sorted(familles)).encode())
     return h.hexdigest()

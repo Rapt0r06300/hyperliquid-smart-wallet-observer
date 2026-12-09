@@ -31,9 +31,9 @@ def test_salad_profile_reduces_only_hypersmart_concurrency():
 
 def test_environment_caps_expose_never_idle_contract(monkeypatch):
     for name in (
-        "HYPERSMART_18H_MAX_WORKERS",
-        "HYPERSMART_18H_MAX_SOURCES_PER_BOOTSTRAP",
-        "HYPERSMART_18H_MAX_BOOTSTRAP_MEGABYTES",
+        "HYPERSMART_RECHERCHE_MAX_WORKERS",
+        "HYPERSMART_RECHERCHE_MAX_SOURCES_PER_BOOTSTRAP",
+        "HYPERSMART_RECHERCHE_MAX_BOOTSTRAP_MEGABYTES",
         "HYPERSMART_RESOURCE_PRIORITY",
         "HYPERSMART_RESOURCE_NEVER_IDLE",
     ):
@@ -42,7 +42,7 @@ def test_environment_caps_expose_never_idle_contract(monkeypatch):
     assert policy["pause_workload"] is False
     assert RES.os.environ["HYPERSMART_RESOURCE_PRIORITY"] == "BELOW_NORMAL"
     assert RES.os.environ["HYPERSMART_RESOURCE_NEVER_IDLE"] == "1"
-    assert RES.os.environ["HYPERSMART_18H_MAX_WORKERS"] == "1"
+    assert RES.os.environ["HYPERSMART_RECHERCHE_MAX_WORKERS"] == "1"
 
 
 def test_process_matching_is_limited_to_hypersmart_project():

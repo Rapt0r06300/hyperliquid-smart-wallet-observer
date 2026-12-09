@@ -1,4 +1,4 @@
-"""PIPELINE 18 h RÉEL (LOT18H-WIRING, Flo 26/07) — le travail effectif de chaque phase, branché dans la
+"""PIPELINE DE RECHERCHE RÉEL (né de la mission 18 h du 26/07, LOT18H-WIRING) — le travail effectif de chaque phase, branché dans la
 boucle. Rien ici n'est une façade : chaque fonction produit des trials, des résultats, une validation, un
 holdout et un forward paper à partir d'un CORPUS d'épisodes (fixtures en test, archives réelles en prod).
 
@@ -22,8 +22,8 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "tools"))
 sys.path.insert(0, str(RACINE / "src"))
 
-import registre_18h as REG          # noqa: E402
-import validation_18h as V18        # noqa: E402
+import registre_recherche as REG          # noqa: E402
+import validation_recherche as V18        # noqa: E402
 from hl_observer.research_parallel import validation as VAL  # noqa: E402
 
 HORIZONS_MS = (100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000, 30000, 60000,
@@ -881,10 +881,10 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
     """LOT18H-DATA-COMPLETE : catalogue COMPLET (sans plafond silencieux) → CORPUS canonique réellement
     consommé (provenance + dedup selon la source) → 7 phases → analyse des LOGS (refus rejoués, gate vs
     no-gate) → LIGNÉE des PnL → CSVs d'utilisation. Une source cataloguée ne compte que si elle est CONSOMMÉE."""
-    import catalogue_archives_18h as CAT
-    import corpus_18h as COR
-    import logs_18h as LOGS
-    import lineage_18h as LIN
+    import catalogue_archives_recherche as CAT
+    import corpus_recherche as COR
+    import logs_recherche as LOGS
+    import lineage_recherche as LIN
     rundir = Path(rundir)
     if stop_event is not None and stop_event.is_set():       # arrêt coopératif AVANT le catalogage (PT-8)
         (rundir / "resultats").mkdir(parents=True, exist_ok=True)
@@ -990,7 +990,7 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
                                  "evenement": "BBO/TRADE", "feature": f.get("family"), "signal": f.get("trial_id"),
                                  "decision": f.get("verdict"), "execution_paper": "forward_paper.jsonl",
                                  "ledger": "trials_results.jsonl", "pnl": f.get("trial_id"),
-                                 "rapport": "RAPPORT-RECHERCHE-18H.md"})
+                                 "rapport": "RAPPORT-RECHERCHE.md"})
     resume.update({"accounting": cat["accounting"], "corpus_comptes": cons["comptes"], "ingestion": ingestion,
                    "log_analyse": {"n_gaps": log_res["n_gaps"], "gate_vs_nogate": log_res["gate_vs_nogate"]}})
     (rundir / "resultats" / "cycle_ingestion.json").write_text(json.dumps(ingestion, ensure_ascii=False, indent=1), encoding="utf-8")

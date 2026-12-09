@@ -24,8 +24,8 @@ import corpus_incremental as INC        # noqa: E402
 import scheduler_continue as SCH        # noqa: E402
 import superviseur_continue as SUP      # noqa: E402
 import heartbeat_collecteur as HB       # noqa: E402
-import validation_18h as V18            # noqa: E402
-import pipeline_18h as PL               # noqa: E402
+import validation_recherche as V18            # noqa: E402
+import pipeline_recherche as PL               # noqa: E402
 import recherche_continue as RC         # noqa: E402
 
 
@@ -103,7 +103,7 @@ def test_taker_short_bid_to_ask():
 
 # ─────────── 4) gate : plus aucune métrique fabriquée ───────────
 def test_no_fabricated_gate_metrics():
-    src = (RACINE / "tools" / "pipeline_18h.py").read_text(encoding="utf-8")
+    src = (RACINE / "tools" / "pipeline_recherche.py").read_text(encoding="utf-8")
     # les constantes fabriquées ont disparu de reconcilier_et_juger
     assert '"pf_oos": 1.3' not in src and '"plateau": True' not in src and '"ledger_reconcilie": True' not in src
     # net positif mais une métrique requise NON calculée -> DATA_MISSING (jamais PASS)
@@ -236,7 +236,7 @@ def test_report_streams_jsonl_and_reports_exclusions(tmp_path):
 
 # ─────────── 14) paper-only sur toute la nouvelle chaîne PROD-TRUTH ───────────
 def test_paper_only_prod_truth_chain():
-    import securite_18h as SEC
+    import securite_recherche as SEC
     findings = []
     for nom in ("moteur_execution_prod", "portefeuille_paper", "reconciliation_prod", "forward_portefeuille",
                 "corpus_incremental", "heartbeat_collecteur"):
@@ -247,5 +247,5 @@ def test_paper_only_prod_truth_chain():
 
 # ─────────── 15) 14h/18h intacts ───────────
 def test_14h_18h_intacts_prod_truth():
-    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-14H.cmd").exists() and (RACINE / "tools/launchers/LANCER-RECHERCHE-18H.cmd").exists()
-    import recherche_18h  # noqa: F401
+    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-14H.cmd").exists() and (RACINE / "tools/launchers/LANCER-RECHERCHE-MISSION-BORNEE.cmd").exists()
+    import recherche_mission_bornee  # noqa: F401

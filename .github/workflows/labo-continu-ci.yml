@@ -87,7 +87,7 @@ jobs:
             tests/test_labo_continu_ultimate.py \
             tests/test_labo_continu_absolute.py \
             tests/test_labo_continu_fix.py \
-            tests/test_data_complete_18h.py
+            tests/test_data_complete_recherche.py
           status=$?
           set -e
           echo "pytest_exit_code=$status" >> "$GITHUB_OUTPUT"

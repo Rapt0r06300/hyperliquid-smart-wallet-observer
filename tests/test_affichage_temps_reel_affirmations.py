@@ -81,3 +81,40 @@ def test_avec_un_collecteur_lattente_redevient_vraie() -> None:
 def test_aucun_flux_vide_ne_produit_aucune_ligne() -> None:
     assert A.ligne_flux_vides(0, un_collecteur_au_moins=True) == ""
     assert A.ligne_flux_vides(0, un_collecteur_au_moins=False) == ""
+
+
+def test_l_etat_d_un_collecteur_est_verifie_sur_son_processus(tmp_path) -> None:
+    """7/12/2026 — Florent : « Aucun écran ne doit bug ». « verrou présent » restait affiché pour un programme mort
+    (verrou oublié après un plantage). Le PID du fichier est vérifié : vivant ET bon programme → actif ; mort →
+    ARRÊTÉ ; PID réutilisé par un autre programme → ARRÊTÉ ; impossible à vérifier → dit tel quel."""
+    import json as _json
+
+    class Proc:
+        def __init__(self, ligne):
+            self._ligne = ligne
+
+        def cmdline(self):
+            return self._ligne
+
+    import psutil
+
+    def processus(pid):
+        if pid == 1:
+            return Proc(["python.exe", "tools/collecter_userfills_poll.py"])
+        if pid == 2:
+            return Proc(["notepad.exe"])
+        raise psutil.NoSuchProcess(pid)
+
+    pid = tmp_path / "poll_leaders.pid"
+    assert A.etat_processus(pid, "collecter_userfills_poll", processus=processus) == "aucun verrou"
+    pid.write_text("1", encoding="utf-8")
+    assert A.etat_processus(pid, "collecter_userfills_poll", processus=processus) == "actif (PID 1)"
+    pid.write_text("2", encoding="utf-8")
+    assert A.etat_processus(pid, "collecter_userfills_poll", processus=processus).startswith("ARRÊTÉ")
+    pid.write_text("3", encoding="utf-8")
+    assert A.etat_processus(pid, "collecter_userfills_poll", processus=processus).startswith("ARRÊTÉ")
+    verrou = tmp_path / "collecteurs.lock"
+    verrou.write_text(_json.dumps({"pid": 1}), encoding="utf-8")
+    assert A.etat_processus(verrou, "collecter_userfills_poll", processus=processus) == "actif (PID 1)"
+    verrou.write_text("pas un pid", encoding="utf-8")
+    assert "illisible" in A.etat_processus(verrou, "x", processus=processus)

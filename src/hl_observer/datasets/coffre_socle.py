@@ -48,11 +48,16 @@ FAMILLE_MICRO_TRADES = "micro_trades"     # transactions Hyperliquid (WS public)
 FAMILLE_VAULT_PORTFOLIO = "vault_portfolio"  # courbes valeur / PnL / volume des vaults (vaultDetails)
 FAMILLE_LEADER_ORDERS = "leader_orders"   # ordres en attente des leaders (entrées, prises de profit, stops)
 FAMILLE_FUNDING_HISTORY = "funding_history"  # funding horaire publié par coin (récupéré après coup)
+FAMILLE_TWAP = "twap"                     # 8/12/2026 : historique des TWAP des comptes suivis (twapHistory)
+FAMILLE_SPOT_CTX = "spot_ctx"             # 8/12/2026 : contexte du COMPTANT par paire (mark, mid, volume)
 
 #: Sources JAMAIS certifiables : données ESTIMÉES/inférées (non observées directement).
 #: Elles ne doivent JAMAIS entrer dans le coffre comme du SAFE — intégrité du labo.
 #: Reconnues par la sous-chaîne (comparaison en majuscules).
 SOURCES_NON_CERTIFIABLES = ("INFERRED", "ESTIM", "SHADOW", "RECONSTRUIT")
+#: 8/12/2026 (Florent : « on invente pas on rattrape ! ») — garde INCHANGÉE. Les positions RATTRAPÉES depuis les
+#: fills (source ``RATTRAPAGE_FILLS``) ne sont pas une reconstruction libre : elles n'entrent que dans leur famille
+#: ``position_rattrapee`` et seulement avec leur double preuve (``coffre_famille_rattrapee``).
 
 
 def _source_certifiable(record: Any) -> bool:

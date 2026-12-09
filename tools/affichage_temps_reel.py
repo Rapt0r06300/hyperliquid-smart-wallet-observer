@@ -369,6 +369,33 @@ def _et(ok: bool) -> str:
     return "verrou present" if ok else "aucun verrou"
 
 
+def etat_processus(fichier: Path, motif: str, *, processus=None) -> str:
+    """7/12/2026 — Florent : « Aucun écran ne doit bug ». « verrou présent » restait affiché pour un programme mort
+    (verrou oublié après un plantage). Le PID du fichier (nombre, ou JSON ``{"pid": …}``) est VÉRIFIÉ : vivant ET bon
+    programme (``motif`` dans sa ligne de commande, contre la réutilisation d'un PID) → actif ; sinon ARRÊTÉ ;
+    impossible à vérifier → dit tel quel. Coût : une lecture de processus, moins d'une milliseconde."""
+    if not fichier.exists():
+        return "aucun verrou"
+    try:
+        brut = fichier.read_text(encoding="utf-8").strip()
+        pid = int(json.loads(brut)["pid"]) if brut.startswith("{") else int(brut)
+    except (OSError, ValueError, KeyError, TypeError):
+        return "verrou présent (PID illisible)"
+    try:
+        import psutil
+    except ImportError:
+        return f"verrou présent (PID {pid}, non vérifié)"
+    try:
+        ligne = " ".join(str(x) for x in (processus or psutil.Process)(pid).cmdline()).lower()
+    except psutil.AccessDenied:
+        return f"verrou présent (PID {pid}, non vérifié)"
+    except Exception:  # noqa: BLE001 - NoSuchProcess, ZombieProcess… : le programme ne tourne pas
+        return f"ARRÊTÉ (verrou oublié, PID {pid})"
+    if motif.lower() in ligne:
+        return f"actif (PID {pid})"
+    return f"ARRÊTÉ (PID {pid} = un autre programme)"
+
+
 def ligne_flux_vides(vides: int, *, un_collecteur_au_moins: bool) -> str:
     """La ligne des flux a zero ligne. Vide si aucun flux n est concerne.
 
@@ -488,11 +515,14 @@ def boucle(data_dir: Path, *, intervalle: float = 2.0, n_derniers: int = 10) -> 
             print("  ALINA - ECRAN UNIQUE : TOUS LES COLLECTEURS + TOUTES LES DONNEES")
             print(f"  {time.strftime('%Y-%m-%d %H:%M:%S')}    >>> Appuyez sur  q  pour ARRETER proprement <<<")
             print("=" * 74)
-            sup = (data_dir / "collecteurs.lock").exists()
-            poll = (data_dir / "poll_leaders.pid").exists()
-            expl = (data_dir / "explorer_autonome.pid").exists()
-            print(f"  Superviseur: {_et(sup)}    Poll leaders: {_et(poll)}    "
-                  f"Explorer auto: {_et(expl)}")
+            # 7/12/2026 (« Aucun écran ne doit bug ») : chaque état est VÉRIFIÉ sur son processus.
+            etat_sup = etat_processus(data_dir / "collecteurs.lock", "LANCER_COLLECTEURS")
+            etat_poll = etat_processus(data_dir / "poll_leaders.pid", "collecter_userfills_poll")
+            etat_expl = etat_processus(data_dir / "explorer_autonome.pid", "explorer_autonome")
+            sup, poll, expl = (e.startswith("actif") for e in (etat_sup, etat_poll, etat_expl))
+            print(f"  Superviseur   : {etat_sup}")
+            print(f"  Poll leaders  : {etat_poll}")
+            print(f"  Explorer auto : {etat_expl}")
             for ligne_alerte in lignes_ecritures_refusees(data_dir):
                 print(ligne_alerte)
             print("-" * 74)

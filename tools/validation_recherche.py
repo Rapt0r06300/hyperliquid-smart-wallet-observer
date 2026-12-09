@@ -159,7 +159,7 @@ def placebos(episodes: list[dict], *, seed: int = 11) -> dict:
     rng.shuffle(perm)
     return {
         "reel_median_bps": statistics.median(nets),
-        "direction_opposee_median_bps": statistics.median([-x for x in nets]),  # borne (à rejouer réellement dans replay_18h)
+        "direction_opposee_median_bps": statistics.median([-x for x in nets]),  # borne (à rejouer réellement dans replay_recherche)
         "labels_permutes_median_bps": statistics.median(perm),
         "n": len(nets),
     }

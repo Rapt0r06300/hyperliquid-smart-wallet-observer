@@ -105,8 +105,8 @@ def _h_placebo(ctx, job):
 def _h_walk_forward(ctx, job):
     """Walk-forward SANS zip(corpus, nets filtrés) : on évalue PAR ÉPISODE (chaque objet garde SON ts et son
     net), on ne réassocie jamais deux listes de longueurs potentiellement différentes. Embargo RÉEL (FX-4/FX-9)."""
-    import validation_18h as V18
-    import pipeline_18h as PL
+    import validation_recherche as V18
+    import pipeline_recherche as PL
     cand = job["payload"]
     ev = ctx.get("evaluer_objets")
     if ev is None:

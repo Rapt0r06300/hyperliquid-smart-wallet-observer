@@ -186,6 +186,65 @@ def executer(root: Path, *, budget_s: float, now_ms: int | None = None, poster: 
     return bilan
 
 
+def executer_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: int | None = None,
+                     poster: Callable | None = None, limiteur: Any = None, journal: Callable[[str], Any] = print,
+                     arret: Any = None, max_pages: int = MAX_PAGES) -> dict[str, Any]:
+    """8/12/2026 — Florent : « Il ne faut pas de trou ! ». La vérification ordinaire ne regarde que les ``HORIZON_J``
+    derniers jours : les trous anciens (20-22/11) restaient hors de portée. Ici, une PÉRIODE ANCIENNE choisie est
+    vérifiée contre la source pour chaque vault suivi (l'API garde les 10 000 fills les plus récents de chaque compte) ;
+    les fills absents du coffre vont dans la même sortie que le Certificateur scelle (marqués rattrapés, jamais « en
+    direct ») ; ce qui est fait est noté par vault et par période (reprise si la page est pleine), rien n'est
+    redemandé ensuite. Le curseur de la vérification ordinaire n'est pas touché."""
+    import backfill_vault_fills as BVF
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    poster = poster or BVF._post_userfills
+    limiteur = limiteur if limiteur is not None else CF.Limiteur(1.0)
+    vaults = vaults_suivis(root)
+    debut = int(debut_ms)
+    fin = min(int(fin_ms), now_ms - MARGE_MS, fin_scellee_ms(root))
+    if not vaults or debut >= fin:
+        journal("  [fills profond] rien à vérifier (aucun vault suivi ou période vide)")
+        return {}
+    etat = charger_etat(root)
+    cle = f"{debut}-{fin}"
+    faits = etat.setdefault("profond", {})
+
+    def depart(v: str) -> int | None:
+        precedent = faits.get(v, {}).get(cle)
+        if not precedent:
+            return debut
+        if precedent.get("etat") == "COMPLET":
+            return None
+        if precedent.get("etat") == "QUOTA_EPUISE":
+            return max(debut, int(precedent.get("verifie_jusqu_a_ms") or debut))
+        return debut
+
+    a_faire = [(v, d) for v in vaults if (d := depart(v)) is not None and d < fin]
+    if not a_faire:
+        journal(f"  [fills profond] période déjà vérifiée pour les {len(vaults)} vault(s)")
+        return {}
+    journal(f"  [fills profond] {len(a_faire)} vault(s) à vérifier contre la source ; index des tid au coffre…")
+    tids = index_tids(root, {v for v, _d in a_faire}, min(d for _v, d in a_faire), fin)
+    bilan: dict[str, Any] = {}
+    for v, d in a_faire:
+        if arret is not None and arret.is_set():
+            journal("  [fills profond] arrêt demandé : la suite au passage suivant")
+            break
+        r = verifier_un_vault(root, v, d, fin, tids=tids.get(v), poster=poster, limiteur=limiteur, now_ms=now_ms,
+                              max_pages=max_pages)
+        faits.setdefault(v, {})[cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
+                                        "source": r["source"], "manquants_ajoutes": r["manquants_ajoutes"],
+                                        "pages": r["pages"], "ms": now_ms}
+        bilan[v] = r
+        sauver_etat(root, etat)
+        journal(f"  [fills profond] {v[:10]}… {r['etat']:<18} source {r['source']:>6}, déjà au coffre "
+                f"{r['deja_au_coffre']:>6}, AJOUTÉS {r['manquants_ajoutes']:>5}")
+    return bilan
+
+
 # ----------------------------------------------------------------------------- mouvements de fonds (vault_ledger)
 
 def _cle_ledger(r: dict[str, Any]) -> tuple[str, int, str]:
@@ -298,5 +357,61 @@ def executer_ledger(root: Path, *, budget_s: float, now_ms: int | None = None, p
     return bilan
 
 
-__all__ = ["executer", "executer_ledger", "index_ledger", "index_tids", "vaults_suivis", "verifier_ledger_un_vault",
+
+def executer_ledger_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: int | None = None,
+                            poster: Callable | None = None, limiteur: Any = None,
+                            journal: Callable[[str], Any] = print, arret: Any = None) -> dict[str, Any]:
+    """8/12/2026 — le même trou que les fills : les mouvements de fonds plus vieux que ``HORIZON_J`` jours n'étaient
+    jamais revérifiés. Ici, une PÉRIODE ANCIENNE choisie est vérifiée contre la source pour chaque vault suivi ;
+    seuls les mouvements absents du coffre vont dans la sortie que le Certificateur scelle ; ce qui est fait est noté
+    par vault et par période (reprise au premier échec), rien n'est redemandé ensuite. Le curseur ordinaire du
+    ledger n'est pas touché. ⚠ À ne pas lancer en même temps qu'une autre vérification : l'état est un seul fichier."""
+    import backfill_vault_fills as BVF
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    poster = poster or BVF._post_ledger
+    limiteur = limiteur if limiteur is not None else CF.Limiteur(1.0)
+    vaults = vaults_suivis(root)
+    debut = int(debut_ms)
+    fin = min(int(fin_ms), now_ms - MARGE_MS)
+    if not vaults or debut >= fin:
+        journal("  [ledger profond] rien à vérifier (aucun vault suivi ou période vide)")
+        return {}
+    etat = charger_etat(root)
+    cle = f"{debut}-{fin}"
+    faits = etat.setdefault("ledger_profond", {})
+
+    def depart(v: str) -> int | None:
+        precedent = faits.get(v, {}).get(cle)
+        if not precedent:
+            return debut
+        if precedent.get("etat") == "COMPLET":
+            return None
+        return max(debut, int(precedent.get("verifie_jusqu_a_ms") or debut))
+
+    a_faire = [(v, d) for v in vaults if (d := depart(v)) is not None and d < fin]
+    if not a_faire:
+        journal(f"  [ledger profond] période déjà vérifiée pour les {len(vaults)} vault(s)")
+        return {}
+    journal(f"  [ledger profond] {len(a_faire)} vault(s) à vérifier contre la source ; index du coffre…")
+    connus = index_ledger(root, {v for v, _d in a_faire}, min(d for _v, d in a_faire), fin)
+    bilan: dict[str, Any] = {}
+    for v, d in a_faire:
+        if arret is not None and arret.is_set():
+            journal("  [ledger profond] arrêt demandé : la suite au passage suivant")
+            break
+        r = verifier_ledger_un_vault(root, v, d, fin, connus=connus.get(v, set()), poster=poster, limiteur=limiteur,
+                                     now_ms=now_ms)
+        faits.setdefault(v, {})[cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
+                                        "source": r["source"], "manquants_ajoutes": r["manquants_ajoutes"],
+                                        "ms": now_ms}
+        bilan[v] = r
+        sauver_etat(root, etat)
+        journal(f"  [ledger profond] {v[:10]}… {r['etat']:<14} source {r['source']:>5}, AJOUTÉS "
+                f"{r['manquants_ajoutes']:>4}")
+    return bilan
+
+__all__ = ["executer", "executer_ledger", "executer_ledger_profond", "executer_profond", "index_ledger", "index_tids", "vaults_suivis", "verifier_ledger_un_vault",
            "verifier_un_vault"]

@@ -138,9 +138,9 @@ def preparer_historique(
             "n_sources_deferred": 0,
         }
 
-    max_sources = _env_int("HYPERSMART_18H_MAX_SOURCES_PER_BOOTSTRAP", 256)
+    max_sources = _env_int("HYPERSMART_RECHERCHE_MAX_SOURCES_PER_BOOTSTRAP", _env_int("HYPERSMART_18H_MAX_SOURCES_PER_BOOTSTRAP", 256))
     max_batch_bytes = (
-        _env_int("HYPERSMART_18H_MAX_BOOTSTRAP_MEGABYTES", 512) * 1024 * 1024
+        _env_int("HYPERSMART_RECHERCHE_MAX_BOOTSTRAP_MEGABYTES", _env_int("HYPERSMART_18H_MAX_BOOTSTRAP_MEGABYTES", 512)) * 1024 * 1024
     )
     source_offset = int(manifest.get("next_source_offset", 0) or 0)
     source_plan: list[str] | None = None

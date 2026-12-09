@@ -8,7 +8,7 @@ un risque different :
 * ``tools/audit_report.py`` -- le fichier etait ferme APRES l instruction, et une exception
   levee a la FERMETURE (disque plein, quota) est ignoree par Python. Le ``os.replace`` qui suit
   publiait alors un rapport TRONQUE comme s il etait complet : un faux succes silencieux.
-* ``tools/recherche_18h.py`` et ``tools/recherche_continue.py`` -- ces deux ecritures etaient
+* ``tools/recherche_mission_bornee.py`` et ``tools/recherche_continue.py`` -- ces deux ecritures etaient
   DANS un gestionnaire d exception. Si la journalisation echouait, son exception REMPLACAIT
   l erreur d origine, et la boucle censee survivre mourait sans qu on sache pourquoi.
 

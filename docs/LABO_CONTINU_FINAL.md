@@ -27,7 +27,7 @@ tools/launchers/LANCER-RECHERCHE-CONTINUE.cmd stop <run_id>
    sinon 0 épisode → **DATA_MISSING honnête** (alimente l'analyse permanente des refus). Horizons dès 100 ms.
 4. **Deux vitesses** — FAST_SCREEN (approx, non éligible) puis EXACT_REPLAY causal, **interruptible** (le
    `stop_event` est vérifié à chaque variante → Ctrl+C traité en secondes même en plein replay).
-5. **Validation** — walk-forward purgé/embargo, CPCV, DSR, PBO, placebos, stress (via `validation_18h`).
+5. **Validation** — walk-forward purgé/embargo, CPCV, DSR, PBO, placebos, stress (via `validation_recherche`).
 6. **Champions / challengers** — `tools/champions_continue.py` : statuts (EXPLORATOIRE…CHAMPION/KILL),
    **registre append-only** (une amélioration = nouveau `candidate_id` + version + `parent_id`, **jamais** de
    réécriture d'un candidat figé), mesure de **dérive** (edge/fill/coût/vol, dormant/réveillé).

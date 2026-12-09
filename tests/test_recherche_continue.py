@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import recherche_continue as RC   # noqa: E402
 import dashboard_continue as DASH  # noqa: E402
-import securite_18h as SEC        # noqa: E402
+import securite_recherche as SEC        # noqa: E402
 
 
 def _bbo(c, ts, mid):
@@ -159,7 +159,7 @@ def test_14h_18h_intacts_et_isolation_continue(tmp_path):
     # d'entrée non audité.
     launchers = root / "tools" / "launchers"
     assert (launchers / "LANCER-RECHERCHE-14H.cmd").exists()
-    assert (launchers / "LANCER-RECHERCHE-18H.cmd").exists()
+    assert (launchers / "LANCER-RECHERCHE-MISSION-BORNEE.cmd").exists()
 
 
 def test_securite_paper_only_chaine_continue():

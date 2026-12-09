@@ -76,6 +76,34 @@ FAMILLES_EXCLUES_DU_REPLAY: dict[str, str] = {
         "couvert (candidat papier du 2/12) via tools/magasin_barres.py ; le rejeu Copy-Vault ne trade que "
         "des contrats perpetuels ; sa readmission exige une jambe comptant ecrite dans le rejeu"
     ),
+    # 8/12/2026 : familles du comptant scellées depuis le 4/12 sans état déclaré (le test du coffre réel les signalait).
+    "trades_comptant": (
+        "PORTAGE_COUVERT_JAMBE_COMPTANT : transactions en direct des paires comptant @N (collecteur de marche "
+        "--comptant), lues par l'etude du portage couvert via tools/magasin_barres.py ; le rejeu Copy-Vault ne trade "
+        "que des contrats perpetuels ; sa readmission exige une jambe comptant ecrite dans le rejeu"
+    ),
+    "bbo_comptant": (
+        "PORTAGE_COUVERT_JAMBE_COMPTANT : cotations en direct des paires comptant @N (collecteur de marche "
+        "--comptant), lues par l'etude du portage couvert via tools/magasin_barres.py ; le rejeu Copy-Vault ne trade "
+        "que des contrats perpetuels ; sa readmission exige une jambe comptant ecrite dans le rejeu"
+    ),
+    # 8/12/2026 : données jusque-là SANS FAMILLE, désormais scellées (« Répare tout »).
+    "twap": (
+        "HISTORIQUE_TWAP_NON_LU : statuts des TWAP des comptes suivis (twapHistory, collecte unique du 29/11 par "
+        "collecter_twap.py) ; aucune etude ni rejeu ne les lit ; leur readmission exige une hypothese "
+        "pre-enregistree (TWAP de leader comme signal) et une jointure as-of prouvee"
+    ),
+    "spot_ctx": (
+        "CONTEXTE_COMPTANT_ESSAI : 18 lignes d'essai du 29/11 (spotMetaAndAssetCtxs : mark, mid, volume des paires "
+        "comptant) ; aucun lecteur ; le rejeu ne trade que des perpetuels ; sa readmission exige une collecte "
+        "continue et une jambe comptant ecrite dans le rejeu"
+    ),
+    # 8/12/2026 : « on invente pas on rattrape ! » — positions rattrapées depuis les fills (double preuve).
+    "position_rattrapee": (
+        "POSITIONS_RATTRAPEES_A_JOINDRE : tailles de position des fenetres sans photo, rattrapees depuis les fills "
+        "(chaine startPosition + photos observees avant et apres) ; jamais causales, sans heure de reception ; leur "
+        "lecture exige une jointure ecrite observees + rattrapees dans l'etude de replication lente, dite telle"
+    ),
 }
 
 

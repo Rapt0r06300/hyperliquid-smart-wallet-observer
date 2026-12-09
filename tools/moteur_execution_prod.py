@@ -225,7 +225,7 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
                 "filled_quantity": filled_quantity}
     # ── remplissage (maker probabiliste) ──
     if maker:
-        from recherche_18h_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
+        from recherche_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
         f = maker_risk_averse_fill if modele_exec == "maker_risk_averse" else maker_probabiliste_fill
         frac = float(f(_num(ep.get("queue_devant_sz")) or 0.0, _num(ep.get("vol_traversant_sz")) or 0.0))
         if not math.isfinite(frac) or frac < minimum_fill or frac > 1.0:

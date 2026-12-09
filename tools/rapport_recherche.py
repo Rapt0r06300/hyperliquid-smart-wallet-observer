@@ -1,6 +1,6 @@
 """RAPPORT 18 h EXHAUSTIF + sorties machine-readable (Flo 26/07).
 
-Lit run_identity + catalogue + partitions + registre + résultats, et produit RAPPORT-RECHERCHE-18H.md avec :
+Lit run_identity + catalogue + partitions + registre + résultats, et produit RAPPORT-RECHERCHE.md avec :
 résumé Flo, verdict, run_id, durée, SHA code, sécurité, machine, catalogue, partitions, familles/variantes,
 trials uniques, épisodes bruts/dédupliqués, effective_n, KILL/DATA_MISSING/SHADOW/finalistes, résultats
 discovery/validation/holdout/forward, par horizon/coin/régime, décomposition brut/coûts/net, PnL/ROI (capital

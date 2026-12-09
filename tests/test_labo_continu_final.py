@@ -24,8 +24,8 @@ import scheduler_continue as SCH      # noqa: E402
 import champions_continue as CH       # noqa: E402
 import superviseur_continue as SUP    # noqa: E402
 import familles_continue as FAM       # noqa: E402
-import pipeline_18h as PL             # noqa: E402
-import securite_18h as SEC            # noqa: E402
+import pipeline_recherche as PL             # noqa: E402
+import securite_recherche as SEC            # noqa: E402
 
 
 # ─────────────── fixtures données ───────────────
@@ -298,8 +298,8 @@ def test_rapport_complet_et_securite(tmp_path):
 # ─────────────── 16) 14h/18h intacts ───────────────
 def test_14h_18h_intacts():
     assert (RACINE / "tools/launchers/LANCER-RECHERCHE-14H.cmd").exists()
-    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-18H.cmd").exists()
-    import recherche_18h  # noqa: F401  (le module 18h s'importe toujours)
+    assert (RACINE / "tools/launchers/LANCER-RECHERCHE-MISSION-BORNEE.cmd").exists()
+    import recherche_mission_bornee  # noqa: F401  (le module 18h s'importe toujours)
     import rapport_14h    # noqa: F401
 
 

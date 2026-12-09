@@ -17,8 +17,8 @@ def test_bootstrap_processes_every_source_once_across_bounded_cycles(
 ):
     source_plan = [f"runtime/data/source-{index}.jsonl" for index in range(5)]
     calls: list[tuple[int, tuple[str, ...]]] = []
-    monkeypatch.setenv("HYPERSMART_18H_MAX_SOURCES_PER_BOOTSTRAP", "2")
-    monkeypatch.setenv("HYPERSMART_18H_MAX_BOOTSTRAP_MEGABYTES", "64")
+    monkeypatch.setenv("HYPERSMART_RECHERCHE_MAX_SOURCES_PER_BOOTSTRAP", "2")
+    monkeypatch.setenv("HYPERSMART_RECHERCHE_MAX_BOOTSTRAP_MEGABYTES", "64")
 
     def cataloguer(
         root,

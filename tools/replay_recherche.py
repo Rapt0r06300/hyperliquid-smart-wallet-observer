@@ -73,7 +73,7 @@ def direction_ab(episodes: list[dict]) -> dict:
 def execution_ab(episodes: list[dict], *, modeles=("taker", "maker_risk_averse")) -> dict:
     """A/B d'exécution : recalcule le net sous chaque modèle (taker = fill plein ; maker = fill partiel selon
     le modèle de file). Retourne le net médian par modèle."""
-    from recherche_18h_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
+    from recherche_mecanismes import maker_risk_averse_fill, maker_probabiliste_fill
     sortie = {}
     for m in modeles:
         nets = []
