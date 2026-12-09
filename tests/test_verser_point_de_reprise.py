@@ -98,7 +98,8 @@ def test_une_execution_deja_dans_l_autre_famille_n_est_pas_versee_et_le_direct_v
     rest = [_fill(i) for i in range(4)]
     direct = [{**_fill(10 + i), "source": "LIVE_WS", "received_at_ms": NOW - 50_000 + i} for i in range(3)]
     _base(tmp_path, rest + direct)
-    _coffre(tmp_path, rest[:1], direct=[rest[1], direct[0]])   # rest[1] déjà au coffre, mais dans fills_forward
+    # rest[1] déjà au coffre, mais dans fills_forward (avec son heure de réception, comme toute ligne du direct)
+    _coffre(tmp_path, rest[:1], direct=[{**rest[1], "received_at_ms": NOW - 60_000}, direct[0]])
     assert V.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
     versees: dict[str, list[int]] = {}
     for ruban in _rubans(tmp_path):
