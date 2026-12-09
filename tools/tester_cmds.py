@@ -88,6 +88,9 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # delai ; `--une-fois` rend une mesure puis sort, et le lanceur transmet bien `%*`. Lecture
     # seule, zero requete reseau, aucun collecteur touche : categorie `sur`.
     ("ETA_COLLECTE_une_fois", "ETA_COLLECTE.cmd",                  ["--une-fois"], 240,  "sur"),
+    # 9/12/2026 — TABLEAU-DU-LABO réécrit sa page SANS FIN et ouvre le navigateur ; `--boucle 0 --ne-pas-ouvrir`
+    # (transmis par `%*` APRÈS les options du lanceur) écrit la page une fois et sort. Lecture seule : `sur`.
+    ("TABLEAU_DU_LABO_une_fois", "TABLEAU-DU-LABO.cmd",           ["--boucle", "0", "--ne-pas-ouvrir"], 120, "sur"),
     # 23/11/2026 — COFFRE_DONNEES_EXTERNES telecharge (reseau) et verse au coffre : jamais en passe rapide.
     # `--plan` lit les manifestes et affiche le reste a faire, SANS reseau ni ecriture (verrouille par
     # tests/test_coffre_donnees_externes.py::test_le_plan_n_ecrit_rien) : categorie `sur`.

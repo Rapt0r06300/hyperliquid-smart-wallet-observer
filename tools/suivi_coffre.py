@@ -623,7 +623,8 @@ def lignes_couverture(rapport: dict | None, maintenant_ms: float, *, passage_en_
     n = rapport.get("fichiers_de_donnees")
     pct = rapport.get("couverture_pct")
     totaux = rapport.get("totaux")
-    a_prouver = totaux.get("A_PROUVER") if isinstance(totaux, dict) else None
+    # 9/12/2026 : sans aucun fichier « à prouver », le recensement n'écrit plus la rubrique : absente = 0, pas une incohérence
+    a_prouver = totaux.get("A_PROUVER", {"fichiers": 0}) if isinstance(totaux, dict) else None
     a_prouver = a_prouver.get("fichiers") if isinstance(a_prouver, dict) else None
     non_relus = rapport.get("preuves_non_relues")
     magasins = rapport.get("magasins_non_verifies")
@@ -738,7 +739,7 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
            progression_lot: dict | None = None, couverture: dict | None = None,
            rattrapage_progression: dict | None = None,
            rattrapage_taches: dict | None = None,
-           etape_en_cours: dict | None = None) -> list[str]:
+           etape_en_cours: dict | None = None, passage_fini: bool = False) -> list[str]:
     """Construit les lignes de l'écran — FONCTION PURE (testable).
 
     ``plan`` est PASSE, jamais lu ici : c'est ce qui garde cette fonction testable sans fichier.
@@ -787,6 +788,27 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     age_s = max(0.0, (maintenant_ms - float(st.get("updated_ms") or 0)) / 1000.0)
     termine = bool(st.get("termine"))
     stage = str(st.get("stage") or "?")
+    if passage_fini and termine and certificateur_actif is not True and not isinstance(etape_en_cours, dict):
+        # 9/12/2026 (Florent : « c'est pour un test ? Car c'est pas fini encore ») : douze heures après la fin, l'écran
+        # montrait encore « Avancement 0,0 % », « le scellement continue » et le rattrapage d'il y a 19 h. Passage fini
+        # = on le DIT, avec le bilan, et rien d'autre.
+        fin_ms = st.get("updated_ms")
+        quand = (f"{time.strftime('%d/%m à %H:%M', time.localtime(fin_ms / 1000))} (il y a {_fmt_duree(age_s)})"
+                 if isinstance(fin_ms, (int, float)) and fin_ms > 0 else "heure inconnue")
+        L.append(f"  Etat   : PASSAGE TERMINÉ (code {st.get('code')}) — dernier état publié le {quand}")
+        L.append("  Plus aucune étape ne tourne : cette fenêtre peut être fermée (elle se ferme d'elle-même).")
+        resume = st.get("resume")
+        if isinstance(resume, dict):
+            L.append("  " + "-" * 60)
+            L.append(f"  Gardees coffre : {resume.get('deposes', resume.get('entrees', '?'))}"
+                     f"  |  ecartees : {resume.get('quarantaine', '?')}"
+                     f"  |  doublons : {resume.get('doublons', '?')}")
+        L.append("  " + "-" * 60)
+        L.extend(lignes_couverture(couverture, maintenant_ms, passage_en_cours=False))
+        L.extend(lignes_du_plan(plan))
+        L.append("=" * 64)
+        L.append("  q = quitter")
+        return L
     debut_rattrapage = (rattrapage_progression.get("started_ms")
                         if isinstance(rattrapage_progression, dict) else None)
     statut_ms = st.get("updated_ms")
@@ -1088,6 +1110,41 @@ def rendre(st: dict | None, *, maintenant_ms: float, plan: dict | None = None,
     return L
 
 
+#: 9/12/2026 : la console du Certificateur reste ouverte sur son « Appuyez sur une touche » ; la fenêtre conclut au
+#: passage fini après UNE MINUTE sans aucune étape (jamais pendant le court temps entre deux étapes).
+CALME_FIN_S = 60.0
+
+
+def compter_calme(calme: int, *, st: dict | None, certificateur_actif: bool | None, etape: dict | None) -> int:
+    """Cycles consécutifs où le dernier état est terminé, le Certificateur inactif et aucune étape ne tourne."""
+    if isinstance(st, dict) and st.get("termine") and certificateur_actif is not True and etape is None:
+        return calme + 1
+    return 0
+
+
+def passage_fini_pour_la_fenetre(calme: int, *, intervalle: float) -> bool:
+    return calme * max(0.2, float(intervalle)) >= CALME_FIN_S
+
+
+def _console_occupee(pid: int | None) -> bool:
+    """La console suivie a-t-elle un descendant au travail (autre que les consoles et cette fenêtre de suivi) ?
+    Une étape lancée plus profondément qu'un enfant direct compte aussi. En cas de doute : occupée."""
+    if pid is None:
+        return False
+    try:
+        import psutil
+
+        moi = psutil.Process()
+        a_ignorer = {moi.pid, *(a.pid for a in moi.parents())}
+        for d in psutil.Process(int(pid)).children(recursive=True):
+            with contextlib.suppress(Exception):
+                if d.pid not in a_ignorer and d.name().lower() != "conhost.exe":
+                    return True
+        return False
+    except Exception:  # noqa: BLE001 - sans moyen de le savoir, on ne conclut pas à la fin
+        return True
+
+
 def _quitter_demande(duree: float) -> bool:
     try:
         import msvcrt
@@ -1207,6 +1264,7 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None,
     racine = Path(racine) if racine is not None else Path(__file__).resolve().parents[1]
     sonde = _SondeDebitLecture()
     sonde_progression = _SondeAvancementStatut()
+    calme = 0
     while True:
         st = lire_statut(chemin)
         plan = lire_le_plan(racine)
@@ -1215,7 +1273,12 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None,
         rattrapage_taches = lire_etat_taches_rattrapage(
             racine, pid_rattrapage=(rattrapage_progression or {}).get("pid"))
         certificateur_actif, io_brut = _inspecter_processus_verrou(racine)
-        etape = etape_du_passage(pid_suivi if pid_suivi is not None else _passage_certificateur())
+        console = pid_suivi if pid_suivi is not None else _passage_certificateur()
+        etape = etape_du_passage(console)
+        occupee = etape is not None or _console_occupee(console)
+        calme = compter_calme(calme, st=st, certificateur_actif=certificateur_actif,
+                              etape=etape if etape is not None else ({"script": "?"} if occupee else None))
+        passage_fini = passage_fini_pour_la_fenetre(calme, intervalle=intervalle)
         lecture = sonde.actualiser(io_brut)
         progression = sonde_progression.actualiser(st)
         os.system("cls" if os.name == "nt" else "clear")
@@ -1225,11 +1288,11 @@ def boucle(chemin: Path, *, intervalle: float = 1.0, racine: Path | None = None,
                               couverture=couverture,
                               rattrapage_progression=rattrapage_progression,
                               rattrapage_taches=rattrapage_taches,
-                              etape_en_cours=etape)),
+                              etape_en_cours=etape, passage_fini=passage_fini)),
               flush=True)
         # Une fois terminé, on garde l'écran quelques cycles puis on sort.
         if pid_suivi is not None:
-            if not _processus_vivant(pid_suivi) and certificateur_actif is not True:
+            if (not _processus_vivant(pid_suivi) or passage_fini) and certificateur_actif is not True:
                 fin_affichee += 1
                 if fin_affichee >= 3:
                     return 0

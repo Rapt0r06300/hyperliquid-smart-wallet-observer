@@ -175,6 +175,8 @@ def test_la_racine_contient_uniquement_les_lanceurs_principaux_et_alinasync():
         "RATTRAPAGE.cmd",
         # 22/11/2026 : l'ETA de collecte (lecture seule, aucun collecteur demarre ni arrete).
         "ETA_COLLECTE.cmd",
+        # 9/12/2026 : le tableau du labo (lecture seule, PAPER, il n'écrit que sa propre page).
+        "TABLEAU-DU-LABO.cmd",
         # 23/11/2026 : donnees externes gratuites recoupees -> coffre (etiquetees EXTERNE, rien de payant).
         "COFFRE_DONNEES_EXTERNES.cmd",
         # 30/11/2026 : tout CryptoHFTData (source externe gratuite, compte de Florent) -> certification EXTERNE, jamais SAFE.

@@ -42,7 +42,7 @@ def test_exclusion_is_case_insensitive() -> None:
 
 def test_every_root_cmd_registers_the_shared_guard() -> None:
     launchers = sorted(ROOT.glob("*.cmd"))
-    assert len(launchers) == 15          # 30/11/2026 : + TELECHARGER_TOUT_CRYPTOHFTDATA.cmd
+    assert len(launchers) == 16          # 30/11/2026 : + TELECHARGER_TOUT_CRYPTOHFTDATA.cmd ; 9/12 : + TABLEAU-DU-LABO.cmd
     def garde(p: Path) -> bool:
         return "launcher_lifecycle.cmd" in p.read_text(encoding="utf-8", errors="replace")
 
