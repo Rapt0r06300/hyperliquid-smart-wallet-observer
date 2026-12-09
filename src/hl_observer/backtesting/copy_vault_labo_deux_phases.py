@@ -32,6 +32,7 @@ est la meilleure façon de fabriquer un faux resultat.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -54,7 +55,6 @@ from hl_observer.backtesting.copy_vault_labo_serialisation import (
     _ecrire_jsonl,
     _empreinte,
     _flux_jsonl,
-    _lire_jsonl,
 )
 from hl_observer.backtesting.copy_vault_raccords_l2 import raccord_demande, raccorder_les_connexions
 from hl_observer.backtesting.copy_vault_signal_alignment import MAX_BOOK_AGE_MS
@@ -206,6 +206,39 @@ PROVENANCE_LOCALE = "LOCAL_CERTIFIED"
 
 
 
+def _manifeste_de_tranche(chemin: Path) -> dict[str, Any]:
+    try:
+        with chemin.open("rb") as flux:
+            lignes = (ligne for ligne in flux if ligne.strip())
+            m = json.loads(next(lignes, b""))
+            if next(lignes, None) is not None:
+                raise ValueError("plus d'un objet")
+    except FileNotFoundError as exc:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: manifeste absent") from exc
+    except (OSError, ValueError) as exc:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: manifeste invalide ({exc})") from exc
+    version = m.get("format_version") if isinstance(m, dict) else None
+    if type(version) is not int or version != FORMAT_VERSION:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: format {version!r} au lieu de {FORMAT_VERSION}")
+    return m
+
+
+def _ruban_avec_compte(chemin: Path, attendu: Any):
+    if type(attendu) is not int or attendu < 0:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: compteur {chemin.name} invalide")
+    compte = 0
+    try:
+        for compte, ligne in enumerate(_flux_jsonl(chemin), 1):
+            if compte > attendu or not isinstance(ligne, dict):
+                raise TranchePreparéeInvalide(
+                    f"{chemin.parent.name}: {chemin.name} invalide ou excédentaire, objet {compte}")
+            yield ligne
+    except (OSError, ValueError) as exc:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: {chemin.name} illisible ({exc})") from exc
+    if compte != attendu:
+        raise TranchePreparéeInvalide(f"{chemin.parent.name}: {chemin.name}, {compte}/{attendu} objets")
+
+
 def _actifs_du_corpus(racine: Path, corpus: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """L'inventaire des actifs d'un corpus prepare, MESURE sur le disque, et la liste de ses rubans vides."""
     # L'INVENTAIRE DES ACTIFS, declare sur ce qui existe VRAIMENT. La porte du labo exige, par
@@ -220,16 +253,14 @@ def _actifs_du_corpus(racine: Path, corpus: Path) -> tuple[list[dict[str, Any]],
     vides: list[str] = []
     for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
         chemin_manifeste = dossier / MANIFESTE
-        if not chemin_manifeste.exists():
-            continue
-        m = _lire_jsonl(chemin_manifeste)[0]
+        m = _manifeste_de_tranche(chemin_manifeste)
         for fichier, famille, cle in (
             (FICHIER_METAORDRES, "copy_vault_fills", "sha256_metaordres"),
             (FICHIER_CARNETS, "copy_vault_l2", "sha256_carnets"),
         ):
             chemin = dossier / fichier
-            if not chemin.exists():
-                continue
+            if not chemin.is_file():
+                raise TranchePreparéeInvalide(f"{dossier.name}: {fichier} absent")
             if chemin.stat().st_size == 0:
                 # UN FICHIER VIDE N'EST PAS UN ACTIF. Une tranche sans aucun signal produit un
                 # ruban de zero octet -- c'est legitime, mais le declarer comme un actif de
@@ -304,9 +335,7 @@ def manifeste_de_provenance_locale(
     tranches = 0
     for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
         chemin = dossier / MANIFESTE
-        if not chemin.exists():
-            continue
-        manifeste = _lire_jsonl(chemin)[0]
+        manifeste = _manifeste_de_tranche(chemin)
         empreintes.append(str(manifeste.get("sha256_metaordres", "")))
         empreintes.append(str(manifeste.get("sha256_carnets", "")))
         fills += int(manifeste.get("metaordres") or 0)
@@ -627,11 +656,8 @@ def charger_tranches_preparees(
     resultat -- c'est exactement ce que la phase 2 existe pour empecher.
 
     Les metaordres sont dedupliques sur leur IDENTIFIANT (`metaorder_id`) : deux tranches voisines
-    peuvent se recouvrir, et compter deux fois le meme signal gonflerait le corpus. Jusqu'au 2/12/2026
-    la cle etait (coin, signal_ts_ms, side, notional) ; les vrais metaordres ne portent ni `side` ni
-    `notional_usd`, elle se reduisait donc a (coin, instant de reception) et ecartait 44 726 des 92 317
-    signaux du corpus 19-29/11 (48 %), dont des vaults differents et des sens opposes. L'ancienne cle
-    ne sert plus qu'aux enregistrements sans identifiant.
+    peuvent se recouvrir. Sans identifiant, seule une copie exacte est dédupliquée.
+    Un même identifiant dont les contenus diffèrent rend la sélection non mesurable.
 
     `voir_carnet(coin, carnet)` est appele pour chaque carnet que la fenetre causale retient ; s'il
     rend faux, le carnet n'entre pas en memoire. `sans_metaordres` evite de relire leur ruban quand
@@ -643,20 +669,13 @@ def charger_tranches_preparees(
 
     metaordres: list[dict[str, Any]] = []
     carnets: dict[str, list[dict[str, Any]]] = {}
-    vus: set[tuple] = set()
+    vus: dict[str, dict[str, Any]] = {}
     doublons = 0
     manifestes: list[dict[str, Any]] = []
 
     for dossier in dossiers:
         chemin_manifeste = dossier / MANIFESTE
-        if not chemin_manifeste.exists():
-            raise TranchePreparéeInvalide(f"{dossier.name}: manifeste absent")
-        manifeste = _lire_jsonl(chemin_manifeste)[0]
-        if int(manifeste.get("format_version", -1)) != FORMAT_VERSION:
-            raise TranchePreparéeInvalide(
-                f"{dossier.name}: format {manifeste.get('format_version')} "
-                f"au lieu de {FORMAT_VERSION}"
-            )
+        manifeste = _manifeste_de_tranche(chemin_manifeste)
         chemin_meta = dossier / FICHIER_METAORDRES
         chemin_carnets = dossier / FICHIER_CARNETS
         for chemin, cle in ((chemin_meta, "sha256_metaordres"),
@@ -670,60 +689,47 @@ def charger_tranches_preparees(
                     f"({reel[:12]} au lieu de {str(manifeste.get(cle))[:12]})"
                 )
 
-        for ordre in (() if sans_metaordres else _flux_jsonl(chemin_meta)):
-            # LE FILTRE S'APPLIQUE ICI, PAS APRES. Filtrer une fois tout charge ne protege rien :
-            # le corpus complet (4 618 095 metaordres, 15,4 Go) passe alors entierement en memoire
-            # avant d'etre reduit, et la machine tombe -- mesure du 18/11/2026 : la RAM libre est
-            # descendue de 14 a 4,7 Go avant que j'arrete le processus. Un filtre de reduction qui
-            # s'applique trop tard est un filtre qui ne sert a rien.
+        for ordre in (() if sans_metaordres else _ruban_avec_compte(chemin_meta, manifeste.get("metaordres"))):
+            if type(ordre.get("signal_ts_ms")) is not int or ordre["signal_ts_ms"] < 0:
+                raise TranchePreparéeInvalide(f"{dossier.name}: signal sans horodatage entier")
             if garder is not None and not garder(ordre):
                 continue
             identifiant = ordre.get("metaorder_id")
-            cle_ordre = ("metaorder_id", identifiant) if type(identifiant) is str and identifiant else (
-                str(ordre.get("coin")),
-                int(ordre.get("signal_ts_ms", -1)),
-                str(ordre.get("side", "")),
-                str(ordre.get("notional_usd", "")),
-            )
+            if isinstance(identifiant, str) and identifiant:
+                cle_ordre = "id:" + identifiant
+            else:
+                contenu = json.dumps(ordre, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                cle_ordre = "historique:" + hashlib.sha256(contenu).hexdigest()
             if cle_ordre in vus:
+                if vus[cle_ordre] != ordre:
+                    raise TranchePreparéeInvalide(f"{dossier.name}: métaordre contradictoire {cle_ordre}")
                 doublons += 1
                 continue
-            vus.add(cle_ordre)
-            metaordres.append(_alleger_metaordre(ordre))
+            ordre = _alleger_metaordre(ordre)
+            vus[cle_ordre] = ordre
+            metaordres.append(ordre)
 
-        for bloc in (() if sans_carnets else _flux_jsonl(chemin_carnets)):
-            # `sans_carnets` existe pour le passage de COMPTAGE. Sans lui, ce passage ne retenait
-            # aucun metaordre mais chargeait quand meme les 19 137 904 carnets : la RAM libre est
-            # tombee de 20 a 1,4 Go en 100 secondes, pendant une passe censee ne rien garder.
-            # Un passage « qui ne retient rien » doit aussi ne RIEN LIRE d'inutile.
-            coin = str(bloc["coin"])
-            # LES CARNETS SUIVENT LA SELECTION. Filtrer les metaordres sans filtrer les carnets ne
-            # protege qu'a moitie : le corpus du 18/11/2026 porte 19 137 904 carnets, soit bien
-            # plus de memoire que ses 4,6 M de metaordres. Un carnet d'un coin que plus aucun
-            # metaordre retenu ne touche ne sera jamais lu par l'alignement.
+        for bloc in (() if sans_carnets else _ruban_avec_compte(chemin_carnets, manifeste.get("lignes_carnets"))):
+            coin, donnees = bloc.get("coin"), bloc.get("carnets")
+            if not isinstance(coin, str) or not coin or not isinstance(donnees, list):
+                raise TranchePreparéeInvalide(f"{dossier.name}: bloc de carnets invalide")
+            if any(not isinstance(c, dict) or c.get("coin", coin) != coin
+                   or type(c.get("ts_ms")) is not int or c["ts_ms"] <= 0 for c in donnees):
+                raise TranchePreparéeInvalide(f"{dossier.name}: marché ou horodatage de carnet incohérent")
             if coins_utiles is not None and coin not in coins_utiles:
                 continue
             instants = None if instants_par_coin is None else instants_par_coin.get(coin)
             if instants_par_coin is not None and not instants:
                 continue
+            retenus = carnets.setdefault(coin, [])
             if instants is None:
-                retenus = carnets.setdefault(coin, [])
-                for carnet in bloc["carnets"]:
+                for carnet in donnees:
                     if voir_carnet is None or voir_carnet(coin, carnet):
                         retenus.append(_alleger_carnet(carnet))
                 continue
-            # LA FENETRE CAUSALE AU CHARGEMENT. Meme reduits a 52 coins, les carnets de ces coins
-            # pesaient 17,24 Go en memoire. Or l'alignement ne lit qu'un carnet dans les
-            # `fenetre_ms` qui PRECEDENT un signal : tout le reste est transporte pour rien. C'est
-            # le raisonnement de la phase 1, applique un niveau plus bas -- et c'est la quatrieme
-            # fois cette nuit que la lecon est la meme : un filtre qui s'applique trop tard ne
-            # protege rien.
-            retenus = carnets.setdefault(coin, [])
             apres = _fenetre_apres_signal()
-            for carnet in bloc["carnets"]:
-                ts = int(carnet["ts_ms"])
-                # Des DEUX cotes : le replay cherche une reference avant le signal, une entree
-                # apres le delai de copie, et une sortie apres l'horizon.
+            for carnet in donnees:
+                ts = carnet["ts_ms"]
                 i = bisect.bisect_left(instants, ts - apres)
                 if i < len(instants) and instants[i] - ts <= fenetre_ms and (
                         voir_carnet is None or voir_carnet(coin, carnet)):
