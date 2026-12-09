@@ -30,7 +30,9 @@ def _sha(label: str) -> str:
     return hashlib.sha256(label.encode("utf-8")).hexdigest()
 
 
-def _fake_paper_summary(*, paper_only: bool = True, real_execution: bool = False) -> FusionPaperEngineSummary:
+def _fake_paper_summary(
+    *, paper_only: bool = True, real_execution: bool = False, attribution: dict | None = None,
+) -> FusionPaperEngineSummary:
     decision = PaperDecisionResult(
         accepted=True,
         risk_decision=None,
@@ -43,6 +45,7 @@ def _fake_paper_summary(*, paper_only: bool = True, real_execution: bool = False
         drawdown_usdt=0.0,
         reason_codes=("OK",),
         evidence_hash=_sha("paper-decision-evidence-1"),
+        decision_context={"copy_vault_frozen_candidate": attribution} if attribution else {},
     )
     return FusionPaperEngineSummary(
         decisions=(decision,),
@@ -104,6 +107,7 @@ def _proven_candidate_payload(
                 "campaign_id": candidate_id,
                 "parameters": params,
                 "parameters_sha256": params_sha,
+                "frozen_at_ms": receipt.get("frozen_at_ms") if receipt else None,
             },
         },
         "challenger_comparison": {
@@ -142,7 +146,12 @@ def test_end_to_end_authoritative_direct_live_paper_receipt_promotes_champion(
         source_asset_inventory_sha256=inventory_sha,
         source_catalog_sha256=catalog_sha,
         frozen_at_ms=frozen_at_ms,
-        paper_summary=_fake_paper_summary(),
+        paper_summary=_fake_paper_summary(attribution={
+            "candidate_id": "cand-live-1", "parameters_sha256": params_sha,
+            "engine_source_sha256": engine_sha, "campaign_config_sha256": config_sha,
+            "selection_digest": selection_digest, "source_asset_inventory_sha256": inventory_sha,
+            "source_catalog_sha256": catalog_sha,
+        }),
         observation_timestamps_ms=[obs_ts],
         now_ms=now_ms,
     )
@@ -264,10 +273,15 @@ def test_fusion_adapter_emits_authoritative_direct_live_paper_receipt(
         LeaderVote(wallet="0xbbb", coin="BTC", side="LONG", score=1.0, observed_at_ms=obs_ts - 200),
     )
 
-    # Stub the paper engine call to produce a canonical PaperDecisionResult deterministically
+    # The stub proves that the decision carries the requested policy; production must not infer it.
     monkeypatch.setattr(
         "hl_observer.paper_trading.fusion_paper_engine_adapter.run_copy_votes_through_paper_engine",
-        lambda *args, **kwargs: _fake_paper_summary(),
+        lambda *args, **kwargs: _fake_paper_summary(attribution={
+            "candidate_id": "cand-adapter-1", "parameters_sha256":  _sha("p1"),
+            "engine_source_sha256": _sha("e1"), "campaign_config_sha256": _sha("c1"),
+            "selection_digest": _sha("s1"), "source_asset_inventory_sha256": _sha("i1"),
+            "source_catalog_sha256": _sha("k1"),
+        }),
     )
 
     summary, receipt = run_copy_votes_and_emit_forward_receipt(
@@ -284,7 +298,6 @@ def test_fusion_adapter_emits_authoritative_direct_live_paper_receipt(
         market_price=95000.0,
         observed_at_ms=obs_ts,
         now_ms=now_ms,
-        engine=PaperEngine(),
     )
     assert summary.paper_only is True
     assert summary.real_execution is False
@@ -356,7 +369,7 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     engine_sha = local_lab._campaign_engine_source_sha256(local_lab._load_pipeline())
     params = {"min_consensus_wallets": 2}
-    params_sha = _sha("p-sec")
+    params_sha = local_lab.parameter_hash(params)
     config_sha = _sha("c-sec")
     selection_digest = _sha("s-sec")
     inventory_sha = _sha("i-sec")
@@ -424,7 +437,12 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
         source_asset_inventory_sha256=inventory_sha,
         source_catalog_sha256=catalog_sha,
         frozen_at_ms=now_ms - 20_000,
-        paper_summary=_fake_paper_summary(),
+        paper_summary=_fake_paper_summary(attribution={
+            "candidate_id": "cand-exp", "parameters_sha256": params_sha,
+            "engine_source_sha256": engine_sha, "campaign_config_sha256": config_sha,
+            "selection_digest": selection_digest, "source_asset_inventory_sha256": inventory_sha,
+            "source_catalog_sha256": catalog_sha,
+        }),
         observation_timestamps_ms=[now_ms - 5_000],
         ttl_ms=10_000,
         now_ms=now_ms,

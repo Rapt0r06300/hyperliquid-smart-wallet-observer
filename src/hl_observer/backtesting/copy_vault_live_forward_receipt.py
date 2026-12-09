@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 LIVE_FORWARD_LEDGER_RELPATH = ("runtime", "paper_forward", "DIRECT_LIVE_PAPER_LEDGER.jsonl")
 LIVE_FORWARD_LOCK_NAME = ".DIRECT_LIVE_PAPER_LEDGER.lock"
-LIVE_FORWARD_RECEIPT_SCHEMA = "hypersmart.copy_vault_live_forward_receipt.v1"
+LIVE_FORWARD_RECEIPT_SCHEMA = "hypersmart.copy_vault_live_forward_receipt.v2"
 LIVE_FORWARD_LEDGER_ENTRY_SCHEMA = "hypersmart.copy_vault_live_forward_ledger_entry.v1"
 LIVE_FORWARD_SOURCE = "COLLECTOR_FORWARD_PAPER"
 LIVE_FORWARD_OBSERVATION_MODE = "DIRECT_LIVE_PAPER"
@@ -233,8 +233,11 @@ def emit_direct_live_paper_receipt(
         paper_summary
     )
 
+    if not _runtime_candidate_matches(paper_summary, {"candidate_id": candidate_id.strip(), **digests}):
+        raise ValueError("LIVE_FORWARD_FROZEN_CANDIDATE_NOT_APPLIED")
     receipt: dict[str, Any] = {
         "schema_version": LIVE_FORWARD_RECEIPT_SCHEMA,
+        "candidate_attribution_proven": True,
         "status": "PROVEN",
         "source": LIVE_FORWARD_SOURCE,
         "observation_mode": LIVE_FORWARD_OBSERVATION_MODE,
@@ -300,6 +303,7 @@ def verify_direct_live_paper_receipt(
         if (
             receipt.get("schema_version") != LIVE_FORWARD_RECEIPT_SCHEMA
             or receipt.get("status") != "PROVEN"
+            or receipt.get("candidate_attribution_proven") is not True
             or receipt.get("source") != LIVE_FORWARD_SOURCE
             or receipt.get("observation_mode") != LIVE_FORWARD_OBSERVATION_MODE
             or receipt.get("observed_live") is not True
@@ -366,7 +370,17 @@ def verify_direct_live_paper_receipt(
         ):
             return False
 
-        if freeze.get("parameters_sha256") != receipt.get("parameters_sha256"):
+        parameters = freeze.get("parameters")
+        if not isinstance(parameters, Mapping) or not parameters:
+            return False
+        # Reject malformed/non-finite parameters before using the registry's canonical hash.
+        json.dumps(dict(parameters), allow_nan=False)
+        from hl_observer.simulation.economic_freeze_registry import parameter_hash
+        if (
+            freeze.get("parameters_sha256") != receipt.get("parameters_sha256")
+            or parameter_hash(parameters) != receipt.get("parameters_sha256")
+            or freeze.get("frozen_at_ms") != frozen_at
+        ):
             return False
 
         for field_name in _REQUIRED_DIGEST_FIELDS:

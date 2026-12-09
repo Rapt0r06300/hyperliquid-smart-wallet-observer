@@ -719,18 +719,17 @@ def run_copy_votes_and_emit_forward_receipt(
         emit_direct_live_paper_receipt,
     )
 
+    if any(value is not None for value in (
+        min_consensus_wallets, max_signal_age_ms, min_dominance_ratio, ledger_dir, journal_path, engine,
+    )):
+        # This generic runner cannot apply overrides from a frozen lab policy. Never attest to them.
+        raise ValueError("LIVE_FORWARD_UNSUPPORTED_PAPER_OVERRIDES")
     summary = run_copy_votes_through_paper_engine(
         votes,
         market_price=market_price,
         observed_at_ms=observed_at_ms,
         starting_cash_usdt=starting_cash_usdt,
-        min_consensus_wallets=min_consensus_wallets,
-        max_signal_age_ms=max_signal_age_ms,
-        min_dominance_ratio=min_dominance_ratio,
         admission_floor_power=admission_floor_power,
-        ledger_dir=ledger_dir,
-        journal_path=journal_path,
-        engine=engine,
     )
     timestamps = (
         observation_timestamps_ms
