@@ -14,8 +14,8 @@ CE QUE FAIT CETTE CARTE. Elle lit CHAQUE ligne de CHAQUE fragment du coffre, ave
 * chaque SECONDE où la famille a au moins une donnée ;
 * chaque MINUTE où chaque coin a au moins une donnée.
 Puis, famille par famille et coin par coin, les TROUS : les intervalles sans aucune donnée entre la première et la
-dernière, à la seconde près. Un fragment scellé ne change plus : son résultat est gardé en cache (clé = chemin,
-taille, date), seul ce qui est nouveau est relu. LECTURE SEULE du coffre.
+dernière, à la seconde près. Un fragment scellé ne change plus : son résultat est gardé en cache (clé = famille, époque de lecture,
+chemin et identité du fichier), seul ce qui est nouveau est relu. LECTURE SEULE du coffre.
 
 Ce qu'elle ne fait PAS : décider qu'un silence est un trou pour une famille d'ÉVÉNEMENTS (fills, liquidations,
 mouvements de fonds) — un leader qui ne trade pas ne laisse aucune ligne. Ces familles sont vérifiées autrement :
@@ -28,8 +28,10 @@ import contextlib
 import json
 import os
 import sys
+import tempfile
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import FIRST_COMPLETED, wait
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,7 @@ for _c in (RACINE / "src", RACINE / "tools"):
 SCHEMA = "hypersmart.carte_des_trous.v1"
 SORTIE = Path("runtime") / "data" / "rattrapage_carte_des_trous.json"
 CACHE = Path("runtime") / "data" / "rattrapage_carte_cache.jsonl"
+CACHE_EPOQUE = 3
 #: horodatages plausibles (ms) : avant 2024 ou après 2031, la ligne ne date rien
 TS_MIN_PLAUSIBLE = 1_704_067_200_000
 TS_MAX_PLAUSIBLE = 1_924_992_000_000
@@ -120,21 +123,29 @@ def analyser_fragment(argument: tuple[str, str]) -> dict[str, Any]:
             except (ValueError, UnicodeError):
                 illisibles += 1
                 continue
-            ts = S._ts_primaire(record, famille) if isinstance(record, dict) else None
+            if not isinstance(record, dict):
+                illisibles += 1
+                continue
+            ts = S._ts_primaire(record, famille)
             if not isinstance(ts, (int, float)) or not TS_MIN_PLAUSIBLE <= ts <= TS_MAX_PLAUSIBLE:
                 sans_horodatage += 1
                 continue
             s = int(ts) // 1000
-            secondes.add(s)
-            coin = str(record.get("coin") or "?")
+            coin = record.get("coin")
+            if famille in PAS_FIXE and (not isinstance(coin, str) or not coin.strip()):
+                illisibles += 1
+                continue
+            coin = str(coin or "?")
             if famille in PAS_FIXE:              # une série = (coin, intervalle), comptée en PAS de la série
                 intervalle = str(record.get("interval") or ("1h" if famille == "funding_history" else "?"))
                 pas = PAS_MS.get(intervalle)
                 if pas is None:
                     sans_horodatage += 1
                     continue
+                secondes.add(s)
                 minutes.setdefault(f"{coin}|{intervalle}", set()).add(int(ts) // pas)
             else:
+                secondes.add(s)
                 minutes.setdefault(coin, set()).add(s // 60)
     return {"famille": famille, "lignes": lignes, "sans_horodatage": sans_horodatage, "illisibles": illisibles,
             "secondes": en_intervalles(secondes),
@@ -142,119 +153,225 @@ def analyser_fragment(argument: tuple[str, str]) -> dict[str, Any]:
 
 
 def _cle(chemin: Path, famille: str = "") -> str:
-    """Chemin, taille, date ; « |pas2 » pour les séries à pas fixe (comptées en pas depuis le 5/12 : leur ancien
-    résultat, en minutes, n'est pas repris)."""
+    """Identité locale pour le cache de DIAGNOSTIC, pas une preuve de certification."""
     st = chemin.stat()
-    propre = Path(os.path.normpath(chemin)).as_posix()     # « Projet invest/./runtime » = « Projet invest/runtime »
-    return f"{propre}|{st.st_size}|{st.st_mtime_ns}" + ("|pas2" if famille in PAS_FIXE else "")
+    propre = Path(os.path.normpath(chemin)).as_posix()
+    return json.dumps([CACHE_EPOQUE, famille, propre, st.st_dev, st.st_ino,
+                       st.st_size, st.st_mtime_ns, st.st_ctime_ns], separators=(",", ":"))
+
+
+def _intervalles_valides(valeur: object, *, minimum: int, maximum: int) -> bool:
+    if not isinstance(valeur, list):
+        return False
+    precedent = minimum - 2
+    for paire in valeur:
+        if not isinstance(paire, list) or len(paire) != 2 or any(type(x) is not int for x in paire):
+            return False
+        a, b = paire
+        if not minimum <= a <= b <= maximum or a <= precedent + 1:
+            return False
+        precedent = b
+    return True
+
+
+def _resultat_valide(r: object, famille: str) -> bool:
+    if not isinstance(r, dict) or r.get("famille") != famille:
+        return False
+    noms = ("lignes", "sans_horodatage", "illisibles")
+    if any(type(r.get(k)) is not int or r[k] < 0 for k in noms):
+        return False
+    valides = r["lignes"] - r["sans_horodatage"] - r["illisibles"]
+    secondes, coins = r.get("secondes"), r.get("coins")
+    if valides < 0 or not isinstance(coins, dict) or not _intervalles_valides(
+        secondes, minimum=TS_MIN_PLAUSIBLE // 1000, maximum=TS_MAX_PLAUSIBLE // 1000,
+    ):
+        return False
+    if longueur(secondes) > valides or bool(secondes) != bool(coins):
+        return False
+    total_pas = 0
+    for coin, intervalles in coins.items():
+        pas = 60_000
+        if not isinstance(coin, str) or not coin.strip():
+            return False
+        if famille in PAS_FIXE:
+            symbole, _, intervalle = coin.rpartition("|")
+            pas = PAS_MS.get(intervalle, 0)
+            if not symbole.strip() or not pas:
+                return False
+        if not intervalles or not _intervalles_valides(
+            intervalles, minimum=TS_MIN_PLAUSIBLE // pas, maximum=TS_MAX_PLAUSIBLE // pas,
+        ):
+            return False
+        total_pas += longueur(intervalles)
+    return total_pas <= valides
 
 
 def _lire_cache(chemin_cache: Path) -> dict[str, dict[str, Any]]:
     cache: dict[str, dict[str, Any]] = {}
-    with contextlib.suppress(FileNotFoundError), chemin_cache.open(encoding="utf-8") as f:
+    contradictoires: set[str] = set()
+    with contextlib.suppress(FileNotFoundError), chemin_cache.open("rb") as f:
         for ligne in f:
-            with contextlib.suppress(ValueError, KeyError, TypeError):
+            try:
                 e = json.loads(ligne)
-                cache[e["cle"]] = e["resultat"]
+                cle = e["cle"]
+                champs = json.loads(cle)
+                if (not isinstance(champs, list) or len(champs) != 8 or champs[0] != CACHE_EPOQUE
+                        or not isinstance(champs[1], str)):
+                    continue
+                r = e["resultat"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if cle in contradictoires:
+                continue
+            if not _resultat_valide(r, champs[1]):
+                continue
+            if cle in cache and cache[cle] != r:
+                contradictoires.add(cle)
+                del cache[cle]
+                continue
+            cache[cle] = r
     return cache
 
 
 def fragments_du_coffre(root: Path) -> list[tuple[Path, str]]:
-    """(chemin, famille) des fragments ACTIFS de l'index LOCAL (les remplacés n'y sont plus)."""
+    """Fragments actifs, exactement une fois et sans attribution de famille ambiguë."""
     index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    sortie = []
-    for s in index.get("shards", []):
-        chemin, famille = s.get("shard"), s.get("famille")
-        if chemin and famille:
-            sortie.append((root / chemin, str(famille)))
-    return sortie
+    if not isinstance(index, dict) or not isinstance(index.get("shards"), list):
+        raise ValueError("LOCAL_INDEX : liste des fragments absente ou invalide")
+    chemin_famille: dict[Path, str] = {}
+    for rang, s in enumerate(index["shards"], 1):
+        chemin = s.get("shard") if isinstance(s, dict) else None
+        famille = s.get("famille") if isinstance(s, dict) else None
+        if not isinstance(chemin, str) or not chemin.strip() or not isinstance(famille, str) or not famille.strip():
+            raise ValueError(f"LOCAL_INDEX : fragment invalide au rang {rang}")
+        p = root / Path(os.path.normpath(chemin))
+        if p in chemin_famille and chemin_famille[p] != famille:
+            raise ValueError(f"LOCAL_INDEX : familles incompatibles au rang {rang}")
+        chemin_famille[p] = famille
+    return list(chemin_famille.items())
 
 
 def construire(root: Path, *, familles: set[str] | None = None, travailleurs: int = 0,
-               journal=print, cache: Path | None = None, budget_s: float | None = None) -> dict[str, Any]:
-    """Lit (ou reprend du cache) chaque fragment, puis assemble la carte famille par famille et coin par coin.
+               journal=print, cache: Path | None = None, budget_s: float | None = None,
+               progression_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """Mesure une couverture observée, avec un budget souple sur les nouvelles lectures.
 
-    ``budget_s`` : au-delà, plus aucun fragment n'est lu ; la carte le DIT (`familles_incompletes`) et aucune de ces
-    familles n'est rebouchée — un fragment non lu ferait croire à de faux trous. La lecture reprend au passage suivant."""
+    Au terme du budget, on n'engage plus de lecture et on finit les lectures déjà parties.
+    Une famille jamais lue, partiellement lue ou invalide ne peut pas servir au rattrapage.
+    """
     fragments = [(p, f) for p, f in fragments_du_coffre(root) if not familles or f in familles]
     chemin_cache = Path(cache) if cache is not None else root / CACHE
-    deja = _lire_cache(chemin_cache)
     a_lire, resultats = [], []
+    reemployes = lus = 0
     absents: dict[str, int] = {}
     illisibles: dict[str, int] = {}
+    vides: dict[str, int] = {}
+    non_lus: dict[str, int] = {}
+    dernier = float("-inf")
+
+    def ajouter(d: dict[str, int], famille: str) -> None:
+        d[famille] = d.get(famille, 0) + 1
+
+    def publier(stage: str, *, force: bool = False, en_cours: int = 0, chemin: str = "") -> None:
+        nonlocal dernier
+        if progression_callback is None:
+            return
+        maintenant = time.monotonic()
+        if not force and maintenant - dernier < 3:
+            return
+        dernier = maintenant
+        progression_callback({
+            "stage": stage, "fragments_total": len(fragments), "fragments_cache": reemployes,
+            "fragments_lus": lus, "fragments_absents": sum(absents.values()),
+            "fragments_illisibles": sum(illisibles.values()), "fragments_vides": sum(vides.values()),
+            "fragments_reportes": sum(non_lus.values()), "fragments_en_cours": en_cours,
+            "chemin": chemin,
+        })
+
+    def budget_epuise() -> bool:
+        return budget_s is not None and time.monotonic() - debut >= budget_s
+
+    publier("CARTE_CACHE", force=True)
+    deja = _lire_cache(chemin_cache)
+    publier("CARTE_INVENTAIRE", force=True)
     for chemin, famille in fragments:
+        publier("CARTE_INVENTAIRE", chemin=str(chemin))
         try:
             cle = _cle(chemin, famille)
         except FileNotFoundError:
-            absents[famille] = absents.get(famille, 0) + 1
+            ajouter(absents, famille)
             continue
         except OSError:
-            illisibles[famille] = illisibles.get(famille, 0) + 1
+            ajouter(illisibles, famille)
             continue
-        if cle in deja:
-            resultats.append(deja[cle])
+        r = deja.get(cle)
+        if r is not None:
+            reemployes += 1
+            if not r["lignes"]:
+                ajouter(vides, famille)
+            resultats.append(r)
         else:
             a_lire.append((chemin, famille, cle))
-    journal(f"  [carte] {len(fragments):,} fragments ; {len(resultats):,} déjà connus, {len(a_lire):,} à lire"
+    journal(f"  [carte] {len(fragments):,} fragments ; {reemployes:,} déjà connus, {len(a_lire):,} à lire"
             f"{f', {sum(absents.values())} absents du disque' if absents else ''}".replace(",", " "))
     debut = time.monotonic()
-    non_lus: dict[str, int] = {}
     chemin_cache.parent.mkdir(parents=True, exist_ok=True)
     with chemin_cache.open("a", encoding="utf-8") as sortie_cache:
-        def garder(cle: str, r: dict[str, Any]) -> None:
+        def garder(c: Path, f: str, cle: str, calculer: Callable[[], dict[str, Any]]) -> None:
+            nonlocal lus
+            try:
+                r = calculer()
+                if _cle(c, f) != cle or not _resultat_valide(r, f):
+                    raise ValueError("fragment changé pendant la lecture ou résultat invalide")
+            except (OSError, EOFError, ValueError):
+                ajouter(illisibles, f)
+                return
+            lus += 1
+            if not r["lignes"]:
+                ajouter(vides, f)
             resultats.append(r)
             sortie_cache.write(json.dumps({"cle": cle, "resultat": r}, separators=(",", ":")) + "\n")
             sortie_cache.flush()
 
         pool = None
-        if travailleurs >= 2 and len(a_lire) > 1:
+        if travailleurs >= 2 and len(a_lire) > 1 and not budget_epuise():
             try:
                 import scellement_parallele as SP
 
-                pool = SP.ouvrir(travailleurs)                  # budget CPU du Certificateur posé d'abord
-            except Exception as exc:  # noqa: BLE001 — sans processus de travail : un par un, même résultat
+                pool = SP.ouvrir(travailleurs)
+            except Exception as exc:  # noqa: BLE001 — lecture série avec les mêmes contrôles
                 journal(f"  [carte] un seul coeur ({type(exc).__name__})")
-                pool = None
-        try:
-            if pool is not None:
-                futurs = [(cle, f, pool.submit(analyser_fragment, (str(c), f))) for c, f, cle in a_lire]
-                for i, (cle, _f, futur) in enumerate(futurs, 1):
-                    if budget_s is not None and time.monotonic() - debut >= budget_s:
-                        for _k, f_reste, futur_reste in futurs[i - 1:]:
-                            futur_reste.cancel()
-                            non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
+        publier("CARTE_LECTURE", force=True)
+        if pool is not None:
+            try:
+                todo = iter(a_lire)
+                actifs = {}
+                while True:
+                    while len(actifs) < travailleurs and not budget_epuise():
+                        elt = next(todo, None)
+                        if elt is None:
+                            break
+                        c, f, _cle_cache = elt
+                        actifs[pool.submit(analyser_fragment, (str(c), f))] = elt
+                    if not actifs:
                         break
-                    try:
-                        resultat = futur.result()
-                    except (OSError, EOFError, ValueError):
-                        illisibles[_f] = illisibles.get(_f, 0) + 1
-                    else:
-                        garder(cle, resultat)
-                    if i % 200 == 0 or i == len(futurs):
-                        journal(f"  [carte] {i:,}/{len(futurs):,} fragments lus ({time.monotonic() - debut:.0f} s)"
-                                .replace(",", " "))
-            else:
-                for i, (c, f, cle) in enumerate(a_lire, 1):
-                    if budget_s is not None and time.monotonic() - debut >= budget_s:
-                        for _c, f_reste, _k in a_lire[i - 1:]:
-                            non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
-                        break
-                    try:
-                        resultat = analyser_fragment((str(c), f))
-                    except (OSError, EOFError, ValueError):
-                        illisibles[f] = illisibles.get(f, 0) + 1
-                    else:
-                        garder(cle, resultat)
-                    if i % 200 == 0 or i == len(a_lire):
-                        journal(f"  [carte] {i:,}/{len(a_lire):,} fragments lus ({time.monotonic() - debut:.0f} s)"
-                                .replace(",", " "))
-        finally:
-            if pool is not None:
+                    publier("CARTE_LECTURE", en_cours=len(actifs))
+                    finis, _ = wait(actifs, timeout=1.0, return_when=FIRST_COMPLETED)
+                    for futur in finis:
+                        c, f, cle = actifs.pop(futur)
+                        garder(c, f, cle, futur.result)
+                for _c, f, _k in todo:
+                    ajouter(non_lus, f)
+            finally:
                 pool.shutdown(wait=True, cancel_futures=True)
-    if non_lus:
-        journal(f"  [carte] budget atteint : {sum(non_lus.values()):,} fragments à lire au passage suivant "
-                f"({', '.join(sorted(non_lus))} : familles INCOMPLÈTES, jamais rebouchées sur une carte partielle)"
-                .replace(",", " "))
+        else:
+            for c, f, cle in a_lire:
+                if budget_epuise():
+                    ajouter(non_lus, f)
+                    continue
+                publier("CARTE_LECTURE", en_cours=1, chemin=str(c))
+                garder(c, f, cle, lambda: analyser_fragment((str(c), f)))
+    publier("CARTE_ASSEMBLAGE", force=True)
     carte = assembler(resultats)
     lignes_invalides: dict[str, int] = {}
     for r in resultats:
@@ -262,15 +379,18 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
         if invalides:
             f = r["famille"]
             lignes_invalides[f] = lignes_invalides.get(f, 0) + invalides
-    if absents or illisibles or lignes_invalides:
-        journal(f"  [carte] preuves de lecture incomplètes : {sum(absents.values())} fragment(s) absent(s), "
-                f"{sum(illisibles.values())} illisible(s), {sum(lignes_invalides.values())} ligne(s) invalides")
+    non_indexees = (familles or set()) - {f for _, f in fragments}
     carte["familles_incompletes"] = sorted(
-        set(non_lus) | set(absents) | set(illisibles) | set(lignes_invalides)
+        set(non_lus) | set(absents) | set(illisibles) | set(lignes_invalides) | set(vides) | non_indexees
     )
     carte["fragments_absents_par_famille"] = absents
     carte["fragments_illisibles_par_famille"] = illisibles
+    carte["fragments_vides_par_famille"] = vides
+    carte["fragments_reportes_par_famille"] = non_lus
     carte["lignes_invalides_par_famille"] = lignes_invalides
+    publier("CARTE_TERMINEE", force=True)
+    journal(f"  [carte] {lus:,} lus, {reemployes:,} en cache, {sum(non_lus.values()):,} reportés ; "
+            f"{len(carte['familles_incompletes']):,} familles incomplètes")
     return carte
 
 
@@ -337,9 +457,17 @@ def ecrire(root: Path, carte: dict[str, Any], *, sortie: Path | None = None) -> 
 
     chemin = Path(sortie) if sortie is not None else root / SORTIE
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = chemin.with_name(chemin.name + f".{os.getpid()}.tmp")
-    provisoire.write_text(json.dumps(carte, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    remplacement_patient.remplacer(provisoire, chemin)
+    provisoire = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=chemin.parent,
+                                         prefix=chemin.name + ".", suffix=".tmp", delete=False) as flux:
+            provisoire = Path(flux.name)
+            json.dump(carte, flux, ensure_ascii=False, separators=(",", ":"))
+        remplacement_patient.remplacer(provisoire, chemin)
+    finally:
+        if provisoire is not None:
+            with contextlib.suppress(OSError):
+                provisoire.unlink()
     return chemin
 
 
