@@ -329,8 +329,26 @@ if exist "%CV_ROOT%tools\catalogue_labo.py" (
   set "RC_CAT=2"
 )
 echo.
+rem Une passe partielle de rattrapage reste visible. Elle ne bloque pas le plan des données déjà scellées.
+if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" (
+  if not "%RC_RATT%"=="0" echo [INCOMPLET] Plan sur les donnees deja scellees ; le rattrapage devra reprendre.
+  rem --- ETAPE 3 (18/11/2026) : annoncer le decoupage que le prochain rejeu du labo fera.
+  rem     Lu dans l'INDEX du coffre, sans ouvrir un shard (0,4 s). Ne lance PAS le labo :
+  rem     un rejeu dure des heures et demande de la memoire ; le plan dit ce qui sera fait.
+  rem     Le scellement reste valide, mais le statut global refuse un rejeu sans plan frais.
+  echo === ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\conduire_labo_par_tranches.py" "%CV_ROOT%." --depuis-le-coffre --sortie "%CV_ROOT%runtime\reports\plan_tranches.json"
+  set "RC_PLAN=!ERRORLEVEL!"
+  if not "!RC_PLAN!"=="0" (
+    echo   [INCOMPLET] Coffre scelle, mais plan de rejeu non valide. Regenerer avant de lancer le labo.
+  ) else (
+    echo   [OK] Plan du prochain rejeu publie.
+  )
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"
+)
 if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"
 if "%RC%"=="0" if not "%RC_CAT%"=="0" set "RC=%RC_CAT%"
+if "%RC%"=="0" if not "%RC_PLAN%"=="0" set "RC=34"
 if "%RC%"=="0" (
   if not defined RATTRAPAGE (
     echo [OK] Certification locale terminee ; rattrapage non demande.
@@ -341,20 +359,6 @@ if "%RC%"=="0" (
   echo   Journal : runtime\coffre_certifie\CERTIF_JOURNAL.jsonl
   echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json ^(verifier les fichiers encore a prouver^)
   echo.
-  rem --- ETAPE 3 (18/11/2026) : annoncer le decoupage que le prochain rejeu du labo fera.
-  rem     Lu dans l'INDEX du coffre, sans ouvrir un shard (0,4 s). Ne lance PAS le labo :
-  rem     un rejeu dure des heures et demande de la memoire ; le plan dit ce qui sera fait.
-  rem     Le scellement reste valide, mais le statut global refuse un rejeu sans plan frais.
-  echo === ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===
-  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\conduire_labo_par_tranches.py" "%CV_ROOT%." --depuis-le-coffre --sortie "%CV_ROOT%runtime\reports\plan_tranches.json"
-  set "RC_PLAN=!ERRORLEVEL!"
-  if not "!RC_PLAN!"=="0" (
-    echo   [INCOMPLET] Coffre scelle, mais plan de rejeu non valide. Regenerer avant de lancer le labo.
-    set "RC=34"
-  ) else (
-    echo   [OK] Plan du prochain rejeu publie.
-  )
-  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"
 ) else if "%RC_SCELLAGE%"=="5" (
   echo [INCOMPLET] Les donnees locales ont ete scellees, mais les preuves SAFE AlinaSync sont absentes, perimees ou non reconciliees.
   echo             Etape 1bis de ce passage : publication du code = !RC_PUB! ; AlinaSync = !RC_ALINA! ^(0 = fait^).

@@ -121,6 +121,8 @@ def _ranger(root: Path, jour: str, heure: str, symbole: str, octets: bytes, now_
     import pyarrow.parquet as pq
 
     table = pq.read_table(io.BytesIO(octets))           # illisible : ValueError / ArrowInvalid, rien n'est écrit
+    if table.num_rows == 0:
+        return 0
     cible = chemin(root, jour, heure, symbole)
     cible.parent.mkdir(parents=True, exist_ok=True)
     provisoire = cible.with_name(cible.name + f".{os.getpid()}.tmp")
@@ -207,6 +209,7 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
     etat = charger_etat(root)
     faites = etat.setdefault("heures", {})
     a_faire = []
+    source_vide_en_attente = 0
     preuves_anciennes = None
     etat_migre = False
     for jour, heure, symbole in voulues:
@@ -215,8 +218,9 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         if recu.get("statut") == "SOURCE_VIDE":
             controle_ms = recu.get("controle_ms")
             if type(controle_ms) is int and 0 <= now_ms - controle_ms < REESSAI_SOURCE_VIDE_MS:
+                source_vide_en_attente += 1
                 continue
-        elif recu.get("statut") == "COMBLE":
+        elif recu.get("statut") == "COMBLE" and recu.get("lignes") != 0:
             cible = chemin(root, jour, heure, symbole)
             ancien = dict(recu)
             if "sha256" not in recu and _etat_du_fichier(cible) is not None:
@@ -232,8 +236,9 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         a_faire.append((jour, heure, symbole))
     if etat_migre:
         sauver_etat(root, etat)
-    bilan = {"heures_trouees": len(voulues), "deja_faites": len(voulues) - len(a_faire), "COMBLE": 0,
-             "SOURCE_VIDE": 0, "ECHEC": 0, "arret": None}
+    bilan = {"heures_trouees": len(voulues), "deja_faites": len(voulues) - len(a_faire) - source_vide_en_attente,
+             "COMBLE": 0, "SOURCE_VIDE": 0, "SOURCE_VIDE_EN_ATTENTE": source_vide_en_attente,
+             "heures_a_reprendre": len(a_faire) + source_vide_en_attente, "ECHEC": 0, "arret": None}
     if not symboles:
         bilan["arret"] = "CATALOGUE_ABSENT"
         journal("  [carnets] catalogue des symboles absent : rien à demander")
@@ -263,10 +268,10 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         cle = "|".join((jour, heure, symbole))
         try:
             octets = telecharger(f"{MARCHE}/{jour}/{heure}/{symbole}_{TYPE}.parquet")
-            if octets is None:
+            lignes = 0 if octets is None else _ranger(root, jour, heure, symbole, octets, now_ms)
+            if lignes <= 0:
                 faites[cle] = {"statut": "SOURCE_VIDE", "controle_ms": int(maintenant() * 1000)}
             else:
-                lignes = _ranger(root, jour, heure, symbole, octets, now_ms)
                 faites[cle] = {
                     "statut": "COMBLE", "lignes": lignes, "octets": len(octets),
                     "sha256": hashlib.sha256(octets).hexdigest(),
@@ -280,6 +285,7 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
             faites[cle] = {"statut": "ECHEC", "erreur": type(exc).__name__}
         bilan[faites[cle]["statut"]] += 1
         sauver_etat(root, etat)
+    bilan["heures_a_reprendre"] -= bilan["COMBLE"]
     journal(f"  [carnets] {bilan['COMBLE']} heure(s)-coin(s) rapatriée(s), {bilan['SOURCE_VIDE']} absente(s) chez le "
             f"site, {bilan['ECHEC']} échec(s){'' if not bilan['arret'] else ' — ' + bilan['arret']}")
     return bilan

@@ -263,3 +263,21 @@ def test_le_rattrapage_cible_eth_si_btc_masque_son_trou(tmp_path: Path, monkeypa
     assert all(nom.endswith("/ETH_orderbook.parquet") for nom in demandes)
     carte["familles_incompletes"] = ["book_l2"]
     assert CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles={"btc": "BTC", "eth": "ETH"}) == []
+
+
+def test_fichier_externe_vide_ne_comble_jamais_une_heure(tmp_path: Path, monkeypatch) -> None:
+    _catalogue(tmp_path, ["BTC"])
+    carte = _carte([[H0, H0 + 1]], ["BTC"])
+    monkeypatch.setattr(CE, "_ranger", lambda *_args: 0)
+
+    def passage():
+        return CE.executer(tmp_path, carte, budget_s=60, telecharger=lambda _f: b"parquet-sans-ligne",
+                           dormir=lambda _s: None, maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None)
+
+    premier = passage()
+    assert premier["COMBLE"] == 0
+    assert premier["SOURCE_VIDE"] == 1
+    assert premier["heures_a_reprendre"] == 1
+    second = passage()
+    assert second["SOURCE_VIDE_EN_ATTENTE"] == 1
+    assert second["heures_a_reprendre"] == 1

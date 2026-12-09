@@ -544,7 +544,7 @@ def test_rattrapage_ne_declare_pas_tout_a_jour_si_le_coffre_global_est_incomplet
 
     code = RC.main(["--root", str(tmp_path), "--budget-s", "1", "--appel-par-certificateur"])
 
-    assert code == 0
+    assert code == 4  # le coffre vide / à vérifier ne peut plus annoncer un rattrapage complet
     assert appels_audit == [True]
     out = capsys.readouterr().out
     assert "Couverture globale : NON PROUVÉE" in out
@@ -557,3 +557,23 @@ def test_rattrapage_ne_declare_pas_tout_a_jour_si_le_coffre_global_est_incomplet
     audit = json.loads((tmp_path / RC.AUDIT_COFFRE).read_text(encoding="utf-8"))
     assert audit["magasins_non_verifies"]["catalog"]["statut"] == "EXHAUSTIVITE_NON_PROUVEE"
     assert len(etat["audit_coffre"]["rapport_complet"]["sha256"]) == 64
+
+
+def test_le_code_remonte_le_rattrapage_incomplet_au_certificateur():
+    assert RC._code_phase_trous({"etat": "FAIT"}, plan_seul=False) == 0
+    assert RC._code_phase_trous({"etat": "PLAN_SEUL"}, plan_seul=True) == 0
+    assert RC._code_phase_trous({"etat": "DEJA_EN_COURS"}, plan_seul=False) == 3
+    for etat in ("ECHEC", "COFFRE_VIDE", "PARTIEL", "INCONNU"):
+        assert RC._code_phase_trous({"etat": etat}, plan_seul=False) == 4
+    assert RC._code_phase_trous({"etat": "FAIT"}, plan_seul=True) == 4
+    assert RC._code_phase_trous({"etat": "PLAN_SEUL"}, plan_seul=False) == 4
+
+
+def test_certificateur_planifie_les_donnees_scellees_meme_si_rattrapage_partiel():
+    texte = (Path(__file__).resolve().parents[1] / "Certificateur Coffre Fort.cmd").read_text(encoding="utf-8")
+    gate = 'if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" ('
+    plan = texte.index("=== ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===")
+    gate_start = texte.index(gate)
+    remontage = texte.index('if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"')
+    assert gate_start < plan < remontage
+    assert 'if not "%RC_RATT%"=="0" echo [INCOMPLET] Plan sur les donnees deja scellees' in texte[gate_start:plan]

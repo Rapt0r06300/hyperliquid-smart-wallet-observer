@@ -950,6 +950,17 @@ def _en_parallele(locale: tuple[str, Any], voies: list[list[tuple[str, Any]]], b
     return {n: bilan[n] for n in ordre if n in bilan}
 
 
+ETAPE_CARNETS = "7. Carnets des heures coupées (CryptoHFTData, sans clé)"
+
+
+def _code_phase_trous(resultat: dict[str, Any], *, plan_seul: bool) -> int:
+    """Expose the actual repair phase state to the Certificateur launcher."""
+    etat = resultat.get("etat")
+    if etat == ("PLAN_SEUL" if plan_seul else "FAIT"):
+        return 0
+    return 3 if etat == "DEJA_EN_COURS" else 4
+
+
 def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
                 progression_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """5/12/2026 — LE COFFRE, LIGNE PAR LIGNE, À LA SECONDE (Florent : « il ne vérifie pas les données du coffre »,
@@ -1028,7 +1039,7 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
                 ("3 à 6. Prix, funding, contextes de marché, trades",
                  lambda part: RT.executer(Path(root), taches, budget_s=part, pause=pause,
                                           progression_callback=progression_callback)),
-                [[("7. Carnets des heures coupées (CryptoHFTData, sans clé)",
+                [[(ETAPE_CARNETS,
                    lambda part, arret: CE.executer(Path(root), carte, budget_s=budget_des_carnets(part),
                                                    arret=arret))],
                  [("8a. Fills des leaders (vérifiés à la source)",
@@ -1044,17 +1055,24 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
             rendre_le_verrou(root)
         # 10. BILAN de ce passage ; la carte du passage suivant VÉRIFIE chaque trou annoncé comblé
         print("  [trous] BILAN de ce passage (vérifié au passage suivant par la carte) :")
+        carnets = bilan.get(ETAPE_CARNETS, {})
+        familles_incompletes = carte.get("familles_incompletes", [])
+        etat = "PARTIEL" if (
+            familles_incompletes or not carnets or carnets.get("arret")
+            or carnets.get("heures_a_reprendre", 0) > 0
+        ) else "FAIT"
         if progression_callback is not None:
             progression_callback({"active": True, "stage": "REPARATION_TROUS_TERMINEE",
-                                  "taches_total": len(taches), "etat": "FAIT"})
+                                  "taches_total": len(taches), "etat": etat})
         for etape, b in bilan.items():
             if isinstance(b, dict) and b and all(isinstance(x, dict) and "manquants_ajoutes" in x for x in b.values()):
                 ajoutes = sum(int(x.get("manquants_ajoutes") or 0) for x in b.values())
                 print(f"  [trous] {etape} : {len(b)} vault(s) vérifié(s), {ajoutes} absent(s) ajouté(s)")
             else:
                 print(f"  [trous] {etape} : {b}")
-        return {"etat": "FAIT", "taches": len(taches), "bilan": bilan,
-                "familles_incompletes": carte.get("familles_incompletes", [])}
+        return {"etat": etat, "taches": len(taches), "bilan": bilan,
+                "heures_carnets_a_reprendre": carnets.get("heures_a_reprendre"),
+                "familles_incompletes": familles_incompletes}
     except Exception as exc:  # noqa: BLE001 — jamais fatal : dit, compté, et la suite du rattrapage continue
         from hl_observer.ops.echec_silencieux import noter
 
@@ -1140,9 +1158,18 @@ def main(argv: list[str] | None = None) -> int:
     debut_trous = time.time()
     suite_trous = ("SCELLEMENT_DANS_CE_LANCEMENT" if a.appel_par_certificateur
                    else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE")
-    phase_trous_avec_progression(
+    resultat_trous = phase_trous_avec_progression(
         root, budget_s=float(a.budget_s) / 2.0, plan_seul=a.plan, suite=suite_trous,
     )
+    code_trous = _code_phase_trous(resultat_trous, plan_seul=a.plan)
+    suivi_trous = {
+        cle: resultat_trous[cle] for cle in
+        ("etat", "taches", "heures_carnets_a_reprendre", "familles_incompletes")
+        if cle in resultat_trous
+    }
+    if code_trous:
+        print(f"[rattrapage] Trous à reprendre : {resultat_trous.get('etat', 'INCONNU')}. "
+              "Les données présentes restent disponibles pour le scellement.")
     a.budget_s = max(0.0, float(a.budget_s) - (time.time() - debut_trous))
     print("  [rattrapage] >>> 9. Vers l'avant : bougies et funding jusqu'à maintenant, puis le comptant", flush=True)
 
@@ -1174,18 +1201,20 @@ def main(argv: list[str] | None = None) -> int:
     afficher_plan(plan, debit=100.0)
     if not plan:
         print("[rattrapage] bougies et funding : aucune requete manquante selon le curseur et le coffre local.")
-        if resume_coffre["cent_pour_cent_global"]:
+        if resume_coffre["cent_pour_cent_global"] and not code_trous:
             etat_global = "A_JOUR"
             print("[rattrapage] audit global du coffre : couverture complète prouvée.")
         else:
             etat_global = "COFFRE_A_VERIFIER"
             print("[rattrapage] le coffre entier garde des trous ou magasins non prouvés ; voir l'audit ci-dessus.")
-        ecrire_avancement(root, etat=etat_global, coins=len(coins), taches=[], audit_coffre=resume_coffre)
-        return 0
+        ecrire_avancement(root, etat=etat_global, coins=len(coins), taches=[], audit_coffre=resume_coffre,
+                          phase_trous=suivi_trous)
+        return code_trous
     if a.plan:
         print("[rattrapage] --plan : rien n'a ete lance.")
-        ecrire_avancement(root, etat="PLAN_SEUL", coins=len(coins), taches=plan, audit_coffre=resume_coffre)
-        return 0
+        ecrire_avancement(root, etat="PLAN_SEUL" if not code_trous else "PLAN_INCOMPLET",
+                          coins=len(coins), taches=plan, audit_coffre=resume_coffre, phase_trous=suivi_trous)
+        return code_trous
 
     obtenu, mot = prendre_le_verrou(root)
     if not obtenu:
@@ -1345,18 +1374,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     if scellement["note"] and not scellement["fait"]:
         print(f"  coffre : {scellement['note']}")
-    ecrire_avancement(root, etat=(arret or "FINI"), coins=len(coins), taches=faits,
+    etat_final = arret or ("COFFRE_A_VERIFIER" if code_trous else "FINI")
+    ecrire_avancement(root, etat=etat_final, coins=len(coins), taches=faits,
                       gagnes_jours_coins=gagnes, restant_jours_coins=restant,
-                      scellement=scellement, journal=str(journal), audit_coffre=resume_coffre)
+                      scellement=scellement, journal=str(journal), audit_coffre=resume_coffre,
+                      phase_trous=suivi_trous)
     ecrire_progression_live(
         root, active=False, stage="RATTRAPAGE_TERMINE",
         suite=("SCELLEMENT_DANS_CE_LANCEMENT" if a.appel_par_certificateur
                else "CERTIFICATION_MANUELLE_APRES_RATTRAPAGE"),
         taches_reussies=sum(1 for resultat in faits if resultat.get("servie") and resultat.get("code") == 0),
-        etat=arret or "FINI",
+        etat=etat_final,
     )
     print(f"  journal : {journal}")
-    return 130 if arret == "CTRL_C" else 0
+    return 130 if arret == "CTRL_C" else (code_trous or (4 if arret else 0))
 
 
 if __name__ == "__main__":
