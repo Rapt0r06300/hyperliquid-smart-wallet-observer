@@ -22,11 +22,16 @@ moins 3 000 USD n'explore pas la meme population qu'un labo sur tous les ordres 
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import statistics
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+from hl_observer.alerts.durability import SingleWriterFileLock, WriterBusy
 
 #: Tout compris (carnets, metaordres). Mesures du 2/12/2026 : 1,63 a 1,70 Go une fois charges 295 308 carnets et
 #: 23 684 metaordres (5 700 octets par carnet) ; 3,0 Go pour 665 582 carnets en rejeu (4 500). On retient le plus
@@ -39,13 +44,42 @@ PART_DE_LA_MEMOIRE_LIBRE = 0.4
 ECHELLE_DU_NOTIONNEL_MIN: tuple[float | None, ...] = (None, 300.0, 1_000.0, 3_000.0, 10_000.0, 30_000.0)
 
 
+class BudgetLaboInvalide(ValueError):
+    """Le périmètre, le reçu ou la mesure de RAM n'est pas exploitable."""
+
+
+class BudgetLaboInsuffisant(RuntimeError):
+    """Le corpus admissible doit attendre de la RAM plutôt que changer de composition."""
+
+
+CHOIX_DE_LA_TAILLE = "TAILLE_SELON_LA_MEMOIRE.json"
+_SCHEMA_CHOIX = "hypersmart.labo_deux_phases.taille_selon_la_memoire.v2"
+
+
+def _go_positifs(valeur: Any) -> float:
+    if isinstance(valeur, bool):
+        raise BudgetLaboInvalide("budget/mémoire non numérique")
+    try:
+        nombre = float(valeur)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise BudgetLaboInvalide("budget/mémoire non numérique") from exc
+    if not math.isfinite(nombre) or nombre <= 0:
+        raise BudgetLaboInvalide("budget/mémoire doit être fini et strictement positif")
+    return nombre
+
+
 def memoire_estimee_go(carnets: int) -> float:
-    return int(carnets) * OCTETS_PAR_CARNET / 1e9
+    if type(carnets) is not int or carnets < 0:
+        raise BudgetLaboInvalide("nombre de carnets invalide")
+    try:
+        return carnets * OCTETS_PAR_CARNET / 1e9
+    except OverflowError as exc:
+        raise BudgetLaboInvalide("nombre de carnets hors limites") from exc
 
 
 def budget_go(libre_go: float) -> float:
     """La part de la memoire libre que le labo s'autorise."""
-    return PART_DE_LA_MEMOIRE_LIBRE * float(libre_go)
+    return PART_DE_LA_MEMOIRE_LIBRE * _go_positifs(libre_go)
 
 
 def mediane_de_la_memoire_libre(lire: Callable[[], float] | None = None, *, lectures: int = 7, pas_s: float = 2.0,
@@ -55,11 +89,13 @@ def mediane_de_la_memoire_libre(lire: Callable[[], float] | None = None, *, lect
         import psutil
 
         lire = lambda: psutil.virtual_memory().available / 1e9  # noqa: E731
+    if type(lectures) is not int or lectures <= 0:
+        raise BudgetLaboInvalide("aucune mesure de RAM")
     valeurs = []
-    for rang in range(int(lectures)):
+    for rang in range(lectures):
         if rang:
             dormir(pas_s)
-        valeurs.append(float(lire()))
+        valeurs.append(_go_positifs(lire()))
     return float(statistics.median(valeurs))
 
 
@@ -68,10 +104,15 @@ def choisir_la_taille(planifier: Callable[[float | None], dict[str, Any]], budge
     """Le notionnel minimum LE PLUS BAS dont l'estimation tient dans ``budget`` (Go). ``planifier(minimum)`` rend le
     plan de ce minimum ({"carnets": ..}) ; on en demande peu (recherche par moities sur l'echelle, qui va du plus
     lourd au plus leger). Rien ne tient : le minimum le plus haut, et ``tient`` est faux."""
+    budget = _go_positifs(budget)
+    if not echelle:
+        raise BudgetLaboInvalide("aucun seuil de recherche")
     essais: list[dict[str, Any]] = []
 
     def tient(rang: int) -> bool:
         plan = planifier(echelle[rang])
+        if not isinstance(plan, dict) or "carnets" not in plan:
+            raise BudgetLaboInvalide("plan sans compte de carnets")
         estimation = memoire_estimee_go(plan["carnets"])
         essais.append({"min_notionnel_leader_usd": echelle[rang], "carnets": int(plan["carnets"]),
                        "metaordres": plan.get("metaordres"), "leaders": plan.get("leaders"),
@@ -96,6 +137,63 @@ def choisir_la_taille(planifier: Callable[[float | None], dict[str, Any]], budge
             "metaordres": retenu["metaordres"], "leaders": retenu["leaders"],
             "memoire_estimee_go": retenu["memoire_estimee_go"], "budget_go": budget,
             "octets_par_carnet": OCTETS_PAR_CARNET, "essais": essais}
+
+
+def _empreinte_preparation(corpus: Path | None, max_leaders: int | None) -> str | None:
+    if corpus is None:  # pour les appels historiques directs et les tests, pas pour le lanceur
+        return None
+    inventaire = []
+    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        m = dossier / "MANIFESTE.json"
+        inventaire.append((dossier.name, hashlib.sha256(m.read_bytes()).hexdigest()))
+    if not inventaire:
+        raise BudgetLaboInvalide("aucune tranche à dimensionner")
+    contrat = (str(corpus.resolve()), max_leaders, inventaire)
+    return hashlib.sha256(json.dumps(contrat, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def taille_selon_la_memoire(espace: Path, demande: str, *, planifier: Any, memoire_libre: Any,
+                             corpus: Path | None = None, max_leaders: int | None = None) -> float | None:
+    """Réutilise le seuil du même corpus sans redimensionner ni dépasser la RAM actuelle."""
+    texte = str(demande).strip().lower()
+    plafond = None if texte == "auto" else _go_positifs(texte)
+    libre = _go_positifs(memoire_libre())
+    budget = min(plafond, budget_go(libre)) if plafond is not None else budget_go(libre)
+    fichier = Path(espace) / CHOIX_DE_LA_TAILLE
+    try:
+        with SingleWriterFileLock(fichier.with_suffix(".lock")):
+            empreinte = _empreinte_preparation(corpus, max_leaders)
+            if fichier.is_file():
+                choix = json.loads(fichier.read_text(encoding="utf-8"))
+                if not isinstance(choix, dict) or (
+                    choix.get("schema") != _SCHEMA_CHOIX or choix.get("demande_go") != plafond
+                    or choix.get("corpus_sha256") != empreinte or choix.get("tient") is not True
+                ):
+                    raise BudgetLaboInvalide("ancien choix RAM ou choix d'un autre corpus/budget ; utiliser un espace neuf")
+                seuil = choix["min_notionnel_leader_usd"]
+                if seuil is not None and _go_positifs(seuil) != seuil:
+                    raise BudgetLaboInvalide("seuil de reprise invalide")
+                estimation = memoire_estimee_go(choix["carnets"])
+                if estimation > budget:
+                    raise BudgetLaboInsuffisant("la sélection déjà figée dépasse la RAM disponible")
+                return seuil
+
+            choix = choisir_la_taille(planifier, budget)
+            if choix["tient"] is not True:
+                raise BudgetLaboInsuffisant("même le plus petit corpus dépasse la RAM disponible")
+            if empreinte != _empreinte_preparation(corpus, max_leaders):
+                raise BudgetLaboInvalide("corpus modifié pendant le dimensionnement")
+            provisoire = fichier.with_suffix(".tmp")
+            provisoire.write_text(json.dumps({
+                "schema": _SCHEMA_CHOIX, "demande_go": plafond, "corpus_sha256": empreinte,
+                "memoire_libre_go": round(libre, 2), **choix,
+            }, ensure_ascii=False, indent=1, allow_nan=False) + "\n", encoding="utf-8")
+            provisoire.replace(fichier)
+            return choix["min_notionnel_leader_usd"]
+    except WriterBusy as exc:
+        raise BudgetLaboInvalide("dimensionnement déjà en cours") from exc
+    except (OSError, KeyError, json.JSONDecodeError) as exc:
+        raise BudgetLaboInvalide("contrat de dimensionnement illisible") from exc
 
 
 def planifier_sur(corpus: str | Path, *, max_leaders: int | None = None,
