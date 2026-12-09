@@ -146,16 +146,23 @@ rem teste et couvert par la CI, mais AUCUN lanceur ne l appelait : les 149,5 Go 
 rem restaient donc invisibles au labo. Il convertit les enveloppes SAFE en entrees Copy-Vault
 rem DANS runtime/data/, le dossier meme ou ecrivent les collecteurs, et le certificateur les
 rem scelle alors comme le reste.
-rem FAIL-SOFT : le pont REFUSE legitimement quand rien n est admissible (aucun fill causal,
-rem aucun L2 rejouable). Ce refus est une information, pas un echec de synchronisation.
-call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" STEP safe-bridge "copy_vault_safe_bridge.py" ""
-"!ALINA_SYNC_PYTHON!" !ALINA_SYNC_PY_ARGS! "%ALINA_ROOT%tools\copy_vault_safe_bridge.py" --root "%ALINA_ROOT%." >>"%ALINA_ROOT%runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log" 2>&1
-set "BRIDGE_RC=!ERRORLEVEL!"
-call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" RESULT safe-bridge "copy_vault_safe_bridge.py" "!BRIDGE_RC!"
-if not "!BRIDGE_RC!"=="0" echo [INFO] Pont SAFE : rien d admissible a convertir (code !BRIDGE_RC!). Detail dans le journal.
-rem Une lane en echec signifie que la synchronisation globale est partielle, meme si le clone et le pont ont reussi.
-rem Code 6 : les donnees deja rapatriees restent utilisables apres certification, mais d autres sources manquent.
+rem Le pont ne travaille que sur une restauration primaire reussie avec extraction demandee.
+set "BRIDGE_RC="
+if "!RC!"=="0" if defined UNPACK_REQUESTED (
+    call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" STEP safe-bridge "copy_vault_safe_bridge.py" ""
+    "!ALINA_SYNC_PYTHON!" !ALINA_SYNC_PY_ARGS! "%ALINA_ROOT%tools\copy_vault_safe_bridge.py" --root "%ALINA_ROOT%." >>"%ALINA_ROOT%runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log" 2>&1
+    set "BRIDGE_RC=!ERRORLEVEL!"
+    call "%ALINA_ROOT%tools\launcher_log.cmd" "ALINA_SYNC_COMPLETE" RESULT safe-bridge "copy_vault_safe_bridge.py" "!BRIDGE_RC!"
+    if "!BRIDGE_RC!"=="10" (
+        echo [LABO NON PRET] Aucun couple fills et carnets admissible dans les donnees verifiees.
+    ) else if not "!BRIDGE_RC!"=="0" (
+        echo [ECHEC PONT SAFE] Copie labo non validee, code !BRIDGE_RC!. Voir le journal.
+    )
+)
+rem Conserver le code primaire et la priorite du statut partiel sur celui du pont.
 if not "!LANE_FAILURES!"=="0" if "!RC!"=="0" set "RC=6"
+if defined BRIDGE_RC if "!RC!"=="0" if "!BRIDGE_RC!"=="10" set "RC=8"
+if defined BRIDGE_RC if "!RC!"=="0" if not "!BRIDGE_RC!"=="0" set "RC=7"
 goto :sync_complete
 
 :primary_only
@@ -189,6 +196,10 @@ if not "!RC!"=="0" (
         echo [SYNCHRONISATION PARTIELLE] Une ou plusieurs lanes GitHub n ont pas ete rapatriees.
         echo         Les fichiers deja recuperes ne deviennent exploitables qu apres certification.
         echo         Detail des lanes : runtime\logs\launchers\ALINA_SYNC_COMPLETE.output.log
+    ) else if "!RC!"=="7" (
+        echo [ECHEC PONT SAFE] Le telechargement est distinct de la disponibilite dans le labo.
+    ) else if "!RC!"=="8" (
+        echo [LABO NON PRET] Donnees restaurees, mais sans couple fills et carnets admissible.
     ) else if "!RC!"=="-1073741510" (
         echo [INTERROMPU] AlinaSync a ete ARRETE, il n a pas echoue ^(0xC000013A^).
         echo         Cause : Ctrl+C, ou la fenetre a ete fermee pendant le travail.

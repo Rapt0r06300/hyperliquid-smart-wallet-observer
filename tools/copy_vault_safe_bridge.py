@@ -42,6 +42,10 @@ class SafeBridgeError(RuntimeError):
     """A SAFE corpus is absent, inconsistent or unusable for Copy-Vault."""
 
 
+class NoAdmissibleCopyVaultData(SafeBridgeError):
+    """Complete, verified input has no usable fill/book pair."""
+
+
 def _windows_io_path(path: Path) -> Path:
     """Reuse the restore layer's extended-path handling for immutable shard names."""
     try:
@@ -1047,7 +1051,8 @@ def build_safe_copy_workspace(
                 missing.append("no causal live fills")
             if not counts["copy_vault_l2"]:
                 missing.append("no replay-admissible L2")
-            raise SafeBridgeError(
+            error_type = SafeBridgeError if decision_totals["quarantined"] else NoAdmissibleCopyVaultData
+            raise error_type(
                 "; ".join(missing)
                 + f" (fills={counts['copy_vault_fills']}, L2={counts['copy_vault_l2']}, "
                 + f"quarantined={decision_totals['quarantined']}, "
@@ -1200,7 +1205,8 @@ def build_safe_copy_workspace(
         if stage.exists():
             shutil.rmtree(stage)
         if diagnostic_path is not None:
-            raise SafeBridgeError(
+            error_type = NoAdmissibleCopyVaultData if isinstance(exc, NoAdmissibleCopyVaultData) else SafeBridgeError
+            raise error_type(
                 f"{exc}; diagnostic={diagnostic_path}"
             ) from exc
         raise
@@ -1230,6 +1236,9 @@ def main(argv: list[str] | None = None) -> int:
             recovery_dir=Path(args.recovery_dir) if args.recovery_dir else None,
             catalog_path=Path(args.catalog_path) if args.catalog_path else None,
         )
+    except NoAdmissibleCopyVaultData as exc:
+        print(f"SAFE_COPY_NO_ADMISSIBLE_DATA: {exc}", flush=True)
+        return 10
     except (SafeBridgeError, OSError, ValueError, TypeError) as exc:
         print(f"SAFE_COPY_NO_GO: {exc}", flush=True)
         return 2
