@@ -530,3 +530,50 @@ def test_un_plafond_exact_n_est_pas_une_troncature(tmp_path):
     r = T.contexte_as_of(tmp_path, [e, {**e, "ts_min_ms": None}],
                           [{"coin": "BTC", "signal_ms": T0 + 1}], famille="funding_history")
     assert r["raison"] == "TRANCHE_INCOMPLETE" and r["resultats"][0]["contexte"] is None
+
+
+def test_as_of_utilise_la_reception_et_jamais_l_horloge_de_marche(tmp_path):
+    e = _ecrire_shard(tmp_path, "reception", [
+        {"coin":"BTC", "exchange_ts_ms":T0-4, "received_at_ms":T0+2},
+        {"coin":"BTC", "exchange_ts_ms":T0-3},
+    ], famille="book_l2")
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0},
+                                        {"coin":"BTC","signal_ms":T0+3}], famille="book_l2")
+    assert out["resultats"][0]["contexte"] is None
+    assert out["resultats"][1]["age_ms"] == 1
+    assert out["audit_jointure"]["sans_horloge_disponible"] == 1
+
+
+def test_as_of_un_trade_sans_horloge_de_marche_conserve_sa_reception(tmp_path):
+    trade = {"coin":"BTC", "received_at_ms":T0}
+    e = _ecrire_shard(tmp_path, "repli", [trade], famille="trades_marche")
+    e.update(ts_min_ms=T0, ts_max_ms=T0)
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0+1}], famille="trades_marche")
+    assert out["resultats"][0]["contexte"] == trade and out["resultats"][0]["age_ms"] == 1
+
+
+def test_as_of_la_marge_s_applique_a_chaque_signal(tmp_path):
+    e = _ecrire_shard(tmp_path, "age", [_funding("BTC",T0-5)])
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0}, {"coin":"BTC","signal_ms":T0+1}],
+                           famille="funding_history", marge_avant_ms=5)
+    assert out["resultats"][0]["age_ms"] == 5
+    assert out["resultats"][1]["contexte"] is None and out["audit_jointure"]["contexte_trop_ancien"] == 1
+
+
+def test_as_of_un_instant_contradictoire_n_est_pas_departage_par_l_ordre():
+    a, b = _funding("BTC", T0, .1), _funding("BTC", T0, .2)
+    ancien = _funding("BTC", T0-1)
+    event = [{"coin":"BTC","signal_ms":T0+1}]
+    for serie in ([ancien,a,b], [b,a,ancien]):
+        audit = {}
+        r = T.jointure_as_of(event, serie, horloge_evenement="signal_ms", horloge_serie="ts_ms", compteurs=audit)
+        assert r[0]["contexte"] is None and audit["instants_ambigus"] == 1
+    assert T.jointure_as_of(event, [a,a], horloge_evenement="signal_ms", horloge_serie="ts_ms")[0]["contexte"] == a
+
+
+def test_as_of_pas_de_contexte_commun_entre_deux_coins_absents():
+    r = T.jointure_as_of([{"signal_ms":T0+1}], [{"ts_ms":T0}], horloge_evenement="signal_ms", horloge_serie="ts_ms")
+    assert r[0]["contexte"] is None
+    r = T.jointure_as_of([{"signal_ms":T0+1}], [{"ts_ms":T0}], horloge_evenement="signal_ms", horloge_serie="ts_ms",
+                         par_coin=False)
+    assert r[0]["contexte"] == {"ts_ms":T0}
