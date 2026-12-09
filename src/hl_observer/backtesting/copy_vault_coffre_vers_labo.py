@@ -152,6 +152,23 @@ def une_seule_connexion_par_coin(
     return gardes, audit
 
 
+def _heure_rejeu(ligne: Mapping[str, Any], index_ms: int, retard_max_ms: int) -> tuple[int, int | None] | None:
+    receptions = [ligne[cle] for cle in ("received_at_ms", "recv_wall_ts_ms")
+                  if ligne.get(cle) is not None]
+    if not receptions:
+        # L'historique exploratoire reste lisible ; il ne devient jamais une observation directe.
+        return None if ligne.get("causal_observation") is True else (index_ms, None)
+    if any(type(t) is not int or t <= 0 for t in receptions):
+        return None
+    recue = max(receptions)
+    marche = ligne.get("exchange_ts_ms")
+    if marche is None:
+        marche = index_ms
+    if type(marche) is not int or not 0 < marche <= recue or recue - marche > retard_max_ms:
+        return None
+    return recue, recue
+
+
 def carnets_du_coffre(
     racine: str | Path,
     *,
@@ -177,6 +194,13 @@ def carnets_du_coffre(
     pour filtrer ensuite, l'economie de la phase 1 serait perdue d'avance.
     """
     from hl_observer.backtesting import coffre_tranches
+
+    coins = sorted(set(coins)) if instants_par_coin is None else sorted(
+        {coin for coin in coins if instants_par_coin.get(coin)})
+    if not coins:
+        return {}, {"status": "LU_DEPUIS_LE_COFFRE", "lignes_lues": 0, "carnets_gardes": 0,
+                    "coins_avec_carnets": 0, "familles": {}, "non_explique": 0,
+                    "raison": "AUCUN_MARCHE_UTILE"}
 
     racine = Path(racine)
     index = racine / "runtime/coffre_certifie/LOCAL_INDEX.json"
@@ -206,11 +230,13 @@ def carnets_du_coffre(
                 horizons_ms=horizons,
                 pas_ms=pas_ms,
             )
-            for coin, instants in instants_par_coin.items()
+            for coin, instants in instants_par_coin.items() if coin in coins
         }
 
     apres_ms = _fenetre_apres_signal()
-    densite: dict[tuple[str, int, int, Any], list[tuple[int, int]]] = {}
+    debut_utile, fin_utile = debut_ms - fenetre_ms, fin_ms + apres_ms
+    retard_max = int(cv.MAX_TARGET_LAG_MS)
+    densite: dict[tuple[str, int, int, str, int], list[tuple[int, int]]] = {}
     trop_denses = 0
     incomplets = 0
     ecartes_sans_signal = 0
@@ -218,12 +244,17 @@ def carnets_du_coffre(
     sans_identite = 0
     ecartes_hors_tolerance = 0
     sans_coin_ou_horloge = 0
+    reception_invalide = hors_fenetre_reception = top_invalide = 0
     gardes: dict[str, list[dict[str, Any]]] = {}
     par_famille: dict[str, dict[str, int]] = {}
     for famille in familles:
+        # L'index de certaines familles est en heure de marché. Lire l'enveloppe possible,
+        # puis réappliquer les bornes sur l'heure réellement utilisable par le rejeu.
+        marge = retard_max if famille in {"book_l2", "micro_l2", "micro_bbo", "venue_book"} else 0
+        debut_index = debut_utile - marge
         choix = coffre_tranches.selectionner(
-            shards_tous, famille=famille, coins=list(coins),
-            debut_ms=debut_ms - fenetre_ms, fin_ms=fin_ms + apres_ms)
+            shards_tous, famille=famille, coins=coins,
+            debut_ms=debut_index, fin_ms=fin_utile)
         shards = choix.get("shards") or choix.get("retenus") or []
         if refus := _refus_sans_bornes(choix):
             return {}, {"status": "SHARDS_REFUSES", "famille": famille,
@@ -238,30 +269,26 @@ def carnets_du_coffre(
         abandonnee = False
         compteurs_flux: dict[str, Any] = {}
         for ligne in coffre_tranches.flux(
-            racine, shards, famille=famille, coins=list(coins),
-            debut_ms=debut_ms - fenetre_ms, fin_ms=fin_ms + apres_ms,
+            racine, shards, famille=famille, coins=coins,
+            debut_ms=debut_index, fin_ms=fin_utile,
             verifier_sha=True, compteurs=compteurs_flux,
         ):
             lus += 1
             coin = str(ligne.get("coin") or ligne.get("symbole") or "")
             ts = ligne.get(horloge, ligne.get("ts_ms"))
-            if not coin or ts is None:
-                # SECOND REJET MUET (20/11/2026). Une ligne sans coin ou sans l horloge de sa
-                # famille sortait par un `continue` nu. Avec les autres motifs non affiches,
-                # l audit annoncait « 99,1 % ecartees » en n en expliquant que 2,6 % : on ne
-                # pouvait pas distinguer une selection saine d une perte.
+            if not coin or type(ts) is not int or ts <= 0:
                 sans_coin_ou_horloge += 1
                 continue
-            ts = int(ts)
-            # LES CHAMPS D'ABORD, LE BUDGET ENSUITE. Le replay exige `bid`, `ask` et
-            # `capacity_usd` ; les cinq familles du coffre n'ont pas le meme schema, et il levait
-            # `KeyError: 'ask'` apres 60 candidats. Une donnee incomplete se REFUSE et se COMPTE,
-            # elle ne fait pas tomber la mesure. Mais l'ordre compte autant que le refus : tant que
-            # ce controle venait APRES le budget par ancre, un carnet inutilisable consommait la
-            # place du seul carnet gardee pour cette ancre, et un carnet complet arrive juste apres
-            # etait refuse comme « trop dense ». Un test du chantier l'a attrape -- il comptait
-            # trois refus de champs et en recevait zero, parce que les trois etaient deja tombes
-            # dans le plafond.
+            horodatage = _heure_rejeu(ligne, ts, retard_max)
+            if horodatage is None:
+                reception_invalide += 1
+                continue
+            index_ms = ts
+            ts, recue = horodatage
+            if not debut_utile <= ts <= fin_utile:
+                hors_fenetre_reception += 1
+                continue
+            # Un carnet inexploitable ne doit jamais prendre une place du budget.
             if any(ligne.get(champ) is None for champ in ("bid", "ask", "capacity_usd")):
                 incomplets += 1
                 if lus >= SONDAGE_FAMILLE and exploitables_vues == 0:
@@ -270,26 +297,12 @@ def carnets_du_coffre(
                     abandonnee = True
                     break
                 continue
+            bid, ask, capacite = (_fini(ligne.get(c)) for c in ("bid", "ask", "capacity_usd"))
+            if bid is None or ask is None or capacite is None or not 0 < bid < ask or capacite <= 0:
+                top_invalide += 1
+                continue
             exploitables_vues += 1
-            # ET UNE IDENTITE DE CONNEXION, sans quoi l'episode sera refuse de toute façon.
-            #
-            # Le replay exige que les trois carnets d'un episode portent une `connection_id` et un
-            # `l2_gap_epoch` (`L2_CONNECTION_IDENTITY_INCOMPLETE` sinon) : c'est ainsi qu'il prouve
-            # qu'on observait le marche SANS interruption. Un carnet qui n'en a pas ne peut pas
-            # participer a cette preuve.
-            #
-            # Mesure du 19/11/2026 : 34,8 % des carnets des tranches t021 et suivantes sont des
-            # snapshots ponctuels de source `HYPERLIQUID_INFO_L2BOOK_CAUSAL_CHECKPOINT` -- une
-            # interrogation REST au moment d'un fill, pas un flux persistant, donc sans identite ni
-            # epoque. Ce sont eux qui portaient le `checkpoint_id` homonyme. Les laisser passer
-            # faisait refuser 344 candidats de VALIDATION sur 425 et 473 sur 628 en OOS, et pire :
-            # ils CONSOMMAIENT le budget d'une ancre au detriment d'un carnet utilisable.
-            #
-            # CE QU'ON PERD, ET IL FAUDRA Y REVENIR : ces snapshots sont causaux et poses pile au
-            # moment d'un fill, donc ce sont d'excellentes references. Le replay a un chemin pour
-            # eux (`EXACT_METAORDER_CHECKPOINTS`, qui n'exige aucune identite) mais il demande des
-            # `checkpoint_id` de la forme `{metaorder_id}:REFERENCE` -- un apparaige que le coffre
-            # ne fournit pas. Les rendre utilisables est un chantier a part, pas un filtre.
+            # Une identité et une époque sont nécessaires à une exécution continue.
             identite = ligne.get("connection_id")
             epoque = ligne.get("l2_gap_epoch")
             if (
@@ -300,12 +313,6 @@ def carnets_du_coffre(
                 continue
             ancres = cibles.get(coin)
             if ancres is None and instants_par_coin is not None:
-                # PAS DE SIGNAL SUR CE COIN = PAS DE CARNET. Sans cette ligne, un coin absent du
-                # dictionnaire des instants echappait au filtre et faisait garder TOUTE la
-                # fenetre : mesure du 19/11/2026, une tranche dont les signaux avaient tous ete
-                # ecartes en amont a retenu 268 674 carnets pour **zero** metaordre, et c'est la
-                # memoire qui l'a dit, pas l'audit. « Aucun filtre demande » (`instants_par_coin`
-                # a None) et « ce coin n'interesse personne » doivent se distinguer.
                 ecartes_sans_signal += 1
                 continue
             if ancres is not None:
@@ -327,32 +334,11 @@ def carnets_du_coffre(
                     ):
                         proche = j
                 if proche is None:
-                    # LE REJET LE PLUS MASSIF ETAIT MUET (20/11/2026). L audit annoncait
-                    # « 99,1 % ecartees » sans pouvoir dire pourquoi : seuls deux motifs
-                    # mineurs etaient comptes, et celui-ci -- aucun signal assez proche --
-                    # sortait par un `continue` nu. Un rejet massif sans motif empeche de
-                    # distinguer une selection saine d une perte, et c est exactement ce qui
-                    # a coute une nuit sur les fills.
                     ecartes_hors_tolerance += 1
                     continue
-                # UN CARNET DE CHAQUE COTE DE L'ANCRE, PAR CONNEXION. Le cote compte parce que la
-                # reference se cherche en arriere et l'entree en avant : un budget qui les melange
-                # peut rendre deux carnets du meme cote et laisser l'autre vide. La CONNEXION
-                # compte parce que le replay refuse un episode dont les trois carnets ne partagent
-                # pas la meme identite (`L2_CONNECTION_GAP_CROSSED`) : mesure du 19/11/2026, 250
-                # des 262 candidats de TRAIN refuses pour cette seule raison, parce que plusieurs
-                # lanes observent le MEME coin -- une connexion longue plus des reconnexions qui
-                # se relaient toutes les ~20 minutes. Garder un carnet par connexion laisse au
-                # replay une suite coherente a choisir, au lieu d'un melange qu'il doit refuser.
-                #
-                # ET QUAND LE BUDGET EST PLEIN, ON GARDE LE PLUS PROCHE, pas le premier arrive.
-                # Les familles sont lues l'une apres l'autre : garder le premier ferait dependre
-                # la reference choisie de l'ORDRE DE LECTURE, donc rendrait la mesure sensible a
-                # un detail qui n'a aucun sens economique. Un test du chantier attendait deux
-                # references pour une meme ancre, a 10 ms et a 30 s du signal : le replay n'en lit
-                # qu'une, et c'est la plus proche qui dit la verite du marche a cet instant.
+                # Une place de chaque côté et par époque continue.
                 cote = 0 if ts <= ancres[proche] else 1
-                clef = (coin, proche, cote, ligne.get("connection_id"))
+                clef = (coin, proche, cote, identite, epoque)
                 ecart = abs(ancres[proche] - ts)
                 places = densite.setdefault(clef, [])
                 remplace: int | None = None
@@ -364,6 +350,10 @@ def carnets_du_coffre(
                     remplace = rang_pire
             carnet = dict(ligne)
             carnet["ts_ms"] = ts
+            if recue is not None:
+                carnet["received_at_ms"] = recue
+                if ts != index_ms:
+                    carnet["source_index_ts_ms"] = index_ms
             carnet.setdefault("coin", coin)
             carnet["_famille_coffre"] = famille
             # `source_line` est une REFERENCE DE PROVENANCE que le replay inscrit dans chaque
@@ -441,6 +431,9 @@ def carnets_du_coffre(
         "checkpoint_id_renommes": homonymes,
         "ecartes_sans_identite_de_connexion": sans_identite,
         "ecartes_sans_coin_ou_horloge": sans_coin_ou_horloge,
+        "ecartes_reception_invalide": reception_invalide,
+        "ecartes_hors_fenetre_reception": hors_fenetre_reception,
+        "ecartes_top_invalide": top_invalide,
         "par_ancre": int(par_ancre),
         "ancres": sum(len(v) for v in cibles.values()),
     }
