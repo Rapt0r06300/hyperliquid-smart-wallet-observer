@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import statistics
@@ -48,6 +49,7 @@ import labo_cerveau_textes as textes  # noqa: E402
 import labo_ia_locale as ia  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
 
+from hl_observer.alerts.durability import SingleWriterFileLock  # noqa: E402
 from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant  # noqa: E402
 from hl_observer.backtesting import copy_vault_labo_substitut as substitut  # noqa: E402
 
@@ -656,14 +658,17 @@ def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, 
     registre = lire_le_registre(espace)
     conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
     if registre and registre[-1].get("lot") not in conclus:
-        fait = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0)
+        dernier = registre[-1]
         plan = _lire_json(espace / LOT)
-        if any(int(c["indice"]) > fait for c in registre[-1]["choix"]) and isinstance(plan, dict) and plan.get("lot") == registre[-1].get("lot"):
-            dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
-            return {**plan, "repris": True}
-        if ecrire:
-            conclure(racine, espace, domaines=domaines, dire=dire)       # joue en entier mais jamais conclu : d'abord conclure
+        if _essais_plannifies(dernier["choix"], essais) is not None and ecrire:
+            conclure(racine, espace, domaines=domaines, dire=dire)
             conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
+        if dernier.get("lot") not in conclus:
+            if isinstance(plan, dict) and plan.get("lot") == dernier.get("lot"):
+                dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
+                return {**plan, "repris": True}
+            dire("   Cerveau : lot ouvert et plan absent ou incohérent, aucun nouveau lot créé.")
+            return None
     lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
     memoire = _lire_json(racine / MEMOIRE) or {}
     passe = campagnes_du_passe(racine, campagne, domaines)
@@ -743,9 +748,74 @@ def _verdict(note: float | None, notes_du_lot: Sequence[float]) -> str:
     return "mauvaise" if rang >= len(notes_du_lot) // 2 else "moyenne"
 
 
+def _essais_plannifies(choix, essais):
+    indices = [ligne.get("indice") for ligne in choix]
+    if not indices or any(type(i) is not int or i <= 0 for i in indices) or len(set(indices)) != len(indices):
+        return None
+    attendus = set(indices)
+    par_indice = {}
+    for essai in essais:
+        indice = essai.get("sequence_index")
+        if type(indice) is not int or indice not in attendus:
+            continue
+        if indice in par_indice:
+            return None
+        par_indice[indice] = essai
+    if par_indice.keys() != attendus:
+        return None
+    return [(ligne, par_indice[ligne["indice"]]) for ligne in choix]
+
+
+def _signature_lot(choix) -> str:
+    payload = json.dumps(choix, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _memoire_pour_conclusion(fichier: Path) -> dict[str, Any]:
+    try:
+        contenu = fichier.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    etat = json.loads(contenu)
+    if not isinstance(etat, dict):
+        raise ValueError("MEMOIRE_CERVEAU_INVALIDE")
+    return etat
+
+
+def _projeter_conclusion(racine: Path, espace: Path, cle: str, projection: dict[str, Any]) -> dict[str, Any]:
+    carnet = racine / CARNET
+    try:
+        ancien = carnet.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        ancien = textes.ENTETE
+    marqueur = f"<!-- conclusion-labo:{cle} -->"
+    if marqueur not in ancien:
+        tete, marque, passages = ancien.partition(textes.MARQUE)
+        if not marque:
+            tete, passages = textes.ENTETE.partition(textes.MARQUE)[0], "\n" + ancien
+        carnet.parent.mkdir(parents=True, exist_ok=True)
+        provisoire = carnet.with_name(carnet.name + ".tmp")
+        provisoire.write_text(tete + textes.MARQUE + "\n\n" + marqueur + "\n" + projection["passage"]
+                              + "\n" + passages.lstrip("\n"), encoding="utf-8", newline="\n")
+        provisoire.replace(carnet)
+    bilan = projection["bilan"]
+    _ecrire_json(espace / BILAN, bilan)
+    return bilan
+
+
 def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]] | None = None,
              heure: Callable[[], str] | None = None, dire: Callable[[str], None] = print,
              reflechir: Callable[..., str | None] | None = None) -> dict[str, Any] | None:
+    racine = Path(racine)
+    verrou = (racine / MEMOIRE).with_suffix(".lock")
+    verrou.parent.mkdir(parents=True, exist_ok=True)
+    with SingleWriterFileLock(verrou):
+        return _conclure_sous_verrou(racine, espace, domaines=domaines, heure=heure, dire=dire, reflechir=reflechir)
+
+
+def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]] | None = None,
+                          heure: Callable[[], str] | None = None, dire: Callable[[str], None] = print,
+                          reflechir: Callable[..., str | None] | None = None) -> dict[str, Any] | None:
     """Apres un lot : rend chaque essai a sa source, met a jour la memoire, ajoute un passage au carnet. Une seule fois
     par lot. Rend le bilan du lot, ou ``None`` s'il n'y a rien a conclure (lot non joue jusqu'au bout, deja conclu)."""
     racine, espace = Path(racine), Path(espace)
@@ -759,13 +829,27 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
         return None
     campagne = juge.campagne_de(espace, racine)
     essais = lire_la_campagne(campagne / "TRIALS.jsonl")
-    par_indice = {e["sequence_index"]: e for e in essais}
-    fait = max((int(i) for i in par_indice if isinstance(i, int)), default=0)
     lot = a_conclure[0]
-    if not lot["choix"] or max(int(c["indice"]) for c in lot["choix"]) > fait:
-        return None                                   # le moteur n'a pas depasse le plan : le lot sera repris
-    joues = [(c, par_indice[c["indice"]]) for c in lot["choix"] if c["indice"] in par_indice]
-    if not joues:
+    numero = int(lot["lot"])
+    cle_lot = hashlib.sha256(f"{campagne.name}:{numero}".encode("utf-8")).hexdigest()
+    signature = _signature_lot(lot["choix"])
+    memoire = _memoire_pour_conclusion(racine / MEMOIRE)
+    recus = memoire.setdefault("conclusions_v2", {})
+    deja = recus.get(cle_lot)
+    if deja is not None:
+        if deja["signature"] != signature:
+            raise ValueError("PLAN_MODIFIE_APRES_CONCLUSION")
+        projection = deja.get("projection")
+        if projection is None:
+            dire("   Cerveau : lot déjà appliqué, bilan absent au point de reprise.")
+            return None
+        bilan_repris = _projeter_conclusion(racine, espace, cle_lot, projection)
+        del deja["projection"]
+        _ecrire_json(racine / MEMOIRE, memoire)
+        return bilan_repris
+    joues = _essais_plannifies(lot["choix"], essais)
+    if joues is None:
+        dire("   Cerveau : résultats absents, doublons ou plan incohérent ; lot non conclu.")
         return None
     premier = min(int(c["indice"]) for c in lot["choix"])
     avant = _resume([e for e in essais if isinstance(e.get("sequence_index"), int) and e["sequence_index"] < premier])
@@ -789,7 +873,6 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
                                for g in geler_les_positifs(racine, campagne.name, essais)],
              "filiation": filiation_des_gels(reglages_geles(racine), [c for c, _e in joues], numero)}
     # --- la memoire (chiffres), qui voyage avec le depot
-    memoire = _lire_json(racine / MEMOIRE) or {}
     memoire.update(schema="hypersmart.labo_cerveau.memoire.v1", ecrit_le=bilan["conclu_le"],
                    a_lire="Ce que le labo a appris de ses essais. Ecrit par tools/labo_cerveau.py apres chaque lot. PAPER, aucun ordre reel. "
                           "Un progres ici est mesure sur les jours d'apprentissage : ce n'est pas une preuve de gain.")
@@ -816,12 +899,13 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
     passees = (memoire.setdefault("ia", {}).setdefault("propositions", []))
     for choix, essai in joues:
         if choix["source"] == "ia":
-            passees.append({"lot": numero, "proposition": choix.get("proposition"), "note_pb": essai.get("note"),
+            passees.append({"lot": numero, "campagne": campagne.name, "conclusion_id": cle_lot,
+                            "proposition": choix.get("proposition"), "note_pb": essai.get("note"),
                             "verdict": _verdict(egales.get(choix["indice"]), notes_du_lot)})
     memoire["ia"]["propositions"] = passees[-60:]
     memoire["ia"]["modele"] = (bilan["ia"] or {}).get("modele") or ia.MODELE
     # L'IA s'ecrit une lecon pour ses prochaines propositions (seulement si elle a eu des essais joues dans ce lot).
-    ses_essais = [passee for passee in passees if passee.get("lot") == numero]
+    ses_essais = [passee for passee in passees if passee.get("conclusion_id") == cle_lot]
     if ses_essais:
         noms_ia = list((bilan["ia"] or {}).get("reglages") or (ses_essais[0].get("proposition") or {}))
         try:
@@ -849,22 +933,18 @@ def conclure(racine: Path, espace: Path, *, domaines: Mapping[str, Sequence[Any]
         elif lecon:
             bilan["ia_lecon"] = lecon
             memoire["ia"]["lecons"] = [*(memoire["ia"].get("lecons") or []), {"lot": numero, "lecon": lecon}][-5:]
+    recus[cle_lot] = {
+        "signature": signature,
+        "projection": {
+            "passage": textes.entree_du_carnet(bilan, lecons, ordre),
+            "bilan": {**bilan, "lots_conclus": [*conclus, numero], "conclusion_id": cle_lot},
+        },
+    }
+    # Un seul fichier atomique engage à la fois les chiffres et le reçu de reprise.
     _ecrire_json(racine / MEMOIRE, memoire)
-    # --- le carnet (en clair) : le passage le plus recent en premier, rien n'est jamais retire
-    carnet = racine / CARNET
-    try:
-        ancien_texte = carnet.read_text(encoding="utf-8")
-    except OSError:
-        ancien_texte = textes.ENTETE
-    tete, marque, passages = ancien_texte.partition(textes.MARQUE)
-    if not marque:
-        tete, passages = textes.ENTETE.partition(textes.MARQUE)[0], "\n" + ancien_texte
-    carnet.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = carnet.with_name(carnet.name + ".tmp")
-    provisoire.write_text(tete + textes.MARQUE + "\n\n" + textes.entree_du_carnet(bilan, lecons, ordre) + "\n" + passages.lstrip("\n"),
-                          encoding="utf-8", newline="\n")
-    provisoire.replace(carnet)
-    _ecrire_json(espace / BILAN, {**bilan, "lots_conclus": [*conclus, numero]})
+    _projeter_conclusion(racine, espace, cle_lot, recus[cle_lot]["projection"])
+    del recus[cle_lot]["projection"]
+    _ecrire_json(racine / MEMOIRE, memoire)
     dire(f"   Cerveau : lot n° {numero} conclu. Un trade rapporte {textes.pb(du_lot['mediane_pb'])} après frais (médiane du lot), "
          f"meilleur réglage {textes.pb(meilleur)}. Carnet : {CARNET}")
     return bilan

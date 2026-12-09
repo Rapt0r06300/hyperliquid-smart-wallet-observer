@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import http.client
 import json
+import math
 import os
 import subprocess
 import sys
@@ -72,7 +73,7 @@ def meilleur_modele(*, carte_libre: Callable[[], float | None] | None = None,
     prudence). À appeler serveur allumé (la liste des modèles se lit dans Ollama)."""
     carte = (carte_libre or _carte_libre_go)()
     presents = (installes or (lambda: globals()["installes"]()))()
-    if carte is not None and carte >= CARTE_MIN_GO_FORT and MODELE_FORT in presents:
+    if _mesure_finie(carte) and carte >= CARTE_MIN_GO_FORT and MODELE_FORT in presents:
         return MODELE_FORT
     return MODELE
 
@@ -103,9 +104,18 @@ def _carte_libre_go() -> float | None:
                                 capture_output=True, text=True, timeout=20,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         totale, utilisee = (float(x) for x in sortie.strip().splitlines()[0].split(","))
+        if not _mesure_finie(totale) or not _mesure_finie(utilisee) or utilisee > totale:
+            return None
         return (totale - utilisee) / 1024.0
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
+
+
+def _mesure_finie(valeur: object) -> bool:
+    try:
+        return type(valeur) in (int, float) and valeur >= 0 and math.isfinite(valeur)
+    except OverflowError:
+        return False
 
 
 def place_suffisante(*, memoire_libre: Callable[[], float | None] | None = None,
@@ -116,11 +126,12 @@ def place_suffisante(*, memoire_libre: Callable[[], float | None] | None = None,
         return f"{valeur:.1f}".replace(".", ",")
 
     memoire = (memoire_libre or _memoire_libre_go)()
-    if memoire is None or memoire < MEMOIRE_MIN_GO:
-        return False, (f"mémoire vive disponible {fr(memoire)} Go, il en faut {fr(MEMOIRE_MIN_GO)}" if memoire is not None
-                       else "mémoire vive : place non mesurable")
+    if not _mesure_finie(memoire):
+        return False, "mémoire vive : place non mesurable"
+    if memoire < MEMOIRE_MIN_GO:
+        return False, f"mémoire vive disponible {fr(memoire)} Go, il en faut {fr(MEMOIRE_MIN_GO)}"
     carte = (carte_libre or _carte_libre_go)()
-    if carte is None:
+    if not _mesure_finie(carte):
         return False, "carte graphique : place non mesurable"
     if carte < CARTE_MIN_GO:
         return False, f"carte graphique : {fr(carte)} Go libres, il en faut {fr(CARTE_MIN_GO)}"
@@ -211,6 +222,31 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
         arreter(processus)
 
 
+def _modele_normalise(modele: str) -> str:
+    return modele if ":" in modele.rsplit("/", 1)[-1] else modele + ":latest"
+
+
+def _objet_sans_doublons(paires: list[tuple[str, Any]]) -> dict[str, Any]:
+    objet: dict[str, Any] = {}
+    for cle, valeur in paires:
+        if cle in objet:
+            raise ValueError(f"CLE_DUPLIQUEE:{cle}")
+        objet[cle] = valeur
+    return objet
+
+
+def _scalaire_fini(valeur: str) -> float:
+    nombre = float(valeur)
+    if not math.isfinite(nombre):
+        raise ValueError("JSON_NON_FINI")
+    return nombre
+
+
+def _lire_json_strict(contenu: str) -> Any:
+    return json.loads(contenu, object_pairs_hook=_objet_sans_doublons,
+                      parse_float=_scalaire_fini, parse_constant=_scalaire_fini)
+
+
 def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *, modele: str = MODELE,
              adresse: str = ADRESSE, ouvrir: Callable[..., Any] | None = None, delai_s: float = 300.0,
              temperature: float = 0.4, graine: int | None = None, contexte: int = 8192,
@@ -223,9 +259,13 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
     contexte (le debut, donc la grammaire, disparait) et COUPE une reponse arrivee a sa limite. ``rapport`` recoit les
     jetons de la consigne et de la reponse et la raison de fin ; une consigne tronquee ou une reponse coupee est refusee
     (``None``) : un choix fait sans la moitie de la consigne n'est pas un choix."""
+    if rapport is not None:
+        rapport["contrat_valide"] = False
     if not adresse_locale(adresse):
         return None
-    options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": int(contexte)}
+    if not _mesure_finie(temperature) or type(contexte) is not int or contexte < 128:
+        return None
+    options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": contexte}
     if graine is not None:
         options["seed"] = int(graine)
     corps = {"model": modele, "messages": [dict(m) for m in messages], "stream": False, "think": bool(reflexion),
@@ -234,20 +274,36 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
                                      headers={"Content-Type": "application/json"}, method="POST")
     try:
         with (ouvrir or _ouvreur_direct().open)(requete, timeout=delai_s) as reponse:
-            brut = json.loads(reponse.read().decode("utf-8"))
-        contenu = brut["message"]["content"]
+            brut = _lire_json_strict(reponse.read().decode("utf-8"))
+        if not isinstance(brut, dict):
+            raise ValueError("REPONSE_OLLAMA_INVALIDE")
         consigne, produits = brut.get("prompt_eval_count"), brut.get("eval_count")
-        etat = {"jetons_consigne": consigne, "jetons_reponse": produits, "fin": brut.get("done_reason"),
-                "consigne_tronquee": isinstance(consigne, int) and consigne >= int(contexte) - 64,
-                "reponse_coupee": brut.get("done_reason") == "length"}
+        recu, fin = brut.get("model"), brut.get("done_reason")
+        compteurs_valides = type(consigne) is int and consigne > 0 and type(produits) is int and produits > 0
+        modele_ok = isinstance(recu, str) and _modele_normalise(recu) == _modele_normalise(modele)
+        tronquee = compteurs_valides and consigne >= contexte - 64
+        coupee = fin == "length" or (compteurs_valides and consigne + produits >= contexte)
+        contrat_valide = (
+            brut.get("done") is True and not brut.get("error") and fin == "stop"
+            and modele_ok and compteurs_valides and not tronquee and not coupee
+        )
         if rapport is not None:
-            rapport.update(etat)
-        if etat["consigne_tronquee"] or etat["reponse_coupee"]:
+            rapport.update(jetons_consigne=consigne, jetons_reponse=produits, fin=fin,
+                           consigne_tronquee=tronquee, reponse_coupee=coupee, modele_demande=modele,
+                           modele_recu=recu if isinstance(recu, str) else None, contrat_valide=False)
+        if not contrat_valide:
             return None
-        objet = json.loads(contenu)
-    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        message = brut.get("message")
+        if not isinstance(message, dict) or message.get("role") != "assistant" or message.get("tool_calls"):
+            return None
+        objet = _lire_json_strict(message.get("content"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, http.client.HTTPException):
         return None
-    return objet if isinstance(objet, dict) else None
+    if isinstance(objet, dict):
+        if rapport is not None:
+            rapport["contrat_valide"] = True
+        return objet
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:

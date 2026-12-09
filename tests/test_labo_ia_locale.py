@@ -147,7 +147,9 @@ class _Reponse:
 def _ouvrir_qui_rend(contenu: str, vus: list) -> object:
     def ouvrir(requete, timeout):
         vus.append((requete.full_url, json.loads(requete.data.decode("utf-8")), timeout))
-        return _Reponse(json.dumps({"message": {"content": contenu}}).encode("utf-8"))
+        return _Reponse(json.dumps({"model": ia.MODELE, "done": True, "done_reason": "stop",
+                                    "prompt_eval_count": 40, "eval_count": 10,
+                                    "message": {"role": "assistant", "content": contenu}}).encode("utf-8"))
     return ouvrir
 
 
@@ -211,7 +213,8 @@ def test_l_ia_n_est_allumee_que_si_la_machine_a_de_la_place() -> None:
 
 def _ouvrir_avec_compteurs(contenu: str, **compteurs) -> object:
     def ouvrir(_requete, timeout):
-        return _Reponse(json.dumps({"message": {"content": contenu}, **compteurs}).encode("utf-8"))
+        return _Reponse(json.dumps({"model": ia.MODELE, "done": True,
+                                    "message": {"role": "assistant", "content": contenu}, **compteurs}).encode("utf-8"))
     return ouvrir
 
 
@@ -233,7 +236,8 @@ def test_une_consigne_tronquee_ou_une_reponse_coupee_ne_sont_jamais_prises_pour_
                        ouvrir=_ouvrir_avec_compteurs('{"duree": 1}', prompt_eval_count=900, eval_count=40,
                                                      done_reason="stop")) == {"duree": 1}
     assert rapport == {"jetons_consigne": 900, "jetons_reponse": 40, "fin": "stop", "consigne_tronquee": False,
-                       "reponse_coupee": False}
+                       "reponse_coupee": False, "modele_demande": ia.MODELE,
+                       "modele_recu": ia.MODELE, "contrat_valide": True}
 
 
 def test_le_modele_fort_seulement_s_il_est_installe_et_que_la_carte_a_la_place() -> None:
