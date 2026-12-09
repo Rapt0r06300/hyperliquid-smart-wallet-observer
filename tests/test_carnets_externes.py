@@ -80,7 +80,7 @@ def test_les_octets_du_site_sont_gardes_a_l_identique_sans_cle_et_reprise(tmp_pa
     demandes.clear()
     CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
                 maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
-    assert demandes == [], "rapatrié ou absent chez le site : jamais redemandé"
+    assert demandes == [], "octets intacts ou absence récente : pas de nouvelle requête"
 
 
 def test_un_refus_du_site_arrete_proprement_et_un_fichier_illisible_n_est_pas_garde(tmp_path: Path) -> None:
@@ -149,3 +149,82 @@ def test_un_arret_demande_finit_le_fichier_en_cours_puis_s_arrete(tmp_path: Path
                         maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None, arret=arret)
     assert bilan["arret"] == "ARRET_DEMANDE" and bilan["COMBLE"] == 1, "le fichier en cours est fini et gardé"
     assert len(list((tmp_path / CE.DOSSIER).rglob("*.parquet"))) == 1
+
+
+def test_carnet_perdu_ou_modifie_est_repare_au_passage_suivant(tmp_path: Path, monkeypatch) -> None:
+    _catalogue(tmp_path, ["BTC"])
+    carte = _carte([[H0, H0 + 1]], ["BTC"])
+    demandes = []
+    data = b"fixture-carnet-verifie"
+
+    def ranger(root, jour, heure, symbole, octets, now_ms):
+        cible = CE.chemin(root, jour, heure, symbole)
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        cible.write_bytes(octets)
+        return 2
+
+    def telecharger(nom):
+        demandes.append(nom)
+        return data
+
+    monkeypatch.setattr(CE, "_ranger", ranger)
+
+    def passage():
+        return CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                           maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None)
+
+    assert passage()["COMBLE"] == 1
+    assert passage()["COMBLE"] == 0
+    jour, heure, symbole = CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles={"btc": "BTC"})[0]
+    cible = CE.chemin(tmp_path, jour, heure, symbole)
+    cible.write_bytes(b"X" * len(data))
+    assert passage()["COMBLE"] == 1
+    assert cible.read_bytes() == data
+    cible.unlink()
+    assert passage()["COMBLE"] == 1
+    assert cible.read_bytes() == data
+    assert len(demandes) == 3
+
+
+def test_source_vide_est_reinterrogee_apres_delai(tmp_path: Path) -> None:
+    _catalogue(tmp_path, ["BTC"])
+    carte = _carte([[H0, H0 + 1]], ["BTC"])
+    demandes = []
+
+    def telecharger(nom):
+        demandes.append(nom)
+        return None
+
+    def passage(jours):
+        CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                    maintenant=lambda: NOW_MS / 1000 + jours * JOUR_S, journal=lambda _m: None)
+
+    passage(0)
+    passage(0)
+    assert len(demandes) == 1
+    passage(2)
+    assert len(demandes) == 2
+
+
+def test_ancien_recu_reutilise_les_octets_sans_redemander(tmp_path: Path) -> None:
+    import hashlib
+
+    _catalogue(tmp_path, ["BTC"])
+    carte = _carte([[H0, H0 + 1]], ["BTC"])
+    jour, heure, symbole = CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles={"btc": "BTC"})[0]
+    cible = CE.chemin(tmp_path, jour, heure, symbole)
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    data = b"fixture-carnet-original"
+    cible.write_bytes(data)
+    cle = "|".join((jour, heure, symbole))
+    CE.sauver_etat(tmp_path, {"heures": {cle: {"statut": "COMBLE", "lignes": 2}}})
+    (tmp_path / CE.MANIFESTE).write_text(json.dumps({
+        "fichier": cible.relative_to(tmp_path).as_posix(), "octets": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }) + "\n", encoding="utf-8")
+    demandes = []
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=demandes.append,
+                        dormir=lambda _s: None, maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None)
+    assert bilan["deja_faites"] == 1
+    assert demandes == []
+    assert CE.charger_etat(tmp_path)["heures"][cle]["sha256"] == hashlib.sha256(data).hexdigest()

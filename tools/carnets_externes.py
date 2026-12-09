@@ -43,6 +43,7 @@ DEBUT_ARCHIVE_MS = int(dt.datetime(2025, 9, 29, tzinfo=dt.timezone.utc).timestam
 FAMILLES = ("bbo", "book_l2", "micro_bbo", "micro_l2")
 INTERVALLE_S = 1.05                                   # 60 fichiers par minute sans compte
 HEURE_S = 3600
+REESSAI_SOURCE_VIDE_MS = 24 * HEURE_S * 1000
 
 
 def symboles_du_site(root: Path) -> dict[str, str]:
@@ -117,6 +118,56 @@ def _ranger(root: Path, jour: str, heure: str, symbole: str, octets: bytes, now_
     return table.num_rows
 
 
+def _etat_du_fichier(path: Path) -> list[int] | None:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        stat = path.stat()
+        return [stat.st_size, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns]
+    except OSError:
+        return None
+
+
+def _preuves_anciennes(root: Path) -> dict[str, dict[str, Any]]:
+    """Migration des reçus déjà publiés, sans re-télécharger les octets intacts."""
+    preuves: dict[str, dict[str, Any]] = {}
+    try:
+        with (root / MANIFESTE).open("r", encoding="utf-8", errors="replace") as lignes:
+            for ligne in lignes:
+                try:
+                    row = json.loads(ligne)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and isinstance(row.get("fichier"), str):
+                    preuves[row["fichier"]] = row
+    except OSError:
+        pass
+    return preuves
+
+
+def _fichier_toujours_rapatrie(path: Path, recu: dict[str, Any]) -> bool:
+    """Pour la reprise des téléchargements seulement, jamais une preuve du labo."""
+    observed = _etat_du_fichier(path)
+    sha = recu.get("sha256")
+    size = recu.get("octets")
+    if (observed is None or type(size) is not int or size <= 0 or observed[0] != size
+            or not isinstance(sha, str) or len(sha) != 64):
+        return False
+    if recu.get("identite_locale") == observed:
+        return True
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for bloc in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+                digest.update(bloc)
+        if digest.hexdigest() != sha or _etat_du_fichier(path) != observed:
+            return False
+    except OSError:
+        return False
+    recu["identite_locale"] = observed
+    return True
+
+
 def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger: Callable[[str], bytes | None] | None = None,
              dormir: Callable[[float], Any] = time.sleep, maintenant: Callable[[], float] = time.time,
              journal: Callable[[str], Any] = print, arret: Any = None) -> dict[str, Any]:
@@ -135,7 +186,32 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
     voulues = heures_a_chercher(carte, now_ms=now_ms, symboles=symboles)
     etat = charger_etat(root)
     faites = etat.setdefault("heures", {})
-    a_faire = [v for v in voulues if faites.get("|".join(v), {}).get("statut") not in ("COMBLE", "SOURCE_VIDE")]
+    a_faire = []
+    preuves_anciennes = None
+    etat_migre = False
+    for jour, heure, symbole in voulues:
+        cle = "|".join((jour, heure, symbole))
+        recu = faites.get(cle, {})
+        if recu.get("statut") == "SOURCE_VIDE":
+            controle_ms = recu.get("controle_ms")
+            if type(controle_ms) is int and 0 <= now_ms - controle_ms < REESSAI_SOURCE_VIDE_MS:
+                continue
+        elif recu.get("statut") == "COMBLE":
+            cible = chemin(root, jour, heure, symbole)
+            ancien = dict(recu)
+            if "sha256" not in recu and _etat_du_fichier(cible) is not None:
+                if preuves_anciennes is None:
+                    preuves_anciennes = _preuves_anciennes(root)
+                preuve = preuves_anciennes.get(cible.relative_to(root).as_posix(), {})
+                recu = {**recu, "sha256": preuve.get("sha256"), "octets": preuve.get("octets")}
+            if _fichier_toujours_rapatrie(cible, recu):
+                if recu != ancien:
+                    faites[cle] = recu
+                    etat_migre = True
+                continue
+        a_faire.append((jour, heure, symbole))
+    if etat_migre:
+        sauver_etat(root, etat)
     bilan = {"heures_trouees": len(voulues), "deja_faites": len(voulues) - len(a_faire), "COMBLE": 0,
              "SOURCE_VIDE": 0, "ECHEC": 0, "arret": None}
     if not symboles:
@@ -168,9 +244,14 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         try:
             octets = telecharger(f"{MARCHE}/{jour}/{heure}/{symbole}_{TYPE}.parquet")
             if octets is None:
-                faites[cle] = {"statut": "SOURCE_VIDE"}
+                faites[cle] = {"statut": "SOURCE_VIDE", "controle_ms": int(maintenant() * 1000)}
             else:
-                faites[cle] = {"statut": "COMBLE", "lignes": _ranger(root, jour, heure, symbole, octets, now_ms)}
+                lignes = _ranger(root, jour, heure, symbole, octets, now_ms)
+                faites[cle] = {
+                    "statut": "COMBLE", "lignes": lignes, "octets": len(octets),
+                    "sha256": hashlib.sha256(octets).hexdigest(),
+                    "identite_locale": _etat_du_fichier(chemin(root, jour, heure, symbole)),
+                }
         except Refus as exc:
             bilan["arret"] = f"REFUS_DU_SITE ({exc})"
             journal(f"  [carnets] le site refuse ({exc}) : arrêt propre, la suite au passage suivant")
