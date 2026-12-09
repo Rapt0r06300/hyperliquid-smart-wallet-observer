@@ -42,6 +42,8 @@ def test_un_jour_sain_est_certifie_externe_et_jamais_safe(tmp_path):
     ligne = K.certifier_zip(chemin)
     assert ligne["verdict"] == "CERTIFIE_EXTERNE" and ligne["palier"] == "EXTERNE" and ligne["jamais_safe"] is True
     assert ligne["fichiers"] == 24 and not ligne["anomalies"]
+    assert ligne["couverture"]["completude_fichiers_du_manifeste"] == "COMPLETE"
+    assert ligne["couverture_continue_prouvee"] is False
     assert list(ligne["schemas"]) == ["received_time,symbol,price"]
 
 
@@ -87,3 +89,20 @@ def test_l_unite_de_temps_est_reconnue_a_l_ordre_de_grandeur():
     ms = 1_796_000_000_000
     assert K.en_millisecondes(ms // 1000) == ms and K.en_millisecondes(ms) == ms
     assert K.en_millisecondes(ms * 1000) == ms and K.en_millisecondes(ms * 1_000_000) == ms
+
+
+def test_archive_partielle_distingue_integrite_et_completude(tmp_path):
+    ligne = K.certifier_zip(_jour(tmp_path, lambda cle: None if _heure(cle) == 23 else _parquet("BTC", _heure(cle))))
+    assert ligne["verdict"] == "CERTIFIE_EXTERNE" and ligne["absents"] == 1
+    assert ligne["couverture"]["symboles_24h_sur_24"] == 0
+    assert ligne["couverture"]["completude_fichiers_du_manifeste"] == "PARTIELLE"
+    assert ligne["couverture_continue_prouvee"] is False
+
+
+def test_24_entrees_dont_un_doublon_ne_prouvent_pas_24_heures():
+    lignes = [{"symbole": "BTC", "heure": h} for h in range(23)]
+    lignes.append({"symbole": "btc", "heure": "00"})
+    couverture = K.X.couverture({"fichiers": lignes, "absents": [], "erreurs": []})
+    assert couverture["symboles_24h_sur_24"] == 0
+    assert couverture["heures_dupliquees"] == 1
+    assert couverture["completude_fichiers_du_manifeste"] == "PARTIELLE"

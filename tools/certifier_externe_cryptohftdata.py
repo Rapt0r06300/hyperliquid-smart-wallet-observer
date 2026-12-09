@@ -132,7 +132,8 @@ def certifier_zip(chemin: Path) -> dict:
         return ligne
     ligne.update(marche=m["marche"], type=m["type"], jour=m["jour"], fichiers=len(m["fichiers"]),
                  absents=len(m["absents"]), erreurs_de_telechargement=len(m["erreurs"]), anomalies=anomalies,
-                 schemas=schemas, verdict="CERTIFIE_EXTERNE" if not anomalies and not m["erreurs"] else "ANOMALIES")
+                 schemas=schemas, couverture=X.couverture(m), couverture_continue_prouvee=False,
+                 verdict="CERTIFIE_EXTERNE" if not anomalies and not m["erreurs"] else "ANOMALIES")
     return ligne
 
 

@@ -178,12 +178,43 @@ def colonnes_dictionnaire(t: pa.Table) -> list[str]:
 
 
 def couverture(m: dict) -> dict:
-    """Jours entiers : combien de symboles ont leurs 24 heures, et combien d'heures le site n'a jamais publiees."""
-    heures: dict[str, int] = {}
-    for f in m.get("fichiers", []):
-        heures[f["symbole"]] = heures.get(f["symbole"], 0) + 1
-    return {"symboles": len(heures), "symboles_24h_sur_24": sum(1 for n in heures.values() if n >= 24),
-            "heures_absentes_chez_le_site": len(m.get("absents", []))}
+    """Inventaire horaire externe : chaque (marché, heure UTC) ne compte qu'une fois."""
+    heures: dict[str, set[int]] = {}
+    demandes: set[str] = set()
+    doublons = invalides = 0
+    absences = m.get("absents", [])
+    erreurs = m.get("erreurs", [])
+    for cle in ("fichiers", "absents", "erreurs"):
+        valeurs = m.get(cle, [])
+        if not isinstance(valeurs, list):
+            invalides += 1
+            continue
+        for f in valeurs:
+            symbole = f.get("symbole") if isinstance(f, dict) else None
+            heure = f.get("heure") if isinstance(f, dict) else None
+            if type(heure) is str and heure.isascii() and len(heure) <= 2 and heure.isdecimal():
+                heure = int(heure)
+            if not isinstance(symbole, str) or not symbole.strip() or type(heure) is not int or not 0 <= heure < 24:
+                invalides += 1
+                continue
+            symbole = symbole.strip().casefold()
+            demandes.add(symbole)
+            if cle == "fichiers":
+                vues = heures.setdefault(symbole, set())
+                if heure in vues:
+                    doublons += 1
+                vues.add(heure)
+    complets = sum(len(v) == 24 for v in heures.values())
+    complet = bool(demandes) and complets == len(demandes) and not (absences or erreurs or doublons or invalides)
+    return {
+        "symboles": len(heures),
+        "symboles_24h_sur_24": complets,
+        "heures_absentes_chez_le_site": len(absences) if isinstance(absences, list) else 0,
+        "heures_dupliquees": doublons,
+        "entrees_invalides": invalides,
+        "symboles_demandes_dans_le_manifeste": len(demandes),
+        "completude_fichiers_du_manifeste": "COMPLETE" if complet else "PARTIELLE",
+    }
 
 
 def _avec_heure(t: pa.Table, heure: int) -> pa.Table:
@@ -226,7 +257,8 @@ def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None 
             resultat.update(marche=marche, type=type_, jour=jour, fichiers=len(m["fichiers"]), config=CONFIG,
                             couverture=couverture(m))
             certif.update(marche=marche, type=type_, jour=jour, fichiers=len(m["fichiers"]), absents=len(m["absents"]),
-                          erreurs_de_telechargement=len(m["erreurs"]))
+                          erreurs_de_telechargement=len(m["erreurs"]), couverture=resultat["couverture"],
+                          couverture_continue_prouvee=False)
             if m["erreurs"]:
                 # jour incomplet : le telechargeur le reparera (il relit ce ZIP) ; on le referme TOUT DE SUITE, sans rien
                 # ecrire ni certifier (Windows refuse de remplacer un fichier ouvert)
