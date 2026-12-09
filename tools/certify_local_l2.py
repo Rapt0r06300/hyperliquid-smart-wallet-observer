@@ -25,6 +25,8 @@ import time
 FAMILIES = {"l2", "l2book", "book", "copy_vault_l2", "l2book_snapshot"}
 MAX_LINE = 64 * 1024 * 1024
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+CERTIFIER = "alina.local_l2.v2"
+GROUP_RECEIPT_SCHEMA = "alina.local_l2_group_receipt.v2"
 
 
 def digest_file(path):
@@ -162,13 +164,18 @@ def native_frame(row, venue):
 def inspect_shard(path, entry, *, carry=None):
     """Immutable SHA, full gzip/JSONL, native L2 sequences and actual anchors."""
     path = Path(path)
+    # A carry is single-use: a missing, invalid or unreadable shard breaks
+    # the chain even when the following native sequence could otherwise fit.
+    seed = dict(carry) if carry is not None else {}
+    if carry is not None:
+        carry.clear()
     venue = str(entry.get("venue") or "").lower()
     result = {"dataset_id": entry.get("dataset_id"),
               "release_tag": entry.get("release_tag"), "venue": venue,
               "family": entry.get("family"), "source": str(path),
               "source_sha256": entry.get("sha256"), "status": "BLOCKED",
               "records": 0, "valid_records": 0, "reasons": {},
-              "segments": [], "certifier": "alina.local_l2.v1"}
+              "segments": [], "certifier": CERTIFIER}
     reasons = result["reasons"]
     def reject(reason):
         reasons[reason] = reasons.get(reason, 0) + 1
@@ -186,14 +193,14 @@ def inspect_shard(path, entry, *, carry=None):
         reject("NO_NATIVE_VERIFIER")
         return result
 
-    inherited = bool(carry and carry.get("book") and carry.get("seq") is not None)
-    inherited_source = carry.get("dataset_id") if inherited else None
-    books = {side: dict(carry["book"][side]) for side in ("bid", "ask")} if inherited else {}
-    prior_sequence = carry["seq"] if inherited else None
-    prior_time = carry["last_ts"] if inherited else None
-    prior_received = carry["last_received"] if inherited else None
-    prior_mono = carry.get("last_mono") if inherited else None
-    last_connection = carry.get("last_connection") if inherited else None
+    inherited = bool(seed.get("book") and seed.get("seq") is not None)
+    inherited_source = seed.get("dataset_id") if inherited else None
+    books = {side: dict(seed["book"][side]) for side in ("bid", "ask")} if inherited else {}
+    prior_sequence = seed["seq"] if inherited else None
+    prior_time = seed["last_ts"] if inherited else None
+    prior_received = seed["last_received"] if inherited else None
+    prior_mono = seed.get("last_mono") if inherited else None
+    last_connection = seed.get("last_connection") if inherited else None
     used_carry, has_deltas = False, False
     active_start = 1 if inherited else None
     segments = []
@@ -704,7 +711,8 @@ def run(root, destination, *, workers=4, limit=0, repair=False, resume=False, cr
             path = (destination / "usable" / "shards" / _safe_component(row["release_tag"])
                     / (_safe_component(row["dataset_id"]) + ".jsonl.gz"))
             selected.append((path, row))
-    indexed_count = len(selected)
+    indexed_scope = selected
+    indexed_count = len(indexed_scope)
     # Count physical availability independently from the requested audit scope.
     # With --include-missing, absent assets remain explicit BLOCKED rows rather
     # than disappearing from the denominator.
@@ -758,7 +766,7 @@ def run(root, destination, *, workers=4, limit=0, repair=False, resume=False, cr
                             and cached.get("source_path") == str(path)
                             and cached.get("source_sha256") == row["sha256"]):
                         value = cached["result"]
-                        if isinstance(value, dict):
+                        if isinstance(value, dict) and value.get("certifier") == CERTIFIER:
                             return {**value, "stat_cache_reused_without_new_hash": True}
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
@@ -786,11 +794,19 @@ def run(root, destination, *, workers=4, limit=0, repair=False, resume=False, cr
     print(f"ALINA_L2_SCAN shards={len(selected)} workers={workers} resume={resume}", flush=True)
     outputs = []
     if cross_shard:
-        groups = {}
-        for path, row in selected:
-            key = (str(row.get("venue") or "").lower(),
-                   str(row.get("symbol") or "").upper())
-            groups.setdefault(key, []).append((path, row))
+        def group_key_for(row):
+            return (str(row.get("venue") or "").lower(),
+                    str(row.get("symbol") or "").upper())
+
+        # Keep omitted catalog rows in the ordering as continuity barriers,
+        # without counting them as inspected when --include-missing is off.
+        selected_paths = {path for path, _ in selected}
+        groups = {group_key_for(row): [] for _, row in selected}
+        for path, row in indexed_scope:
+            key = group_key_for(row)
+            if key in groups:
+                groups[key].append((path, row))
+
         def scan_group(group):
             state = {}
             rows = []
@@ -806,33 +822,39 @@ def run(root, destination, *, workers=4, limit=0, repair=False, resume=False, cr
                 hashlib.sha256(group_key.encode("utf-8")).hexdigest() + ".json.gz"
             )
             identity = _cross_shard_group_identity(sorted_group)
+            audited_group = [(path, row) for path, row in sorted_group if path in selected_paths]
+            order_proven = all(type(row.get("start_ts_ms")) is int for _, row in sorted_group)
             if resume and receipt.is_file() and not receipt.is_symlink():
                 try:
                     with gzip.open(receipt, "rt", encoding="utf-8") as stream:
                         cached = json.load(stream)
                     cached_rows = cached.get("rows")
                     expected_ids = [str(item[1].get("dataset_id") or "")
-                                    for item in sorted_group]
+                                    for item in audited_group]
                     if (
-                        cached.get("schema") == "alina.local_l2_group_receipt.v1"
+                        cached.get("schema") == GROUP_RECEIPT_SCHEMA
                         and cached.get("identity") == identity
                         and isinstance(cached_rows, list)
                         and [str(item.get("dataset_id") or "")
                              for item in cached_rows] == expected_ids
+                        and all(item.get("certifier") == CERTIFIER for item in cached_rows)
                     ):
                         return [
                             (path, {**item, "stat_cache_reused_without_new_hash": True})
-                            for (path, _), item in zip(sorted_group, cached_rows)
+                            for (path, _), item in zip(audited_group, cached_rows)
                         ]
                 except (OSError, ValueError, KeyError, TypeError, gzip.BadGzipFile):
                     pass
             for path, row in sorted_group:
-                if type(row.get("start_ts_ms")) is not int:
-                    state.clear()  # no proven ordering between shards
+                if path not in selected_paths:
+                    state.clear()
+                    continue
+                if not order_proven:
+                    state.clear()
                 item = inspect_shard(path, row, carry=state)
                 rows.append((path, item))
             atomic_json_gzip(receipt, {
-                "schema": "alina.local_l2_group_receipt.v1",
+                "schema": GROUP_RECEIPT_SCHEMA,
                 "identity": identity,
                 "group_key": group_key,
                 "rows": [item for _, item in rows],

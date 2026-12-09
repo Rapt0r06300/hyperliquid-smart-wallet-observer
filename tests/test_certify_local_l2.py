@@ -476,3 +476,36 @@ def test_repaired_segments_are_registered_separately_from_native_continuity(tmp_
     with gzip.open(dest / report["details"]["path"], "rt", encoding="utf-8") as stream:
         detail = json.loads(next(stream))
     assert repaired == [("recoverable", detail["repair"]["sha256"])]
+
+
+def test_missing_shard_invalidates_a_previous_verified_anchor(tmp_path):
+    anchor, first = prepare(tmp_path, [snap(1, 100)])
+    carried = {}
+    assert inspect_shard(anchor, first, carry=carried)["valid_records"] == 1
+    assert carried["seq"] == 100
+    missing = tmp_path / "missing.jsonl.gz"
+    assert inspect_shard(missing, first, carry=carried)["status"] == "BLOCKED"
+    assert not carried
+
+    next_shard, next_info = prepare(tmp_path, [delta(3, 101, 102, 100)])
+    assert inspect_shard(next_shard, next_info, carry=carried)["status"] == "BLOCKED"
+
+
+def test_cross_shard_run_cannot_skip_a_catalogued_missing_interval(tmp_path):
+    from tools.certify_local_l2 import run
+
+    root, dest, _ = _cross_shard_fixture(tmp_path)
+    catalog = root / "catalog" / "DATA_INDEX.json"
+    payload = json.loads(catalog.read_text(encoding="utf-8"))
+    anchor, continuation = payload["shards"]
+    payload["shards"] = [
+        anchor,
+        {**anchor, "dataset_id": "missing", "start_ts_ms": 2},
+        {**continuation, "start_ts_ms": 3},
+    ]
+    catalog.write_text(json.dumps(payload), encoding="utf-8")
+    for include_missing in (False, True):
+        result = run(root, dest, cross_shard=True, include_missing=include_missing)
+        assert result["not_downloaded_locally"] == 1
+        assert result["totals"].get("CONTINUOUS_L2_CROSS_SHARD", 0) == 0
+        assert result["totals"]["BLOCKED"] == (2 if include_missing else 1)
