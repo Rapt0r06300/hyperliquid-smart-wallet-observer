@@ -234,6 +234,11 @@ echo   Dossier du rejeu : %ALINA_LAB_2P%
 set /a ALINA_LAB_2P_TOURS=0
 :two_phase_prepare
 "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 4.5
+set "ALINA_LAB_GARDE_RC=%ERRORLEVEL%"
+if not "%ALINA_LAB_GARDE_RC%"=="0" (
+    echo [REFUS] Garde memoire : preparation non lancee ^(code %ALINA_LAB_GARDE_RC%^).
+    exit /b %ALINA_LAB_GARDE_RC%
+)
 if not exist "%ALINA_LAB_2P%\plan_tranches.json" "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\conduire_labo_par_tranches.py" "%~dp0." --depuis-le-coffre --depuis-utc "%ALINA_LAB_2P_DEPUIS%" --sortie "%ALINA_LAB_2P%\plan_tranches.json"
 if not exist "%ALINA_LAB_2P%\plan_tranches.json" (
   echo [MORE_DATA] Plan de tranches indisponible : rien a rejouer.
@@ -254,6 +259,11 @@ goto :two_phase_prepare
 set /a ALINA_LAB_2P_ESSAIS=0
 :two_phase_explore_tour
 "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\garde_memoire_labo.py" --attendre-go 6.0
+set "ALINA_LAB_GARDE_RC=%ERRORLEVEL%"
+if not "%ALINA_LAB_GARDE_RC%"=="0" (
+    echo [REFUS] Garde memoire : exploration non lancee ^(code %ALINA_LAB_GARDE_RC%^).
+    exit /b %ALINA_LAB_GARDE_RC%
+)
 start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
 set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
 if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
