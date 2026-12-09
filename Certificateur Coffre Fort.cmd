@@ -422,6 +422,8 @@ echo   (defaut)            une passe manuelle sur le projet et ses archives, pui
 echo   --data              limite la certification a runtime\data (collecte courante)
 echo   --reset             vide les rubans vivants apres scellage verifie ; ce n'est PAS un simple reset d'affichage
 echo   --sans-rattrapage   ne complete rien : scelle uniquement ce qui est deja la
+echo   Pilote carnets : definir CV_CARNETS_JOUR_UTC ^(AAAA-MM-JJ^) et CV_CARNETS_MARCHES ^(BTC,ETH^).
+echo   Avec --plan : les heures sont affichees sans telechargement ; les archives ne prouvent pas la continuite.
 echo   --sans-publication  ne publie pas le code et ne lance pas AlinaSync ^(le recu AlinaSync actuel est garde^)
 echo   --rattrapage-long, --rattrapage-tres-long   PERIMES depuis le 5/12/2026 : le rattrapage va toujours jusqu'au bout
 echo   Une passe : 0 rubans, 1 completer, 1.1 externes gratuites, 1.2 quarantaine, 1.3 preuves, 1bis publication + AlinaSync,

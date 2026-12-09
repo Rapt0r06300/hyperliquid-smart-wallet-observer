@@ -96,6 +96,28 @@ def heures_a_chercher(carte: dict[str, Any], *, now_ms: int, symboles: dict[str,
     return sorted(voulues, key=lambda x: (x[0], x[1], x[2]), reverse=True)
 
 
+def heures_du_pilote_utc(jour: str, marches: tuple[str, ...], *, now_ms: int,
+                         symboles: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Plan borné d'archives historiques, jamais un reçu de continuité du marché."""
+    date = dt.date.fromisoformat(jour)
+    limite = dt.datetime.fromtimestamp(now_ms / 1000, tz=dt.timezone.utc).date()
+    debut = dt.datetime.fromtimestamp(DEBUT_ARCHIVE_MS / 1000, tz=dt.timezone.utc).date()
+    if date.isoformat() != jour or not debut <= date < limite:
+        raise ValueError("jour UTC hors de la plage d'archive terminée (AAAA-MM-JJ)")
+    noms = set()
+    for marche in marches:
+        symbole = symboles.get(marche.strip().lower())
+        if not symbole:
+            raise ValueError(f"marché absent du catalogue d'archives : {marche}")
+        noms.add(symbole)
+    if not noms:
+        raise ValueError("aucun marché demandé pour le pilote UTC")
+    # Sans preuve de continuité, on demande toutes les heures, même en dehors
+    # de la première/dernière observation. Les fichiers déjà acquis sont repris.
+    return [(jour, f"{heure:02d}", symbole)
+            for heure in range(24) for symbole in sorted(noms)]
+
+
 def chemin(root: Path, jour: str, heure: str, symbole: str) -> Path:
     return Path(root) / DOSSIER / MARCHE / TYPE / jour / heure / f"{symbole}_{TYPE}.parquet"
 
@@ -192,7 +214,8 @@ def _fichier_toujours_rapatrie(path: Path, recu: dict[str, Any]) -> bool:
 
 def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger: Callable[[str], bytes | None] | None = None,
              dormir: Callable[[float], Any] = time.sleep, maintenant: Callable[[], float] = time.time,
-             journal: Callable[[str], Any] = print, arret: Any = None) -> dict[str, Any]:
+             journal: Callable[[str], Any] = print, arret: Any = None,
+             pilote_utc: tuple[str, tuple[str, ...]] | None = None) -> dict[str, Any]:
     """Une heure-coin après l'autre, au rythme permis sans compte, dans le budget ; état sauvé après chacune.
 
     ``arret`` (7/12/2026) : les carnets tournent pendant les réparations locales ; un arrêt demandé laisse finir le
@@ -205,7 +228,12 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
 
     now_ms = int(maintenant() * 1000)
     symboles = symboles_du_site(root)
-    voulues = heures_a_chercher(carte, now_ms=now_ms, symboles=symboles)
+    voulues = (
+        heures_du_pilote_utc(*pilote_utc, now_ms=now_ms, symboles=symboles)
+        if pilote_utc is not None
+        else heures_a_chercher(carte, now_ms=now_ms, symboles=symboles)
+    )
+    restantes_pilote = set(voulues) if pilote_utc is not None else set()
     etat = charger_etat(root)
     faites = etat.setdefault("heures", {})
     a_faire = []
@@ -232,6 +260,7 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
                 if recu != ancien:
                     faites[cle] = recu
                     etat_migre = True
+                restantes_pilote.discard((jour, heure, symbole))
                 continue
         a_faire.append((jour, heure, symbole))
     if etat_migre:
@@ -284,8 +313,16 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         except Exception as exc:  # noqa: BLE001 — fichier illisible ou réseau : retenté au passage suivant
             faites[cle] = {"statut": "ECHEC", "erreur": type(exc).__name__}
         bilan[faites[cle]["statut"]] += 1
+        if faites[cle]["statut"] == "COMBLE":
+            restantes_pilote.discard((jour, heure, symbole))
         sauver_etat(root, etat)
     bilan["heures_a_reprendre"] -= bilan["COMBLE"]
+    if pilote_utc is not None:
+        bilan.update({
+            "jour_utc": pilote_utc[0],
+            "heures_a_reprendre_detail": sorted(restantes_pilote),
+            "couverture_continue_prouvee": False,
+        })
     journal(f"  [carnets] {bilan['COMBLE']} heure(s)-coin(s) rapatriée(s), {bilan['SOURCE_VIDE']} absente(s) chez le "
             f"site, {bilan['ECHEC']} échec(s){'' if not bilan['arret'] else ' — ' + bilan['arret']}")
     return bilan

@@ -281,3 +281,46 @@ def test_fichier_externe_vide_ne_comble_jamais_une_heure(tmp_path: Path, monkeyp
     second = passage()
     assert second["SOURCE_VIDE_EN_ATTENTE"] == 1
     assert second["heures_a_reprendre"] == 1
+
+
+def test_pilote_repare_journee_utc_y_compris_les_heures_sans_observation(tmp_path: Path, monkeypatch) -> None:
+    _catalogue(tmp_path, ["BTC", "ETH"])
+    jour = "2026-10-17"
+    cible = (jour, ("BTC",))
+    heures = CE.heures_du_pilote_utc(jour, ("btc", "BTC"), now_ms=NOW_MS, symboles={"btc": "BTC"})
+    assert heures == [(jour, f"{h:02d}", "BTC") for h in range(24)]
+    appels = []
+
+    def ranger(root, date, heure, symbole, octets, now_ms):
+        path = CE.chemin(root, date, heure, symbole)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(octets)
+        return 2
+
+    def telecharger(nom):
+        appels.append(nom)
+        return None if "/23/" in nom else b"archive-fixture"
+
+    monkeypatch.setattr(CE, "_ranger", ranger)
+    bilan = CE.executer(tmp_path, {}, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None, pilote_utc=cible)
+    assert len(appels) == 24 and all(x.endswith("/BTC_orderbook.parquet") for x in appels)
+    assert bilan["COMBLE"] == 23
+    assert bilan["heures_a_reprendre_detail"] == [(jour, "23", "BTC")]
+    assert bilan["couverture_continue_prouvee"] is False
+    appels.clear()
+    reprise = CE.executer(tmp_path, {}, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                         maintenant=lambda: NOW_MS / 1000, journal=lambda _m: None, pilote_utc=cible)
+    assert not appels
+    assert reprise["heures_a_reprendre_detail"] == [(jour, "23", "BTC")]
+
+
+def test_pilote_refuse_date_non_archivee_ou_marche_non_identifie():
+    for jour, marches in (("20261017", ("BTC",)), ("2025-09-28", ("BTC",)),
+                          ("2027-01-01", ("BTC",)), ("2026-10-17", ("BTC", "INCONNU"))):
+        try:
+            CE.heures_du_pilote_utc(jour, marches, now_ms=NOW_MS, symboles={"btc": "BTC"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError((jour, marches))

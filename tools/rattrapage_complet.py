@@ -1105,6 +1105,41 @@ def phase_trous_avec_progression(root: Path, *, budget_s: float, plan_seul: bool
     return resultat
 
 
+def rattraper_carnets_utc(root: Path, jour: str, marches: tuple[str, ...], *,
+                          budget_s: float, plan_seul: bool) -> int:
+    """Entrée ciblée depuis le Certificateur ; garde le verrou du vrai rattrapage."""
+    import carnets_externes as CE
+
+    try:
+        heures = CE.heures_du_pilote_utc(
+            jour, marches, now_ms=int(time.time() * 1000), symboles=CE.symboles_du_site(root),
+        )
+    except ValueError as exc:
+        print(f"[PILOTE CARNETS] Cible indisponible : {exc}")
+        return 2
+    if plan_seul:
+        print(json.dumps({"jour_utc": jour, "heures_a_verifier": heures,
+                          "couverture_continue_prouvee": False}, ensure_ascii=False))
+        return 0
+    obtenu, mot = prendre_le_verrou(root)
+    if not obtenu:
+        print(f"[PILOTE CARNETS] DEJA EN COURS : {mot}")
+        return 3
+    try:
+        bilan = CE.executer(root, {}, budget_s=budget_s, pilote_utc=(jour, marches))
+    except KeyboardInterrupt:
+        print("[PILOTE CARNETS] Interrompu : le passage suivant reprendra les heures restantes.")
+        return 130
+    except (OSError, ValueError) as exc:
+        print(f"[PILOTE CARNETS] Reprise nécessaire : {exc}")
+        return 4
+    finally:
+        rendre_le_verrou(root)
+    print(json.dumps(bilan, ensure_ascii=False))
+    print("[PILOTE CARNETS] Archives historiques seulement ; ne prouve pas une journée continue.")
+    return 4 if bilan.get("arret") or bilan.get("heures_a_reprendre") != 0 else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _flux_utf8()
     from hl_observer.ops import budget_ram as BR
@@ -1129,8 +1164,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--une-fois", action="store_true", default=True)
     p.add_argument("--jusqu-au-bout", action="store_true",
                    help="passe complète du Certificateur : chaque tâche va jusqu'à sa fin, aucune coupure à 40 min")
+    p.add_argument("--carnets-jour-utc", default=os.environ.get("CV_CARNETS_JOUR_UTC", ""),
+                   help="pilote d'archives des carnets, date UTC AAAA-MM-JJ terminée")
+    p.add_argument("--carnets-marches", default=os.environ.get("CV_CARNETS_MARCHES", ""),
+                   help="marchés du pilote, séparés par des virgules")
     a = p.parse_args(argv)
     root = Path(a.root)
+    if a.carnets_jour_utc or a.carnets_marches:
+        marches = tuple(x.strip() for x in a.carnets_marches.split(",") if x.strip())
+        if not a.carnets_jour_utc or not marches:
+            p.error("le pilote requiert un jour UTC et au moins un marché")
+        if not a.plan and not (float("-inf") < a.budget_s < float("inf") and a.budget_s > 0):
+            p.error("le pilote requiert un budget positif et fini")
+        return rattraper_carnets_utc(root, a.carnets_jour_utc, marches,
+                                   budget_s=a.budget_s, plan_seul=a.plan)
     a.budget_s, budget_comptant = budgets_du_passage(a.budget_s, jusqu_au_bout=a.jusqu_au_bout)
 
     print("=" * 88)

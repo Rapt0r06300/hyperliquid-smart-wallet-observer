@@ -577,3 +577,30 @@ def test_certificateur_planifie_les_donnees_scellees_meme_si_rattrapage_partiel(
     remontage = texte.index('if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"')
     assert gate_start < plan < remontage
     assert 'if not "%RC_RATT%"=="0" echo [INCOMPLET] Plan sur les donnees deja scellees' in texte[gate_start:plan]
+
+
+def test_pilote_plan_ne_telecharge_pas_et_execution_garde_heure_manquante(tmp_path, monkeypatch, capsys):
+    import carnets_externes as CE
+
+    verrou = []
+    telechargements = []
+    monkeypatch.setattr(CE, "symboles_du_site", lambda _root: {"btc": "BTC"})
+    monkeypatch.setattr(RC, "prendre_le_verrou", lambda _root: (verrou.append("pris") or True, ""))
+    monkeypatch.setattr(RC, "rendre_le_verrou", lambda _root: verrou.append("rendu"))
+
+    def faux_rattrapage(*args, **kwargs):
+        telechargements.append(kwargs["pilote_utc"])
+        return {"heures_a_reprendre": 1, "arret": None,
+                "heures_a_reprendre_detail": [["2026-10-17", "23", "BTC"]],
+                "couverture_continue_prouvee": False}
+
+    monkeypatch.setattr(CE, "executer", faux_rattrapage)
+    assert RC.rattraper_carnets_utc(tmp_path, "2026-10-17", ("BTC",), budget_s=30, plan_seul=True) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert len(plan["heures_a_verifier"]) == 24
+    assert not plan["couverture_continue_prouvee"]
+    assert telechargements == verrou == []
+
+    assert RC.rattraper_carnets_utc(tmp_path, "2026-10-17", ("BTC",), budget_s=30, plan_seul=False) == 4
+    assert telechargements == [("2026-10-17", ("BTC",))]
+    assert verrou == ["pris", "rendu"]
