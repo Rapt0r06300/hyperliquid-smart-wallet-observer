@@ -33,6 +33,7 @@ import gc
 import json
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +191,14 @@ def phase_1(
     arret: str | None = None
     motif_arret: str | None = None
 
+    def refus_coffre(audit: Mapping[str, Any], source: str) -> str | None:
+        if audit.get("status") != "SHARDS_REFUSES":
+            return None
+        details = audit.get("integrite") or audit
+        raisons = sorted({str(r.get("motif") or "INCONNU") for r in details.get("shards_refuses", [])
+                          if isinstance(r, Mapping)})
+        return f"COFFRE_LECTURE_INCOMPLETE:{source}:{','.join(raisons) or 'INCONNU'}"
+
     dernier_rang = premier_rang + len(tranches) - 1
     for index, (debut, fin) in enumerate(tranches, start=premier_rang):
         nom = _nom_de_tranche(index, debut, fin)
@@ -217,6 +226,9 @@ def phase_1(
         # entre une ouverture et un renforcement est indecidable pour 99,6 % des fills -- et la
         # politique gelee ne copie QUE les renforcements. C'etait la cause racine du refus unanime.
         positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
+        if motif := refus_coffre(positions_audit, "positions"):
+            arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
+            break
         if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
             print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
                   f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
@@ -233,6 +245,9 @@ def phase_1(
         # moment ou nous l avons apprise. La causalite reste imposee par position_avant.
         derivees, audit_derivees = positions_depuis_les_fills(
             workspace, debut_ms=debut, fin_ms=fin)
+        if motif := refus_coffre(audit_derivees, "positions_derivees"):
+            arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
+            break
         if audit_derivees.get("observations_gardees"):
             avant_fusion = len(positions)
             positions = fusionner_positions(positions, derivees)
@@ -241,6 +256,9 @@ def phase_1(
                   f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
         entrees, fills_audit = fills_du_coffre(
             workspace, debut_ms=debut, fin_ms=fin, positions=positions or None)
+        if motif := refus_coffre(fills_audit, "fills"):
+            arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
+            break
         if fills_audit.get("status") == "COFFRE_ABSENT":
             print(f"        [REPLI] coffre absent -> pipeline local ({fills_audit['chemin']})")
             entrees, _audit = pipeline.charger_entrees_alpha_notional_fixe_avec_audit(
@@ -300,6 +318,9 @@ def phase_1(
             carnets, carnets_audit = carnets_du_coffre(
                 workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
                 instants_par_coin=instants)
+        if motif := refus_coffre(carnets_audit, "carnets"):
+            arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
+            break
         if carnets_audit.get("status") == "COFFRE_ABSENT":
             # Repli explicite, jamais silencieux : on DIT d'ou viennent les carnets.
             print(f"        [REPLI] coffre absent -> rubans locaux ({carnets_audit['chemin']})")
