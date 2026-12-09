@@ -256,7 +256,6 @@ def phase_1(
             break
 
         print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
-        # Les positions du Coffre distinguent ouverture et renforcement.
         positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
         if motif := refus_coffre(positions_audit, "positions"):
             arret, motif_arret = f"{nom} : {motif}", "COFFRE_LECTURE_INCOMPLETE"
@@ -264,7 +263,6 @@ def phase_1(
         if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
             print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
                   f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
-        # Les positions dérivées servent d'état, jamais de signal.
         derivees, audit_derivees = positions_depuis_les_fills(
             workspace, debut_ms=debut, fin_ms=fin)
         if motif := refus_coffre(audit_derivees, "positions_derivees"):
@@ -323,7 +321,6 @@ def phase_1(
             ]
             print(f"        notionnel >= {min_notionnel:.0f} USD : {len(metaordres)} signal(aux) "
                   f"retenu(s) sur {avant}", flush=True)
-        # Lire les carnets du Coffre autour des signaux retenus.
         instants: dict[str, list[int]] = {}
         for ordre in metaordres:
             instants.setdefault(str(ordre["coin"]), []).append(int(ordre["signal_ts_ms"]))
@@ -454,15 +451,22 @@ def tirage_limite_aux_points_choisis(tirage_du_moteur: Any, indices: Any) -> Any
     return tirage
 
 
+class LotCerveauIncomplet(RuntimeError):
+    """Le labo doit s'arrêter plutôt que jouer un lot non attribuable."""
+
+
 def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]:
-    """Le lot compose par le cerveau du labo (``tools/labo_cerveau.py``, 2/12/2026) : il relit les essais passes,
-    allume l'IA locale le temps d'une question, et rend les points de la suite a essayer. Le cerveau est un service
-    rendu au moteur : s'il tombe, le lot se fait quand meme, par la suite du moteur, et la panne est dite."""
+    """Un moteur IA absent permet le repli, un registre incohérent interdit le lot."""
     try:
         import labo_cerveau
 
-        plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+        try:
+            plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+        except getattr(labo_cerveau, "LotNonMesurable", ()) as exc:
+            raise LotCerveauIncomplet(str(exc)) from exc
         indices = sorted({int(choix["indice"]) for choix in (plan or {}).get("choix") or []})
+    except LotCerveauIncomplet:
+        raise
     except Exception as erreur:  # noqa: BLE001 - jamais une raison de ne pas chercher
         print(f"[cerveau] indisponible ({type(erreur).__name__}: {erreur}) : ce lot suit la suite du moteur, comme avant.",
               flush=True)
@@ -632,7 +636,6 @@ def _conduire(args: argparse.Namespace) -> int:
         except (OSError, ValueError, TypeError) as exc:
             print(f"[REFUS] Plan du labo non valide : {exc}")
             return LAB_NON_MESURABLE if getattr(args, "contrat_lanceur", False) else 2
-        # Comparer au plan entier, même pour une préparation limitée.
         du_plan = {_nom_de_tranche(i, d, f) for i, (d, f) in enumerate(tranches, start=1)}
         etrangeres = (sorted(p.name for p in sortie.iterdir() if p.is_dir() and p.name not in du_plan)
                       if sortie.is_dir() else [])
@@ -755,7 +758,11 @@ def _conduire(args: argparse.Namespace) -> int:
         print(f"=== PHASE 2 : explorer le corpus fusionne ({sortie}) ===")
         # Sans --indices-choisis, l'appel est EXACTEMENT celui d'avant le 2/12 (aucune option en plus).
         if args.cerveau:
-            lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+            try:
+                lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+            except LotCerveauIncomplet as exc:
+                print(f"[REFUS] Lot du cerveau non mesurable : {exc}", flush=True)
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         else:
             lot_choisi = ({"indices_choisis": lire_les_indices_choisis(args.indices_choisis)}
                           if args.indices_choisis is not None else {})
