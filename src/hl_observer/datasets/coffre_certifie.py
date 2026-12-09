@@ -40,6 +40,7 @@ from hl_observer.datasets.coffre_familles_contexte import (  # noqa: F401
     certifier_allmids,
     certifier_asset_ctx,
     certifier_dispersion,
+    certifier_grappe_liquidation,
     certifier_liquidation,
     certifier_overshoot,
     certifier_spot_ctx,
@@ -82,6 +83,7 @@ from hl_observer.datasets.coffre_socle import (  # noqa: F401
     FAMILLE_OVERSHOOT,
     FAMILLE_POSITION,
     FAMILLE_SNAPSHOT,
+    FAMILLE_GRAPPE_LIQUIDATION,
     FAMILLE_SPOT_CTX,
     FAMILLE_TRADES,
     FAMILLE_TWAP,
@@ -112,6 +114,8 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "vault_fills_live.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_WS"),
     "copy_vault_twap_lane.jsonl": (FAMILLE_FILLS_FORWARD, "LIVE_TWAP"),
     "twap_historique.jsonl": (FAMILLE_TWAP, "twapHistory"),   # 8/12 : TWAP des comptes suivis (research_lab)
+    # 9/12 : carte des liquidations, versée en ajout seul par market/liquidation_recorder.py (research_lab)
+    "grappes_liquidation.jsonl": (FAMILLE_GRAPPE_LIQUIDATION, "liquidation_map"),
     "vault_fills.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),
     "leader_fills_backfill.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),   # leaders lents, incrémental
     "rattrapage_fills_manquants.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_RATTRAPAGE"),   # 5/12 : fills absents
@@ -256,6 +260,8 @@ def sniffer_famille(record: Any) -> tuple[str, str] | None:
         return (FAMILLE_TWAP, "twapHistory")
     if record.get("source") == "spotMetaAndAssetCtxs" and "paire" in record:     # 8/12/2026
         return (FAMILLE_SPOT_CTX, "spotMetaAndAssetCtxs")
+    if record.get("source") == "liquidation_map" and "n_wallets" in record:      # 9/12/2026
+        return (FAMILLE_GRAPPE_LIQUIDATION, "liquidation_map")
     sv = record.get("schema_version")
     if sv == SCHEMA_POSITION_RATTRAPEE:      # 8/12/2026 : avant les positions observées (mêmes champs szi/coin/vault)
         return (FAMILLE_POSITION_RATTRAPEE, "RATTRAPAGE_FILLS")
@@ -648,6 +654,8 @@ def identite(record: dict[str, Any], famille: str) -> tuple[Any, ...]:
                 record.get("ts_ms"), record.get("taille_executee"))   # ts_ms = statut_s × 1000 (validation)
     if famille == FAMILLE_SPOT_CTX:
         return ("spot_ctx", record.get("paire"), record.get("ts_ms"))
+    if famille == FAMILLE_GRAPPE_LIQUIDATION:   # 9/12 : sans le numéro de ligne de la base (versée deux fois = une)
+        return ("grappe_liquidation", record.get("ts_ms"), record.get("coin"), record.get("prix"), record.get("sens"))
     if famille == FAMILLE_POSITION_RATTRAPEE:
         return identite_position_rattrapee(record)
     if famille == FAMILLE_ASSET_CTX:
@@ -712,6 +720,8 @@ def certifier_record(
         return certifier_twap(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_SPOT_CTX:
         return certifier_spot_ctx(record, source=source, now_ms=now_ms)
+    if famille == FAMILLE_GRAPPE_LIQUIDATION:
+        return certifier_grappe_liquidation(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_POSITION_RATTRAPEE:
         return certifier_position_rattrapee(record, source=source, now_ms=now_ms)
     if famille == FAMILLE_LIQUIDATION:
@@ -792,6 +802,7 @@ __all__ = [
     "FAMILLE_LEADER_ORDERS", "certifier_leader_orders",
     "FAMILLE_FUNDING_HISTORY", "certifier_funding_history",
     "FAMILLE_TWAP", "FAMILLE_SPOT_CTX", "certifier_twap", "certifier_spot_ctx", "FAMILLE_POSITION_RATTRAPEE",
+    "FAMILLE_GRAPPE_LIQUIDATION", "certifier_grappe_liquidation",
     "FICHIERS_NON_CERTIFIES", "motif_non_certifie", "nouvellement_accepte", "rattrapage_par_identite",
     "FAMILLE_MICRO_BBO", "FAMILLE_MICRO_L2", "FAMILLE_MICRO_TRADES",
     "certifier_micro_bbo", "certifier_micro_l2", "certifier_micro_trade",

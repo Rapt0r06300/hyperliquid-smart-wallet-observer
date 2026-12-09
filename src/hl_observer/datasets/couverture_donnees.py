@@ -195,6 +195,14 @@ FLUX: tuple[Flux, ...] = (
          "trames userFills non classées", None, NON_CERTIFIE, "DIAGNOSTIC"),
     Flux("recap_historique.jsonl", DATA, "tools/tout_tester.py",
          "récapitulatif d'état du projet", None, NON_CERTIFIE, "DIAGNOSTIC"),
+    # 9/12/2026 (#364) : la base de la carte des liquidations ; son contenu entre au coffre par grappes_liquidation.jsonl
+    # 9/12/2026 : son producteur (ancien constructeur d'épisodes) n'existe plus ; l'outil qui en verse le contenu le remplace
+    Flux("copy_vault_episode_stream_checkpoint.json.sqlite3", DATA, "tools/verser_point_de_reprise.py",
+         "point de reprise du 30/10 : exécutions REST de 14 vaults (14 → 28/10) et leurs épisodes dérivés", None,
+         NON_CERTIFIE, "SOURCE_VERSEE"),
+    Flux("liquidation_map.sqlite3", DATA, "tools/collecter_liquidations.py",
+         "base SQLite de la carte des liquidations, source du ruban grappes_liquidation.jsonl", None, NON_CERTIFIE,
+         "SOURCE_VERSEE"),
     Flux("rattrapage_carte_cache.jsonl", DATA, "tools/carte_des_trous.py",
          "cache de travail de la carte des trous du coffre", None, NON_CERTIFIE, "DIAGNOSTIC"),
     Flux("raw_probe_ledger.jsonl", DATA, "experimental/rapport_raw.py",
@@ -227,6 +235,11 @@ FLUX: tuple[Flux, ...] = (
          "statuts des TWAP des comptes suivis (twapHistory : activé, fini, interrompu…), collecte unique du 29/11 ; "
          "le collecteur relit ce fichier, il est scellé SUR PLACE", "twap", DISPONIBLE,
          "aucun calcul ne le lit encore (exclu du rejeu avec motif : copy_vault_tier_local.FAMILLES_EXCLUES_DU_REPLAY)"),
+    # 9/12/2026 — #364 : la carte des liquidations vivait dans une base SQLite que le Certificateur ne lit pas.
+    Flux("grappes_liquidation.jsonl", f"{LAB}/liquidations", "tools/collecter_liquidations.py",
+         "grappes de prix de liquidation des comptes SUIVIS (borgne par construction), versées en ajout seul par "
+         "l'enregistreur depuis runtime/data/liquidation_map.sqlite3 ; scellé SUR PLACE", "grappe_liquidation",
+         DISPONIBLE, "aucun calcul du rejeu ne le lit (famille hors périmètre CopyVault)"),
     # 8/12/2026 — « on invente pas on rattrape ! » : positions des fenêtres sans photo, rattrapées depuis les fills avec
     # double preuve (chaîne startPosition + photos observées avant et après), dans leur PROPRE famille.
     Flux("rattrapage_positions.jsonl", DATA, "tools/rattraper_positions.py",
@@ -286,6 +299,7 @@ EQUIVALENT_SAFE: dict[str, tuple[str, ...]] = {
     "bbo_comptant": (),
     "twap": (),                            # 8/12/2026 : collecté sur ce PC seulement
     "spot_ctx": (),                        # 8/12/2026 : reconnu par son contenu (tools/collecter_spot_ctx.py), ce PC seul
+    "grappe_liquidation": (),              # 9/12/2026 : versée sur ce PC seulement (liquidation_recorder.py)
     "position_rattrapee": (),              # 8/12/2026 : rattrapée sur ce PC depuis les fills, aucune contrepartie cloud
     "trades_marche": ("trades",),
     "micro_bbo": ("bbo",),

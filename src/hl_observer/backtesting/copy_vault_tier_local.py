@@ -93,6 +93,11 @@ FAMILLES_EXCLUES_DU_REPLAY: dict[str, str] = {
         "collecter_twap.py) ; aucune etude ni rejeu ne les lit ; leur readmission exige une hypothese "
         "pre-enregistree (TWAP de leader comme signal) et une jointure as-of prouvee"
     ),
+    "grappe_liquidation": (
+        "CARTE_DES_LIQUIDATIONS_NON_LUE : grappes de prix de liquidation des comptes suivis (versees par "
+        "liquidation_recorder.py depuis le 9/12) ; borgne par construction ; aucun rejeu CopyVault ne la lit ; sa "
+        "readmission exige une hypothese pre-enregistree (cascade de liquidations)"
+    ),
     "spot_ctx": (
         "CONTEXTE_COMPTANT_ESSAI : 18 lignes d'essai du 29/11 (spotMetaAndAssetCtxs : mark, mid, volume des paires "
         "comptant) ; aucun lecteur ; le rejeu ne trade que des perpetuels ; sa readmission exige une collecte "

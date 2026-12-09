@@ -160,8 +160,10 @@ def test_une_preuve_interrompue_retire_son_ruban_temporaire(tmp_path, monkeypatc
         return vrai_shards(self, famille, tmin, tmax)
 
     monkeypatch.setattr(P.Coffre, "shards", shards_apres_modification)
-    with pytest.raises(OSError, match="SOURCE_CHANGED_DURING_PROOF"):
-        P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)])
+    # 9/12/2026 : l'étape n'est plus arrêtée net par UN fichier (elle perdait tout le reste) : elle rend 1 et garde
+    # l'erreur ; ce fichier-là n'est pas noté prouvé et son ruban temporaire est retiré, comme avant.
+    assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 1
+    assert "SOURCE_CHANGED_DURING_PROOF" in (tmp_path / P.JOURNAL_ERREURS).read_text(encoding="utf-8")
     assert not list((tmp_path / P.HISTOIRE).glob("*.part"))
     assert not (tmp_path / P.PREUVES).exists()
 
@@ -180,3 +182,51 @@ def test_la_preuve_ne_reaudite_pas_les_magasins_et_prouve_la_meme_chose(tmp_path
     assert appels and all(k.get("audit_des_magasins") is False for k in appels)
     monkeypatch.setattr(R, "recenser", vrai)
     assert "A_PROUVER" not in R.recenser(tmp_path)["totaux"] and len(_deposes(tmp_path)) == 30
+
+
+def _deux_sessions(tmp_path: Path) -> tuple[str, str]:
+    lignes = [_ligne(i) for i in range(30)]
+    a = _session(tmp_path, lignes)
+    b = tmp_path / "runtime/archive/session_20261109_110000/asset_ctx_tape.jsonl"
+    b.parent.mkdir(parents=True, exist_ok=True)
+    b.write_text(a.read_text(encoding="utf-8"), encoding="utf-8")
+    _coffre(tmp_path, lignes)
+    return a.relative_to(tmp_path).as_posix(), b.relative_to(tmp_path).as_posix()
+
+
+def test_un_fichier_en_echec_ne_fait_pas_perdre_les_autres_et_son_erreur_est_gardee(tmp_path, monkeypatch):
+    """9/12/2026 : le 8/12, l'étape des preuves a planté après 45 min (code 1). Son erreur n'était écrite qu'à
+    l'écran (perdue avec la fenêtre) et rien de ce qui était déjà prouvé n'a été gardé. Désormais : le fichier en
+    échec reste « à prouver » (réessayé au passage suivant), les autres sont prouvés et notés, l'erreur est gardée
+    dans un journal, et l'étape rend 1 pour que l'échec reste visible."""
+    rel_a, rel_b = _deux_sessions(tmp_path)
+    assert R.recenser(tmp_path)["totaux"]["A_PROUVER"]["fichiers"] == 2
+    vrai = P.prouver_un
+
+    def un_seul_plante(root, rel, *args):
+        if rel == rel_a:
+            raise MemoryError("plus de mémoire")
+        return vrai(root, rel, *args)
+
+    monkeypatch.setattr(P, "prouver_un", un_seul_plante)
+    assert P.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 1
+    preuves = json.loads((tmp_path / P.PREUVES).read_text(encoding="utf-8"))
+    assert list(preuves) == [rel_b]
+    journal = (tmp_path / P.JOURNAL_ERREURS).read_text(encoding="utf-8")
+    assert rel_a in journal and "MemoryError" in journal and "plus de mémoire" in journal
+    assert not list((tmp_path / P.HISTOIRE).glob("*.part"))
+    assert R.recenser(tmp_path)["totaux"]["A_PROUVER"]["fichiers"] == 1
+
+
+def test_un_plantage_hors_des_fichiers_laisse_son_erreur_dans_le_journal(tmp_path, monkeypatch):
+    """9/12/2026 : même une erreur avant le premier fichier (recensement) doit laisser sa trace écrite."""
+    _deux_sessions(tmp_path)
+
+    def recensement_casse(root, **k):
+        raise RuntimeError("recensement cassé")
+
+    monkeypatch.setattr(R, "recenser", recensement_casse)
+    with pytest.raises(RuntimeError, match="recensement cassé"):
+        P.lancer(["--racine", str(tmp_path), "--now-ms", str(NOW)])
+    journal = (tmp_path / P.JOURNAL_ERREURS).read_text(encoding="utf-8")
+    assert "RuntimeError" in journal and "recensement cassé" in journal

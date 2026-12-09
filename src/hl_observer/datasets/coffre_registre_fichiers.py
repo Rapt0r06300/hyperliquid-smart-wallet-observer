@@ -47,6 +47,17 @@ FICHIERS_NON_CERTIFIES: dict[str, tuple[str, str]] = {
     "discovery_probe_ledger.jsonl": (
         "DERIVE", "journal de décisions du moteur PAPER (sonde de découverte) : sortie de simulation"),
     # 5/12/2026 : signalé « INCONNU » par le scelleur (446 Mo) ; c'est le cache de travail de la carte des trous
+    # 9/12/2026 (#364) : la base de la carte des liquidations sortait « INCONNU » (format illisible). Son contenu entre
+    # au coffre par le ruban que l'enregistreur tient à jour ; la base elle-même n'est que sa source.
+    # 9/12/2026 : point de reprise d'un ancien constructeur d'épisodes (30/10) : 24 757 exécutions réelles n'existaient
+    # plus que là. Les absentes du coffre sont versées par tools/verser_point_de_reprise.py ; les épisodes sont dérivés.
+    "copy_vault_episode_stream_checkpoint.json.sqlite3": (
+        "SOURCE_VERSEE", "point de reprise du 30/10 (ancien constructeur d'épisodes) : ses exécutions absentes du coffre "
+                         "sont versées par tools/verser_point_de_reprise.py, scellées par le Certificateur ; ses "
+                         "épisodes sont dérivés des exécutions (recalculables)"),
+    "liquidation_map.sqlite3": (
+        "SOURCE_VERSEE", "base SQLite de la carte des liquidations : chaque grappe est versée, en ajout seul, dans "
+                         "runtime/research_lab/data/liquidations/grappes_liquidation.jsonl, scellé par le Certificateur"),
     "rattrapage_carte_cache.jsonl": (
         "DIAGNOSTIC", "cache de travail du rattrapage : couverture de chaque fragment DÉJÀ scellé au coffre "
                       "(tools/carte_des_trous.py), recalculable, pas une donnée de marché"),

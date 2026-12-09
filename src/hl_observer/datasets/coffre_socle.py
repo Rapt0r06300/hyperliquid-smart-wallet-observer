@@ -50,6 +50,8 @@ FAMILLE_LEADER_ORDERS = "leader_orders"   # ordres en attente des leaders (entr�
 FAMILLE_FUNDING_HISTORY = "funding_history"  # funding horaire publié par coin (récupéré après coup)
 FAMILLE_TWAP = "twap"                     # 8/12/2026 : historique des TWAP des comptes suivis (twapHistory)
 FAMILLE_SPOT_CTX = "spot_ctx"             # 8/12/2026 : contexte du COMPTANT par paire (mark, mid, volume)
+#: 9/12/2026 : carte des liquidations (grappes de liquidationPx des comptes SUIVIS), versée par l'enregistreur
+FAMILLE_GRAPPE_LIQUIDATION = "grappe_liquidation"
 
 #: Sources JAMAIS certifiables : données ESTIMÉES/inférées (non observées directement).
 #: Elles ne doivent JAMAIS entrer dans le coffre comme du SAFE — intégrité du labo.

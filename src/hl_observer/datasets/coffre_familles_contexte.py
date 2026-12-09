@@ -239,3 +239,39 @@ def certifier_spot_ctx(record: Any, *, source: str, now_ms: int,
     out["ts_ms"] = ts
     out["source"] = str(record.get("source") or source)
     return out, PASS, ""
+
+
+def certifier_grappe_liquidation(record: Any, *, source: str, now_ms: int,
+                                 ) -> tuple[dict[str, Any] | None, str, str]:
+    """9/12/2026 — une grappe de la carte des liquidations : à l'instant ``ts_ms``, les prix de liquidation
+    (``liquidationPx``) des comptes SUIVIS regroupés par niveau de prix (``market/liquidation_recorder.py``). Donnée
+    DÉRIVÉE d'observations réelles, borgne par construction (seuls les comptes suivis), jamais une estimation.
+    Valide si l'instant, le coin, le sens (BUY/SELL), un prix > 0, un notionnel >= 0, au moins un compte et une
+    distance finie sont présents."""
+    if not isinstance(record, dict):
+        return None, QUARANTAINE, "non_objet"
+    ts = _entier_positif(record.get("ts_ms"))
+    if ts is None:
+        return None, QUARANTAINE, "ts_absent"
+    if ts > now_ms + _FUTUR_TOLERANCE_MS:
+        return None, QUARANTAINE, "timestamp_futur"
+    coin = _canonical_coin(record.get("coin"))
+    if not coin:
+        return None, QUARANTAINE, "coin_absent"
+    if record.get("sens") not in ("BUY", "SELL"):
+        return None, QUARANTAINE, "sens_invalide"
+    prix = _nombre_fini(record.get("prix"))
+    if prix is None or prix <= 0:
+        return None, QUARANTAINE, "prix_invalide"
+    notionnel = _nombre_fini(record.get("notionnel_usd"))
+    if notionnel is None or notionnel < 0:
+        return None, QUARANTAINE, "notionnel_invalide"
+    if _entier_positif(record.get("n_wallets")) is None:
+        return None, QUARANTAINE, "n_wallets_invalide"
+    if _nombre_fini(record.get("distance_bps")) is None:
+        return None, QUARANTAINE, "distance_invalide"
+    out = dict(record)
+    out["coin"] = coin
+    out["ts_ms"] = ts
+    out["source"] = str(record.get("source") or source)
+    return out, PASS, ""

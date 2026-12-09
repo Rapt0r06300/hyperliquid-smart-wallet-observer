@@ -706,6 +706,9 @@ def besoins_live(besoins: list[dict], maintenant: datetime | None = None) -> lis
                         f"{mesures}/{requis} j ({pct:.1f} %) | reste >= {eta} | "
                         f"vers le {date_cible.strftime('%d/%m %H:%M:%S')} UTC"
                     )
+                    # 9/12/2026 (« aucun écran ne doit bug ») : un compte à rebours dit l'âge de l'étude qui le fonde
+                    if isinstance(besoin.get("date"), datetime):
+                        detail += f" (étude du {besoin['date'].strftime('%d/%m')})"
                 else:
                     detail = (
                         f"{mesures}/{requis} j ({pct:.1f} %) | ETA PÉRIMÉE "

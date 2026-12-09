@@ -1330,3 +1330,13 @@ def test_l_ecran_ne_lance_le_passage_quotidien_qu_en_mode_sans_fin(tmp_path, mon
     monkeypatch.setattr(ETA, "_quitter_demande", lambda secondes: True)                 # l'opérateur quitte au premier tour
     assert ETA.main(["--racine", str(tmp_path)]) == 0
     assert appels == [tmp_path.resolve()]
+
+
+def test_le_compte_a_rebours_dit_de_quand_date_son_etude():
+    """9/12/2026 (« aucun écran ne doit bug ») : la ligne 05 du cadre affichait « reste >= 0 j 06 h » calculé sur une
+    étude du 25/11 sans dire cette date dans le cadre ; un compte à rebours montre l'âge de sa base."""
+    besoin = {"statut": "MORE_DATA", "mesures": 16, "requis": 30, "restants": 14, "hypothese": "copy_vault_demo",
+              "etude": "base", "date_estimee": datetime(2026, 12, 9, 22, 24, 55, tzinfo=timezone.utc),
+              "date": datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc)}
+    texte = "\n".join(ETA.besoins_live([besoin], maintenant=datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)))
+    assert "reste >= " in texte and "(étude du 25/11)" in texte

@@ -99,6 +99,8 @@ DOSSIERS_COLLECTE = (
     # le collecteur des TWAP relit son fichier, rien ici ne le déplace ni ne le compresse.
     Path("runtime") / "research_lab" / "data" / "twap",
     Path("runtime") / "research_lab" / "data" / "spot_ctx",
+    # 9/12/2026 : carte des liquidations, versée en ajout seul par l'enregistreur ; scellée SUR PLACE.
+    Path("runtime") / "research_lab" / "data" / "liquidations",
 )
 LOG_RELDIR = Path("runtime") / "logs" / "coffre_certifie"
 

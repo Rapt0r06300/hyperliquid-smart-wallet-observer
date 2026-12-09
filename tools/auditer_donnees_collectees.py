@@ -58,6 +58,9 @@ INVENTAIRE: list[tuple[str, list[str], str]] = [
     ("funding_history", ["funding_1h.jsonl"], "funding horaire : coût de PORTAGE sur toute position qui chevauche une frontière"),
     # 8/12/2026 (« Répare tout ») : familles ajoutées au Certificateur
     ("twap", ["twap_historique.jsonl"], "statuts des TWAP des comptes suivis (collecte du 29/11) ; usage labo à valider"),
+    # 9/12/2026 (#364) : carte des liquidations, versée par l'enregistreur dans son ruban
+    ("grappe_liquidation", ["grappes_liquidation.jsonl"],
+     "grappes de prix de liquidation des comptes suivis (borgne par construction) ; usage labo à valider"),
     ("position_rattrapee", ["rattrapage_positions.jsonl"],
      "positions rattrapées depuis les fills (double preuve) : fenêtres sans photo ; jamais causales"),
     ("allmids", ["hl_allmids_tape.jsonl"], "prix de référence de tous les coins : edge forward de copie"),

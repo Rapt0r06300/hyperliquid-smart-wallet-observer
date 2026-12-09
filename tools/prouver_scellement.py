@@ -38,8 +38,31 @@ from hl_observer.datasets import coffre_certifie as C  # noqa: E402
 
 INDEX = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 PREUVES = Path("runtime") / "coffre_certifie" / "PREUVES_SCELLEMENT.json"
+#: 9/12/2026 : le 8/12, l'étape a planté après 45 min et son erreur n'était écrite qu'à l'écran (perdue). Chaque
+#: erreur est désormais gardée ici, avec sa trace complète.
+JOURNAL_ERREURS = Path("runtime") / "logs" / "coffre_certifie" / "preuves_erreurs.log"
 HISTOIRE = Path("runtime") / "history"
 MARGE_MS = 3_600_000
+
+
+def _noter_erreur(root: Path, quoi: str, erreur: BaseException) -> None:
+    """Ajoute l'erreur et sa trace complète au journal ; ne lève jamais (le journal ne doit pas masquer l'erreur)."""
+    import traceback
+
+    try:
+        chemin = root / JOURNAL_ERREURS
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        trace = "".join(traceback.format_exception(type(erreur), erreur, erreur.__traceback__))
+        with chemin.open("a", encoding="utf-8") as f:
+            f.write(f"=== {time.strftime('%d/%m/%Y %H:%M:%S')} — {quoi} ===\n{trace}\n")
+    except OSError:
+        pass
+
+
+def _ecrire_preuves(root: Path, preuves: dict) -> None:
+    tmp = (root / PREUVES).with_name(PREUVES.name + ".tmp")
+    tmp.write_text(json.dumps(preuves, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, root / PREUVES)
 
 
 def _emp(identite: tuple) -> bytes:
@@ -177,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     rubans: list[str] = []
     resultats = []
+    echecs = 0
     for x in sorted(a_prouver, key=lambda x: x["fichier"]):
         if x["fichier"].startswith(("runtime/data/", "runtime/research_lab/data/")) and not a.vivants:
             # 23/11 : une rotation VIVANTE est aussi scellée par la campagne, qui précharge désormais les identités ;
@@ -208,12 +232,20 @@ def main(argv: list[str] | None = None) -> int:
             sortie = gzip.open(part, "wt", encoding="utf-8", newline="\n")
         try:
             r = prouver_un(root, rel, fam, coffre, now_ms, sortie)
-        except BaseException:
+        except BaseException as erreur:
             if sortie is not None:
                 sortie.close()
             if part is not None:
                 part.unlink(missing_ok=True)
-            raise
+            if not isinstance(erreur, Exception):
+                raise                       # arrêt demandé (Ctrl+C...) : on s'arrête net, comme avant
+            # 9/12/2026 : UN fichier en échec n'emporte plus tout le travail de l'étape. Lui n'est pas noté prouvé
+            # (il reste « à prouver », réessayé au passage suivant) ; son erreur est gardée ; l'étape rendra 1.
+            echecs += 1
+            _noter_erreur(root, f"fichier {rel}", erreur)
+            print(f"  [!] {rel} : {type(erreur).__name__}: {erreur} -> laissé « à prouver », réessayé au passage "
+                  f"suivant (détail : {JOURNAL_ERREURS.as_posix()})", flush=True)
+            continue
         finally:
             if sortie is not None and not sortie.closed:
                 sortie.close()
@@ -228,25 +260,39 @@ def main(argv: list[str] | None = None) -> int:
             preuves[rel] = {"taille": r.get("taille"), "mtime_ns": r.get("mtime_ns"), "famille": fam,
                             "presentes": r["presentes"], "absentes_versees": r["absentes"],
                             "ruban_des_absentes": nom if r["absentes"] else None, "prouve_ms": now_ms}
-    code = 0
+            _ecrire_preuves(root, preuves)  # 9/12/2026 : noté au fil de l'eau, plus seulement à la toute fin
+    code = 1 if echecs else 0
     # 5/12/2026, Florent : « tout doit passer par certificateur ». La preuve ne scelle plus elle-même : les lignes
     # absentes attendent dans runtime/history, que l'étape de scellement du Certificateur dépose au coffre dans le même
     # passage (la preuve tourne juste avant cette étape). La preuve est notée : elles ne seront jamais reversées.
     if rubans:
         print(f"  {len(rubans)} ruban(s) de lignes absentes prêt(s) dans runtime/history : déposés au coffre par "
               "l'étape de scellement du Certificateur", flush=True)
-    if not a.plan:
-        tmp = (root / PREUVES).with_name(PREUVES.name + ".tmp")
-        tmp.write_text(json.dumps(preuves, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, root / PREUVES)
+    # 9/12/2026 : l'écriture unique de fin est remplacée par l'écriture après chaque fichier prouvé (ci-dessus).
     tot = Counter()
     for r in resultats:
         tot["presentes"] += r["presentes"]
         tot["absentes"] += r["absentes"]
     print(f"  bilan : {len(resultats)} fichier(s), {tot['presentes']:,} lignes deja au coffre, {tot['absentes']:,} absentes"
           + ("" if a.plan else f" (versees dans {len(rubans)} ruban(s))"), flush=True)
+    if echecs:
+        print(f"  {echecs} fichier(s) en échec, laissés « à prouver » : détail dans {JOURNAL_ERREURS.as_posix()}",
+              flush=True)
     return code
 
 
+def lancer(argv: list[str] | None = None) -> int:
+    """Point d'entrée du Certificateur : comme ``main``, mais une erreur hors des fichiers (recensement...) laisse
+    aussi sa trace dans le journal avant de remonter (9/12/2026)."""
+    try:
+        return main(argv)
+    except Exception as erreur:
+        p = argparse.ArgumentParser(add_help=False)
+        p.add_argument("--racine", default=str(RACINE))
+        racine = Path(p.parse_known_args(argv)[0].racine).resolve()
+        _noter_erreur(racine, "étape des preuves (hors fichiers)", erreur)
+        raise
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(lancer())
