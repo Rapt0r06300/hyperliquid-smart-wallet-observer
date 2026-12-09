@@ -255,8 +255,9 @@ def load_release_history_audits(
             rows = reports_by_release.setdefault(release_tag, [])
             for raw_address, raw_report in reports.items():
                 if not isinstance(raw_report, Mapping):
-                    continue
-                raw_gaps = raw_report.get("unresolved_gaps", [])
+                    # An invalid wallet row must not disappear behind a valid sibling.
+                    raw_report = {}
+                raw_gaps = raw_report.get("unresolved_gaps")
                 gaps_valid = isinstance(raw_gaps, list) and all(
                     isinstance(gap, Mapping) for gap in raw_gaps
                 )
@@ -265,9 +266,7 @@ def load_release_history_audits(
                     "release_tag": release_tag,
                     "status": str(raw_report.get("status") or "UNAVAILABLE"),
                     "request_audit_status": str(
-                        raw_report.get("request_audit_status")
-                        or raw_report.get("status")
-                        or "UNAVAILABLE"
+                        raw_report.get("request_audit_status") or "UNAVAILABLE"
                     ),
                     "requested_start_ms": raw_report.get("requested_start_ms"),
                     "requested_end_ms": raw_report.get("requested_end_ms"),
@@ -298,13 +297,20 @@ def load_release_history_audits(
         if row["status"] != "COMPLETE"
         or row["request_audit_status"] != "COMPLETE"
         or bool(row["unresolved_gaps"])
-        or row["retention_cap_reached"] is True
+        or row["retention_cap_reached"] is not False
         or row["request_budget_exhausted"] is not False
+        or type(row["pending_windows"]) is not int
         or row["pending_windows"] != 0
+        or type(row["invalid_fill_count"]) is not int
         or row["invalid_fill_count"] != 0
         or row["failed_windows"] != []
         or row["cap_blocked_windows"] != []
-        or row["checkpoint_advance_allowed"] is False
+        or row["checkpoint_advance_allowed"] is not True
+        or type(row["requested_start_ms"]) is not int
+        or type(row["requested_end_ms"]) is not int
+        or not 0 < row["requested_start_ms"] < row["requested_end_ms"]
+        or type(row["rows"]) is not int
+        or row["rows"] < 0
     ]
     gaps = [
         {"vault": row["vault"], "release_tag": row["release_tag"], **gap}
@@ -312,7 +318,7 @@ def load_release_history_audits(
         for gap in row["unresolved_gaps"]
     ]
     return {
-        "status": "COMPLETE" if not unknown and not partial else "PARTIAL",
+        "status": "COMPLETE" if wanted and reports and not unknown and not partial else "PARTIAL",
         "expected_release_count": len(wanted),
         "audited_release_count": len(reports_by_release),
         "durable_receipt_release_count": len(durable_receipt_tags),

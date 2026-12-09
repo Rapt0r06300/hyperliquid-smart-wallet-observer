@@ -336,3 +336,55 @@ def test_safe_release_with_retention_cap_is_never_reported_as_complete(tmp_path)
             **gap,
         }
     ]
+
+
+def test_release_history_requires_an_actual_coverage_receipt(tmp_path):
+    result = load_release_history_audits(tmp_path, release_tags=set())
+    assert result["status"] == "PARTIAL"
+    assert result["reports"] == []
+
+
+def test_release_history_rejects_malformed_coverage_before_completeness(tmp_path):
+    target = tmp_path / "copy-vault-campaign-receipt.json"
+    tag = "data-v2-campaign-copy-vault-test-u0"
+    cases = (
+        {"requested_start_ms": None},
+        {"requested_start_ms": 3_000},
+        {"requested_end_ms": True},
+        {"requested_end_ms": 1_000},
+        {"unresolved_gaps": None},
+        {"pending_windows": False},
+        {"invalid_fill_count": False},
+        {"retention_cap_reached": None},
+        {"request_audit_status": None},
+        {"checkpoint_advance_allowed": None},
+        {"rows": -1},
+    )
+    for malformed in cases:
+        target.write_text(json.dumps(_completed_campaign(report_overrides=malformed)), encoding="utf-8")
+        result = load_release_history_audits(tmp_path, release_tags={tag})
+        assert result["status"] == "PARTIAL", malformed
+        assert result["partial_report_count"] == 1, malformed
+
+    target.write_text(json.dumps(_completed_campaign(report_overrides={"rows": 0})), encoding="utf-8")
+    result = load_release_history_audits(tmp_path, release_tags={tag})
+    assert result["status"] == "COMPLETE"
+    assert result["reports"][0]["rows"] == 0
+
+
+def test_legacy_release_history_cannot_skip_a_malformed_wallet_row(tmp_path):
+    campaign = _completed_campaign()
+    unit = campaign["completed_units"]["unit-0"]
+    payload = unit["result"]
+    summary = json.loads(payload["stdout"])
+    summary["historical_backfill"]["0x" + "b" * 40] = None
+    payload["stdout"] = json.dumps(summary)
+    unit["sha256"] = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    (tmp_path / "copy-vault-campaign-receipt.json").write_text(json.dumps(campaign), encoding="utf-8")
+    result = load_release_history_audits(
+        tmp_path, release_tags={"data-v2-campaign-copy-vault-test-u0"},
+    )
+    assert result["status"] == "PARTIAL"
+    assert result["partial_report_count"] == 1
