@@ -1,16 +1,16 @@
 {
-  "generated_at_utc": "2026-12-06T20:39:38.458077Z",
-  "github_run_id": "47697472608",
-  "github_sha": "3583da2462ecd04619cc6c28fc7cdf23a4630e56",
+  "generated_at_utc": "2026-12-10T14:35:31.947613Z",
+  "github_run_id": "48566707387",
+  "github_sha": "19f73577419d206a4c1803413279fcf4c83e74c6",
   "native_heartbeat_present": true,
-  "native_records_written": 38825,
+  "native_records_written": 69908,
   "paper_read_only": true,
   "real_execution": false,
-  "receipt_digest": "25286654cf78322bf5673f0584bd12a41c7c5f18a00c216b04ba596a83ec37e1",
+  "receipt_digest": "a2ba2569a73e197c8646179de5a41b7b4883b92f3a9a8571b7988f1aa295b411",
   "runner_kind": "github-hosted",
   "runner_network": {
-    "public_ip": "52.165.59.219",
-    "source_url": "https://api64.ipify.org?format=json",
+    "public_ip": "40.122.245.35",
+    "source_url": "https://api.ipify.org?format=json",
     "status": "OBSERVED"
   },
   "schema_version": "alina.source_capability_runtime.v1",
@@ -28,27 +28,27 @@
         "venue_status": "HEALTHY"
       },
       "clock_sync_evidence": {
-        "clock_offset_ms": 79.5,
-        "clock_probe_receive_wall_ts_ms": 1796589557040,
-        "clock_probe_rtt_ms": 977.0,
-        "clock_probe_server_ts_ms": 1796589556631,
+        "clock_offset_ms": 44.5,
+        "clock_probe_receive_wall_ts_ms": 1796913308953,
+        "clock_probe_rtt_ms": 983.0,
+        "clock_probe_server_ts_ms": 1796913308506,
         "clock_probe_source": "websocket_api_depth_roundtrip",
-        "clock_uncertainty_ms": 488.5
+        "clock_uncertainty_ms": 491.5
       },
       "deep_l2_health": {
         "books_exploitable": 2,
         "clock_sync": {
-          "clock_offset_ms": 79.5,
-          "clock_probe_receive_wall_ts_ms": 1796589557040,
-          "clock_probe_rtt_ms": 977.0,
-          "clock_probe_server_ts_ms": 1796589556631,
+          "clock_offset_ms": 44.5,
+          "clock_probe_receive_wall_ts_ms": 1796913308953,
+          "clock_probe_rtt_ms": 983.0,
+          "clock_probe_server_ts_ms": 1796913308506,
           "clock_probe_source": "websocket_api_depth_roundtrip",
-          "clock_uncertainty_ms": 488.5
+          "clock_uncertainty_ms": 491.5
         },
         "frames_received": 206,
         "full_snapshot_unavailable_symbols": [],
         "last_error": "",
-        "partial_fallback_frames": 204,
+        "partial_fallback_frames": 206,
         "partial_fallback_levels": 20,
         "partial_fallback_publications": 0,
         "pending_resyncs": 0,
@@ -78,18 +78,18 @@
         "ws_last_error": ""
       },
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
-      "reason": "BINANCE_WS_OBSERVED:bbo=12029:trades=987:l2_full=187:l2_partial=0:l2_exploitable=187",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
+      "reason": "BINANCE_WS_OBSERVED:bbo=52445:trades=2224:l2_full=187:l2_partial=0:l2_exploitable=187",
       "rest_probe_observed": false,
       "rest_probe_reason": "BINANCE_UNAVAILABLE:HTTP_451:{ \"code\": 0, \"msg\": \"Service unavailable from a restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms. Please contact customer service if you believe you received this message in error.\" }",
       "runtime_status": "HEALTHY",
       "ws_frames": {
-        "bbo": 12029,
+        "bbo": 52445,
         "l2_exploitable_frames": 187,
         "l2_full_publications": 187,
         "l2_partial_publications": 0,
         "l2_publications": 187,
-        "trades": 987
+        "trades": 2224
       }
     },
     "bitget": {
@@ -105,17 +105,17 @@
         "venue_status": "HEALTHY"
       },
       "channel_counts": {
-        "bbo": 1919,
-        "instrument_metadata": 914,
-        "l2Book": 1112,
-        "native_market": 6313,
-        "ticker": 3050,
-        "trades": 329
+        "bbo": 4809,
+        "instrument_metadata": 926,
+        "l2Book": 1728,
+        "native_market": 10167,
+        "ticker": 2850,
+        "trades": 976
       },
-      "last_event_ms": 1796589539292,
+      "last_event_ms": 1796913288661,
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
-      "reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:1919,l2:1112,trades:329",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
+      "reason": "NATIVE_EVENT_OBSERVED:1796913288661;channels=bbo:4809,l2:1728,trades:976",
       "runtime_status": "HEALTHY"
     },
     "bybit": {
@@ -131,27 +131,27 @@
         "venue_status": "HEALTHY"
       },
       "channel_counts": {
-        "bbo": 2133,
-        "l2Book": 1632,
-        "native_market": 149,
-        "ticker": 871,
-        "trades": 834
+        "bbo": 4828,
+        "l2Book": 1928,
+        "native_market": 184,
+        "ticker": 1490,
+        "trades": 2847
       },
       "clock_sync_evidence": {
-        "offset_ms": -71.0,
-        "receive_wall_ts_ms": 1796589524007,
-        "rtt_ms": 278.0,
-        "send_wall_ts_ms": 1796589523729,
-        "server_ts_ms": 1796589523797,
+        "offset_ms": -54.5,
+        "receive_wall_ts_ms": 1796913273637,
+        "rtt_ms": 301.0,
+        "send_wall_ts_ms": 1796913273336,
+        "server_ts_ms": 1796913273432,
         "source": "websocket_public_ping:stream.bybit.com:option",
         "status": "OK",
-        "uncertainty_ms": 139.0,
+        "uncertainty_ms": 150.5,
         "venue": "bybit"
       },
-      "last_event_ms": 1796589539292,
+      "last_event_ms": 1796913288733,
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
-      "reason": "NATIVE_EVENT_OBSERVED:1796589539292;channels=bbo:2133,l2:1632,trades:834",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
+      "reason": "NATIVE_EVENT_OBSERVED:1796913288733;channels=bbo:4828,l2:1928,trades:2847",
       "rest_probe_observed": false,
       "rest_probe_reason": "BYBIT_UNAVAILABLE:https://api.bybit.com/v5/market/time:HTTP_403:{ error:The Amazon CloudFront distribution is configured to block access from your country } | https://api.bytick.com/v5/market/time:HTTP_403:{ error:The Amazon CloudFront distribution is configured to block access from your country }",
       "runtime_status": "HEALTHY"
@@ -169,16 +169,16 @@
         "venue_status": "HEALTHY"
       },
       "channel_counts": {
-        "bbo": 1792,
-        "instrument_metadata": 1038,
-        "l2Book": 1167,
-        "native_market": 2899,
-        "trades": 338
+        "bbo": 4126,
+        "instrument_metadata": 1036,
+        "l2Book": 1685,
+        "native_market": 5691,
+        "trades": 1318
       },
-      "last_event_ms": 1796589539278,
+      "last_event_ms": 1796913288735,
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
-      "reason": "NATIVE_EVENT_OBSERVED:1796589539278;channels=bbo:1792,l2:1167,trades:338",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
+      "reason": "NATIVE_EVENT_OBSERVED:1796913288735;channels=bbo:4126,l2:1685,trades:1318",
       "runtime_status": "HEALTHY"
     },
     "hyperliquid": {
@@ -194,7 +194,7 @@
         "venue_status": "HEALTHY"
       },
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
       "reason": "HYPERLIQUID_META_OK:235",
       "runtime_status": "HEALTHY"
     },
@@ -211,17 +211,17 @@
         "venue_status": "HEALTHY"
       },
       "channel_counts": {
-        "bbo": 2158,
-        "instrument_metadata": 544,
-        "l2Book": 1520,
-        "native_market": 4994,
-        "ticker": 1316,
-        "trades": 1803
+        "bbo": 5204,
+        "instrument_metadata": 549,
+        "l2Book": 1956,
+        "native_market": 8654,
+        "ticker": 1494,
+        "trades": 5462
       },
-      "last_event_ms": 1796589539290,
+      "last_event_ms": 1796913288728,
       "network_observed": true,
-      "observed_at_utc": "2026-12-06T20:39:38.458077Z",
-      "reason": "NATIVE_EVENT_OBSERVED:1796589539290;channels=bbo:2158,l2:1520,trades:1803",
+      "observed_at_utc": "2026-12-10T14:35:31.947613Z",
+      "reason": "NATIVE_EVENT_OBSERVED:1796913288728;channels=bbo:5204,l2:1956,trades:5462",
       "runtime_status": "HEALTHY"
     }
   }
