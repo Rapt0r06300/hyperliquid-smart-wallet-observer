@@ -2,6 +2,7 @@
 import ast
 import hashlib
 import json
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -55,7 +56,9 @@ def test_replay_needs_valid_canonical_plan():
     assert statut in apres and apres.index(statut) < apres.index('if "%RC%"=="0" (')
     assert 'plan=!RC_PLAN!' in CERT
     assert "verifier_plan_coffre(plan, RACINE)" in PLANNER
-    assert "_tranches_du_plan(plan, verifier_coffre=workspace)" in LAB
+    # 11/12/2026 : l'appel s'écrit sur deux lignes et porte `exiger_provenance` (fusion du 10/12) ; le contrat reste :
+    # le plan est vérifié contre le coffre de l'espace de travail.
+    assert re.search(r"_tranches_du_plan\(\s*plan,\s*verifier_coffre=workspace\b", LAB)
 
 
 def test_external_certification_and_plan_only_are_distinct():

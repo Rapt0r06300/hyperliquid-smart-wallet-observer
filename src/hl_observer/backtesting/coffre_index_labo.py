@@ -1,9 +1,9 @@
 """Index optionnel de fragments book_l2, reutilisable entre listes de marches."""
+import gzip
+import json
 from bisect import bisect_left, bisect_right
 from collections import Counter, OrderedDict, defaultdict
 from itertools import chain
-import gzip
-import json
 from pathlib import Path
 
 from hl_observer.backtesting import coffre_tranches as ct
@@ -52,7 +52,9 @@ class IndexParMarche:
             debut=bisect_left(seq,(t0,-1,b''))
             fin=bisect_right(seq,(t1,float('inf'),b''))
             hits.extend((rang,buf) for _,rang,buf in seq[debut:fin])
-        audit.update(shards_lus=1,shards_refuses=[],lignes_sans_horloge=sans,
+        # 11/12/2026 : le flux strict compte aussi les lots ouverts et les lignes invalides ; l'index ne sert qu'un lot
+        # entierement valide (sinon REPLI_FLUX_STRICT a la construction) : un lot ouvert, aucune ligne invalide.
+        audit.update(shards_lus=1,shards_ouverts=1,lignes_invalides=0,shards_refuses=[],lignes_sans_horloge=sans,
                      lignes_hors_coin=self.total-vus,lignes_hors_fenetre=vus-sans-len(hits))
         for _,raw in sorted(hits): yield json.loads(raw)
 
@@ -78,7 +80,8 @@ class LecteurCarnetsIndexe:
             return
         c = compteurs if compteurs is not None else {}
         config['compteurs'] = c
-        champs = ('shards_lus', 'lignes_sans_horloge', 'lignes_hors_coin', 'lignes_hors_fenetre')
+        champs = ('shards_lus', 'shards_ouverts', 'lignes_invalides', 'lignes_sans_horloge', 'lignes_hors_coin',
+                  'lignes_hors_fenetre')
         for champ in champs:
             c.setdefault(champ, 0)
         c.setdefault('shards_refuses', [])

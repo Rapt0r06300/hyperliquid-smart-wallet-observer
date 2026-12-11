@@ -15,7 +15,9 @@ def _live_fill(event_id: str, ts_ms: int, *, action: str) -> dict:
     return {
         "event_id": event_id,
         "ts_ms": ts_ms,
-        "observed_at_ms": ts_ms + 25,
+        # 11/12/2026 (64df2b3c2d7c) : une source LIVE prouve sa réception par `received_at_ms` seul ;
+        # `observed_at_ms` ne vaut plus heure de réception pour elle.
+        "received_at_ms": ts_ms + 25,
         "coin": "BTC",
         "direction": 1,
         "action": action,
@@ -36,6 +38,8 @@ def _book(ts_ms: int, bid: float, ask: float, line: int) -> dict:
         "capacity_usd": 10_000.0,
         "source_line": line,
         "causal_observation": True,
+        # 9/12/2026 (0151750e2731) : un trade n'est causal que si ses carnets portent leur heure de réception.
+        "received_at_ms": ts_ms,
         "connection_id": "fixture-ws-1",
         "l2_gap_epoch": 0,
     }
@@ -60,13 +64,23 @@ def _economic_trade(index: int, net: float, *, vault: str = "0xA") -> dict:
     }
 
 
-def test_causal_live_observation_accepts_legacy_local_observation_clock() -> None:
+def test_causal_live_observation_refuses_legacy_local_observation_clock() -> None:
+    # 11/12/2026 (64df2b3c2d7c) : contrat durci. Pour une source LIVE, `observed_at_ms` seul ne prouve plus
+    # la réception locale ; ce test affirmait l'inverse (« accepts ») et suit maintenant la règle stricte.
     assert causal_live_observation(
         {
             "source": "LIVE_WS",
             "is_snapshot": False,
             "ts_ms": 1_000,
             "observed_at_ms": 1_025,
+        }
+    ) is False
+    assert causal_live_observation(
+        {
+            "source": "LIVE_WS",
+            "is_snapshot": False,
+            "ts_ms": 1_000,
+            "received_at_ms": 1_025,
         }
     ) is True
 

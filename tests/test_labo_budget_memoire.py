@@ -140,7 +140,10 @@ def test_le_choix_est_ecrit_une_fois_par_campagne_et_repris_ensuite(tmp_path: Pa
     assert premier == 3_000.0 and ecrit["min_notionnel_leader_usd"] == 3_000.0
     assert ecrit["budget_go"] == 2.2 and ecrit["memoire_libre_go"] == 9.9
     octets, nombre = fichier.read_bytes(), len(appels)
-    second = outil.taille_selon_la_memoire(tmp_path, "auto", planifier=_planifier(appels), memoire_libre=lambda: 0.5)
+    # 11/12/2026 : contrat plus strict (9038149603cf, « lier le budget mémoire au corpus et à la RAM ») : le choix écrit
+    # n'est repris que pour la MÊME demande et si la RAM actuelle le tient encore ; une autre demande ou une RAM trop
+    # courte est refusée (tests de copy_vault_labo_budget). La reprise elle-même reste : ni plan ni réécriture.
+    second = outil.taille_selon_la_memoire(tmp_path, "2.2", planifier=_planifier(appels), memoire_libre=lambda: 9.9)
     assert second == 3_000.0 and fichier.read_bytes() == octets and len(appels) == nombre, "deja choisi : ni plan ni reecriture"
 
 

@@ -3274,3 +3274,18 @@ Pourquoi : corriger chaque découverte pour **toutes** les mesures du banc (z �
 - **Fumée sur le réel** (signaux comptés, **jamais le résultat**, qui appartient au banc) : 594 497 signaux sur 179 cryptos (302 jours) et 143 511 sur 122 contrats à frais réduits (232 jours), en 54 s pour 3 hypothèses. Le « mouvement » simple au même réglage en donne 749 909 : c'est un autre essai, pas un doublon.
 - **Consigne de l'IA :** le déclencheur lui est expliqué en une ligne. La place est prise sur la répétition « réglage le moins vu » de chaque candidate, désormais expliquée une seule fois sous le nom « appui ». Même information, et la consigne reste sous sa limite de 22 000 caractères.
 - Tests : 6 nouveaux, vus rouges puis verts ; 310 verts sur le banc et tous ses lecteurs ; 0 reçu périmé. La fiche de la page du labo dit maintenant « sur 3 600 ».
+
+## 11/12/2026 20:03 — Fusion GitHub/local réparée (reprise du travail de Codex)
+
+- **Contexte :** POUSSER-GITHUB refusait (NO_GO, code 2) parce que GitHub avait 39 commits de code en plus (9/12 22:43 → 10/12 00:56), en conflit sur 9 fichiers. Codex a fusionné (e991e3db62c2), puis j'ai repris son travail. Chaque côté a été testé à part (archives de f26150603ca8 et de 64df2b3c2d7c), et les lignes perdues ont été relues fichier par fichier.
+- **Réparé dans le code :**
+  - `coffre_index_labo` compte aussi `shards_ouverts` et `lignes_invalides`, comme le flux strict qu'il remplace (un seul lot, entièrement valide).
+  - `labo_cerveau` lit sa mémoire STRICTEMENT dès la préparation d'un lot. Une mémoire illisible est refusée ; elle n'est plus lue comme vide puis écrasée (c'était le test de Codex resté rouge). La vraie mémoire du labo a été vérifiée : elle est lisible.
+- **Tests dépassés par un contrat plus strict (fixture corrigée, code inchangé) :**
+  - Carnets du coffre : la sélection remonte aussi du retard de réception (5772e9df874f), et un snapshot causal sans heure de réception est refusé plus tôt.
+  - Budget mémoire : la mémoire libre est maintenant passée explicitement.
+  - Contrat certificat → rejeu : il est vérifié par motif, car l'appel s'écrit désormais sur deux lignes.
+  - Import de `_lire_jsonl` : il vient de son vrai module.
+  - `v4_train` : une source LIVE prouve sa réception par `received_at_ms` seul (64df2b3c2d7c), et un trade n'est causal que si ses carnets portent leur heure de réception (0151750e2731). Ces 3 tests étaient déjà rouges AVANT la fusion ; l'un l'était aussi côté GitHub.
+- **Pertes relues :** les contrôles locaux du plan (« plan vide », « tranches manquantes ») existent encore sous une autre forme (PLAN_SANS_TRANCHES, absentes/étrangères). La progression locale de la carte des trous est remplacée par celle de GitHub, et l'écran du coffre comprend les deux.
+- **Vérifié :** les 283 fichiers de tests touchés par la fusion sont verts en 10 morceaux. Ruff ne signale rien de nouveau dans les fichiers touchés (l'ordre des imports de `coffre_index_labo` a été remis ; ses 9 « une ligne » datent d'avant, comme les 7 882 du dépôt). Aucun reçu n'est périmé (13 rejoués honnêtement). Je n'ai pas mesuré de PnL : rien à annoncer en dollars.

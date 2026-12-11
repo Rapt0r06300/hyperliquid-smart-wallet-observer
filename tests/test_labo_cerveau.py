@@ -284,6 +284,18 @@ def _jouer(campagne: Path, plan: dict) -> None:
             flux.write(json.dumps(essai(choix["indice"])) + "\n")
 
 
+def test_preparer_refuse_une_memoire_illisible_sans_l_ecraser(tmp_path: Path) -> None:
+    racine, espace, _campagne = _monde(tmp_path, premiers_essais())
+    memoire = racine / cerveau.MEMOIRE
+    memoire.parent.mkdir(parents=True)
+    memoire.write_bytes(b"{memoire-corrompue")
+    with pytest.raises(ValueError):
+        _preparer(racine, espace)
+    assert memoire.read_bytes() == b"{memoire-corrompue"
+    assert not (espace / cerveau.LOT).exists()
+    assert not (espace / cerveau.REGISTRE).exists()
+
+
 def test_preparer_ecrit_le_plan_et_le_registre_avant_le_lot(tmp_path: Path) -> None:
     racine, espace, _campagne = _monde(tmp_path, premiers_essais())
     plan = _preparer(racine, espace, ia=_ia([{"horizon_ms": 3_600_000, "stop_loss_bps": 200.0, "signed_depth_imbalance_minimum": 0.0,

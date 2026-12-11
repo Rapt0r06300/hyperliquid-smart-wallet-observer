@@ -27,10 +27,10 @@ from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
     MANIFESTE,
     TranchePreparéeInvalide,
     _ecrire_jsonl,
-    _lire_jsonl,
     preparer_tranche,
     verifier_tranche_preparee,
 )
+from hl_observer.backtesting.copy_vault_labo_serialisation import _lire_jsonl  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("outil_labo_deux_phases_regle", RACINE / "tools" / "labo_deux_phases.py")
 outil = importlib.util.module_from_spec(_spec)

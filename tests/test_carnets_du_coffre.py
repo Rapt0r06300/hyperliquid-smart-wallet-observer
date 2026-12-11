@@ -169,13 +169,17 @@ def test_la_fenetre_est_elargie_vers_le_passe_a_la_selection(tmp_path: Path, mon
     monkeypatch.setattr(coffre_tranches, "horloge_de", lambda famille: "ts_ms")
     monkeypatch.setattr(coffre_tranches, "flux", lambda *a, **k: iter([]))
 
+    from hl_observer.backtesting import copy_vault_executable as cv
+
     debut = 1_000_000
     deux_phases.carnets_du_coffre(
         tmp_path, coins=["BTC"], debut_ms=debut, fin_ms=debut + 1_000,
         familles=("book_l2",))
 
-    assert vus["debut_ms"] == debut - MAX_BOOK_AGE_MS, (
-        "la selection doit remonter d'une fenetre causale avant le debut de tranche")
+    # 11/12/2026 (5772e9df874f, carnets sur l'heure de réception) : l'index des carnets est en heure de MARCHÉ ;
+    # la sélection remonte en plus du retard de réception maximal, puis les bornes se réappliquent à la réception.
+    assert vus["debut_ms"] == debut - MAX_BOOK_AGE_MS - int(cv.MAX_TARGET_LAG_MS), (
+        "la selection doit remonter d'une fenetre causale (et du retard de reception) avant le debut de tranche")
 
 
 def test_les_familles_de_carnets_couvrent_le_coffre_reel() -> None:
@@ -495,7 +499,10 @@ def test_un_carnet_sans_identite_de_connexion_est_refuse_et_compte(
                      if k not in ("connection_id", "l2_gap_epoch")}
     monkeypatch.setattr(coffre_tranches, "flux", lambda *a, **k: iter([
         # Le snapshot REST : causal, pose pile au signal, mais sans identite de connexion.
-        {"coin": "BTC", "ts_ms": signal - 5, "causal_observation": True,
+        # 11/12/2026 : une observation causale SANS heure de réception est désormais refusée plus tôt
+        # (`_heure_rejeu`, « réception invalide ») ; ce snapshot porte donc son heure de réception, pour que
+        # ce soit bien l'identité de connexion qui le fasse refuser.
+        {"coin": "BTC", "ts_ms": signal - 5, "received_at_ms": signal - 5, "causal_observation": True,
          "source": "HYPERLIQUID_INFO_L2BOOK_CAUSAL_CHECKPOINT", **sans_identite},
         {"coin": "BTC", "ts_ms": signal - 6, "connection_id": "", "l2_gap_epoch": 0,
          **sans_identite},

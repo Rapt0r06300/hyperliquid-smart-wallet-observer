@@ -722,7 +722,9 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
             dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
             return {**plan, "repris": True}
     lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
-    memoire = _lire_json(racine / MEMOIRE) or {}
+    # 11/12/2026 : lecture STRICTE (comme a la conclusion) : une memoire illisible se refuse, jamais lue comme vide
+    # puis ecrasee au lot suivant (test_preparer_refuse_une_memoire_illisible_sans_l_ecraser).
+    memoire = _memoire_pour_conclusion(racine / MEMOIRE)
     passe = campagnes_du_passe(racine, campagne, domaines)
     lecons, ordre = _lecons(essais, domaines)
     notes = sum(1 for e in essais if e.get("note") is not None)
