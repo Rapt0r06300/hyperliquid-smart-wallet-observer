@@ -270,3 +270,19 @@ def test_l_ia_ne_recoit_jamais_la_jumelle_d_un_essai_deja_mesure() -> None:
     assert B.cle_effective(jumelle_5.ident) not in cles and len(cles) == len(set(cles))
     assert len(candidats) == sum(1 for h in B.toutes_les_hypotheses() if h.univers == "crypto") - 2
     assert O.essais_distincts(mesures) == 2
+
+def test_l_ia_apprend_des_gels_a_l_essai_par_leur_jugement_en_avant_jamais_par_leur_confirmation() -> None:
+    """11/12/2026 : un gel À L'ESSAI est défini par sa confirmation ; le montrer à l'IA lui apprendrait la période de
+    confirmation (ses choix suivants y paraîtraient bons par fuite). Elle n'en voit que le jugement EN AVANT établi."""
+    a, b = _hypotheses(2)
+    lignes = [{"type": "MESURE", "ident": a.ident, "source": "suite"}, {"type": "MESURE", "ident": b.ident, "source": "ia"},
+              {"type": "GEL_EXPLORATOIRE", "ident": a.ident, "bilan": {"confirmation": {"net_moyen_pb": CONFIRMATION_SECRETE}}},
+              {"type": "GEL_EXPLORATOIRE", "ident": b.ident},
+              {"type": "EN_AVANT_EXPLORATOIRE", "ident": a.ident,
+               "jugement": {"verdict": "REFUTEE_EN_AVANT", "net_moyen_pb": -2.5, "trades": 90}},
+              {"type": "EN_AVANT_EXPLORATOIRE", "ident": b.ident, "jugement": {"verdict": "TROP_TOT", "trades": 4}}]
+    v = O.verdicts_en_avant_etablis(lignes)
+    assert [(x["ident"], x["verdict"], x["a_l_essai"]) for x in v] == [(a.ident, "REFUTEE_EN_AVANT", True)]
+    texte = _texte([_mesure(a, "suite", -1.0, -2.0, 80)], 4, en_avant=v)
+    assert "à l'essai" in texte and "réfutée en avant" in texte and "-2.5" in texte
+    assert str(CONFIRMATION_SECRETE) not in texte and "GEL_EXPLORATOIRE" not in texte

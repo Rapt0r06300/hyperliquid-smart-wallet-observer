@@ -440,17 +440,19 @@ def prevoir(mesures: Sequence[Mapping[str, Any]], hypotheses: Sequence[B.Hypothe
 
 
 def verdicts_en_avant_etablis(lignes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Le DERNIER jugement en avant de chaque hypothèse gelée, s'il est établi (jamais « trop tôt » ni « en cours »)."""
+    """Le DERNIER jugement en avant de chaque hypothèse gelée, s'il est établi (jamais « trop tôt » ni « en cours »).
+    11/12/2026 : aussi ceux des gels À L'ESSAI (``a_l_essai``) ; jamais le gel lui-même, défini par la confirmation."""
     sources = {}
     for x in lignes:
         if x.get("type") == "MESURE":
             sources.setdefault(str(x.get("ident")), x.get("source"))
-    derniers: dict[str, Mapping[str, Any]] = {}
+    derniers: dict[tuple[str, bool], Mapping[str, Any]] = {}
     for x in lignes:
-        if x.get("type") == "EN_AVANT":
-            derniers[str(x.get("ident"))] = x.get("jugement") or {}
+        if x.get("type") in ("EN_AVANT", EN_AVANT_A_L_ESSAI):
+            derniers[(str(x.get("ident")), x.get("type") == EN_AVANT_A_L_ESSAI)] = x.get("jugement") or {}
     return [{"ident": i, "source": sources.get(i), "verdict": j.get("verdict"), "net_moyen_pb": j.get("net_moyen_pb"),
-             "trades": j.get("trades")} for i, j in derniers.items() if j.get("verdict") in VERDICTS_EN_AVANT_ETABLIS]
+             "trades": j.get("trades"), "a_l_essai": essai}
+            for (i, essai), j in derniers.items() if j.get("verdict") in VERDICTS_EN_AVANT_ETABLIS]
 
 
 def _sections_communes(mesures: Sequence[Mapping[str, Any]], en_avant: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -462,7 +464,8 @@ def _sections_communes(mesures: Sequence[Mapping[str, Any]], en_avant: Sequence[
             par_source.setdefault(str(m.get("source")), []).append(float(_decouverte(m)["net_moyen_pb"]))
     bilan = [f"- {SOURCES_EN_CLAIR.get(s, s)} : {len(v)} mesurées, net médian en découverte {_g(statistics.median(v))} pb"
              for s, v in sorted(par_source.items())]
-    avant = [f"- {x['ident']} ({SOURCES_EN_CLAIR.get(str(x.get('source')), x.get('source'))}) : "
+    avant = [f"- {x['ident']} ({SOURCES_EN_CLAIR.get(str(x.get('source')), x.get('source'))}"
+             f"{', gelée ' + _A_L_ESSAI_EN_CLAIR if x.get('a_l_essai') else ''}) : "
              f"{VERDICTS_EN_AVANT_ETABLIS[x['verdict']]}, net {_g(x.get('net_moyen_pb'))} pb sur {x.get('trades')} trades"
              for x in list(en_avant)[-10:] if x.get("verdict") in VERDICTS_EN_AVANT_ETABLIS]
     lois = [f"- [{loi.verdict}] {loi.titre[:100]}" for loi in L.LOIS]
@@ -708,6 +711,7 @@ def _vivant(pid: Any) -> bool:
 #: 11/12/2026 : un gel À L'ESSAI (``B.retenue_exploratoire``) a ses propres lignes, jamais confondues avec un gel strict
 #: (``GEL`` / ``EN_AVANT`` sont lus ailleurs comme des gels prouvables : registre des stratégies, bilan du labo).
 GEL_A_L_ESSAI, EN_AVANT_A_L_ESSAI = "GEL_EXPLORATOIRE", "EN_AVANT_EXPLORATOIRE"
+_A_L_ESSAI_EN_CLAIR = "à l'essai, non prouvée"
 REGLE_DU_GEL_A_L_ESSAI = ("net moyen > 0 en découverte ET en confirmation (assez de trades et de jours), méthodes actuelles ; "
                           "écrite le 11/12/2026 avant tout regard sur les jours d'après le gel")
 
@@ -802,7 +806,8 @@ def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: M
     for h, gel_jour, type_avant, en_competition in a_juger:
         j = B.juger_en_avant(trades[h.ident], gel_jour=gel_jour, duree_min=h.duree_min, en_competition=en_competition)
         ajouter(racine, {"type": type_avant, "ident": h.ident, "jugement": j})
-        dire(f"En avant{' (à l essai, non prouvée)' if type_avant == EN_AVANT_A_L_ESSAI else ''} — {h.en_clair()} → "
+        essai = f" ({_A_L_ESSAI_EN_CLAIR})" if type_avant == EN_AVANT_A_L_ESSAI else ""
+        dire(f"En avant{essai} — {h.en_clair()} → "
              f"{j['verdict']} ({j['trades']} trades après le gel, net {_fr(j['net_moyen_pb'])} pb).")
     return len(a_juger)
 
