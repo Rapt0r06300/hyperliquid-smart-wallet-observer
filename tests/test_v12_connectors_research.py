@@ -1,13 +1,13 @@
 import json
 
-from hl_observer.connectors.hyperliquid_readonly import HyperliquidReadonlyConnector
-from hl_observer.connectors.public_research import PublicResearchConnector
 import hl_observer.connectors.base as base_mod
 import hl_observer.connectors.hyperliquid_readonly as hl_mod
+from hl_observer.connectors.hyperliquid_readonly import HyperliquidReadonlyConnector
+from hl_observer.connectors.public_research import PublicResearchConnector
 from hl_observer.paper_trading.paper_connector import PaperSimConnector
 from hl_observer.research.decision_explainer import explain_decision
-from hl_observer.research.wallet_thesis import build_wallet_thesis
 from hl_observer.research.rag_evidence import RagEvidenceStore, affects_decision
+from hl_observer.research.wallet_thesis import build_wallet_thesis
 from hl_observer.strategies import IntentAction, IntentSide, PaperIntent, approve_with_risk
 
 
@@ -158,3 +158,60 @@ def test_rag_is_context_only():
     store.add(ref="r1", text="BTC whale accumulation observed")
     hits = store.recall("whale")
     assert hits and hits[0]["context_only"] is True
+
+
+def test_compatibility_partial_depth_does_not_inflate_fill_to_original_request():
+    intent = PaperIntent(
+        strategy_id="copy_follow",
+        coin="HYPE",
+        side=IntentSide.LONG,
+        action=IntentAction.OPEN,
+        target_notional_usdt=10.0,
+        confidence=0.8,
+    )
+    connector = PaperSimConnector()
+    result = connector.apply_intent(
+        approve_with_risk(intent, lambda i: (True, [])),
+        mid_price=25.0,
+        top_depth_usdt=None,
+        observed_at_ms=300,
+        asks=((25.0, 0.360036),),  # $9.0009 of $10 requested; above the 85% threshold
+        min_fill_ratio=0.85,
+    )
+
+    assert result.accepted is True
+    assert result.fill is not None
+    assert result.fill.notional_usdt == 9.0009
+    assert result.fill.requested_notional_usdt == 10.0
+    assert result.fill.partial is True
+    assert result.fill.filled_quantity > 0.0
+    assert result.evidence["depth_execution"]["missed_notional_usdc"] == 0.9991
+    assert result.evidence["residual_disposition"] == "NOT_SUBMITTED"
+    assert result.evidence["filled_notional_usdc"] == 9.0009
+    assert result.evidence["requested_notional_usdt"] == 10.0
+
+
+def test_compatibility_full_depth_fill_retains_full_request_and_quantity():
+    intent = PaperIntent(
+        strategy_id="copy_follow",
+        coin="HYPE",
+        side=IntentSide.LONG,
+        action=IntentAction.OPEN,
+        target_notional_usdt=10.0,
+        confidence=0.8,
+    )
+    result = PaperSimConnector().apply_intent(
+        approve_with_risk(intent, lambda i: (True, [])),
+        mid_price=25.0,
+        top_depth_usdt=None,
+        observed_at_ms=301,
+        asks=((25.0, 0.4),),
+        min_fill_ratio=0.85,
+    )
+
+    assert result.accepted is True
+    assert result.fill is not None
+    assert result.fill.notional_usdt == 10.0
+    assert result.fill.requested_notional_usdt == 10.0
+    assert result.fill.partial is False
+    assert result.fill.filled_quantity > 0.0

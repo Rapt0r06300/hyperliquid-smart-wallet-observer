@@ -20,14 +20,19 @@ import functools
 import gzip
 import hashlib
 import inspect
+import io
 import json
 import os
 import subprocess
 import sys
 import threading
 import time
+import tokenize
+from array import array
+from collections import Counter
 from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace as remplacer
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -53,6 +58,51 @@ from hl_observer.backtesting import copy_vault_roles_familles as ROLES  # noqa: 
 from hl_observer.backtesting import overfit_selection as OS  # noqa: E402
 from hl_observer.backtesting import portage_couvert as portage  # noqa: E402
 from hl_observer.collection.vault_portfolio_history import fusionner_points  # noqa: E402
+from hl_observer.datasets import sz_decimals_certifies as PRECISION  # noqa: E402
+
+# 9/12/2026 : les empreintes de cache se calculent sur la source CHARGÉE, jamais relue sur le disque pendant l'étude.
+# inspect.getsource relit le fichier (linecache.checkcache) aux numéros de ligne du code chargé : une modification plus
+# haut dans le fichier pendant une étude faussait l'empreinte du processus principal (tout le cache jugé invalide, puis
+# relecture de fichiers que ses processus de lecture, qui rechargent le fichier, avaient écrits sous la vraie).
+_SOURCES_CHARGEES: dict[str, tuple[list[str], str]] = {}
+
+
+def _cle_source(fichier: str) -> str:
+    return os.path.normcase(os.path.abspath(fichier))
+
+
+def figer_source(fichier: str) -> None:
+    """Retient, une fois, les lignes et le SHA-256 de ``fichier`` tels qu'ils sont MAINTENANT (au chargement), d'une
+    seule lecture. Lignes découpées comme ``linecache`` : encodage PEP 263, fins de ligne universelles."""
+    cle = _cle_source(fichier)
+    if cle in _SOURCES_CHARGEES:
+        return
+    with open(fichier, "rb") as flux:
+        brut = flux.read()
+    encodage, _ = tokenize.detect_encoding(io.BytesIO(brut).readline)
+    lignes = io.TextIOWrapper(io.BytesIO(brut), encodage, line_buffering=True).readlines()
+    if lignes and not lignes[-1].endswith("\n"):
+        lignes[-1] += "\n"
+    _SOURCES_CHARGEES[cle] = (lignes, hashlib.sha256(brut).hexdigest())
+
+
+def _source_chargee(fonction: Any) -> str:
+    """Source de ``fonction`` dans son fichier tel qu'il était au chargement (repli : ``inspect.getsource``)."""
+    code = getattr(inspect.unwrap(fonction), "__code__", None)
+    fige = None if code is None else _SOURCES_CHARGEES.get(_cle_source(code.co_filename))
+    if fige is None:
+        return inspect.getsource(fonction)
+    return "".join(inspect.getblock(fige[0][code.co_firstlineno - 1:]))
+
+
+def _sha256_charge(fichier: str) -> str:
+    fige = _SOURCES_CHARGEES.get(_cle_source(fichier))
+    return fige[1] if fige is not None else _sha256_file(Path(fichier))
+
+
+figer_source(__file__)
+for _nom_module in {cop.__name__, cop.build_mid_panel.__module__, cop.parse_fill_row.__module__}:
+    figer_source(sys.modules[_nom_module].__file__)
 
 PARSER_VERSION = "fills-v1"
 PARSER_CACHE_SCHEMA = "copy-vault-fills-parser.v2"
@@ -75,7 +125,7 @@ def _sha256_file(path: Path) -> str:
 @functools.lru_cache(maxsize=16)
 def _code_fingerprint(version: str, functions: tuple[Any, ...]) -> str:
     """Version de cache dérivée des fonctions productrices et du runtime numérique."""
-    payload = {"version": version, "functions": [inspect.getsource(function) for function in functions],
+    payload = {"version": version, "functions": [_source_chargee(function) for function in functions],
                "python": list(sys.version_info[:2]), "numpy": np.__version__}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -277,8 +327,8 @@ def _fills_parser_fingerprint(version: str, numpy_version: str, pandas_version: 
                               python_version: tuple[int, int]) -> str:
     """Identité cache stable, incluant l'implémentation active du parseur de lignes."""
     parse_module = sys.modules[cop.parse_fill_row.__module__]
-    payload = {"version": version, "schema": PARSER_CACHE_SCHEMA, "parser_source": inspect.getsource(_parse_fills_shard),
-               "row_parser_sha256": _sha256_file(Path(parse_module.__file__)), "fill_columns": list(cop.FILL_COLUMNS),
+    payload = {"version": version, "schema": PARSER_CACHE_SCHEMA, "parser_source": _source_chargee(_parse_fills_shard),
+               "row_parser_sha256": _sha256_charge(parse_module.__file__), "fill_columns": list(cop.FILL_COLUMNS),
                "python": python_version, "numpy": numpy_version, "pandas": pandas_version}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -321,6 +371,240 @@ def load_fills(
     if not frames:
         return pd.DataFrame(columns=list(cop.FILL_COLUMNS)), rejects
     return pd.concat(frames, ignore_index=True), rejects
+
+
+# --------------------------------------------------------------------------- ouvertures : calcul vault par vault
+# 10/12/2026 -- 66,2 M de fills (57,5 M observés + 8,7 M reconstruits) ne tiennent plus en un bloc : la garde
+# mémoire a arrêté l'étude des ouvertures à 01:53 puis 01:58 (pic 12,5 Go) avant sa première ligne. Mesuré : 291
+# octets par fill, dont 202 pour trois textes (vault, coin, sens) recréés à chaque ligne. Préparation, réunion et
+# décisions ont des clés qui COMMENCENT par le vault ; la détection des jumeaux est la seule à lire tous les vaults,
+# et elle ne lit que des triplets (coin, minute, sens). D'où : chaque lot lu une fois et rangé par vault sur le
+# disque, chaque vault préparé seul, les décisions construites unité par unité puis remises dans l'ordre exact du
+# calcul en bloc. Résultat IDENTIQUE, verrouillé par tests/test_etude_copiabilite_ouvertures_par_vault.py.
+
+_TEXTES_DES_FILLS = ("vault", "coin", "dir")
+TRAVAIL_OUVERTURES = "ouvertures-par-vault-"  # + pid + instant : un dossier de travail par étude
+TRAVAIL_POSITIONS = "positions-par-compte-"   # idem pour l'étude des portefeuilles observés
+
+
+def _nettoyer_travaux_abandonnes(cache_dir: Path) -> None:
+    """Retire les dossiers de travail d'études des ouvertures MORTES (processus disparu, ex. machine coupée) ; ceux
+    d'une étude vivante restent. Sans mesure des processus, rien n'est retiré."""
+    import shutil
+
+    try:
+        import psutil
+    except ImportError:
+        return
+    for prefixe in (TRAVAIL_OUVERTURES, TRAVAIL_POSITIONS):
+        for dossier in cache_dir.glob(f"{prefixe}*") if cache_dir.is_dir() else []:
+            pid = dossier.name[len(prefixe):].split("-", 1)[0]
+            if dossier.is_dir() and pid.isdigit() and not psutil.pid_exists(int(pid)):
+                shutil.rmtree(dossier, ignore_errors=True)
+
+
+def _textes_partages(frame: pd.DataFrame, reserve: dict[str, str]) -> pd.DataFrame:
+    """``vault``, ``coin`` et ``dir`` en texte, mêmes valeurs que ``astype(str)`` (comme ``load_fills``), mais chaque
+    valeur distincte n'existe qu'UNE fois en mémoire (``reserve`` : partagée entre les lots)."""
+    for nom in _TEXTES_DES_FILLS:
+        codes, valeurs = pd.factorize(frame[nom].astype(str))
+        frame[nom] = np.array([reserve.setdefault(str(v), str(v)) for v in valeurs], dtype=object).take(codes)
+    return frame
+
+
+def _lots_de_fills(shards: list[dict[str, Any]], cache_dir: Path, workers: int, assumed_lag_ms: int | None,
+                   rejets: dict[str, int], nom: str):
+    """Les lots de fills un par un, dans l'ordre des shards (comme ``load_fills``, sans les garder tous)."""
+    jobs = [(item["path"], item["sha256"], str(cache_dir), assumed_lag_ms) for item in shards]
+    dernier = time.time()
+    pool = ProcessPoolExecutor(max_workers=max(1, workers))
+    try:
+        for k, (cache, _rows, shard_rejects) in enumerate(pool.map(_parse_fills_shard, jobs), 1):
+            for reason, count in shard_rejects.items():
+                rejets[reason] = rejets.get(reason, 0) + count
+            _garde_memoire("chargement des fills")
+            if time.time() - dernier >= 30:
+                print(f"[ouvertures] {nom} : lot {k}/{len(jobs)} lu", flush=True)
+                dernier = time.time()
+            yield pd.read_pickle(cache)
+    finally:  # arrêt en cours de route : aucun processus fils ne reste derrière
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+class _Deversoir:
+    """Range les lignes par (famille, vault) sur le disque, dans leur ordre d'arrivée ; mémoire bornée."""
+
+    def __init__(self, dossier: Path, seuil_lignes: int) -> None:
+        self.dossier, self.seuil = dossier, max(1, int(seuil_lignes))
+        self.numeros: dict[str, int] = {}
+        self.paquets: dict[tuple[str, str], list[Path]] = {}
+        self.tampon: dict[tuple[str, str], list[pd.DataFrame]] = {}
+        self.en_tampon = 0
+
+    def ajouter(self, famille: str, frame: pd.DataFrame) -> None:
+        for vault, lignes in frame.groupby("vault", sort=False).indices.items():
+            self.tampon.setdefault((famille, str(vault)), []).append(frame.iloc[lignes])
+        self.en_tampon += len(frame)
+        if self.en_tampon >= self.seuil:
+            self.vider()
+
+    def vider(self) -> None:
+        for (famille, vault), morceaux in self.tampon.items():
+            numero = self.numeros.setdefault(vault, len(self.numeros))
+            liste = self.paquets.setdefault((famille, vault), [])
+            chemin = self.dossier / famille / str(numero) / f"{len(liste):06d}.pkl"
+            chemin.parent.mkdir(parents=True, exist_ok=True)
+            pd.concat(morceaux, ignore_index=True).to_pickle(chemin)
+            liste.append(chemin)
+        self.tampon, self.en_tampon = {}, 0
+
+    def vaults(self) -> list[str]:
+        return sorted({vault for _famille, vault in self.paquets})
+
+    def lire(self, famille: str, vault: str, types: Mapping[str, Any] | None) -> pd.DataFrame:
+        chemins = self.paquets.get((famille, vault), [])
+        if chemins:
+            return pd.concat([pd.read_pickle(c) for c in chemins], ignore_index=True)
+        if types is None:  # aucun lot non vide nulle part : comme load_fills sans lot
+            return pd.DataFrame(columns=list(cop.FILL_COLUMNS))
+        return pd.DataFrame({nom: pd.Series(dtype=t) for nom, t in types.items()})
+
+
+def evenements_par_vault(lots_observes, lots_reconstruits, *, debut_ms: int, fin_ms: int, lag_ms: int,
+                         travail: Path, seuil_lignes: int = 2_000_000,
+                         config_copie: cop.CopiabilityConfig | None = None,
+                         config: evenements.EventStudyConfig | None = None) -> dict[str, Any]:
+    """Décisions des ouvertures, IDENTIQUES au calcul en bloc (lots -> fenêtre de prix -> ``prepare_fills`` ->
+    ``assembler_fills`` -> ``detect_sybil_clusters`` -> ``build_events``), calculées vault par vault.
+
+    ``travail`` : dossier de travail créé ici et retiré à la fin, erreur comprise. Refus (``ValueError``) si les lots
+    n'ont pas tous les mêmes types de colonnes : le calcul en bloc les aurait convertis, le résultat ne serait plus
+    garanti identique."""
+    import shutil
+
+    if travail.exists():
+        raise FileExistsError(f"dossier de travail déjà présent : {travail}")
+    travail.mkdir(parents=True)
+    try:
+        return _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, lag_ms, travail,
+                                     seuil_lignes, config_copie or cop.CopiabilityConfig(),
+                                     config or evenements.EventStudyConfig())
+    finally:
+        shutil.rmtree(travail, ignore_errors=True)
+
+
+def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, lag_ms, travail, seuil_lignes,
+                          config_copie, config) -> dict[str, Any]:
+    # 0. chaque lot lu une fois : textes partagés, fenêtre des prix, rangé par vault sur le disque
+    reserve: dict[str, str] = {}
+    deversoir = _Deversoir(travail / "lots", seuil_lignes)
+    types: dict[str, Any] | None = None
+    for famille, lots in (("observes", lots_observes), ("reconstruits", lots_reconstruits)):
+        for frame in lots:
+            frame = _textes_partages(frame, reserve)
+            if len(frame):  # comme pd.concat : un lot vide ne décide pas des types
+                if types is None:
+                    types = dict(frame.dtypes.items())
+                elif list(frame.dtypes.items()) != list(types.items()):
+                    raise ValueError("types de colonnes différents entre lots de fills : calcul par vault refusé "
+                                     "(le calcul en bloc les aurait convertis ; résultat non garanti identique)")
+            dans = (frame["time"] >= debut_ms) & (frame["time"] <= fin_ms)
+            deversoir.ajouter(famille, filtrer_observations_entre_bornes(frame, dans))
+            del frame
+    deversoir.vider()
+    vaults = deversoir.vaults()
+    print(f"[ouvertures] lots rangés par vault : {len(vaults)} vaults", flush=True)
+
+    # 1. chaque vault seul : préparation de chaque famille, puis réunion (clés de tri et d'identité : vault d'abord)
+    rejets: dict[str, int] = {}
+    fichiers: dict[str, Path] = {}
+    coins_gardes: dict[str, list[str]] = {}
+    signatures: list[pd.DataFrame] = []
+    n_fills = observes_en_direct = 0
+    dernier = time.time()
+    for k, vault in enumerate(vaults, 1):
+        prepares = []
+        for famille in ("observes", "reconstruits"):
+            prepare, r = cop.prepare_fills(deversoir.lire(famille, vault, types), config_copie)
+            prepares.append(prepare)
+            for raison, n in r.items():
+                rejets[raison] = rejets.get(raison, 0) + n
+        # un côté vide prend les types de l'autre, comme dans le calcul en bloc où chaque côté était plein
+        if not len(prepares[0]) and len(prepares[1]):
+            prepares[0] = prepares[1].iloc[:0]
+        elif not len(prepares[1]) and len(prepares[0]):
+            prepares[1] = prepares[0].iloc[:0]
+        reunis = evenements.assembler_fills(prepares[0], prepares[1], assumed_lag_ms=lag_ms)
+        del prepares
+        _garde_memoire(f"ouvertures, vault {k}/{len(vaults)}")
+        if time.time() - dernier >= 30:
+            print(f"[ouvertures] préparation vault par vault : {k}/{len(vaults)}", flush=True)
+            dernier = time.time()
+        if not len(reunis):
+            continue
+        n_fills += len(reunis)
+        observes_en_direct += int(reunis["post"].sum())
+        # lignes que build_events garde (même règle : segment connu) -> ordre d'apparition de leurs coins
+        crossed, ouverture = reunis["crossed"].to_numpy(), reunis["is_open"].to_numpy().astype(bool)
+        garde = ((crossed == 1.0) & ouverture) | ((crossed == 0.0) & ouverture) | ((crossed == 1.0) & ~ouverture)
+        coins_gardes[vault] = [str(c) for c in pd.unique(reunis["coin"].to_numpy()[garde])]
+        # jumeaux : detect_sybil_clusters ne lit que (vault, coin, minute, sens) -> un triplet distinct suffit
+        triplets = pd.DataFrame({"coin": reunis["coin"].to_numpy(),
+                                 "minute": reunis["time"].to_numpy() // 60_000,
+                                 "achat": reunis["signe"].to_numpy() > 0}).drop_duplicates()
+        signatures.append(pd.DataFrame({"vault": vault, "coin": triplets["coin"].to_numpy(),
+                                        "time": triplets["minute"].to_numpy() * 60_000,
+                                        "signe": np.where(triplets["achat"].to_numpy(), 1, -1)}))
+        fichiers[vault] = travail / "reunis" / f"{len(fichiers):06d}.pkl"
+        fichiers[vault].parent.mkdir(parents=True, exist_ok=True)
+        reunis.to_pickle(fichiers[vault])
+        del reunis
+
+    # 2. jumeaux sur les triplets (mêmes signatures que sur les fills : mêmes coins, minutes et sens)
+    tous = (pd.concat(signatures, ignore_index=True) if signatures
+            else pd.DataFrame(columns=["vault", "coin", "time", "signe"]))
+    print(f"[ouvertures] jumeaux : {len(tous):,} triplets (coin, minute, sens) de {len(fichiers)} vaults", flush=True)
+    unites = cop.detect_sybil_clusters(tous, config_copie)
+    del tous, signatures
+
+    # 3. ordre du calcul en bloc : unités et coins numérotés à leur première ligne gardée (vaults triés)
+    rang_unite: dict[str, int] = {}
+    rang_coin: dict[str, int] = {}
+    membres: dict[str, list[str]] = {}
+    for vault in sorted(fichiers):
+        unite = str(unites.get(vault, vault))
+        membres.setdefault(unite, []).append(vault)
+        if coins_gardes[vault]:
+            rang_unite.setdefault(unite, len(rang_unite))
+        for coin in coins_gardes[vault]:
+            rang_coin.setdefault(coin, len(rang_coin))
+
+    # 4. décisions unité par unité (une décision ne franchit jamais une unité), puis remises dans l'ordre
+    morceaux, vides_types = [], []
+    dernier = time.time()
+    for k, ses_vaults in enumerate(membres.values(), 1):
+        fills = pd.concat([pd.read_pickle(fichiers[v]) for v in ses_vaults], ignore_index=True)
+        decisions = evenements.build_events(fills, unites, config)
+        del fills
+        _garde_memoire(f"ouvertures, décisions de l'unité {k}/{len(membres)}")
+        if time.time() - dernier >= 30:
+            print(f"[ouvertures] décisions unité par unité : {k}/{len(membres)}", flush=True)
+            dernier = time.time()
+        if len(decisions):
+            morceaux.append(decisions)
+        elif "t0" in decisions and decisions["t0"].dtype != object:
+            vides_types.append(decisions)
+    if not morceaux:
+        decisions = vides_types[0] if vides_types else evenements.build_events(pd.DataFrame(), unites, config)
+    else:
+        decisions = pd.concat(morceaux, ignore_index=True)
+        code_segment = {s: i for i, s in enumerate(evenements.SEGMENTS)}
+        ordre = np.lexsort((decisions["t0"].to_numpy(), decisions["segment"].map(code_segment).to_numpy(),
+                            decisions["signe"].to_numpy(), decisions["coin"].map(rang_coin).to_numpy(),
+                            decisions["unit"].map(rang_unite).to_numpy()))
+        decisions = decisions.take(ordre).reset_index(drop=True)
+    return {"evenements": decisions, "unites": unites, "fills": int(n_fills), "leaders": len(fichiers),
+            "observes_en_direct": int(observes_en_direct), "rejets": rejets}
 
 
 def executeur_parallele(workers: int):
@@ -370,10 +654,14 @@ def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path 
                 raise ValueError("cache mids sans reçu intégral valide")
             with np.load(cache, allow_pickle=False) as z:
                 if str(z["cle"]) == cle:
-                    return cop.PricePanel(ts=z["ts"], px=z["px"], coins=tuple(str(c) for c in z["coins"]),
+                    relu = cop.PricePanel(ts=z["ts"], px=z["px"], coins=tuple(str(c) for c in z["coins"]),
                                           provenance=str(z["provenance"]), stale_ms=int(z["stale_ms"]))
+                    print(f"[prix] panneau de mids relu du cache ({len(shards)} lots)", flush=True)
+                    return relu
         except (OSError, KeyError, ValueError):
             pass
+    # 9/12/2026 (« aucun écran ne doit bug ») : plusieurs minutes sur le coffre ; la fenêtre le dit (aucun résultat changé)
+    print(f"[prix] panneau de mids : construction depuis {len(shards)} lots (plusieurs minutes)...", flush=True)
     panel = None
     if cache is not None:
         panel = _construire_panneau_par_shard(shards, stale_ms, Path(cache_dir))
@@ -386,6 +674,7 @@ def load_mid_panel(shards: list[dict[str, Any]], stale_ms: int, cache_dir: Path 
                                 stale_ms=np.array(panel.stale_ms))
         except OSError:
             pass                                       # un cache qui ne s'écrit pas ne change aucun résultat
+    print(f"[prix] panneau de mids : {len(panel.ts):,} instants x {len(panel.coins)} coins", flush=True)
     return panel
 
 
@@ -416,7 +705,7 @@ MIDS_OUVRIERS = 4
 def _mids_cache_fingerprint() -> str:
     module_build = sys.modules[cop.build_mid_panel.__module__]
     return _code_fingerprint(MIDS_CACHE_VERSION, (_mids_d_un_shard, _construire_panneau_par_shard,
-                                                   cop.build_mid_panel)) + _sha256_file(Path(module_build.__file__))
+                                                   cop.build_mid_panel)) + _sha256_charge(module_build.__file__)
 
 
 def _mids_d_un_shard(job: tuple[str, str, str]) -> str:
@@ -610,13 +899,24 @@ def load_half_spreads(shards: list[dict[str, Any]], *, sample_every: int = 5, mi
                     for job in jobs]
         manquants = [job for job, f in zip(jobs, fichiers)
                      if not _cache_numpy_valide(Path(f), SPREAD_CACHE_SCHEMA, fingerprint)]
+        # 9/12/2026 (« aucun écran ne doit bug ») : 10 à 15 minutes sur le coffre ; la fenêtre dit ce qu'elle lit et avance
+        print(f"[demi-écarts] {len(jobs)} lots : {len(jobs) - len(manquants)} déjà en cache, {len(manquants)} à lire",
+              flush=True)
+        pas = max(1, len(manquants) // 10)
+
+        def avancer(lus: int) -> None:
+            if lus % pas == 0 or lus == len(manquants):
+                print(f"[demi-écarts] {lus}/{len(manquants)} lots lus", flush=True)
+
         if manquants:                                  # seuls les shards jamais lus coûtent une lecture
             if workers > 1 and len(manquants) > 1:
                 with ProcessPoolExecutor(max_workers=workers) as pool:
-                    list(pool.map(_spreads_d_un_shard, manquants, chunksize=4))
+                    for lus, _ in enumerate(pool.map(_spreads_d_un_shard, manquants, chunksize=4), start=1):
+                        avancer(lus)
             else:
-                for job in manquants:
+                for lus, job in enumerate(manquants, start=1):
                     _spreads_d_un_shard(job)
+                    avancer(lus)
         for fichier in fichiers:
             with np.load(fichier, allow_pickle=False) as z:
                 valeurs = z["valeurs"]                 # lu UNE fois (chaque z[...] relit le tableau dans l'archive)
@@ -641,8 +941,28 @@ def funding_shards(shards: dict[str, list[dict[str, Any]]]) -> list[dict[str, An
     return [*shards.get("asset_ctx", []), *shards.get("funding_history", [])]
 
 
-FUNDING_CACHE_VERSION = "funding-v1"
-FUNDING_CACHE_SCHEMA = "copy-vault-funding-shard.v2"
+FUNDING_CACHE_VERSION = "funding-v3"   # 9/12/2026 (soir) : par parties bornées (v2 : format compact)
+FUNDING_CACHE_SCHEMA = "copy-vault-funding-shard.v4"
+#: 9/12/2026 (soir) : au plus 10 M lignes (200 Mo de tableaux) par partie. Un lot externe asset_ctx compte 324 M lignes :
+#: d'un seul tenant, son cache demandait ~6,5 Go et la garde mémoire a coupé la réplication papier une troisième fois.
+LIGNES_PAR_PARTIE = 10_000_000
+
+
+def _partie_funding(sommaire: Path, k: int) -> Path:
+    return sommaire.with_name(f"{sommaire.stem}.p{k:04d}.npz")
+
+
+def _funding_en_cache(sommaire: Path, fingerprint: str) -> bool:
+    """Le sommaire d'un lot ET chacune de ses parties sont intacts (une partie abîmée fait tout reconstruire)."""
+    if not _cache_numpy_valide(sommaire, FUNDING_CACHE_SCHEMA, fingerprint):
+        return False
+    try:
+        with np.load(sommaire, allow_pickle=False) as z:
+            parties = int(z["parties"]) if bool(z["exact"]) else 0
+    except (OSError, ValueError, KeyError):
+        return False
+    return all(_cache_numpy_valide(_partie_funding(sommaire, k), FUNDING_CACHE_SCHEMA, fingerprint)
+               for k in range(parties))
 
 
 def _lire_funding(path: str):
@@ -659,32 +979,84 @@ def _lire_funding(path: str):
 
 def _funding_d_un_shard(job: tuple[str, str, str]) -> str:
     """Processus fils : met en cache (une fois par SHA-256) les observations de funding d'un shard. Un shard dont une
-    ligne n'a pas exactement les types (``int`` pour l'instant, ``float`` pour le taux) est marqué « à relire »."""
+    ligne n'a pas exactement les types (``int`` pour l'instant, ``float`` pour le taux) est marqué « à relire ».
+
+    9/12/2026 : tableaux COMPACTS (code de coin int32, instant int64, taux float64 : 20 octets par ligne) au lieu d'un
+    tuple Python par ligne (~180 octets). Deux lots externes asset_ctx (3,99 et 2,21 Go compressés) demandaient ~75 Go
+    et la garde mémoire a coupé la réplication papier deux fois. Restitution identique (tests des caches).
+
+    9/12/2026 (soir) : écrit par PARTIES d'au plus ``LIGNES_PAR_PARTIE`` lignes (chacune avec son propre vocabulaire),
+    puis un sommaire (nombre de parties) en dernier : la mémoire d'un processus reste bornée quelle que soit la taille
+    du lot, et un sommaire présent veut dire que toutes ses parties sont écrites."""
     path, sha, cache_dir = job
     fingerprint = _code_fingerprint(FUNDING_CACHE_VERSION, (_lire_funding, _funding_d_un_shard))
     cache = Path(cache_dir) / "funding" / f"{FUNDING_CACHE_VERSION}-{fingerprint[:16]}-{sha}.npz"
-    if cache.is_file() and _cache_numpy_valide(cache, FUNDING_CACHE_SCHEMA, fingerprint):
+    if _funding_en_cache(cache, fingerprint):
         return str(cache)
-    lignes = list(_lire_funding(path))
-    # int64 tient l'instant ; numpy rogne les NUL finaux d'une chaine : ces cas rares restent en lecture directe.
-    exact = all(type(t) is int and -(2 ** 63) <= t < 2 ** 63 and type(f) is float and not c.endswith("\x00")
-                for c, t, f in lignes)
+    code_du_coin: dict[str, int] = {}
+    codes, instants, taux = array("i"), array("q"), array("d")
+    parties: list[Path] = []
+
+    def vider() -> None:
+        nonlocal code_du_coin, codes, instants, taux
+        partie = _partie_funding(cache, len(parties))
+        _ecrire_cache_numpy(partie, FUNDING_CACHE_SCHEMA, fingerprint,
+                            vocab=np.array(list(code_du_coin), dtype=str),
+                            codes=np.frombuffer(codes, dtype=np.int32) if codes else np.zeros(0, dtype=np.int32),
+                            ts=np.frombuffer(instants, dtype=np.int64) if instants else np.zeros(0, dtype=np.int64),
+                            taux=np.frombuffer(taux, dtype=np.float64) if taux else np.zeros(0, dtype=np.float64))
+        parties.append(partie)
+        code_du_coin, codes, instants, taux = {}, array("i"), array("q"), array("d")
+
+    exact = True
+    for coin, t, f in _lire_funding(path):
+        # int64 tient l'instant ; numpy rogne les NUL finaux d'une chaine : ces cas rares restent en lecture directe.
+        if not (type(t) is int and -(2 ** 63) <= t < 2 ** 63 and type(f) is float):
+            exact = False
+            break
+        code = code_du_coin.get(coin)
+        if code is None:
+            if coin.endswith("\x00"):
+                exact = False
+                break
+            code = code_du_coin[coin] = len(code_du_coin)
+        codes.append(code)
+        instants.append(t)
+        taux.append(f)
+        if len(instants) >= LIGNES_PAR_PARTIE:
+            vider()
     if exact:
-        arrays = {"exact": np.array(True), "coins": np.array([c for c, _t, _f in lignes], dtype=str),
-                  "ts": np.array([t for _c, t, _f in lignes], dtype=np.int64),
-                  "taux": np.array([f for _c, _t, f in lignes], dtype=np.float64)}
+        if instants:
+            vider()
+        _ecrire_cache_numpy(cache, FUNDING_CACHE_SCHEMA, fingerprint, exact=np.array(True),
+                            parties=np.array(len(parties)))
     else:
-        arrays = {"exact": np.array(False)}
-    _ecrire_cache_numpy(cache, FUNDING_CACHE_SCHEMA, fingerprint, **arrays)
+        for partie in parties:                    # nos propres parties de cette lecture, devenues inutiles
+            partie.unlink(missing_ok=True)
+            partie.with_suffix(".json").unlink(missing_ok=True)
+        _ecrire_cache_numpy(cache, FUNDING_CACHE_SCHEMA, fingerprint, exact=np.array(False))
     return str(cache)
 
 
-def load_funding(shards: list[dict[str, Any]], cache_dir: Path | None = None, workers: int = 4):
+def load_funding(shards: list[dict[str, Any]], cache_dir: Path | None = None, workers: int = 4,
+                 fenetre: tuple[int, int] | None = None):
     """``(coin, ts_ms, taux horaire)`` depuis le coffre : contexte d'actif observé ou historique publié.
 
     25/11/2026 -- CACHE PAR SHARD. 102 s mesurées (12,5 M lignes JSON) refaites par 4 études. Avec ``cache_dir``, les
     observations de chaque shard (immuable) sont gardées sous son SHA-256 et restituées à l'IDENTIQUE : mêmes tuples,
-    mêmes types (``str``, ``int``, ``float``), même ordre ; un shard à autres types est relu directement."""
+    mêmes types (``str``, ``int``, ``float``), même ordre ; un shard à autres types est relu directement.
+
+    9/12/2026 -- FENÊTRE. Avec ``fenetre`` (``cop.fenetre_utile_du_funding(panel)``), seule la sous-suite
+    ``cop.funding_utile`` remonte : exactement les mêmes taux sur ce panneau, sans les lignes historiques qui ne peuvent
+    pas compter (deux lots externes de 3,99 et 2,21 Go compressés demandaient ~75 Go)."""
+    yield from cop.funding_utile(_flux_funding(shards, cache_dir, workers, fenetre), fenetre)
+
+
+LIGNES_PAR_LOT = 1_000_000
+
+
+def _flux_funding(shards: list[dict[str, Any]], cache_dir: Path | None, workers: int,
+                  fenetre: tuple[int, int] | None):
     if cache_dir is None or not all(item.get("sha256") for item in shards):
         for item in shards:
             yield from _lire_funding(item["path"])
@@ -693,25 +1065,61 @@ def load_funding(shards: list[dict[str, Any]], cache_dir: Path | None = None, wo
     dossier = Path(cache_dir) / "funding"
     fingerprint = _code_fingerprint(FUNDING_CACHE_VERSION, (_lire_funding, _funding_d_un_shard))
     fichiers = [str(dossier / f"{FUNDING_CACHE_VERSION}-{fingerprint[:16]}-{job[1]}.npz") for job in jobs]
-    manquants = [job for job, f in zip(jobs, fichiers)
-                 if not _cache_numpy_valide(Path(f), FUNDING_CACHE_SCHEMA, fingerprint)]
+    manquants = [job for job, f in zip(jobs, fichiers) if not _funding_en_cache(Path(f), fingerprint)]
+    # 9/12/2026 (« aucun écran ne doit bug ») : la relance de 21:43 est restée muette pendant tout le funding
+    print(f"[funding] {len(jobs)} lots : {len(jobs) - len(manquants)} déjà en cache, {len(manquants)} à lire", flush=True)
+    pas = max(1, len(manquants) // 10)
+
+    def avancer(lus: int) -> None:
+        if lus % pas == 0 or lus == len(manquants):
+            print(f"[funding] {lus}/{len(manquants)} lots lus", flush=True)
+
     if manquants:
         if workers > 1 and len(manquants) > 1:
             with ProcessPoolExecutor(max_workers=workers) as pool:
-                list(pool.map(_funding_d_un_shard, manquants, chunksize=4))
+                for lus, _ in enumerate(pool.map(_funding_d_un_shard, manquants, chunksize=4), start=1):
+                    avancer(lus)
         else:
-            for job in manquants:
+            for lus, job in enumerate(manquants, start=1):
                 _funding_d_un_shard(job)
+                avancer(lus)
     for item, fichier in zip(shards, fichiers):
         with np.load(fichier, allow_pickle=False) as z:
-            if not bool(z["exact"]):
-                coins = None
-            else:
-                coins, ts, taux = z["coins"].tolist(), z["ts"].tolist(), z["taux"].tolist()
-        if coins is None:
+            exact = bool(z["exact"])
+            parties = int(z["parties"]) if exact else 0
+        if not exact:
             yield from _lire_funding(item["path"])
-        else:
-            yield from zip(coins, ts, taux)
+            continue
+        for k in range(parties):                  # une partie en mémoire à la fois
+            with np.load(_partie_funding(Path(fichier), k), allow_pickle=False) as z:
+                vocab, codes, ts, taux = z["vocab"].tolist(), z["codes"], z["ts"], z["taux"]
+            yield from _lignes_compactes(vocab, codes, ts, taux, fenetre)
+            del vocab, codes, ts, taux
+
+
+def _lignes_compactes(vocab: list[str], codes: np.ndarray, ts: np.ndarray, taux: np.ndarray,
+                      fenetre: tuple[int, int] | None):
+    """Lignes ``(coin, instant, taux)`` d'une partie de cache compact, dans l'ordre du shard, en types Python exacts, par lots
+    (jamais un tuple par ligne pour tout le shard). Avec ``fenetre`` : seulement celles que ``cop.funding_utile`` peut
+    garder (dans la fenêtre, ou première observation valide de son coin hors fenêtre dans cette partie : un
+    sur-ensemble de la première du lot, que ``cop.funding_utile`` départage ensuite dans le même ordre)."""
+    if fenetre is None:
+        indices = None
+        total = len(ts)
+    else:
+        debut, fin = fenetre
+        dedans = (ts >= debut) & (ts <= fin)
+        valides_hors = ~dedans & (ts > 0) & np.isfinite(taux)
+        if "" in vocab:
+            valides_hors &= codes != vocab.index("")
+        hors = np.flatnonzero(valides_hors)
+        _, premiers = np.unique(codes[hors], return_index=True)
+        indices = np.union1d(np.flatnonzero(dedans), hors[premiers])
+        total = len(indices)
+    for depart in range(0, total, LIGNES_PAR_LOT):
+        lot = slice(depart, depart + LIGNES_PAR_LOT)
+        choix = lot if indices is None else indices[lot]
+        yield from zip([vocab[c] for c in codes[choix].tolist()], ts[choix].tolist(), taux[choix].tolist())
 
 
 def spread_shards(shards: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -912,6 +1320,15 @@ def render_report(report: dict[str, Any], identity: dict[str, Any], rejects: dic
     return "\n".join(lines)
 
 
+# 9/12/2026 : --workers PLAFONNE les lectures parallèles (demi-écarts, funding) et la simulation des positions. Elles
+# restaient fixées à 4 : « --replication-paper --workers 2 » lançait 4 processus de lecture. Une demande plus basse est
+# respectée ; rien ne dépasse les 4 d'avant. Le nombre de processus ne change aucun résultat (cache == lecture directe).
+OUVRIERS_MAX = 4
+
+
+def plafond_ouvriers(workers: int) -> int:
+    return max(1, min(int(workers), OUVRIERS_MAX))
+
 def run(root: Path, *, price: str, workers: int, config: cop.CopiabilityConfig, write: bool = True) -> dict[str, Any]:
     started = time.time()
     shards, excluded = select_shards(root)
@@ -919,7 +1336,8 @@ def run(root: Path, *, price: str, workers: int, config: cop.CopiabilityConfig, 
     print(f"[copiabilite] shards vérifiés : {identity['corpus_shards']} · écartés : {len(excluded)}", flush=True)
     raw, rejects = load_fills(shards["fills_forward"], root / CACHE_DIR, workers)
     print(f"[copiabilite] {len(raw):,} lignes de fills lues en {time.time() - started:.0f} s", flush=True)
-    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
+    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                     workers=plafond_ouvriers(workers))
     aliases: dict[str, str] = {}
     if price == "mids":
         panel = load_mid_panel(shards["allmids"], config.stale_price_ms, cache_dir=root / CACHE_DIR)
@@ -935,7 +1353,9 @@ def run(root: Path, *, price: str, workers: int, config: cop.CopiabilityConfig, 
     for reason, count in prepared_rejects.items():
         rejects[reason] = rejects.get(reason, 0) + count
     print(f"[copiabilite] {len(fills):,} fills retenus · panel {panel.px.shape} · {len(half_spreads)} demi-spreads", flush=True)
-    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR), panel)
+    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR,
+                                                   workers=plafond_ouvriers(workers),
+                                                   fenetre=cop.fenetre_utile_du_funding(panel)), panel)
     report = _jsonable(cop.run_copiability_study(fills, panel, half_spreads, config, funding_rates=funding,
                                                  parallele=executeur_parallele(workers)))
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -1105,8 +1525,11 @@ def run_retrospective(root: Path, *, lag_s: float, workers: int, write: bool = T
     fills, prepared_rejects = cop.prepare_fills(raw, config)
     for reason, count in prepared_rejects.items():
         rejects[reason] = rejects.get(reason, 0) + count
-    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
-    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR), panel)
+    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                     workers=plafond_ouvriers(workers))
+    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR,
+                                                   workers=plafond_ouvriers(workers),
+                                                   fenetre=cop.fenetre_utile_du_funding(panel)), panel)
     print(f"[retrospectif] {len(fills):,} fills · {fills['vault'].nunique() if len(fills) else 0} vaults · "
           f"panel {panel.px.shape} · {len(half_spreads)} demi-spreads", flush=True)
     report = _jsonable(cop.run_retrospective_study(fills, panel, half_spreads, config, assumed_lag_ms=lag_ms,
@@ -1150,6 +1573,109 @@ def load_snapshots(shards: list[dict[str, Any]]):
                     continue
                 if isinstance(row, dict):
                     yield row
+
+
+#: 9/12/2026 (chantier n° 354, « chargeur borné » : la réplication lente prenait 9 à 12 Go) : les SEULS champs que lisent
+#: ``replication.instantanes_complets`` et ``portefeuilles_depuis_instantanes``. Un instantané en porte une vingtaine et
+#: chaque position cinq ; 35 % des octets d'un lot réel restent. Sortie identique, rejets compris
+#: (tests/test_etude_copiabilite_snapshots_projetes.py).
+CHAMPS_PORTEFEUILLE = ("vault", "ts_ms", "dex", "nav_usd", "positions")
+CHAMPS_POSITION = ("coin", "szi")
+
+
+def load_snapshots_portefeuille(shards: list[dict[str, Any]]):
+    """``load_snapshots`` réduit aux champs de la fusion des portefeuilles ; un champ absent reste absent, une position
+    qui n'est pas un objet reste telle quelle (elle sera rejetée de la même façon)."""
+    for row in load_snapshots(shards):
+        projete = {cle: row[cle] for cle in CHAMPS_PORTEFEUILLE if cle in row}
+        positions = projete.get("positions")
+        if isinstance(positions, list):
+            projete["positions"] = [{cle: p[cle] for cle in CHAMPS_POSITION if cle in p} if isinstance(p, dict) else p
+                                    for p in positions]
+        yield projete
+
+
+def positions_par_compte(instantanes, *, travail: Path, seuil_lignes: int = 200_000,
+                         intervalle_s: float = 30.0) -> dict[str, Any]:
+    """Changements de position des portefeuilles observés, IDENTIQUES au calcul d'un bloc
+    (``replication.instantanes_complets`` puis ``cop.position_events_from_snapshots``), calculés COMPTE PAR COMPTE.
+
+    10/12/2026 : l'étude des positions a monté à 13,3 Go pendant la lecture (1 042 lots) et le système l'a coupée : la
+    fusion des dex gardait l'état de TOUS les comptes avant d'en rendre un. Les deux fonctions ne regardent jamais qu'un
+    compte (adresse en minuscules) et rendent les comptes triés : les instantanés sont rangés par compte sur le disque
+    (``travail``, retiré à la fin, erreur comprise), puis chaque compte est traité seul, dans l'ordre trié.
+    Verrouillé par tests/test_etude_copiabilite_positions_par_vault.py."""
+    import shutil
+
+    if travail.exists():
+        raise FileExistsError(f"dossier de travail déjà présent : {travail}")
+    travail.mkdir(parents=True)
+    try:
+        return _positions_par_compte(instantanes, travail, seuil_lignes, intervalle_s)
+    finally:
+        shutil.rmtree(travail, ignore_errors=True)
+
+
+def _positions_par_compte(instantanes, travail: Path, seuil_lignes: int, intervalle_s: float) -> dict[str, Any]:
+    import pickle
+
+    paquets: dict[str, list[Path]] = {}
+    numeros: dict[str, int] = {}
+    tampon: dict[str, list[Any]] = {}
+    en_tampon = 0
+
+    def vider() -> None:
+        for compte, lignes in tampon.items():
+            liste = paquets.setdefault(compte, [])
+            chemin = travail / str(numeros.setdefault(compte, len(numeros))) / f"{len(liste):06d}.pkl"
+            chemin.parent.mkdir(parents=True, exist_ok=True)
+            with open(chemin, "wb") as fichier:
+                pickle.dump(lignes, fichier, protocol=pickle.HIGHEST_PROTOCOL)
+            liste.append(chemin)
+        tampon.clear()
+
+    lus, dernier_lu = 0, time.time()
+    for snap in instantanes:
+        # même clé que la fusion des dex et que la conversion : adresse du compte en minuscules ("" = invalide)
+        tampon.setdefault(str(snap.get("vault") or "").lower(), []).append(snap)
+        en_tampon += 1
+        lus += 1
+        if time.time() - dernier_lu >= intervalle_s:       # « aucun écran ne doit bug » : la lecture dure des minutes
+            print(f"[positions] instantanés lus : {lus:,} ({len(numeros) + len(tampon)} comptes au plus)", flush=True)
+            dernier_lu = time.time()
+        if en_tampon >= max(1, int(seuil_lignes)):
+            vider()
+            en_tampon = 0
+    vider()
+
+    morceaux: list[pd.DataFrame] = []
+    vus: dict[str, np.ndarray] = {}
+    rejets: dict[str, int] = {}
+    complets = 0
+    comptes = sorted(paquets)
+    dernier = time.time()
+    for k, compte in enumerate(comptes, 1):
+        lignes: list[Any] = []
+        for chemin in paquets[compte]:
+            with open(chemin, "rb") as fichier:
+                lignes.extend(pickle.load(fichier))
+        ses_complets, rejets_fusion = replication.instantanes_complets(iter(lignes))
+        del lignes
+        evenements_, ses_vus, ses_rejets = cop.position_events_from_snapshots(ses_complets)
+        complets += len(ses_complets)
+        del ses_complets
+        for raison, n in (*ses_rejets.items(), *rejets_fusion.items()):
+            rejets[raison] = rejets.get(raison, 0) + n
+        vus.update(ses_vus)
+        if len(evenements_):
+            morceaux.append(evenements_)
+        _garde_memoire(f"positions, compte {k}/{len(comptes)}")
+        if time.time() - dernier >= intervalle_s:
+            print(f"[positions] comptes traités : {k}/{len(comptes)}", flush=True)
+            dernier = time.time()
+    evenements_ = (pd.concat(morceaux, ignore_index=True) if morceaux
+                   else cop.position_events_from_snapshots([])[0])
+    return {"evenements": evenements_, "vus": vus, "rejets": rejets, "complets": complets}
 
 
 def load_positions(shards: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1206,7 +1732,7 @@ def load_positions(shards: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def run_positions(root: Path, *, price: str, write: bool = True) -> dict[str, Any]:
+def run_positions(root: Path, *, price: str, write: bool = True, workers: int = OUVRIERS_MAX) -> dict[str, Any]:
     """Réplication lente des PORTEFEUILLES OBSERVÉS des vaults (instantanés certifiés du coffre)."""
 
     started = time.time()
@@ -1218,10 +1744,16 @@ def run_positions(root: Path, *, price: str, write: bool = True) -> dict[str, An
         return {"status": "UNMEASURABLE", "reason": "aucun instantané de vault au coffre : lancez le Certificateur"}
     identity = experiment_identity(root, {k: shards[k] for k in ("snapshot", "book_l2")}, config, f"positions|{price}")
     # portefeuille ENTIER de chaque compte : dex principal et dex HIP-3 réunis quand ils sont suivis ensemble
-    complets, rejets_fusion = replication.instantanes_complets(load_snapshots(shards["snapshot"]))
-    events, seen, rejects = cop.position_events_from_snapshots(complets)
-    for reason, count in rejets_fusion.items():
-        rejects[reason] = rejects.get(reason, 0) + count
+    # 9/12/2026 (« aucun écran ne doit bug ») : la lecture dure plusieurs minutes ; une ligne avant, une après
+    print(f"[positions] lecture de {len(shards['snapshot'])} lots d'instantanés (portefeuilles des comptes)...", flush=True)
+    # 10/12/2026 : COMPTE PAR COMPTE (13,3 Go en un bloc, coupée par le système) ; résultat identique au bloc
+    _nettoyer_travaux_abandonnes(root / CACHE_DIR)
+    calcul = positions_par_compte(load_snapshots_portefeuille(shards["snapshot"]),
+                                  travail=root / CACHE_DIR / f"{TRAVAIL_POSITIONS}{os.getpid()}-{time.time_ns()}")
+    events, seen, rejects, n_complets = calcul["evenements"], calcul["vus"], calcul["rejets"], calcul["complets"]
+    del calcul
+    print(f"[positions] {n_complets:,} instantanés complets lus ; chargement des prix, des écarts et du funding...",
+          flush=True)
     panel, tier_prix, refus = _panneau_de_prix(root, shards, price=price,
                                                stale_ms=config.stale_price_ms, identity=identity)
     if refus is not None:
@@ -1229,12 +1761,16 @@ def run_positions(root: Path, *, price: str, write: bool = True) -> dict[str, An
     if price == "mids":
         panel, _ = cop.alias_legacy_symbols(panel, events["coin"].unique())
     identity["corpus_tier"] = EVIDENCE_TIER_POSITIONS
-    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
-    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR), panel)
+    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                     workers=plafond_ouvriers(workers))
+    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR,
+                                                   workers=plafond_ouvriers(workers),
+                                                   fenetre=cop.fenetre_utile_du_funding(panel)), panel)
     print(f"[positions] {len(events):,} changements de position · {len(seen)} vaults · "
           f"{sum(len(v) for v in seen.values()):,} instantanés · panel {panel.px.shape}", flush=True)
     report = _jsonable(cop.run_position_replication_study(events, seen, panel, half_spreads, config,
-                                                          funding_rates=funding, parallele=executeur_parallele(4)))
+                                                          funding_rates=funding,
+                                                          parallele=executeur_parallele(plafond_ouvriers(workers))))
     couverture_positions = load_positions(shards.get("position") or [])
     print(f"[positions] famille `position` observee : {couverture_positions['lignes']:,} lignes · "
           f"{couverture_positions['vaults']} vaults · {couverture_positions['coins']} coins · "
@@ -1310,28 +1846,29 @@ def run_ouvertures(root: Path, *, lag_s: float, workers: int, write: bool = True
     debut_prix = min(int(panel.ts[0]) for panel, _ in panels.values())
     fin_prix = max(int(panel.ts[-1]) for panel, _ in panels.values())
     rejects: dict[str, int] = {}
-    prepares = []
-    for famille, retard in (("fills_forward", None), ("fills_backfill", lag_ms)):
-        raw, rejets_famille = load_fills(shards[famille], root / CACHE_DIR, workers, assumed_lag_ms=retard)
-        dans = (raw["time"] >= debut_prix) & (raw["time"] <= fin_prix)
-        raw = filtrer_observations_entre_bornes(raw, dans)
-        _garde_memoire(f"ouvertures, {famille} charges")
-        prepare, rejets_preparation = cop.prepare_fills(raw, cop.CopiabilityConfig())
-        del raw
-        prepares.append(prepare)
-        _garde_memoire(f"ouvertures, {famille} prepares")
-        for reason, count in (*rejets_famille.items(), *rejets_preparation.items()):
-            rejects[reason] = rejects.get(reason, 0) + count
-    # observé en direct (délai réel <= 5 min) ou reconstruit (instant d'observation supposé : fill + retard)
-    fills = evenements.assembler_fills(prepares[0], prepares[1], assumed_lag_ms=lag_ms)
-    del prepares
-    units = cop.detect_sybil_clusters(fills, cop.CopiabilityConfig())
-    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
-    print(f"[ouvertures] {len(fills):,} fills · {fills['vault'].nunique()} leaders · "
-          f"{int(fills['post'].sum()):,} observés en direct · prix : {', '.join(panels)} · "
-          f"{len(half_spreads)} demi-écarts", flush=True)
-    report = _jsonable(evenements.run_event_study(fills, units, panels, half_spreads, config))
-    report["inputs"]["leaders"] = int(fills["vault"].nunique())
+    # 10/12/2026 : calcul VAULT PAR VAULT (66 M de fills ne tiennent plus en un bloc), résultat identique au calcul
+    # en bloc d'avant (fenêtre des prix -> préparation -> réunion observé/reconstruit -> jumeaux -> décisions).
+    # Observé en direct = délai réel <= 5 min ; reconstruit = instant d'observation supposé (fill + retard).
+    _nettoyer_travaux_abandonnes(root / CACHE_DIR)
+    observes = _lots_de_fills(shards["fills_forward"], root / CACHE_DIR, workers, None, rejects, "fills observés")
+    reconstruits = _lots_de_fills(shards["fills_backfill"], root / CACHE_DIR, workers, lag_ms, rejects,
+                                  "fills reconstruits")
+    try:
+        calcul = evenements_par_vault(observes, reconstruits, debut_ms=debut_prix, fin_ms=fin_prix, lag_ms=lag_ms,
+                                      travail=root / CACHE_DIR / f"{TRAVAIL_OUVERTURES}{os.getpid()}-{time.time_ns()}")
+    finally:
+        observes.close()
+        reconstruits.close()
+    for reason, count in calcul["rejets"].items():
+        rejects[reason] = rejects.get(reason, 0) + count
+    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                     workers=plafond_ouvriers(workers))
+    print(f"[ouvertures] {calcul['fills']:,} fills · {calcul['leaders']} leaders · "
+          f"{calcul['observes_en_direct']:,} observés en direct · {len(calcul['evenements']):,} décisions · "
+          f"prix : {', '.join(panels)} · {len(half_spreads)} demi-écarts", flush=True)
+    report = _jsonable(evenements.etudier_evenements(calcul["evenements"], calcul["fills"], panels, half_spreads,
+                                                      config))
+    report["inputs"]["leaders"] = calcul["leaders"]
     report["inputs"]["assumed_observation_lag_ms_reconstruits"] = lag_ms
     report["inputs"]["heures_de_prix"] = {nom: panel.market_hours() for nom, (panel, _) in panels.items()}
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-ouvertures"
@@ -1399,7 +1936,8 @@ def run_ordres(root: Path, *, workers: int, write: bool = True) -> dict[str, Any
         candles, identity["candles_source"] = bougies(root, shards, "5m")
         if candles is not None:
             panel = cop.build_candle_panel(candles, interval_ms=CANDLE_INTERVALS_MS["5m"])
-            half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
+            half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                             workers=plafond_ouvriers(workers))
     report = _jsonable(intentions.run_order_intent_study(carnets, fills, config, panel=panel,
                                                          half_spread_bps=half_spreads))
     report["collection_need"] = BESOIN_ORDRES
@@ -1638,7 +2176,8 @@ def borne_du_hasard_replication(portefeuilles: Mapping[str, list], panel: Any,
                                 funding: Mapping[str, Any], min_snapshots: int,
                                 max_reel: float, n_scenarios: int,
                                 marge_usd: float = 0.0,
-                                decalages_h: tuple[int, ...] = PLACEBO_DECALAGES_H) -> dict[str, Any]:
+                                decalages_h: tuple[int, ...] = PLACEBO_DECALAGES_H,
+                                sz_decimals: Mapping[str, int] | None = None) -> dict[str, Any]:
     """Le meilleur leader dépasse-t-il le meilleur leader SOUS PLACEBO ?
 
     Rend le verdict de `borne_du_hasard` plus le détail de chaque scénario, pour qu'on puisse voir
@@ -1656,7 +2195,7 @@ def borne_du_hasard_replication(portefeuilles: Mapping[str, list], panel: Any,
                 continue
             resultat = replication.run_replication(
                 _portefeuille_decale(portefeuille, decalage), panel, half_spreads, config,
-                funding_rates=funding)
+                funding_rates=funding, sz_decimals_by_coin=sz_decimals)
             net = resultat.get("net_usd_per_day")
             if isinstance(net, (int, float)) and not isinstance(net, bool) and resultat.get("complete_days"):
                 nets.append(float(net))
@@ -1667,6 +2206,7 @@ def borne_du_hasard_replication(portefeuilles: Mapping[str, list], panel: Any,
             continue
         ordonnes = sorted(nets)
         maxima.append(ordonnes[-1])
+        print(f"[replication-paper] placebo {int(heures):+d} h : {len(nets)} leaders mesurés", flush=True)
         scenarios.append({
             "decalage_h": int(heures), "leaders": len(nets), "jours": len(jours),
             "max_usd_par_jour": round(ordonnes[-1], 4),
@@ -1697,67 +2237,53 @@ _BORNE_INSTANT = 2 ** 53
 
 
 def _capacite_d_un_shard(job: tuple[str, str, Any, str]) -> dict[str, Any]:
-    """Processus fils : UN shard de ``trades_marche``, lu ligne par ligne comme ``TRANCHES.flux``.
+    """Processus fils : UN shard de ``trades_marche``, lu PAR LE LECTEUR OFFICIEL (``TRANCHES.flux`` sur ce seul lot).
 
-    Rend, pour chaque ligne que le flux laisserait passer hors fenetre, son instant de fenetre, et pour
-    chaque ligne mesurable (``ROLES.trade_mesurable``, la regle de ``capacite_par_coin``) son coin, son
-    instant et son notionnel. La fenetre est appliquee par le parent. ``repli`` = relire ce shard en flux.
+    Rend, pour chaque ligne mesurable (``ROLES.trade_mesurable``, la regle de ``capacite_par_coin``) son coin, son
+    instant et son notionnel, le nombre de lignes rendues par le lecteur (``lues``) et ses compteurs. ``repli`` =
+    relire ce shard en flux dans le parent (instant hors de la plage des tableaux compacts).
+
+    9/12/2026 (réplication coupée par sa garde mémoire, fils à 7,4 Go) : un lot externe de transactions couvre 211 jours
+    (3,3 Go compressés) et le fils gardait TOUTES ses lignes en listes Python. Seules les lignes de la fenêtre sont
+    gardées, dans des tableaux compacts (8 octets par valeur), dans l'ordre du flux.
+
+    10/12/2026 : le fils recopiait les règles du lecteur ; le lecteur est devenu strict (une ligne illisible, sans coin
+    ou sans horloge fait refuser le lot ; un lot refusé fait échouer toute la tranche) et la copie sautait encore ces
+    lignes en silence. Le fils passe désormais par le lecteur lui-même : une seule règle dans tout le dépôt.
+    ``invalide`` = le lecteur a refusé ce lot (``TrancheInvalide``) : rien n'en est gardé.
     """
-    racine_txt, rel, attendu, famille = job
-    racine = Path(racine_txt).resolve()
-    chemin = (racine / rel).resolve()
-    try:
-        chemin.relative_to(racine)
-    except ValueError:
-        return {"refus": "HORS_COFFRE"}
-    if not chemin.is_file():
-        return {"refus": "ABSENT_DU_DISQUE"}
-    if not isinstance(attendu, str) or len(attendu) != 64:
-        return {"refus": "SHA_ABSENT"}
-    if TRANCHES._sha256(chemin) != attendu:
-        return {"refus": "SHA_DIVERGENT"}
-    fenetre: list[int] = []
-    mesurable: list[bool] = []
-    coins: list[int] = []
-    instants: list[int] = []
-    notionnels: list[float] = []
+    racine_txt, rel, attendu, famille, debut_ms, fin_ms = job
+    compteurs: dict[str, Any] = {}
+    coins = array("q")
+    instants = array("q")
+    notionnels = array("d")
     vocab: dict[str, int] = {}
-    sans_horloge = 0
-    interrompu = False
-    ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
+    lues = 0
+    refus: str | None = None
+    lecture = TRANCHES.flux(Path(racine_txt), [{"shard": rel, "sha256": attendu}], famille=famille,
+                            debut_ms=int(debut_ms), fin_ms=int(fin_ms), compteurs=compteurs)
     try:
-        with ouvrir(chemin, "rt", encoding="utf-8") as fh:
-            for brut in fh:
-                if not brut.strip():
-                    continue
-                try:
-                    ligne = json.loads(brut)
-                except ValueError:
-                    continue
-                if not isinstance(ligne, dict):
-                    continue
-                instant_fenetre = TRANCHES.instant_de(ligne, famille)
-                if instant_fenetre is None:
-                    sans_horloge += 1
-                    continue
-                if not -_BORNE_INSTANT <= instant_fenetre <= _BORNE_INSTANT:
-                    return {"repli": True}
-                trade = ROLES.trade_mesurable(ligne)
-                fenetre.append(instant_fenetre)
-                mesurable.append(trade is not None)
-                if trade is not None:
-                    coin, instant, notionnel = trade
-                    if not -_BORNE_INSTANT <= instant <= _BORNE_INSTANT:
-                        return {"repli": True}
-                    coins.append(vocab.setdefault(coin, len(vocab)))
-                    instants.append(instant)
-                    notionnels.append(notionnel)
-    except (OSError, EOFError, gzip.BadGzipFile):
-        interrompu = True
-    return {"fenetre": np.array(fenetre, dtype=np.int64), "mesurable": np.array(mesurable, dtype=bool),
-            "coins": np.array(coins, dtype=np.int64), "instants": np.array(instants, dtype=np.int64),
-            "notionnels": np.array(notionnels, dtype=np.float64), "vocab": list(vocab), "interrompu": interrompu,
-            "sans_horloge": sans_horloge}
+        for ligne in lecture:
+            lues += 1
+            trade = ROLES.trade_mesurable(ligne)
+            if trade is None:
+                continue
+            coin, instant, notionnel = trade
+            if not -_BORNE_INSTANT <= instant <= _BORNE_INSTANT:
+                return {"repli": True}
+            coins.append(vocab.setdefault(coin, len(vocab)))
+            instants.append(instant)
+            notionnels.append(notionnel)
+    except TRANCHES.TrancheInvalide as erreur:
+        refus = str(erreur)
+    finally:
+        lecture.close()
+    if refus is not None:   # le lecteur ne rend aucune ligne d'un lot refusé ; on n'en garde rien, quoi qu'il arrive
+        lues, coins, instants, notionnels, vocab = 0, array("q"), array("q"), array("d"), {}
+    return {"lues": lues, "coins": np.frombuffer(coins, dtype=np.int64),
+            "instants": np.frombuffer(instants, dtype=np.int64),
+            "notionnels": np.frombuffer(notionnels, dtype=np.float64), "vocab": list(vocab),
+            "compteurs": compteurs, "invalide": refus is not None, "refus": refus}
 
 
 def _capacite_en_parallele(root: Path, shards: list[dict[str, Any]], *, famille: str, debut_ms: int, fin_ms: int,
@@ -1779,41 +2305,46 @@ def _capacite_en_parallele(root: Path, shards: list[dict[str, Any]], *, famille:
     c.setdefault("lignes_hors_coin", 0)
     c.setdefault("lignes_hors_fenetre", 0)
     par_coin: dict[str, dict[int, float]] = {}
-    etat = {"lues": 0, "ignorees": 0, "debut": None, "fin": None}
+    etat: dict[str, Any] = {"lues": 0, "ignorees": 0, "debut": None, "fin": None, "refus": None}
     decalage = 2 ** 39
     masque = 2 ** 40 - 1
 
+    def fusionner(compteurs_fils: Mapping[str, Any]) -> None:
+        # Le flux ne garde aucun état d'un lot à l'autre : ses compteurs s'additionnent, ses listes se suivent.
+        for cle, valeur in compteurs_fils.items():
+            if isinstance(valeur, list):
+                c.setdefault(cle, []).extend(valeur)
+            else:
+                c[cle] = c.get(cle, 0) + valeur
+
     def consommer(entree: dict[str, Any], r: dict[str, Any]) -> None:
-        rel = str(entree.get("shard") or "")
-        if "refus" in r:
-            c["shards_refuses"].append({"shard": rel, "motif": r["refus"]})
-            return
         if r.get("repli"):
-            for trade in TRANCHES.flux(root, [entree], famille=famille, debut_ms=debut_ms, fin_ms=fin_ms,
-                                       compteurs=c):
-                etat["lues"] += 1
-                mesure = ROLES.trade_mesurable(trade)
-                if mesure is None:
-                    etat["ignorees"] += 1
-                    continue
-                coin, instant, notionnel = mesure
-                minutes = par_coin.setdefault(coin, {})
-                cle = instant // ROLES.MINUTE_MS
-                minutes[cle] = minutes.get(cle, 0.0) + notionnel
-                etat["debut"] = instant if etat["debut"] is None else min(etat["debut"], instant)
-                etat["fin"] = instant if etat["fin"] is None else max(etat["fin"], instant)
+            try:
+                for trade in TRANCHES.flux(root, [entree], famille=famille, debut_ms=debut_ms, fin_ms=fin_ms,
+                                           compteurs=c):
+                    etat["lues"] += 1
+                    mesure = ROLES.trade_mesurable(trade)
+                    if mesure is None:
+                        etat["ignorees"] += 1
+                        continue
+                    coin, instant, notionnel = mesure
+                    minutes = par_coin.setdefault(coin, {})
+                    cle = instant // ROLES.MINUTE_MS
+                    minutes[cle] = minutes.get(cle, 0.0) + notionnel
+                    etat["debut"] = instant if etat["debut"] is None else min(etat["debut"], instant)
+                    etat["fin"] = instant if etat["fin"] is None else max(etat["fin"], instant)
+            except TRANCHES.TrancheInvalide as erreur:
+                etat["refus"] = etat["refus"] or str(erreur)
             return
-        c["shards_lus"] += 1
-        dans = (r["fenetre"] >= int(debut_ms)) & (r["fenetre"] <= int(fin_ms))
-        n_dans = int(dans.sum())
-        c["lignes_sans_horloge"] += r["sans_horloge"]
-        c["lignes_hors_fenetre"] += len(r["fenetre"]) - n_dans
-        garde = dans[r["mesurable"]]
-        n_mesures = int(garde.sum())
-        etat["lues"] += n_dans
-        etat["ignorees"] += n_dans - n_mesures
+        fusionner(r["compteurs"])
+        if r["invalide"]:
+            etat["refus"] = etat["refus"] or r["refus"]
+            return
+        n_mesures = len(r["instants"])
+        etat["lues"] += r["lues"]
+        etat["ignorees"] += r["lues"] - n_mesures
         if n_mesures:
-            coins, instants, valeurs = r["coins"][garde], r["instants"][garde], r["notionnels"][garde]
+            coins, instants, valeurs = r["coins"], r["instants"], r["notionnels"]
             vocab = r["vocab"]
             uniques, premiers = np.unique(coins, return_index=True)
             for rang in np.argsort(premiers, kind="stable").tolist():
@@ -1829,14 +2360,12 @@ def _capacite_en_parallele(root: Path, shards: list[dict[str, Any]], *, famille:
             bas, haut = int(instants.min()), int(instants.max())
             etat["debut"] = bas if etat["debut"] is None else min(etat["debut"], bas)
             etat["fin"] = haut if etat["fin"] is None else max(etat["fin"], haut)
-        if r["interrompu"]:
-            c["shards_refuses"].append({"shard": rel, "motif": "LECTURE_INTERROMPUE"})
 
     racine = str(Path(root))
     with ProcessPoolExecutor(max_workers=ouvriers) as pool:
         en_vol: deque = deque()
         for entree in shards:
-            job = (racine, str(entree.get("shard") or ""), entree.get("sha256"), famille)
+            job = (racine, str(entree.get("shard") or ""), entree.get("sha256"), famille, int(debut_ms), int(fin_ms))
             en_vol.append((entree, pool.submit(_capacite_d_un_shard, job)))
             if len(en_vol) >= 2 * ouvriers:
                 premier, futur = en_vol.popleft()
@@ -1844,6 +2373,9 @@ def _capacite_en_parallele(root: Path, shards: list[dict[str, Any]], *, famille:
         while en_vol:
             premier, futur = en_vol.popleft()
             consommer(premier, futur.result())
+    if etat["refus"] is not None:
+        # 10/12/2026 : comme le lecteur officiel, après l'inventaire complet ; l'agrégat partiel est jeté.
+        raise TRANCHES.TrancheInvalide(etat["refus"])
     return ROLES.capacite_depuis_minutes(par_coin, lues=etat["lues"], ignorees=etat["ignorees"],
                                          debut=etat["debut"], fin=etat["fin"])
 
@@ -1862,14 +2394,25 @@ def capacite_de_la_fenetre(root: Path, *, debut_ms: int, fin_ms: int,
                                       debut_ms=debut_ms, fin_ms=fin_ms)
     compteurs: dict[str, Any] = {}
     ouvriers = CAPACITE_OUVRIERS if ouvriers is None else int(ouvriers)
-    if ouvriers > 1 and len(selection["retenus"]) > 1:
-        capacite = _capacite_en_parallele(root, list(selection["retenus"]), famille="trades_marche",
-                                          debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs,
-                                          ouvriers=ouvriers)
-    else:
-        capacite = ROLES.capacite_par_coin(
-            TRANCHES.flux(root, selection["retenus"], famille="trades_marche",
-                          debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs))
+    try:
+        if ouvriers > 1 and len(selection["retenus"]) > 1:
+            capacite = _capacite_en_parallele(root, list(selection["retenus"]), famille="trades_marche",
+                                              debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs,
+                                              ouvriers=ouvriers)
+        else:
+            capacite = ROLES.capacite_par_coin(
+                TRANCHES.flux(root, selection["retenus"], famille="trades_marche",
+                              debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs))
+    except TRANCHES.TrancheInvalide:
+        # 10/12/2026 : le lecteur officiel refuse une tranche dès qu'un lot est incomplet ou invalide. Pas de
+        # capacité sur un corpus amputé (elle serait trop optimiste) ; l'écran dit pourquoi avant d'arrêter.
+        refus = compteurs.get("shards_refuses") or []
+        motifs = Counter(str(r.get("motif")) for r in refus)
+        print(f"[capacite] ARRET : lecture des transactions du coffre incomplete — "
+              f"{len({r.get('shard') for r in refus})} lot(s) refuse(s) "
+              f"({', '.join(f'{m} x{n}' for m, n in motifs.most_common())}) ; aucune capacite publiee "
+              f"(sur un corpus ampute, elle serait trop optimiste)", flush=True)
+        raise
     capacite["lecture_du_coffre"] = {
         "shards_retenus": len(selection["retenus"]),
         "shards_lus": compteurs.get("shards_lus", 0),
@@ -1912,41 +2455,110 @@ def resumer_la_capacite(par_leader: Mapping[str, Mapping[str, Any]],
 
 
 def run_replication_paper(root: Path, *, price: str, write: bool = True, min_snapshots: int = 50,
-                          placebos: bool = True) -> dict[str, Any]:
+                          placebos: bool = True, workers: int = OUVRIERS_MAX) -> dict[str, Any]:
     """Un compte PAPER au capital canonique qui tient le portefeuille observé d'un leader : frais, écart, funding,
     ordre minimal de 10 USD, délai — et ce que chaque friction coûte."""
 
     started = time.time()
     config = replication.ReplicationConfig()
-    shards, excluded = select_shards(root, {"snapshot": "", "book_l2": "", "allmids": "", "bbo": "",
-                                            "micro_bbo": "", "asset_ctx": "", "funding_history": "", "candle": "candles_5m",
-                                            "position": ""})
-    if not shards["snapshot"]:
-        return {"status": "UNMEASURABLE", "reason": "aucun instantané de portefeuille au coffre : lancez le Certificateur"}
-    identity = experiment_identity(root, {k: shards[k] for k in ("snapshot", "book_l2")}, config,
-                                   f"replication_paper_{config.capital_usd:g}|{price}")
-    identity = inclure_sources_dans_identite(
-        identity, {"copy_vault_replication_paper.py": _sha256_file(Path(replication.__file__))})
-    identity["corpus_tier"] = EVIDENCE_TIER_REPLICATION
-    portefeuilles, rejets = replication.portefeuilles_depuis_instantanes(load_snapshots(shards["snapshot"]))
-    panel, tier_prix, refus = _panneau_de_prix(root, shards, price=price, stale_ms=120_000,
-                                               identity=identity)
-    if refus is not None:
-        return refus
-    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR)
-    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR), panel)
+    entrees = _entrees_de_replication(root, price=price, workers=workers, config=config,
+                                      etiquette=f"replication_paper_{config.capital_usd:g}|{price}")
+    if "refus" in entrees:
+        return entrees["refus"]
+    excluded, identity, panel, tier_prix = (entrees[k] for k in ("excluded", "identity", "panel", "tier_prix"))
+    half_spreads, funding, portefeuilles, rejets = (entrees[k] for k in ("half_spreads", "funding", "portefeuilles",
+                                                                         "rejets"))
+    sz_decimals, precision = entrees["sz_decimals"], entrees["precision"]
     par_leader: dict[str, Any] = {}
+    # 10/12/2026 (« aucun écran ne doit bug ») : cette boucle durait des dizaines de minutes sans une ligne
+    a_simuler = sum(1 for p in portefeuilles.values() if len(p) >= min_snapshots)
+    pas_leaders = max(1, a_simuler // 10)
     for compte, portefeuille in portefeuilles.items():
         if len(portefeuille) < min_snapshots:
             continue
         par_leader[compte] = replication.decomposer_les_pertes(portefeuille, panel, half_spreads, config,
-                                                               funding_rates=funding)
+                                                               funding_rates=funding,
+                                                               sz_decimals_by_coin=sz_decimals)
+        if len(par_leader) % pas_leaders == 0 or len(par_leader) == a_simuler:
+            print(f"[replication-paper] leaders simulés : {len(par_leader)}/{a_simuler}", flush=True)
+    return _fin_replication_paper(root, started=started, config=config, price=price, write=write,
+                                  min_snapshots=min_snapshots, placebos=placebos, workers=workers, excluded=excluded,
+                                  identity=identity, panel=panel, tier_prix=tier_prix, half_spreads=half_spreads,
+                                  funding=funding, portefeuilles=portefeuilles, rejets=rejets,
+                                  sz_decimals=sz_decimals, precision=precision, par_leader=par_leader)
+
+
+def _entrees_de_replication(root: Path, *, price: str, workers: int, config: Any, etiquette: str,
+                            journal: str = "replication-paper") -> dict[str, Any]:
+    """Entrées communes des études de réplication (10/12/2026 : extrait de ``run_replication_paper``, inchangé) :
+    lots du coffre, identité, prix, écarts, funding, portefeuilles observés et précision de taille certifiée.
+    Rend ``{"refus": {...}}`` quand une entrée manque (aucun portefeuille, prix refusés)."""
+    shards, excluded = select_shards(root, {"snapshot": "", "book_l2": "", "allmids": "", "bbo": "",
+                                            "micro_bbo": "", "asset_ctx": "", "funding_history": "", "candle": "candles_5m",
+                                            "position": ""})
+    if not shards["snapshot"]:
+        return {"refus": {"status": "UNMEASURABLE",
+                          "reason": "aucun instantané de portefeuille au coffre : lancez le Certificateur"}}
+    identity = experiment_identity(root, {k: shards[k] for k in ("snapshot", "book_l2")}, config, etiquette)
+    identity = inclure_sources_dans_identite(
+        identity, {"copy_vault_replication_paper.py": _sha256_file(Path(replication.__file__)),
+                   "sz_decimals_certifies.py": _sha256_file(Path(PRECISION.__file__))})
+    identity["corpus_tier"] = EVIDENCE_TIER_REPLICATION
+    # 9/12/2026, 21:38 : prix, écarts et funding AVANT les portefeuilles. Ils n'en dépendent pas, et la garde mémoire a
+    # coupé l'étude à 10,1 Go : les portefeuilles (~5,5 Go) restaient en mémoire pendant la lecture du funding (jusqu'à
+    # 2,4 Go par processus). Un refus des prix rend désormais la main sans lire un seul portefeuille.
+    panel, tier_prix, refus = _panneau_de_prix(root, shards, price=price, stale_ms=120_000,
+                                               identity=identity)
+    if refus is not None:
+        return {"refus": refus}
+    half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
+                                     workers=plafond_ouvriers(workers))
+    funding = cop.build_funding_rates(load_funding(funding_shards(shards), cache_dir=root / CACHE_DIR,
+                                                   workers=plafond_ouvriers(workers),
+                                                   fenetre=cop.fenetre_utile_du_funding(panel)), panel)
+    # 9/12/2026 (« aucun écran ne doit bug ») : la lecture dure plusieurs minutes ; une ligne avant, une après
+    print(f"[{journal}] prix, écarts et funding chargés ; lecture de {len(shards['snapshot'])} lots "
+          f"d'instantanés (portefeuilles des comptes)...", flush=True)
+    portefeuilles, rejets = replication.portefeuilles_depuis_instantanes(load_snapshots_portefeuille(shards["snapshot"]))
+    print(f"[{journal}] {len(portefeuilles)} comptes lus ; réplication leader par leader...", flush=True)
+    # 10/12/2026 : précision de taille (szDecimals). Sans elle, run_replication refuse tout ordre (176 leaders sur 178
+    # « non mesurables »). Exacte = réponse « meta » enregistrée par nos collecteurs et vérifiée en place par le
+    # Certificateur ; pour les autres marchés, borne PROUVÉE par les positions certifiées (une position est une somme
+    # d'ordres multiples du pas), retenue seulement si elle ne dépasse jamais l'exacte sur les marchés communs.
+    exactes, lecture_exacte = PRECISION.lire(root)
+    bornes, lecture_bornes = PRECISION.bornes_des_portefeuilles(portefeuilles)
+    sz_decimals, precision = PRECISION.table_de_precision(exactes, bornes)
+    precision = {**precision, "lecture_exacte": lecture_exacte, "lecture_bornes": lecture_bornes}
+    print(f"[{journal}] précision de taille : {precision['sources']} ; contrôle des bornes sur les marchés "
+          f"communs : {precision['controle_sur_marches_communs']['egales']} égales, "
+          f"{len(precision['controle_sur_marches_communs']['au_dessus'])} au-dessus", flush=True)
+    return {"shards": shards, "excluded": excluded, "identity": identity, "panel": panel, "tier_prix": tier_prix,
+            "half_spreads": half_spreads, "funding": funding, "portefeuilles": portefeuilles, "rejets": rejets,
+            "sz_decimals": sz_decimals, "precision": precision}
+
+
+def _fin_replication_paper(root: Path, *, started: float, config: Any, price: str, write: bool, min_snapshots: int,
+                           placebos: bool, workers: int, excluded: Any, identity: dict[str, Any], panel: Any,
+                           tier_prix: str, half_spreads: Mapping[str, float], funding: Any,
+                           portefeuilles: Mapping[str, list], rejets: Any, sz_decimals: Mapping[str, int],
+                           precision: dict[str, Any], par_leader: dict[str, Any]) -> dict[str, Any]:
+    """Suite de ``run_replication_paper`` après la simulation (10/12/2026 : découpe sans changement de calcul)."""
     synthese = _jsonable(replication.synthese_replication(par_leader, config))
     # 17/11 — CAPACITE : mesuree sur la fenetre du panneau de prix, puis confrontee au volume
     # reellement traite par la replication. Un net lu sans cette part serait lu a tort.
     capacite_resume = None
-    if par_leader and len(panel.ts) > 1:
-        capacite = capacite_de_la_fenetre(root, debut_ms=int(panel.ts[0]), fin_ms=int(panel.ts[-1]))
+    # 10/12/2026 : une synthèse NON MESURABLE (précision de taille non certifiée : aucun ordre simulé) ne rend aucun
+    # verdict ; capacité et placebos n'auraient rien à mesurer (20 min et 6 × N répliques pour rien, et un second
+    # verdict tiré des seuls leaders qui n'avaient rien à copier).
+    mesurable = synthese.get("status") != "UNMEASURABLE"
+    if not mesurable:
+        print(f"[replication-paper] NON MESURABLE : {synthese.get('reason')} ; capacité et placebos sautés", flush=True)
+    if mesurable and par_leader and len(panel.ts) > 1:
+        # 9/12/2026 : une ligne avant cette lecture (plusieurs minutes, muette jusqu'ici) ; lecteurs bornés par --workers
+        print(f"[replication-paper] {len(par_leader)} leaders simulés ; capacité du marché sur la fenêtre "
+              f"(lecture des transactions du coffre)...", flush=True)
+        capacite = capacite_de_la_fenetre(root, debut_ms=int(panel.ts[0]), fin_ms=int(panel.ts[-1]),
+                                          ouvriers=min(CAPACITE_OUVRIERS, plafond_ouvriers(workers)))
         capacite_resume = _jsonable(resumer_la_capacite(par_leader, capacite))
         print(f"[replication-paper] capacite : {capacite_resume['part_volume_coins_etroits']} du volume "
               f"sur des coins etroits, {capacite_resume['part_volume_capacite_inconnue']} sur des "
@@ -1955,7 +2567,7 @@ def run_replication_paper(root: Path, *, price: str, write: bool = True, min_sna
                   if isinstance(r["full"].get("net_usd_per_day"), (int, float))
                   and not isinstance(r["full"].get("net_usd_per_day"), bool)]
     selection = None
-    if placebos and nets_reels:
+    if placebos and nets_reels and mesurable:
         print(f"[replication-paper] placebos : {len(PLACEBO_DECALAGES_H)} decalages x "
               f"{len(par_leader)} leaders — correctif d'essais multiples", flush=True)
         intervalle = synthese.get("interval_95")
@@ -1970,7 +2582,7 @@ def run_replication_paper(root: Path, *, price: str, write: bool = True, min_sna
         selection = borne_du_hasard_replication(
             {c: p for c, p in portefeuilles.items() if len(p) >= min_snapshots},
             panel, half_spreads, config, funding=funding, min_snapshots=min_snapshots,
-            max_reel=max(nets_reels), n_scenarios=len(nets_reels), marge_usd=marge)
+            max_reel=max(nets_reels), n_scenarios=len(nets_reels), marge_usd=marge, sz_decimals=sz_decimals)
         v = selection["verdict"]
         print(f"[replication-paper] meilleur REEL {v['max_reel']:+.3f} USD/j vs "
               f"p95 du hasard {v['max_hasard_p95']:+.3f} -> {v['verdict']}", flush=True)
@@ -1989,7 +2601,8 @@ def run_replication_paper(root: Path, *, price: str, write: bool = True, min_sna
               "capacite": capacite_resume,
               "inputs": {"comptes": len(portefeuilles), "comptes_simules": len(par_leader), "rejets": rejets,
                          "coins_avec_ecart": len(half_spreads), "coins_avec_funding": len(funding),
-                         "prix": tier_prix, "panel_points": int(len(panel.ts))},
+                         "prix": tier_prix, "panel_points": int(len(panel.ts)),
+                         "precision_des_tailles": _jsonable(precision)},
               "verdicts": [{"hypothesis": synthese["hypothesis"], "status": synthese["status"],
                             "reason": synthese["reason"]}],
               "caveats": [
@@ -1999,7 +2612,11 @@ def run_replication_paper(root: Path, *, price: str, write: bool = True, min_sna
                   "les lignes et heurterait plus souvent l'ordre minimal.",
                   "Portefeuille entier = dex principal + dex HIP-3 quand ils sont observés ensemble ; avant le suivi "
                   "multi-dex, seul le dex principal est connu.",
-                  "L'arrondi de lot n'est pas modélisé ; la fermeture complète d'une ligne est supposée toujours permise.",
+                  f"Pas de taille (szDecimals) : {precision['sources'].get(PRECISION.EXACTE, 0)} marché(s) exacts "
+                  f"(réponse meta certifiée), {precision['sources'].get(PRECISION.BORNE, 0)} par borne prouvée "
+                  "(positions certifiées : un ordre arrondi à la borne est toujours faisable, au pire plus grossier "
+                  "que le vrai pas) ; un marché sans précision rend son leader non mesurable. La fermeture complète "
+                  "d'une ligne est supposée toujours permise.",
                   "Tier LOCAL, exploratoire : aucune rentabilité n'est prouvée par une simulation.",
               ], "paper_read_only": True, "real_execution": False, "economically_proven": False}
     result = {"run_id": run_id, "identity": identity, "integrity_excluded_shards": excluded,
@@ -2021,6 +2638,218 @@ def run_replication_paper(root: Path, *, price: str, write: bool = True, min_sna
 
 # Ancien nom conservé comme alias Python ; les nouveaux résultats portent le capital réel du contrat.
 run_replication_350 = run_replication_paper
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 10/12/2026, 11:22 -- RÉPLICATION LENTE CONFORME x1, PRÉ-ENREGISTRÉE (docs/audit/AVANCEMENT_OBJECTIF.md) AVANT tout code
+# et toute mesure. L'étude complète du matin rendait 89 leaders sur 178 « plafond x1 franchi entre deux réalignements » :
+# la réplication visait EXACTEMENT 100 % du plafond. Ici : cible 90 % (marge = ordre minimal 10 USD / capital 100 USD,
+# tirée de la plateforme), garde à 95 % entre deux réalignements. Six variantes, ni plus ni moins ; verdict par variante :
+# PROMISING seulement si la borne basse de l'intervalle bootstrap par jour CORRIGÉ (Bonferroni, 6 variantes) est > 0 ET
+# si le net moyen réel dépasse le net moyen de CHAQUE placebo (portefeuilles décalés) ; REJECTED si la borne haute
+# corrigée est < 0 ; sinon MORE_DATA. Les placebos ne peuvent que rétrograder un PROMISING : ils ne tournent que là.
+_GARDE_X1 = replication.ReplicationConfig(marge_plafond=0.10, seuil_garde=0.95)
+VARIANTES_GARDE_X1: tuple[tuple[str, Any], ...] = tuple(
+    (f"{heures}h_bande{round(bande * 100)}", remplacer(_GARDE_X1, rebalance_ms=heures * 3_600_000, band_fraction=bande))
+    for heures in (1, 4, 24) for bande in (0.02, 0.10))
+QUANTILES_BONFERRONI: tuple[float, float] = (0.05 / 12, 1 - 0.05 / 12)     # 1 - 0,05/6, bilatéral
+BOOTSTRAP_BONFERRONI = 20_000          # quantiles à 0,4 % : 2 000 tirages n'en laisseraient que 8 dans la queue
+
+
+class _ConfigsGardeX1:
+    """Identité de l'expérience : les six réglages ET la règle de verdict (tout changement = autre expérience)."""
+
+    @staticmethod
+    def as_dict() -> dict[str, Any]:
+        return {"variantes": {nom: config.as_dict() for nom, config in VARIANTES_GARDE_X1},
+                "quantiles": list(QUANTILES_BONFERRONI), "bootstrap": BOOTSTRAP_BONFERRONI,
+                "placebos_h": list(PLACEBO_DECALAGES_H)}
+
+
+def verdict_garde_x1(bonferroni: Mapping[str, Any], placebos: list[Mapping[str, Any]] | None) -> dict[str, Any]:
+    """Règle pré-enregistrée : ``bonferroni`` = synthèse à l'intervalle corrigé ; ``placebos`` = un net moyen par
+    décalage de ``PLACEBO_DECALAGES_H`` (None si non calculés). Un placebo manquant ou non mesuré ne laisse jamais
+    passer un PROMISING (fail-closed)."""
+    statut = bonferroni.get("status")
+    if statut == "UNMEASURABLE":
+        return {"status": "UNMEASURABLE", "reason": str(bonferroni.get("reason"))}
+    if statut == "REJECTED":
+        return {"status": "REJECTED",
+                "reason": "borne haute de l'intervalle corrigé (Bonferroni, 6 variantes) < 0 : perte nette après coûts"}
+    if statut != "PROMISING":
+        return {"status": "MORE_DATA", "reason": str(bonferroni.get("reason") or "intervalle corrigé à cheval sur 0")}
+    net = bonferroni.get("net_usd_per_day")
+    if not placebos or len(placebos) != len(PLACEBO_DECALAGES_H):
+        return {"status": "MORE_DATA", "reason": "positif après correction, mais placebos incomplets : rien n'est conclu"}
+    for placebo in placebos:
+        valeur = placebo.get("net_usd_per_day")
+        if not isinstance(valeur, (int, float)) or isinstance(valeur, bool) or valeur != valeur:
+            return {"status": "MORE_DATA",
+                    "reason": f"placebo {placebo.get('decalage_h')} h non mesuré : la comparaison au hasard manque"}
+        if not net > valeur:
+            return {"status": "MORE_DATA",
+                    "reason": (f"positif après correction, mais pas meilleur que le placebo {placebo.get('decalage_h')} h "
+                               f"({valeur:+.4f} USD/j) : le gain ne vient pas du choix du leader")}
+    return {"status": "PROMISING",
+            "reason": ("net positif après frais, écart, funding, ordre minimal, garde x1 et correction pour 6 variantes, "
+                       "au-dessus de chaque placebo ; exploratoire, à confirmer en avant (PAPER)")}
+
+
+def net_moyen_sous_placebo(portefeuilles: Mapping[str, list], panel: Any, half_spreads: Mapping[str, float], config: Any,
+                           *, funding: Mapping[str, Any], min_snapshots: int, sz_decimals: Mapping[str, int] | None,
+                           decalage_h: int, min_days: int = 20) -> dict[str, Any]:
+    """Même statistique que le réel (``synthese_replication`` : moyenne par jour puis sur les jours) sur les
+    portefeuilles EXACTS datés d'un autre jour : seul l'alignement décisions / prix est détruit."""
+    decalage = int(decalage_h) * 3_600_000
+    par: dict[str, Any] = {}
+    for compte, portefeuille in portefeuilles.items():
+        if len(portefeuille) < min_snapshots:
+            continue
+        par[compte] = {"full": replication.run_replication(_portefeuille_decale(portefeuille, decalage), panel,
+                                                           half_spreads, config, funding_rates=funding,
+                                                           sz_decimals_by_coin=sz_decimals),
+                       "cost_usd_per_day": {}}
+    synthese = replication.synthese_replication(par, config, min_days=min_days)
+    mesure = synthese.get("status") != "UNMEASURABLE"
+    return {"decalage_h": int(decalage_h), "status": synthese.get("status"),
+            "net_usd_per_day": synthese.get("net_usd_per_day") if mesure else None,
+            "distinct_days": synthese.get("distinct_days"), "leaders_par_statut": synthese.get("leaders_par_statut"),
+            "reason": synthese.get("reason")}
+
+
+def run_replication_garde_x1(root: Path, *, price: str, write: bool = True, min_snapshots: int = 50,
+                             workers: int = OUVRIERS_MAX) -> dict[str, Any]:
+    """Les six variantes pré-enregistrées de la réplication lente conforme x1, sur les mêmes entrées certifiées."""
+    started = time.time()
+    entrees = _entrees_de_replication(root, price=price, workers=workers, config=_ConfigsGardeX1(),
+                                      etiquette=f"replication_garde_x1_{_GARDE_X1.capital_usd:g}|{price}",
+                                      journal="garde-x1")
+    if "refus" in entrees:
+        return entrees["refus"]
+    panel, half_spreads, funding = entrees["panel"], entrees["half_spreads"], entrees["funding"]
+    sz_decimals = entrees["sz_decimals"]
+    retenus = {c: p for c, p in entrees["portefeuilles"].items() if len(p) >= min_snapshots}
+    variantes: dict[str, Any] = {}
+    verdicts: list[dict[str, Any]] = []
+    for rang, (nom, config) in enumerate(VARIANTES_GARDE_X1, 1):
+        debut = time.time()
+        par: dict[str, Any] = {}
+        for compte, portefeuille in retenus.items():
+            par[compte] = {"full": replication.run_replication(portefeuille, panel, half_spreads, config,
+                                                               funding_rates=funding, sz_decimals_by_coin=sz_decimals),
+                           "cost_usd_per_day": {}}
+        lecture = _jsonable(replication.synthese_replication(par, config))
+        corrigee = _jsonable(replication.synthese_replication(par, config, quantiles=QUANTILES_BONFERRONI,
+                                                              bootstrap_samples=BOOTSTRAP_BONFERRONI))
+        placebos = None
+        if corrigee.get("status") == "PROMISING":
+            print(f"[garde-x1] {nom} : positif après correction -> placebos ({len(PLACEBO_DECALAGES_H)} décalages)",
+                  flush=True)
+            placebos = [_jsonable(net_moyen_sous_placebo(retenus, panel, half_spreads, config, funding=funding,
+                                                         min_snapshots=min_snapshots, sz_decimals=sz_decimals,
+                                                         decalage_h=h)) for h in PLACEBO_DECALAGES_H]
+        verdict = verdict_garde_x1(corrigee, placebos)
+        complets = [r["full"] for r in par.values()]
+        lignes = sorted(({"compte": compte, **{k: r["full"].get(k) for k in (
+            "status", "complete_days", "net_usd_per_day", "orders", "orders_guard", "orders_refused_by_venue_minimum",
+            "turnover_per_day", "mean_gross_exposure", "fees_usd", "spread_cost_usd", "funding_usd",
+            "max_post_rebalance_gross_exposure_usd")}} for compte, r in par.items()),
+            key=lambda ligne: (ligne["net_usd_per_day"] is None, -(ligne["net_usd_per_day"] or 0.0)))
+        variantes[nom] = {
+            "config": config.as_dict(), "synthese_95": lecture, "synthese_bonferroni": corrigee,
+            "placebos": placebos, "verdict": verdict,
+            "ordres": int(sum(r.get("orders") or 0 for r in complets)),
+            "ordres_garde": int(sum(r.get("orders_guard") or 0 for r in complets)),
+            "frais_usd": float(sum(r.get("fees_usd") or 0.0 for r in complets)),
+            "ecart_usd": float(sum(r.get("spread_cost_usd") or 0.0 for r in complets)),
+            "leaders": _jsonable(lignes), "duree_s": round(time.time() - debut, 1)}
+        verdicts.append({"hypothesis": f"{replication.H_REPLICATION_PAPER}_garde_x1_{nom}", **verdict})
+        intervalle = corrigee.get("interval_bonferroni")
+        print(f"[garde-x1] {rang}/{len(VARIANTES_GARDE_X1)} {nom} : {lecture.get('leaders_par_statut')} · net "
+              f"{lecture.get('net_usd_per_day')} USD/j · IC corrigé {intervalle} · ordres de garde "
+              f"{variantes[nom]['ordres_garde']} -> {verdict['status']} ({variantes[nom]['duree_s']} s)", flush=True)
+        del par, complets
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + f"-replication-garde-x1-{_GARDE_X1.capital_usd:g}"
+    precision = entrees["precision"]
+    report = {
+        "config": _ConfigsGardeX1.as_dict(), "variantes": variantes, "verdicts": verdicts,
+        "inputs": {"comptes": len(entrees["portefeuilles"]), "comptes_simules": len(retenus),
+                   "rejets": entrees["rejets"], "coins_avec_ecart": len(half_spreads),
+                   "coins_avec_funding": len(funding), "prix": entrees["tier_prix"], "panel_points": int(len(panel.ts)),
+                   "precision_des_tailles": _jsonable(precision)},
+        "caveats": [
+            "Six variantes testées ensemble : l'intervalle qui décide est corrigé (Bonferroni, 1 - 0,05/6), et un "
+            "PROMISING doit en plus battre chaque placebo (portefeuilles décalés de ±24/48/72 h).",
+            "Garde x1 : l'ordre de réduction est servi à l'instant observé SUIVANT son déclenchement (jamais au prix "
+            "qui l'a déclenché), en preneur (frais + demi-écart) ; une réduction sous l'ordre minimal ferme la ligne "
+            "entière ; un ordre non servi avant le réalignement est abandonné. Un saut au-delà du plafond reste compté "
+            "comme un dépassement (leader non mesurable, et la synthèse avec lui).",
+            "Funding : appliqué au pas de réalignement sur la position tenue au pas (exact à 1 h, comme Hyperliquid ; "
+            "à 4 h et 24 h, un seul taux pour tout l'intervalle, et une position réduite par la garde au milieu de "
+            "l'intervalle paie sur sa taille de fin : approximation de l'ordre du millième de USD/jour ici).",
+            "Capacité du marché non mesurée dans cette étude (le volume traité est rapporté par variante).",
+            f"Pas de taille : {precision['sources'].get(PRECISION.EXACTE, 0)} marché(s) exacts, "
+            f"{precision['sources'].get(PRECISION.BORNE, 0)} par borne prouvée.",
+            "Tier LOCAL, exploratoire : aucune rentabilité n'est prouvée par une simulation.",
+        ], "paper_read_only": True, "real_execution": False, "economically_proven": False}
+    result = {"run_id": run_id, "identity": entrees["identity"], "integrity_excluded_shards": entrees["excluded"],
+              "elapsed_seconds": round(time.time() - started, 1), "evidence_tier": EVIDENCE_TIER_REPLICATION,
+              "report": report}
+    if write:
+        out_dir = root / REPORT_DIR / run_id
+        _atomic_write_json(out_dir / "resultat.json", result)
+        (out_dir / "RAPPORT.md").write_text(render_garde_x1_report(report, entrees["identity"]), encoding="utf-8")
+        resume = {nom: {k: v["synthese_95"].get(k) for k in ("status", "net_usd_per_day", "interval_95",
+                                                             "distinct_days", "leader_days", "leaders_par_statut")}
+                  | {"interval_bonferroni": v["synthese_bonferroni"].get("interval_bonferroni"),
+                     "verdict": v["verdict"]["status"], "ordres_garde": v["ordres_garde"]}
+                  for nom, v in variantes.items()}
+        ledger = {"run_id": run_id, **entrees["identity"], "evidence_tier": EVIDENCE_TIER_REPLICATION,
+                  "hypotheses_tested": len(VARIANTES_GARDE_X1), "verdicts": verdicts, "config": report["config"],
+                  "inputs": report["inputs"], "summary": _jsonable(resume), "caveats": report["caveats"],
+                  "result_path": str((REPORT_DIR / run_id / "resultat.json").as_posix()),
+                  "paper_read_only": True, "real_execution": False, "economically_proven": False}
+        result["ledger_record_sha256"] = append_ledger(root / REPORT_DIR / "EXPERIENCES.ndjson", ledger)
+        print(f"[garde-x1] rapport : {out_dir / 'RAPPORT.md'}", flush=True)
+    return result
+
+
+def render_garde_x1_report(report: dict[str, Any], identity: dict[str, Any]) -> str:
+    def num(valeur: Any, chiffres: int = 3) -> str:
+        return "n/d" if valeur is None else f"{float(valeur):+.{chiffres}f}"
+
+    def ic(paire: Any) -> str:
+        return f"[{num(paire[0])} ; {num(paire[1])}]" if isinstance(paire, (list, tuple)) and len(paire) == 2 else "n/d"
+
+    entrees = report["inputs"]
+    lignes = [
+        "# Réplication lente CONFORME x1 — six variantes pré-enregistrées (10/12/2026, 11:22)", "",
+        f"- Statut des preuves : **{EVIDENCE_TIER_REPLICATION}** — exploratoire.",
+        f"- Expérience `{identity['experiment_id']}` · corpus `{identity['corpus_sha256'][:16]}` · "
+        f"code `{(identity.get('code_head') or 'inconnu')[:12]}`.",
+        f"- Entrées : {entrees['comptes']} comptes observés · {entrees['comptes_simules']} simulés · {entrees['prix']}.",
+        "- Règles : capital 100 USD, cible 90 % du plafond x1, garde à 95 % entre deux réalignements, délai 60 s, "
+        "ordre minimal 10 USD, frais preneur + demi-écart, funding.", "",
+        "| variante | leaders (statuts) | jours | net USD/j | IC 95 % | IC corrigé (6 variantes) | ordres | dont garde | "
+        "verdict |",
+        "|---|---|---:|---:|---|---|---:|---:|---|",
+    ]
+    for nom, v in report["variantes"].items():
+        s, c = v["synthese_95"], v["synthese_bonferroni"]
+        lignes.append(f"| {nom} | {s.get('leaders_par_statut')} | {s.get('distinct_days')} | "
+                      f"{num(s.get('net_usd_per_day'))} | {ic(s.get('interval_95'))} | "
+                      f"{ic(c.get('interval_bonferroni'))} | {v['ordres']} | {v['ordres_garde']} | "
+                      f"**{v['verdict']['status']}** |")
+    lignes += ["", "## Verdicts", ""]
+    lignes += [f"- `{v['hypothesis']}` : **{v['status']}** — {v['reason']}" for v in report["verdicts"]]
+    for nom, v in report["variantes"].items():
+        if v.get("placebos"):
+            lignes += ["", f"### Placebos — {nom}", "", "| décalage | statut | jours | net moyen USD/j |",
+                       "|---|---|---:|---:|"]
+            lignes += [f"| {p['decalage_h']:+d} h | {p['status']} | {p.get('distinct_days')} | "
+                       f"{num(p.get('net_usd_per_day'))} |" for p in v["placebos"]]
+    lignes += ["", "## Mises en garde", ""] + [f"- {texte}" for texte in report["caveats"]]
+    return "\n".join(lignes) + "\n"
 
 
 def render_replication_report(report: dict[str, Any], identity: dict[str, Any]) -> str:
@@ -2365,6 +3194,9 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--replication-paper", "--replication-350", action="store_true", dest="replication_paper",
                         help="réplication PAPER au capital canonique (actuellement 100 USD) ; "
                              "--replication-350 reste un alias historique")
+    parser.add_argument("--replication-garde-x1", action="store_true", dest="replication_garde_x1",
+                        help="réplication lente CONFORME x1 : six variantes pré-enregistrées le 10/12/2026 (cible 90 %% "
+                             "du plafond, garde à 95 %%), verdict corrigé pour essais multiples")
     parser.add_argument("--ouvertures", action="store_true",
                         help="étude d'événements : les ouvertures agressives des leaders gardent-elles une valeur "
                              "après observation ? (fills observés et de backfill, bougies 5 min et 1 h)")
@@ -2401,13 +3233,22 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
     if args.replication_paper:
         result = run_replication_paper(root, price=args.prix, write=not args.sans_ecriture,
-                                       placebos=not args.sans_placebo)
+                                       placebos=not args.sans_placebo, workers=args.workers)
         if "report" not in result:
             print(f"[{result['status']}] {result['reason']}")
             return 2
         for verdict in result["report"]["verdicts"]:
             print(f"[verdict réplication {result['report']['config']['capital_usd']:.0f} USD] "
                   f"{verdict['hypothesis']}: {verdict['status']} — {verdict.get('reason')}")
+        print("[FIN] simulation PAPER exploratoire ; aucune rentabilité n'est prouvée.")
+        return 0
+    if args.replication_garde_x1:
+        result = run_replication_garde_x1(root, price=args.prix, write=not args.sans_ecriture, workers=args.workers)
+        if "report" not in result:
+            print(f"[{result['status']}] {result['reason']}")
+            return 2
+        for verdict in result["report"]["verdicts"]:
+            print(f"[verdict garde x1] {verdict['hypothesis']}: {verdict['status']} — {verdict.get('reason')}")
         print("[FIN] simulation PAPER exploratoire ; aucune rentabilité n'est prouvée.")
         return 0
     if args.plan:
@@ -2458,7 +3299,7 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if args.positions:
         result = run_positions(root, price=args.prix,
-                               write=not args.sans_ecriture)
+                               write=not args.sans_ecriture, workers=args.workers)
         if "report" not in result:
             print(f"[{result['status']}] {result['reason']}")
             return 2

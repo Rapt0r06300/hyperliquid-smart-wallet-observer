@@ -49,6 +49,10 @@ def realized_exit_pnls(events: Iterable[dict[str, Any]]) -> list[float | None]:
         action = str(row.get("bot_replay_action") or row.get("paper_action_type") or "").upper()
         if not any(marker in action for marker in EXIT_ACTION_MARKERS):
             continue
+        accounting_status = str(row.get("pnl_accounting_status") or "").upper()
+        if row.get("pnl_strict") is False or "UNMEASURABLE" in accounting_status:
+            pnls.append(None)
+            continue
         raw_pnl = row.get("estimated_net_pnl_usdc")
         if raw_pnl is None or isinstance(raw_pnl, bool):
             pnls.append(None)
@@ -116,20 +120,6 @@ def adaptive_paper_margin(
             reason="NO_REQUESTED_MARGIN",
             enabled=enabled,
         )
-    if not enabled:
-        return AdaptivePaperSize(
-            requested_margin_usdt=round(requested, 6),
-            final_margin_usdt=round(min(requested, max_margin_usdt), 6),
-            cap_margin_usdt=round(max_margin_usdt, 6),
-            consecutive_losses=0,
-            consecutive_wins=0,
-            confidence=1.0,
-            size_pct=0.0,
-            session_pnl_usdt=0.0,
-            reason="ADAPTIVE_SIZING_DISABLED",
-            enabled=False,
-        )
-
     pnls = realized_exit_pnls(recent_events)
     if any(pnl is None for pnl in pnls):
         return AdaptivePaperSize(
@@ -142,10 +132,39 @@ def adaptive_paper_margin(
             size_pct=0.0,
             session_pnl_usdt=None,
             reason="ADAPTIVE_SIZE_BLOCKED_UNMEASURABLE_EXIT_PNL",
+            enabled=enabled,
         )
     measured_pnls = [pnl for pnl in pnls if pnl is not None]
-    losses, wins = outcome_streaks(measured_pnls)
     session_pnl = sum(measured_pnls)
+    if not enabled:
+        fixed_cap = max(0.0, float(max_margin_usdt))
+        fixed_final = min(requested, fixed_cap)
+        if fixed_final < min_margin_usdt:
+            return AdaptivePaperSize(
+                requested_margin_usdt=round(requested, 6),
+                final_margin_usdt=0.0,
+                cap_margin_usdt=round(fixed_cap, 6),
+                consecutive_losses=0,
+                consecutive_wins=0,
+                confidence=1.0,
+                size_pct=0.0,
+                session_pnl_usdt=round(session_pnl, 6),
+                reason="FIXED_SIZE_BELOW_MINIMUM_FINAL_MARGIN",
+                enabled=False,
+            )
+        return AdaptivePaperSize(
+            requested_margin_usdt=round(requested, 6),
+            final_margin_usdt=round(fixed_final, 6),
+            cap_margin_usdt=round(fixed_cap, 6),
+            consecutive_losses=0,
+            consecutive_wins=0,
+            confidence=1.0,
+            size_pct=0.0,
+            session_pnl_usdt=round(session_pnl, 6),
+            reason="ADAPTIVE_SIZING_DISABLED",
+            enabled=False,
+        )
+    losses, wins = outcome_streaks(measured_pnls)
     edge_component = min(0.35, max(0.0, float(edge_remaining_bps or 0.0)) / 120.0)
     liquidity_component = min(0.2, max(0.0, float(liquidity_score or 0.0)) * 0.2)
     consensus_component = min(0.25, max(0, int(consensus_wallets or 0) - 1) * 0.08)
@@ -198,6 +217,18 @@ def adaptive_paper_margin(
             reason="ADAPTIVE_SIZE_BELOW_MINIMUM_AFTER_LOSSES",
         )
     final_margin = min(requested, cap, max_margin_usdt)
+    if final_margin < min_margin_usdt:
+        return AdaptivePaperSize(
+            requested_margin_usdt=round(requested, 6),
+            final_margin_usdt=0.0,
+            cap_margin_usdt=round(cap, 6),
+            consecutive_losses=losses,
+            consecutive_wins=wins,
+            confidence=round(confidence, 6),
+            size_pct=round(sizing.size_pct, 6),
+            session_pnl_usdt=round(session_pnl, 6),
+            reason="ADAPTIVE_SIZE_BELOW_MINIMUM_FINAL_MARGIN",
+        )
     return AdaptivePaperSize(
         requested_margin_usdt=round(requested, 6),
         final_margin_usdt=round(final_margin, 6),

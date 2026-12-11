@@ -40,7 +40,7 @@ from hl_observer.datasets.coffre_familles_contexte import (  # noqa: F401
     certifier_allmids,
     certifier_asset_ctx,
     certifier_dispersion,
-    certifier_grappe_liquidation,
+    certifier_grappe_liquidation, certifier_issue_hip4,
     certifier_liquidation,
     certifier_overshoot,
     certifier_spot_ctx,
@@ -83,7 +83,7 @@ from hl_observer.datasets.coffre_socle import (  # noqa: F401
     FAMILLE_OVERSHOOT,
     FAMILLE_POSITION,
     FAMILLE_SNAPSHOT,
-    FAMILLE_GRAPPE_LIQUIDATION,
+    FAMILLE_GRAPPE_LIQUIDATION, FAMILLE_ISSUE_HIP4,
     FAMILLE_SPOT_CTX,
     FAMILLE_TRADES,
     FAMILLE_TWAP,
@@ -116,6 +116,7 @@ _FICHIERS_CONNUS: dict[str, tuple[str, str]] = {
     "twap_historique.jsonl": (FAMILLE_TWAP, "twapHistory"),   # 8/12 : TWAP des comptes suivis (research_lab)
     # 9/12 : carte des liquidations, versée en ajout seul par market/liquidation_recorder.py (research_lab)
     "grappes_liquidation.jsonl": (FAMILLE_GRAPPE_LIQUIDATION, "liquidation_map"),
+    "issues_hip4_reglees.jsonl": (FAMILLE_ISSUE_HIP4, "REST_SETTLED_OUTCOME"),   # 10/12 : issues HIP-4 réglées
     "vault_fills.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),
     "leader_fills_backfill.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_BACKFILL"),   # leaders lents, incrémental
     "rattrapage_fills_manquants.jsonl": (FAMILLE_FILLS_BACKFILL, "REST_RATTRAPAGE"),   # 5/12 : fills absents
@@ -262,6 +263,8 @@ def sniffer_famille(record: Any) -> tuple[str, str] | None:
         return (FAMILLE_SPOT_CTX, "spotMetaAndAssetCtxs")
     if record.get("source") == "liquidation_map" and "n_wallets" in record:      # 9/12/2026
         return (FAMILLE_GRAPPE_LIQUIDATION, "liquidation_map")
+    if record.get("source") == "settledOutcome" and "outcome" in record:          # 10/12/2026
+        return (FAMILLE_ISSUE_HIP4, "REST_SETTLED_OUTCOME")
     sv = record.get("schema_version")
     if sv == SCHEMA_POSITION_RATTRAPEE:      # 8/12/2026 : avant les positions observées (mêmes champs szi/coin/vault)
         return (FAMILLE_POSITION_RATTRAPEE, "RATTRAPAGE_FILLS")
@@ -656,6 +659,8 @@ def identite(record: dict[str, Any], famille: str) -> tuple[Any, ...]:
         return ("spot_ctx", record.get("paire"), record.get("ts_ms"))
     if famille == FAMILLE_GRAPPE_LIQUIDATION:   # 9/12 : sans le numéro de ligne de la base (versée deux fois = une)
         return ("grappe_liquidation", record.get("ts_ms"), record.get("coin"), record.get("prix"), record.get("sens"))
+    if famille == FAMILLE_ISSUE_HIP4:   # 10/12 : instant de réception (ts_ms, validation) puis numéro du marché
+        return ("issue_hip4", record.get("ts_ms"), record.get("outcome"))
     if famille == FAMILLE_POSITION_RATTRAPEE:
         return identite_position_rattrapee(record)
     if famille == FAMILLE_ASSET_CTX:
@@ -675,6 +680,22 @@ def identite(record: dict[str, Any], famille: str) -> tuple[Any, ...]:
         record.get("venue"), record.get("coin"), record.get("ts_ex"), record.get("sequence")))
 
 
+#: Famille → son certificateur (record, *, source, now_ms). 9/12/2026 : ces familles s'aiguillaient par deux
+#: lignes chacune ; la table garde le module sous son plafond de 800 lignes, sans rien changer à l'aiguillage.
+_CERTIFIEURS_SIMPLES: dict[str, Any] = {
+    FAMILLE_SNAPSHOT: certifier_snapshot_vault, FAMILLE_EXPLORER_TX: certifier_explorer_tx,
+    FAMILLE_MICRO_BBO: certifier_micro_bbo, FAMILLE_MICRO_L2: certifier_micro_l2,
+    FAMILLE_MICRO_TRADES: certifier_micro_trade, FAMILLE_VAULT_LEDGER: certifier_vault_ledger,
+    FAMILLE_VAULT_PORTFOLIO: certifier_portfolio_history, FAMILLE_LEADER_ORDERS: certifier_leader_orders,
+    FAMILLE_FUNDING_HISTORY: certifier_funding_history, FAMILLE_POSITION: certifier_position,
+    FAMILLE_ALLMIDS: certifier_allmids, FAMILLE_ASSET_CTX: certifier_asset_ctx, FAMILLE_TWAP: certifier_twap,
+    FAMILLE_SPOT_CTX: certifier_spot_ctx, FAMILLE_GRAPPE_LIQUIDATION: certifier_grappe_liquidation,
+    FAMILLE_POSITION_RATTRAPEE: certifier_position_rattrapee, FAMILLE_LIQUIDATION: certifier_liquidation,
+    FAMILLE_OVERSHOOT: certifier_overshoot, FAMILLE_VENUE: certifier_venue, FAMILLE_DISPERSION: certifier_dispersion,
+    FAMILLE_ISSUE_HIP4: certifier_issue_hip4,
+}
+
+
 def certifier_record(
     record: Any, *, famille: str, source: str, now_ms: int,
 ) -> tuple[dict[str, Any] | None, str, str]:
@@ -682,24 +703,9 @@ def certifier_record(
     # INTÉGRITÉ (défense en profondeur) : une estimation/inférence n'entre jamais SAFE.
     if not _source_certifiable(record):
         return None, QUARANTAINE, "source_non_certifiable_inference"
-    if famille == FAMILLE_SNAPSHOT:
-        return certifier_snapshot_vault(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_EXPLORER_TX:
-        return certifier_explorer_tx(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_MICRO_BBO:
-        return certifier_micro_bbo(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_MICRO_L2:
-        return certifier_micro_l2(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_MICRO_TRADES:
-        return certifier_micro_trade(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_VAULT_LEDGER:
-        return certifier_vault_ledger(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_VAULT_PORTFOLIO:
-        return certifier_portfolio_history(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_LEADER_ORDERS:
-        return certifier_leader_orders(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_FUNDING_HISTORY:
-        return certifier_funding_history(record, source=source, now_ms=now_ms)
+    simple = _CERTIFIEURS_SIMPLES.get(famille)   # 9/12/2026 : une table, pas deux lignes par famille
+    if simple is not None:
+        return simple(record, source=source, now_ms=now_ms)
     if famille in (FAMILLE_FILLS_FORWARD, FAMILLE_FILLS_BACKFILL):
         return certifier_fill(record, source=source, famille=famille, now_ms=now_ms)
     if famille == FAMILLE_BOOK_L2:
@@ -710,28 +716,6 @@ def certifier_record(
         return certifier_trade(record, source=source, now_ms=now_ms)
     if famille in (FAMILLE_CANDLE, FAMILLE_CANDLE_COMPTANT):        # même validation que les bougies des contrats
         return certifier_candle(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_POSITION:
-        return certifier_position(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_ALLMIDS:
-        return certifier_allmids(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_ASSET_CTX:
-        return certifier_asset_ctx(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_TWAP:
-        return certifier_twap(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_SPOT_CTX:
-        return certifier_spot_ctx(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_GRAPPE_LIQUIDATION:
-        return certifier_grappe_liquidation(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_POSITION_RATTRAPEE:
-        return certifier_position_rattrapee(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_LIQUIDATION:
-        return certifier_liquidation(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_OVERSHOOT:
-        return certifier_overshoot(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_VENUE:
-        return certifier_venue(record, source=source, now_ms=now_ms)
-    if famille == FAMILLE_DISPERSION:
-        return certifier_dispersion(record, source=source, now_ms=now_ms)
     return None, QUARANTAINE, "famille_inconnue"
 
 
@@ -802,7 +786,7 @@ __all__ = [
     "FAMILLE_LEADER_ORDERS", "certifier_leader_orders",
     "FAMILLE_FUNDING_HISTORY", "certifier_funding_history",
     "FAMILLE_TWAP", "FAMILLE_SPOT_CTX", "certifier_twap", "certifier_spot_ctx", "FAMILLE_POSITION_RATTRAPEE",
-    "FAMILLE_GRAPPE_LIQUIDATION", "certifier_grappe_liquidation",
+    "FAMILLE_GRAPPE_LIQUIDATION", "certifier_grappe_liquidation", "FAMILLE_ISSUE_HIP4", "certifier_issue_hip4",
     "FICHIERS_NON_CERTIFIES", "motif_non_certifie", "nouvellement_accepte", "rattrapage_par_identite",
     "FAMILLE_MICRO_BBO", "FAMILLE_MICRO_L2", "FAMILLE_MICRO_TRADES",
     "certifier_micro_bbo", "certifier_micro_l2", "certifier_micro_trade",

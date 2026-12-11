@@ -175,7 +175,7 @@ def test_le_catalogue_ecrit_une_carte_du_coffre_lisible_par_l_ia_et_le_labo(tmp_
     monkeypatch.setattr(catalogue_labo, "construire", lambda root: faux)
     monkeypatch.setattr(catalogue_labo, "inscrire_tiroir_externe", lambda root: False)
     monkeypatch.setattr(catalogue_labo, "inscrire_tiroir_derives", lambda root: False)
-    assert catalogue_labo.main(["--root", str(tmp_path)]) == 0
+    assert catalogue_labo.main(["--root", str(tmp_path)]) == 2, "un catalogue sans état DERIVES prouvé reste bloqué"
     carte = (tmp_path / catalogue_labo.LISEZ_MOI).read_text(encoding="utf-8")
     for attendu in ("asset_ctx", "LOCAL", "ALINA", "2026-11-07", "2026-12-04", "13 524 250", "tools/magasin_barres.py",
                     "ouvrir_lecture", "ne se mélangent jamais", "CATALOGUE_LABO.json"):

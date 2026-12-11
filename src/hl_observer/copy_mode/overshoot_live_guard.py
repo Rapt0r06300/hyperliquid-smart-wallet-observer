@@ -11,24 +11,26 @@ GARDE-FOUS (identiques au reste du système paper) :
 - OFF par défaut : si le moteur n'a pas opté (``HL_APPLY_CHAMPION=1``) ou si aucun
   champion n'est déployé, le garde est INERTE et NE LIT MÊME PAS la tape (coût nul).
 - Causal : réutilise ``overshoot_signal`` (dernier snapshot ``<= ts``, zéro look-ahead).
-- Fail-open : toute erreur (fichier absent, corrompu) => garde inerte, jamais de blocage
-  fantôme ni d'exception dans le chemin de décision.
+- Fail-closed si un champion actif exige le garde : erreur, absence de fichier ou mesure
+  périmée/non datée refuse l'entrée sans lever d'exception. Le garde inerte reste neutre.
 """
 from __future__ import annotations
 
 import json
 import math
 import time
-from bisect import bisect_right
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_local_lab import seuil_overshoot_champion
 from hl_observer.backtesting.overshoot_signal import (
+    MAX_CONTEXT_AGE_MS,
     OVERSHOOT_BPS_PLAUSIBLE_MAX,
     build_overshoot_index,
     copie_bloquee,
+    etat_overshoot_at,
     overshoot_bps_at,
 )
 
@@ -38,9 +40,6 @@ TAPE_REL = ("runtime", "data", "asset_ctx_tape.jsonl")
 DERNIERES_LIGNES = 600
 #: on ne reconstruit l'index qu'au plus toutes les N secondes (poll collecteur = 30 s).
 TTL_S = 20.0
-# Deux cycles du collecteur asset_ctx par défaut (30 s chacun). Au-delà, la mesure
-# est trop ancienne pour autoriser une nouvelle entrée PAPER avec un garde actif.
-MAX_CONTEXT_AGE_MS = 2 * 30_000
 # Limite mémoire/d'E/S pour une queue anormalement volumineuse ou une ligne corrompue.
 TAIL_CHUNK_BYTES = 64 * 1024
 MAX_TAIL_BYTES = 16 * 1024 * 1024
@@ -52,6 +51,8 @@ class GardeOvershootLive:
 
     seuil_bps: float | None = None
     index: dict[str, tuple[list[int], list[float]]] = field(default_factory=dict)
+    coins_age_inconnu: tuple[str, ...] = ()
+    instants_demande_sans_reception: Mapping[str, Sequence[int]] = field(default_factory=dict)
 
     def actif(self) -> bool:
         return self.seuil_bps is not None
@@ -62,29 +63,37 @@ class GardeOvershootLive:
         Le garde inactif reste neutre. Quand il est activé par un champion vérifié,
         une mesure absente, invalide ou trop ancienne ne peut pas autoriser l'entrée.
         """
+        resultat = self.diagnostiquer(coin, ts_ms)
+        status = resultat["status"]
+        valeur = resultat.get("overshoot_bps") if status in {"CLEAR", "BLOCKED_OVERSHOOT"} else None
+        return (status not in {"DISABLED", "CLEAR"}, valeur)
+
+    def diagnostiquer(self, coin: Any, ts_ms: int) -> dict[str, Any]:
+        """Expose le motif du garde : mesure fraîche, périmée, absente ou non datable."""
         if self.seuil_bps is None:
-            return (False, None)
+            return {"status": "DISABLED", "overshoot_bps": None, "age_ms": None}
         try:
             if (not isinstance(ts_ms, int) or isinstance(ts_ms, bool) or ts_ms < 0
                     or not math.isfinite(float(self.seuil_bps)) or self.seuil_bps < 0):
-                return (True, None)
-            entry = self.index.get(str(coin or "").upper())
-            if not entry:
-                return (True, None)
-            tss, _ovs = entry
-            i = bisect_right(tss, ts_ms) - 1
-            if i < 0 or i >= len(tss):
-                return (True, None)
-            age_ms = ts_ms - tss[i]
-            if age_ms < 0 or age_ms > MAX_CONTEXT_AGE_MS:
-                return (True, None)
+                return {"status": "AGE_UNKNOWN", "overshoot_bps": None, "age_ms": None}
+            observation = etat_overshoot_at(
+                self.index, coin, ts_ms, max_age_ms=MAX_CONTEXT_AGE_MS,
+                age_unknown_coins=self.coins_age_inconnu,
+                age_unknown_request_times=self.instants_demande_sans_reception,
+            )
+            if observation["status"] != "FRESH":
+                return observation
             ov = overshoot_bps_at(self.index, coin, ts_ms)
             if ov is None or not math.isfinite(float(ov)):
-                return (True, None)
-            bloquer = copie_bloquee(self.index, coin, ts_ms, seuil_bps=self.seuil_bps)
-            return (bool(bloquer), ov)
+                return {"status": "AGE_UNKNOWN", "overshoot_bps": None, "age_ms": observation["age_ms"]}
+            bloquer = copie_bloquee(self.index, coin, ts_ms, seuil_bps=self.seuil_bps,
+                                    max_age_ms=MAX_CONTEXT_AGE_MS,
+                                    age_unknown_coins=self.coins_age_inconnu,
+                                    age_unknown_request_times=self.instants_demande_sans_reception)
+            return {"status": "BLOCKED_OVERSHOOT" if bloquer else "CLEAR",
+                    "overshoot_bps": ov, "age_ms": observation["age_ms"]}
         except Exception:
-            return (True, None)
+            return {"status": "AGE_UNKNOWN", "overshoot_bps": None, "age_ms": None}
 
 
 _INERTE = GardeOvershootLive(seuil_bps=None, index={})
@@ -194,8 +203,13 @@ def charger_garde(
 
     # 2) Opt-in + champion avec seuil actif -> on lit le flux live et on indexe.
     rows = _lire_tail_jsonl(racine.joinpath(*TAPE_REL), DERNIERES_LIGNES)
-    index = build_overshoot_index(rows)
-    garde = GardeOvershootLive(seuil_bps=float(seuil), index=index)
+    diagnostic: dict[str, Any] = {}
+    index = build_overshoot_index(rows, timestamp_field="received_at_ms", diagnostics=diagnostic)
+    garde = GardeOvershootLive(seuil_bps=float(seuil), index=index,
+                               coins_age_inconnu=tuple(diagnostic.get("coins_age_inconnu") or ()),
+                               instants_demande_sans_reception=(
+                                   diagnostic.get("instants_demande_sans_reception") or {}
+                               ))
     _cache[cle] = (now + TTL_S, garde)
     return garde
 

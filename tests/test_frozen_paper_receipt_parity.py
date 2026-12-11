@@ -70,6 +70,11 @@ def test_v2_decision_receipt_cannot_prove_unrelated_daily_pnl():
     from hl_observer.backtesting import copy_vault_local_lab as lab
 
     parameters, digests, active = _case()
+    # 9/12/2026 : le labo exige l'empreinte RÉELLE du moteur (4a3235a2, 30/11). Avec « a » * 64, ce test butait sur la
+    # première garde (reçu non authentifié) et ne vérifiait jamais celle qu'il vise : le reçu authentifié ne prouve pas
+    # un PnL quotidien qui ne lui est pas lié.
+    moteur = lab._campaign_engine_source_sha256(lab._load_pipeline())
+    digests["engine_source_sha256"] = active["engine_source_sha256"] = moteur
     now = int(datetime.now(UTC).timestamp() * 1000)
     frozen_at = now - 60_000
     with tempfile.TemporaryDirectory() as work:

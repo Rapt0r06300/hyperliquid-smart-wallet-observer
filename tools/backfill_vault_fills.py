@@ -26,13 +26,13 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
 from hl_observer.collection import collecte_fiable as CF  # noqa: E402
-from hl_observer.ops import budget_rest as _BUDGET  # noqa: E402  (n° 22 : poids REST réel, sans bloquer)
 from hl_observer.collection import vault_fills_backfill as VB  # noqa: E402
 from hl_observer.collection import vault_ledger as VL  # noqa: E402
 from hl_observer.hyperliquid.rest_info_client import (  # noqa: E402
     HyperliquidInfoClient,
     HyperliquidInfoError,
 )
+from hl_observer.ops import budget_rest as _BUDGET  # noqa: E402  (n° 22 : poids REST réel, sans bloquer)
 
 URL_HL = "https://api.hyperliquid.xyz/info"
 OUT_LEDGER = Path("runtime") / "data" / "vault_ledger.jsonl"
@@ -73,6 +73,8 @@ ATTENTE_REFUS_DEBIT_S = 30.0
 # ``FENETRE_LEDGER_MS`` reste la fenêtre d'une semaine, pour qui veut un découpage fixe.
 FENETRE_LEDGER_MS = 7 * 24 * 3_600_000
 CAP_LEDGER = 2_000
+MIN_FENETRE_LEDGER_MS = 60_000
+MAX_REQUETES_LEDGER = 512
 
 
 def _post_userfills(vault: str, start_ms: int, end_ms: int, *, timeout_s: float = 10.0) -> Any:
@@ -102,6 +104,21 @@ def _window_failure(a: int, b: int, exc: BaseException) -> dict[str, Any]:
         "error_type": type(exc).__name__,
         "error": str(exc)[:300],
     }
+
+
+def _validate_ledger_page(raw: Any, start_ms: int, end_ms: int) -> list[dict[str, Any]]:
+    """Reject API errors and partial pages before a coverage cursor can advance."""
+    if not isinstance(raw, list):
+        raise ValueError("LEDGER_RESPONSE_NOT_LIST")
+    for row in raw:
+        if not isinstance(row, dict) or type(row.get("time")) is not int:
+            raise ValueError("LEDGER_ROW_INVALID")
+        delta = row.get("delta")
+        if not start_ms <= row["time"] <= end_ms or not isinstance(delta, dict):
+            raise ValueError("LEDGER_ROW_INVALID")
+        if not isinstance(delta.get("type"), str) or not delta["type"].strip():
+            raise ValueError("LEDGER_ROW_INVALID")
+    return raw
 
 
 class _PosterBackfillClient(HyperliquidInfoClient):
@@ -156,6 +173,13 @@ def backfill_ledger_un_vault_avec_audit(
     a_faire = list(reversed(VB.plan_de_requetes(debut, fin, fenetre_ms=fenetre_ms)))
     while a_faire:
         a, b = a_faire.pop()
+        if requested >= MAX_REQUETES_LEDGER:
+            failures.append(_window_failure(a, b, ValueError("LEDGER_REQUEST_BUDGET_EXHAUSTED")))
+            failures.extend(
+                _window_failure(start, end, ValueError("LEDGER_REQUEST_BUDGET_EXHAUSTED"))
+                for start, end in reversed(a_faire)
+            )
+            break
         requested += 1
         CF.ceder_au_direct()
         CF.prendre_la_pause(limiteur)
@@ -167,7 +191,10 @@ def backfill_ledger_un_vault_avec_audit(
                     raise
                 time.sleep(ATTENTE_REFUS_DEBIT_S)        # refus de débit : une attente, un seul nouvel essai
                 raw = poster(vault_id, a, b)
-            if isinstance(raw, list) and len(raw) >= CAP_LEDGER and b - a > 24 * VB.MS_PAR_HEURE:
+            raw = _validate_ledger_page(raw, a, b)
+            if len(raw) >= CAP_LEDGER:
+                if b - a <= MIN_FENETRE_LEDGER_MS:
+                    raise ValueError("LEDGER_PAGE_SATURATED_AT_MIN_WINDOW")
                 milieu = (a + b) // 2                    # réponse pleine : peut-être tronquée, on redemande plus fin
                 a_faire.extend([(milieu + 1, b), (a, milieu)])
                 continue

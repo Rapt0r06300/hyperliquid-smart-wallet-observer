@@ -482,6 +482,57 @@ def test_promotion_live_complete_accorde_pass(tmp_path):
     assert r["n_promus"] == 1 and r["global_reconcilie"] is True
     f = json.loads((tmp_path / "campagnes" / "camp-0001-aa" / "resultats" / "final_verdicts.json").read_text())[0]
     assert f["verdict"] == "PASS_FORWARD_PAPER" and f["live_confirme"] is True and f["n_ops_ledger"] >= 1
+    recus = list((tmp_path / "results" / "truth_receipts").glob("*.json"))
+    assert recus and any(
+        (recu := json.loads(path.read_text(encoding="utf-8"))).get("receipt", {}).get("status") == "PROVEN"
+        and recu["receipt"].get("run_path") == str(tmp_path.resolve())
+        for path in recus
+    )
+
+
+def test_promotion_refuse_si_controle_verite_est_indisponible(tmp_path, monkeypatch):
+    import cablage_idees as CAB
+
+    _camp_verdict(tmp_path, "c1", "PASS_PRE_FORWARD")
+    _preuve_live_complete(tmp_path, "c1", nets=[1.0] * 40, ops_cid=1)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("truth check unavailable")
+
+    monkeypatch.setattr(CAB, "controler_verite", fail)
+    result = RC._promouvoir_pass_live(tmp_path)
+
+    assert result["n_promus"] == 0
+    assert result["promotion_bloquee"] is True
+
+
+def test_promotion_refuse_si_le_recu_verite_est_absent(tmp_path, monkeypatch):
+    import cablage_idees as CAB
+
+    _camp_verdict(tmp_path, "c1", "PASS_PRE_FORWARD")
+    _preuve_live_complete(tmp_path, "c1", nets=[1.0] * 40, ops_cid=1)
+    monkeypatch.setattr(CAB, "controler_verite", lambda *_args, **_kwargs: {
+        "promotion_autorisee": True,
+        "raisons": [],
+    })
+
+    result = RC._promouvoir_pass_live(tmp_path)
+
+    assert result["n_promus"] == 0
+    assert result["promotion_bloquee"] is True
+
+
+def test_promotion_refuse_si_module_verite_est_absent(tmp_path, monkeypatch):
+    import sys
+
+    _camp_verdict(tmp_path, "c1", "PASS_PRE_FORWARD")
+    _preuve_live_complete(tmp_path, "c1", nets=[1.0] * 40, ops_cid=1)
+    monkeypatch.setitem(sys.modules, "cablage_idees", None)
+
+    result = RC._promouvoir_pass_live(tmp_path)
+
+    assert result["n_promus"] == 0
+    assert result["promotion_bloquee"] is True
 
 
 def test_positive_episode_registry_cannot_override_negative_executed_ledger(tmp_path):

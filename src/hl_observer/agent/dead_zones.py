@@ -300,6 +300,7 @@ class RegistreZonesMortes:
             "Lecon : %s. Pour rouvrir : %s"
             % (z.id, z.verdict, z.mesure, z.valeur, z.unite, z.echantillon, z.date,
                z.lecon, z.condition_de_reouverture)
+            + (" Référence documentaire : %s." % z.source if z.source else "")
         )
 
     # ------------------------------------------------------------------ enterrer

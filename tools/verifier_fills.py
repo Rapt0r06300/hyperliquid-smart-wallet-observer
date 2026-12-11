@@ -26,6 +26,7 @@ import contextlib
 import json
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -48,52 +49,104 @@ FAMILLES_FILLS = ("fills_forward", "fills_backfill")
 
 
 def vaults_suivis(root: Path) -> list[str]:
-    with contextlib.suppress(FileNotFoundError, ValueError, AttributeError):
+    with contextlib.suppress(FileNotFoundError, ValueError):
         brut = json.loads((root / SUIVIS).read_text(encoding="utf-8"))
         vaults = brut.get("vaults") if isinstance(brut, dict) else brut
-        return sorted({str(v).lower() for v in vaults or [] if str(v).startswith("0x")})
+        if not isinstance(vaults, list):
+            return []
+        return sorted({v.lower() for v in vaults if isinstance(v, str) and len(v) == 42
+                       and v[:2].lower() == "0x" and all(c in "0123456789abcdefABCDEF" for c in v[2:])})
     return []
 
 
-def _fragments(root: Path) -> list[dict[str, Any]]:
+def _fragments(root: Path, familles: tuple[str, ...] = FAMILLES_FILLS) -> list[dict[str, Any]]:
     index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    return [s for s in index.get("shards", []) if s.get("famille") in FAMILLES_FILLS]
+    if not isinstance(index, dict) or not isinstance(index.get("shards"), list):
+        raise ValueError("inventaire LOCAL_INDEX invalide")
+    resultat = []
+    for s in index["shards"]:
+        if not isinstance(s, dict) or not isinstance(s.get("famille"), str):
+            raise ValueError("entrée LOCAL_INDEX invalide")
+        if s["famille"] in familles:
+            if not isinstance(s.get("shard"), str) or not s["shard"].strip():
+                raise ValueError("fragment LOCAL_INDEX sans chemin")
+            resultat.append(s)
+    return resultat
+
+
+def _bornes(s: dict[str, Any]) -> tuple[int | None, int | None]:
+    valeurs = [s.get("ts_min_ms"), s.get("ts_max_ms")]
+    if any(v is not None and (type(v) is not int or v < 0) for v in valeurs):
+        raise ValueError("bornes de fragment mal typées")
+    a, b = (v or None for v in valeurs)
+    if a is not None and b is not None and a > b:
+        raise ValueError("bornes de fragment inversées")
+    return a, b
 
 
 def fin_scellee_ms(root: Path) -> int:
-    """Le dernier instant de fills déjà SCELLÉ : au-delà, les fills sont encore dans les rubans de la collecte."""
-    return max((int(s.get("ts_max_ms") or 0) for s in _fragments(root) if s.get("famille") == "fills_forward"),
-               default=0)
+    """Le dernier instant annoncé sur un fragment forward scellé ; ne certifie pas la continuité."""
+    return max((_bornes(s)[1] or 0 for s in _fragments(root, ("fills_forward",))), default=0)
+
+
+def _records(root: Path, familles: tuple[str, ...], debut_ms: int, fin_ms: int):
+    from hl_observer.datasets.flux_compresse import ouvrir_lecture
+
+    for s in _fragments(root, familles):
+        a, b = _bornes(s)
+        if (b is not None and b < debut_ms) or (a is not None and a > fin_ms):
+            continue
+        p = root / s["shard"]
+        with ouvrir_lecture(p, "rb") as flux:
+            for n, brut in enumerate(flux, 1):
+                if not brut.strip():
+                    continue
+                try:
+                    r = json.loads(brut)
+                except ValueError as exc:
+                    raise ValueError(f"{p.name}:{n} : ligne JSON illisible") from exc
+                if not isinstance(r, dict):
+                    raise ValueError(f"{p.name}:{n} : ligne non objet")
+                yield r
+
+
+def _tid_valide(tid: object) -> bool:
+    return type(tid) is int and 0 <= tid < 2 ** 63
 
 
 def index_tids(root: Path, vaults: set[str], debut_ms: int, fin_ms: int) -> dict[str, Any]:
-    """{vault: tableau trié des tid au coffre dans [debut, fin]} — tableaux compacts, jamais un set Python géant."""
+    """Tableaux compacts des identifiants de fills déjà scellés dans la fenêtre."""
     import numpy as np
-    import sceller_coffre_local as S
-
-    from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
     par_vault: dict[str, list[int]] = {v: [] for v in vaults}
-    for s in _fragments(root):
-        if int(s.get("ts_max_ms") or 0) < debut_ms or int(s.get("ts_min_ms") or 0) > fin_ms:
+    for r in _records(root, FAMILLES_FILLS, debut_ms, fin_ms):
+        v = str(r.get("vault") or "").lower()
+        if v not in par_vault:
             continue
-        with ouvrir_lecture(root / s["shard"]) as flux:
-            for brut in flux:
-                try:
-                    r = S._charger_json(brut)
-                except (ValueError, UnicodeError):
-                    continue
-                v = str(r.get("vault") or "").lower()
-                ts, tid = r.get("ts_ms"), r.get("tid")
-                if v in par_vault and isinstance(ts, int) and debut_ms <= ts <= fin_ms and isinstance(tid, int):
-                    par_vault[v].append(tid)
+        ts, tid = r.get("ts_ms"), r.get("tid")
+        if type(ts) is not int or ts <= 0:
+            raise ValueError("fill scellé sans instant valide")
+        if debut_ms <= ts <= fin_ms:
+            if not _tid_valide(tid):
+                raise ValueError("fill scellé sans identifiant numérique valide")
+            par_vault[v].append(tid)
     return {v: np.unique(np.asarray(t, dtype=np.int64)) for v, t in par_vault.items()}
 
 
 def charger_etat(root: Path) -> dict[str, Any]:
     with contextlib.suppress(FileNotFoundError, ValueError):
-        return json.loads((root / ETAT).read_text(encoding="utf-8"))
+        etat = json.loads((root / ETAT).read_text(encoding="utf-8"))
+        if isinstance(etat, dict):
+            for cle in ("vaults", "ledger", "profond", "ledger_profond"):
+                if not isinstance(etat.get(cle), dict):
+                    etat[cle] = {}
+            return etat
     return {"vaults": {}}
+
+
+def _reprise(recu: object, debut: int, fin: int) -> int:
+    curseur = recu.get("verifie_jusqu_a_ms") if isinstance(recu, dict) else None
+    return curseur if type(curseur) is int and debut <= curseur <= fin else debut
 
 
 def sauver_etat(root: Path, etat: dict[str, Any]) -> None:
@@ -101,9 +154,19 @@ def sauver_etat(root: Path, etat: dict[str, Any]) -> None:
 
     chemin = root / ETAT
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = chemin.with_name(chemin.name + f".{os.getpid()}.tmp")
-    provisoire.write_text(json.dumps(etat, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    remplacement_patient.remplacer(provisoire, chemin)
+    provisoire = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=chemin.parent,
+                                         prefix=chemin.name + ".", suffix=".tmp", delete=False) as f:
+            provisoire = Path(f.name)
+            json.dump(etat, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        remplacement_patient.remplacer(provisoire, chemin)
+    finally:
+        if provisoire is not None:
+            with contextlib.suppress(OSError):
+                provisoire.unlink()
 
 
 def verifier_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int, *, tids: Any, poster: Callable,
@@ -114,28 +177,49 @@ def verifier_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int, *, tid
     from hl_observer.collection import vault_fills_backfill as VB
 
     bruts, info = BVF._paginer_en_avant(poster, vault, debut_ms, fin_ms, limiteur=limiteur, max_pages=max_pages)
-    lignes = [x for x in VB.parser_fills(bruts, vault=vault) if debut_ms <= int(x.get("ts_ms") or -1) <= fin_ms]
+    lignes, audit = VB.parser_fills_with_audit(bruts, vault=vault)
+    erreur = None
+    if audit["rejected_count"]:
+        erreur = "LIGNES_SOURCE_INVALIDES"
+    elif any(not debut_ms <= x["ts_ms"] <= fin_ms for x in lignes):
+        erreur = "FILL_HORS_FENETRE"
+    elif any(not _tid_valide(x.get("tid")) for x in lignes):
+        erreur = "IDENTIFIANT_SOURCE_INVALIDE"
+    uniques: dict[int, dict] = {}
+    if erreur is None:
+        for x in lignes:
+            tid = x["tid"]
+            precedent = uniques.get(tid)
+            if precedent is not None and precedent != x:
+                erreur = "FILL_SOURCE_CONTRADICTOIRE"
+                break
+            uniques[tid] = x
+    if erreur is not None:
+        return {"etat": "ECHEC", "motif": erreur, "source": len(lignes),
+                "deja_au_coffre": None, "manquants_ajoutes": 0,
+                "verifie_jusqu_a_ms": debut_ms, "pages": info["pages"]}
     connus = tids if tids is not None else np.asarray([], dtype=np.int64)
-    manquants = [x for x in lignes if isinstance(x.get("tid"), int) and not np.isin(x["tid"], connus)]
-    vus = {}
-    for x in manquants:                               # un même fill rendu deux fois (bord de page) : écrit une fois
-        vus.setdefault((x["tid"], x.get("ts_ms")), x)
-    manquants = list(vus.values())
+    presents = np.isin(list(uniques), connus)
+    manquants = [x for x, present in zip(uniques.values(), presents, strict=True) if not present]
     if manquants:
         (root / SORTIE).parent.mkdir(parents=True, exist_ok=True)
         with (root / SORTIE).open("a", encoding="utf-8") as sortie:
             for x in manquants:
                 sortie.write(json.dumps({**x, "source": SOURCE, "groupe": "RATTRAPAGE", "rattrapage_trou": True,
                                          "causal_forward_eligible": False, "backfill_recv_ms": now_ms},
-                                        ensure_ascii=False) + "\n")
+                                        ensure_ascii=False, allow_nan=False) + "\n")
+            sortie.flush()
+            os.fsync(sortie.fileno())
     etat = info["etat"]
+    if etat == "COMPLET" and len(uniques) >= VB.RETENTION_USERFILLS:
+        etat = "RETENTION_SOURCE_ATTEINTE"
     if etat == "COMPLET":
         jusqu_a = fin_ms
     elif etat == "QUOTA_EPUISE":
-        jusqu_a = int(info["curseur"])                # vu jusqu'au curseur : la suite au passage suivant
+        jusqu_a = _reprise({"verifie_jusqu_a_ms": info["curseur"]}, debut_ms, fin_ms - 1)                # vu jusqu'au curseur : la suite au passage suivant
     else:
         jusqu_a = debut_ms                            # panne ou page pleine d'un même instant : rien d'acquis
-    return {"etat": etat, "source": len(lignes), "deja_au_coffre": len(lignes) - len(manquants),
+    return {"etat": etat, "source": len(uniques), "deja_au_coffre": len(uniques) - len(manquants),
             "manquants_ajoutes": len(manquants), "verifie_jusqu_a_ms": jusqu_a, "pages": info["pages"]}
 
 
@@ -161,7 +245,7 @@ def executer(root: Path, *, budget_s: float, now_ms: int | None = None, poster: 
     plancher = now_ms - HORIZON_J * 86_400_000
     etat = charger_etat(root)
     curseurs = etat.setdefault("vaults", {})
-    debuts = {v: max(plancher, int(curseurs.get(v, {}).get("verifie_jusqu_a_ms", plancher))) for v in vaults}
+    debuts = {v: _reprise(curseurs.get(v), plancher, fin) for v in vaults}
     a_faire = sorted((v for v in vaults if debuts[v] < fin), key=lambda v: debuts[v])
     if not a_faire:
         journal("  [fills] tous les vaults suivis sont vérifiés jusqu'au dernier fill scellé")
@@ -213,13 +297,14 @@ def executer_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: int | No
     faits = etat.setdefault("profond", {})
 
     def depart(v: str) -> int | None:
-        precedent = faits.get(v, {}).get(cle)
-        if not precedent:
+        historique = faits.get(v)
+        precedent = historique.get(cle) if isinstance(historique, dict) else None
+        if not isinstance(precedent, dict):
             return debut
-        if precedent.get("etat") == "COMPLET":
+        if precedent.get("etat") == "COMPLET" and _reprise(precedent, debut, fin) == fin:
             return None
         if precedent.get("etat") == "QUOTA_EPUISE":
-            return max(debut, int(precedent.get("verifie_jusqu_a_ms") or debut))
+            return _reprise(precedent, debut, fin)
         return debut
 
     a_faire = [(v, d) for v in vaults if (d := depart(v)) is not None and d < fin]
@@ -235,7 +320,9 @@ def executer_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: int | No
             break
         r = verifier_un_vault(root, v, d, fin, tids=tids.get(v), poster=poster, limiteur=limiteur, now_ms=now_ms,
                               max_pages=max_pages)
-        faits.setdefault(v, {})[cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
+        if not isinstance(faits.get(v), dict):
+            faits[v] = {}
+        faits[v][cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
                                         "source": r["source"], "manquants_ajoutes": r["manquants_ajoutes"],
                                         "pages": r["pages"], "ms": now_ms}
         bilan[v] = r
@@ -248,31 +335,22 @@ def executer_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: int | No
 # ----------------------------------------------------------------------------- mouvements de fonds (vault_ledger)
 
 def _cle_ledger(r: dict[str, Any]) -> tuple[str, int, str]:
-    return (str(r.get("hash") or ""), int(r.get("ts_ms") or 0), str(r.get("type") or ""))
+    h, t, typ = r.get("hash"), r.get("ts_ms"), r.get("type")
+    if not isinstance(h, str) or not h.strip() or type(t) is not int or t <= 0 \
+            or not isinstance(typ, str) or not typ.strip():
+        raise ValueError("mouvement sans identité valide")
+    return h, t, typ
 
 
 def index_ledger(root: Path, vaults: set[str], debut_ms: int, fin_ms: int) -> dict[str, set]:
-    """{vault: {(hash, instant, type)}} des mouvements DÉJÀ au coffre (famille peu volumineuse : un set suffit)."""
-    import sceller_coffre_local as S
-
-    from hl_observer.datasets.flux_compresse import ouvrir_lecture
-
-    index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    """{vault: {(hash, instant, type)}} des mouvements scellés dans l'intervalle."""
     connus: dict[str, set] = {v: set() for v in vaults}
-    for s in index.get("shards", []):
-        if s.get("famille") != "vault_ledger":
-            continue
-        if int(s.get("ts_max_ms") or 0) < debut_ms or int(s.get("ts_min_ms") or 0) > fin_ms:
-            continue
-        with ouvrir_lecture(root / s["shard"]) as flux:
-            for brut in flux:
-                try:
-                    r = S._charger_json(brut)
-                except (ValueError, UnicodeError):
-                    continue
-                v = str(r.get("vault") or "").lower()
-                if v in connus:
-                    connus[v].add(_cle_ledger(r))
+    for r in _records(root, ("vault_ledger",), debut_ms, fin_ms):
+        v = str(r.get("vault") or "").lower()
+        if v in connus:
+            cle = _cle_ledger(r)
+            if debut_ms <= cle[1] <= fin_ms:
+                connus[v].add(cle)
     return connus
 
 
@@ -287,7 +365,7 @@ def verifier_ledger_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int,
     from hl_observer.collection import vault_ledger as VL
 
     a_faire = list(reversed(VB.plan_de_requetes(debut_ms, fin_ms, fenetre_ms=24 * VB.MS_PAR_HEURE)))
-    lignes: list[dict[str, Any]] = []
+    vus: dict[tuple, dict[str, Any]] = {}
     premier_echec: int | None = None
     while a_faire:
         a, b = a_faire.pop()
@@ -295,16 +373,28 @@ def verifier_ledger_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int,
         CF.prendre_la_pause(limiteur)
         try:
             brut = poster(vault, a, b)
-            if isinstance(brut, list) and len(brut) >= BVF.CAP_LEDGER and b - a > 60_000:
-                milieu = (a + b) // 2                 # réponse pleine : peut-être tronquée, on redemande plus fin
+            if not isinstance(brut, list):
+                raise ValueError("réponse ledger non liste")
+            if len(brut) >= BVF.CAP_LEDGER:
+                if b - a <= 60_000:
+                    raise ValueError("réponse ledger encore pleine à la limite du découpage")
+                milieu = (a + b) // 2
                 a_faire.extend([(milieu + 1, b), (a, milieu)])
                 continue
-            lignes.extend(x for x in VL.parser_ledger(brut, vault=vault) if debut_ms <= int(x.get("ts_ms") or -1) <= b)
+            if any(not isinstance(x, dict) or type(x.get("time")) is not int
+                   or not a <= x["time"] <= b for x in brut):
+                raise ValueError("mouvement ledger hors fenêtre ou illisible")
+            page: dict[tuple, dict] = {}
+            for x in VL.parser_ledger(brut, vault=vault):
+                cle = _cle_ledger(x)
+                precedent = page.get(cle)
+                if precedent is not None and precedent != x:
+                    raise ValueError("mouvements ledger contradictoires")
+                page[cle] = x
+            vus.update(page)
         except (OSError, ValueError, TypeError, TimeoutError):
-            premier_echec = a if premier_echec is None else min(premier_echec, a)
-    vus: dict[tuple, dict[str, Any]] = {}
-    for x in lignes:
-        vus.setdefault(_cle_ledger(x), x)
+            premier_echec = a
+            break
     manquants = [x for k, x in vus.items() if k not in connus and (premier_echec is None or k[1] < premier_echec)]
     if manquants:
         (root / SORTIE_LEDGER).parent.mkdir(parents=True, exist_ok=True)
@@ -312,7 +402,9 @@ def verifier_ledger_un_vault(root: Path, vault: str, debut_ms: int, fin_ms: int,
             for x in manquants:
                 sortie.write(json.dumps({**x, "source": SOURCE, "rattrapage_trou": True,
                                          "causal_forward_eligible": False, "backfill_recv_ms": now_ms},
-                                        ensure_ascii=False) + "\n")
+                                        ensure_ascii=False, allow_nan=False) + "\n")
+            sortie.flush()
+            os.fsync(sortie.fileno())
     return {"etat": "COMPLET" if premier_echec is None else "ECHEC_PARTIEL", "source": len(vus),
             "deja_au_coffre": len(vus) - len(manquants) if premier_echec is None else None,
             "manquants_ajoutes": len(manquants),
@@ -334,7 +426,7 @@ def executer_ledger(root: Path, *, budget_s: float, now_ms: int | None = None, p
     plancher = now_ms - HORIZON_J * 86_400_000
     etat = charger_etat(root)
     curseurs = etat.setdefault("ledger", {})
-    debuts = {v: max(plancher, int(curseurs.get(v, {}).get("verifie_jusqu_a_ms", plancher))) for v in vaults}
+    debuts = {v: _reprise(curseurs.get(v), plancher, fin) for v in vaults}
     a_faire = sorted((v for v in vaults if debuts[v] < fin), key=lambda v: debuts[v])
     if not a_faire:
         return {}
@@ -384,12 +476,13 @@ def executer_ledger_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: i
     faits = etat.setdefault("ledger_profond", {})
 
     def depart(v: str) -> int | None:
-        precedent = faits.get(v, {}).get(cle)
-        if not precedent:
+        historique = faits.get(v)
+        precedent = historique.get(cle) if isinstance(historique, dict) else None
+        if not isinstance(precedent, dict):
             return debut
-        if precedent.get("etat") == "COMPLET":
+        if precedent.get("etat") == "COMPLET" and _reprise(precedent, debut, fin) == fin:
             return None
-        return max(debut, int(precedent.get("verifie_jusqu_a_ms") or debut))
+        return _reprise(precedent, debut, fin)
 
     a_faire = [(v, d) for v in vaults if (d := depart(v)) is not None and d < fin]
     if not a_faire:
@@ -404,7 +497,9 @@ def executer_ledger_profond(root: Path, *, debut_ms: int, fin_ms: int, now_ms: i
             break
         r = verifier_ledger_un_vault(root, v, d, fin, connus=connus.get(v, set()), poster=poster, limiteur=limiteur,
                                      now_ms=now_ms)
-        faits.setdefault(v, {})[cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
+        if not isinstance(faits.get(v), dict):
+            faits[v] = {}
+        faits[v][cle] = {"etat": r["etat"], "verifie_jusqu_a_ms": max(d, r["verifie_jusqu_a_ms"]),
                                         "source": r["source"], "manquants_ajoutes": r["manquants_ajoutes"],
                                         "ms": now_ms}
         bilan[v] = r

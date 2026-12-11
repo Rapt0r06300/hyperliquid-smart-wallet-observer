@@ -123,6 +123,27 @@ class RegistreCandidatsLive:
                     payload = {key: record[key] for key in (
                         "candidate_id", "sequence", "event_id", "kind", "net_bps", "previous_sha256"
                     )}
+                    for optional_key in ("portfolio_decision", "portfolio_reason", "signal_id",
+                                         "fee_evidence_status", "economic_proof_admissible"):
+                        if optional_key in record:
+                            payload[optional_key] = record[optional_key]
+                    decision = record.get("portfolio_decision")
+                    if decision is not None and decision not in {
+                        "ADMITTED", "ALREADY_ADMITTED", "REFUSED", "UNMEASURABLE"
+                    }:
+                        raise ValueError("IDENTITY_PORTFOLIO_DECISION_INVALID")
+                    if record.get("signal_id") is not None:
+                        signal_id = record["signal_id"]
+                        if (not isinstance(signal_id, str) or len(signal_id) != 64
+                                or any(character not in "0123456789abcdef" for character in signal_id.lower())):
+                            raise ValueError("IDENTITY_SIGNAL_ID_INVALID")
+                    fee_status = record.get("fee_evidence_status")
+                    if fee_status is not None and (not isinstance(fee_status, str) or not fee_status.strip()
+                                                    or len(fee_status) > 80):
+                        raise ValueError("IDENTITY_FEE_EVIDENCE_STATUS_INVALID")
+                    proof_admissible = record.get("economic_proof_admissible")
+                    if proof_admissible is not None and type(proof_admissible) is not bool:
+                        raise ValueError("IDENTITY_ECONOMIC_PROOF_FLAG_INVALID")
                     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                                            allow_nan=False)
                     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -162,6 +183,10 @@ class RegistreCandidatsLive:
                 "net_bps": item.get("net_bps"),
                 "previous_sha256": previous,
             }
+            for optional_key in ("portfolio_decision", "portfolio_reason", "signal_id",
+                                 "fee_evidence_status", "economic_proof_admissible"):
+                if optional_key in item:
+                    payload[optional_key] = item[optional_key]
             canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                                    allow_nan=False)
             digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -327,8 +352,15 @@ class RegistreCandidatsLive:
             return []
         return filtrer_apres_freeze(episodes, c["freeze_exchange_ts"])
 
+    def identites_deja_vues(self, candidate_id: str) -> set[str]:
+        """Return the durable deduplication set, not the bounded display-only `vus` ring."""
+        if not self.identity_journal_valid:
+            raise RuntimeError("IDENTITY_JOURNAL_UNVERIFIABLE")
+        return set(self._identity_seen.get(candidate_id, set()))
+
     def suivre(self, candidate_id: str, *, paires=None, nets_live=None, last_event_id=None,
-               maintenant_ms=None, cap_vus: int = 5000) -> dict | None:
+               maintenant_ms=None, cap_vus: int = 5000, decisions: dict | None = None,
+               require_decision: bool = False) -> dict | None:
         """Accumulate only episode IDs proven new by the durable identity journal.
 
         `vus` is only a bounded display ring; it is never the deduplication authority. Unidentified `nets_live`
@@ -346,6 +378,7 @@ class RegistreCandidatsLive:
 
         nouveaux = []
         en_attente = set()
+        decisions = decisions if isinstance(decisions, dict) else {}
         if paires is not None:
             for pair in paires:
                 try:
@@ -354,13 +387,36 @@ class RegistreCandidatsLive:
                     continue
                 if not isinstance(event_id, str) or not event_id:
                     continue
+                decision = decisions.get(event_id)
+                if require_decision and not isinstance(decision, dict):
+                    continue
                 if (event_id in self._identity_seen.get(candidate_id, set())
                         or event_id in en_attente):
                     continue
                 if isinstance(net, bool) or not isinstance(net, (int, float)) or not math.isfinite(float(net)):
                     continue
-                nouveaux.append({"candidate_id": candidate_id, "event_id": event_id,
-                                 "kind": "LIVE_EPISODE", "net_bps": float(net)})
+                record = {"candidate_id": candidate_id, "event_id": event_id,
+                          "kind": "LIVE_EPISODE", "net_bps": float(net)}
+                if isinstance(decision, dict):
+                    status = decision.get("status")
+                    reason = decision.get("reason")
+                    signal_id = decision.get("signal_id")
+                    fee_status = decision.get("fee_evidence_status")
+                    economic_proof_admissible = decision.get("economic_proof_admissible")
+                    if status not in {"ADMITTED", "ALREADY_ADMITTED", "REFUSED", "UNMEASURABLE"}:
+                        if require_decision:
+                            continue
+                    else:
+                        record["portfolio_decision"] = status
+                        if isinstance(reason, str) and reason:
+                            record["portfolio_reason"] = reason[:160]
+                        if signal_id is not None:
+                            record["signal_id"] = signal_id
+                        if isinstance(fee_status, str) and fee_status:
+                            record["fee_evidence_status"] = fee_status[:80]
+                        if type(economic_proof_admissible) is bool:
+                            record["economic_proof_admissible"] = economic_proof_admissible
+                nouveaux.append(record)
                 en_attente.add(event_id)
 
         dernier_nouveau = None

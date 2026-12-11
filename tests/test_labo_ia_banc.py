@@ -79,6 +79,18 @@ def test_le_resume_d_une_facon_de_questionner_fait_la_moyenne_de_ses_appels() ->
     assert banc.resumer([]) == {"appels": 0}
 
 
+def test_le_resume_borne_les_taux_et_signale_les_propositions_hors_quota() -> None:
+    resume = banc.resumer([{
+        "valides": 2, "distinctes": 2, "demandees": 1, "rendues": 2,
+        "meilleur_groupe": 1.0, "hors_muets": 1.0, "variete": 1.0,
+        "chemin": 1.0, "duree_s": 1.0, "reponse_forme_valide": True,
+    }])
+
+    assert resume["valides"] == 1.0
+    assert resume["distinctes"] == 1.0
+    assert resume["hors_quota"] == 1
+
+
 def test_la_note_d_ensemble_exige_des_propositions_valides_et_distinctes_avant_tout() -> None:
     bon = {"appels": 3, "valides": 1.0, "distinctes": 0.9, "meilleur_groupe": 0.9, "hors_muets": 1.0, "variete": 0.6, "chemin": 0.7, "muets": 0}
     recopie = {**bon, "distinctes": 0.3, "variete": 0.1, "chemin": 1.0}
@@ -95,7 +107,10 @@ def test_une_facon_n_est_adoptee_que_si_elle_bat_nettement_celle_en_service() ->
     autre = {"style": "voisinage", "temperature": 0.3, "reflexion": True}
 
     def resultat(reglage: dict, note: float) -> dict:
-        return {"variante": {"nom": reglage["style"], **reglage}, "note": note}
+        resume = {"appels": 3, "appels_mesurables": 3, "valides": note, "distinctes": 1.0,
+                  "meilleur_groupe": 1.0, "hors_muets": 1.0, "variete": 1.0, "chemin": 1.0, "muets": 0}
+        return {"variante": {"nom": reglage["style"], **reglage}, "resume": resume,
+                "note": banc.note_d_ensemble(resume)}
 
     nettement = [resultat(autre, 0.70), resultat(service, 0.60)]
     assert banc.facon_a_adopter(nettement, service) == autre
@@ -104,6 +119,72 @@ def test_une_facon_n_est_adoptee_que_si_elle_bat_nettement_celle_en_service() ->
     assert banc.facon_a_adopter([resultat(service, 0.60), resultat(autre, 0.20)], service) is None, "celle en service reste la meilleure"
     assert banc.facon_a_adopter([resultat(autre, 0.70)], service) is None, "celle en service n'a pas ete mesuree : pas de comparaison"
     assert banc.facon_a_adopter([], service) is None
+
+
+@pytest.mark.parametrize("bad_note", [float("inf"), float("nan"), -0.01, 1.01])
+def test_une_note_invalide_ne_peut_pas_promouvoir_une_variante(bad_note: float) -> None:
+    service = {"style": "actuel", "temperature": 0.7, "reflexion": True}
+    autre = {"style": "voisinage", "temperature": 0.3, "reflexion": True}
+    resume = {"appels": 3, "appels_mesurables": 3, "valides": 1.0, "distinctes": 1.0,
+              "meilleur_groupe": 1.0, "hors_muets": 1.0, "variete": 1.0, "chemin": 1.0, "muets": 0}
+    service_result = {"variante": service, "resume": resume, "note": banc.note_d_ensemble(resume)}
+    bad_result = {"variante": autre, "resume": resume, "note": bad_note}
+
+    assert banc.facon_a_adopter([service_result, bad_result], service) is None
+
+
+def test_une_note_sans_recu_reproductible_ou_reference_mesuree_ne_peut_pas_etre_adoptee() -> None:
+    service = {"style": "actuel", "temperature": 0.7, "reflexion": True}
+    autre = {"style": "voisinage", "temperature": 0.3, "reflexion": True}
+    resume = {"appels": 3, "appels_mesurables": 3, "valides": 1.0, "distinctes": 1.0,
+              "meilleur_groupe": 1.0, "hors_muets": 1.0, "variete": 1.0, "chemin": 1.0, "muets": 0}
+    actual = {"variante": service, "resume": resume, "note": banc.note_d_ensemble(resume)}
+    non_reproductible = {"variante": autre, "resume": resume, "note": 0.9}
+
+    assert banc.facon_a_adopter([actual, non_reproductible], service) is None
+    assert banc.facon_a_adopter([non_reproductible], service) is None
+
+
+def test_un_classement_n_invente_pas_de_meilleure_variante_sur_des_scores_nuls_ex_aequo() -> None:
+    variantes = [
+        {"variante": {"style": style, "temperature": 0.3, "reflexion": True},
+         "resume": {"appels": 3, "appels_mesurables": 3, "valides": 0.0, "distinctes": 0.0,
+                    "meilleur_groupe": None, "hors_muets": None, "variete": None,
+                    "chemin": None, "muets": 3},
+         "note": 0.0}
+        for style in ("actuel", "voisinage")
+    ]
+
+    assert banc._interpreter_classement(variantes)["statut"] == "NO_DISCRIMINATING_SCORE"
+
+
+@pytest.mark.parametrize("response", [None, 42, {"propositions": 42}, {"propositions": {"x": 1}}])
+def test_reponse_mal_formee_est_rejetee_sans_exception(response) -> None:
+    import labo_cerveau
+
+    valid, rejected, returned, shape_ok = banc._propositions_reponse(response, ["duree"], DOMAINES, labo_cerveau)
+
+    assert valid == []
+    assert rejected == 0
+    assert returned == 0
+    assert shape_ok is False
+
+
+def test_reponse_valide_sans_proposition_est_un_zero_mesure_pas_une_absence_de_donnees() -> None:
+    import labo_cerveau
+
+    valid, rejected, returned, shape_ok = banc._propositions_reponse(
+        {"propositions": []}, ["duree"], DOMAINES, labo_cerveau
+    )
+    resume = banc.resumer([{
+        "demandees": 1, "valides": len(valid), "distinctes": len(valid),
+        "reponse_forme_valide": shape_ok, "meilleur_groupe": None, "hors_muets": None,
+        "variete": None, "chemin": None, "duree_s": 0.1,
+    }])
+
+    assert valid == [] and rejected == 0 and returned == 0 and shape_ok
+    assert resume["appels_mesurables"] == 1
+    assert banc.note_d_ensemble(resume) == 0.0
 
 
 def test_la_facon_en_service_est_toujours_mesuree_dans_le_banc() -> None:
@@ -162,6 +243,19 @@ def test_le_banc_mesure_le_modele_et_le_contexte_choisis_par_le_runtime(tmp_path
     monkeypatch.setattr(apprenant, "profil_des_reglages", lambda *_args, **_kwargs: PROFIL)
     monkeypatch.setattr(ia, "place_suffisante", lambda: (True, ""))
     monkeypatch.setattr(ia, "meilleur_modele", lambda: "qwen3:14b")
+    monkeypatch.setattr(cerveau.juge, "indices_choisis", lambda _espace: set())
+    monkeypatch.setattr(cerveau, "lire_le_registre", lambda _espace: [])
+    monkeypatch.setattr(cerveau, "reglages_geles", lambda _root: [])
+    monkeypatch.setattr(cerveau, "voisins_des_gels", lambda *_args: [])
+
+    def composer(**kwargs):
+        assert kwargs["taille"] == 64
+        assert kwargs["propositions_ia"]
+        assert all(proposition["duree"] == 120 for proposition in kwargs["propositions_ia"])
+        return {"parts": {"ia": 1}, "ia": {"proposees": len(kwargs["propositions_ia"]),
+                                                "retenues": int(bool(kwargs["propositions_ia"]))}}
+
+    monkeypatch.setattr(cerveau, "composer_le_lot", composer)
 
     @contextlib.contextmanager
     def serveur(**_kwargs):
@@ -171,18 +265,102 @@ def test_le_banc_mesure_le_modele_et_le_contexte_choisis_par_le_runtime(tmp_path
 
     def demander(*_args, **kwargs):
         appels.append(kwargs)
-        return {"propositions": [{"duree": 120}], "idee": "hypothèse de test"}
+        if len(appels) == 1:
+            return 42  # un appel de forme invalide ne doit pas arrêter les suivants
+        if len(appels) == 2:
+            raise RuntimeError("réponse IA simulée absente")
+        return {"propositions": [{"duree": 120}, {"duree": 900}], "idee": "hypothèse de test"}
 
     monkeypatch.setattr(ia, "demander", demander)
     monkeypatch.setattr(cerveau.textes, "consigne_pour_l_ia", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(cerveau.textes, "schema_des_propositions", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(cerveau, "propositions_valides", lambda reponse, *_args: (reponse["propositions"], 0))
 
     assert banc.main(["--mesurer", "--root", str(racine), "--combien", "1"]) == 0
     assert appels
+    assert len(appels) == len(banc.VARIANTES) * len(banc.GRAINES)
     assert all(appel.get("modele") == "qwen3:14b" for appel in appels)
     assert all(appel.get("contexte") == ia.contexte_pour("qwen3:14b") for appel in appels)
     rapports = list((racine / banc.SORTIE).glob("BANC_*.json"))
     assert len(rapports) == 1
     recu = json.loads(rapports[0].read_text(encoding="utf-8"))
     assert recu["modele"] == "qwen3:14b" and recu["contexte"] == ia.contexte_pour("qwen3:14b")
+    assert recu["statut"] == "MEASURED"
+    en_service = next(r for r in recu["resultats"] if r["variante"]["style"] == "actuel")
+    assert any(appel["erreur_forme"] == "int" for resultat in recu["resultats"] for appel in resultat["appels"])
+    assert any(appel["erreur_appel"] and "RuntimeError" in appel["erreur_appel"]
+               for resultat in recu["resultats"] for appel in resultat["appels"])
+    assert en_service["selection"]["retenues_dans_le_lot"] == 1
+    assert en_service["selection"]["propositions_conformes_domaine"] == 2
+    assert en_service["selection"]["gardees_par_le_garde"] == 1
+    assert en_service["selection"]["rejetees_par_le_garde"] == 1
+
+
+def test_aucun_reglage_testable_ne_demarre_pas_l_ia_et_est_classe_non_applicable(tmp_path: Path, monkeypatch) -> None:
+    import labo_cerveau as cerveau
+    import labo_ia_locale as ia
+
+    etat = tmp_path / "runtime" / "labo_autonome" / "ETAT.json"
+    etat.parent.mkdir(parents=True)
+    etat.write_text(json.dumps({"exploration": {"espace": str(tmp_path / "espace")}}), encoding="utf-8")
+    campagne = tmp_path / "campagne"
+    campagne.mkdir()
+    monkeypatch.setattr(cerveau, "moteur_du_labo", lambda: ({"duree": (30, 60)}, lambda _i: None))
+    monkeypatch.setattr(cerveau.juge, "campagne_de", lambda *_args: campagne)
+    monkeypatch.setattr(cerveau, "lire_la_campagne", lambda _path: [])
+    monkeypatch.setattr(cerveau, "_lecons", lambda *_args: ({}, []))
+    monkeypatch.setattr(cerveau, "noms_pour_l_ia", lambda *_args: [])
+    monkeypatch.setattr(ia, "place_suffisante", lambda: (_ for _ in ()).throw(AssertionError("IA should not start")))
+
+    assert banc.main(["--mesurer", "--root", str(tmp_path)]) == 3
+
+    rapports = list((tmp_path / banc.SORTIE).glob("BANC_*.json"))
+    assert len(rapports) == 1
+    recu = json.loads(rapports[0].read_text(encoding="utf-8"))
+    assert recu["statut"] == "NOT_APPLICABLE_NO_TESTABLE_AXES"
+    assert recu["resultats"] == []
+
+
+def test_aucune_reponse_valide_ne_produit_pas_de_classement_ni_de_note_zero(tmp_path: Path, monkeypatch) -> None:
+    import contextlib
+    import labo_cerveau as cerveau
+    import labo_ia_locale as ia
+    from hl_observer.backtesting import copy_vault_labo_apprenant as apprenant
+
+    etat = tmp_path / "runtime" / "labo_autonome" / "ETAT.json"
+    etat.parent.mkdir(parents=True)
+    etat.write_text(json.dumps({"exploration": {"espace": str(tmp_path / "espace")}}), encoding="utf-8")
+    campagne = tmp_path / "campagne"
+    campagne.mkdir()
+    monkeypatch.setattr(cerveau, "moteur_du_labo", lambda: (DOMAINES, lambda _i: None))
+    monkeypatch.setattr(cerveau.juge, "campagne_de", lambda *_args: campagne)
+    monkeypatch.setattr(cerveau, "lire_la_campagne", lambda _path: [])
+    monkeypatch.setattr(cerveau, "_lecons", lambda *_args: (LECONS, ["duree"]))
+    monkeypatch.setattr(cerveau, "noms_pour_l_ia", lambda *_args: ["duree"])
+    monkeypatch.setattr(cerveau, "meilleurs_essais", lambda *_args: [])
+    monkeypatch.setattr(cerveau, "domaines_utiles", lambda domaines: domaines)
+    monkeypatch.setattr(cerveau, "campagnes_du_passe", lambda *_args: [])
+    monkeypatch.setattr(apprenant, "profil_des_reglages", lambda *_args, **_kwargs: PROFIL)
+    monkeypatch.setattr(cerveau.juge, "indices_choisis", lambda _espace: set())
+    monkeypatch.setattr(cerveau, "lire_le_registre", lambda _espace: [])
+    monkeypatch.setattr(cerveau, "reglages_geles", lambda _root: [])
+    monkeypatch.setattr(cerveau, "voisins_des_gels", lambda *_args: [])
+    monkeypatch.setattr(ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(ia, "meilleur_modele", lambda: "qwen3:8b")
+    monkeypatch.setattr(ia, "contexte_pour", lambda _model: 8192)
+
+    @contextlib.contextmanager
+    def serveur():
+        yield True
+
+    monkeypatch.setattr(ia, "serveur_a_la_demande", serveur)
+    monkeypatch.setattr(ia, "demander", lambda *_args, **_kwargs: {"propositions": 42})
+    monkeypatch.setattr(cerveau.textes, "consigne_pour_l_ia", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(cerveau.textes, "schema_des_propositions", lambda *_args, **_kwargs: {})
+
+    assert banc.main(["--mesurer", "--root", str(tmp_path), "--combien", "1"]) == 3
+
+    rapports = list((tmp_path / banc.SORTIE).glob("BANC_*.json"))
+    assert len(rapports) == 1
+    recu = json.loads(rapports[0].read_text(encoding="utf-8"))
+    assert recu["statut"] == "UNMEASURABLE_NO_VALID_RESPONSES"
+    assert all(result["note"] is None for result in recu["resultats"])

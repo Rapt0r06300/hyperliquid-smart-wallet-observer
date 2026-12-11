@@ -29,7 +29,8 @@ import json
 import os
 import sys
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import TimeoutError as AttenteFuture
 from pathlib import Path
 from typing import Any
 
@@ -170,12 +171,37 @@ def fragments_du_coffre(root: Path) -> list[tuple[Path, str]]:
     return sortie
 
 
+def _activite_processus() -> tuple[int, int, int] | None:
+    """Instantane OS des enfants, distinct du nombre de fragments verifies."""
+    try:
+        import psutil
+        enfants = psutil.Process().children(recursive=True)
+    except (ImportError, OSError):
+        return None
+    except Exception:  # instrumentation uniquement
+        return None
+    nombre = octets = cpu_ms = 0
+    for enfant in enfants:
+        try:
+            io, cpu = enfant.io_counters(), enfant.cpu_times()
+        except (psutil.Error, OSError):
+            continue
+        nombre += 1
+        octets += max(0, io.read_bytes)
+        cpu_ms += int((cpu.user + cpu.system) * 1000)
+    return nombre, octets, cpu_ms
+
+
 def construire(root: Path, *, familles: set[str] | None = None, travailleurs: int = 0,
-               journal=print, cache: Path | None = None, budget_s: float | None = None) -> dict[str, Any]:
+               journal=print, cache: Path | None = None, budget_s: float | None = None,
+               progression_callback: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """Lit (ou reprend du cache) chaque fragment, puis assemble la carte famille par famille et coin par coin.
 
     ``budget_s`` : au-delà, plus aucun fragment n'est lu ; la carte le DIT (`familles_incompletes`) et aucune de ces
     familles n'est rebouchée — un fragment non lu ferait croire à de faux trous. La lecture reprend au passage suivant."""
+    debut_global = time.monotonic()
+    if progression_callback is not None:
+        progression_callback({"stage": "CHARGEMENT_INDEX_TROUS"})
     fragments = [(p, f) for p, f in fragments_du_coffre(root) if not familles or f in familles]
     chemin_cache = Path(cache) if cache is not None else root / CACHE
     deja = _lire_cache(chemin_cache)
@@ -198,10 +224,45 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
     journal(f"  [carte] {len(fragments):,} fragments ; {len(resultats):,} déjà connus, {len(a_lire):,} à lire"
             f"{f', {sum(absents.values())} absents du disque' if absents else ''}".replace(",", " "))
     debut = time.monotonic()
+    cache_initial = len(resultats)
+    traites = lignes_lues = 0
+    dernier_message = 0.0
+
+    def publier(stage: str, *, fichier: Path | None = None, famille: str | None = None,
+                futurs_termines: int | None = None, force: bool = False) -> None:
+        nonlocal dernier_message
+        if progression_callback is None:
+            return
+        maintenant = time.monotonic()
+        if not force and maintenant - dernier_message < 3.0:
+            return
+        dernier_message = maintenant
+        etat = dict(stage=stage, fragments_total=len(fragments), fragments_cache=cache_initial,
+                    fragments_a_lire=len(a_lire), fragments_traites=traites,
+                    fragments_absents=sum(absents.values()), fragments_illisibles=sum(illisibles.values()),
+                    lignes_lues=lignes_lues, ecoule_s=int(maintenant-debut_global))
+        if fichier is not None:
+            etat.update(fragment_courant=fichier.name, famille_courante=famille)
+        if futurs_termines is not None:
+            etat["fragments_workers_termines"] = futurs_termines
+        activite = _activite_processus() if futurs_termines is not None else None
+        if activite is not None:
+            etat.update(workers_observes=activite[0], workers_octets_lus=activite[1], workers_cpu_ms=activite[2])
+        progression_callback(etat)
+        detail = f" | attente : {famille}/{fichier.name}" if fichier is not None else ""
+        workers = f" | {futurs_termines} analyses rendues par les processus" if futurs_termines is not None else ""
+        if activite is not None and activite[0]:
+            workers += f" | {activite[0]} processus, {activite[1]/1024**2:.1f} Mio lus selon l'OS"
+        journal(f"  [carte] {stage} : {traites}/{len(a_lire)} traites, {cache_initial} en cache, "
+                f"{lignes_lues} lignes lues | {etat['ecoule_s']} s{workers}{detail}")
+
+    publier("LECTURE_FRAGMENTS_TROUS", force=True)
     non_lus: dict[str, int] = {}
     chemin_cache.parent.mkdir(parents=True, exist_ok=True)
     with chemin_cache.open("a", encoding="utf-8") as sortie_cache:
         def garder(cle: str, r: dict[str, Any]) -> None:
+            nonlocal lignes_lues
+            lignes_lues += r["lignes"]
             resultats.append(r)
             sortie_cache.write(json.dumps({"cle": cle, "resultat": r}, separators=(",", ":")) + "\n")
             sortie_cache.flush()
@@ -219,17 +280,32 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
             if pool is not None:
                 futurs = [(cle, f, pool.submit(analyser_fragment, (str(c), f))) for c, f, cle in a_lire]
                 for i, (cle, _f, futur) in enumerate(futurs, 1):
+                    chemin = a_lire[i-1][0]
                     if budget_s is not None and time.monotonic() - debut >= budget_s:
                         for _k, f_reste, futur_reste in futurs[i - 1:]:
                             futur_reste.cancel()
                             non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
                         break
                     try:
-                        resultat = futur.result()
+                        if progression_callback is None:
+                            resultat = futur.result()
+                        else:
+                            while True:
+                                try:
+                                    resultat = futur.result(timeout=3.0)
+                                    break
+                                except AttenteFuture:
+                                    if futur.done():
+                                        resultat = futur.result()
+                                        break
+                                    publier("LECTURE_FRAGMENTS_TROUS", fichier=chemin, famille=_f,
+                                            futurs_termines=sum(f.done() for _, _, f in futurs), force=True)
                     except (OSError, EOFError, ValueError):
                         illisibles[_f] = illisibles.get(_f, 0) + 1
                     else:
                         garder(cle, resultat)
+                    traites = i
+                    publier("LECTURE_FRAGMENTS_TROUS", fichier=chemin, famille=_f)
                     if i % 200 == 0 or i == len(futurs):
                         journal(f"  [carte] {i:,}/{len(futurs):,} fragments lus ({time.monotonic() - debut:.0f} s)"
                                 .replace(",", " "))
@@ -240,11 +316,14 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
                             non_lus[f_reste] = non_lus.get(f_reste, 0) + 1
                         break
                     try:
+                        publier("LECTURE_FRAGMENTS_TROUS", fichier=c, famille=f)
                         resultat = analyser_fragment((str(c), f))
                     except (OSError, EOFError, ValueError):
                         illisibles[f] = illisibles.get(f, 0) + 1
                     else:
                         garder(cle, resultat)
+                    traites = i
+                    publier("LECTURE_FRAGMENTS_TROUS")
                     if i % 200 == 0 or i == len(a_lire):
                         journal(f"  [carte] {i:,}/{len(a_lire):,} fragments lus ({time.monotonic() - debut:.0f} s)"
                                 .replace(",", " "))
@@ -255,6 +334,7 @@ def construire(root: Path, *, familles: set[str] | None = None, travailleurs: in
         journal(f"  [carte] budget atteint : {sum(non_lus.values()):,} fragments à lire au passage suivant "
                 f"({', '.join(sorted(non_lus))} : familles INCOMPLÈTES, jamais rebouchées sur une carte partielle)"
                 .replace(",", " "))
+    publier("ASSEMBLAGE_CARTE_TROUS", force=True)
     carte = assembler(resultats)
     lignes_invalides: dict[str, int] = {}
     for r in resultats:

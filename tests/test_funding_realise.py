@@ -142,11 +142,62 @@ def test_une_frontiere_de_reglement_exacte_est_refusee_comme_ambigue() -> None:
     """Un timestamp de fill exactement à l'heure de règlement ne prouve pas l'ordre causal."""
     pile_a_l_entree = fr.funding_du_trade(_trade(3_600_000, 7_000_000), TAUX, couverture_ms=COUVERTURE)
     assert pile_a_l_entree["status"] == "UNMEASURABLE"
-    assert pile_a_l_entree["reason"] == "FUNDING_BOUNDARY_UNPRICED"
+    assert pile_a_l_entree["reason"] == "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS"
 
     pile_a_la_sortie = fr.funding_du_trade(_trade(3_000_000, 3_600_000), TAUX, couverture_ms=COUVERTURE)
     assert pile_a_la_sortie["status"] == "UNMEASURABLE"
-    assert pile_a_la_sortie["reason"] == "FUNDING_BOUNDARY_UNPRICED"
+    assert pile_a_la_sortie["reason"] == "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS"
+
+
+def test_un_episode_sans_reglement_reste_un_zero_mesure_meme_hors_couverture() -> None:
+    measured = fr.funding_du_trade(
+        _trade(100, 200), {}, couverture_ms=(1_000, 2_000)
+    )
+
+    assert measured["status"] == "MEASURED"
+    assert measured["settlement_crossing_count"] == 0
+    assert measured["carry_pnl_usd"] == 0.0
+    assert measured["reason"] == "NO_SETTLEMENT_CROSSED"
+
+
+def test_porte_separe_absence_de_taux_frontiere_ambigue_et_oracle_absent() -> None:
+    sans_reglement = fr.porte_de_funding(
+        coin="BTC", entree_ms=100, sortie_ms=200, notionnel_usd=100.0, direction=1,
+        taux_funding=None, couverture_ms=(1_000, 2_000),
+    )
+    taux_absents = fr.porte_de_funding(
+        coin="BTC", entree_ms=1_000, sortie_ms=3_600_001, notionnel_usd=100.0, direction=1,
+        taux_funding=None, couverture_ms=None,
+    )
+    frontiere_ambigue = fr.porte_de_funding(
+        coin="BTC", entree_ms=1_000, sortie_ms=3_600_000, notionnel_usd=100.0, direction=1,
+        taux_funding=None, couverture_ms=None,
+    )
+    oracle_absent = fr.porte_de_funding(
+        coin="BTC", entree_ms=1_000, sortie_ms=3_600_001, notionnel_usd=100.0, direction=1,
+        taux_funding=TAUX, couverture_ms=COUVERTURE,
+    )
+
+    assert sans_reglement == (None, None)
+    assert taux_absents == (None, "FUNDING_RATES_UNAVAILABLE")
+    assert frontiere_ambigue == (None, "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS")
+    assert oracle_absent == (None, "SETTLEMENT_ORACLE_PRICE_NOT_JOINED")
+    diagnostic = fr.funding_du_trade(
+        {"coin": "BTC", "entry_ts_ms": 1_000, "exit_ts_ms": 3_600_001,
+         "notional_usd": 100.0, "direction": 1},
+        TAUX, couverture_ms=COUVERTURE,
+    )
+    assert diagnostic["reason"] == oracle_absent[1]
+
+
+def test_taux_absent_et_taux_manquant_sont_des_raisons_distinctes() -> None:
+    episode = _trade(1_000, 7_200_001)
+    absent = fr.funding_du_trade(episode, {}, couverture_ms=COUVERTURE)
+    trou = fr.funding_du_trade(episode, {"BTC": [SERIE[1]]}, couverture_ms=COUVERTURE)
+
+    assert absent["reason"] == "FUNDING_RATES_MISSING_FOR_COIN"
+    assert trou["reason"] == "FUNDING_SETTLEMENT_RATE_MISSING"
+    assert absent["carry_pnl_usd"] is None and trou["carry_pnl_usd"] is None
 
 
 def test_reglement_horaire_non_ambigu_est_mesure() -> None:
@@ -186,13 +237,14 @@ def test_zero_funding_sans_reglement_ne_requiert_pas_direction_ni_notionnel() ->
     assert Decimal(measured["carry_pnl_usd_exact_decimal"]) == Decimal(0)
 
 
-def test_un_episode_hors_couverture_est_refuse_et_non_mis_a_zero() -> None:
-    """Supposer zéro là où on ne voit rien, c'est le zéro favorable que le contrat interdit."""
+def test_un_episode_sans_reglement_est_un_zero_mesure_meme_hors_couverture() -> None:
+    """Aucune observation de taux n'est requise si aucun règlement n'est traversé."""
     avant = fr.funding_du_trade(_trade(1_000, 2_000_000), TAUX,
                                 couverture_ms=(1_800_000, 14_400_000))
-    assert avant["status"] == "UNMEASURABLE"
-    assert avant["reason"] == "FUNDING_RATES_DO_NOT_COVER_EPISODE"
-    assert avant["carry_pnl_usd"] is None, "aucun chiffre, surtout pas un zéro"
+    assert avant["status"] == "MEASURED"
+    assert avant["reason"] == "NO_SETTLEMENT_CROSSED"
+    assert avant["settlement_crossing_count"] == 0
+    assert avant["carry_pnl_usd"] == 0.0
 
     apres = fr.funding_du_trade(_trade(5_000_000, 99_000_000), TAUX,
                                 couverture_ms=COUVERTURE)

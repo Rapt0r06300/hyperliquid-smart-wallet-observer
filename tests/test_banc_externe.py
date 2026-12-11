@@ -71,19 +71,14 @@ def test_un_passage_externe_marque_ses_mesures_et_ne_compte_jamais_pour_nos_coll
     _externe(tmp_path, "AAA")
     O.construire_le_cache(tmp_path, dire=lambda _t: None)
     h = B.Hypothese("crypto", "mouvement", 50.0, 5, "suivre", 15, "aucun")
-    # 8/12/2026 : depuis le 7/12, l'entrée publique du banc général est FERMÉE par le périmètre (« CopyVault SEUL ») ;
-    # sa logique, conservée, se vérifie par `_passage_historique`.
-    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="externe",
-                     dire=lambda _t: None) == 3, "périmètre fermé : aucune nouvelle mesure du banc général"
-    assert O._passage_historique(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="externe",
-                                 dire=lambda _t: None) == 0
+    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="externe", dire=lambda _t: None) == 0
     mesures = [x for x in O.lire_le_registre(tmp_path) if x["type"] == "MESURE"]
     assert len(mesures) == 1 and mesures[0]["donnees"] == "externe" and mesures[0]["bilan"]["verdict"] == "RETENUE_POUR_L_AVANT"
     gel = next(x for x in O.lire_le_registre(tmp_path) if x["type"] == "GEL")
     assert gel["gel_jour"] < B.jour_de(JOUR0 + 400 * 1440), "gel au dernier jour externe : la preuve viendra de NOS jours"
-    O._passage_historique(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="externe", dire=lambda _t: None)
+    O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="externe", dire=lambda _t: None)
     assert sum(1 for x in O.lire_le_registre(tmp_path) if x["type"] == "MESURE") == 1, "jamais deux mesures externes"
-    O._passage_historique(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="alina", dire=lambda _t: None)
+    O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, donnees="alina", dire=lambda _t: None)
     toutes = [x for x in O.lire_le_registre(tmp_path) if x["type"] == "MESURE"]
     assert [x.get("donnees") for x in toutes] == ["externe", "alina"] and toutes[1]["bilan"]["hypotheses_mesurees"] == 2
 

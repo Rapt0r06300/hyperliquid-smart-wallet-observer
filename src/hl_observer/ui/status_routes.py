@@ -45,6 +45,7 @@ from hl_observer.simulation.economic_family_scoreboard import (
     build_scoreboards as build_economic_family_scoreboards,
 )
 from hl_observer.simulation.pnl_reconciliation import reconcile_pnl
+from hl_observer.simulation.paper_episode_stats import closed_paper_episodes
 from hl_observer.storage.database import create_session_factory, create_sqlite_engine
 from hl_observer.storage.models import MarketSnapshot
 from hl_observer.strategies.active_scope import active_strategy_families
@@ -1450,60 +1451,61 @@ def _ledger_closed_trade_stats(ledger_events: list[dict[str, Any]]) -> dict[str,
     """
 
     entry_context_by_key = _ledger_entry_context_index(ledger_events)
+    rows_by_delta_key = {
+        str(row.get("delta_key")): row
+        for row in ledger_events
+        if isinstance(row, dict) and row.get("delta_key")
+    }
+    episodes = closed_paper_episodes(ledger_events)
     closed: list[dict[str, Any]] = []
-    seen_full_closes: set[str] = set()
-    duplicate_full_closes_ignored = 0
     entry_context_found_count = 0
-    for row in ledger_events:
-        if not isinstance(row, dict):
+    for episode in episodes:
+        row = rows_by_delta_key.get(str(episode.closing_delta_key or ""))
+        if row is None:
             continue
-        paper_action = str(row.get("paper_action_type") or "").upper()
-        replay_action = str(row.get("bot_replay_action") or "").upper()
-        combined = f"{paper_action} {replay_action}"
-        if not any(token in combined for token in ("CLOSE", "REDUCE", "EXIT", "TRAILING_STOP", "STOP_LOSS", "TAKE_PROFIT")):
-            continue
-        if _pnl_row_is_non_strict(row):
-            continue
-        pnl = _safe_float(
-            row.get("round_trip_net_pnl_usdc")
-            if row.get("round_trip_net_pnl_usdc") is not None
-            else row.get("estimated_net_pnl_usdc")
-        )
-        if pnl is None:
-            continue
-        identity = _closed_trade_identity(row)
-        is_full_close = "CLOSE" in combined or "TAKE_PROFIT" in combined or "STOP_LOSS" in combined
-        if is_full_close and identity:
-            if identity in seen_full_closes:
-                duplicate_full_closes_ignored += 1
-                continue
-            seen_full_closes.add(identity)
+        identity = episode.instance_id
         entry_context = _lookup_ledger_entry_context(row, identity, entry_context_by_key)
         if entry_context:
             entry_context_found_count += 1
+        paper_action = str(row.get("paper_action_type") or "").upper()
+        replay_action = str(row.get("bot_replay_action") or "").upper()
         enriched = {
             "delta_key": row.get("delta_key"),
-            "paper_position_instance_id": row.get("paper_position_instance_id"),
+            "paper_position_instance_id": identity,
             "source_delta_key": row.get("source_delta_key"),
             "observed_at_ms": row.get("observed_at_ms"),
             "coin": row.get("coin"),
             "side": row.get("leader_side") or row.get("side") or row.get("direction"),
             "paper_action_type": paper_action or replay_action or "CLOSE",
             "bot_replay_action": row.get("bot_replay_action"),
-            "estimated_net_pnl_usdc": round(pnl, 8),
+            "estimated_net_pnl_usdc": round(episode.net_pnl_usdc, 8),
             "gross_pnl_usdc": row.get("gross_pnl_usdc"),
             "fee_cost_usdc": row.get("fee_cost_usdc"),
             "entry_price": row.get("entry_price") or row.get("average_entry_price"),
             "exit_price": row.get("exit_price"),
             "exit_method": row.get("exit_method"),
             "reason": row.get("reason"),
-            "matched_position_key": row.get("matched_position_key"),
+            "matched_position_key": episode.matched_position_key,
             "dedupe_identity": identity,
             "entry_context_found": bool(entry_context),
         }
         if entry_context:
             enriched.update(entry_context)
         closed.append(enriched)
+
+    terminal_closes_by_instance: dict[str, int] = {}
+    for row in ledger_events:
+        if not isinstance(row, dict) or row.get("status") != "LOCAL_REPLAY":
+            continue
+        identity = str(row.get("paper_position_instance_id") or "")
+        if not identity or row.get("pnl_strict") is not True:
+            continue
+        remaining = _safe_float(row.get("size_after", row.get("bot_position_size_after")))
+        action = str(row.get("paper_action_type") or row.get("bot_replay_action") or "").upper()
+        if remaining is None or remaining > 1e-12 or not any(token in action for token in ("CLOSE", "EXIT", "REDUCE")):
+            continue
+        terminal_closes_by_instance[identity] = terminal_closes_by_instance.get(identity, 0) + 1
+    duplicate_full_closes_ignored = sum(max(0, count - 1) for count in terminal_closes_by_instance.values())
     wins = sum(1 for row in closed if float(row["estimated_net_pnl_usdc"]) > 0)
     losses = sum(1 for row in closed if float(row["estimated_net_pnl_usdc"]) < 0)
     flats = len(closed) - wins - losses

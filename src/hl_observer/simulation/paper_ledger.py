@@ -27,6 +27,7 @@ from hl_observer.simulation.capital_accounting import (
 from hl_observer.simulation.fee_model import compute_fee_usdc
 from hl_observer.simulation.ledger_integrity import GENESIS_HASH, seal_event, verify_chain
 from hl_observer.simulation.paper_event import PaperEvent, PaperEventType
+from hl_observer.simulation.paper_ledger_marks import PaperLedgerMarkMixin
 from hl_observer.simulation.paper_ledger_numeric import (
     _combine_leg_notionals,
     _display_cost,
@@ -54,6 +55,8 @@ class LedgerPosition:
     leg_direction: tuple[int, ...] = ()
     liquidation_buffer_bps: float | None = None
     last_liquidatable_price: float | None = None
+    last_mark_timestamp_ms: int | None = None
+    last_liquidatable_timestamp_ms: int | None = None
 
     @property
     def notional_usdc(self) -> float:
@@ -87,7 +90,7 @@ class LedgerPosition:
 
 
 @dataclass(slots=True)
-class PaperLedger:
+class PaperLedger(PaperLedgerMarkMixin):
     starting_balance_usdc: float = PAPER_EQUITY_USD
     session_id: str = field(default_factory=lambda: f"paper:{uuid.uuid4().hex}")
     events: list[PaperEvent] = field(default_factory=list)
@@ -102,9 +105,19 @@ class PaperLedger:
     turnover_usdc: float = 0.0
     mark_evidence_complete: bool = True
     mark_evidence_gap_count: int = 0
+    current_mark_evidence_complete: bool = True
     funding_evidence_complete: bool = True
     funding_settlement_ids: set[str] = field(default_factory=set, repr=False)
     last_missing_mark_position_ids: tuple[str, ...] = ()
+    last_mark_timestamp_ms: int | None = field(default=None, repr=False)
+    liquidatable_mark_evidence_complete: bool = True
+    liquidatable_mark_gap_count: int = 0
+    _last_mark_inputs: dict[str, float] = field(default_factory=dict, repr=False)
+    _last_liquidatable_mark_inputs: dict[str, float] = field(default_factory=dict, repr=False)
+    _last_mark_state_fingerprint: tuple[object, ...] | None = field(
+        default=None, repr=False
+    )
+    _last_mark_event: PaperEvent | None = field(default=None, repr=False)
     capital_tracker: CapitalAccountingTracker = field(init=False, repr=False)
     _cash_balance_exact: Decimal = field(init=False, repr=False)
     _fees_paid_exact: Decimal = field(init=False, repr=False)
@@ -139,6 +152,42 @@ class PaperLedger:
             starting_equity_usd=self.starting_balance_usdc
         )
         self._observe_capital()
+        if self.last_mark_timestamp_ms is None:
+            for event in reversed(self.events):
+                if event.event_type != PaperEventType.EQUITY_UPDATED:
+                    continue
+                self.last_mark_timestamp_ms = event.timestamp_ms
+                self._last_mark_inputs = {
+                    str(key): float(value)
+                    for key, value in (event.refs.get("marks") or {}).items()
+                    if _finite_positive(value)
+                }
+                self._last_liquidatable_mark_inputs = {
+                    str(key): float(value)
+                    for key, value in (
+                        event.refs.get("liquidatable_marks") or {}
+                    ).items()
+                    if _finite_positive(value)
+                }
+                self._last_mark_event = event
+                break
+        if self.positions:
+            self.current_mark_evidence_complete = (
+                self.last_mark_timestamp_ms is not None
+                and all(
+                    position.last_mark_timestamp_ms
+                    == self.last_mark_timestamp_ms
+                    for position in self.positions.values()
+                )
+            )
+            self.liquidatable_mark_evidence_complete = (
+                self.last_mark_timestamp_ms is not None
+                and all(
+                    position.last_liquidatable_timestamp_ms
+                    == self.last_mark_timestamp_ms
+                    for position in self.positions.values()
+                )
+            )
 
     @property
     def equity_usdc(self) -> float:
@@ -163,6 +212,7 @@ class PaperLedger:
         leg_direction: tuple[int, ...] | None = None,
         liquidation_buffer_bps: float | None = None,
         position_id: str | None = None,
+        is_restore: bool = False,
         refs: dict | None = None,
     ) -> PaperEvent:
         normalized_side = str(side).upper()
@@ -349,6 +399,7 @@ class PaperLedger:
                 quantity=new_qty,
                 average_entry_price=avg,
                 last_mark_price=float(fill_price),
+                last_mark_timestamp_ms=int(timestamp_ms),
                 leverage_effective=combined_leverage,
                 leg_notional_usd=combined_legs,
                 leg_direction=new_leg_direction,
@@ -367,6 +418,7 @@ class PaperLedger:
                 average_entry_price=float(fill_price),
                 opened_at_ms=int(timestamp_ms),
                 last_mark_price=float(fill_price),
+                last_mark_timestamp_ms=int(timestamp_ms),
                 leverage_effective=leverage,
                 leg_notional_usd=new_leg_notional,
                 leg_direction=new_leg_direction,
@@ -457,6 +509,25 @@ class PaperLedger:
                 refs={"accounting_component": "OPEN_PREVALIDATION"},
             )
 
+        # Report deterministic fill/schema/accounting errors before the freshness
+        # gate, but never publish additional exposure against stale portfolio marks.
+        if self.positions and not is_restore and (
+            not self.current_mark_evidence_complete
+            or self.last_mark_timestamp_ms != timestamp_ms
+        ):
+            return self.no_trade(
+                coin=coin,
+                reason="CURRENT_MARK_REQUIRED_BEFORE_OPEN",
+                timestamp_ms=timestamp_ms,
+                refs={
+                    **dict(refs or {}),
+                    "last_mark_timestamp_ms": self.last_mark_timestamp_ms,
+                    "current_mark_evidence_complete": (
+                        self.current_mark_evidence_complete
+                    ),
+                },
+            )
+
         self.turnover_usdc = turnover_after
         self._turnover_exact = turnover_after_exact
         fee_event = self._charge_fee(
@@ -476,6 +547,8 @@ class PaperLedger:
             existing.liquidation_buffer_bps = candidate_position.liquidation_buffer_bps
         else:
             self.positions[key] = candidate_position
+        self.current_mark_evidence_complete = False
+        self.liquidatable_mark_evidence_complete = False
         self.capital_tracker = candidate_tracker
         event_refs = dict(refs or {})
         event_refs.update(
@@ -509,6 +582,7 @@ class PaperLedger:
         fee_bps: float = 4.5,
         reason: str = "leader_exit",
         position_id: str | None = None,
+        indicative_mark_price: float | None = None,
         refs: dict | None = None,
     ) -> PaperEvent:
         normalized_side = str(side).upper()
@@ -527,8 +601,28 @@ class PaperLedger:
                 timestamp_ms=timestamp_ms,
                 refs=refs,
             )
+        if (
+            not isinstance(timestamp_ms, int)
+            or isinstance(timestamp_ms, bool)
+            or timestamp_ms < pos.opened_at_ms
+        ):
+            return self.no_trade(
+                coin=coin,
+                reason="EXIT_BEFORE_POSITION_OPEN",
+                timestamp_ms=timestamp_ms,
+                refs={**dict(refs or {}), "position_opened_at_ms": pos.opened_at_ms},
+            )
         if not _finite_positive(quantity) or not _finite_positive(fill_price):
             return self.no_trade(coin=coin, reason="EXIT_FILL_INVALID", timestamp_ms=timestamp_ms, refs=refs)
+        if indicative_mark_price is not None and not _finite_positive(
+            indicative_mark_price
+        ):
+            return self.no_trade(
+                coin=coin,
+                reason="INDICATIVE_MARK_INVALID",
+                timestamp_ms=timestamp_ms,
+                refs=refs,
+            )
         if not _finite_positive(pos.quantity) or not _finite_positive(pos.average_entry_price):
             return self.no_trade(
                 coin=coin,
@@ -655,7 +749,6 @@ class PaperLedger:
         staged._turnover_exact = turnover_after_exact
         staged_position = staged.positions[key]
         staged_position.quantity = remaining_quantity
-        staged_position.last_mark_price = float(fill_price)
         staged_position.leg_notional_usd = remaining_legs
         if fully_closed:
             del staged.positions[key]
@@ -690,7 +783,15 @@ class PaperLedger:
             )
             appended_event = staged._append(event)
             staged_mark = staged.mark_to_market(
-                {preserve_native_instrument_symbol(coin): float(fill_price)},
+                (
+                    {
+                        preserve_native_instrument_symbol(coin): float(
+                            indicative_mark_price
+                        )
+                    }
+                    if indicative_mark_price is not None
+                    else {}
+                ),
                 timestamp_ms=timestamp_ms,
             )
         except (OverflowError, TypeError, ValueError):
@@ -728,192 +829,37 @@ class PaperLedger:
                 current.quantity = candidate.quantity
                 current.average_entry_price = candidate.average_entry_price
                 current.last_mark_price = candidate.last_mark_price
+                current.last_mark_timestamp_ms = candidate.last_mark_timestamp_ms
                 current.leverage_effective = candidate.leverage_effective
                 current.leg_notional_usd = candidate.leg_notional_usd
                 current.leg_direction = candidate.leg_direction
                 current.liquidation_buffer_bps = candidate.liquidation_buffer_bps
                 current.last_liquidatable_price = candidate.last_liquidatable_price
+                current.last_liquidatable_timestamp_ms = (
+                    candidate.last_liquidatable_timestamp_ms
+                )
         self.high_water_equity_usdc = staged.high_water_equity_usdc
         self.drawdown_usdc = staged.drawdown_usdc
         self.mark_evidence_complete = staged.mark_evidence_complete
         self.mark_evidence_gap_count = staged.mark_evidence_gap_count
         self.last_missing_mark_position_ids = staged.last_missing_mark_position_ids
+        self.last_mark_timestamp_ms = staged.last_mark_timestamp_ms
+        self.current_mark_evidence_complete = (
+            staged.current_mark_evidence_complete
+        )
+        self.liquidatable_mark_evidence_complete = (
+            staged.liquidatable_mark_evidence_complete
+        )
+        self.liquidatable_mark_gap_count = staged.liquidatable_mark_gap_count
+        self._last_mark_inputs = staged._last_mark_inputs
+        self._last_liquidatable_mark_inputs = (
+            staged._last_liquidatable_mark_inputs
+        )
+        self._last_mark_state_fingerprint = staged._last_mark_state_fingerprint
+        self._last_mark_event = staged._last_mark_event
         self.capital_tracker = staged.capital_tracker
         self.events.extend(staged.events[len(self.events) :])
         return appended_event
-
-    def mark_to_market(
-        self,
-        marks: dict[str, float],
-        *,
-        timestamp_ms: int,
-        liquidatable_marks: dict[str, float] | None = None,
-    ) -> PaperEvent:
-        active_mark_keys = {position.coin for position in self.positions.values()}
-        active_liquidatable_keys = {
-            key
-            for position in self.positions.values()
-            for key in (
-                position.position_id,
-                f"{position.coin}:{position.side}",
-                position.coin,
-            )
-        }
-        clean_marks: dict[str, float] = {}
-        invalid_mark_keys: list[str] = []
-        for raw_key, raw_value in marks.items():
-            key = str(raw_key)
-            if _finite_positive(raw_value):
-                clean_marks[key] = float(raw_value)
-            elif key in active_mark_keys:
-                invalid_mark_keys.append(key)
-
-        clean_liquidatable_marks: dict[str, float] = {}
-        invalid_liquidatable_keys: list[str] = []
-        for raw_key, raw_value in (liquidatable_marks or {}).items():
-            key = str(raw_key)
-            if _finite_positive(raw_value):
-                clean_liquidatable_marks[key] = float(raw_value)
-            elif key in active_liquidatable_keys:
-                invalid_liquidatable_keys.append(key)
-
-        if invalid_mark_keys or invalid_liquidatable_keys:
-            return self.no_trade(
-                coin=None,
-                reason="MARK_INPUT_NON_FINITE",
-                timestamp_ms=timestamp_ms,
-                refs={
-                    "invalid_mark_keys": sorted(set(invalid_mark_keys)),
-                    "invalid_liquidatable_mark_keys": sorted(
-                        set(invalid_liquidatable_keys)
-                    ),
-                },
-            )
-
-        candidate_positions: dict[str, LedgerPosition] = {}
-        unrealized_values: list[float] = []
-        missing_mark_ids: list[str] = []
-        for key, pos in self.positions.items():
-            supplied_mark = clean_marks.get(pos.coin)
-            if supplied_mark is not None:
-                mark_price = supplied_mark
-            else:
-                # Continuity diagnostics may carry the last observed mark, but
-                # the proof interval is no longer eligible for strict PnL.
-                missing_mark_ids.append(pos.position_id)
-                mark_price = pos.last_mark_price
-            candidate = replace(
-                pos,
-                last_mark_price=mark_price,
-                last_liquidatable_price=_position_mark(
-                    pos,
-                    clean_liquidatable_marks,
-                ),
-            )
-            unrealized = candidate.unrealized()
-            liquidatable_unrealized = candidate.liquidatable_unrealized()
-            if not math.isfinite(unrealized) or (
-                liquidatable_unrealized is not None
-                and not math.isfinite(liquidatable_unrealized)
-            ):
-                return self.no_trade(
-                    coin=None,
-                    reason="MARK_ACCOUNTING_NON_FINITE",
-                    timestamp_ms=timestamp_ms,
-                    refs={"mark_input_status": "REJECTED_NON_FINITE_PNL"},
-                )
-            candidate_positions[key] = candidate
-            unrealized_values.append(unrealized)
-
-        try:
-            total = math.fsum(unrealized_values)
-        except OverflowError:
-            total = math.inf
-        unrealized_total = total
-        cash = float(first_not_none(self.cash_balance_usdc, 0.0))
-        try:
-            equity = math.fsum((cash, unrealized_total))
-        except OverflowError:
-            equity = math.inf
-        high_water = first_not_none(self.high_water_equity_usdc, equity)
-        candidate_high_water = max(float(high_water), equity)
-        drawdown = max(0.0, candidate_high_water - equity)
-        if not all(
-            math.isfinite(value)
-            for value in (total, unrealized_total, equity, candidate_high_water, drawdown)
-        ):
-            return self.no_trade(
-                coin=None,
-                reason="MARK_ACCOUNTING_NON_FINITE",
-                timestamp_ms=timestamp_ms,
-                refs={"mark_input_status": "REJECTED_NON_FINITE_EQUITY"},
-            )
-        drawdown_total = drawdown
-        candidate_tracker = copy(self.capital_tracker)
-        try:
-            candidate_tracker.observe(
-                collateral_cash_usd=cash,
-                positions=tuple(
-                    position.capital_input()
-                    for position in candidate_positions.values()
-                ),
-                realized_pnl_usd=cash - self.starting_balance_usdc,
-                turnover_usd=self.turnover_usdc,
-            )
-        except (OverflowError, ValueError):
-            return self.no_trade(
-                coin=None,
-                reason="MARK_ACCOUNTING_NON_FINITE",
-                timestamp_ms=timestamp_ms,
-                refs={"mark_input_status": "REJECTED_CAPITAL_SNAPSHOT"},
-            )
-
-        sorted_missing_ids = sorted(missing_mark_ids)
-        event = PaperEvent.create(
-            PaperEventType.EQUITY_UPDATED,
-            timestamp_ms=timestamp_ms,
-            unrealized_pnl_usdc=unrealized_total,
-            equity_usdc=equity,
-            drawdown_usdc=drawdown_total,
-            refs={
-                "marks": clean_marks,
-                "mark_evidence_complete": not missing_mark_ids,
-                "missing_mark_position_ids": sorted_missing_ids,
-                "diagnostic_last_mark_fallback_used": bool(missing_mark_ids),
-            },
-        )
-        previous_hash = self.events[-1].event_hash if self.events else GENESIS_HASH
-        try:
-            seal_event(
-                event.to_dict(),
-                event_seq=len(self.events) + 1,
-                session_id=self.session_id,
-                prev_hash=str(previous_hash),
-            )
-        except (TypeError, ValueError, OverflowError):
-            return self.no_trade(
-                coin=None,
-                reason="MARK_EVENT_INVALID",
-                timestamp_ms=timestamp_ms,
-                refs={"mark_input_status": "REJECTED_UNSERIALIZABLE_EVENT"},
-            )
-
-        # Publish the fully validated state only after both the capital
-        # observation and canonical event serialization have succeeded.
-        for key, candidate in candidate_positions.items():
-            current = self.positions[key]
-            current.last_mark_price = candidate.last_mark_price
-            current.last_liquidatable_price = candidate.last_liquidatable_price
-        self.last_missing_mark_position_ids = tuple(sorted_missing_ids)
-        if missing_mark_ids:
-            self.mark_evidence_complete = False
-            self.mark_evidence_gap_count += len(missing_mark_ids)
-        self.unrealized_pnl_usdc = unrealized_total
-        self.high_water_equity_usdc = candidate_high_water
-        self.drawdown_usdc = drawdown_total
-        self.capital_tracker = candidate_tracker
-        appended = self._append(event)
-        return appended
 
     def apply_funding(
         self,
@@ -1083,7 +1029,15 @@ class PaperLedger:
             "economic_evidence": {
                 "mark_evidence_complete": self.mark_evidence_complete,
                 "mark_evidence_gap_count": self.mark_evidence_gap_count,
+                "current_mark_evidence_complete": (
+                    self.current_mark_evidence_complete
+                ),
                 "last_missing_mark_position_ids": list(self.last_missing_mark_position_ids),
+                "last_mark_timestamp_ms": self.last_mark_timestamp_ms,
+                "liquidatable_mark_evidence_complete": (
+                    self.liquidatable_mark_evidence_complete
+                ),
+                "liquidatable_mark_gap_count": self.liquidatable_mark_gap_count,
                 "funding_evidence_complete": self.funding_evidence_complete,
                 "identified_funding_settlement_count": len(self.funding_settlement_ids),
             },
@@ -1095,6 +1049,56 @@ class PaperLedger:
                     "quantity": round(pos.quantity, 10),
                     "average_entry_price": round(pos.average_entry_price, 10),
                     "last_mark_price": round(pos.last_mark_price, 10),
+                    "last_mark_timestamp_ms": pos.last_mark_timestamp_ms,
+                    "mark_age_ms": (
+                        None
+                        if self.last_mark_timestamp_ms is None
+                        or pos.last_mark_timestamp_ms is None
+                        else max(
+                            0,
+                            self.last_mark_timestamp_ms - pos.last_mark_timestamp_ms,
+                        )
+                    ),
+                    "mark_status": (
+                        "UNKNOWN_AGE"
+                        if self.last_mark_timestamp_ms is None
+                        or pos.last_mark_timestamp_ms is None
+                        else (
+                            "FRESH_INDICATIVE"
+                            if pos.last_mark_timestamp_ms
+                            == self.last_mark_timestamp_ms
+                            else "LAST_INDICATIVE_ONLY"
+                        )
+                    ),
+                    "last_liquidatable_price": pos.last_liquidatable_price,
+                    "last_liquidatable_timestamp_ms": (
+                        pos.last_liquidatable_timestamp_ms
+                    ),
+                    "liquidatable_mark_status": (
+                        "NO_EXECUTABLE_MARK"
+                        if pos.last_liquidatable_price is None
+                        else (
+                            "UNKNOWN_AGE"
+                            if self.last_mark_timestamp_ms is None
+                            or pos.last_liquidatable_timestamp_ms is None
+                            else (
+                                "FRESH_EXECUTABLE"
+                                if pos.last_liquidatable_timestamp_ms
+                                == self.last_mark_timestamp_ms
+                                else "LAST_EXECUTABLE_ONLY"
+                            )
+                        )
+                    ),
+                    "liquidatable_mark_age_ms": (
+                        None
+                        if self.last_mark_timestamp_ms is None
+                        or pos.last_liquidatable_timestamp_ms is None
+                        else max(
+                            0,
+                            self.last_mark_timestamp_ms
+                            - pos.last_liquidatable_timestamp_ms,
+                        )
+                    ),
                     "unrealized_pnl_usdc": _display_pnl(pos.unrealized()),
                     "liquidatable_pnl_usdc": (
                         _display_pnl(pos.liquidatable_unrealized())
@@ -1128,7 +1132,11 @@ class PaperLedger:
         )
         payload["pnl_audit"] = pnl_audit.to_dict()
         capital = self.capital_snapshot()
-        payload["authoritative_equity_usdc"] = capital.liquidatable_equity_usd
+        payload["authoritative_equity_usdc"] = (
+            capital.liquidatable_equity_usd
+            if self.liquidatable_mark_evidence_complete
+            else None
+        )
         economic_evidence_complete = (
             self.mark_evidence_complete
             and self.funding_evidence_complete
@@ -1139,6 +1147,7 @@ class PaperLedger:
         payload["strict_roi_allowed"] = (
             pnl_audit.pnl_valid
             and economic_evidence_complete
+            and self.liquidatable_mark_evidence_complete
             and capital.liquidatable_equity_usd is not None
         )
         return payload
@@ -1497,20 +1506,6 @@ def _finite_decimal_float(value: Decimal | None) -> float | None:
 
 
 
-
-def _position_mark(
-    position: LedgerPosition,
-    marks: dict[str, float],
-) -> float | None:
-    for key in (
-        position.position_id,
-        f"{position.coin}:{position.side}",
-        position.coin,
-    ):
-        value = marks.get(key)
-        if _finite_positive(value):
-            return float(value)
-    return None
 
 
 __all__ = [

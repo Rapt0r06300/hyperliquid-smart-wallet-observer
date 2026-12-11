@@ -7,7 +7,7 @@ connectors observe markets, while this connector applies already-approved
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 
 from hl_observer.paper_trading.canonical_execution import (
@@ -33,6 +33,11 @@ class PaperSimFill:
     fill_price: float
     net_cost_bps: float
     source: str = "paper_sim_connector"
+    requested_notional_usdt: float | None = None
+    filled_quantity: float | None = None
+    partial: bool = False
+    fill_ratio: float | None = None
+    unfilled_notional_usdt: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +120,7 @@ class PaperSimConnector:
 
         depth_result = None
         truth = None
+        effective_notional = notional
         # A strict observed book needs both sides. One-sided inputs are kept as
         # a labelled compatibility path for historical unit/replay callers;
         # they never masquerade as strict execution truth.
@@ -137,13 +143,28 @@ class PaperSimConnector:
                 bids=bids,
                 min_fill_ratio=min_fill_ratio,
             )
-            if depth_result.missed:
-                rejected = _reject(depth_result.reason, approved_intent, observed_at_ms=observed_at_ms)
+            if (
+                depth_result.missed
+                or depth_result.average_fill_price is None
+                or depth_result.filled_notional_usdc <= 0.0
+            ):
+                rejected = _reject(
+                    depth_result.reason or "NO_EXECUTABLE_FILL",
+                    approved_intent,
+                    observed_at_ms=observed_at_ms,
+                )
                 rejected.evidence.update({"depth_execution": asdict(depth_result)})
                 return rejected
-            if depth_result.average_fill_price is not None:
-                mid_price = depth_result.average_fill_price
-                top_depth_usdt = max(float(top_depth_usdt or 0.0), depth_result.filled_notional_usdc)
+            mid_price = depth_result.average_fill_price
+            effective_notional = min(notional, float(depth_result.filled_notional_usdc))
+            top_depth_usdt = max(float(top_depth_usdt or 0.0), depth_result.filled_notional_usdc)
+            if depth_result.partial:
+                # The scalar compatibility model must price only the quantity the
+                # one-sided depth walk actually filled, never the original request.
+                canonical_intent = replace(
+                    canonical_intent,
+                    target_notional_usdc=effective_notional,
+                )
 
         canonical = execute_paper_intent(
             canonical_intent,
@@ -181,10 +202,20 @@ class PaperSimConnector:
             coin=str(intent.coin).strip(),
             side=side,
             action=intent.action.value,
-            notional_usdt=round(float(exec_result.notional_usdc), 8),
+            notional_usdt=round(float(exec_result.filled_notional_usdc), 8),
             mid_price=round(float(mid_price), 10),
             fill_price=exec_result.fill_price,
             net_cost_bps=round(exec_result.net_cost_bps, 8),
+            requested_notional_usdt=round(notional, 8),
+            filled_quantity=float(exec_result.filled_quantity),
+            partial=(depth_result.partial if depth_result is not None else exec_result.partial),
+            fill_ratio=(depth_result.fill_ratio if depth_result is not None else exec_result.fill_ratio),
+            unfilled_notional_usdt=round(
+                depth_result.missed_notional_usdc
+                if depth_result is not None
+                else exec_result.missed_notional_usdc,
+                8,
+            ),
         )
         self._fills.append(fill)
         return PaperSimConnectorResult(
@@ -200,7 +231,19 @@ class PaperSimConnector:
                 "risk_reasons": list(approved_intent.risk_reasons),
                 "exec_model": asdict(exec_result),
                 "requested_notional_usdt": round(notional, 8),
-                "filled_notional_usdc": round(float(exec_result.notional_usdc), 8),
+                "effective_notional_usdt": round(effective_notional, 8),
+                "filled_notional_usdc": round(float(exec_result.filled_notional_usdc), 8),
+                "unfilled_notional_usdc": round(
+                    depth_result.missed_notional_usdc
+                    if depth_result is not None
+                    else exec_result.missed_notional_usdc,
+                    8,
+                ),
+                "fill_ratio": (
+                    depth_result.fill_ratio if depth_result is not None else exec_result.fill_ratio
+                ),
+                "partial": fill.partial,
+                "residual_disposition": "NOT_SUBMITTED" if fill.partial else "NONE",
                 "depth_execution": asdict(depth_result) if depth_result else None,
                 "canonical_execution": canonical.as_dict(),
             },

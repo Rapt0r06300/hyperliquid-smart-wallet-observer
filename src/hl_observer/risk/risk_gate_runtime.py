@@ -1,16 +1,18 @@
-"""A5 — Adaptateur runtime du risk gate (deny-by-default OFF).
+"""A5 — Adaptateur runtime du risk gate (activé par défaut, état obligatoire).
 
 Compose un `risk_fn` existant avec le risk gate portefeuille (halts/DD/VaR/streak).
-L'état portefeuille est fourni par le runtime via `set_risk_state`. Tant que
-HYPERSMART_RISK_GATE_ENABLED n'est pas activé, le comportement est inchangé.
+L'état portefeuille est fourni par le runtime via `set_risk_state`. Le défaut suit
+la configuration centralisée; l'absence d'état bloque les nouvelles entrées.
 Bloque des ENTRÉES paper ; ne touche jamais un ordre réel.
 """
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable, Mapping
 
+from hl_observer.config.runtime_flags import load_protections
 from hl_observer.risk.risk_gate import RiskGateConfig, RiskGateState, evaluate_risk_gate
 
 FLAG = "HYPERSMART_RISK_GATE_ENABLED"
@@ -28,8 +30,12 @@ def set_risk_state(state: RiskGateState) -> None:
 
 
 def risk_gate_enabled(env: dict | None = None) -> bool:
-    e = env if env is not None else os.environ
-    return str(e.get(FLAG, "0")).lower() in ("1", "true", "yes")
+    if env is None:
+        return load_protections().risk_gate_enabled
+    raw = env.get(FLAG)
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _config_from_env(env: dict | None = None) -> RiskGateConfig:
@@ -44,16 +50,35 @@ def _config_from_env(env: dict | None = None) -> RiskGateConfig:
 
     def _i(name: str, default: int) -> int:
         v = e.get(name)
+        if v in (None, ""):
+            return default
+        if isinstance(v, bool):
+            return -1
         try:
-            return int(float(v)) if v not in (None, "") else default
+            numeric = float(v)
         except (TypeError, ValueError, OverflowError):
             return -1
+        if not math.isfinite(numeric) or not numeric.is_integer():
+            return -1
+        return int(numeric)
+
+    def _optional_f(name: str) -> float | None:
+        v = e.get(name)
+        if v in (None, ""):
+            return None
+        if isinstance(v, bool):
+            return float("nan")
+        try:
+            return float(v)
+        except (TypeError, ValueError, OverflowError):
+            return float("nan")
 
     return RiskGateConfig(
         max_daily_loss_pct=_f("HYPERSMART_RISK_MAX_DAILY_LOSS_PCT", 5.0),
         max_monthly_loss_pct=_f("HYPERSMART_RISK_MAX_MONTHLY_LOSS_PCT", 15.0),
         max_drawdown_pct=_f("HYPERSMART_RISK_MAX_DRAWDOWN_PCT", 20.0),
         max_loss_streak=_i("HYPERSMART_RISK_MAX_LOSS_STREAK", 5),
+        max_var_bps=_optional_f("HYPERSMART_RISK_MAX_VAR_BPS"),
     )
 
 

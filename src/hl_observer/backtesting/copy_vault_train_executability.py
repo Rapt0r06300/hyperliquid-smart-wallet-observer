@@ -45,6 +45,12 @@ EXPLICATIONS: dict[str, str] = {
     "NON_CAUSAL_FORWARD_SIGNAL": "signal reconstitué après coup (pas observé en direct)",
     "NON_CAUSAL_FORWARD_BOOK": "carnet non observé en direct",
     "FUNDING_BOUNDARY_UNPRICED": "la position chevauche un paiement de funding non chiffré",
+    "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS": "l'ordre entre le fill et le règlement de funding n'est pas prouvé",
+    "FUNDING_RATES_UNAVAILABLE": "la série des taux de funding n'a pas été fournie",
+    "FUNDING_RATES_MISSING_FOR_COIN": "aucun taux de funding observé pour cet actif",
+    "FUNDING_RATES_DO_NOT_COVER_EPISODE": "la couverture des taux ne couvre pas toute la position",
+    "FUNDING_SETTLEMENT_RATE_MISSING": "un taux manque sur un règlement traversé",
+    "SETTLEMENT_ORACLE_PRICE_NOT_JOINED": "le prix oracle et la quantité au règlement ne permettent pas de valoriser le funding",
     "INVALID_OBSERVED_BOOK": "carnet invalide",
     "INVALID_OBSERVED_BOOK_L2": "niveaux du carnet invalides",
 }

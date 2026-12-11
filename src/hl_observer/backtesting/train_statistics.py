@@ -15,8 +15,12 @@ from collections.abc import Iterable, Mapping
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from typing import Any
 
+from hl_observer.backtesting.train_realized_drawdown import (  # 10/12/2026 : sorti (taille)
+    summarize_realized_drawdown,
+)
 from hl_observer.backtesting.train_statistics_numeric import (
     LCB_DECIMAL_PRECISION,
+    SCHEMA_VERSION,
     _certified_normal_critical_value_upper_bound,
     _lcb_rounding_interval,
     _normal_tail_upper_bound,  # noqa: F401 - re-exported for existing scientific tests
@@ -29,7 +33,6 @@ from hl_observer.economics.numeric import (
     float_not_below,
 )
 
-SCHEMA_VERSION = "hypersmart.train_selection_statistics.v3"
 UTC_DAY_MS = 86_400_000
 
 
@@ -758,6 +761,7 @@ __all__ = [
     "select_unambiguous_lcb_candidate",
     "stable_hash",
     "summarize_train_rows",
+    "summarize_realized_drawdown",
     "summarize_independent_train_rows",
     "summarize_daily_values",
     "summarize_complete_utc_days",

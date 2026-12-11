@@ -52,8 +52,8 @@ def test_la_phase_1_attend_la_memoire_puis_reprend_seule_apres_un_arret_memoire(
     assert '--journal "%ALINA_LAB_2P%\\phase1.log"' in bloc[phase1] and '--sortie "%ALINA_LAB_2P%\\phase1"' in bloc[phase1]
     assert bloc[phase1 + 1] == 'set "ALINA_LAB_2P_RC=%ERRORLEVEL%"'
     assert bloc[phase1 + 2] == 'if "%ALINA_LAB_2P_RC%"=="0" goto :two_phase_explore'
-    assert bloc[phase1 + 3] == 'if not "%ALINA_LAB_2P_RC%"=="3" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%', (
-        "3 = l'outil s'est arrete faute de memoire ; 15 = le garde l'a arrete ; tout autre code est une vraie erreur")
+    assert bloc[phase1 + 3] == 'if not "%ALINA_LAB_2P_RC%"=="33" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%', (
+        "33 = l'outil s'est arrete faute de memoire ; 15 = le garde l'a arrete ; tout autre code est une vraie erreur")
     retour = next(i for i, x in enumerate(bloc) if x == "goto :two_phase_prepare")
     assert phase1 < retour < bloc.index(":two_phase_explore")
     assert any(x.startswith("if %ALINA_LAB_2P_TOURS% GEQ ") for x in bloc[phase1:retour]), "une borne : jamais de boucle sans fin"

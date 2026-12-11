@@ -29,8 +29,8 @@ from hl_observer.strategies.active_scope import OFFICIAL_SCOPE_VERSION
 class FusionPaperEngineSummary:
     decisions: tuple[PaperDecisionResult, ...]
     accepted_count: int
-    equity_usdt: float
-    drawdown_usdt: float
+    equity_usdt: float | None
+    drawdown_usdt: float | None
     # UN REFUS MUET N'EST PAS UN REFUS AUDITABLE (2026-07-11).
     # Les 3 points de refus de ce chemin renvoyaient un resume VIDE : aucun motif, nulle part.
     # On ne pouvait donc ni verifier qu'un gate avait tourne, ni savoir POURQUOI le bot

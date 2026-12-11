@@ -1,0 +1,10 @@
+# Idées de l'IA hors grammaire
+
+Écrites par l'IA du banc des hypothèses pour Florent. Elles ne sont jamais testées automatiquement : une idée ne devient une mesure que si Florent le décide.
+
+- **09/12/2026 19:27** — Explorer les tenues de 4320 min sur les marchés à frais réduits avec des filtres de volume et de tendance combinés. — données nécessaires : Aucune donnée disponible, exploration non testée. — pourquoi : Les tenues longues ont des coûts plus faibles, et les filtres combinés pourraient réduire le bruit.
+- **09/12/2026 19:27** — Utiliser des modèles de machine learning pour prédire les déséquilibres sur les marchés à frais réduits. — données nécessaires : Aucune donnée disponible, exploration non testée. — pourquoi : Les déséquilibres sont des signaux potentiels, et les modèles pourraient améliorer la précision.
+- **09/12/2026 19:27** — Tester les effets des gros volumes sur les marchés à frais réduits avec des tenues de 1440 min. — données nécessaires : Aucune donnée disponible, exploration non testée. — pourquoi : Les tenues longues et les volumes élevés pourraient interagir de manière non linéaire.
+- **11/12/2026 03:22** — Exploration de tenues longues (4320 min) sur frais_reduits avec filtre=volume_eleve (candidate 29). — données nécessaires : Aucun indicateur de volume_eleve n'est mesuré en temps réel pour frais_reduits en 4320 min. — pourquoi : Le volume_eleve pourrait corrélater avec des mouvements de prix persistants, mais non confirmé par les lois.
+- **11/12/2026 03:22** — Test de frais_reduits|desequilibre|0.5|30|contrer|1440|tendance_du_jour_avec (candidate 22). — données nécessaires : Aucune mesure de tendance_du_jour_avec pour frais_reduits en 1440 min. — pourquoi : La tendance_du_jour_avec pourrait inverser des déséquilibres, mais non confirmé par les lois.
+- **11/12/2026 03:22** — Combinaison de frais_reduits|mouvement|25|30|contrer|240|ecart_serre avec filtre=volume_eleve (candidate 26). — données nécessaires : Aucune mesure de volume_eleve pour frais_reduits|mouvement|25|30|contrer|240|ecart_serre. — pourquoi : Le volume_eleve pourrait amplifier les mouvements de prix, mais non confirmé par les lois.

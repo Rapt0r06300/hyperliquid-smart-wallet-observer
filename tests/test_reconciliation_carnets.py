@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
@@ -179,7 +181,8 @@ def test_l_horizon_par_defaut_est_le_PLUS_COURT_donc_le_plus_indulgent():
 def test_les_entrees_abimees_ne_font_rien_planter():
     fills = [{"coin": "ETH", "ts_ms": "pas-un-nombre"}, {"ts_ms": T}, {"coin": "ETH"}]
     j = R.reconcilier(fills, {"ETH": _trois_carnets()})
-    assert j["fills"] == 2                                          # celui sans coin est ignore
+    assert j["fills_lus"] == 3 and j["fills"] == 0
+    assert j["fills_illisibles"] == 3 and j["population_conservee"] is True
     assert j["complets"] == 0
     carnets_abimes = [{"ts_ms": None}, {"ts_ms": "x"}, *_trois_carnets()]
     assert R.reconcilier_un_fill(_fill(), carnets_abimes)["complet"] is True
@@ -205,13 +208,63 @@ def test_CANARI_les_seuils_viennent_du_MOTEUR_et_ne_sont_pas_recopies():
         assert littéral not in code, f"seuil {littéral} recopie : il doit venir du moteur"
 
 
+def test_diagnostics_refusent_entree_ou_sortie_au_dela_du_retard_maximal():
+    carnets = [_c(990), _c(1_121), _c(1_321)]
+    d = R.reconcilier_un_fill(_fill(ts=1_000), carnets, delai_ms=100, horizon_ms=200, lag_max_ms=20)
+    assert d["complet"] is False
+    assert R.ENTREE_TROP_TARD in d["motifs"] and R.SORTIE_TROP_TARD in d["motifs"]
+    a_l_heure = R.reconcilier_un_fill(
+        _fill(ts=1_000), [_c(990), _c(1_120), _c(1_320)],
+        delai_ms=100, horizon_ms=200, lag_max_ms=20,
+    )
+    assert a_l_heure["complet"] is True
+
+
+def test_diagnostic_ne_reutilise_pas_la_meme_capture_pour_entree_et_sortie():
+    d = R.reconcilier_un_fill(
+        _fill(ts=1_000), [_c(990), _c(5_000)], delai_ms=100, horizon_ms=200, lag_max_ms=5_000,
+    )
+    assert d["entree_ms"] == d["sortie_ms"] == 5_000
+    assert R.SORTIE_NON_POSTERIEURE in d["motifs"] and not d["complet"]
+
+
+@pytest.mark.parametrize("cid,epoch", [(False, False), ("", 0), ("cx", True), ("cx", -1)])
+def test_identite_de_continuite_invalide_est_refusee(cid, epoch):
+    assert R._identite({"connection_id": cid, "l2_gap_epoch": epoch}) is None
+
+
+def test_matrice_par_horizon_ne_deduit_pas_le_long_du_court():
+    fill = _fill()
+    carnets = _trois_carnets()
+    short = min(HORIZONS_MS)
+    long = max(HORIZONS_MS)
+    assert short < long
+    report = R.reconcilier([fill], {"ETH": carnets})
+    assert report["par_horizon_ms"][str(short)]["complets"] == 1
+    assert report["par_horizon_ms"][str(long)]["complets"] == 0
+
+
+def test_denominators_conservent_fills_valides_illisibles_et_hors_perimetre():
+    fills = [_fill(), {}, {"coin": "", "ts_ms": T}, {"coin": "ETH", "ts_ms": "x"},
+             {"coin": "BTC", "ts_ms": T}, {"coin": "ETH", "ts_ms": T - 10 * 86_400_000}]
+    wide_books = [_c(T - R.MAX_TARGET_LAG_MS - 1), *_trois_carnets(),
+                  _c(T + R.COPY_DELAY_MS + max(R.HORIZONS_MS) + 1)]
+    report = R.reconcilier(fills, {"ETH": wide_books})
+    assert report["fills_lus"] == 6
+    assert report["fills_evalues"] == 2 and report["complets"] == 1
+    assert report["fills_illisibles"] == 3 and report["fills_hors_perimetre"] == 1
+    assert report["population_conservee"] is True
+
+
 # ------------------------------------------------------------------ l'OUTIL : deux pieges evites
 
 def _outil():
     import importlib.util
+    import sys
     spec = importlib.util.spec_from_file_location(
         "reconciliation_executabilite_test", RACINE / "tools" / "reconciliation_executabilite.py")
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -259,3 +312,27 @@ def test_la_queue_jsonl_est_bornee_et_jette_la_ligne_coupee(tmp_path):
     objets = outil.queue_jsonl(chemin, 500)
     assert objets and all(isinstance(o, dict) and "i" in o for o in objets)
     assert len(objets) < 200                             # borne respectee
+
+
+def test_queue_jsonl_garde_une_ligne_quand_la_borne_commence_exactement_apres_son_predecesseur(tmp_path):
+    outil = _outil()
+    path = tmp_path / "exact.jsonl"
+    path.write_bytes(b'{"i":1}\n{"i":2}\n')
+    observed = outil.queue_jsonl_diagnostic(path, 8)
+    assert observed.rows == [{"i": 2}]
+    assert observed.start_offset_bytes == 8 and observed.end_offset_bytes == 16
+    assert observed.prefix_truncated is False and observed.newline_terminated is True
+
+
+def test_queue_jsonl_signale_une_ligne_partielle_et_preserve_la_suivante(tmp_path):
+    outil = _outil()
+    path = tmp_path / "partial.jsonl"
+    path.write_bytes(b'{"i":1}\n{"i":2}\n{"i":3}\n')
+    observed = outil.queue_jsonl_diagnostic(path, 14)
+    assert observed.rows == [{"i": 3}]
+    assert observed.prefix_truncated is True and observed.newline_terminated is True
+    partial_tail = tmp_path / "partial-tail.jsonl"
+    partial_tail.write_bytes(b'{"i":1}\n{"i":2}')
+    tail = outil.queue_jsonl_diagnostic(partial_tail, 100)
+    assert tail.rows == [{"i": 1}] and tail.newline_terminated is False
+    assert tail.invalid_rows == 1

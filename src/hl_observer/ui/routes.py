@@ -64,6 +64,12 @@ from hl_observer.simulation.live_filters import (
     should_skip_exotic_for_copy,
     should_skip_orphan_exit_or_unknown,
 )
+from hl_observer.simulation.paper_episode_stats import (
+    closed_confidence_samples,
+    closed_paper_episodes,
+    decision_confidence_from_event,
+    paper_position_instance_id,
+)
 from hl_observer.storage.database import create_session_factory, create_sqlite_engine
 from hl_observer.storage.models import (
     AutoWatchlist,
@@ -200,6 +206,70 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
     def pnl_row_is_non_strict(row: dict[str, Any]) -> bool:
         status = str(row.get("pnl_accounting_status") or "").upper()
         return row.get("pnl_strict") is False or "UNMEASURABLE" in status
+
+    def paper_cash_delta_usdc(row: dict[str, Any]) -> float | None:
+        """Return the signed cash movement, distinct from closed-trade round-trip PnL."""
+
+        def finite_number(value: Any) -> float | None:
+            if isinstance(value, bool) or value is None:
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return number if math.isfinite(number) else None
+
+        if "paper_cash_delta_usdc" in row:
+            return finite_number(row.get("paper_cash_delta_usdc"))
+
+        replay_action = str(row.get("bot_replay_action") or "").upper()
+        paper_action = str(row.get("paper_action_type") or "").upper()
+        estimated = finite_number(row.get("estimated_net_pnl_usdc"))
+        if paper_action in {"OPEN", "INCREASE", "ENTRY", "ADD"} or any(
+            token in replay_action for token in ("ENTRY", "ADD", "INCREASE")
+        ):
+            # Entry fees are paid immediately and recorded as a negative cash movement.
+            return estimated
+
+        if paper_action in {"CLOSE", "REDUCE", "EXIT", "PARTIAL"} or any(
+            token in replay_action for token in ("CLOSE", "REDUCE", "EXIT")
+        ):
+            explicit_close_delta = finite_number(row.get("close_delta_pnl_usdc"))
+            if explicit_close_delta is not None:
+                return explicit_close_delta
+            round_trip = finite_number(row.get("round_trip_net_pnl_usdc"))
+            allocated_entry_cost = finite_number(row.get("entry_cost_carried_usdc"))
+            if round_trip is not None and allocated_entry_cost is not None:
+                return round_trip + allocated_entry_cost
+            gross = finite_number(row.get("gross_pnl_usdc"))
+            exit_fee = finite_number(row.get("fee_cost_usdc"))
+            funding_cost = finite_number(row.get("funding_cost_usdc"))
+            if gross is not None and exit_fee is not None and funding_cost is not None:
+                return gross - exit_fee - funding_cost
+            return None
+
+        return estimated
+
+    def sum_local_paper_cash_deltas(rows: list[dict[str, Any]]) -> tuple[float, bool]:
+        total = 0.0
+        for row in rows:
+            if not isinstance(row, dict) or row.get("status") != "LOCAL_REPLAY":
+                continue
+            delta = paper_cash_delta_usdc(row)
+            if delta is None:
+                # Non-strict close/open rows still represent real simulated cash
+                # activity. If their movement cannot be reconstructed, equity is
+                # unknown; silently omitting the row would overstate confidence.
+                action = str(row.get("paper_action_type") or row.get("bot_replay_action") or "").upper()
+                if pnl_row_is_non_strict(row) and not any(
+                    token in action for token in ("OPEN", "ENTRY", "ADD", "INCREASE", "CLOSE", "REDUCE", "EXIT")
+                ):
+                    continue
+                return total, False
+            total += delta
+            if not math.isfinite(total):
+                return 0.0, False
+        return total, True
 
     def safe_int_env(name: str) -> int | None:
         try:
@@ -972,6 +1042,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         existing_events: list[dict[str, Any]] | None = None,
         processed_delta_keys: set[str] | None = None,
         existing_realized_pnl_usdc: float = 0.0,
+        existing_cash_accounting_complete: bool = True,
         existing_entry_costs_paid_usdc: float = 0.0,
         existing_exit_costs_paid_usdc: float = 0.0,
         existing_reproduced_entries_total: int = 0,
@@ -1032,6 +1103,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 "copy_degradation_bps": event.get("copy_degradation_bps"),
                 "copied_notional_usdt": event.get("copied_notional_usdt"),
                 "paper_action_type": event.get("paper_action_type"),
+                "paper_position_instance_id": event.get("paper_position_instance_id"),
+                "paper_decision_confidence": event.get("paper_decision_confidence"),
             }
             raw = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
             return "ev:" + sha256(raw.encode("utf-8")).hexdigest()[:24]
@@ -1081,6 +1154,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             "PAPER_CONSENSUS_CLOSE_REPLAYED",
             "PAPER_CONSENSUS_REDUCE_REPLAYED",
         }
+        cash_accounting_complete = bool(existing_cash_accounting_complete)
         accepted_entry_keys = {
             str(row.get("delta_key"))
             for row in (existing_events or [])
@@ -1133,6 +1207,25 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 "opened_at_ms": float(opened_at_ms or current_ms),
                 "last_update_at_ms": float(raw_position.get("last_update_at_ms") or opened_at_ms or current_ms),
                 "source_delta_key": source_delta_key,
+                "paper_position_instance_id": (
+                    str(raw_position.get("paper_position_instance_id") or "")
+                    or paper_position_instance_id(
+                        encode_position_key(*decoded), source_delta_key, opened_at_ms
+                    )
+                ),
+                "paper_decision_confidence": (
+                    raw_position.get("paper_decision_confidence")
+                    if raw_position.get("paper_decision_confidence") is not None
+                    else next(
+                        (
+                            decision_confidence_from_event(row)
+                            for row in (existing_events or [])
+                            if isinstance(row, dict)
+                            and str(row.get("delta_key") or "") == source_delta_key
+                        ),
+                        None,
+                    )
+                ),
                 "position_mode": str(raw_position.get("position_mode") or "SINGLE_LEADER"),
                 "leader_wallets_csv": str(raw_position.get("leader_wallets_csv") or decoded[0]),
                 "closed_wallets_csv": str(raw_position.get("closed_wallets_csv") or ""),
@@ -1276,16 +1369,17 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             return sum(abs(position["size"] * position["avg_price"]) for position in positions.values()) / simulation_leverage
 
         def new_realized_net_pnl_so_far() -> float:
-            return sum(
-                float(row.get("estimated_net_pnl_usdc") or 0.0)
-                for row in ledger_events[initial_ledger_length:]
-                if row.get("status") == "LOCAL_REPLAY" and not pnl_row_is_non_strict(row)
-            )
+            nonlocal cash_accounting_complete
+            total, complete = sum_local_paper_cash_deltas(ledger_events[initial_ledger_length:])
+            cash_accounting_complete = cash_accounting_complete and complete
+            return total
 
         def simulated_equity_so_far() -> float:
             return starting_equity_usdt + float(existing_realized_pnl_usdc or 0.0) + new_realized_net_pnl_so_far()
 
         def available_paper_equity_usdt() -> float:
+            if not cash_accounting_complete:
+                return 0.0
             if abs(float(starting_equity_usdt) - PAPER_EQUITY_USD) > 1e-9:
                 return 0.0
             equity = simulated_equity_so_far()
@@ -1314,24 +1408,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             return returns
 
         def recent_confidence_samples(*, limit: int = 120) -> list[tuple[float, bool]]:
-            samples: list[tuple[float, bool]] = []
-            for item in ledger_events[-limit:]:
-                if not isinstance(item, dict) or item.get("status") != "LOCAL_REPLAY":
-                    continue
-                if pnl_row_is_non_strict(item):
-                    continue
-                pnl_value = item.get("estimated_net_pnl_usdc")
-                if pnl_value is None:
-                    continue
-                edge_bps = safe_float(item.get("edge_remaining_bps"), 0.0)
-                leader_score = safe_float(item.get("leader_score"), 50.0) / 100.0
-                edge_confidence = 0.5 + max(-0.2, min(0.35, edge_bps / 100.0))
-                confidence = max(0.01, min(0.99, (leader_score * 0.45) + (edge_confidence * 0.55)))
-                try:
-                    samples.append((confidence, float(pnl_value) > 0.0))
-                except (TypeError, ValueError):
-                    continue
-            return samples
+            return closed_confidence_samples(ledger_events, limit=limit)
 
         # BUG CORRIGE (audit calibrage 2026-07-11) -- CLIQUET IRREVERSIBLE, EN DUR, NON CONFIGURABLE.
         # Anciennes valeurs : coin = max(0.35, equity*0.0005) = 0.50 $ ; leader = 0.35 $.
@@ -1359,6 +1436,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         )
 
         def session_pnl_for(*, coin: str | None = None, wallet: str | None = None) -> float:
+            nonlocal cash_accounting_complete
             pnl = 0.0
             wallet_lower = wallet.lower() if wallet else None
             coin_upper = coin.upper() if coin else None
@@ -1371,13 +1449,15 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     continue
                 if wallet_lower and str(item.get("wallet_address") or "").lower() != wallet_lower:
                     continue
-                try:
-                    pnl += float(item.get("estimated_net_pnl_usdc") or 0.0)
-                except (TypeError, ValueError):
+                cash_delta = paper_cash_delta_usdc(item)
+                if cash_delta is None:
+                    cash_accounting_complete = False
                     continue
+                pnl += cash_delta
             return pnl
 
         def _top_negative_buckets(field_name: str) -> tuple[tuple[str, float], ...]:
+            nonlocal cash_accounting_complete
             buckets: dict[str, float] = defaultdict(float)
             for item in ledger_events:
                 if item.get("status") != "LOCAL_REPLAY":
@@ -1387,12 +1467,11 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 key_value = item.get(field_name)
                 if not key_value:
                     continue
-                try:
-                    buckets[str(key_value).upper() if field_name == "coin" else str(key_value).lower()] += float(
-                        item.get("estimated_net_pnl_usdc") or 0.0
-                    )
-                except (TypeError, ValueError):
+                cash_delta = paper_cash_delta_usdc(item)
+                if cash_delta is None:
+                    cash_accounting_complete = False
                     continue
+                buckets[str(key_value).upper() if field_name == "coin" else str(key_value).lower()] += cash_delta
             return tuple(
                 sorted(
                     ((key, round(value, 6)) for key, value in buckets.items() if value < 0.0),
@@ -1479,6 +1558,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             )
 
         def adaptive_session_risk_reason(row: PositionDeltaModel, metrics: dict[str, float | int | str]) -> str | None:
+            if not cash_accounting_complete:
+                return "PAPER_CASH_ACCOUNTING_INCOMPLETE"
             coin_pnl = session_pnl_for(coin=row.coin)
             wallet_pnl = session_pnl_for(wallet=row.wallet_address)
             consensus_wallets = int(metrics.get("consensus_wallets") or 0)
@@ -2547,6 +2628,14 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     position_mode=position_mode,
                     leader_wallet=str(row.wallet_address or ""),
                 )
+                opened_at_ms = previous.get("opened_at_ms", delta_event_time_ms(row) or current_ms)
+                source_delta_key = previous.get("source_delta_key") or current_delta_key
+                position_instance_id = previous.get("paper_position_instance_id") or paper_position_instance_id(
+                    encode_position_key(*key), str(source_delta_key or ""), opened_at_ms
+                )
+                decision_confidence = previous.get("paper_decision_confidence")
+                if decision_confidence is None and not was_existing_position:
+                    decision_confidence = decision_confidence_from_event(event)
                 positions[key] = {
                     "strategy_mode": _mode,
                     "size": new_size,
@@ -2554,9 +2643,11 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     "entry_costs": previous["entry_costs"] + cost,
                     "highest_price": max(previous.get("highest_price", avg_price), float(row.price)),
                     "lowest_price": min(previous.get("lowest_price", avg_price), float(row.price)),
-                    "opened_at_ms": previous.get("opened_at_ms", delta_event_time_ms(row) or current_ms),
+                    "opened_at_ms": opened_at_ms,
                     "last_update_at_ms": delta_event_time_ms(row) or current_ms,
-                    "source_delta_key": previous.get("source_delta_key") or current_delta_key,
+                    "source_delta_key": source_delta_key,
+                    "paper_position_instance_id": position_instance_id,
+                    "paper_decision_confidence": decision_confidence,
                     "position_mode": position_mode,
                     "leader_wallets_csv": set_to_csv(leader_wallets),
                     "closed_wallets_csv": str(previous.get("closed_wallets_csv") or ""),
@@ -2604,6 +2695,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                         "bot_replay_action": replay_action,
                         "status": "LOCAL_REPLAY",
                         "estimated_net_pnl_usdc": round(-cost, 6),
+                        "paper_cash_delta_usdc": round(-cost, 6),
                         "pnl_strict": True,
                         "pnl_accounting_status": "ENTRY_FEE_REALIZED",
                         "fee_cost_usdc": round(cost, 6),
@@ -2621,6 +2713,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                         "size_before": round(float(previous.get("size") or 0.0), 10),
                         "size_added": round(size, 10),
                         "size_after": round(new_size, 10),
+                        "paper_position_instance_id": position_instance_id,
+                        "paper_decision_confidence": decision_confidence,
                     }
                 )
                 enrich_replay_evidence(event, position_key=key, replay_action=replay_action)
@@ -2828,6 +2922,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                         "opened_at_ms": previous.get("opened_at_ms", delta_event_time_ms(row) or current_ms),
                         "last_update_at_ms": delta_event_time_ms(row) or current_ms,
                         "source_delta_key": previous.get("source_delta_key", ""),
+                        "paper_position_instance_id": previous.get("paper_position_instance_id"),
+                        "paper_decision_confidence": previous.get("paper_decision_confidence"),
                         "position_mode": position_mode,
                         "leader_wallets_csv": set_to_csv(leader_wallets),
                         "closed_wallets_csv": set_to_csv(closed_wallets),
@@ -2857,10 +2953,11 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     {
                         "bot_replay_action": replay_action,
                         "status": "LOCAL_REPLAY",
-                        # ALLER-RETOUR COMPLET, pas le delta de caisse : le frais d'entree
-                        # quitte `entry_costs` (donc l'unrealized) a cet instant precis, il
-                        # doit donc entrer ici. C'est ce qui rend STRICT_ROUND_TRIP_COSTS_KNOWN vrai.
+                        # Round-trip result for episode statistics. The separate cash delta
+                        # below excludes entry fees already debited when the position opened.
                         "estimated_net_pnl_usdc": round(round_trip_net_pnl, 6) if round_trip_net_pnl is not None else None,
+                        "paper_cash_delta_usdc": round(close_delta_pnl, 6) if close_delta_pnl is not None else None,
+                        "close_delta_pnl_usdc": round(close_delta_pnl, 6) if close_delta_pnl is not None else None,
                         "known_cost_net_pnl_usdc": round(gross_pnl - allocated_entry_cost - exit_cost, 6),
                         "round_trip_net_pnl_usdc": round(round_trip_net_pnl, 6) if round_trip_net_pnl is not None else None,
                         "pnl_strict": close_delta_pnl is not None and round_trip_net_pnl is not None,
@@ -2893,6 +2990,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                         "size_before": round(float(previous["size"]), 10),
                         "size_closed": round(close_size, 10),
                         "size_after": round(remaining_size, 10),
+                        "paper_position_instance_id": previous.get("paper_position_instance_id"),
+                        "paper_decision_confidence": previous.get("paper_decision_confidence"),
                     }
                 )
                 enrich_replay_evidence(event, position_key=key, replay_action=replay_action)
@@ -2946,12 +3045,9 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             else:
                 gross_unrealized = (position["avg_price"] - mark_price) * position["size"]
             exit_cost_estimate = abs(position["size"] * mark_price) * cost_bps / 10_000.0
-            # Entry fees are already booked in realized cash at OPEN/ADD.
-            # Les frais d'ENTREE ont deja ete payes : une position ouverte vaut ce qu'elle
-            # rapporterait NETTE si on la fermait maintenant, donc entree ET sortie deduites.
-            # Sans cela, le mark annoncait -0,12 la ou la fermeture donnait -0,24.
-            entry_cost_borne = float(position.get("entry_costs") or 0.0)
-            net_unrealized = gross_unrealized - entry_cost_borne - exit_cost_estimate
+            # Entry fees were already debited from cash at OPEN/ADD. Only the unrealized
+            # gross move and an estimated exit fee belong in current equity from here.
+            net_unrealized = gross_unrealized - exit_cost_estimate
             unrealized_pnl += net_unrealized
             open_positions.append(
                 {
@@ -2972,6 +3068,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                     "opened_at_ms": int(position.get("opened_at_ms") or 0),
                     "last_update_at_ms": int(position.get("last_update_at_ms") or 0),
                     "source_delta_key": str(position.get("source_delta_key") or ""),
+                    "paper_position_instance_id": position.get("paper_position_instance_id"),
+                    "paper_decision_confidence": position.get("paper_decision_confidence"),
                     "last_replay_action": str(position.get("last_replay_action") or ""),
                     "last_evidence_hash": str(position.get("last_evidence_hash") or ""),
                     "last_paper_ref": str(position.get("last_paper_ref") or ""),
@@ -2998,6 +3096,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 "opened_at_ms": int(position.get("opened_at_ms") or 0),
                 "last_update_at_ms": int(position.get("last_update_at_ms") or 0),
                 "source_delta_key": str(position.get("source_delta_key") or ""),
+                "paper_position_instance_id": position.get("paper_position_instance_id"),
+                "paper_decision_confidence": position.get("paper_decision_confidence"),
                 "position_mode": str(position.get("position_mode") or ("CONSENSUS_CLUSTER" if wallet == "__consensus__" else "SINGLE_LEADER")),
                 "leader_wallets_csv": str(position.get("leader_wallets_csv") or wallet),
                 "closed_wallets_csv": str(position.get("closed_wallets_csv") or ""),
@@ -3023,11 +3123,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             if row.get("status") == "LOCAL_REPLAY"
         ][-120:]
         new_ledger_events = ledger_events[initial_ledger_length:]
-        new_realized_delta = sum(
-            float(row.get("estimated_net_pnl_usdc") or 0.0)
-            for row in new_ledger_events
-            if row.get("status") == "LOCAL_REPLAY" and not pnl_row_is_non_strict(row)
-        )
+        new_realized_delta, new_cash_accounting_complete = sum_local_paper_cash_deltas(new_ledger_events)
+        cash_accounting_complete = cash_accounting_complete and new_cash_accounting_complete
         realized_net_pnl = float(existing_realized_pnl_usdc or 0.0) + new_realized_delta
         new_entry_costs_paid = sum(
             float(row.get("fee_cost_usdc") or 0.0)
@@ -3066,19 +3163,10 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         # REDUCE partiel comme un "trade" -> une position reduite 9x = 9 trades (souvent comptes
         # perdants) -> winrate FAUSSEMENT bas. Correct: on somme le PnL realise par
         # matched_position_key et on classe gagnant/perdant sur le TOTAL de la position.
-        _pos_pnls: dict[str, float] = {}
-        for row in ledger_events:
-            if row.get("status") != "LOCAL_REPLAY" or row.get("bot_replay_action") not in exit_replay_actions:
-                continue
-            if pnl_row_is_non_strict(row):
-                continue
-            _k = str(row.get("matched_position_key") or row.get("coin") or "")
-            _round_trip_value = row.get("round_trip_net_pnl_usdc")
-            if _round_trip_value is None:
-                _round_trip_value = row.get("estimated_net_pnl_usdc")
-            if _round_trip_value is not None:
-                _pos_pnls[_k] = _pos_pnls.get(_k, 0.0) + float(_round_trip_value)
-        _round_trip = list(_pos_pnls.values())
+        # A trade statistic represents one strictly measured opening-to-zero
+        # episode. Partial reductions remain realized PnL, not closed trades.
+        closed_episodes = closed_paper_episodes(ledger_events)
+        _round_trip = [episode.net_pnl_usdc for episode in closed_episodes]
         winning_trades = sum(1 for _p in _round_trip if _p > 0)
         losing_trades = sum(1 for _p in _round_trip if _p < 0)
         closed_trades = sum(1 for _p in _round_trip if _p != 0)
@@ -3137,20 +3225,22 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             },
             "open_local_positions": len(positions),
             "open_positions": open_positions[:25],
-            "realized_net_pnl_usdc": round(realized_net_pnl, 6),
+            "paper_cash_accounting_complete": cash_accounting_complete,
+            "paper_cash_accounting_status": "COMPLETE" if cash_accounting_complete else "UNMEASURABLE_STRICT_LEDGER_CASH_DELTA",
+            "realized_net_pnl_usdc": round(realized_net_pnl, 6) if cash_accounting_complete else None,
             "unrealized_pnl_usdc": round(unrealized_pnl, 6),
-            "estimated_net_pnl_usdc": round(total_pnl, 6),
+            "estimated_net_pnl_usdc": round(total_pnl, 6) if cash_accounting_complete else None,
             "starting_equity_usdt": round(starting_equity_usdt, 6),
-            "current_equity_usdt": round(current_equity_usdt, 6),
-            "free_equity_usdt": round(free_equity_usdt, 6),
+            "current_equity_usdt": round(current_equity_usdt, 6) if cash_accounting_complete else None,
+            "free_equity_usdt": round(free_equity_usdt, 6) if cash_accounting_complete else None,
             "open_exposure_usdt": round(open_exposure_usdt, 6),
             "open_notional_usdt": round(open_notional_usdt, 6),
             "leverage": round(simulation_leverage, 2),
-            "open_exposure_pct": round(exposure_pct, 6),
+            "open_exposure_pct": round(exposure_pct, 6) if cash_accounting_complete else None,
             "entry_costs_paid_usdc": round(entry_costs_paid, 6),
             "exit_costs_paid_usdc": round(exit_costs_paid, 6),
             "total_costs_paid_usdc": round(entry_costs_paid + exit_costs_paid, 6),
-            "new_realized_delta_usdc": round(new_realized_delta, 6),
+            "new_realized_delta_usdc": round(new_realized_delta, 6) if cash_accounting_complete else None,
             "new_reproduced_entries": new_reproduced_entries,
             "new_reproduced_exits": new_reproduced_exits,
             "cost_model_bps": cost_bps,
@@ -3205,7 +3295,9 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         pnl_events = [
             row
             for row in sorted(events, key=lambda item: item.get("observed_at_ms") or 0)
-            if row.get("estimated_net_pnl_usdc") is not None
+            if row.get("status") == "LOCAL_REPLAY"
+            and not pnl_row_is_non_strict(row)
+            and paper_cash_delta_usdc(row) is not None
         ]
         if len(pnl_events) > max_points:
             pnl_events = pnl_events[-max_points:]
@@ -3214,7 +3306,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         previous_ha_open: float | None = None
         previous_ha_close: float | None = None
         for index, row in enumerate(pnl_events):
-            pnl = float(row.get("estimated_net_pnl_usdc") or 0.0)
+            pnl = float(paper_cash_delta_usdc(row) or 0.0)
             open_value = equity
             close_value = equity + pnl
             high_value = max(open_value, close_value)
@@ -3292,6 +3384,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         }
 
     def append_simulation_equity_history(bot_simulation: dict[str, Any], timestamp_ms: int) -> None:
+        if bot_simulation.get("paper_cash_accounting_complete") is False:
+            return
         if not state.simulation_equity_history:
             state.simulation_equity_history.append(initial_simulation_equity_point(state.simulation_started_at_ms))
 
@@ -3327,12 +3421,12 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
                 state.simulation_equity_history[:] = state.simulation_equity_history[-5_000:]
 
         for event in sorted(bot_simulation.get("new_ledger_events") or [], key=lambda item: int(item.get("observed_at_ms") or 0)):
-            if not isinstance(event, dict) or event.get("estimated_net_pnl_usdc") is None:
+            if not isinstance(event, dict) or paper_cash_delta_usdc(event) is None:
                 continue
             if event.get("status") != "LOCAL_REPLAY":
                 continue
             previous = state.simulation_equity_history[-1]
-            next_pnl = float(previous.get("current_pnl_usdc") or 0.0) + float(event.get("estimated_net_pnl_usdc") or 0.0)
+            next_pnl = float(previous.get("current_pnl_usdc") or 0.0) + float(paper_cash_delta_usdc(event) or 0.0)
             append_point(
                 {
                     "timestamp_ms": int(event.get("observed_at_ms") or timestamp_ms),
@@ -3549,7 +3643,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             return False
         if reason and any(token in reason for token in refusal_tokens):
             return False
-        for numeric_key in ("estimated_net_pnl_usdc", "fee_cost_usdc", "funding_cost_usdc"):
+        for numeric_key in ("paper_cash_delta_usdc", "estimated_net_pnl_usdc", "fee_cost_usdc", "funding_cost_usdc"):
             value = safe_float(event.get(numeric_key), 0.0)
             if abs(value) > 0.0:
                 return True
@@ -3648,12 +3742,11 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             signal_age = row.get("signal_age_ms")
             if signal_age is not None:
                 priced_events += 1
-            if pnl_row_is_non_strict(row):
+            if row.get("status") != "LOCAL_REPLAY" or pnl_row_is_non_strict(row):
                 continue
-            pnl = row.get("estimated_net_pnl_usdc")
-            if pnl is None:
+            pnl_value = paper_cash_delta_usdc(row)
+            if pnl_value is None:
                 continue
-            pnl_value = safe_float(pnl, 0.0)
             total_event_pnl += pnl_value
             coin = str(row.get("coin") or "UNKNOWN")
             side = str(row.get("leader_side") or row.get("side") or "UNKNOWN")
@@ -4750,29 +4843,28 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             processed_delta_keys=state.simulation_processed_delta_keys,
         )
         simulation_replay_deltas = [*accepted_opportunity_deltas, *live_simulation_deltas]
-        # The persisted scalar can predate strict cost accounting. Rebuild its
-        # trusted realized component from the ledger, excluding rows explicitly
-        # marked non-strict, so a restart cannot resurrect partial-cost PnL.
-        existing_strict_pnl_rows = [
+        # Rebuild cash equity from all local replay rows. A cash movement that
+        # cannot be reconstructed makes the valuation unavailable after restart.
+        existing_local_replay_rows = [
             item
             for item in state.simulation_ledger_events
             if isinstance(item, dict)
             and item.get("status") == "LOCAL_REPLAY"
-            and not pnl_row_is_non_strict(item)
         ]
-        existing_ledger_realized_pnl_usdc = sum(
-            safe_float(item.get("estimated_net_pnl_usdc"), 0.0) for item in existing_strict_pnl_rows
+        existing_ledger_realized_pnl_usdc, existing_cash_accounting_complete = sum_local_paper_cash_deltas(
+            existing_local_replay_rows
         )
-        if not existing_strict_pnl_rows:
+        if not existing_local_replay_rows:
             # Le ledger ci-dessus est aussi le ledger d'AFFICHAGE : il est purge (limite d'affichage,
             # fenetre de rafraichissement, flot d'evenements refuses). Quand il ne contient plus
-            # aucune ligne strictement chiffree, la reconstruction vaut 0 et EFFACERAIT une
+            # aucune ligne locale, la reconstruction vaut 0 et EFFACERAIT une
             # comptabilite bien reelle. Une limite d'AFFICHAGE ne doit jamais changer la COMPTABILITE :
             # on retombe donc sur le scalaire persiste. La protection voulue ci-dessus reste entiere
             # des qu'une seule ligne stricte subsiste (c'est alors elle qui fait foi).
             existing_ledger_realized_pnl_usdc = safe_float(
                 getattr(state, "simulation_realized_pnl_usdc", 0.0), 0.0
             )
+            existing_cash_accounting_complete = True
         bot_simulation = build_bot_simulation(
             simulation_replay_deltas,
             mid_prices=mid_prices,
@@ -4791,6 +4883,7 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             existing_events=state.simulation_ledger_events,
             processed_delta_keys=state.simulation_processed_delta_keys,
             existing_realized_pnl_usdc=existing_ledger_realized_pnl_usdc,
+            existing_cash_accounting_complete=existing_cash_accounting_complete,
             existing_entry_costs_paid_usdc=state.simulation_entry_costs_paid_usdc,
             existing_exit_costs_paid_usdc=state.simulation_exit_costs_paid_usdc,
             existing_reproduced_entries_total=state.simulation_reproduced_entries_total,
@@ -4799,7 +4892,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         state.simulation_virtual_positions = bot_simulation["virtual_positions_state"]
         state.simulation_ledger_events = bot_simulation["ledger_events"]
         state.simulation_processed_delta_keys = set(bot_simulation["processed_delta_keys"])
-        state.simulation_realized_pnl_usdc = float(bot_simulation["realized_net_pnl_usdc"])
+        if bot_simulation.get("paper_cash_accounting_complete") is True:
+            state.simulation_realized_pnl_usdc = float(bot_simulation["realized_net_pnl_usdc"])
         state.simulation_entry_costs_paid_usdc = float(bot_simulation["entry_costs_paid_usdc"])
         state.simulation_exit_costs_paid_usdc = float(bot_simulation["exit_costs_paid_usdc"])
         state.simulation_reproduced_entries_total = int(bot_simulation["reproduced_entries"])
@@ -4913,7 +5007,13 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
         }
 
         equity_payload = {
-            "current_pnl_usdc": bot_simulation["estimated_net_pnl_usdc"] if bot_candles else round(float(equity_close), 6),
+            "current_pnl_usdc": (
+                None
+                if bot_simulation.get("paper_cash_accounting_complete") is False
+                else bot_simulation["estimated_net_pnl_usdc"]
+                if bot_candles
+                else round(float(equity_close), 6)
+            ),
             "starting_equity_usdt": state.simulation_starting_equity_usdt,
             "current_equity_usdt": bot_simulation["current_equity_usdt"],
             "free_equity_usdt": bot_simulation["free_equity_usdt"],
@@ -4930,6 +5030,8 @@ def create_router(settings: Settings, state: UiState, bus: UiEventBus) -> APIRou
             "bot_costs_paid_usdc": bot_simulation["total_costs_paid_usdc"],
             "market_marks_available": len(mid_prices),
             "market_mark_sources": sorted(set(mid_price_sources.values())),
+            "paper_cash_accounting_complete": bot_simulation.get("paper_cash_accounting_complete", True),
+            "paper_cash_accounting_status": bot_simulation.get("paper_cash_accounting_status", "COMPLETE"),
         }
         decision_log_pnl = build_decision_log_pnl_summary()
         equity_payload["decision_log_total_pnl_usdc"] = decision_log_pnl["closed_log_event_pnl_usdc"]

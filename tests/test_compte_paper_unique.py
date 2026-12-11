@@ -1,6 +1,7 @@
 """Compte PAPER unique : un seul chiffre, aucune piste supposée, gel écrit une seule fois."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -17,9 +18,47 @@ def test_le_pnl_additionne_les_pistes_et_signale_celles_qui_ne_sont_pas_mesurees
               "reserve": {"rendement_pct": 0.0}}
     e = U.calculer(U.REPARTITION_V1, pistes, 100.0)                      # la V1 (archive) se calcule toujours pareil
     assert abs(sum(U.REPARTITION_V1.values()) - 1.0) < 1e-12 and abs(sum(U.REPARTITION.values()) - 1.0) < 1e-12
-    assert e["pnl_usdc"] == round(40 * 0.01 - 30 * 0.005, 4) == 0.25
+    assert e["pnl_usdc"] is None and e["pnl_pct"] is None
+    assert e["pnl_partiel_usdc"] == round(40 * 0.01 - 30 * 0.005, 4) == 0.25
+    assert e["capital_couvert_usdc"] == 80.0 and e["capital_couvert_pct"] == 80.0
+    assert e["pnl_total_disponible"] is False and e["etat"] == "PARTIEL"
     assert e["pistes_non_mesurees"] == ["surprise_de_volume_4h"]
-    assert e["pistes"]["surprise_de_volume_4h"]["gain_usdc"] == 0.0 and e["pistes"]["surprise_de_volume_4h"]["rendement_pct"] is None
+    assert e["pistes"]["surprise_de_volume_4h"]["gain_usdc"] is None
+    assert e["pistes"]["surprise_de_volume_4h"]["rendement_pct"] is None
+    ligne = U.ligne_du_jour({**e, "variations": {}})
+    assert "PNL total NON MESURÉ" in ligne and "sous-total connu +0.25 USDC" in ligne
+
+
+def test_pnl_partiel_affiche_un_sous_total_sans_le_confondre_avec_un_total():
+    etat = U.calculer(
+        {"mesuree": 0.5, "inconnue": 0.4, "reserve": 0.1},
+        {"mesuree": {"rendement_pct": 2.0}, "inconnue": {"rendement_pct": None},
+         "reserve": {"rendement_pct": 0.0}},
+        100.0,
+    )
+
+    assert etat["pnl_usdc"] is None
+    assert etat["pnl_partiel_usdc"] == 1.0
+    assert etat["capital_couvert_usdc"] == 60.0
+    assert etat["pistes"]["reserve"]["gain_usdc"] == 0.0
+
+
+def test_mise_a_jour_ne_fabrique_pas_un_pnl_ou_un_test_sequentiel_partiel(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "rendements_des_pistes", lambda root, coins=None: {
+        "hlp": {"rendement_pct": 2.0},
+        "portage_couvert": {"rendement_pct": None},
+        "reserve": {"rendement_pct": 0.0},
+    })
+
+    etat = U.mettre_a_jour(tmp_path, now=1000 * 86_400)
+
+    assert etat["pnl_usdc"] is None
+    assert etat["pnl_30_jours_usdc"] is None
+    assert etat["survie"]["etat"] == "UNMEASURABLE"
+    assert etat["survie"]["tests_sequentiels"] == {}
+    historique = [json.loads(x) for x in (tmp_path / U.JOURNAL).read_text().splitlines()]
+    assert historique[-1]["pnl_usdc"] is None
+    assert historique[-1]["pnl_partiel_usdc"] == 1.0
 
 
 def test_le_gel_s_ecrit_une_fois_et_le_trente_jours_attend_trente_jours(tmp_path, monkeypatch):

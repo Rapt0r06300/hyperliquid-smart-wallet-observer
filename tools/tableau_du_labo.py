@@ -2,10 +2,10 @@
 (rouge et vert pour perte et gain), beau et très explicatif », puis « simple à comprendre et voir les améliorations en
 direct ».
 
-Une page HTML autonome (aucun réseau, aucune bibliothèque externe) construite à partir des VRAIS fichiers du labo :
+Une page HTML autonome (aucun accès réseau externe, aucune bibliothèque externe) construite à partir des VRAIS fichiers du labo :
 ``runtime/labo_autonome`` (état, journal, verrou du pilote, améliorations gelées) et ``docs/labo`` (mémoire du cerveau,
-registre des stratégies). Lancée par ``TABLEAU-DU-LABO.cmd`` : la page est réécrite toutes les 10 s tant que sa fenêtre
-reste ouverte, elle se recharge seule, et elle dit EN ROUGE quand plus personne ne la met à jour (« aucun écran ne doit
+registre des stratégies). Lancée par ``TABLEAU-DU-LABO.cmd`` : la page est réécrite environ chaque seconde tant que sa fenêtre
+reste ouverte; le navigateur reçoit les captures par un serveur éphémère limité à 127.0.0.1, sans recharger la page. Elle dit EN ROUGE quand plus personne ne la met à jour (« aucun écran ne doit
 bug » : jamais de chiffres périmés montrés comme actuels). Une valeur absente s'écrit « pas encore disponible », jamais 0.
 
 LECTURE SEULE : rien n'est écrit ailleurs que dans ``runtime/tableau_du_labo``. PAPER, aucun ordre réel.
@@ -21,10 +21,13 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 ICI = Path(__file__).resolve().parent
 for _chemin in (ICI, ICI.parent / "src"):
@@ -41,8 +44,9 @@ except Exception:  # noqa: BLE001
     NOMS_DES_JUGES, mesures_hors_moteur = {}, None
 
 NOUVEAU_S = 6 * 3600  # une amélioration de moins de 6 h porte le badge NOUVEAU
-PERIME_S = 45  # au-delà, la page se déclare périmée (sa fenêtre la réécrit toutes les 10 s)
-RECHARGE_S = 15
+PERIME_S = 5  # au-delà, l'absence de nouvelle page est visible immédiatement
+RECHARGE_S = 1
+INTERVALLE_MIN_S = 0.25
 MOINS = "−"
 FINE = " "
 FLECHES = {"gain": "▲", "perte": "▼", "neutre": "•", "attente": "⏳"}
@@ -132,7 +136,8 @@ def il_y_a(secondes: float | None) -> str:
         return "date inconnue"
     s = max(0.0, secondes)
     if s < 60:
-        return "à l'instant"
+        valeur = f"{s:.1f}".replace(".", ",") if s < 10 else str(int(s))
+        return f"il y a {valeur} s"
     if s < 3600:
         return f"il y a {int(s // 60)} min"
     if s < 86400:
@@ -586,32 +591,92 @@ footer span.f{margin-right:16px;white-space:nowrap}
 """
 
 JS = """
-const GENERE_MS = __GENERE_MS__;
+let GENERE_MS = __GENERE_MS__;
 const PERIME_S = __PERIME_S__, RECHARGE_S = __RECHARGE_S__;
+const LIVE_POLL_MS = 250;
 function ilYA(s) {
   s = Math.max(0, s);
-  if (s < 60) return "à l'instant";
+  if (s < 60) return "il y a " + (s < 10 ? s.toFixed(1).replace(".", ",") : Math.floor(s)) + " s";
   if (s < 3600) return "il y a " + Math.floor(s / 60) + " min";
   if (s < 86400) return "il y a " + Math.floor(s / 3600) + " h " + String(Math.floor(s % 3600 / 60)).padStart(2, "0");
   return "il y a " + Math.floor(s / 86400) + " j";
 }
-function duree(s) { return s < 60 ? Math.round(s) + " s" : ilYA(s).replace("il y a ", ""); }
+function duree(s) { return s < 60 ? (s < 10 ? s.toFixed(1).replace(".", ",") : Math.floor(s)) + " s" : ilYA(s).replace("il y a ", ""); }
 function tic() {
   const maintenant = Date.now();
   document.querySelectorAll(".age[data-ms]").forEach(e => { e.textContent = ilYA((maintenant - Number(e.dataset.ms)) / 1000); });
   const age = (maintenant - GENERE_MS) / 1000, bandeau = document.getElementById("perime");
+  const actualisation = document.getElementById("rafraichissement");
+  if (actualisation) actualisation.textContent = "Capture " + new Date(GENERE_MS).toLocaleTimeString("fr-FR")
+    + " · âge " + duree(age) + " · nouvelle lecture ~1 s";
   if (age > PERIME_S) {
     bandeau.hidden = false;
-    bandeau.textContent = "⚠ Ce tableau n'est plus mis à jour depuis " + duree(age) + " : sa fenêtre TABLEAU-DU-LABO est "
-      + "fermée ? Double-clique sur TABLEAU-DU-LABO.cmd pour le relancer. Les chiffres ci-dessous peuvent être périmés.";
+    bandeau.textContent = "⚠ Aucune nouvelle capture depuis " + duree(age) + " : le tableau est périmé. "
+      + "Les valeurs affichées ne sont pas en direct.";
   } else { bandeau.hidden = true; }
 }
-setInterval(tic, 1000); tic();
-setTimeout(() => location.reload(), RECHARGE_S * 1000);
-document.querySelectorAll("details[id]").forEach(d => {
-  if (sessionStorage.getItem("ouvert-" + d.id) === "1") d.open = true;
-  d.addEventListener("toggle", () => sessionStorage.setItem("ouvert-" + d.id, d.open ? "1" : "0"));
-});
+function lireSession(cle) { try { return sessionStorage.getItem(cle); } catch (_) { return null; } }
+function ecrireSession(cle, valeur) { try { sessionStorage.setItem(cle, valeur); } catch (_) {} }
+function sauverPosition() {
+  ecrireSession("tableau-scroll", JSON.stringify({x: window.scrollX, y: window.scrollY}));
+}
+function restaurerPosition() {
+  const brut = lireSession("tableau-scroll");
+  if (!brut) return;
+  try {
+    const position = JSON.parse(brut);
+    sessionStorage.removeItem("tableau-scroll");
+    if (Number.isFinite(position.x) && Number.isFinite(position.y)) {
+      requestAnimationFrame(() => window.scrollTo(position.x, position.y));
+    }
+  } catch (_) {}
+}
+function memoriserDetails(racine) {
+  return new Map(Array.from(racine.querySelectorAll("details[id]"), d => [d.id, d.open]));
+}
+function brancherDetails(racine, etats = new Map()) {
+  racine.querySelectorAll("details[id]").forEach(d => {
+    d.open = etats.has(d.id) ? etats.get(d.id) : lireSession("ouvert-" + d.id) === "1";
+    d.addEventListener("toggle", () => ecrireSession("ouvert-" + d.id, d.open ? "1" : "0"));
+  });
+}
+let captureEnCours = false;
+async function actualiserCapture() {
+  if (captureEnCours || location.protocol !== "http:" || location.hostname !== "127.0.0.1") return;
+  captureEnCours = true;
+  try {
+    const reponse = await fetch("/snapshot?since=" + GENERE_MS + "&ts=" + Date.now(), {cache: "no-store"});
+    if (reponse.status === 204) return;
+    if (!reponse.ok) return;
+    const texte = await reponse.text();
+    const prochainePage = new DOMParser().parseFromString(texte, "text/html");
+    const meta = prochainePage.querySelector('meta[name="capture-ms"]');
+    const capture = Number(meta && meta.content);
+    const prochainConteneur = prochainePage.querySelector(".conteneur");
+    const conteneur = document.querySelector(".conteneur");
+    if (!Number.isFinite(capture) || capture === GENERE_MS || !prochainConteneur || !conteneur) return;
+    const details = memoriserDetails(conteneur);
+    const position = {x: window.scrollX, y: window.scrollY};
+    conteneur.innerHTML = prochainConteneur.innerHTML;
+    GENERE_MS = capture;
+    brancherDetails(conteneur, details);
+    tic();
+    requestAnimationFrame(() => window.scrollTo(position.x, position.y));
+  } catch (_) {
+    // Garder le dernier instantané visible; l'âge continue d'avancer et déclenche l'alerte périmée.
+  } finally {
+    captureEnCours = false;
+  }
+}
+setInterval(tic, LIVE_POLL_MS); tic(); restaurerPosition();
+brancherDetails(document);
+if (location.protocol === "http:" && location.hostname === "127.0.0.1") {
+  setInterval(actualiserCapture, LIVE_POLL_MS);
+} else if (location.protocol === "file:") {
+  // Ouverture manuelle du fichier : mode autonome de secours, avec rechargement périodique.
+  setTimeout(() => { sauverPosition(); location.reload(); }, RECHARGE_S * 1000);
+  window.addEventListener("pagehide", sauverPosition);
+}
 """
 
 
@@ -629,15 +694,16 @@ def _entete(d: dict[str, Any], maintenant_ms: int) -> str:
     return (f'<header><div><h1>🧪 Le labo — tableau de bord</h1><div class="sous-titre">PAPER : aucun ordre réel, aucune clé, '
             f'aucun argent engagé. Tout est lu dans les fichiers du labo.</div></div>'
             f'<div class="droite"><span class="pilote {genre}"><span class="pastille"></span>{_e(mot)}{_e(depuis)}</span>'
-            f'<span class="maj">Mis à jour à {time.strftime("%H:%M:%S", time.localtime(maintenant_ms / 1000))} · '
-            f'se recharge seul toutes les {RECHARGE_S} s</span></div></header>')
+            f'<span class="maj" id="rafraichissement">Capture à '
+            f'{time.strftime("%H:%M:%S", time.localtime(maintenant_ms / 1000))} · âge calculé en direct · '
+            f'relecture ~{RECHARGE_S} s</span></div></header>')
 
 
 def _bloc_maintenant(d: dict[str, Any], maintenant_ms: int) -> str:
     lignes = d["maintenant"]
     if d["pilote"]["vivant"] is False:
-        phrase = ("Le pilote du labo est arrêté. Pour le relancer : double-clic sur LANCER_LAB_QUANT_COPY_VAULT.cmd en mode "
-                  "« autonome » (ou runtime\\LABO_AUTONOME.cmd).")
+        phrase = ("Le pilote du labo est arrêté. Pour le relancer : double-clic sur LANCER_LAB_QUANT_COPY_VAULT.cmd "
+                  "(à la racine du projet).")
     else:
         phrase = " ".join(lignes) if lignes else "pas encore disponible"
     dernier = d["journal"][0] if d["journal"] else None
@@ -926,6 +992,7 @@ def rendre_page(d: dict[str, Any], *, maintenant_ms: int) -> str:
           .replace("__RECHARGE_S__", str(RECHARGE_S)))
     return ("<!DOCTYPE html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Le labo — tableau de bord</title>"
+            f"<meta name=\"capture-ms\" content=\"{int(d['genere_ms'])}\">"
             f"<style>{CSS}</style></head><body><div id=\"perime\" class=\"bandeau-perime\" hidden></div>"
             f"<div class=\"conteneur\">{_entete(d, maintenant_ms)}{_bloc_maintenant(d, maintenant_ms)}{_bloc_verdict(d)}"
             f"{_bloc_tuiles(d, maintenant_ms)}{_bloc_progression(d)}{_bloc_gels(d, maintenant_ms)}"
@@ -942,7 +1009,10 @@ def ecrire(racine: Path, sortie: Path, *, maintenant_ms: int | None = None) -> b
     """Écrit la page d'un coup (fichier voisin puis remplacement) : le navigateur ne lit jamais une page à moitié écrite.
     False si le remplacement est refusé (page ouverte au même instant) : on réessaiera au passage suivant."""
     maintenant_ms = int(time.time() * 1000) if maintenant_ms is None else int(maintenant_ms)
-    page = rendre_page(collecter(racine, maintenant_ms=maintenant_ms), maintenant_ms=maintenant_ms)
+    donnees = collecter(racine, maintenant_ms=maintenant_ms)
+    capture_ms = int(time.time() * 1000)
+    donnees["genere_ms"] = capture_ms
+    page = rendre_page(donnees, maintenant_ms=capture_ms)
     sortie = Path(sortie)
     sortie.parent.mkdir(parents=True, exist_ok=True)
     tmp = sortie.with_name(sortie.name + ".nouveau")
@@ -970,9 +1040,79 @@ def _deja_ouvert(verrou: Path) -> int | None:
         return None
 
 
-def _ouvrir(page: Path) -> None:
+def _ouvrir(page: Path | str) -> None:
     with contextlib.suppress(Exception):
         os.startfile(str(page))  # type: ignore[attr-defined]
+
+
+def _serveur_local(sortie: Path) -> tuple[ThreadingHTTPServer, threading.Thread, str]:
+    """Serve the generated page on an ephemeral loopback port; expose read-only GET routes only."""
+    page = Path(sortie).resolve()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - standard-library handler API
+            parsed = urlsplit(self.path)
+            if parsed.path not in {"/", "/snapshot"}:
+                self.send_error(404)
+                return
+            try:
+                contenu = page.read_bytes()
+            except OSError:
+                self.send_error(503, "dashboard snapshot not ready")
+                return
+            capture = re.search(rb'<meta name="capture-ms" content="([0-9]+)">', contenu)
+            since = parse_qs(parsed.query).get("since", [None])[0]
+            if parsed.path == "/snapshot" and capture and since == capture.group(1).decode("ascii"):
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(contenu)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(contenu)
+
+        def log_message(self, _format: str, *_args: Any) -> None:
+            return
+
+    serveur = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    serveur.daemon_threads = True
+    thread = threading.Thread(
+        target=serveur.serve_forever,
+        kwargs={"poll_interval": 0.2},
+        name="alina-lab-dashboard-loopback",
+        daemon=True,
+    )
+    thread.start()
+    port = serveur.server_address[1]
+    return serveur, thread, f"http://127.0.0.1:{port}/"
+
+
+def _url_locale_du_verrou(verrou: Path, pid: int) -> str | None:
+    contenu = _json(verrou)
+    url = contenu.get("url") if isinstance(contenu, dict) and contenu.get("pid") == pid else None
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port:
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def _attendre_cycle_suivant(echeance: float, intervalle_s: float) -> float:
+    """Use a monotonic cadence; after a slow read, resume once without burst catch-up cycles."""
+    prochaine = echeance + intervalle_s
+    maintenant = time.monotonic()
+    if prochaine < maintenant:
+        prochaine = maintenant
+    time.sleep(max(0.0, prochaine - time.monotonic()))
+    return prochaine
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -986,6 +1126,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.ne_pas_ouvrir:
         args.ouvrir = False
+    if not math.isfinite(args.boucle) or args.boucle < 0:
+        parser.error("--boucle doit être un nombre fini positif ou nul")
     racine = Path(args.racine).resolve()
     sortie = Path(args.sortie) if args.sortie else racine / "runtime" / "tableau_du_labo" / "TABLEAU_DU_LABO.html"
     if args.boucle <= 0:
@@ -999,32 +1141,50 @@ def main(argv: list[str] | None = None) -> int:
     if autre is not None:
         print(f"Le tableau est déjà mis à jour par une autre fenêtre (processus {autre}) : je l'ouvre seulement.")
         if args.ouvrir:
-            _ouvrir(sortie)
+            _ouvrir(_url_locale_du_verrou(verrou, autre) or sortie)
         return 0
     sortie.parent.mkdir(parents=True, exist_ok=True)
-    verrou.write_text(json.dumps({"pid": os.getpid(), "depuis": time.strftime("%Y-%m-%dT%H:%M:%S%z")}), encoding="utf-8")
+    serveur: ThreadingHTTPServer | None = None
+    serveur_thread: threading.Thread | None = None
+    url_tableau: str | None = None
+    if args.ouvrir:
+        try:
+            serveur, serveur_thread, url_tableau = _serveur_local(sortie)
+        except OSError as exc:
+            print(f"Serveur local indisponible ({type(exc).__name__}); ouverture du fichier autonome.")
+    verrou.write_text(json.dumps({
+        "pid": os.getpid(), "depuis": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "url": url_tableau,
+    }), encoding="utf-8")
     print("TABLEAU DU LABO — lecture seule, PAPER")
     print(f"  Page : {sortie}")
-    print(f"  Elle se met à jour toutes les {args.boucle:.0f} s tant que CETTE fenêtre reste ouverte.")
+    intervalle = max(INTERVALLE_MIN_S, args.boucle)
+    print(f"  Nouvelle capture visée toutes les {intervalle:g} s tant que CETTE fenêtre reste ouverte.")
+    if url_tableau:
+        print("  Affichage continu sans navigation via un serveur local éphémère : " + url_tableau)
     print("  Fermer cette fenêtre = arrêt de la mise à jour (la page l'affichera en rouge).")
     print()
     premiere = True
+    prochaine_echeance = time.monotonic()
     try:
         while True:
-            debut = time.time()
             try:
                 ok = ecrire(racine, sortie)
                 etat = "à jour" if ok else "page occupée, nouvel essai au prochain passage"
             except Exception as exc:  # noqa: BLE001 - un fichier du labo en cours d'écriture ne fait pas tomber la fenêtre
-                etat = f"lecture impossible ce passage ({type(exc).__name__}), nouvel essai dans {args.boucle:.0f} s"
+                etat = f"lecture impossible ce passage ({type(exc).__name__}), nouvel essai dans {intervalle:g} s"
             print(f"\r  {time.strftime('%H:%M:%S')} : {etat}" + " " * 20, end="", flush=True)
             if premiere and args.ouvrir:
-                _ouvrir(sortie)
+                _ouvrir(url_tableau or sortie)
             premiere = False
-            time.sleep(max(1.0, args.boucle - (time.time() - debut)))
+            prochaine_echeance = _attendre_cycle_suivant(prochaine_echeance, intervalle)
     except KeyboardInterrupt:
         return 0
     finally:
+        if serveur is not None:
+            serveur.shutdown()
+            serveur.server_close()
+            if serveur_thread is not None:
+                serveur_thread.join(timeout=2.0)
         with contextlib.suppress(OSError):
             verrou.write_text(json.dumps({"pid": None, "ferme_le": time.strftime("%Y-%m-%dT%H:%M:%S%z")}), encoding="utf-8")
 

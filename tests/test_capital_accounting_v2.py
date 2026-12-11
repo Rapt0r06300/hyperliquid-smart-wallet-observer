@@ -402,6 +402,7 @@ def test_overflowing_position_increase_is_refused_without_partial_commit() -> No
         position_id="overflow:add",
     )
     assert opened.event_type == PaperEventType.POSITION_OPENED
+    ledger.mark_to_market({"HYPE": 1e-308}, timestamp_ms=2_000)
     before = ledger.snapshot()
     capital_before = ledger.capital_snapshot()
     event_count_before = len(ledger.events)
@@ -464,6 +465,7 @@ def test_partial_close_rejects_unrepresentable_residual_mark_before_commit() -> 
         timestamp_ms=2_000,
         fee_bps=0.0,
         position_id="overflow:partial-close",
+        indicative_mark_price=1e308,
     )
 
     assert result.event_type == PaperEventType.NO_TRADE
@@ -537,6 +539,7 @@ def test_incompatible_leg_schema_is_refused_without_mutation() -> None:
         leg_direction=(1, -1),
         position_id="pair:1",
     )
+    ledger.mark_to_market({"PAIR": 100.0}, timestamp_ms=2_000)
     before = ledger.capital_snapshot()
     refused = ledger.open_position(
         coin="PAIR",
@@ -568,6 +571,7 @@ def test_position_increase_capital_tracker_failure_is_atomic(monkeypatch) -> Non
         position_id="tracker:add",
     )
     assert opened.event_type == PaperEventType.POSITION_OPENED
+    ledger.mark_to_market({"HYPE": 100.0}, timestamp_ms=2_000)
     before = ledger.snapshot()
     capital_before = ledger.capital_snapshot()
     event_count_before = len(ledger.events)
@@ -732,6 +736,7 @@ def test_open_add_reduce_close_replay_is_deterministic_and_reconciles() -> None:
             leg_notional_usd=(100.0, 200.0),
             timestamp_ms=1_000,
         )
+        ledger.mark_to_market({"PAIR": 100.0}, timestamp_ms=2_000)
         increased = ledger.open_position(
             **common,
             notional_usdc=120.0,
@@ -751,6 +756,7 @@ def test_open_add_reduce_close_replay_is_deterministic_and_reconciles() -> None:
             fill_price=115.0,
             timestamp_ms=3_000,
             fee_bps=5.0,
+            indicative_mark_price=115.0,
             position_id="copy-vault:pair:1",
         )
         closed = ledger.reduce_or_close(
@@ -760,6 +766,7 @@ def test_open_add_reduce_close_replay_is_deterministic_and_reconciles() -> None:
             fill_price=110.0,
             timestamp_ms=4_000,
             fee_bps=5.0,
+            indicative_mark_price=110.0,
             position_id="copy-vault:pair:1",
         )
 

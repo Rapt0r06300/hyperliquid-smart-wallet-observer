@@ -885,35 +885,140 @@ def _suivi_candidats_live(rundir: Path, prets_live: list) -> dict:
             return {**reg.resume(), "statut": "WAITING_FOR_FRESH_LIVE_DATA"}
         verdicts = _verdicts_par_candidat(rundir)             # PF-3 : route strict vs expérimental par verdict
         strict_dir, exp_dir = rundir / "global_portfolio", rundir / "experimental_portfolio"
-        pf_strict = PG.PortefeuilleGlobal(strict_dir)
-        pf_exp = PG.PortefeuilleGlobal(exp_dir, max_expo_coin_frac=1.0)   # budget/ledger/limites INDÉPENDANTS
+        # Pin the live simulator to the repository's PAPER contract at the call site. Existing persisted state
+        # is authoritative, so reject a run whose saved capital/leverage disagrees instead of silently adopting it.
+        pf_strict = PG.PortefeuilleGlobal(
+            strict_dir, capital_initial=100.0, levier=1.0, max_expo_coin_frac=1.0
+        )
+        pf_exp = PG.PortefeuilleGlobal(
+            exp_dir, capital_initial=100.0, levier=1.0, max_expo_coin_frac=1.0
+        )
+        for label, pf in (("strict", pf_strict), ("experimental", pf_exp)):
+            if (not math.isclose(float(pf.capital_initial), 100.0, rel_tol=0.0, abs_tol=1e-9)
+                    or not math.isclose(float(pf.levier), 1.0, rel_tol=0.0, abs_tol=1e-9)):
+                raise RuntimeError(f"PAPER_CONTRACT_MISMATCH:{label}")
         _ev = lambda ep, sens, horizon_ms, notional_usd=100.0: MEP.evaluer_episode(
             ep, sens=sens, horizon_ms=horizon_ms, notional_usd=notional_usd
         )
         _passe = lambda corp, coin=None, regime=None: corp
+        corpus_par_id: dict[str, tuple[str, dict]] = {}
+        candidats_par_portefeuille: dict[str, dict[str, dict]] = {"strict": {}, "experimental": {}}
+        paires_par_candidat: dict[str, list[tuple[str, float]]] = {}
+        conflits_identite: set[str] = set()
         for c in reg.candidats():
             cid = c["candidate_id"]; meta = c.get("meta") or {}
             coin = meta.get("coin"); direction = meta.get("direction") or 1; h = meta.get("horizon_ms") or 1000
             adm = reg.episodes_admissibles(cid, prets_live)   # STRICTEMENT après SON freeze
             sous = [e for e in adm if (not coin or e.get("coin") == coin)]
-            vus_before = set(c.get("vus") or [])
+            vus_before = reg.identites_deja_vues(cid)         # journal durable complet, pas l'anneau d'affichage borné
             nouveaux = [e for e in sous if (e.get("episode_id") or e.get("event_id")) not in vus_before]
             objs = PL.nets_exact(nouveaux, sens=direction, horizon_ms=h) if nouveaux else []
-            paires = [((nouveaux[i].get("episode_id") or nouveaux[i].get("event_id")), o.get("net_bps"))
-                      for i, o in enumerate(objs)
-                      if o.get("status") == "OK" and o.get("promotable") and o.get("exit_source") == "FWD_BOOK"]
-            dernier = paires[-1][0] if paires else None
-            reg.suivre(cid, paires=paires, last_event_id=dernier, maintenant_ms=maintenant)   # CUMULATIF + dédup
-            if nouveaux:
-                est_strict = verdicts.get(cid) in VERDICTS_STRICTS      # PF-3 : seuls les admissibles -> STRICT
-                pf = pf_strict if est_strict else pf_exp
-                pend = (strict_dir if est_strict else exp_dir) / "pending_exits.json"
-                cand_meta = {"trial_id": cid, "coin": coin, "regime": None, "direction": direction, "horizon_ms": h}
-                FPF.simuler([cand_meta], nouveaux, filtrer=_passe, evaluer=_ev, portefeuille=pf,
-                            pending_path=pend, maintenant_ms=maintenant)
-        return reg.resume()
+            paires = []
+            event_ids_admissibles = []
+            for episode, observation in zip(nouveaux, objs):
+                event_id = episode.get("episode_id") or episode.get("event_id")
+                if not isinstance(event_id, str) or not event_id:
+                    continue
+                try:
+                    payload = json.dumps(episode, sort_keys=True, ensure_ascii=False,
+                                         separators=(",", ":"), allow_nan=False, default=str)
+                except (TypeError, ValueError):
+                    conflits_identite.add(event_id)
+                    continue
+                prior = corpus_par_id.get(event_id)
+                if prior is not None and prior[0] != payload:
+                    conflits_identite.add(event_id)
+                else:
+                    corpus_par_id[event_id] = (payload, episode)
+                if (observation.get("status") == "OK" and observation.get("promotable")
+                        and observation.get("exit_source") == "FWD_BOOK"
+                        and isinstance(observation.get("net_bps"), (int, float))
+                        and not isinstance(observation.get("net_bps"), bool)
+                        and math.isfinite(float(observation["net_bps"]))):
+                    paires.append((event_id, float(observation["net_bps"])))
+                    event_ids_admissibles.append(event_id)
+            paires_par_candidat[cid] = paires
+            if event_ids_admissibles:
+                route = "strict" if verdicts.get(cid) in VERDICTS_STRICTS else "experimental"
+                candidats_par_portefeuille[route][cid] = {
+                    "trial_id": cid, "coin": coin, "regime": None, "direction": direction,
+                    "horizon_ms": h, "_admissible_event_ids": sorted(set(event_ids_admissibles)),
+                }
+
+        # Conflicting payloads under a reused native event identity are excluded from every portfolio batch.
+        batches = []
+        decisions_par_candidat: dict[str, dict[str, dict]] = {}
+        corpus_unique = [row[1] for event_id, row in corpus_par_id.items()
+                         if event_id not in conflits_identite]
+        for route, pf, portfolio_dir in (
+            ("strict", pf_strict, strict_dir), ("experimental", pf_exp, exp_dir)
+        ):
+            candidates = []
+            for cid, candidate in sorted(candidats_par_portefeuille[route].items()):
+                allowed = [event_id for event_id in candidate["_admissible_event_ids"]
+                           if event_id not in conflits_identite]
+                if allowed:
+                    candidates.append({**candidate, "_admissible_event_ids": allowed})
+            if not candidates:
+                continue
+            batch_result = FPF.simuler(
+                candidates, corpus_unique, filtrer=_passe, evaluer=_ev, portefeuille=pf,
+                pending_path=portfolio_dir / "pending_exits.json", maintenant_ms=maintenant,
+            )
+            if batch_result.get("statut_sorties") == "BLOCKED_CLOSE_UNCONFIRMED":
+                raise RuntimeError("PORTFOLIO_CLOSE_UNCONFIRMED")
+            if batch_result.get("reconciliation", {}).get("coherent") is not True:
+                raise RuntimeError("PORTFOLIO_RECONCILIATION_FAILED")
+            batches.append({"portfolio": route, "candidate_count": len(candidates),
+                            "signal_count": batch_result.get("n_signaux"),
+                            "signals_without_economic_proof": batch_result.get("n_signaux_sans_preuve_economique"),
+                            "opened": batch_result.get("n_ouverts"),
+                            "refused": batch_result.get("n_refuses")})
+            for decision in batch_result.get("decisions", []):
+                cid, event_id = decision.get("trial_id"), decision.get("event_id")
+                if isinstance(cid, str) and isinstance(event_id, str):
+                    decisions_par_candidat.setdefault(cid, {})[event_id] = decision
+
+        # Consume identities only after the portfolio outcome has returned and reconciled durably.
+        for cid, paires in paires_par_candidat.items():
+            last_event_id = paires[-1][0] if paires else None
+            reg.suivre(
+                cid, paires=paires, last_event_id=last_event_id, maintenant_ms=maintenant,
+                decisions=decisions_par_candidat.get(cid, {}), require_decision=True,
+            )
+        resume = reg.resume()
+        resume["admission_portefeuille"] = {
+            "batches": batches,
+            "event_identity_conflicts": sorted(conflits_identite),
+            "capital_initial_usd": 100.0,
+            "leverage": 1.0,
+        }
+        return resume
     except Exception as e:  # noqa: BLE001
         return {"erreur": str(e)[:160]}
+
+
+def _recu_verite_valide(rundir: Path, resultat: dict) -> bool:
+    if not isinstance(resultat, dict) or resultat.get("promotion_autorisee") is not True:
+        return False
+    recu = resultat.get("receipt")
+    if not isinstance(recu, dict):
+        return False
+    corps = dict(resultat)
+    corps.pop("receipt", None)
+    attendu = hashlib.sha256(json.dumps(
+        corps, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    ).encode("utf-8")).hexdigest()
+    chemin_run = str(Path(rundir).resolve())
+    return (
+        recu.get("schema") == "alina.truth-check.v1"
+        and recu.get("status") == "PROVEN"
+        and recu.get("run_id") == Path(rundir).name
+        and recu.get("run_path") == chemin_run
+        and resultat.get("run_id") == Path(rundir).name
+        and resultat.get("run_path") == chemin_run
+        and recu.get("evidence_sha256") == attendu
+    )
 
 
 def _promouvoir_pass_live(rundir: Path) -> dict:
@@ -932,25 +1037,65 @@ def _promouvoir_pass_live(rundir: Path) -> dict:
         if (strict_dir / "ledger.jsonl").exists():
             global_ok = bool(PG.PortefeuilleGlobal(strict_dir).reconcilier().get("coherent"))
         camps = sorted((Path(rundir) / "campagnes").glob("camp-*")) if (Path(rundir) / "campagnes").exists() else []
-        # WIRING (IDEA-11/36/80) : VERROU DE VÉRITÉ avant toute promotion. Ledger illisible, chaîne
-        # événement→PnL→dashboard incohérente, ou verdict adossé à des données SYNTHÉTIQUES => aucune
-        # promotion ce cycle. Défensif : si le contrôle est indisponible, on ne bloque pas le run.
-        verite = {"promotion_autorisee": True, "raisons": []}
+        finales_par_camp = {}
+        verdicts_a_verifier = []
+        for camp in camps:
+            fpath = camp / "resultats" / "final_verdicts.json"
+            if not fpath.exists():
+                continue
+            try:
+                finals = json.loads(fpath.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError):
+                return {"n_promus": 0, "global_reconcilie": global_ok,
+                        "n_campagnes_revisitees": len(camps), "promotion_bloquee": True,
+                        "raisons_verite": ["FINAL_VERDICTS_UNREADABLE"], "campagne": camp.name}
+            if not isinstance(finals, list) or any(not isinstance(item, dict) for item in finals):
+                return {"n_promus": 0, "global_reconcilie": global_ok,
+                        "n_campagnes_revisitees": len(camps), "promotion_bloquee": True,
+                        "raisons_verite": ["FINAL_VERDICTS_INVALID"], "campagne": camp.name}
+            finales_par_camp[camp.name] = finals
+            verdicts_a_verifier.extend(
+                {**item, "campaign": camp.name}
+                for item in finals if item.get("verdict") == "PASS_PRE_FORWARD"
+            )
+        if not verdicts_a_verifier:
+            return {"n_promus": 0, "global_reconcilie": global_ok,
+                    "n_campagnes_revisitees": len(camps), "promotion_bloquee": False,
+                    "raison": "NO_PENDING_FORWARD_CANDIDATES"}
+
+        # Fail-closed : le contrôleur doit produire un reçu PROVEN, lié à ce run et aux verdicts concernés.
+        verite = None
         try:
             import cablage_idees as CAB
-            verite = CAB.controler_verite(rundir)
-        except Exception:  # noqa: BLE001
-            pass
-        if not verite.get("promotion_autorisee", True):
+            verite = CAB.controler_verite(rundir, verdicts=verdicts_a_verifier)
+        except Exception as exc:  # noqa: BLE001
+            verite = {"promotion_autorisee": False, "raisons": ["TRUTH_CHECK_UNAVAILABLE:%s" % type(exc).__name__]}
+        if not _recu_verite_valide(rundir, verite):
             return {"n_promus": 0, "global_reconcilie": global_ok, "n_campagnes_revisitees": len(camps),
-                    "promotion_bloquee": True, "raisons_verite": verite.get("raisons", []),
+                    "promotion_bloquee": True,
+                    "raisons_verite": (verite.get("raisons", []) if isinstance(verite, dict)
+                                        else ["TRUTH_RECEIPT_INVALID"]),
                     "detail_verite": verite}
+        recu = verite["receipt"]
+        recu_path = Path(rundir) / "results" / "truth_receipts" / (recu["evidence_sha256"] + ".json")
+        try:
+            contenu_recu = json.dumps(verite, sort_keys=True, ensure_ascii=False, indent=1)
+            if recu_path.exists() and json.loads(recu_path.read_text(encoding="utf-8")) != verite:
+                raise ValueError("TRUTH_RECEIPT_COLLISION_OR_TAMPER")
+            if not recu_path.exists():
+                _ecrire_atomique(recu_path, contenu_recu)
+            recu_lu = json.loads(recu_path.read_text(encoding="utf-8"))
+            if recu_lu != verite or not _recu_verite_valide(rundir, recu_lu):
+                raise ValueError("TRUTH_RECEIPT_READBACK_MISMATCH")
+        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            return {"n_promus": 0, "global_reconcilie": global_ok,
+                    "n_campagnes_revisitees": len(camps), "promotion_bloquee": True,
+                    "raisons_verite": ["TRUTH_RECEIPT_PERSISTENCE_FAILED:%s" % type(exc).__name__]}
         n_promus = 0
         for camp in camps:
             fpath = camp / "resultats" / "final_verdicts.json"
-            try:
-                finals = json.loads(fpath.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            finals = finales_par_camp.get(camp.name)
+            if finals is None:
                 continue
             change = False
             for f in finals:

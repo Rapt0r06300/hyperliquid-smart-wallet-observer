@@ -12,15 +12,19 @@ Le compagnon fournit l'état que ces méthodes lisent : ``lane_path``, ``output_
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_executable import CHECKPOINT_COLLECTOR_PROTOCOL
 from hl_observer.backtesting.copy_vault_protocol import INSTRUMENT_IDENTITY_SCHEMA
 from hl_observer.collection import copy_vault_reference_binding as LIAISON
+from hl_observer.collection.copy_vault_checkpoint_contracts import record_checkpoint_stage
 from hl_observer.collection.copy_vault_checkpoint_socle import (
-    _append_jsonl, _file_identity, _file_identity_changed,
+    _append_jsonl,
+    _file_identity,
+    _file_identity_changed,
 )
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 
@@ -31,6 +35,7 @@ LANE_RELPATH = Path("runtime") / "data" / "copy_vault_l2_lane.jsonl"
 #: Carnets retenus par coin. Assez pour couvrir plusieurs lignes arrivées entre deux passes,
 #: assez peu pour rester en mémoire bornée (180 coins observés le 16/11).
 CARNETS_PAR_COIN = 8
+MAX_PRESIGNAL_TARGETS = 5_000
 
 
 class VoiePreSignal:
@@ -41,7 +46,9 @@ class VoiePreSignal:
     state: dict[str, Any]
     _dernier_carnet: dict[str, list[dict[str, Any]]]
 
-    def _lire_carnets_du_ruban(self) -> int:
+    def _lire_carnets_du_ruban(
+        self, *, required_signals: Sequence[Mapping[str, Any]] = (),
+    ) -> int:
         """Avance sur le ruban WS continu et retient le DERNIER carnet lié par coin.
 
         On ne relit jamais l'historique : au premier passage, l'offset est calé sur la taille du
@@ -77,6 +84,20 @@ class VoiePreSignal:
         if fin < 0:
             return 0
         consomme = bloc[: fin + 1]
+        signaux_par_coin: dict[str, list[int]] = {}
+        for signal in required_signals[:MAX_PRESIGNAL_TARGETS]:
+            if not isinstance(signal, Mapping):
+                continue
+            coin_brut = signal.get("coin")
+            recu = signal.get("received_at_ms")
+            if not isinstance(coin_brut, str) or type(recu) is not int or recu <= 0:
+                continue
+            coin = preserve_native_instrument_symbol(coin_brut)
+            if coin:
+                signaux_par_coin.setdefault(coin, []).append(recu)
+        for signaux in signaux_par_coin.values():
+            signaux[:] = sorted(set(signaux))
+        meilleures: dict[tuple[str, int], dict[str, Any]] = {}
         lues = 0
         position = offset
         for ligne in consomme.splitlines(keepends=True):
@@ -94,11 +115,56 @@ class VoiePreSignal:
             file.append(liaison)
             if len(file) > CARNETS_PAR_COIN:
                 del file[:-CARNETS_PAR_COIN]
+            signaux = signaux_par_coin.get(coin, ())
+            if signaux:
+                observe = int(liaison["observed_received_at_ms"])
+                position = bisect_right(signaux, observe)
+                if position < len(signaux):
+                    signal_ms = signaux[position]
+                    admissible, _ = LIAISON.eligible(
+                        liaison, signal_received_ms=signal_ms,
+                    )
+                    cle = (coin, signal_ms)
+                    precedente = meilleures.get(cle)
+                    if admissible and (
+                        precedente is None
+                        or observe > int(precedente["observed_received_at_ms"])
+                    ):
+                        meilleures[cle] = liaison
             lues += 1
+        # Pin the newest strictly pre-signal row for every signal observed in this
+        # fill batch. A later WS burst can then evict the ordinary eight-row ring
+        # without silently removing the only causal reference for an older fill.
+        for (coin, _signal_ms), liaison in meilleures.items():
+            file = self._dernier_carnet.setdefault(coin, [])
+            sha = str(liaison.get("line_sha256") or "")
+            if not any(str(row.get("line_sha256") or "") == sha for row in file):
+                file.append(liaison)
+            file.sort(key=lambda row: int(row["observed_received_at_ms"]))
         self.state["lane_offset"] = offset + len(consomme)
         if prefix_len == 0 and self.state["lane_offset"] > 0:
             self.state["lane_file_identity"] = _file_identity(stat, self.lane_path)
         return lues
+
+    def _liaison_pre_signal(
+        self, base: Mapping[str, Any], *, signal_received_ms: int,
+    ) -> dict[str, Any] | None:
+        coin = preserve_native_instrument_symbol(base["coin"])
+        candidats = [
+            candidat for candidat in self._dernier_carnet.get(coin, ())
+            if int(candidat["observed_received_at_ms"]) < int(signal_received_ms)
+        ]
+        return max(
+            candidats, key=lambda row: int(row["observed_received_at_ms"]), default=None,
+        )
+
+    def _reference_available(
+        self, base: Mapping[str, Any], *, signal_received_ms: int,
+    ) -> bool:
+        return LIAISON.eligible(
+            self._liaison_pre_signal(base, signal_received_ms=signal_received_ms),
+            signal_received_ms=signal_received_ms,
+        )[0]
 
     def _emettre_reference_liee(self, base: Mapping[str, Any], *, signal_received_ms: int) -> bool:
         """Écrit la ligne `REFERENCE` depuis un carnet DÉJÀ REÇU avant le signal.
@@ -112,11 +178,8 @@ class VoiePreSignal:
         aucune fenêtre pour sauver un signal : le refus est compté et nommé.
         """
         coin = preserve_native_instrument_symbol(base["coin"])
-        # Le plus RECENT carnet strictement anterieur au signal, et non « le dernier connu » :
-        # une ligne de ruban peut arriver entre deux passes et etre posterieure au signal.
-        candidats = [c for c in self._dernier_carnet.get(coin, ())
-                     if int(c["observed_received_at_ms"]) < int(signal_received_ms)]
-        liaison = max(candidats, key=lambda c: int(c["observed_received_at_ms"])) if candidats else None
+        # The ring may also hold a pinned candidate from a same-pass WS burst.
+        liaison = self._liaison_pre_signal(base, signal_received_ms=signal_received_ms)
         eligible, raison = LIAISON.eligible(liaison, signal_received_ms=signal_received_ms)
         if not eligible:
             compteur = {
@@ -162,10 +225,12 @@ class VoiePreSignal:
             row["bids5"] = liaison["bids5"]
             row["asks5"] = liaison["asks5"]
         _append_jsonl(self.output_path, row)
+        record_checkpoint_stage(self.state, stage="REFERENCE", outcome="planned")
+        record_checkpoint_stage(self.state, stage="REFERENCE", outcome="captured")
         self.state["counters"]["reference_bound_presignal"] = int(
             self.state["counters"].get("reference_bound_presignal") or 0) + 1
         self.state["counters"]["checkpoints_captured"] += 1
         return True
 
 
-__all__ = ["CARNETS_PAR_COIN", "LANE_RELPATH", "VoiePreSignal"]
+__all__ = ["CARNETS_PAR_COIN", "LANE_RELPATH", "MAX_PRESIGNAL_TARGETS", "VoiePreSignal"]

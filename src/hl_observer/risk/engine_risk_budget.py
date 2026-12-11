@@ -33,6 +33,7 @@ Aucun ordre réel. Pur, sans I/O.
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
@@ -49,24 +50,27 @@ DEFAUT_HARD_PCT = 15.0           # 150 $ sur 1 000 $
 MOTEURS_BUDGETES = (GRINDER, SNIPER)
 
 
-def _pct(nom: str, defaut: float) -> float:
-    """DENY-BY-DEFAULT : une valeur invalide retombe sur le defaut, JAMAIS sur l'infini."""
+def _pct(nom: str, defaut: float) -> float | None:
+    """Return a contract-valid loss percentage; invalid overrides block new exposure."""
+    brut = os.environ.get(nom)      # 10/12/2026 : lecture gardée (règle du dépôt), comportement identique
+    if brut is None:
+        return defaut
     try:
-        v = float(os.environ.get(nom, ""))
-    except (TypeError, ValueError):
-        return defaut
-    if not (v > 0.0) or v != v:          # <= 0, NaN : invalide -> defaut (on ne desserre pas)
-        return defaut
+        v = float(brut)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(v) or not (0.0 < v <= 100.0):
+        return None
     return v
 
 
 @dataclass(frozen=True, slots=True)
 class BudgetMoteur:
     moteur: str
-    pnl_realise_usdc: float
+    pnl_realise_usdc: float | None
     trades: int
-    seuil_soft_usdc: float
-    seuil_hard_usdc: float
+    seuil_soft_usdc: float | None
+    seuil_hard_usdc: float | None
     refus: str                     # "" = le moteur peut ouvrir
 
     @property
@@ -80,31 +84,67 @@ def evaluer_budgets(
     equity_usdt: float,
 ) -> dict[str, BudgetMoteur]:
     """Rend un budget par moteur. Le PnL vient du LEDGER, source unique de vérité."""
-    capital = abs(float(equity_usdt or 0.0))
-    if capital <= 0.0:
-        capital = 100.0          # capital illisible : on ne desactive pas le garde-fou
-
-    soft = capital * _pct(ENV_SOFT_PCT, DEFAUT_SOFT_PCT) / 100.0
-    hard = capital * _pct(ENV_HARD_PCT, DEFAUT_HARD_PCT) / 100.0
-    if hard < soft:                  # config incoherente : le HARD ne peut pas etre plus laxiste
-        hard = soft
-
     bilans = attribuer_pnl_par_moteur(ledger_events)
     budgets: dict[str, BudgetMoteur] = {}
 
+    try:
+        capital = None if isinstance(equity_usdt, bool) else float(equity_usdt)
+    except (TypeError, ValueError, OverflowError):
+        capital = None
+    soft_pct = _pct(ENV_SOFT_PCT, DEFAUT_SOFT_PCT)
+    hard_pct = _pct(ENV_HARD_PCT, DEFAUT_HARD_PCT)
+    reason = ""
+    if capital is None or not math.isfinite(capital) or capital <= 0.0:
+        reason = "ENGINE_RISK_BUDGET_CAPITAL_UNMEASURABLE"
+    elif soft_pct is None or hard_pct is None:
+        reason = "ENGINE_RISK_BUDGET_CONFIG_UNMEASURABLE"
+
+    if reason:
+        for moteur in MOTEURS_BUDGETES:
+            bilan = bilans[moteur]
+            budgets[moteur] = BudgetMoteur(
+                moteur=moteur,
+                pnl_realise_usdc=round(bilan.pnl_net_usdc, 6) if bilan.mesurable else None,
+                trades=bilan.trades,
+                seuil_soft_usdc=None,
+                seuil_hard_usdc=None,
+                refus=reason,
+            )
+        return budgets
+
+    assert capital is not None and soft_pct is not None and hard_pct is not None
+    soft = (capital / 100.0) * soft_pct
+    hard = (capital / 100.0) * hard_pct
+    if not math.isfinite(soft) or not math.isfinite(hard) or soft <= 0.0 or hard <= 0.0:
+        for moteur in MOTEURS_BUDGETES:
+            bilan = bilans[moteur]
+            budgets[moteur] = BudgetMoteur(
+                moteur=moteur,
+                pnl_realise_usdc=round(bilan.pnl_net_usdc, 6) if bilan.mesurable else None,
+                trades=bilan.trades,
+                seuil_soft_usdc=None,
+                seuil_hard_usdc=None,
+                refus="ENGINE_RISK_BUDGET_THRESHOLDS_UNMEASURABLE",
+            )
+        return budgets
+    if hard < soft:
+        soft = hard                 # repair only toward the stricter threshold; never loosen hard
+
     for moteur in MOTEURS_BUDGETES:
         b = bilans[moteur]
-        pnl = b.pnl_net_usdc
+        pnl = b.pnl_net_usdc if b.mesurable else None
         refus = ""
+        if not b.mesurable:
+            refus = "ENGINE_RISK_BUDGET_PNL_UNMEASURABLE"
         # un moteur qui n'a rien fait ne peut pas etre coupe : on ne punit pas le neant
-        if b.trades > 0:
+        elif b.trades > 0 and pnl is not None:
             if pnl <= -hard:
                 refus = f"{moteur}_HARD_LOSS_BUDGET_EXCEEDED"
             elif pnl <= -soft:
                 refus = f"{moteur}_SOFT_LOSS_BUDGET_EXCEEDED"
         budgets[moteur] = BudgetMoteur(
             moteur=moteur,
-            pnl_realise_usdc=round(pnl, 6),
+            pnl_realise_usdc=round(pnl, 6) if pnl is not None else None,
             trades=b.trades,
             seuil_soft_usdc=round(soft, 6),
             seuil_hard_usdc=round(hard, 6),

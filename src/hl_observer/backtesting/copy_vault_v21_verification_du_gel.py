@@ -57,7 +57,17 @@ def verifier_le_gel(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("COPY_V21_PROTOCOL_MISMATCH")
     if parameters.get("paper_read_only") is not True or parameters.get("real_execution") is not False:
         raise ValueError("COPY_V21_SAFETY_CONTRACT_MISMATCH")
-    if parameter_hash(parameters) != str(row.get("parameters_sha256") or ""):
+    # Garder le refus d'empreinte prioritaire pour les paramètres sérialisables.
+    # NaN/inf est validé plus bas pour produire le refus de paramètres prévu.
+    parameter_hash_serializable = True
+    try:
+        parameter_hash_matches = parameter_hash(parameters) == str(
+            row.get("parameters_sha256") or ""
+        )
+    except (TypeError, ValueError, OverflowError):
+        parameter_hash_serializable = False
+        parameter_hash_matches = False
+    if parameter_hash_serializable and not parameter_hash_matches:
         raise ValueError("COPY_V21_FREEZE_HASH_MISMATCH")
     paper_leverage = parameters.get("paper_leverage", PAPER_LEVERAGE)
     if (
@@ -180,6 +190,8 @@ def verifier_le_gel(raw: Mapping[str, Any]) -> dict[str, Any]:
         or int(MAX_TARGET_LAG_MS) != FROZEN_MAX_TARGET_LAG_MS
     ):
         raise ValueError("COPY_V21_EXECUTION_PROTOCOL_DRIFT")
+    if not parameter_hash_serializable:
+        raise ValueError("COPY_V21_FREEZE_HASH_MISMATCH")
     return row
 
 

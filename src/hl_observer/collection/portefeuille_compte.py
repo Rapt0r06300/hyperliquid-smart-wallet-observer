@@ -11,9 +11,10 @@ dans l'état du dex principal. Chaque instantané porte donc sa portée (``portf
 portefeuille d'un dex n'est jamais lu comme le portefeuille entier du compte.
 
 L'instantané suit le format des instantanés de vault (``vault``, ``ts_ms``, ``nav_usd``,
-``positions``) : c'est la cible d'une réplication d'inventaire. Un compte sans position donne une
-liste vide (à plat), jamais une absence de ligne ; une position illisible invalide tout
-l'instantané. Lecture seule : aucun ordre, aucune clé.
+``positions``) : c'est la cible d'une réplication d'inventaire. Une liste de positions vide n'est
+valide que si elle est explicitement présente dans l'état ; une clé absente ou ``null`` ne prouve
+pas une clôture. Une position illisible invalide tout l'instantané. Lecture seule : aucun ordre,
+aucune clé.
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ def etat_du_compte(data: Any) -> dict[str, Any] | None:
         return None
     imbrique = data.get("clearinghouseState")
     if isinstance(imbrique, dict):
-        return imbrique
+        return imbrique if isinstance(imbrique.get("assetPositions"), list) else None
     return data if isinstance(data.get("assetPositions"), list) else None
 
 
@@ -55,9 +56,12 @@ def construire_portefeuille(data: Any, *, user: str, recv_ms: int, dex: str | No
     user = str(user or "").strip().lower()
     if etat is None or not user:
         return None
+    raw_positions = etat.get("assetPositions")
+    if not isinstance(raw_positions, list):
+        return None
     positions: list[dict[str, Any]] = []
     brute = nette = latent = 0.0
-    for item in etat.get("assetPositions") or []:
+    for item in raw_positions:
         pos = item.get("position") if isinstance(item, dict) else None
         if not isinstance(pos, dict):
             return None

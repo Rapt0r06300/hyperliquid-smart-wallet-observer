@@ -12,20 +12,17 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_executable import (
-    CHECKPOINT_COLLECTOR_PROTOCOL,
     canonical_metaorder_id,
     classify_live_entry_action,
     expected_open_direction,
 )
 from hl_observer.backtesting.copy_vault_protocol import (
-    CHECKPOINT_WRITER_STATE_SCHEMA,
     INSTRUMENT_IDENTITY_SCHEMA,
 )
 from hl_observer.collection import copy_vault_gap_windows as GAPS
@@ -34,8 +31,18 @@ from hl_observer.collection.copy_vault_checkpoint_contracts import (
     _event_identity,
     _snapshot_marker,
     _trim,
-    _valid_state_nonnegative_int,
     coverage_receipt,
+    record_checkpoint_stage,
+    valid_checkpoint_stage,
+)
+from hl_observer.collection.copy_vault_checkpoint_etat import (  # noqa: F401 - 10/12/2026 : sortis (taille)
+    COMPANION_PROTOCOL,
+    INPUT_RELPATH,
+    OUTPUT_RELPATH,
+    SCHEMA_VERSION,
+    STATE_RELPATH,
+    EtatDeLEcrivain,
+    _default_state,
 )
 from hl_observer.collection.copy_vault_checkpoint_socle import (
     INFO_URL,
@@ -54,12 +61,6 @@ from hl_observer.collection.copy_vault_presignal_lane import (
 from hl_observer.collection.vault_fills_backfill import canonical_fill_id  # noqa: F401 — API legacy
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 
-SCHEMA_VERSION = CHECKPOINT_WRITER_STATE_SCHEMA
-COMPANION_PROTOCOL = CHECKPOINT_COLLECTOR_PROTOCOL
-INPUT_RELPATH = Path("runtime") / "data" / "vault_fills_live.jsonl"
-OUTPUT_RELPATH = Path("runtime") / "data" / "copy_vault_l2_tape.jsonl"
-STATE_RELPATH = Path("runtime") / "data" / "copy_vault_checkpoint_tail_state.json"
-
 COPY_DELAY_MS = 60_000
 HORIZONS_MS = (30_000, 60_000, 120_000, 180_000, 300_000, 900_000, 1_800_000, 3_600_000)
 METAORDER_GAP_MS = 60_000
@@ -77,69 +78,7 @@ Clock = Callable[[], int]
 
 
 
-def _default_state(*, offset: int, output_offset: int, now_ms: int) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "instrument_identity_schema": INSTRUMENT_IDENTITY_SCHEMA,
-        "paper_read_only": True,
-        "real_execution": False,
-        "protocol": COMPANION_PROTOCOL,
-        "initialized_at_ms": int(now_ms),
-        "writer_run_id": "copy-writer-" + secrets.token_hex(8),
-        "clean_epoch_ms": int(now_ms),
-        "input_offset": max(0, int(offset)),
-        "output_start_offset": max(0, int(output_offset)),
-        # 16/11/2026 — JOURNAL DES FENETRES DE TROU. Les compteurs ci-dessous sont cumulatifs
-        # sur tout le run : un seul incident fermait l'epoque entiere cote lecteur. On publie
-        # desormais OU se situe chaque trou, pour que le lecteur segmente au lieu de tout refuser.
-        # Les compteurs ne sont JAMAIS remis a zero : un trou historique reste un trou historique.
-        "gap_windows_schema": GAPS.SCHEMA_FENETRES,
-        "gap_windows": [],
-        "gap_windows_dropped": 0,
-        "last_input_received_ms": 0,
-        "lane_offset": 0,
-        "lane_file_identity": None,
-        "recent_event_ids": [],
-        "captured_checkpoint_ids": [],
-        "metaorder_state": {},
-        "pending": [],
-        "counters": {
-            "complete_lines": 0,
-            "valid_live_fills": 0,
-            "duplicates_rejected": 0,
-            "invalid_rejected": 0,
-            "non_entry_rejected": 0,
-            "direction_contradictions_rejected": 0,
-            "stale_rejected": 0,
-            "out_of_order_rejected": 0,
-            "metaorders_started": 0,
-            "continuations": 0,
-            "continuation_signals_started": 0,
-            "checkpoints_captured": 0,
-            "checkpoints_expired": 0,
-            "fetch_retries": 0,
-            "input_rotations": 0,
-            "reconnect_backfill_blocked": 0,
-            "writer_outages": 0,
-            "pending_overflow_rejected": 0,
-            "identity_migration_resets": 0,
-            # 16/11/2026 — liaison du carnet de REFERENCE pré-signal (bloqueur P0).
-            "reference_bound_presignal": 0,
-            "reference_no_presignal_book": 0,
-            "reference_presignal_too_old": 0,
-        },
-    }
-
-
-
-
-
-
-
-
-
-
-class CopyVaultCheckpointTail(VoiePreSignal):
+class CopyVaultCheckpointTail(VoiePreSignal, EtatDeLEcrivain):
     """Durable forward-only tail and causal checkpoint scheduler."""
 
     def __init__(
@@ -160,168 +99,20 @@ class CopyVaultCheckpointTail(VoiePreSignal):
         # ruban, ce qui refuse des liaisons pendant quelques secondes au lieu d'en inventer.
         self._dernier_carnet: dict[str, list[dict[str, Any]]] = {}
         self.state = self._load_or_initialize()
-
-    def _load_or_initialize(self) -> dict[str, Any]:
-        try:
-            loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, OSError, ValueError, TypeError):
-            loaded = None
-        preserved_loaded = loaded
-        if (
-            isinstance(loaded, dict)
-            and loaded.get("schema_version") == SCHEMA_VERSION
-            and loaded.get("instrument_identity_schema") == INSTRUMENT_IDENTITY_SCHEMA
-            and loaded.get("paper_read_only") is True
-            and loaded.get("real_execution") is False
-            and loaded.get("protocol") == COMPANION_PROTOCOL
-        ):
-            critical_state_fields = ("input_offset", "output_start_offset", "clean_epoch_ms")
-            if (
-                any(
-                    not _valid_state_nonnegative_int(loaded.get(field))
-                    for field in critical_state_fields
-                )
-                or not isinstance(loaded.get("pending"), list)
-                or not isinstance(loaded.get("recent_event_ids"), list)
-                or not isinstance(loaded.get("captured_checkpoint_ids"), list)
-                or not isinstance(loaded.get("metaorder_state"), dict)
-                or not isinstance(loaded.get("writer_run_id"), str)
-            ):
-                loaded = None
-        if (
-            isinstance(loaded, dict)
-            and loaded.get("schema_version") == SCHEMA_VERSION
-            and loaded.get("instrument_identity_schema") == INSTRUMENT_IDENTITY_SCHEMA
-            and loaded.get("paper_read_only") is True
-            and loaded.get("real_execution") is False
-            and loaded.get("protocol") == COMPANION_PROTOCOL
-        ):
-            counters = loaded.get("counters")
-            if not isinstance(counters, dict):
-                counters = {}
-                loaded["counters"] = counters
-            defaults = _default_state(
-                offset=0, output_offset=0, now_ms=self.clock_ms()
-            )["counters"]
-            for name, value in defaults.items():
-                counters.setdefault(name, value)
-            if "input_file_identity" not in loaded:
-                try:
-                    loaded["input_file_identity"] = _file_identity(self.input_path.stat(), self.input_path)
-                except OSError:
-                    loaded["input_file_identity"] = None
-            # 16/11/2026 — MIGRATION HONNETE VERS LE JOURNAL DE FENETRES. Un etat ecrit par
-            # l'ancien code n'a pas de journal. Deux cas, et un seul est certifiable :
-            #  * les trois compteurs de trou sont EXACTEMENT a zero -> il n'y a rien a expliquer,
-            #    on peut ouvrir le journal vide sans mentir ;
-            #  * un compteur est non nul -> les trous existent mais leur POSITION est perdue. On
-            #    n'ouvre PAS le journal : le lecteur restera ferme, et la raison le dira. Aucune
-            #    reparation retroactive : c'est exactement le cas du run du 16/11 (43 expirations,
-            #    1 rotation) et il doit rester non certifiable.
-            rollover_reason: str | None = None
-            if loaded.get("gap_windows_schema") != GAPS.SCHEMA_FENETRES:
-                anciens = [loaded["counters"].get(nom) for nom in GAPS.COMPTEUR_PAR_NATURE.values()]
-                if all(type(v) is int and v == 0 for v in anciens):
-                    loaded["gap_windows_schema"] = GAPS.SCHEMA_FENETRES
-                    loaded["gap_windows"] = []
-                    loaded["gap_windows_dropped"] = 0
-                else:
-                    rollover_reason = (
-                        "TROUS_ANTERIEURS_SANS_FENETRE:" + ",".join(
-                            f"{nom}={loaded['counters'].get(nom)}"
-                            for nom in GAPS.COMPTEUR_PAR_NATURE.values()))
-            else:
-                coherent, reason = GAPS.journal_coherent(loaded)
-                if not coherent:
-                    rollover_reason = reason
-            if rollover_reason is not None:
-                return self._start_clean_gap_epoch(loaded, reason=rollover_reason)
-            loaded.setdefault("last_input_received_ms", 0)
-            if isinstance(loaded.get("gap_windows"), list):
-                # Un incident = un intervalle (union et sommes conservees) : voir GAPS.compacter.
-                loaded["gap_windows"] = GAPS.compacter(loaded["gap_windows"])
-            return loaded
-        try:
-            offset = self.input_path.stat().st_size
-        except OSError:
-            offset = 0
-        try:
-            output_offset = self.output_path.stat().st_size
-        except OSError:
-            output_offset = 0
-        state = _default_state(
-            offset=offset, output_offset=output_offset, now_ms=self.clock_ms()
-        )
-        if isinstance(preserved_loaded, dict):
-            archived_state_path = self.state_path.with_name(
-                f"{self.state_path.name}.identity-migration-{time.time_ns()}.json"
-            )
-            _atomic_write(archived_state_path, preserved_loaded)
-            state["identity_migration_reset"] = {
-                "reason": "INSTRUMENT_IDENTITY_SCHEMA_CHANGED_OR_UNVERIFIED",
-                "previous_schema_version": preserved_loaded.get("schema_version"),
-                "previous_instrument_identity_schema": preserved_loaded.get(
-                    "instrument_identity_schema"
-                ),
-                "preserved_state_path": str(archived_state_path.relative_to(self.root)),
-            }
-            state["counters"]["identity_migration_resets"] = 1
-        try:
-            state["input_file_identity"] = _file_identity(self.input_path.stat(), self.input_path)
-        except OSError:
-            state["input_file_identity"] = None
-        _atomic_write(self.state_path, state)
-        return state
-
-    def _start_clean_gap_epoch(self, previous: dict[str, Any], *, reason: str) -> dict[str, Any]:
-        """Archive an unprovable writer receipt and start a fresh, forward-only epoch.
-
-        Historical lines and counters stay in the archived state.  The new epoch starts at the
-        current ends of the live-fill and L2 tapes, so no old event can be silently recertified.
-        """
-
-        try:
-            offset = self.input_path.stat().st_size
-        except OSError:
-            offset = 0
-        try:
-            output_offset = self.output_path.stat().st_size
-        except OSError:
-            output_offset = 0
-        now_ms = self.clock_ms()
-        archived_state_path = self.state_path.with_name(
-            f"{self.state_path.name}.gap-epoch-{time.time_ns()}.json"
-        )
-        _atomic_write(archived_state_path, previous)
-        state = _default_state(
-            offset=offset,
-            output_offset=output_offset,
-            now_ms=now_ms,
-        )
-        try:
-            state["input_file_identity"] = _file_identity(
-                self.input_path.stat(), self.input_path
-            )
-        except OSError:
-            state["input_file_identity"] = None
-        state["gap_epoch_rollover"] = {
-            "reason": str(reason),
-            "previous_writer_run_id": previous.get("writer_run_id"),
-            "previous_clean_epoch_ms": previous.get("clean_epoch_ms"),
-            "preserved_state_path": str(archived_state_path.relative_to(self.root)),
-            "input_start_offset": offset,
-            "output_start_offset": output_offset,
-        }
-        _atomic_write(self.state_path, state)
-        return state
+        self._sanitize_pending()
 
     def _read_appended_lines(self) -> list[dict[str, Any]]:
         try:
             handle = self.input_path.open("rb")
-        except OSError:
+        except OSError as exc:
+            self._record_input_read_error(exc)
             return []
         with handle:
-            stat = os.fstat(handle.fileno())
+            try:
+                stat = os.fstat(handle.fileno())
+            except OSError as exc:
+                self._record_input_read_error(exc)
+                return []
             size = int(stat.st_size)
             offset = int(self.state.get("input_offset") or 0)
             prior_identity = self.state.get("input_file_identity")
@@ -349,20 +140,27 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                     GAPS.TROU_ROTATION, debut_ms=depuis, fin_ms=detecte_ms))
                 self.state["last_reconnect_epoch_ms"] = detecte_ms
                 self.state["input_file_identity"] = identity
+                self.state["input_read_status"] = "ROTATED"
                 return []
             self.state["input_file_identity"] = identity
             if size == offset:
+                self.state["input_read_status"] = "READABLE_EOF"
                 return []
             try:
                 handle.seek(offset)
                 chunk = handle.read()
-            except OSError:
+            except OSError as exc:
+                self._record_input_read_error(exc)
                 return []
         complete_end = chunk.rfind(b"\n")
         if complete_end < 0:
+            self.state["input_read_status"] = "PARTIAL_LINE"
             return []
         consumed = chunk[: complete_end + 1]
         self.state["input_offset"] = offset + len(consumed)
+        self.state["input_read_status"] = (
+            "READABLE_EOF" if len(consumed) == len(chunk) else "PARTIAL_LINE"
+        )
         if prefix_len == 0 and self.state["input_offset"] > 0:
             self.state["input_file_identity"] = _file_identity(stat, self.input_path)
         rows: list[dict[str, Any]] = []
@@ -384,6 +182,64 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                 self._record_invalid_input_rejection()
         return rows
 
+    def _record_input_read_error(self, error: OSError) -> None:
+        now_ms = int(self.clock_ms())
+        counters = self.state["counters"]
+        counters["input_read_errors"] = int(counters.get("input_read_errors") or 0) + 1
+        previous = self.state.get("updated_at_ms")
+        clean_epoch = self.state.get("clean_epoch_ms")
+        start = previous if type(previous) is int and 0 < previous <= now_ms else clean_epoch
+        start_ms = start if type(start) is int and 0 < start <= now_ms else now_ms
+        GAPS.ajouter_fenetre(
+            self.state,
+            GAPS.fenetre(GAPS.TROU_LECTURE, debut_ms=start_ms, fin_ms=now_ms),
+        )
+        self.state["input_read_status"] = "READ_ERROR"
+        self.state["last_input_read_error"] = {
+            "at_ms": now_ms,
+            "cause": type(error).__name__,
+            "errno": getattr(error, "errno", None),
+            "window_start_ms": start_ms,
+            "window_end_ms": now_ms,
+        }
+
+    def _sanitize_pending(self) -> None:
+        pending = self.state.get("pending")
+        if not isinstance(pending, list):
+            self.state["pending"] = []
+            self._record_invalid_input_rejection()
+            return
+        captured = set(self.state.get("captured_checkpoint_ids") or [])
+        seen: set[str] = set()
+        retained: list[dict[str, Any]] = []
+        for target in pending:
+            valid = (
+                isinstance(target, dict)
+                and isinstance(target.get("checkpoint_id"), str)
+                and bool(target.get("checkpoint_id"))
+                and isinstance(target.get("metaorder_id"), str)
+                and bool(target.get("metaorder_id"))
+                and isinstance(target.get("coin"), str)
+                and bool(preserve_native_instrument_symbol(target.get("coin")))
+                and valid_checkpoint_stage(target.get("stage"))
+                and type(target.get("target_wall_ms")) is int
+                and target["target_wall_ms"] > 0
+                and type(target.get("attempts", 0)) is int
+                and target.get("attempts", 0) >= 0
+            )
+            if not valid:
+                timestamp = target.get("target_wall_ms") if isinstance(target, dict) else None
+                self._record_invalid_input_rejection(timestamp)
+                continue
+            checkpoint_id = target["checkpoint_id"]
+            if checkpoint_id in seen:
+                self._record_invalid_input_rejection(target.get("target_wall_ms"))
+                continue
+            seen.add(checkpoint_id)
+            if checkpoint_id not in captured:
+                retained.append(target)
+        self.state["pending"] = retained
+
     def _record_invalid_input_rejection(self, received_at_ms: Any = None) -> None:
         """Count and time-box rejected input; unknown timestamps quarantine since last good input."""
         now_ms = int(self.clock_ms())
@@ -404,15 +260,51 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             ),
         )
 
+    def _record_temporal_rejection(
+        self, *, counter: str, nature: str, received_at_ms: int, now_ms: int,
+    ) -> None:
+        self.state["counters"][counter] = int(
+            self.state["counters"].get(counter) or 0
+        ) + 1
+        GAPS.ajouter_fenetre(
+            self.state,
+            GAPS.fenetre(
+                nature,
+                debut_ms=min(received_at_ms, now_ms),
+                fin_ms=max(received_at_ms, now_ms),
+            ),
+        )
+
     def _enqueue_checkpoints(self, additions: list[dict[str, Any]]) -> bool:
         """Admit one logical checkpoint batch or reject it visibly as a unit."""
 
         pending = list(self.state.get("pending") or [])
+        for checkpoint in additions:
+            if (
+                not isinstance(checkpoint, dict)
+                or not valid_checkpoint_stage(checkpoint.get("stage"))
+                or not isinstance(checkpoint.get("checkpoint_id"), str)
+                or not checkpoint.get("checkpoint_id")
+            ):
+                self._record_invalid_input_rejection(
+                    checkpoint.get("target_wall_ms") if isinstance(checkpoint, dict) else None
+                )
+                return False
+        for stage in {str(checkpoint["stage"]) for checkpoint in additions}:
+            record_checkpoint_stage(
+                self.state, stage=stage, outcome="planned",
+                count=sum(checkpoint["stage"] == stage for checkpoint in additions),
+            )
         if len(pending) + len(additions) > MAX_PENDING:
             counters = self.state["counters"]
             counters["pending_overflow_rejected"] = int(
                 counters.get("pending_overflow_rejected") or 0
             ) + len(additions)
+            for stage in {str(checkpoint["stage"]) for checkpoint in additions}:
+                record_checkpoint_stage(
+                    self.state, stage=stage, outcome="overflow",
+                    count=sum(checkpoint["stage"] == stage for checkpoint in additions),
+                )
             # Ce lot de checkpoints n'existera jamais : la fenetre couvre les instants qu'il
             # devait observer. `n` vaut le nombre d'unites de compteur, pour que la
             # reconciliation « somme des fenetres == compteur » tienne exactement.
@@ -467,22 +359,38 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             self.state["counters"]["non_entry_rejected"] += 1
             return
         if now_ms < received_at_ms or now_ms - received_at_ms > MAX_TARGET_LAG_MS:
-            self.state["counters"]["stale_rejected"] += 1
+            self._record_temporal_rejection(
+                counter="stale_rejected", nature=GAPS.TROU_REJET_TARDIF,
+                received_at_ms=received_at_ms, now_ms=now_ms,
+            )
             return
         event_id = _event_identity(fill)
         recent = list(self.state.get("recent_event_ids") or [])
         if event_id in set(recent):
             self.state["counters"]["duplicates_rejected"] += 1
             return
-        recent.append(event_id)
-        self.state["recent_event_ids"] = _trim(recent, MAX_EVENT_IDS)
-        self.state["counters"]["valid_live_fills"] += 1
-
         key = f"{vault}|{coin}"
         meta_state = dict(self.state.get("metaorder_state") or {})
         previous = meta_state.get(key) if isinstance(meta_state.get(key), dict) else None
         if previous is not None and fill_ts_ms < int(previous.get("last_fill_ts_ms") or 0):
-            self.state["counters"]["out_of_order_rejected"] += 1
+            self._record_temporal_rejection(
+                counter="out_of_order_rejected", nature=GAPS.TROU_REJET_ORDRE,
+                received_at_ms=received_at_ms, now_ms=now_ms,
+            )
+            return
+        recent.append(event_id)
+        self.state["recent_event_ids"] = _trim(recent, MAX_EVENT_IDS)
+        self.state["counters"]["valid_live_fills"] += 1
+        if (
+            previous is not None
+            and previous.get("checkpoint_admission_blocked")
+            and entry_action == "ADD"
+        ):
+            previous["last_fill_ts_ms"] = fill_ts_ms
+            meta_state[key] = previous
+            self.state["metaorder_state"] = meta_state
+            self.state["counters"]["continuations"] += 1
+            self.state["counters"]["blocked_metaorder_fills"] += 1
             return
         continuation = bool(
             entry_action == "ADD"
@@ -494,8 +402,9 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             previous["last_fill_ts_ms"] = fill_ts_ms
             previous["fill_count"] = max(1, int(previous.get("fill_count") or 1)) + 1
             if (
-                int(previous["fill_count"]) == CONTINUATION_SIGNAL_FILL_COUNT
+                int(previous["fill_count"]) >= CONTINUATION_SIGNAL_FILL_COUNT
                 and not previous.get("continuation_metaorder_id")
+                and not previous.get("continuation_admission_blocked")
             ):
                 continuation_id = canonical_metaorder_id(
                     vault=vault,
@@ -504,7 +413,6 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                     signal_ts_ms=received_at_ms,
                     first_event_id=event_id,
                 )
-                previous["continuation_metaorder_id"] = continuation_id
                 base = {
                     "coin": coin,
                     "vault": vault,
@@ -524,24 +432,14 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                 # SIGNAL`) — c'est le point : le refus reste VISIBLE avec son motif, au lieu de
                 # disparaitre en « aucune reference ». Un seul des deux chemins s'execute, donc
                 # l'identifiant de checkpoint reste unique.
-                a_venir = [{
-                    **base,
-                    "stage": "ENTRY",
-                    "checkpoint_id": f"{continuation_id}:ENTRY",
-                    "target_wall_ms": received_at_ms + COPY_DELAY_MS,
-                }]
-                if not self._emettre_reference_liee(base, signal_received_ms=received_at_ms):
-                    a_venir.insert(0, {
-                        **base,
-                        "stage": "REFERENCE",
-                        "checkpoint_id": f"{continuation_id}:REFERENCE",
-                        "target_wall_ms": received_at_ms,
-                    })
-                self._enqueue_checkpoints(a_venir)
-                counters = self.state["counters"]
-                counters["continuation_signals_started"] = int(
-                    counters.get("continuation_signals_started") or 0
-                ) + 1
+                if self._schedule_metaorder_checkpoints(base):
+                    previous["continuation_metaorder_id"] = continuation_id
+                    counters = self.state["counters"]
+                    counters["continuation_signals_started"] = int(
+                        counters.get("continuation_signals_started") or 0
+                    ) + 1
+                else:
+                    previous["continuation_admission_blocked"] = True
             meta_state[key] = previous
             self.state["metaorder_state"] = meta_state
             self.state["counters"]["continuations"] += 1
@@ -554,14 +452,6 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             signal_ts_ms=received_at_ms,
             first_event_id=event_id,
         )
-        meta_state[key] = {
-            "direction": direction,
-            "last_fill_ts_ms": fill_ts_ms,
-            "fill_count": 1,
-            "metaorder_id": identifier,
-        }
-        self.state["metaorder_state"] = meta_state
-        self.state["counters"]["metaorders_started"] += 1
         base = {
             "coin": coin,
             "vault": vault,
@@ -573,20 +463,66 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             "attempts": 0,
         }
         # REFERENCE liée à un carnet DEJA RECU (bloqueur P0 du 16/11), avec repli REST visible.
-        a_venir = [{
+        if not self._schedule_metaorder_checkpoints(base):
+            meta_state[key] = {
+                "direction": direction,
+                "last_fill_ts_ms": fill_ts_ms,
+                "fill_count": 1,
+                "metaorder_id": identifier,
+                "checkpoint_admission_blocked": True,
+            }
+            self.state["metaorder_state"] = meta_state
+            return
+        meta_state[key] = {
+            "direction": direction,
+            "last_fill_ts_ms": fill_ts_ms,
+            "fill_count": 1,
+            "metaorder_id": identifier,
+        }
+        self.state["metaorder_state"] = meta_state
+        self.state["counters"]["metaorders_started"] += 1
+
+    def _schedule_metaorder_checkpoints(self, base: Mapping[str, Any]) -> bool:
+        signal_ms = int(base["signal_ts_ms"])
+        identifier = str(base["metaorder_id"])
+        entry = {
             **base,
             "stage": "ENTRY",
             "checkpoint_id": f"{identifier}:ENTRY",
-            "target_wall_ms": received_at_ms + COPY_DELAY_MS,
-        }]
-        if not self._emettre_reference_liee(base, signal_received_ms=received_at_ms):
-            a_venir.insert(0, {
+            "target_wall_ms": signal_ms + COPY_DELAY_MS,
+        }
+        reference_available = self._reference_available(base, signal_received_ms=signal_ms)
+        if not reference_available:
+            # Keep the precise rejection reason visible while still reserving both
+            # the explicit REFERENCE attempt and the ENTRY target as one batch.
+            self._emettre_reference_liee(base, signal_received_ms=signal_ms)
+        additions = [entry] if reference_available else [
+            {
                 **base,
                 "stage": "REFERENCE",
                 "checkpoint_id": f"{identifier}:REFERENCE",
-                "target_wall_ms": received_at_ms,
+                "target_wall_ms": signal_ms,
+            },
+            entry,
+        ]
+        if len(self.state.get("pending") or []) + len(additions) > MAX_PENDING:
+            self._enqueue_checkpoints(additions)
+            return False
+        if reference_available and self._emettre_reference_liee(
+            base, signal_received_ms=signal_ms,
+        ):
+            return self._enqueue_checkpoints(additions)
+        if reference_available:
+            additions.insert(0, {
+                **base,
+                "stage": "REFERENCE",
+                "checkpoint_id": f"{identifier}:REFERENCE",
+                "target_wall_ms": signal_ms,
             })
-        self._enqueue_checkpoints(a_venir)
+        if len(self.state.get("pending") or []) + len(additions) > MAX_PENDING:
+            self._enqueue_checkpoints(additions)
+            return False
+        return self._enqueue_checkpoints(additions)
 
     @staticmethod
     def _exit_checkpoints(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -614,6 +550,7 @@ class CopyVaultCheckpointTail(VoiePreSignal):
         ]
 
     def _capture_due(self, *, now_ms: int) -> tuple[int, int]:
+        self._sanitize_pending()
         captured_ids = list(self.state.get("captured_checkpoint_ids") or [])
         captured_set = set(captured_ids)
         remaining: list[dict[str, Any]] = []
@@ -634,6 +571,9 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                 continue
             if now_ms - target_ms > MAX_TARGET_LAG_MS:
                 expired_now += 1
+                record_checkpoint_stage(
+                    self.state, stage=str(checkpoint["stage"]), outcome="expired",
+                )
                 # Le carnet de cette cible n'a jamais ete capture. La periode entre la cible et
                 # maintenant est donc sans observation pour ce metaordre : on la declare.
                 GAPS.ajouter_fenetre(self.state, GAPS.fenetre(
@@ -648,7 +588,7 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                     raw = None
                 received_at_ms = self.clock_ms()
                 parsed = (
-                    _parse_book(raw, received_at_ms=received_at_ms)
+                    _parse_book(raw, received_at_ms=received_at_ms, expected_coin=coin)
                     if isinstance(raw, Mapping)
                     else None
                 )
@@ -691,6 +631,9 @@ class CopyVaultCheckpointTail(VoiePreSignal):
                 "clean_epoch_ms": int(self.state["clean_epoch_ms"]),
             }
             _append_jsonl(self.output_path, row)
+            record_checkpoint_stage(
+                self.state, stage=str(checkpoint["stage"]), outcome="captured",
+            )
             captured_ids.append(checkpoint_id)
             captured_set.add(checkpoint_id)
             captured_now += 1
@@ -728,29 +671,33 @@ class CopyVaultCheckpointTail(VoiePreSignal):
     def poll_once(self) -> dict[str, Any]:
         now_ms = self.clock_ms()
         self._declarer_un_arret(now_ms)
-        # Le ruban WS d'abord : la liaison de REFERENCE exige un carnet déjà reçu, et l'éligibilité
-        # est jugée sur l'horodatage de réception de chaque carnet, pas sur l'ordre de lecture.
-        self._lire_carnets_du_ruban()
         rows = self._read_appended_lines()
+        # Read target fill times first so the same-pass WS scan can pin each newest
+        # strictly pre-signal book before a later burst evicts it from the small ring.
+        self._lire_carnets_du_ruban(required_signals=rows)
         for row in rows:
             self._schedule_fill(row, now_ms=now_ms)
         captured, expired = self._capture_due(now_ms=self.clock_ms())
         self.state["updated_at_ms"] = self.clock_ms()
         _atomic_write(self.state_path, self.state)
         counters = dict(self.state.get("counters") or {})
-        expected_lines = counters.get("complete_lines")
         receipt = coverage_receipt(
             counters,
-            expected_lines=(
-                expected_lines
-                if type(expected_lines) is int and expected_lines >= 0
-                else -1
+            expected_lines=None,
+            input_read_status=str(self.state.get("input_read_status") or "NOT_READ"),
+            pending_checkpoints=self.state.get("pending") or [],
+            checkpoint_stage_counts=self.state.get("checkpoint_stage_counts") or {},
+            stage_accounting_complete=(
+                self.state.get("checkpoint_stage_accounting_complete") is True
             ),
         )
         collector_gap_count = receipt.get("gap_count")
         if type(collector_gap_count) is not int or collector_gap_count < 0:
             collector_gap_count = None
         journal_coherent, journal_reason = GAPS.journal_coherent(self.state)
+        if not journal_coherent:
+            receipt["status"] = "UNMEASURABLE"
+            receipt["reason"] = f"GAP_JOURNAL_INCOHERENT:{journal_reason}"
         return {
             "protocol": COMPANION_PROTOCOL,
             "identity_migration_reset": self.state.get("identity_migration_reset"),
@@ -762,6 +709,7 @@ class CopyVaultCheckpointTail(VoiePreSignal):
             "collector_gap_count": collector_gap_count,
             "coverage_receipt_status": receipt["status"],
             "coverage_receipt_reason": receipt["reason"],
+            "coverage_receipt": receipt,
             "gap_journal_status": "PROVEN" if journal_coherent else "UNMEASURABLE",
             "gap_journal_reason": journal_reason,
             "replay_evidence_complete": receipt["status"] == "PROVEN",

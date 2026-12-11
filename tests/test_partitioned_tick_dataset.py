@@ -213,7 +213,12 @@ def test_post_gap_native_l2_snapshot_seals_damaged_prefix_and_recovers_clean_suf
         tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
         tick.event_kind = kind
         tick.sequence = seq
-        tick.parsed_summary = {"prev_sequence": previous}
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
         return tick
     ticks = [
         book(1000, 10, -1, "SNAPSHOT"),
@@ -273,7 +278,12 @@ def test_l2_gap_on_later_batch_preserves_safe_prefix_without_inventing_deltas(tm
         tick = envelope("gate_public_ws", "l2Book", "BTC_USDT", ts)
         tick.event_kind = kind
         tick.sequence = seq
-        tick.parsed_summary = {"prev_sequence": previous}
+        tick.parsed_summary = {
+            "first_update_id": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
         return tick
 
     writer.append_batch_records([
@@ -292,12 +302,271 @@ def test_l2_gap_on_later_batch_preserves_safe_prefix_without_inventing_deltas(tm
     assert [m["event_count"] for m in manifests] == [2, 2]
     assert manifests[0]["replay_compatible"] is True
     assert manifests[1]["replay_compatible"] is False
-    assert manifests[1]["integrity"]["desync_count"] == 1
+    assert manifests[1]["integrity"]["desync_count"] == 2
     with gzip.open(files[1], "rt", encoding="utf-8") as fh:
         bad, retained = [json.loads(line) for line in fh]
     assert bad["parsed_summary"]["sequence_gap_detected"] is True
     assert bad["parsed_summary"]["expected_prev_sequence"] == 11
     assert bad["parsed_summary"]["quality"] == "DESYNC"
-    assert retained["parsed_summary"]["prev_sequence"] == 15
+    assert retained["parsed_summary"]["first_update_id"] == 15
+    assert retained["parsed_summary"]["quality"] == "DESYNC"
+    assert retained["parsed_summary"]["sequence_gap_detected"] is True
     assert bad["raw_sha256"] == broken.as_record(written_ts_ms=0)["raw_sha256"]
     assert broken.raw_payload == {"ts": 1002, "instrument": "BTC_USDT"}
+
+
+def test_failed_l2_write_does_not_advance_sequence_and_requires_snapshot(
+    tmp_path, monkeypatch
+):
+    import gzip
+
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, kind="UPDATE"):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        tick.raw_payload = {"ts": ts, "seqId": seq, "prevSeqId": previous}
+        return tick
+
+    writer.append_batch_records([book(1000, 10, -1, "SNAPSHOT")])
+    original = TickDatasetWriter.append_batch_records
+
+    def fail_before_persist(_self, _events):
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(TickDatasetWriter, "append_batch_records", fail_before_persist)
+    try:
+        writer.append_batch_records([book(1001, 11, 10)])
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the injected write failure must surface")
+    monkeypatch.setattr(TickDatasetWriter, "append_batch_records", original)
+
+    writer.append_batch_records([book(1002, 12, 11)])
+    shards = writer.rotate_all()
+    with gzip.open(shards[-1], "rt", encoding="utf-8") as handle:
+        record = json.loads(handle.readlines()[-1])
+    assert record["parsed_summary"]["quality"] == "DESYNC"
+    assert record["parsed_summary"]["sequence_gap_detected"] is True
+
+
+def test_partial_l2_batch_write_keeps_data_but_taints_the_following_suffix(
+    tmp_path, monkeypatch
+):
+    import gzip
+
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, kind="UPDATE"):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        tick.raw_payload = {"ts": ts, "seqId": seq, "prevSeqId": previous}
+        return tick
+
+    writer.append_batch_records([book(1000, 10, -1, "SNAPSHOT")])
+    original = TickDatasetWriter.append_batch_records
+
+    def persist_prefix_then_fail(self, events):
+        first = next(iter(events))
+        original(self, [first])
+        raise OSError("simulated failure after a durable prefix")
+
+    monkeypatch.setattr(
+        TickDatasetWriter, "append_batch_records", persist_prefix_then_fail
+    )
+    try:
+        writer.append_batch_records([book(1001, 11, 10), book(1002, 12, 11)])
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the injected partial write must surface")
+    monkeypatch.setattr(TickDatasetWriter, "append_batch_records", original)
+
+    writer.append_batch_records([book(1003, 13, 12)])
+    shards = writer.rotate_all()
+    rows = []
+    for shard in shards:
+        with gzip.open(shard, "rt", encoding="utf-8") as handle:
+            rows.extend(json.loads(line) for line in handle)
+    assert [row["sequence"] for row in rows] == [10, 11, 13]
+    assert rows[-1]["parsed_summary"]["quality"] == "DESYNC"
+    assert rows[-1]["parsed_summary"]["desync_reason"] == "PREDECESSOR_MISMATCH"
+    assert rows[-1]["parsed_summary"]["expected_prev_sequence"] == 10
+
+
+def test_first_l2_delta_without_a_proven_snapshot_is_not_replayable(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", 1000)
+    tick.sequence = 10
+    tick.parsed_summary = {"prev_sequence": 9}
+    writer.append_batch_records([tick])
+    shard = writer.rotate_all()[0]
+    manifest = build_manifest_from_tick_shard(shard, collector_version="recovery-test")
+    assert manifest["replay_compatible"] is False
+    assert manifest["integrity"]["desync_count"] > 0
+
+
+def test_snapshot_like_name_does_not_clear_l2_gap(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, kind="UPDATE"):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        tick.raw_payload = {"ts": ts, "seqId": seq, "prevSeqId": previous}
+        return tick
+
+    writer.append_batch_records([
+        book(1000, 10, -1, "SNAPSHOT"),
+        book(1001, 11, 10),
+        book(1002, 15, 14),
+        book(1003, 20, 19, "NOT_SNAPSHOT"),
+        book(1004, 30, -1, "SNAPSHOT"),
+        book(1005, 31, 30),
+    ])
+    shards = writer.rotate_all()
+    assert len(shards) == 3
+    middle = build_manifest_from_tick_shard(shards[1], collector_version="recovery-test")
+    assert middle["replay_compatible"] is False
+    import gzip
+
+    with gzip.open(shards[1], "rt", encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle]
+    assert all(row["parsed_summary"]["quality"] == "DESYNC" for row in rows)
+
+
+def test_malformed_native_predecessor_is_fail_closed(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, kind="UPDATE"):
+        tick = envelope("bitget_public_ws", "l2Book", "BTCUSDT", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        tick.raw_payload = {"ts": ts, "seq": seq, "pseq": previous}
+        return tick
+
+    writer.append_batch_records([
+        book(1000, 10, -1, "SNAPSHOT"),
+        book(1001, 11, "10"),
+    ])
+    shards = writer.rotate_all()
+    assert len(shards) == 2
+    bad = build_manifest_from_tick_shard(shards[-1], collector_version="recovery-test")
+    assert bad["replay_compatible"] is False
+
+
+def test_exact_l2_retransmission_is_deduplicated_but_conflict_is_desync(tmp_path):
+    import gzip
+
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, price, kind="UPDATE"):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        tick.raw_payload = {"seqId": seq, "prevSeqId": previous, "bid": price}
+        return tick
+
+    snapshot = book(1000, 10, -1, "100", "SNAPSHOT")
+    first = book(1001, 11, 10, "101")
+    duplicate = book(1002, 11, 10, "101")
+    conflict = book(1003, 11, 10, "102")
+    assert len(writer.append_batch_records([snapshot, first])) == 2
+    assert writer.append_batch_records([duplicate]) == []
+    assert len(writer.append_batch_records([conflict])) == 1
+    shards = writer.rotate_all()
+    rows = []
+    for shard in shards:
+        with gzip.open(shard, "rt", encoding="utf-8") as handle:
+            rows.extend(json.loads(line) for line in handle)
+    assert len(rows) == 3
+    assert rows[-1]["parsed_summary"]["quality"] == "DESYNC"
+    assert rows[-1]["parsed_summary"]["sequence_conflict"] is True
+
+
+def test_structured_partition_stats_do_not_collide_on_separator(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    writer.append_batch_records([
+        envelope("a|b", "c", "instrument", 1000),
+        envelope("a", "b|c", "instrument", 1001),
+    ])
+    stats = writer.stats()
+    assert stats["partition_count"] == 2
+    assert len(stats["partitions"]) == 2
+
+
+def test_windows_case_alias_partition_is_rejected_before_open(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    writer.append(envelope("xyz", "l2Book", "BTCUSDT", 1000))
+    try:
+        writer.append(envelope("XYZ", "l2Book", "BTCUSDT", 1001))
+    except ValueError as exc:
+        assert "partition path collision" in str(exc)
+    else:
+        raise AssertionError("case-equivalent Windows paths must not be shared")
+
+
+def test_sanitized_whitespace_identifiers_remain_distinct(tmp_path):
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    writer.append(envelope("xyz", "l2Book", "BTCUSDT", 1000))
+    writer.append(envelope(" xyz ", "l2Book", "BTCUSDT", 1001))
+    assert writer.stats()["partition_count"] == 2
+
+
+def test_process_restart_requires_a_new_l2_snapshot(tmp_path):
+    import gzip
+
+    first = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    snapshot = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", 1000)
+    snapshot.event_kind = "SNAPSHOT"
+    snapshot.sequence = 10
+    snapshot.parsed_summary = {
+        "depth_curve_replay_ready": True,
+        "bid_levels": 1,
+        "ask_levels": 1,
+    }
+    first.append_batch_records([snapshot])
+    first.rotate_all()
+
+    resumed = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+    delta = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", 1001)
+    delta.sequence = 11
+    delta.parsed_summary = {"prev_sequence": 10}
+    resumed.append_batch_records([delta])
+    shards = resumed.rotate_all()
+    with gzip.open(shards[-1], "rt", encoding="utf-8") as handle:
+        row = json.loads(handle.readline())
+    assert row["parsed_summary"]["quality"] == "DESYNC"

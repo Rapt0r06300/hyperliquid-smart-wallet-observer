@@ -16,10 +16,18 @@ from tools import conduire_labo_par_tranches as CD
 
 
 @pytest.fixture(autouse=True)
-def _ram_saine_par_defaut(monkeypatch, request):
+def _ram_saine_par_defaut(monkeypatch, request, tmp_path):
     """30/11/2026 : sans gouverneur injecte, ``conduire`` lisait la VRAIE memoire de la machine. Sous charge (suite en
     parallele, collecteurs), il mettait en pause et ces tests rougissaient selon l'etat du PC. Par defaut : RAM saine ;
     les tests de la garde memoire injectent toujours leur propre gouverneur, inchange."""
+    import hashlib
+
+    manifest = tmp_path / "SAFE_INPUT_MANIFEST.json"
+    if not manifest.exists():
+        manifest.write_text(
+            json.dumps({"selection_digest": hashlib.sha256(b"synthetic-safe-fixture").hexdigest()}),
+            encoding="utf-8",
+        )
     if request.node.name == "test_le_gouverneur_REEL_est_le_defaut":
         return                                    # ce test verifie justement le VRAI defaut
     from hl_observer.ops import budget_ram as _RAM
@@ -28,6 +36,24 @@ def _ram_saine_par_defaut(monkeypatch, request):
     monkeypatch.setitem(CD.conduire.__kwdefaults__, "respirer", lambda: {})
 
 HEURE = 3_600_000
+
+
+def _conduire(workspace, tranches, **kwargs):
+    """Le harness injecte une identité déterministe; la CLI réelle injecte le SHA du contenu."""
+    import hashlib
+
+    plan = kwargs.get("plan_complet", tranches)
+    if "identites_donnees_par_tranche" not in kwargs:
+        corpus = CD.digest_du_corpus(workspace)
+        rows = kwargs.get("lignes_par_tranche")
+        kwargs["identites_donnees_par_tranche"] = {
+            tuple(tranche): hashlib.sha256(
+                f"synthetic-test:{corpus}:{tuple(tranche)}:"
+                f"{int(rows(tuple(tranche))) if rows else 0}".encode()
+            ).hexdigest()
+            for tranche in plan
+        }
+    return CD.conduire(workspace, tranches, **kwargs)
 
 
 def _ruban(tmp_path, fills_par_heure):
@@ -110,17 +136,18 @@ def test_chaque_tranche_est_lancee_UNE_fois_avec_ses_bornes(tmp_path):
 
     def lancer(_ws, tranche):
         vues.append(tranche)
-        return {"status": "MORE_DATA", "net_pnl_usd": 1.0}
+        return {"status": "MORE_DATA", "net_pnl_usd": 1.0, "candidates_tested": 1,
+                "signal_coverage": {"utc_days": ["1970-01-01"]}}
 
     tranches = [(1, HEURE), (HEURE + 1, 2 * HEURE)]
-    resultat = CD.conduire(tmp_path, tranches, lancer=lancer, additifs=("net_pnl_usd",))
+    resultat = _conduire(tmp_path, tranches, lancer=lancer, additifs=("net_pnl_usd",))
     assert vues == tranches
     assert resultat["agregat"]["totaux"]["net_pnl_usd"]["total"] == 2.0
     assert resultat["agregat"]["exploitable"] is True
 
 
 def test_la_tranche_est_REPORTEE_dans_chaque_rapport(tmp_path):
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
     )
     assert resultat["rapports"][0]["tranche"] == [1, HEURE]
@@ -130,9 +157,10 @@ def test_une_tranche_qui_LEVE_est_consignee_et_ne_devient_pas_un_zero(tmp_path):
     def lancer(_ws, tranche):
         if tranche[0] == 1:
             raise MemoryError("plus de place")
-        return {"status": "MORE_DATA", "net_pnl_usd": 5.0}
+        return {"status": "MORE_DATA", "net_pnl_usd": 5.0, "candidates_tested": 1,
+                "signal_coverage": {"utc_days": ["1970-01-01"]}}
 
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE), (HEURE + 1, 2 * HEURE)],
         lancer=lancer, additifs=("net_pnl_usd",),
     )
@@ -146,7 +174,7 @@ def test_une_tranche_qui_LEVE_est_consignee_et_ne_devient_pas_un_zero(tmp_path):
 
 
 def test_un_rapport_NON_LISIBLE_est_refuse_comme_un_echec(tmp_path):
-    resultat = CD.conduire(tmp_path, [(1, HEURE)], lancer=lambda _w, _t: "tout va bien")
+    resultat = _conduire(tmp_path, [(1, HEURE)], lancer=lambda _w, _t: "tout va bien")
     assert resultat["incidents"][0]["erreur"] == "RAPPORT_NON_LISIBLE"
     assert resultat["agregat"]["exploitable"] is False
 
@@ -161,7 +189,7 @@ def test_TOUTES_les_tranches_sont_tentees_meme_apres_un_echec(tmp_path):
             raise RuntimeError("au milieu")
         return {"status": "MORE_DATA"}
 
-    CD.conduire(
+    _conduire(
         tmp_path,
         [(1, HEURE), (HEURE + 1, 2 * HEURE), (2 * HEURE + 1, 3 * HEURE)],
         lancer=lancer,
@@ -171,15 +199,20 @@ def test_TOUTES_les_tranches_sont_tentees_meme_apres_un_echec(tmp_path):
 
 def test_le_verdict_le_plus_faible_remonte_a_la_conduite(tmp_path):
     etats = iter(("PROVEN", "UNMEASURABLE"))
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE), (HEURE + 1, 2 * HEURE)],
-        lancer=lambda _w, _t: {"status": next(etats)},
+        lancer=lambda _w, t: {
+            "status": (etat := next(etats)),
+            **({"reason": "missing required observations"} if etat == "UNMEASURABLE" else {}),
+            "candidates_tested": 1,
+            "signal_coverage": {"utc_days": [CD.datetime.fromtimestamp(t[0] / 1000, CD.UTC).date().isoformat()]},
+        },
     )
     assert resultat["agregat"]["verdict"]["status"] == "UNMEASURABLE"
 
 
 def test_la_conduite_est_PAPER_et_le_declare(tmp_path):
-    resultat = CD.conduire(tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"})
+    resultat = _conduire(tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"})
     assert resultat["paper_read_only"] is True and resultat["real_execution"] is False
     assert resultat["schema"] == CD.SCHEMA
 
@@ -234,7 +267,7 @@ def _avis(action, raison="essai"):
 
 def test_en_RAM_SAINE_la_tranche_part_sans_attendre(tmp_path):
     souffles = []
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         gouverneur=lambda **_k: _avis(RAM.CONTINUER),
         respirer=lambda: souffles.append(1) or {},
@@ -246,7 +279,7 @@ def test_en_RAM_CRITIQUE_on_SOUFFLE_puis_on_lance_si_ca_s_est_degage(tmp_path):
     """La dégradation est progressive : on ne renonce pas au premier signal rouge."""
     avis = iter((_avis(RAM.PAUSER), _avis(RAM.CONTINUER)))
     souffles = []
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         gouverneur=lambda **_k: next(avis),
         respirer=lambda: souffles.append(1) or {"attendu_s": 12.0},
@@ -256,7 +289,7 @@ def test_en_RAM_CRITIQUE_on_SOUFFLE_puis_on_lance_si_ca_s_est_degage(tmp_path):
 
 
 def test_si_la_RAM_reste_critique_la_tranche_est_NON_EVALUEE_jamais_un_zero(tmp_path):
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE), (HEURE + 1, 2 * HEURE)],
         lancer=lambda _w, _t: {"status": "MORE_DATA", "net_pnl_usd": 3.0},
         gouverneur=lambda **_k: _avis(RAM.PAUSER, "RAM critique (0.4 Go libres)"),
@@ -276,7 +309,7 @@ def test_une_tranche_refusee_n_empeche_pas_les_SUIVANTES(tmp_path):
     """La mémoire peut se libérer entre deux tranches : renoncer à tout serait excessif."""
     avis = iter((_avis(RAM.PAUSER), _avis(RAM.PAUSER), _avis(RAM.CONTINUER)))
     lancees = []
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE), (HEURE + 1, 2 * HEURE)],
         lancer=lambda _w, t: lancees.append(t[0]) or {"status": "MORE_DATA"},
         gouverneur=lambda **_k: next(avis),
@@ -289,7 +322,7 @@ def test_une_tranche_refusee_n_empeche_pas_les_SUIVANTES(tmp_path):
 def test_le_BESOIN_estime_est_transmis_au_gouverneur(tmp_path):
     """Sans besoin estimé, le gouverneur ne peut pas refuser un bloc trop gros en RAM saine."""
     vus = []
-    CD.conduire(
+    _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         estimation=lambda _t: 7_000_000_000,
         gouverneur=lambda **kw: vus.append(kw.get("besoin_octets")) or _avis(RAM.CONTINUER),
@@ -299,7 +332,7 @@ def test_le_BESOIN_estime_est_transmis_au_gouverneur(tmp_path):
 
 def test_SANS_estimation_le_gouverneur_est_consulte_quand_meme(tmp_path):
     vus = []
-    CD.conduire(
+    _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         gouverneur=lambda **kw: vus.append(kw.get("besoin_octets")) or _avis(RAM.CONTINUER),
     )
@@ -307,7 +340,7 @@ def test_SANS_estimation_le_gouverneur_est_consulte_quand_meme(tmp_path):
 
 
 def test_la_memoire_consommee_est_PUBLIEE_par_tranche(tmp_path):
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         estimation=lambda _t: 1_000,
         gouverneur=lambda **_k: _avis(RAM.CONTINUER),
@@ -318,7 +351,7 @@ def test_la_memoire_consommee_est_PUBLIEE_par_tranche(tmp_path):
 
 
 def test_une_tranche_REFUSEE_n_apparait_pas_dans_la_memoire_par_tranche(tmp_path):
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], lancer=lambda _w, _t: {"status": "MORE_DATA"},
         gouverneur=lambda **_k: _avis(RAM.PAUSER), respirer=lambda: {},
     )
@@ -409,10 +442,10 @@ def test_le_seuil_du_conducteur_est_CELUI_du_labo_pas_une_copie():
 
 def test_la_conduite_transmet_le_seuil_a_l_agregat(tmp_path):
     """Sinon le déplacement de la porte serait un desserrage sans contrepartie."""
-    resultat = CD.conduire(
+    resultat = _conduire(
         tmp_path, [(1, HEURE)], jours_minimum=6,
-        lancer=lambda _w, _t: {"status": "MORE_DATA",
-                               "signal_coverage": {"utc_days": ["2026-11-13"]}},
+        lancer=lambda _w, _t: {"status": "MORE_DATA", "candidates_tested": 0,
+                               "signal_coverage": {"utc_days": ["1970-01-01"]}},
     )
     agregat = resultat["agregat"]
     assert agregat["jours_minimum"] == 6 and agregat["exploitable"] is False
@@ -422,7 +455,9 @@ def test_le_rapport_AFFICHE_que_la_preuve_est_impossible(tmp_path, capsys, monke
     _ruban(tmp_path, [50])
     monkeypatch.setattr(CD, "_lanceur_reel", lambda *_a, **_k: (
         lambda _w, t: {"status": "PROMISING", "verdict_partiel": True, "candidates_tested": 9,
-                       "signal_coverage": {"utc_days": ["2026-11-13"]}}))
+                       "net_pnl_usd": 0.0, "entries": 0, "metaorders": 0,
+                       "temporally_aligned_add_signals": 0,
+                       "signal_coverage": {"utc_days": ["1970-01-01"]}}))
     CD.main([str(tmp_path), "--budget", "1000"])
     sortie = capsys.readouterr().out
     assert "PREUVE IMPOSSIBLE" in sortie and "RAPPORTS_PARTIELS" in sortie
@@ -539,3 +574,171 @@ def test_la_borne_demandee_n_elargit_jamais_la_fenetre_du_labo():
 def test_une_date_illisible_est_refusee_au_lieu_d_etre_devinee():
     with pytest.raises(ValueError, match="DATE_ILLISIBLE"):
         CD.borne_demandee(1_794_528_000_000, "X", "19/11/2026")
+
+
+@pytest.mark.parametrize("pas_heures", [5, 7])
+def test_444_pas_non_divisible_compte_les_evenements_de_part_et_d_autre_de_minuit(tmp_path, pas_heures):
+    from datetime import UTC, datetime
+
+    ruban = tmp_path / f"fills_{pas_heures}h.jsonl"
+    before = int(datetime(2026, 10, 31, 22, 30, tzinfo=UTC).timestamp() * 1000)
+    after = int(datetime(2026, 11, 1, 0, 30, tzinfo=UTC).timestamp() * 1000)
+    ruban.write_text(
+        json.dumps({"ts_ms": before, "coin": "BTC"}) + "\n"
+        + json.dumps({"ts_ms": after, "coin": "BTC"}) + "\n",
+        encoding="utf-8",
+    )
+    pas = pas_heures * 3_600_000
+    mesure = CD.mesurer_ruban(ruban, pas_ms=pas)
+    assert mesure["stable"] is True
+    assert mesure["jours_utc"] == ["2026-10-31", "2026-11-01"]
+    with pytest.raises(ValueError, match="PAS_TRAVERSE_MINUIT"):
+        CD.journees_utc(mesure["densite"], pas_ms=pas)
+    assert CD.journees_du_corpus(ruban, mesure["densite"], pas_ms=pas) == mesure["jours_utc"]
+
+
+def test_identite_de_tranche_change_si_une_ligne_est_remplacee_sans_changer_le_compte(tmp_path):
+    ruban = tmp_path / "same_count.jsonl"
+    timestamp = int(CD.datetime(2026, 11, 1, 1, tzinfo=CD.UTC).timestamp() * 1000)
+    ruban.write_text(json.dumps({"ts_ms": timestamp, "coin": "BTC"}) + "\n", encoding="utf-8")
+    first = CD.mesurer_ruban(ruban)
+    tranche = CD.decouper(first["densite"])[0]
+    corpus = CD.hashlib.sha256(b"fixture-manifest").hexdigest()
+    identity1 = CD.identites_exactes_par_tranche(
+        [tranche], densite=first["densite"],
+        empreintes_par_seau=first["empreintes_par_seau"], corpus=corpus,
+    )[tranche]
+    ruban.write_text(json.dumps({"ts_ms": timestamp, "coin": "ETH"}) + "\n", encoding="utf-8")
+    second = CD.mesurer_ruban(ruban)
+    identity2 = CD.identites_exactes_par_tranche(
+        [tranche], densite=second["densite"],
+        empreintes_par_seau=second["empreintes_par_seau"], corpus=corpus,
+    )[tranche]
+    assert sum(first["densite"].values()) == sum(second["densite"].values()) == 1
+    assert identity1 != identity2
+
+
+def test_437_max_tranches_est_un_diagnostic_distinct_et_reprise_recompose_le_plan_entier(
+    tmp_path, capsys, monkeypatch
+):
+    _ruban(tmp_path, [60, 60])
+    monkeypatch.setattr(CD, "JOURS_MINIMUM", 1)
+    launched = []
+
+    def factory(*_args, **_kwargs):
+        def launch(_workspace, tranche):
+            launched.append(tranche)
+            day = CD.datetime.fromtimestamp(tranche[0] / 1000, CD.UTC).date().isoformat()
+            return {
+                "status": "PROVEN",
+                "candidates_tested": 1,
+                "net_pnl_usd": 0.1,
+                "entries": 1,
+                "metaorders": 1,
+                "temporally_aligned_add_signals": 1,
+                "signal_coverage": {"utc_days": [day]},
+            }
+        return launch
+
+    monkeypatch.setattr(CD, "_lanceur_reel", factory)
+    journal = tmp_path / "resume.jsonl"
+    first_out = tmp_path / "partial.json"
+    code_partial = CD.main([
+        str(tmp_path), "--budget", "60", "--max-tranches", "1",
+        "--journal", str(journal), "--sortie", str(first_out),
+    ])
+    partial = json.loads(first_out.read_text(encoding="utf-8"))
+    assert code_partial == 3
+    assert partial["conduite_partielle"] is True
+    assert len(partial["tranches"]) == 2
+    assert len(partial["tranches_tentees"]) == 1
+    assert partial["agregat"]["exploitable"] is False
+    assert partial["agregat"]["preuve_possible"] is False
+    assert len(launched) == 1
+
+    full_out = tmp_path / "full.json"
+    code_full = CD.main([
+        str(tmp_path), "--budget", "60", "--journal", str(journal),
+        "--sortie", str(full_out),
+    ])
+    full = json.loads(full_out.read_text(encoding="utf-8"))
+    assert code_full == 0
+    assert full["conduite_partielle"] is False
+    assert full["tranches_reprises"] == 1
+    assert len(launched) == 2
+    assert full["agregat"]["correspondance_plan_rapports_exacte"] is True
+    assert full["agregat"]["exploitable"] is True
+    assert full["agregat"]["preuve_possible"] is True
+
+
+def test_journal_ne_reprend_pas_un_recu_duplique_ou_d_un_autre_corpus(tmp_path):
+    import hashlib
+
+    tranche = (3_600_000, 7_199_999)
+    source_identity = hashlib.sha256(b"exact-slice").hexdigest()
+    report, error = AG.preparer_rapport(
+        {
+            "status": "PROVEN", "candidates_tested": 1,
+            "signal_coverage": {"utc_days": ["1970-01-01"]},
+        },
+        tranche, tranche_data_identity=source_identity,
+    )
+    assert error is None and report is not None
+    row = {
+        "empreinte": source_identity, "tranche": list(tranche),
+        "corpus": "a" * 64, "rapport": report,
+    }
+    journal = tmp_path / "journal.jsonl"
+    journal.write_text(
+        json.dumps(row) + "\n" + json.dumps(row) + "\n",
+        encoding="utf-8",
+    )
+    duplicated = CD.lire_le_journal(
+        journal, {tranche: source_identity}, corpus_attendu="a" * 64,
+    )
+    assert duplicated["rapports"] == {}
+    assert duplicated["doublons"] == 1
+
+    changed_corpus = CD.lire_le_journal(
+        journal, {tranche: source_identity}, corpus_attendu="b" * 64,
+    )
+    assert changed_corpus["rapports"] == {}
+    assert changed_corpus["autre_decoupage"] == 2
+
+
+def test_une_source_modifiee_pendant_une_tranche_invalide_tous_les_resultats(tmp_path):
+    import hashlib
+
+    workspace = tmp_path
+    (workspace / "SAFE_INPUT_MANIFEST.json").write_text(
+        json.dumps({"selection_digest": hashlib.sha256(b"fixture").hexdigest()}),
+        encoding="utf-8",
+    )
+    tranche = (3_600_000, 7_199_999)
+    checks = iter((True, False))
+    result = _conduire(
+        workspace, [tranche],
+        lancer=lambda _w, _t: {
+            "status": "PROVEN", "candidates_tested": 1,
+            "signal_coverage": {"utc_days": ["1970-01-01"]},
+        },
+        identites_donnees_par_tranche={tranche: hashlib.sha256(b"slice").hexdigest()},
+        verifier_source=lambda: next(checks),
+    )
+    assert result["rapports"] == []
+    assert result["agregat"]["exploitable"] is False
+    assert result["incidents"][0]["erreur"] == "SOURCE_MODIFIEE_PENDANT_CONDUITE"
+
+
+def test_conduire_refuse_de_lancer_sans_identite_exacte_de_tranche(tmp_path):
+    launched = []
+    result = CD.conduire(
+        tmp_path, [(HEURE, 2 * HEURE - 1)],
+        lancer=lambda _w, t: launched.append(t) or {
+            "status": "PROVEN", "candidates_tested": 1,
+            "signal_coverage": {"utc_days": ["1970-01-01"]},
+        },
+    )
+    assert launched == []
+    assert result["incidents"][0]["erreur"] == "IDENTITE_DONNEES_ABSENTE"
+    assert result["agregat"]["exploitable"] is False

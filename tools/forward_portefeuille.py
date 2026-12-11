@@ -89,6 +89,14 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
         if stop_event is not None and stop_event.is_set():
             break
         sub = filtrer(corpus_fwd, coin=c.get("coin"), regime=c.get("regime"))
+        admissibles = c.get("_admissible_event_ids")
+        if admissibles is not None:
+            if not isinstance(admissibles, (list, tuple, set, frozenset)) or any(
+                not isinstance(event_id, str) or not event_id for event_id in admissibles
+            ):
+                continue
+            admissibles = set(admissibles)
+            sub = [ep for ep in sub if (ep.get("episode_id") or ep.get("event_id")) in admissibles]
         n = 0
         for ep in sub:
             episode_coin = ep.get("coin")
@@ -147,12 +155,15 @@ def _signaux(geles, corpus_fwd, *, filtrer, evaluer, notional_usd=100.0,
                 ):
                     continue
             sigs.append({"trial_id": c["trial_id"], "signal_id": signal_id,
+                         "event_id": ep.get("episode_id") or ep.get("event_id"),
                          "coin": episode_coin, "sens": c["direction"],
                          "horizon_ms": c["horizon_ms"], "entry_ts": entry_ts, "exit_ts": exit_ts,
                          "entry_px": o["entry_px"], "exit_px": o["exit_px"],
                          "filled_notional_usd": filled_notional,
                          "filled_quantity": filled_quantity,
                          "fill_fraction": o.get("fill", 1.0),
+                          "economic_proof_admissible": o.get("economic_proof_admissible") is True,
+                          "fee_evidence_status": o.get("fee_evidence_status", "NOT_PROVIDED"),
                          "couts": {"fees_bps": o.get("fees_bps"), "slippage_bps": o.get("slippage_bps"),
                                    "impact_bps": o.get("impact_bps"), "funding_bps": o.get("funding_bps"),
                                    "latency_bps": o.get("latency_bps")}})
@@ -173,10 +184,28 @@ class SortiesEnAttente:
         self.items = self._charger()
 
     def _charger(self) -> list:
-        try:
-            return json.loads(self.chemin.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        if not self.chemin.exists():
             return []
+        try:
+            rows = json.loads(self.chemin.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise RuntimeError("PENDING_STORE_UNREADABLE") from exc
+        if not isinstance(rows, list):
+            raise RuntimeError("PENDING_STORE_INVALID")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise RuntimeError("PENDING_STORE_INVALID")
+            try:
+                exit_ts, exit_px, position_id = float(row["exit_ts"]), float(row["exit_px"]), row["position_id"]
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError("PENDING_STORE_INVALID") from exc
+            if (not isinstance(position_id, str) or not position_id.strip() or not math.isfinite(exit_ts)
+                    or not math.isfinite(exit_px) or exit_px <= 0):
+                raise RuntimeError("PENDING_STORE_INVALID")
+            signal_id = row.get("signal_id")
+            if signal_id is not None and (not isinstance(signal_id, str) or len(signal_id) != 64):
+                raise RuntimeError("PENDING_STORE_INVALID")
+        return rows
 
     def _sauver(self):
         self.chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -195,9 +224,20 @@ class SortiesEnAttente:
         self.items = [x for x in self.items if x.get("position_id") not in pids]
         self._sauver()
 
+    def assurer(self, **kw):
+        """Idempotently persist a position's pending exit after a crash between OPEN and checkpoint."""
+        pid = kw.get("position_id")
+        existing = [row for row in self.items if row.get("position_id") == pid]
+        if existing:
+            if len(existing) == 1 and existing[0] == kw:
+                return False
+            raise RuntimeError("PENDING_EXIT_CONFLICT")
+        self.ajouter(**kw)
+        return True
+
 
 def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, notional_par_trade: float = 100.0,
-            levier: float = 3.0, stop_event=None, portefeuille=None, max_par_candidat=None, pending_path=None,
+            levier: float = 1.0, stop_event=None, portefeuille=None, max_par_candidat=None, pending_path=None,
             maintenant_ms=None, fermer_tout_a_la_fin: bool = False) -> dict:
     """Rejoue le forward à capital PARTAGÉ. `portefeuille` = le portefeuille GLOBAL persistant du run (AF-P3) s'il
     est fourni, sinon un portefeuille paper local. `pending_path` (fichier JSON) PERSISTE les sorties planifiées
@@ -211,18 +251,19 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
         pf = PortefeuillePaper(capital, levier=levier)
     store = SortiesEnAttente(pending_path) if pending_path is not None else None
 
-    pending = []                                              # (exit_ts, position_id, exit_px)
+    pending = []                                              # (exit_ts, position_id, exit_px, signal_id)
     if store is not None:                                     # REPRISE : recharger les sorties persistées (post-crash)
         for x in store.items:
             try:
-                pending.append((float(x["exit_ts"]), x["position_id"], float(x["exit_px"])))
+                pending.append((float(x["exit_ts"]), x["position_id"], float(x["exit_px"]), x.get("signal_id")))
             except (KeyError, TypeError, ValueError):
-                continue
+                raise RuntimeError("PENDING_STORE_INVALID")
 
     sigs = _signaux(geles, corpus_fwd, filtrer=filtrer, evaluer=evaluer,
                     notional_usd=notional_par_trade,
                     max_par_candidat=max_par_candidat, stop_event=stop_event)
     n_ouverts = n_refuses = n_dedoublonnes = 0
+    decisions = []
 
     if fermer_tout_a_la_fin:
         maintenant = float("inf")
@@ -235,16 +276,65 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
     sigs_en_attente = [s for s in sigs if s["entry_ts"] > maintenant]
     sigs_admissibles = [s for s in sigs if s["entry_ts"] <= maintenant]
 
+    n_sorties_non_confirmees = 0
+    echecs_cloture: list[dict] = []
+
+    def _close_already_durable(position_id, signal_id):
+        events = getattr(pf, "ledger", None)
+        if isinstance(events, list):
+            source = events
+            close_file = None
+        else:
+            path = getattr(pf, "ledger_path", None)
+            if path is None or not Path(path).is_file():
+                return False
+            try:
+                close_file = Path(path).open("r", encoding="utf-8")
+                source = (json.loads(line) for line in close_file if line.strip())
+            except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+                return False
+        opened_for_signal = signal_id is None
+        closed = False
+        try:
+            for event in source:
+                if not isinstance(event, dict) or event.get("position_id") != position_id:
+                    continue
+                if event.get("type") == "OPEN" and (signal_id is None or event.get("signal_id") == signal_id):
+                    opened_for_signal = True
+                    closed = False
+                elif event.get("type") == "CLOSE" and opened_for_signal:
+                    closed = True
+        except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+            return False
+        finally:
+            if close_file is not None:
+                close_file.close()
+        return opened_for_signal and closed
+
     def _fermer_du(ts):
-        nonlocal pending
+        nonlocal pending, n_sorties_non_confirmees, echecs_cloture
         prets = [x for x in pending if x[0] <= ts]
         fermes = []
-        for exit_ts, pid, exit_px in sorted(prets):
-            pf.fermer(pid, prix=exit_px, ts_ms=exit_ts)      # coûts déjà payés à l'ouverture
-            fermes.append(pid)
-        pending = [x for x in pending if x[0] > ts]
+        echecs_cloture = []
+        for exit_ts, pid, exit_px, signal_id in sorted(prets, key=lambda x: (x[0], x[1])):
+            result = pf.fermer(pid, prix=exit_px, ts_ms=exit_ts)  # coûts déjà payés à l'ouverture
+            confirmed = (
+                isinstance(result, dict)
+                and result.get("type") == "CLOSE"
+                and result.get("position_id") == pid
+            )
+            if not confirmed and isinstance(result, dict) and result.get("refus") == "POSITION_ABSENTE":
+                confirmed = _close_already_durable(pid, signal_id)
+            if confirmed:
+                fermes.append(pid)
+            else:
+                reason = result.get("refus", "CLOSE_RECEIPT_MISSING") if isinstance(result, dict) else "CLOSE_RESULT_INVALID"
+                echecs_cloture.append({"position_id": pid, "exit_ts": exit_ts, "reason": reason})
+        n_sorties_non_confirmees += len(echecs_cloture)
+        termines = set(fermes)
+        pending = [x for x in pending if x[1] not in termines]
         if store is not None and fermes:
-            store.retirer(fermes)                            # les sorties consommées quittent le disque
+            store.retirer(fermes)                            # uniquement les clôtures confirmées quittent le disque
 
     for s in sigs_admissibles:
         if stop_event is not None and stop_event.is_set():
@@ -257,24 +347,68 @@ def simuler(geles, corpus_fwd, *, filtrer, evaluer, capital: float = 100.0, noti
         if r.get("refus"):
             if r.get("refus") == "SIGNAL_DEJA_TRAITE":
                 n_dedoublonnes += 1
+                position_active = pid in getattr(pf, "positions", {})
+                close_durable = _close_already_durable(pid, s["signal_id"])
+                if position_active:
+                    pending_row = {"position_id": pid, "signal_id": s["signal_id"],
+                                   "exit_ts": s["exit_ts"], "exit_px": s["exit_px"],
+                                   "horizon_ms": s.get("horizon_ms"), "candidat": s["trial_id"], "regle": "HORIZON"}
+                    if not any(row[1] == pid for row in pending):
+                        pending.append((s["exit_ts"], pid, s["exit_px"], s["signal_id"]))
+                    if store is not None:
+                        store.assurer(**pending_row)
+                    decisions.append({"trial_id": s["trial_id"], "event_id": s["event_id"],
+                                      "signal_id": s["signal_id"], "status": "ALREADY_ADMITTED",
+                                      "reason": "DURABLE_OPEN_RECOVERED",
+                                      "economic_proof_admissible": s["economic_proof_admissible"],
+                                      "fee_evidence_status": s["fee_evidence_status"]})
+                elif close_durable:
+                    decisions.append({"trial_id": s["trial_id"], "event_id": s["event_id"],
+                                      "signal_id": s["signal_id"], "status": "ALREADY_ADMITTED",
+                                      "reason": "DURABLE_CLOSE_RECOVERED",
+                                      "economic_proof_admissible": s["economic_proof_admissible"],
+                                      "fee_evidence_status": s["fee_evidence_status"]})
+                else:
+                    decisions.append({"trial_id": s["trial_id"], "event_id": s["event_id"],
+                                      "signal_id": s["signal_id"], "status": "UNMEASURABLE",
+                                      "reason": "DUPLICATE_ADMISSION_STATE_UNVERIFIABLE",
+                                      "economic_proof_admissible": s["economic_proof_admissible"],
+                                      "fee_evidence_status": s["fee_evidence_status"]})
             else:
                 n_refuses += 1
+                decisions.append({"trial_id": s["trial_id"], "event_id": s["event_id"],
+                                  "signal_id": s["signal_id"], "status": "REFUSED",
+                                  "reason": r.get("refus"),
+                                  "economic_proof_admissible": s["economic_proof_admissible"],
+                                  "fee_evidence_status": s["fee_evidence_status"]})
         else:
             n_ouverts += 1
-            pending.append((s["exit_ts"], pid, s["exit_px"]))
+            pending.append((s["exit_ts"], pid, s["exit_px"], s["signal_id"]))
             if store is not None:                            # PERSISTE la sortie planifiée (survit au crash)
-                store.ajouter(position_id=pid, signal_id=s["signal_id"],
+                store.assurer(position_id=pid, signal_id=s["signal_id"],
                               exit_ts=s["exit_ts"], exit_px=s["exit_px"],
                               horizon_ms=s.get("horizon_ms"), candidat=s["trial_id"], regle="HORIZON")
+            decisions.append({"trial_id": s["trial_id"], "event_id": s["event_id"],
+                              "signal_id": s["signal_id"], "status": "ADMITTED", "reason": None,
+                              "economic_proof_admissible": s["economic_proof_admissible"],
+                              "fee_evidence_status": s["fee_evidence_status"]})
 
     # échéances RÉELLEMENT atteintes : on ne ferme que les sorties mûres (exit_ts <= maintenant). Les positions
     # dont l'échéance n'est pas encore arrivée restent OUVERTES et PERSISTÉES (reprises au prochain cycle/redémarrage).
     _fermer_du(maintenant)
 
+    statut_sorties = ("BLOCKED_CLOSE_UNCONFIRMED" if n_sorties_non_confirmees
+                      else "WAITING_FOR_EXIT" if pending else "OK")
+    n_sans_preuve_economique = sum(not signal["economic_proof_admissible"] for signal in sigs)
     return {"portefeuille": pf, "n_signaux": len(sigs), "n_ouverts": n_ouverts, "n_refuses": n_refuses,
+            "n_signaux_sans_preuve_economique": n_sans_preuve_economique,
+            "n_signaux_avec_preuve_economique": len(sigs) - n_sans_preuve_economique,
             "n_signaux_en_attente": len(sigs_en_attente),
             "n_signaux_dedoublonnes": n_dedoublonnes,
-            "n_sorties_en_attente": len(pending), "reconciliation": pf.reconcilier()}
+            "n_sorties_en_attente": len(pending), "n_sorties_non_confirmees": n_sorties_non_confirmees,
+            "echecs_cloture": echecs_cloture, "statut_sorties": statut_sorties,
+            "decisions": decisions,
+            "reconciliation": pf.reconcilier()}
 
 
 __all__ = ["simuler", "SortiesEnAttente"]

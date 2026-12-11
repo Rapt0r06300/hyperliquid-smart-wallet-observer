@@ -170,18 +170,25 @@ def test_l_appariement_rend_LA_MEME_CHOSE_par_books_ou_par_horloges():
     C'est la propriete qui autorise le mode horloges a servir la porte du labo : si les deux
     chemins divergeaient d'un seul compteur, le mode econome mesurerait autre chose.
     """
-    from hl_observer.backtesting.copy_vault_signal_alignment import evaluable_signals
+    from hl_observer.backtesting.copy_vault_signal_alignment import (
+        AvailabilityClocks, evaluable_signals,
+    )
     base = 10 * JOUR_MS
     metaorders = [{"coin": "BTC", "signal_ts_ms": base + 1_000, "action": "ADD"},
                   {"coin": "BTC", "signal_ts_ms": base + 60_000, "action": "ADD"},
                   {"coin": "ETH", "signal_ts_ms": base + 2_000, "action": "REDUCE"},
                   {"coin": "SOL", "signal_ts_ms": base + 3_000, "action": "ADD"}]
-    books = {"BTC": [{"ts_ms": base}, {"ts_ms": base + 59_000}],
-             "ETH": [{"ts_ms": base + 1_500}]}
+    books = {"BTC": [{"ts_ms": base, "availability_ts_ms": base},
+                     {"ts_ms": base + 59_000, "availability_ts_ms": base + 59_000}],
+             "ETH": [{"ts_ms": base + 1_500, "availability_ts_ms": base + 1_500}]}
     horloges = {"BTC": array.array("q", [base, base + 59_000]),
                 "ETH": array.array("q", [base + 1_500])}
     par_books = evaluable_signals(metaorders, books, min_signals_per_day=1)
-    par_horloges = evaluable_signals(metaorders, horloges=horloges, min_signals_per_day=1)
+    par_horloges = evaluable_signals(
+        metaorders,
+        horloges=AvailabilityClocks(horloges, basis="RECEIVED_OR_OBSERVED_AT_MS"),
+        min_signals_per_day=1,
+    )
     assert par_books == par_horloges
 
 

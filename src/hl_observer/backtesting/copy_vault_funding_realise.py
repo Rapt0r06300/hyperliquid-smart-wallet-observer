@@ -316,17 +316,6 @@ This is diagnostic only: exact settlement PnL requires the point-in-time followe
     )
     if manque:
         return _inconnu("FUNDING_TRADE_TIMESTAMPS_UNMEASURABLE", coin)
-    if couverture_ms is not None and (
-        not isinstance(couverture_ms, (tuple, list))
-        or len(couverture_ms) != 2
-        or any(isinstance(value, bool) or not isinstance(value, int) for value in couverture_ms)
-        or couverture_ms[0] < 0
-        or couverture_ms[1] < couverture_ms[0]
-    ):
-        return _inconnu("FUNDING_COVERAGE_UNMEASURABLE", coin)
-    if couverture_ms is not None and (entree < couverture_ms[0] or sortie > couverture_ms[1]):
-        return _inconnu("FUNDING_RATES_DO_NOT_COVER_EPISODE", coin)
-
     # Exact boundary timestamps do not establish whether the paper position was open at
     # settlement. Match the executable gate: reject either ambiguous edge rather than
     # accidentally turning an unpriced settlement into zero carry.
@@ -336,7 +325,7 @@ This is diagnostic only: exact settlement PnL requires the point-in-time followe
     except (TypeError, ValueError, ArithmeticError):
         return _inconnu("FUNDING_SETTLEMENT_RULE_UNMEASURABLE", coin)
     if first_possible == entree or last_possible == sortie:
-        return _inconnu("FUNDING_BOUNDARY_UNPRICED", coin)
+        return _inconnu("FUNDING_SETTLEMENT_ORDER_AMBIGUOUS", coin)
 
     expected_settlements: list[int] = []
     settlement_ms = next_funding_time_ms(entree, interval_hours=1)
@@ -357,6 +346,19 @@ This is diagnostic only: exact settlement PnL requires the point-in-time followe
             "provenance": PROVENANCE_RECONSTITUEE,
             "reason": "NO_SETTLEMENT_CROSSED",
         }
+
+    # Rate coverage is required only when the proven hourly schedule says a settlement
+    # occurred during the position. It cannot turn a known zero-carry episode into unknown.
+    if couverture_ms is not None and (
+        not isinstance(couverture_ms, (tuple, list))
+        or len(couverture_ms) != 2
+        or any(isinstance(value, bool) or not isinstance(value, int) for value in couverture_ms)
+        or couverture_ms[0] < 0
+        or couverture_ms[1] < couverture_ms[0]
+    ):
+        return _inconnu("FUNDING_COVERAGE_UNMEASURABLE", coin)
+    if couverture_ms is not None and (entree < couverture_ms[0] or sortie > couverture_ms[1]):
+        return _inconnu("FUNDING_RATES_DO_NOT_COVER_EPISODE", coin)
 
     if isinstance(notionnel, bool) or not isinstance(notionnel, (int, float)):
         return _inconnu("FUNDING_NOTIONAL_UNMEASURABLE", coin)
@@ -627,22 +629,30 @@ Return a measured carry or a fail-closed execution refusal for one episode.
 
 A position crossing an hourly settlement is accepted only if settlement cashflow can be valued exactly. The currently available rate x entry-notional proxy is ESTIMATED and is refused here. Exact boundary timestamps remain ambiguous; missing rates or coverage also refuse. An episode with no settlement crossing has a measured zero carry.
     """
-    premiere = next_funding_time_ms(entree_ms - 1, interval_hours=1)
+    if (isinstance(entree_ms, bool) or not isinstance(entree_ms, int) or entree_ms <= 0
+            or isinstance(sortie_ms, bool) or not isinstance(sortie_ms, int) or sortie_ms <= entree_ms):
+        return None, "FUNDING_TRADE_TIMESTAMPS_UNMEASURABLE"
+    try:
+        premiere_possible = next_funding_time_ms(entree_ms - 1, interval_hours=1)
+        derniere_possible = next_funding_time_ms(sortie_ms - 1, interval_hours=1)
+        premiere = next_funding_time_ms(entree_ms, interval_hours=1)
+    except (TypeError, ValueError, ArithmeticError):
+        return None, "FUNDING_SETTLEMENT_RULE_UNMEASURABLE"
+    if premiere_possible == entree_ms or derniere_possible == sortie_ms:
+        return None, "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS"
     if premiere > sortie_ms:
         return None, None
-    ambigue = (premiere == entree_ms
-               or next_funding_time_ms(sortie_ms - 1, interval_hours=1) == sortie_ms)
-    if ambigue or taux_funding is None:
-        return None, "FUNDING_BOUNDARY_UNPRICED"
+    if taux_funding is None:
+        return None, "FUNDING_RATES_UNAVAILABLE"
     portage = funding_du_trade(
         {"coin": coin, "entry_ts_ms": entree_ms, "exit_ts_ms": sortie_ms,
          "notional_usd": notionnel_usd, "direction": direction},
         taux_funding, couverture_ms=couverture_ms,
     )
     if str(portage.get("status")) == "ESTIMATED":
-        return None, "FUNDING_SETTLEMENT_VALUATION_UNAVAILABLE"
+        return None, str(portage.get("reason") or "SETTLEMENT_ORACLE_PRICE_NOT_JOINED")
     if str(portage.get("status")) != "MEASURED":
-        return None, "FUNDING_BOUNDARY_RATE_UNOBSERVED"
+        return None, str(portage.get("reason") or "FUNDING_SETTLEMENT_UNMEASURABLE")
     return portage, None
 
 

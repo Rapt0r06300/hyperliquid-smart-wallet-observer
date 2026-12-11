@@ -43,6 +43,7 @@ from hl_observer.collection.forward_poll_fills import (
     class_interval_s,
     collector_stream_health,
     partition_forward_fills,
+    partition_forward_fills_detailed,
     prioritize_leaders,
     shard_leaders,
     staggered_first_due_ms,
@@ -256,7 +257,8 @@ def poll_once(
                 poll_audit.append({
                     "vault": vault, "status": "REQUEST_FAILED", "pages": 0, "fills": 0,
                     "reason": type(exc).__name__, "window_start_ms": start_ms,
-                    "window_end_ms": now_ms, "observed_at_ms": now_ms,
+                    "window_end_ms": now_ms, "query_interval_semantics": "INCLUSIVE_MS_V1",
+                    "observed_at_ms": now_ms,
                     "coverage_eligible": False,
                 })
             if cooldown is not None:
@@ -285,6 +287,7 @@ def poll_once(
                 "reason": result.reason,
                 "invalid_rows": result.invalid_rows,
                 "window_start_ms": start_ms, "window_end_ms": now_ms,
+                "query_interval_semantics": "INCLUSIVE_MS_V1",
                 "observed_at_ms": observed_at,
                 "watermark_initialised": wm.initialised,
                 "window_truncated": wm.initialised and wm.high_water_ms < floor_start,
@@ -317,7 +320,17 @@ def poll_once(
         for fill in fills:
             if isinstance(fill, dict):
                 fill.setdefault("vault", vault)
-        causal, new_wm = partition_forward_fills(wm, fills, observed_at_ms=observed_at, query_end_ms=now_ms)
+        causal, new_wm, partition_audit = partition_forward_fills_detailed(
+            wm, fills, observed_at_ms=observed_at, query_end_ms=now_ms)
+        if poll_audit is not None:
+            poll_audit[-1].update(partition_audit)
+            poll_audit[-1]["activity_status"] = (
+                "EMPTY_RESPONSE" if not fills
+                else "PREEXISTING_BOOTSTRAP" if not wm.initialised
+                else "FORWARD_CAUSAL_EMITTED" if causal
+                else "READ_BUT_NOT_FORWARD_CAUSAL"
+            )
+            poll_audit[-1]["filtered_fill_count"] = len(fills) - len(causal)
         _append_fills(root, root / OUT_FILLS, causal)
         state[vault] = new_wm
         _LAST_FILL_COUNT[vault] = len(causal)
@@ -371,6 +384,23 @@ def _fetch_all_fills(poster, vault: str, start_ms: int, now_ms: int, *, max_page
         )
         if invalid_rows:
             return FillFetchResult(collected, False, pages, "INVALID_FILL_ROW", invalid_rows)
+        out_of_window = 0
+        identity_mismatch = 0
+        requested_vault = str(vault).strip().lower()
+        for fill in page:
+            ts = _fill_time_ms(fill)
+            if ts is None or not cursor <= ts <= now_ms:
+                out_of_window += 1
+            returned_vault = fill.get("vault")
+            if "vault" in fill and (
+                not isinstance(returned_vault, str)
+                or returned_vault.strip().lower() != requested_vault
+            ):
+                identity_mismatch += 1
+        if out_of_window:
+            return FillFetchResult(collected, False, pages, "FILL_OUTSIDE_QUERY_WINDOW", out_of_window)
+        if identity_mismatch:
+            return FillFetchResult(collected, False, pages, "VAULT_IDENTITY_MISMATCH", identity_mismatch)
         collected.extend(page)
         if len(page) < RESPONSE_PAGE_CAP:
             return FillFetchResult(collected, True, pages, "SHORT_PAGE")

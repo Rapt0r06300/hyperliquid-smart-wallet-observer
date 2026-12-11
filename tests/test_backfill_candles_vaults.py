@@ -233,20 +233,43 @@ def test_funding_point_illisible_ecarte_et_certification_stricte():
                 {"coin": coin, "time": NOW - 4 * HEURE}, "pas un point"]
 
     lignes, pleine, erreur = BC.tirer_funding("BTC", 0, NOW, poster=poster)
-    assert [x["ts_ms"] for x in lignes] == [NOW - HEURE] and pleine is False and erreur is None
+    assert lignes == [] and pleine is False and erreur == "PAGE_INVALIDE"
     assert C._FICHIERS_CONNUS["funding_1h.jsonl"] == (C.FAMILLE_FUNDING_HISTORY, "REST_FUNDING_HISTORY")
+
+    valide, pleine_valide, erreur_valide = BC.tirer_funding(
+        "BTC", 0, NOW,
+        poster=lambda coin, a, b: [{"coin": coin, "fundingRate": "0.00001", "premium": "0.0", "time": NOW - HEURE}],
+    )
+    assert len(valide) == 1 and pleine_valide is False and erreur_valide is None
 
     def juger(ligne):
         return C.certifier_record(ligne, famille=C.FAMILLE_FUNDING_HISTORY, source="REST_FUNDING_HISTORY", now_ms=NOW)
 
-    sortie, statut, _ = juger(lignes[0])
+    sortie, statut, _ = juger(valide[0])
     assert statut == C.PASS and sortie["funding"] == 0.00001 and sortie["causal_forward_eligible"] is False
     for motif, casse in {"coin_absent": {"coin": ""}, "timestamp_absent": {"ts_ms": None},
                          "timestamp_futur": {"ts_ms": NOW + 10 * HEURE}, "taux_invalide": {"funding": float("nan")},
                          }.items():
-        assert juger({**lignes[0], **casse})[1:] == (C.QUARANTAINE, motif)
-    assert juger({**lignes[0], "funding": 1.5})[2] == "taux_invalide"
-    assert C.identite(lignes[0], C.FAMILLE_FUNDING_HISTORY) != C.identite({**lignes[0], "ts_ms": NOW}, C.FAMILLE_FUNDING_HISTORY)
+        assert juger({**valide[0], **casse})[1:] == (C.QUARANTAINE, motif)
+    assert juger({**valide[0], "funding": 1.5})[2] == "taux_invalide"
+    assert C.identite(valide[0], C.FAMILLE_FUNDING_HISTORY) != C.identite({**valide[0], "ts_ms": NOW}, C.FAMILLE_FUNDING_HISTORY)
+
+
+def test_funding_page_non_vide_mais_illisible_ne_devient_pas_une_fin_d_historique():
+    appels = []
+
+    def poster(coin, debut, fin):
+        appels.append((coin, debut, fin))
+        return [{"coin": coin, "fundingRate": "illisible", "time": debut}]
+
+    lignes, erreur, origine_atteinte, requetes = BC.page_arriere_funding(
+        "BTC", ancien=NOW, plancher=NOW - 10 * HEURE, poster=poster
+    )
+
+    assert lignes == []
+    assert erreur == "PAGE_INVALIDE"
+    assert origine_atteinte is False
+    assert requetes == 1 and len(appels) == 1
 
 
 def test_le_labo_lit_le_funding_historique_comme_le_funding_observe(tmp_path):

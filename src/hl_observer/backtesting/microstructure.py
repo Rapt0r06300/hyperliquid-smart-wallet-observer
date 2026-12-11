@@ -5,25 +5,76 @@ tick que pour TOURNER en prod ; elles sont construites et vérifiées ici. Aucun
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+import math
+
+
+@dataclass(frozen=True, slots=True)
+class OrderFlowImbalanceReceipt:
+    status: str
+    value: float | None
+    reason: str
+
+
+def order_flow_imbalance_receipt(bid_p, bid_s, ask_p, ask_s) -> OrderFlowImbalanceReceipt:
+    """Return measured OFI or a reasoned unknown; malformed snapshots never become zero pressure."""
+    vectors = (bid_p, bid_s, ask_p, ask_s)
+    try:
+        lengths = tuple(len(values) for values in vectors)
+    except TypeError:
+        return OrderFlowImbalanceReceipt("INCONNU", None, "INVALID_VECTOR")
+    if len(set(lengths)) != 1:
+        return OrderFlowImbalanceReceipt("INCONNU", None, "LENGTH_MISMATCH")
+    if lengths[0] < 2:
+        return OrderFlowImbalanceReceipt("INCONNU", None, "INSUFFICIENT_SNAPSHOTS")
+
+    snapshots: list[tuple[float, float, float, float]] = []
+    for i in range(lengths[0]):
+        raw = tuple(values[i] for values in vectors)
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in raw):
+            return OrderFlowImbalanceReceipt("INCONNU", None, "INVALID_VALUE_TYPE")
+        try:
+            values = tuple(float(value) for value in raw)
+        except OverflowError:
+            return OrderFlowImbalanceReceipt("INCONNU", None, "NON_FINITE_VALUE")
+        if not all(math.isfinite(value) for value in values):
+            return OrderFlowImbalanceReceipt("INCONNU", None, "NON_FINITE_VALUE")
+        bid_price, bid_size, ask_price, ask_size = values
+        if bid_price <= 0.0 or ask_price <= 0.0:
+            return OrderFlowImbalanceReceipt("INCONNU", None, "INVALID_PRICE")
+        if bid_size <= 0.0 or ask_size <= 0.0:
+            return OrderFlowImbalanceReceipt("INCONNU", None, "INVALID_SIZE")
+        if bid_price > ask_price:
+            return OrderFlowImbalanceReceipt("INCONNU", None, "CROSSED_BOOK")
+        snapshots.append(values)
+
+    ofi = 0.0
+    for previous, current in zip(snapshots, snapshots[1:]):
+        bid_p0, bid_s0, ask_p0, ask_s0 = previous
+        bid_p1, bid_s1, ask_p1, ask_s1 = current
+        if bid_p1 > bid_p0:
+            ofi += bid_s1
+        elif bid_p1 == bid_p0:
+            ofi += bid_s1 - bid_s0
+        else:
+            ofi -= bid_s0
+        if ask_p1 > ask_p0:
+            ofi += ask_s0
+        elif ask_p1 == ask_p0:
+            ofi -= ask_s1 - ask_s0
+        else:
+            ofi -= ask_s1
+    if not math.isfinite(ofi):
+        return OrderFlowImbalanceReceipt("INCONNU", None, "NON_FINITE_RESULT")
+    return OrderFlowImbalanceReceipt("OK", ofi, "")
+
 
 def order_flow_imbalance(bid_p, bid_s, ask_p, ask_s) -> float:
-    """OFI cumulé (Cont et al.) sur des snapshots de meilleur bid/ask. Positif = pression acheteuse."""
-    n = min(len(bid_p), len(bid_s), len(ask_p), len(ask_s))
-    ofi = 0.0
-    for t in range(1, n):
-        if bid_p[t] > bid_p[t - 1]:
-            ofi += bid_s[t]
-        elif bid_p[t] == bid_p[t - 1]:
-            ofi += bid_s[t] - bid_s[t - 1]
-        else:
-            ofi -= bid_s[t - 1]
-        if ask_p[t] > ask_p[t - 1]:
-            ofi += ask_s[t - 1]
-        elif ask_p[t] == ask_p[t - 1]:
-            ofi -= ask_s[t] - ask_s[t - 1]
-        else:
-            ofi -= ask_s[t]
-    return ofi
+    """Scalar compatibility API; invalid or incomplete inputs raise instead of returning a fake zero."""
+    result = order_flow_imbalance_receipt(bid_p, bid_s, ask_p, ask_s)
+    if result.status != "OK" or result.value is None:
+        raise ValueError(f"OFI indisponible: {result.reason}")
+    return result.value
 
 
 def kyle_lambda(price_changes, signed_volumes) -> float:

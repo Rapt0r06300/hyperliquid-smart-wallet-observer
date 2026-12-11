@@ -14,8 +14,13 @@ dernier prix, plus grosse transaction.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import json
+import os
+import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +36,206 @@ COLONNES_FLUX = ("achat_usd", "vente_usd", "n", "dernier_prix", "plus_gros_usd")
 #: Ajoutees le 29/11 (soir) : quantites traitees de chaque cote, pour le prix moyen paye par les acheteurs et recu par
 #: les vendeurs agressifs (mesure de ce que gagne ou perd l'ordre passif d'en face). Absentes des fichiers anciens.
 COLONNES_QTE = ("achat_qte", "vente_qte")
+SCHEMA_RECU_DERIVE = "alina.coffre.derive-receipt.v1"
+VERSION_PRODUCTEUR_DERIVE = 1
+
+
+def _empreinte_producteur(producteur: str) -> str:
+    """Lie le reçu au code de dérivation et aux lecteurs/encodeurs qui peuvent en changer le résultat."""
+    digest = hashlib.sha256()
+    dependances = (
+        ("tools/magasin_barres.py", Path(__file__)),
+        ("src/hl_observer/datasets/flux_compresse.py", ROOT / "src" / "hl_observer" / "datasets" / "flux_compresse.py"),
+    )
+    for nom, chemin in dependances:
+        digest.update(nom.encode("utf-8") + b"\0")
+        digest.update(chemin.read_bytes())
+        digest.update(b"\0")
+    paquets = ["numpy", "pandas"] + (["pyarrow"] if producteur.startswith("evenements:") else [])
+    for paquet in paquets:
+        try:
+            version = importlib.metadata.version(paquet)
+        except importlib.metadata.PackageNotFoundError:
+            version = "ABSENT"
+        digest.update(f"{paquet}={version}\n".encode())
+    return digest.hexdigest()
+
+
+def _schema_npz_depuis_tableau(tableaux: dict) -> dict:
+    """Description sans valeur des tableaux qui doivent être produits dans l'archive."""
+    arrays = {}
+    for nom, valeur in sorted(tableaux.items()):
+        tableau = np.asarray(valeur)
+        if tableau.dtype.hasobject:
+            raise ValueError(f"tableau NPZ objet interdit: {nom}")
+        arrays[nom] = {"dtype": tableau.dtype.str, "shape": list(tableau.shape)}
+    lignes = next((arrays[nom]["shape"][0] for nom in ("minute", "seconde", "q_minute", "ts")
+                   if nom in arrays and arrays[nom]["shape"]), 0)
+    rejets = int(np.asarray(tableaux.get("rejets", np.array([0]))).reshape(-1)[0])
+    return {"format": "npz", "arrays": arrays, "lignes": int(lignes), "rejets": rejets}
+
+
+def _inspecter_npz(chemin: Path) -> dict:
+    """Lit les en-têtes NPY de l'archive sans décompresser tous les tableaux."""
+    with zipfile.ZipFile(chemin, "r") as archive:
+        infos = [info for info in archive.infolist() if not info.is_dir()]
+        noms = [info.filename for info in infos]
+        if len(noms) != len(set(noms)) or any(not nom.endswith(".npy") for nom in noms):
+            raise ValueError("archive NPZ avec membres absents, dupliqués ou inattendus")
+        arrays = {}
+        for info in infos:
+            nom = info.filename[:-4]
+            with archive.open(info, "r") as flux:
+                version = np.lib.format.read_magic(flux)
+                if version == (1, 0):
+                    forme, _, dtype = np.lib.format.read_array_header_1_0(flux)
+                elif version == (2, 0):
+                    forme, _, dtype = np.lib.format.read_array_header_2_0(flux)
+                else:
+                    forme, _, dtype = np.lib.format._read_array_header(flux, version)
+            if dtype.hasobject:
+                raise ValueError(f"tableau NPZ objet interdit: {nom}")
+            arrays[nom] = {"dtype": dtype.str, "shape": list(forme)}
+    lignes = next((arrays[nom]["shape"][0] for nom in ("minute", "seconde", "q_minute", "ts")
+                   if nom in arrays and arrays[nom]["shape"]), 0)
+    rejets = 0
+    if "rejets" in arrays:
+        if arrays["rejets"]["shape"] != [1]:
+            raise ValueError("compteur de rejets NPZ mal formé")
+        with np.load(chemin, allow_pickle=False) as fichier:
+            rejets = int(np.asarray(fichier["rejets"])[0])
+        if rejets < 0:
+            raise ValueError("compteur de rejets NPZ négatif")
+    return {"format": "npz", "arrays": arrays, "lignes": int(lignes), "rejets": rejets}
+
+
+def _inspecter_parquet(chemin: Path) -> dict:
+    import pyarrow.parquet as pq
+
+    metadata = pq.read_metadata(chemin)
+    schema = metadata.schema.to_arrow_schema()
+    return {"format": "parquet", "colonnes": [[champ.name, str(champ.type), champ.nullable]
+                                                 for champ in schema],
+            "lignes": int(metadata.num_rows), "groupes": int(metadata.num_row_groups)}
+
+
+def _signature_fichier(chemin: Path) -> tuple[int, int, int, int]:
+    stat = chemin.stat()
+    return int(stat.st_dev), int(stat.st_ino), int(stat.st_size), int(stat.st_mtime_ns)
+
+
+def _sha256_fichier(chemin: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    octets = 0
+    with chemin.open("rb") as flux:
+        for bloc in iter(lambda: flux.read(1024 * 1024), b""):
+            digest.update(bloc)
+            octets += len(bloc)
+    return digest.hexdigest(), octets
+
+
+def _chemin_recu(cible: Path) -> Path:
+    return cible.with_name(cible.name + ".receipt.json")
+
+
+def _identite_source(shard: dict) -> dict:
+    logique = cle_d_origine(shard).lower()
+    if not logique:
+        raise ValueError("empreinte logique source absente")
+    return {"famille": str(shard["famille"]), "sha256_logique": logique}
+
+
+def _description_fichier(cible: Path) -> dict:
+    if cible.suffix == ".npz":
+        return _inspecter_npz(cible)
+    if cible.suffix == ".parquet":
+        return _inspecter_parquet(cible)
+    raise ValueError(f"format de dérivé non pris en charge: {cible.suffix}")
+
+
+def _recu_derivatif_valide(root: Path, cible: Path, shard: dict, producteur: str, empreinte_producteur: str) -> tuple[bool, str]:
+    """Un fichier présent n'est réutilisable que si son reçu, son contenu et sa provenance concordent."""
+    recu = _chemin_recu(cible)
+    if not cible.is_file() or not recu.is_file():
+        return False, "sortie_ou_recu_absent"
+    try:
+        avant = _signature_fichier(cible)
+        donnees = json.loads(recu.read_text(encoding="utf-8"))
+        contenu = _description_fichier(cible)
+        empreinte, octets = _sha256_fichier(cible)
+        apres = _signature_fichier(cible)
+        if avant != apres:
+            return False, "sortie_modifiee_pendant_verification"
+        attendu_chemin = cible.relative_to(root).as_posix()
+        if donnees.get("schema") != SCHEMA_RECU_DERIVE:
+            return False, "schema_recu_inconnu"
+        if donnees.get("source") != _identite_source(shard):
+            return False, "source_logique_differente"
+        if donnees.get("producteur") != {"id": producteur, "version": VERSION_PRODUCTEUR_DERIVE,
+                                          "empreinte_sha256": empreinte_producteur}:
+            return False, "producteur_obsolete"
+        artefact = donnees.get("artefact")
+        if not isinstance(artefact, dict) or artefact.get("chemin") != attendu_chemin:
+            return False, "chemin_artefact_different"
+        if artefact.get("contenu") != contenu or artefact.get("sha256") != empreinte or artefact.get("octets") != octets:
+            return False, "contenu_ou_empreinte_differents"
+        controles = donnees.get("controles")
+        if not isinstance(controles, dict) or controles.get("lignes") != contenu["lignes"]:
+            return False, "controles_incoherents"
+        rejets = controles.get("rejets")
+        if isinstance(rejets, bool) or not isinstance(rejets, int) or rejets < 0:
+            return False, "compteur_rejets_invalide"
+        if contenu["format"] == "npz" and rejets != contenu["rejets"]:
+            return False, "compteur_rejets_different"
+        return True, "valide"
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError, zipfile.BadZipFile, EOFError):
+        return False, "recu_ou_artefact_illisible"
+
+
+def _ecrire_recu_derivatif(root: Path, cible: Path, shard: dict, producteur: str, empreinte_producteur: str,
+                           *, schema_attendu: dict | None, lignes_attendues: int | None, rejets: int) -> None:
+    signature = _signature_fichier(cible)
+    contenu = _description_fichier(cible)
+    empreinte, octets = _sha256_fichier(cible)
+    if signature != _signature_fichier(cible):
+        raise RuntimeError("dérivé modifié pendant la création de son reçu")
+    if schema_attendu is not None and contenu != schema_attendu:
+        raise RuntimeError("schéma du dérivé écrit différent des données produites")
+    if lignes_attendues is not None and contenu["lignes"] != lignes_attendues:
+        raise RuntimeError("nombre de lignes du dérivé écrit différent du producteur")
+    if isinstance(rejets, bool) or rejets < 0:
+        raise ValueError("compteur de rejets invalide")
+    recu = {"schema": SCHEMA_RECU_DERIVE, "source": _identite_source(shard),
+            "producteur": {"id": producteur, "version": VERSION_PRODUCTEUR_DERIVE,
+                           "empreinte_sha256": empreinte_producteur},
+            "artefact": {"chemin": cible.relative_to(root).as_posix(), "sha256": empreinte,
+                         "octets": octets, "contenu": contenu},
+            "controles": {"lignes": contenu["lignes"], "rejets": int(rejets)}}
+    destination = _chemin_recu(cible)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # Un nom temporaire court évite de dépasser MAX_PATH sous les racines pytest/Windows imbriquées.
+    fd, nom_temporaire = tempfile.mkstemp(prefix=".r-", suffix=".tmp", dir=destination.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as flux:
+            json.dump(recu, flux, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            flux.write("\n")
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(nom_temporaire, destination)
+    finally:
+        if os.path.exists(nom_temporaire):
+            os.unlink(nom_temporaire)
+
+
+def _recu_existant(root: Path, cible: Path, shard: dict, producteur: str, empreinte_producteur: str,
+                   bilan: dict) -> bool:
+    valide, _raison = _recu_derivatif_valide(root, cible, shard, producteur, empreinte_producteur)
+    if valide:
+        bilan["deja_faits"] += 1
+        return True
+    if cible.exists() or _chemin_recu(cible).exists():
+        bilan["recus_invalides"] += 1
+    return False
 
 
 def est_externe(shard: dict) -> bool:
@@ -105,14 +310,18 @@ def produire_flux(root: Path, *, memoire_min_go: float = 1.5, maximum: int | Non
 
     sortie = root / MAGASIN / "flux"
     sortie.mkdir(parents=True, exist_ok=True)
-    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "debut": time.time()}
+    producteur = "flux:trades_marche"
+    empreinte_producteur = _empreinte_producteur(producteur)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "reconstruits": 0, "recus_invalides": 0,
+             "barres": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, "trades_marche"):
         bilan["shards"] += 1
         cible = sortie / f"{cle_d_origine(s)}.npz"
-        if cible.is_file() and COLONNES_QTE[0] in np.load(cible, allow_pickle=False).files:     # refait s'il manque les quantites
-            bilan["deja_faits"] += 1
+        if _recu_existant(root, cible, s, producteur, empreinte_producteur, bilan):
             continue
+        existait = cible.exists() or _chemin_recu(cible).exists()
         if maximum is not None and bilan["nouveaux"] >= maximum:
+            bilan["arret"] = "limite de dérivés atteinte : reprise nécessaire avant admission"
             break
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
@@ -122,7 +331,11 @@ def produire_flux(root: Path, *, memoire_min_go: float = 1.5, maximum: int | Non
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
         tmp.replace(cible)
+        _ecrire_recu_derivatif(root, cible, s, producteur, empreinte_producteur,
+                               schema_attendu=_schema_npz_depuis_tableau(b), lignes_attendues=None,
+                               rejets=int(b["rejets"][0]))
         bilan["nouveaux"] += 1
+        bilan["reconstruits"] += int(existait)
         bilan["barres"] += int(b["minute"].size)
         bilan["rejets"] += int(b["rejets"][0])
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
@@ -239,15 +452,19 @@ def produire_carnet(root: Path, *, famille: str = "bbo", memoire_min_go: float =
 
     sortie = root / MAGASIN / f"carnet_{famille}"
     sortie.mkdir(parents=True, exist_ok=True)
-    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "debut": time.time()}
+    producteur = f"carnet:{famille}"
+    empreinte_producteur = _empreinte_producteur(producteur)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "reconstruits": 0, "recus_invalides": 0,
+             "barres": 0, "rejets": 0, "debut": time.time()}
     shards = _shards(root, famille)
     for s in (reversed(shards) if recents_d_abord else shards):
         bilan["shards"] += 1
         cible = sortie / f"{cle_d_origine(s)}.npz"
-        if cible.is_file():
-            bilan["deja_faits"] += 1
+        if _recu_existant(root, cible, s, producteur, empreinte_producteur, bilan):
             continue
+        existait = cible.exists() or _chemin_recu(cible).exists()
         if maximum is not None and bilan["nouveaux"] >= maximum:
+            bilan["arret"] = "limite de dérivés atteinte : reprise nécessaire avant admission"
             break
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
@@ -257,7 +474,11 @@ def produire_carnet(root: Path, *, famille: str = "bbo", memoire_min_go: float =
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
         tmp.replace(cible)
+        _ecrire_recu_derivatif(root, cible, s, producteur, empreinte_producteur,
+                               schema_attendu=_schema_npz_depuis_tableau(b), lignes_attendues=None,
+                               rejets=int(b["rejets"][0]))
         bilan["nouveaux"] += 1
+        bilan["reconstruits"] += int(existait)
         bilan["barres"] += int(b["q_minute"].size) if "q_minute" in b else 0
         bilan["rejets"] += int(b["rejets"][0])
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
@@ -312,31 +533,58 @@ def charger_carnet(root: Path, *, famille: str = "bbo", places: tuple[str, ...] 
 # seconde : assez fin pour simuler une entree et une sortie aux vrais prix acheteur et vendeur a quelques secondes pres.
 
 def secondes_d_un_shard(lignes) -> dict[str, np.ndarray]:
-    """Derniere cotation de chaque (coin, seconde), a l'instant de NOTRE reception. Ligne illisible ou prix
-    incoherents (vendeur sous acheteur) : ecartee et comptee."""
+    """Dernier état observé par seconde, avec l'horodatage précis de réception conservé.
+
+    ``seconde`` est la première seconde entière à laquelle l'observation est disponible
+    (arrondi supérieur), pas la seconde dans laquelle elle est arrivée. Une décision à l'intérieur
+    de cette seconde ne voit donc jamais une mise à jour future. Ces barres restent diagnostiques;
+    elles ne reconstruisent pas les mises à jour intra-seconde qui ont été agrégées.
+    """
     import pandas as pd
 
     lire = _charger_json()
-    coin, ts, bid, ask = [], [], [], []
+    coin, ts, bid, ask, bid_sz, ask_sz = [], [], [], [], [], []
     rejets = 0
+    tailles_inconnues = 0
     for ligne in lignes:
         try:
             r = lire(ligne)
-            t, c, b, a = r.get("ts_wall_ms") or r.get("received_at_ms"), r["coin"], float(r["bid"]), float(r["ask"])
-            if not isinstance(t, (int, float)) or not isinstance(c, str) or not (b > 0 and a >= b):
+            t = r.get("ts_wall_ms")
+            if t is None:
+                t = r.get("received_at_ms")
+            c, b, a = r["coin"], float(r["bid"]), float(r["ask"])
+            if (isinstance(t, bool) or not isinstance(t, int) or t <= 0 or not isinstance(c, str)
+                    or not c or not np.isfinite(b) or not np.isfinite(a) or not (b > 0 and a >= b)):
                 rejets += 1
                 continue
-            coin.append(c); ts.append(int(t)); bid.append(b); ask.append(a)
+            try:
+                bs, ass = r.get("bid_sz"), r.get("ask_sz")
+                if isinstance(bs, bool) or isinstance(ass, bool):
+                    raise ValueError
+                bs, ass = float(bs), float(ass)
+                if not (np.isfinite(bs) and np.isfinite(ass) and bs > 0 and ass > 0):
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                bs = ass = np.nan
+                tailles_inconnues += 1
+            coin.append(c); ts.append(t); bid.append(b); ask.append(a); bid_sz.append(bs); ask_sz.append(ass)
         except (ValueError, KeyError, TypeError):
             rejets += 1
     if not coin:
-        return {"rejets": np.array([rejets])}
-    d = pd.DataFrame({"coin": coin, "ts": ts, "bid": bid, "ask": ask}).sort_values("ts", kind="stable")
-    d["seconde"] = d["ts"] // 1000
-    g = d.groupby(["coin", "seconde"], sort=True).last().reset_index()
+        return {"rejets": np.array([rejets]), "tailles_inconnues": np.array([tailles_inconnues])}
+    d = pd.DataFrame({"coin": coin, "ts_ms": ts, "bid": bid, "ask": ask,
+                      "bid_sz": bid_sz, "ask_sz": ask_sz}).sort_values("ts_ms", kind="stable")
+    d["seconde"] = (d["ts_ms"] + 999) // 1000
+    # tail(1), contrairement à groupby.last(), ne remplace pas une taille NaN par une taille
+    # ancienne: la profondeur manquante reste inconnue.
+    g = d.groupby(["coin", "seconde"], sort=True, as_index=False).tail(1).sort_values(
+        ["coin", "seconde"], kind="stable")
     coins, cc = np.unique(g["coin"].to_numpy(str), return_inverse=True)
-    return {"rejets": np.array([rejets]), "coins": coins, "coin": cc.astype(np.int16), "seconde": g["seconde"].to_numpy(np.int64),
-            "bid": g["bid"].to_numpy(float), "ask": g["ask"].to_numpy(float)}
+    return {"rejets": np.array([rejets]), "tailles_inconnues": np.array([tailles_inconnues]),
+            "coins": coins, "coin": cc.astype(np.int16), "seconde": g["seconde"].to_numpy(np.int64),
+            "ts_ms": g["ts_ms"].to_numpy(np.int64), "bid": g["bid"].to_numpy(float),
+            "ask": g["ask"].to_numpy(float), "bid_sz": g["bid_sz"].to_numpy(float),
+            "ask_sz": g["ask_sz"].to_numpy(float)}
 
 
 def produire_secondes(root: Path, *, famille: str = "micro_bbo", memoire_min_go: float = 1.5, maximum: int | None = None) -> dict:
@@ -344,14 +592,18 @@ def produire_secondes(root: Path, *, famille: str = "micro_bbo", memoire_min_go:
 
     sortie = root / MAGASIN / f"seconde_{famille}"
     sortie.mkdir(parents=True, exist_ok=True)
-    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "debut": time.time()}
+    producteur = f"seconde:{famille}"
+    empreinte_producteur = _empreinte_producteur(producteur)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "reconstruits": 0, "recus_invalides": 0,
+             "barres": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, famille):
         bilan["shards"] += 1
         cible = sortie / f"{cle_d_origine(s)}.npz"
-        if cible.is_file():
-            bilan["deja_faits"] += 1
+        if _recu_existant(root, cible, s, producteur, empreinte_producteur, bilan):
             continue
+        existait = cible.exists() or _chemin_recu(cible).exists()
         if maximum is not None and bilan["nouveaux"] >= maximum:
+            bilan["arret"] = "limite de dérivés atteinte : reprise nécessaire avant admission"
             break
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
@@ -361,45 +613,137 @@ def produire_secondes(root: Path, *, famille: str = "micro_bbo", memoire_min_go:
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
         tmp.replace(cible)
+        _ecrire_recu_derivatif(root, cible, s, producteur, empreinte_producteur,
+                               schema_attendu=_schema_npz_depuis_tableau(b), lignes_attendues=None,
+                               rejets=int(b["rejets"][0]))
         bilan["nouveaux"] += 1
+        bilan["reconstruits"] += int(existait)
         bilan["barres"] += int(b["seconde"].size) if "seconde" in b else 0
         bilan["rejets"] += int(b["rejets"][0])
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
     return bilan
 
 
-def charger_secondes(root: Path, *, famille: str = "micro_bbo", coins: tuple[str, ...] | None = None) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Par coin : (secondes triees sans doublon, acheteur, vendeur). Une seconde vue dans plusieurs shards garde la
-    cotation du shard lu en dernier (les shards se recouvrent rarement)."""
+def charger_secondes_detail(root: Path, *, famille: str = "micro_bbo", coins: tuple[str, ...] | None = None) -> dict[str, dict[str, np.ndarray]]:
+    """Charge les barres et résout les secondes qui se chevauchent par réception mesurée.
+
+    Les archives historiques sans ``ts_ms`` restent utilisables seules. En cas de chevauchement,
+    elles ne sont fusionnées que si les observations sont identiques; sinon l'ordre est inconnu.
+    """
     par_coin: dict[str, list] = {}
     for f in sorted((root / MAGASIN / f"seconde_{famille}").glob("*.npz")):
         if f.name.endswith(".tmp.npz"):
             continue
-        z = np.load(f, allow_pickle=False)
-        if "seconde" not in z.files or not z["seconde"].size:
-            continue
-        for k, nom in enumerate(z["coins"]):
-            if coins is not None and nom not in coins:
+        with np.load(f, allow_pickle=False) as z:
+            if "seconde" not in z.files or not z["seconde"].size:
                 continue
-            m = z["coin"] == k
-            par_coin.setdefault(str(nom), []).append((z["seconde"][m], z["bid"][m], z["ask"][m]))
+            required = {"coins", "coin", "bid", "ask"}
+            if not required.issubset(z.files):
+                raise ValueError(f"NPZ_BBO_INCOMPLET:{f.name}")
+            n = int(z["seconde"].size)
+            if any(z[nom].size != n for nom in ("coin", "bid", "ask")):
+                raise ValueError(f"NPZ_BBO_INCOHERENT:{f.name}")
+            ts = z["ts_ms"] if "ts_ms" in z.files else np.full(n, -1, dtype=np.int64)
+            bs = z["bid_sz"] if "bid_sz" in z.files else np.full(n, np.nan)
+            ass = z["ask_sz"] if "ask_sz" in z.files else np.full(n, np.nan)
+            if ts.size != n or bs.size != n or ass.size != n:
+                raise ValueError(f"NPZ_BBO_INCOHERENT:{f.name}")
+            for k, nom_brut in enumerate(z["coins"]):
+                nom = str(nom_brut)
+                if coins is not None and nom not in coins:
+                    continue
+                m = z["coin"] == k
+                par_coin.setdefault(nom, []).append({
+                    "seconde": z["seconde"][m].astype(np.int64, copy=True),
+                    "ts_ms": ts[m].astype(np.int64, copy=True),
+                    "bid": z["bid"][m].astype(float, copy=True),
+                    "ask": z["ask"][m].astype(float, copy=True),
+                    "bid_sz": bs[m].astype(float, copy=True),
+                    "ask_sz": ass[m].astype(float, copy=True),
+                })
     sortie = {}
     for nom, blocs in par_coin.items():
-        s, b, a = (np.concatenate([x[i] for x in blocs]) for i in range(3))
-        ordre = np.argsort(s, kind="stable")
-        s, b, a = s[ordre], b[ordre], a[ordre]
-        dernier = np.concatenate([s[1:] != s[:-1], [True]])
-        sortie[nom] = (s[dernier], b[dernier], a[dernier])
+        champs = ("bid", "ask", "bid_sz", "ask_sz", "ts_ms", "seconde")
+        series = {champ: np.concatenate([bloc[champ] for bloc in blocs]) for champ in champs}
+        ordre = np.lexsort((np.where(series["ts_ms"] >= 0, series["ts_ms"], -1), series["seconde"]))
+        series = {champ: valeurs[ordre] for champ, valeurs in series.items()}
+        resolues: dict[str, list] = {champ: [] for champ in champs}
+        secondes = series["seconde"]
+        debut = 0
+        while debut < secondes.size:
+            fin = debut + 1
+            while fin < secondes.size and secondes[fin] == secondes[debut]:
+                fin += 1
+            ts = series["ts_ms"][debut:fin]
+            if np.any(ts < 0):
+                reference = tuple(series[c][debut] for c in champs[:4])
+                for i in range(debut + 1, fin):
+                    valeurs = tuple(series[c][i] for c in champs[:4])
+                    if not _bbo_valeurs_identiques(reference, valeurs):
+                        raise ValueError(f"ORDRE_BBO_INCONNU:{nom}:{int(secondes[debut])}")
+                choisi = debut
+                # Un chevauchement avec horloge manquante ne devient jamais frais par fusion.
+                resolues["ts_ms"].append(-1)
+            else:
+                dernier_ms = int(ts.max())
+                gagnants = np.flatnonzero(ts == dernier_ms) + debut
+                reference = tuple(series[c][gagnants[0]] for c in champs[:4])
+                for i in gagnants[1:]:
+                    valeurs = tuple(series[c][i] for c in champs[:4])
+                    if not _bbo_valeurs_identiques(reference, valeurs):
+                        raise ValueError(f"CONFLIT_BBO_MEME_RECEPTION:{nom}:{int(secondes[debut])}")
+                choisi = int(gagnants[0])
+                resolues["ts_ms"].append(dernier_ms)
+            for champ in ("bid", "ask", "bid_sz", "ask_sz", "seconde"):
+                resolues[champ].append(series[champ][choisi])
+            debut = fin
+        sortie[nom] = {champ: np.asarray(resolues[champ], dtype=np.int64 if champ in {"ts_ms", "seconde"} else float)
+                       for champ in champs}
     return sortie
 
 
+def _bbo_valeurs_identiques(gauche: tuple[float, ...], droite: tuple[float, ...]) -> bool:
+    return all((a == b) or (np.isnan(a) and np.isnan(b)) for a, b in zip(gauche, droite))
+
+
+def charger_secondes(root: Path, *, famille: str = "micro_bbo", coins: tuple[str, ...] | None = None) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Vue historique par coin : (seconde disponible, bid, ask), fusionnée par réception.
+
+    Les secondes sont arrondies à la première borne entière après réception afin qu'un appelant
+    travaillant à la seconde ne voie jamais une cotation plus récente que sa décision.
+    """
+    return {nom: (barres["seconde"], barres["bid"], barres["ask"])
+            for nom, barres in charger_secondes_detail(root, famille=famille, coins=coins).items()}
+
+
 def cotation_a(secondes: np.ndarray, bid: np.ndarray, ask: np.ndarray, t_s: np.ndarray, perimee_s: int = 30) -> tuple[np.ndarray, np.ndarray]:
-    """Derniere cotation connue a l'instant ``t_s`` (secondes) ou avant ; NaN si elle a plus de ``perimee_s`` secondes."""
+    """Dernière barre dont la borne de disponibilité est passée ; NaN si trop ancienne.
+
+    ``secondes`` est arrondi vers le haut depuis la réception; l'observation de la seconde en
+    cours n'est donc jamais exposée avant sa disponibilité. Cette série agrégée n'est pas un flux
+    d'exécution ni une reconstruction des événements intra-seconde.
+    """
     i = np.searchsorted(secondes, t_s, "right") - 1
     ok = i >= 0
     i = np.maximum(i, 0)
     ok &= t_s - secondes[i] <= perimee_s
     return np.where(ok, bid[i], np.nan), np.where(ok, ask[i], np.nan)
+
+
+def cotation_a_ms(ts_ms: np.ndarray, bid: np.ndarray, ask: np.ndarray, t_ms: np.ndarray,
+                  perimee_ms: int = 30_000) -> tuple[np.ndarray, np.ndarray]:
+    """Dernière observation agrégée strictement reçue avant l'instant milliseconde demandé."""
+    ts_ms, bid, ask, t_ms = map(np.asarray, (ts_ms, bid, ask, t_ms))
+    if ts_ms.ndim != 1 or bid.ndim != 1 or ask.ndim != 1 or ts_ms.size != bid.size or bid.size != ask.size:
+        raise ValueError("SERIE_BBO_INCOHERENTE")
+    ordre = np.argsort(ts_ms, kind="stable")
+    ts_ms, bid, ask = ts_ms[ordre], bid[ordre], ask[ordre]
+    indices = np.searchsorted(ts_ms, t_ms, side="left") - 1
+    ok = indices >= 0
+    safe = np.maximum(indices, 0)
+    ok &= ts_ms[safe] > 0
+    ok &= t_ms - ts_ms[safe] <= max(0, int(perimee_ms))
+    return np.where(ok, bid[safe], np.nan), np.where(ok, ask[safe], np.nan)
 
 
 # --------------------------------------------------------------------------- etats : dernier releve par (coin, minute)
@@ -457,14 +801,18 @@ def produire_etats(root: Path, famille: str, *, externes: bool = False, memoire_
     champs = (ETATS_EXTERNES if externes else ETATS)[famille]
     sortie = _dossier_etats(root, famille, externes)
     sortie.mkdir(parents=True, exist_ok=True)
-    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "barres": 0, "rejets": 0, "externes": externes, "debut": time.time()}
+    producteur = f"etat:{famille}:{'externe' if externes else 'local'}"
+    empreinte_producteur = _empreinte_producteur(producteur)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "reconstruits": 0, "recus_invalides": 0,
+             "barres": 0, "rejets": 0, "externes": externes, "debut": time.time()}
     for s in _shards(root, famille, externes=externes):
         bilan["shards"] += 1
         cible = sortie / f"{cle_d_origine(s)}.npz"
-        if cible.is_file() and champs[0] in np.load(cible, allow_pickle=False).files:       # refait s'il manque les champs attendus
-            bilan["deja_faits"] += 1
+        if _recu_existant(root, cible, s, producteur, empreinte_producteur, bilan):
             continue
+        existait = cible.exists() or _chemin_recu(cible).exists()
         if maximum is not None and bilan["nouveaux"] >= maximum:
+            bilan["arret"] = "limite de dérivés atteinte : reprise nécessaire avant admission"
             break
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
@@ -474,7 +822,11 @@ def produire_etats(root: Path, famille: str, *, externes: bool = False, memoire_
         tmp = cible.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **b)
         tmp.replace(cible)
+        _ecrire_recu_derivatif(root, cible, s, producteur, empreinte_producteur,
+                               schema_attendu=_schema_npz_depuis_tableau(b), lignes_attendues=None,
+                               rejets=int(b["rejets"][0]))
         bilan["nouveaux"] += 1
+        bilan["reconstruits"] += int(existait)
         bilan["barres"] += int(b["minute"].size) if "minute" in b else 0
         bilan["rejets"] += int(b["rejets"][0])
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
@@ -573,17 +925,22 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
     import psutil
 
     famille, extraire = EVENEMENTS[brique]
+    producteur = f"evenements:{brique}"
+    empreinte_producteur = _empreinte_producteur(producteur)
     lire = _charger_json()
     sortie = root / MAGASIN / f"evenements_{brique}"
     sortie.mkdir(parents=True, exist_ok=True)
-    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "lignes": 0, "rejets": 0, "debut": time.time()}
+    sortie.mkdir(parents=True, exist_ok=True)
+    bilan = {"shards": 0, "deja_faits": 0, "nouveaux": 0, "reconstruits": 0, "recus_invalides": 0,
+             "lignes": 0, "rejets": 0, "debut": time.time()}
     for s in _shards(root, famille):
         bilan["shards"] += 1
         cible = sortie / f"{cle_d_origine(s)}.parquet"
-        if cible.is_file():
-            bilan["deja_faits"] += 1
+        if _recu_existant(root, cible, s, producteur, empreinte_producteur, bilan):
             continue
+        existait = cible.exists() or _chemin_recu(cible).exists()
         if maximum is not None and bilan["nouveaux"] >= maximum:
+            bilan["arret"] = "limite de dérivés atteinte : reprise nécessaire avant admission"
             break
         if psutil.virtual_memory().available / 1e9 < memoire_min_go:
             bilan["arret"] = "memoire insuffisante : reprise au prochain passage (les collecteurs passent avant)"
@@ -594,7 +951,7 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
         import pyarrow.parquet as pq
 
         tmp = cible.with_name(cible.stem + ".tmp.parquet")
-        ecrivain, schema, paquet, n_shard, interrompu = None, None, [], 0, False
+        ecrivain, schema, paquet, n_shard, rejets_shard, interrompu = None, None, [], 0, 0, False
 
         def vider():
             nonlocal ecrivain, schema, paquet
@@ -612,10 +969,10 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
                 try:
                     r = lire(brut)
                 except ValueError:
-                    bilan["rejets"] += 1
+                    rejets_shard += 1
                     continue
                 if not isinstance(r, dict):
-                    bilan["rejets"] += 1
+                    rejets_shard += 1
                     continue
                 nouvelles = extraire(r)
                 paquet.extend(nouvelles)
@@ -636,8 +993,12 @@ def produire_evenements(root: Path, brique: str, *, memoire_min_go: float = 1.5,
         if ecrivain is None:
             pd.DataFrame().to_parquet(tmp, index=False)
         tmp.replace(cible)
+        _ecrire_recu_derivatif(root, cible, s, producteur, empreinte_producteur,
+                               schema_attendu=None, lignes_attendues=n_shard, rejets=rejets_shard)
         bilan["nouveaux"] += 1
+        bilan["reconstruits"] += int(existait)
         bilan["lignes"] += n_shard
+        bilan["rejets"] += rejets_shard
     bilan["secondes"] = round(time.time() - bilan.pop("debut"))
     return bilan
 
@@ -689,6 +1050,7 @@ LECTEURS = {
     "twap": "PAS ENCORE LU : statuts des TWAP des comptes suivis (collecte unique du 29/11, scellee le 8/12)",
     "spot_ctx": "PAS ENCORE LU : 18 lignes d'essai du contexte du comptant (29/11)",
     "position_rattrapee": "PAS ENCORE LU : positions rattrapees depuis les fills (fenetres sans photo, double preuve)",
+    "issue_hip4": "test pre-enregistre des marches a issue HIP-4 (calibration, 10/12) ; hors rejeu Copy-Vault",
 }
 
 

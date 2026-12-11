@@ -67,5 +67,6 @@ def test_sans_aucun_point_de_contexte_l_exploration_est_refusee_pas_jouee_a_vide
         with pytest.raises(LookupError, match="NO_ASSET_CTX_POINTS"):
             module.explorer_si_le_contexte_existe([], {}, vide)
     assert appels == []
-    points = [{"coin": "BTC", "ts_ms": 1_000, "mark": 101.0, "oracle": 100.0}]
+    points = [{"coin": "BTC", "ts_ms": 1_000, "received_at_ms": 1_100,
+               "mark": 101.0, "oracle": 100.0}]
     assert module.explorer_si_le_contexte_existe([], {}, points) == {"ok": True} and len(appels) == 1

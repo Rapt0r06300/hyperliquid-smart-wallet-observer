@@ -15,7 +15,10 @@ panel, tier, refus = E._panneau_de_prix(R, shards, price="mids", stale_ms=120_00
 if refus is not None:
     print("REFUS", json.dumps(refus)[:300]); raise SystemExit(2)
 spreads = E.load_half_spreads(E.spread_shards(shards))
-funding = E.cop.build_funding_rates(E.load_funding(E.funding_shards(shards)), panel)
+# 9/12/2026 : fenêtre utile du panneau (mêmes taux au bit près) ; sans elle, les lots externes asset_ctx géants
+# (3,99 et 2,21 Go compressés) demandaient ~75 Go en tuples Python.
+funding = E.cop.build_funding_rates(E.load_funding(E.funding_shards(shards),
+                                                   fenetre=E.cop.fenetre_utile_du_funding(panel)), panel)
 print(f"donnees : {len(portefeuilles)} comptes, panneau {tier}, {time.time()-t0:.0f} s")
 for capital in (350.0, 100.0):
     cfg = dataclasses.replace(config, capital_usd=capital)

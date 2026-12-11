@@ -26,6 +26,16 @@ sys.path.insert(0, str(ROOT / "src"))
 from hl_observer.agent.dead_zones_hypersmart import registre_officiel  # noqa: E402
 
 
+def _statut_preuve(z) -> str | None:
+    """Évite de présenter l'ancien chiffre comme une mesure liée au corpus courant."""
+    if z.id == "COPY_TRADING_NO_EDGE":
+        return (
+            "ANCIEN REPÈRE NON RÉCONCILIÉ — rapport historique disponible; reçu machine et "
+            "identité du corpus non retrouvés dans cette vérification locale"
+        )
+    return None
+
+
 def _lister() -> int:
     r = registre_officiel()
     print("\n" + "=" * 78)
@@ -33,6 +43,8 @@ def _lister() -> int:
     print("=" * 78)
     for z in r.zones:
         print("\n  [%s]  %s" % (z.id, z.date))
+        if (statut := _statut_preuve(z)):
+            print("     preuve    : %s" % statut)
         print("     on croyait : %s" % z.hypothese)
         print("     la mesure  : %s = %+.4g %s  (sur %s observations)"
               % (z.mesure, z.valeur, z.unite, format(z.echantillon, ",").replace(",", " ")))
@@ -68,6 +80,8 @@ def main() -> int:
     print("  " + "-" * 74)
     for z in touches:
         print("\n  [%s]  %s" % (z.id, z.date))
+        if (statut := _statut_preuve(z)):
+            print("     preuve  : %s" % statut)
         print("     mesure  : %s = %+.4g %s  (sur %s observations)"
               % (z.mesure, z.valeur, z.unite, format(z.echantillon, ",").replace(",", " ")))
         print("     verdict : %s" % z.verdict)

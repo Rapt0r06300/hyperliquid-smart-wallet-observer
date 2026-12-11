@@ -185,6 +185,16 @@ def construire_fills_forward(root: str | Path = RACINE, *, horizon_min: float = 
         lignes.append(json.dumps(
             {"adresse": f["adresse"], "side": f.get("side"),
              "mid_at_fill": r["mid_at_fill"], "mid_forward": r["mid_forward"],
+             "mark_at_fill_ts_s": r["mark_at_fill_ts_s"],
+             "mark_at_fill_offset_s": r["mark_at_fill_offset_s"],
+             "mark_forward_ts_s": r["mark_forward_ts_s"],
+             "mark_forward_offset_s": r["mark_forward_offset_s"],
+             "mark_at_fill_causal": r["mark_at_fill_causal"],
+             "causal_reference_proven": r["causal_reference_proven"],
+             "event_identity_available": r["event_identity_available"],
+             "reception_timestamp_available": r["reception_timestamp_available"],
+             "executable_reference": r["executable_reference"],
+             "scope": r["scope"],
              # l'ECART temporel voyage avec la mesure : un appariement lointain doit rester
              # contestable plus tard, pas se fondre anonymement dans une moyenne.
              "ecart_fill_s": r["ecart_fill_s"], "ecart_forward_s": r["ecart_forward_s"],
@@ -195,7 +205,13 @@ def construire_fills_forward(root: str | Path = RACINE, *, horizon_min: float = 
     # ── LE CONTROLE QUI MANQUAIT ────────────────────────────────────────────────────────
     # Ce bug a vecu 11 heures parce que le pipeline rendait 173 lignes au lieu de 7 000 SANS
     # RIEN DIRE. Une mesure qui perd 97 % de sa matiere doit le declarer.
-    diag = diagnostic_recouvrement(tries, ts_fills)
+    fills_par_coin: dict[str, list[float]] = defaultdict(list)
+    for _, coin, ts in fills_valides:
+        if coin:
+            fills_par_coin[coin].append(ts)
+    diag = diagnostic_recouvrement(
+        tries, ts_fills, fills_par_coin=dict(fills_par_coin), horizon_s=horizon_s
+    )
     total = max(1, len(ts_fills))
     print("  markout : %d mesure(s) sur %d fill(s) = %.1f %%"
           % (len(lignes), total, 100.0 * len(lignes) / total))
@@ -262,20 +278,30 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
         episodes_par_leader[adresse] = episodes
         invalides_par_leader[adresse] = invalides
     verdicts = selectionner_leaders(episodes_par_leader)
-    # 🔴 22/07 — LA WHITELIST EXIGE DESORMAIS LE NET, PAS LE BRUT.
-    # Le rapport du 22/07 listait 10 leaders « prouves » (markout brut > 0) et disait « copy
-    # peut suivre CES leaders ». Or suivre = arriver APRES = taker aller-retour = ~9 bps. Sur
-    # ces 10, un SEUL survivait au cout (0x5306, +17,9 brut -> +8,9 net) ; les 9 autres
-    # PERDAIENT de l'argent. Un leader qui « predit » +2 bps mais coute 9 bps a suivre n'est
-    # pas quelqu'un a copier. `gardes` = ceux dont le markout NET (brut − cout de suivi) est
-    # POSITIF. Les « predisent-mais-perdent » restent dans `details`, honnetement, mais
-    # verrouilles. Meme discipline que les portes carry/arbitrage : le brut n'est jamais l'edge.
+    # Le markout mid moins le forfait taker est seulement un plancher de coût / proxy de tri.
+    # Ce n'est pas le PnL net : spread additionnel, glissement, profondeur, funding et exécution
+    # ne sont pas reconstruits ici. Une observation historique ne devient whitelistable que si
+    # sa provenance causale, son identité/réception et sa référence exécutable sont présentes.
     from hl_observer.copy_wallet.leader_markout import (COPY_FOLLOW_COST_BPS,
                                                         markout_net_de_copie_bps)
     from hl_observer.research.wallet_copy_edge import evaluer_wallet
 
-    def _net(v):
+    def _fee_floor_proxy(v):
         return markout_net_de_copie_bps(v.markout_moyen_bps)
+
+    def _causal_evidence_complete(rows: list[dict]) -> bool:
+        # Current mark-source producer explicitly labels these rows retrospective and
+        # lacks event identity/receive time. Such markouts may rank research candidates,
+        # but must never become the production whitelist consumed by fusion_runtime.
+        return bool(rows) and all(
+            row.get("causal_reference_proven") is True
+            and row.get("mark_at_fill_causal") is True
+            and row.get("event_identity_available") is True
+            and row.get("reception_timestamp_available") is True
+            and row.get("executable_reference") is True
+            and row.get("scope") == "CAUSAL_EXECUTABLE_FORWARD"
+            for row in rows
+        )
 
     robustes = {
         adresse: evaluer_wallet(
@@ -287,9 +313,14 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
     }
     observations = [
         {"adresse": v.adresse, "markout_moyen_bps": v.markout_moyen_bps,
-         "markout_net_bps": _net(v), "n_evenements": v.n_evenements,
+         # Legacy key retained for readers, explicitly scoped to a fee-floor proxy.
+         "markout_net_bps": _fee_floor_proxy(v),
+         "fee_floor_proxy_bps": _fee_floor_proxy(v),
+         "net_bps_semantics": "MID_MARKOUT_MINUS_FLAT_TAKER_FEE_FLOOR_ONLY",
+         "net_pnl_bps": "UNMEASURABLE", "economic_status": "UNMEASURABLE",
+         "scope": "PROXY_SCREENING_ONLY", "n_evenements": v.n_evenements,
          "verdict_robuste": robustes.get(v.adresse, {}).get("verdict")}
-        for v in verdicts if v.predit and (_net(v) or -9e9) > 0
+        for v in verdicts if v.predit and (_fee_floor_proxy(v) or -9e9) > 0
     ]
     # Une moyenne nette positive est seulement une piste. La porte live exige aussi une
     # borne basse positive, assez de grappes/jours/régimes et un edge non concentré.
@@ -297,6 +328,7 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
         observation
         for observation in observations
         if observation.get("verdict_robuste") == "CANDIDAT"
+        and _causal_evidence_complete(par_leader.get(observation["adresse"], []))
     ]
     predisent = sum(1 for v in verdicts if v.predit)
     brut_total = sum(len(rows) for rows in par_leader.values())
@@ -311,8 +343,10 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
             "episodes_independants": episodes_total,
             "fills_sans_preuve_independance_rejetes": invalides_total,
             "predisent_brut": predisent,          # combien passent le brut (avant cout)
-            "survivent_net_simple": len(observations),
-            "survivent_net": len(gardes),
+            "survivent_net_simple": len(observations),  # alias historique; proxy uniquement
+            "survivent_proxy_simple": len(observations),
+            "survivent_net": len(gardes),              # gardes causaux seulement
+            "survivent_whitelist_causale": len(gardes),
             # 21/07 : la PROGRESSION vers la preuve, ecrite dans le fichier (pas seulement a
             # l'ecran) — « 0 garde » sans detail ressemble a une panne ; avec le detail, on
             # voit le copy revenir : qui est evalue, avec combien de fills, ce qui manque.
@@ -321,9 +355,20 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
                          "n_episodes_independants": len(episodes_par_leader.get(v.adresse, [])),
                          "n_fills_invalides": invalides_par_leader.get(v.adresse, 0),
                          "markout_moyen_bps": v.markout_moyen_bps,
-                         "markout_net_bps": _net(v),
-                         "survit_au_cout": bool((_net(v) or -9e9) > 0),
+                          "markout_net_bps": _fee_floor_proxy(v),
+                          "fee_floor_proxy_bps": _fee_floor_proxy(v),
+                          "net_bps_semantics": "MID_MARKOUT_MINUS_FLAT_TAKER_FEE_FLOOR_ONLY",
+                          "net_pnl_bps": "UNMEASURABLE",
+                          "economic_status": "UNMEASURABLE",
+                          "scope": "PROXY_SCREENING_ONLY",
+                          "preuve_causale_complete": _causal_evidence_complete(
+                              par_leader.get(v.adresse, [])
+                          ),
+                          "survit_au_cout": bool((_fee_floor_proxy(v) or -9e9) > 0),
                          "verdict_robuste": robustes.get(v.adresse, {}).get("verdict"),
+                          "fee_floor_proxy_lcb_bps": robustes.get(v.adresse, {}).get(
+                              "fee_floor_proxy_lcb_bps"
+                          ),
                          "lcb_net_bps": robustes.get(v.adresse, {}).get("lcb_net_bps"),
                          "concentration": robustes.get(v.adresse, {}).get("concentration"),
                          "n_votes_independants": robustes.get(v.adresse, {}).get("n_independent"),
@@ -332,22 +377,36 @@ def construire_whitelist(root: str | Path = RACINE, *, fills_path: str | Path | 
                          "raisons_robustes": robustes.get(v.adresse, {}).get("raisons_core", []),
                          "motif": v.motif, "predit": v.predit} for v in verdicts],
             "rejetes": sum(1 for v in verdicts if not v.predit),
-            "regle": "markout NET (brut − %.0f bps de cout de suivi taker A/R) > 0, puis "
-                     "preuve robuste CANDIDAT : borne basse positive, grappes/jours/regimes suffisants "
-                     "et edge non concentre ; une moyenne positive reste en observation seulement ; "
-                     "liste vide = copy verrouille (deny-by-default)" % COPY_FOLLOW_COST_BPS,
+            "regle": "PROXY de présélection = markout mid − %.0f bps de forfait taker A/R; "
+                     "ce n'est pas le PnL net (spread additionnel, slippage, profondeur, funding et "
+                     "exécution restent non mesurés). Une garde exige en plus un mark causal, une "
+                     "identité d'événement, une réception horodatée et une référence exécutable. "
+                     "Sans ces preuves, gardes vide = copy restreint (deny-by-default)."
+                     % COPY_FOLLOW_COST_BPS,
+            "economic_status": "UNMEASURABLE",
+            "realized_or_verified_pnl": False,
             "real_execution": False}
 
 
 def ecrire(root: str | Path = RACINE, **kw) -> Path:
     # #185-source : reconstruire les fills forward depuis les bruts du moteur AVANT la
     # selection — la chaine complete tourne a chaque passe du collecteur (6 h).
+    generation_valide = True
     try:
         n = construire_fills_forward(root)
         print("fills forward reconstruits : %d ligne(s) (bruts moteur x marks replay)" % n)
     except Exception as exc:  # noqa: BLE001 — la selection tombera sur liste vide, honnete
         print("fills forward indisponibles : %s" % exc)
-    r = construire_whitelist(root, **kw)
+        generation_valide = False
+    # Si la reconstruction échoue, ne jamais relire l'ancien JSONL : il pourrait produire
+    # une whitelist fraîche en apparence avec des observations périmées.
+    if generation_valide:
+        r = construire_whitelist(root, **kw)
+        r["generation_status"] = "COMPLETED"
+    else:
+        r = construire_whitelist(root, fills=[])
+        r["generation_status"] = "FAILED_CLOSED"
+        r["generation_error"] = "FORWARD_RECONSTRUCTION_FAILED"
     chemin = Path(root) / SORTIE
     chemin.parent.mkdir(parents=True, exist_ok=True)
     chemin.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")

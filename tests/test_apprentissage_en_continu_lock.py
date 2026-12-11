@@ -29,6 +29,7 @@ def test_un_pid_actif_d_une_ancienne_version_interdit_la_double_instance(tmp_pat
 
 def test_point_entree_refuse_le_pid_legacy_actif_sans_lancer_une_passe(tmp_path, monkeypatch):
     module = _module()
+    monkeypatch.setattr(module, "MODULE_AUTONOME_DESACTIVE", False)
     lock = tmp_path / module.VERROU
     lock.parent.mkdir(parents=True)
     owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
@@ -128,3 +129,16 @@ def test_arret_propre_libere_le_marqueur_et_conserve_le_fichier(tmp_path):
 
     assert lock.exists()
     assert lock.read_text(encoding="ascii").strip() == ""
+
+
+def test_module_autonome_desactive_ne_prend_pas_de_verrou(tmp_path, monkeypatch, capsys):
+    module = _module()
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("a retired learner must not acquire a lock or run a pass")
+
+    monkeypatch.setattr(module, "_acquerir_verrou", fail_if_called)
+    monkeypatch.setattr(module.AP, "une_passe", fail_if_called)
+    assert module.main(["--racine", str(tmp_path)]) == 0
+    assert "module autonome desactive" in capsys.readouterr().out
+    assert not (tmp_path / module.VERROU).exists()

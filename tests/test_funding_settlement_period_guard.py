@@ -13,6 +13,8 @@ def test_negative_funding_period_is_kept_estimated() -> None:
 
     result = decouper(position, now_ms=2_000, periode_ms=-3_600_000)
 
-    assert result["net_funding_settled"] == 0.0
+    assert result["net_funding_settled"] is None
+    assert result["funding_certified"] is False
+    assert result["funding_certification_reason"] == "SETTLEMENT_PERIOD_INVALID"
     assert result["funding_accrual_estimate"] == pytest.approx(0.25)
-    assert result["heures_reglees"] == 0.0
+    assert result["heures_reglees"] is None

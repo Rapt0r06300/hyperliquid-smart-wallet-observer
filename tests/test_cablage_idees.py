@@ -77,6 +77,20 @@ def test_controle_verite_bloque_sur_ledger_corrompu(tmp_path):
     assert r["promotion_autorisee"] is False and "LEDGER_CORROMPU" in r["raisons"]
 
 
+def test_recu_verite_exige_des_verdicts_et_lie_le_resultat_au_run(tmp_path):
+    incomplet = CAB.controler_verite(tmp_path)
+    assert incomplet["promotion_autorisee"] is False
+    assert incomplet["receipt"]["status"] == "BLOCKED"
+    assert "PROMOTION_VERDICTS_MISSING" in incomplet["raisons"]
+
+    complet = CAB.controler_verite(tmp_path, verdicts=[])
+    assert complet["promotion_autorisee"] is True
+    assert complet["receipt"]["status"] == "PROVEN"
+    assert complet["receipt"]["run_id"] == tmp_path.name
+    assert complet["receipt"]["run_path"] == str(tmp_path.resolve())
+    assert len(complet["receipt"]["evidence_sha256"]) == 64
+
+
 def test_controle_verite_bloque_sur_pnl_untrusted(tmp_path):
     maillons = {"CANONICAL_EVENT": 10, "SIGNAL": 5, "PAPER_FILL": 5, "OPEN": 5, "REDUCE": 0,
                 "CLOSE": 5, "COSTS": 1.0, "CANDIDATE_PNL": 10.0, "PORTFOLIO_PNL": 10.0,

@@ -193,3 +193,28 @@ def test_un_coin_a_jour_a_moins_d_un_pas_de_retard_et_ne_coute_rien():
                                pas_ms=RP.HEURE_MS)
     assert mesure["requetes"] == 0, (
         "sans bougie close nouvelle, la requete rendrait une liste vide : on ne la fait pas")
+
+
+def test_funding_front_recent_absent_ne_peut_pas_signifier_a_jour():
+    result = RP.manque_funding(
+        coins=["BTC"], etat_ancien={"BTC": NOW - 10 * JOUR}, etat_recent={},
+        profondeur_j=10, now_ms=NOW,
+    )
+    assert result["jours_coins"] == pytest.approx(10)
+    assert result["requetes"] >= 1 and result["front_recent_non_prouve"] == ["BTC"]
+
+
+def test_funding_fronts_manquants_sont_signales_et_paire_coherente_est_mesuree():
+    absent = RP.manque_funding(
+        coins=["BTC"], etat_ancien={}, etat_recent={}, profondeur_j=10, now_ms=NOW,
+    )
+    assert absent["front_recent_non_prouve"] == ["BTC"] and absent["jours_coins"] == pytest.approx(10)
+    recent_only = RP.manque_funding(
+        coins=["BTC"], etat_ancien={}, etat_recent={"BTC": NOW - JOUR},
+        profondeur_j=10, now_ms=NOW,
+    )
+    assert recent_only["jours_coins"] >= 10
+    assert RP.manque_funding(
+        coins=["BTC"], etat_ancien={"BTC": NOW - 20 * JOUR},
+        etat_recent={"BTC": NOW - 1_000}, profondeur_j=10, now_ms=NOW,
+    )["front_recent_non_prouve"] == []

@@ -47,6 +47,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
 # Un defaut qui vaut ceci = la capacite est ETEINTE, sans ambiguite possible.
@@ -396,6 +397,85 @@ _VARIABLE_OUTIL_INVOQUEE = re.compile(
     re.IGNORECASE,
 )
 
+GLOBS_LANCEURS_CLIQUET = (
+    "*.cmd", "*.ps1", "*.sh", "tools/**/*.ps1", "tools/**/*.cmd",
+    "outils de test/**/*.cmd", "outils de test/**/*.ps1",
+    ".github/workflows/**/*.yml", ".github/workflows/**/*.yaml",
+)
+
+
+def collecter_lanceurs_cablage(racine: str | Path) -> dict[str, str]:
+    """Charge le périmètre commun de lanceurs utilisé par le cliquet et son diagnostic."""
+    base = Path(racine)
+    result: dict[str, str] = {}
+    for motif in GLOBS_LANCEURS_CLIQUET:
+        for path in base.glob(motif):
+            if not path.is_file():
+                continue
+            try:
+                result[path.relative_to(base).as_posix()] = path.read_text(encoding="utf-8-sig", errors="ignore")
+            except OSError:
+                continue
+    return result
+
+
+def _commandes_effectives_batch(texte: str) -> list[str]:
+    """Retire commentaires/echo de batch avant de chercher les commandes exécutées."""
+    commandes: list[str] = []
+    lignes_logiques: list[str] = []
+    continuation = ""
+    for physique in (texte or "").splitlines():
+        ligne = continuation + (physique.lstrip() if continuation else physique)
+        fin = len(ligne) - len(ligne.rstrip("^"))
+        if fin % 2:
+            continuation = ligne[:-1] + " "
+            continue
+        lignes_logiques.append(ligne)
+        continuation = ""
+    if continuation:
+        lignes_logiques.append(continuation)
+
+    for ligne in lignes_logiques:
+        brut = ligne.strip()
+        if not brut or brut.startswith("::"):
+            continue
+        if re.match(r"(?i)^@?\s*rem(?:\s|$)", brut):
+            continue
+        segments: list[str] = []
+        segment: list[str] = []
+        dans_guillemets = False
+        echappe = False
+        i = 0
+        while i < len(ligne):
+            caractere = ligne[i]
+            if echappe:
+                segment.append(caractere)
+                echappe = False
+            elif caractere == "^":
+                echappe = True
+            elif caractere == '"':
+                dans_guillemets = not dans_guillemets
+                segment.append(caractere)
+            elif not dans_guillemets and caractere in "&|":
+                segments.append("".join(segment).strip())
+                segment = []
+                if caractere == "|" and i + 1 < len(ligne) and ligne[i + 1] == "|":
+                    i += 1
+            else:
+                segment.append(caractere)
+            i += 1
+        segments.append("".join(segment).strip())
+        for commande in segments:
+            nettoyee = commande.lstrip().lstrip("@").lstrip()
+            if not nettoyee or nettoyee.startswith("::"):
+                continue
+            if re.match(r"(?i)^rem(?:\s|$)", nettoyee):
+                continue
+            if re.match(r"(?i)^echo(?:\.|\s|$)", nettoyee):
+                continue
+            commandes.append(commande)
+    return commandes
+
 
 def outils_demarres_par_les_lanceurs(lanceurs: dict[str, str]) -> list[str]:
     """Les scripts `tools/*.py` qu'un .cmd/.ps1 lance VRAIMENT (`python tools\\x.py`).
@@ -405,16 +485,19 @@ def outils_demarres_par_les_lanceurs(lanceurs: dict[str, str]) -> list[str]:
     """
     out: set[str] = set()
     for _chemin, texte in (lanceurs or {}).items():
-        for m in _OUTIL_DANS_UN_LANCEUR.findall(texte or ""):
-            out.add(m.replace("\\", "/"))
+        commandes = _commandes_effectives_batch(texte or "")
+        texte_effectif = "\n".join(commandes)
+        for commande in commandes:
+            for m in _OUTIL_DANS_UN_LANCEUR.findall(commande):
+                out.add(m.replace("\\", "/"))
         # Les lanceurs Windows affectent parfois le runner selon un argument, puis executent
         # ``python "%RUNNER%"``. Une affectation seule ne suffit pas : la variable doit aussi
         # etre reellement invoquee dans ce meme lanceur.
         affectations = {
             variable.upper(): chemin
-            for variable, chemin in _AFFECTATION_OUTIL_DANS_UN_LANCEUR.findall(texte or "")
+            for variable, chemin in _AFFECTATION_OUTIL_DANS_UN_LANCEUR.findall(texte_effectif)
         }
-        invoquees = {m.upper() for m in _VARIABLE_OUTIL_INVOQUEE.findall(texte or "")}
+        invoquees = {m.upper() for m in _VARIABLE_OUTIL_INVOQUEE.findall(texte_effectif)}
         for variable in invoquees:
             if variable in affectations:
                 out.add(affectations[variable].replace("\\", "/"))
@@ -693,6 +776,7 @@ __all__ = [
     "Interrupteur", "Verdict",
     "auditer_les_interrupteurs", "auditer_les_modules",
     "flags_lus", "flags_poses", "graphe_des_imports",
+    "collecter_lanceurs_cablage", "GLOBS_LANCEURS_CLIQUET",
     "modules_atteignables",
     "outils_demarres_par_les_lanceurs", "portes_declarees_par_les_lanceurs",
     "portes_ouvertes_par_les_outils",

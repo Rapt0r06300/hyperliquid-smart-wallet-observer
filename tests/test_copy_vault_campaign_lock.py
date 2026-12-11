@@ -81,7 +81,8 @@ def _install_campaign_stubs(
         {"signal_ts_ms": timestamp, "action": "ADD", "coin": "BTC"}
         for timestamp in signal_times
     ]
-    books = {"BTC": [{"ts_ms": timestamp - 1_000} for timestamp in signal_times]}
+    # 10/12/2026 : contrat d'alignement durci = un carnet compte à son heure de RÉCEPTION (le vrai chargeur la fournit).
+    books = {"BTC": [{"ts_ms": timestamp - 1_000, "received_at_ms": timestamp - 1_000} for timestamp in signal_times]}
 
     class Pipeline:
         @staticmethod

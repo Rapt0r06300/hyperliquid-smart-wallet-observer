@@ -849,6 +849,12 @@ def test_ui_simulation_reduce_is_partial_and_visible_in_fast_status(tmp_path: Pa
     assert reduce_event["v9_accepted"] is False
     assert "data gap: market features incomplete" in reduce_event["v9_reasons"]
     assert 0.0 < reduce_event["reduce_fraction"] < 1.0
+    assert reduce_event["paper_cash_delta_usdc"] == round(
+        reduce_event["gross_pnl_usdc"]
+        - reduce_event["fee_cost_usdc"]
+        - reduce_event["funding_cost_usdc"],
+        6,
+    )
     assert reduce_event["remaining_notional_usdt"] > 0
     assert payload["counts"]["open_virtual_positions"] == 1
     assert open_position["reduce_count"] == 1
@@ -858,6 +864,13 @@ def test_ui_simulation_reduce_is_partial_and_visible_in_fast_status(tmp_path: Pa
     assert fast_position["last_reduce_fraction"] == reduce_event["reduce_fraction"]
     assert fast_position["last_evidence_hash"] == reduce_event["evidence_hash"]
     assert fast_position["last_v9_evidence_hash"] == reduce_event["v9_evidence_hash"]
+    expected_unrealized = (
+        (open_position["mark_price"] - open_position["avg_entry_price"]) * open_position["size"]
+        - abs(open_position["size"] * open_position["mark_price"])
+        * payload["bot_simulation"]["cost_model_bps"]
+        / 10_000.0
+    )
+    assert open_position["unrealized_pnl_usdc"] == pytest.approx(expected_unrealized, abs=1e-6)
 
 
 def test_ui_simulation_refuses_entries_when_expected_dollar_edge_is_too_small(tmp_path: Path, monkeypatch):
@@ -953,6 +966,7 @@ def test_ui_simulation_entry_cost_guard_blocks_fee_dominated_session(tmp_path: P
             "bot_replay_action": "PAPER_CLOSE_REPLAYED",
             "status": "LOCAL_REPLAY",
             "estimated_net_pnl_usdc": -0.10,
+            "paper_cash_delta_usdc": -0.10,
             "fee_cost_usdc": 1.00,
             "reason": "LOCAL_REPLAY_ONLY_NOT_AN_ORDER",
             "research_only": True,
@@ -1301,6 +1315,17 @@ def test_ui_simulation_closes_consensus_position_only_as_cluster_leaders_close(t
     assert payload["counts"]["open_virtual_positions"] == 0
     assert "PAPER_CONSENSUS_CLOSE_REPLAYED" in actions
     assert payload["equity"]["realized_pnl_usdc"] > 0
+    close_events = [
+        row
+        for row in payload["bot_simulation"]["events"]
+        if row.get("bot_replay_action") == "PAPER_CONSENSUS_CLOSE_REPLAYED"
+    ]
+    assert close_events
+    assert all(
+        row["paper_cash_delta_usdc"]
+        == pytest.approx(row["round_trip_net_pnl_usdc"] + row["entry_cost_carried_usdc"], abs=1e-6)
+        for row in close_events
+    )
 
 
 def test_ui_simulation_consensus_position_survives_tiny_display_limit(tmp_path: Path):
@@ -1413,6 +1438,10 @@ def test_ui_simulation_ledger_survives_refresh_window_changes(tmp_path: Path):
     assert first["simulation_processed_deltas_count"] == second["simulation_processed_deltas_count"]
     assert second["counts"]["reproduced_entries"] == 1
     assert second["counts"]["open_virtual_positions"] == 1
+    first_instance_id = first["bot_simulation"]["open_positions"][0]["paper_position_instance_id"]
+    second_instance_id = second["bot_simulation"]["open_positions"][0]["paper_position_instance_id"]
+    assert first_instance_id.startswith("episode:")
+    assert second_instance_id == first_instance_id
     assert second["equity_candles"]
     assert second["equity_candles"][-1]["source"] == "MARK_TO_MARKET"
     assert second["simulation_equity_history_count"] >= 2
@@ -1767,6 +1796,7 @@ def test_ui_simulation_pauses_new_entries_on_losing_coin_without_strong_consensu
             "bot_replay_action": "PAPER_CLOSE_REPLAYED",
             "status": "LOCAL_REPLAY",
             "estimated_net_pnl_usdc": -3.0,
+            "paper_cash_delta_usdc": -3.0,
             "fee_cost_usdc": 0.02,
             "bot_position_size_after": 0,
             "reason": "LOCAL_REPLAY_ONLY_NOT_AN_ORDER",
@@ -1833,6 +1863,8 @@ def test_ui_simulation_allows_strong_three_wallet_consensus_despite_coin_cooldow
             "bot_replay_action": "PAPER_CLOSE_REPLAYED",
             "status": "LOCAL_REPLAY",
             "estimated_net_pnl_usdc": -1.0,
+            "paper_cash_delta_usdc": -1.0,
+                "pnl_strict": True,
             "bot_position_size_after": 0,
             "reason": "LOCAL_REPLAY_ONLY_NOT_AN_ORDER",
             "research_only": True,

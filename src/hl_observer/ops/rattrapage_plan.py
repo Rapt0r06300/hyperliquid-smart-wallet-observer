@@ -188,6 +188,7 @@ def manque_funding(*, coins: Sequence[str], etat_ancien: Mapping[str, Any],
     """
     jours = 0.0
     requetes = 0
+    front_recent_non_prouve: list[str] = []
     page = max(1e-9, float(jours_par_page))
     for coin in coins:
         nom = str(coin)
@@ -202,6 +203,7 @@ def manque_funding(*, coins: Sequence[str], etat_ancien: Mapping[str, Any],
         if not ancien and not recent:
             jours += max(0.0, float(profondeur_j))        # jamais vu : toute la profondeur
             requetes += max(1, math.ceil(float(profondeur_j) / page))
+            front_recent_non_prouve.append(nom)
             continue
         profondeur_detenue = (int(now_ms) - ancien) / JOUR_MS if ancien else 0.0
         a_creuser = max(0.0, float(profondeur_j) - profondeur_detenue)
@@ -213,7 +215,15 @@ def manque_funding(*, coins: Sequence[str], etat_ancien: Mapping[str, Any],
             jours += retard_j
             if (int(now_ms) - recent) >= HEURE_MS:
                 requetes += max(1, math.ceil(retard_j / page))            # a prolonger
-    return {"jours_coins": jours, "requetes": requetes}
+        else:
+            # An old endpoint proves historical depth, not continuity to the present.
+            retard_j = max(0.0, (int(now_ms) - ancien) / JOUR_MS)
+            jours += retard_j
+            if retard_j > 0:
+                requetes += max(1, math.ceil(retard_j / page))
+            front_recent_non_prouve.append(nom)
+    return {"jours_coins": jours, "requetes": requetes,
+            "front_recent_non_prouve": sorted(front_recent_non_prouve)}
 
 
 #: Le pas, en millisecondes, de chaque serie de bougies. Il decide a partir de quand un coin est

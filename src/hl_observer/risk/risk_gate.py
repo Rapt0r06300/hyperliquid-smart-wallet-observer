@@ -6,8 +6,9 @@ new entries rather than silently bypassing a configured limit.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
+from numbers import Real
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +36,10 @@ class RiskGateVerdict:
 
 
 def _finite_nonnegative(value: object) -> bool:
-    try:
-        return math.isfinite(float(value)) and float(value) >= 0.0
-    except (TypeError, ValueError):
+    if isinstance(value, bool) or not isinstance(value, Real):
         return False
+    numeric = float(value)
+    return math.isfinite(numeric) and numeric >= 0.0
 
 
 def evaluate_risk_gate(state: RiskGateState, config: RiskGateConfig | None = None) -> RiskGateVerdict:
@@ -69,9 +70,7 @@ def evaluate_risk_gate(state: RiskGateState, config: RiskGateConfig | None = Non
     if cfg.max_var_bps is not None:
         if not _finite_nonnegative(cfg.max_var_bps):
             reasons.append("VAR_LIMIT_INVALID")
-        elif state.var_bps is None:
-            reasons.append("VAR_UNMEASURED")
-        elif not _finite_nonnegative(state.var_bps):
+        elif state.var_bps is None or not _finite_nonnegative(state.var_bps):
             reasons.append("VAR_UNMEASURED")
         elif float(state.var_bps) >= float(cfg.max_var_bps):
             reasons.append(f"VAR_BUDGET_EXCEEDED>={cfg.max_var_bps}")

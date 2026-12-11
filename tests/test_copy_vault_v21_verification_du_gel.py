@@ -152,8 +152,15 @@ def test_un_protocole_different_est_refuse():
 def test_un_parametre_absurde_est_refuse_sans_arrondi(casse):
     parametres = _parametres()
     parametres.update(casse)
+    try:
+        gel = _gel(parametres)
+    except (TypeError, ValueError, OverflowError):
+        # NaN/inf est justement non sérialisable : simuler un payload corrompu
+        # qui garde l'empreinte du gel valide, puis muter la donnée reçue.
+        gel = _gel()
+        gel["parameters"].update(casse)
     with pytest.raises(ValueError, match="COPY_V21_FREEZE_PARAMETERS_INVALID"):
-        verifier_le_gel(_gel(parametres))
+        verifier_le_gel(gel)
 
 
 def test_un_parametre_obligatoire_absent_est_refuse():

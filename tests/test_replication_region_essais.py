@@ -11,6 +11,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("replication_region_essais", RACINE / "tools" / "replication_region_essais.py")
 juge = importlib.util.module_from_spec(_spec)
@@ -54,7 +56,7 @@ def test_seuls_les_essais_d_au_moins_dix_trades_et_chiffres_comptent() -> None:
 def _lot(n_r: int, moyenne_r: float, *, jours: int = 7, temoins: bool = True) -> list[dict]:
     essais = [_essai(1_800_000, 0.25, 120.0, moyenne_r + 0.001 * k, jours=jours) for k in range(n_r)]
     if temoins:
-        essais += [_essai(1_800_000, -0.2, 120.0, -0.4) for _ in range(12)] + [_essai(60_000, 0.1, 120.0, -0.6) for _ in range(12)]
+        essais += [_essai(1_800_000, -0.2, 120.0, -0.4) for _ in range(30)] + [_essai(60_000, 0.1, 120.0, -0.6) for _ in range(30)]
     return essais
 
 
@@ -82,6 +84,33 @@ def test_trop_peu_de_jours_actifs_empeche_la_replication() -> None:
 def test_sans_temoins_la_comparaison_n_est_pas_mesurable() -> None:
     v = juge.juger(juge.mesurer(_lot(40, 0.2, temoins=False)))
     assert v["verdict"] == "TEMOINS_ABSENTS" and v["criteres"]["bat_les_temoins"] is None
+
+
+def test_temoins_trop_petits_ne_peuvent_pas_faire_repliquer_une_hypothese() -> None:
+    essais = _lot(30, 1.0)
+    vus_r = [e for e in essais if e["parameters"]["signed_depth_imbalance_minimum"] >= 0.2]
+    vus_t1 = [e for e in essais if e["parameters"]["signed_depth_imbalance_minimum"] < 0]
+    vus_t2 = [e for e in essais if e["parameters"]["horizon_ms"] <= 300_000]
+    mesure = juge.mesurer(vus_r + vus_t1[:1] + vus_t2[:1])
+
+    verdict = juge.juger(mesure)
+
+    assert verdict["verdict"] == "TEMOINS_INSUFFISANTS"
+    assert verdict["criteres"]["assez_essais_temoins"] is False
+    assert verdict["criteres"]["bat_les_temoins"] is None
+    assert verdict["portee"] == "TRAIN_EXPLORATOIRE_SEULEMENT"
+
+
+def test_temoins_sans_jours_actifs_suffisants_ne_sont_pas_comparables() -> None:
+    essais = _lot(30, 1.0)
+    r = [e for e in essais if e["parameters"]["signed_depth_imbalance_minimum"] >= 0.2]
+    t1 = [_essai(1_800_000, -0.2, 120.0, -0.4, jours=1) for _ in range(30)]
+    t2 = [_essai(60_000, 0.1, 120.0, -0.6, jours=1) for _ in range(30)]
+
+    verdict = juge.juger(juge.mesurer(r + t1 + t2))
+
+    assert verdict["verdict"] == "TEMOINS_INSUFFISANTS"
+    assert verdict["criteres"]["assez_de_jours_temoins"] is False
 
 
 def test_la_commande_ajoute_son_jugement_au_journal_du_rejeu(tmp_path: Path, capsys) -> None:
@@ -117,8 +146,8 @@ def _essais_tires_puis_choisis() -> list[dict]:
     """30 essais de la region R tires sans regarder (perdants), 40 CHOISIS par le labo (gagnants), et les temoins."""
     essais = [{**_essai(1_800_000, 0.2, 200.0, -1.0), "sequence_index": 1 + i} for i in range(30)]
     essais += [{**_essai(1_800_000, 0.2, 200.0, +1.0), "sequence_index": 1000 + i} for i in range(40)]
-    essais.append({**_essai(1_800_000, -0.1, 200.0, -2.0), "sequence_index": 500})
-    essais.append({**_essai(60_000, 0.0, 200.0, -2.0), "sequence_index": 501})
+    essais += [{**_essai(1_800_000, -0.1, 200.0, -2.0), "sequence_index": 500 + i} for i in range(30)]
+    essais += [{**_essai(60_000, 0.0, 200.0, -2.0), "sequence_index": 600 + i} for i in range(30)]
     return essais
 
 
@@ -133,7 +162,7 @@ def test_les_essais_choisis_d_apres_les_resultats_ne_jugent_pas_l_hypothese() ->
     assert mesure["R"]["essais"] == 30 and mesure["essais_exclus"] == 40
     assert juge.juger(mesure)["verdict"] == "NON_REPLIQUEE"
     assert juge.mesurer(essais)["essais_exclus"] == 0, "sans registre, rien n'est exclu : le juge d'avant"
-    assert [ligne["essais"] for ligne in juge.profil_par_duree(essais, exclus=set(range(1000, 1040)))] == [1, 31]
+    assert [ligne["essais"] for ligne in juge.profil_par_duree(essais, exclus=set(range(1000, 1040)))] == [30, 60]
 
 
 def test_le_registre_du_cerveau_dit_quels_essais_ont_ete_choisis(tmp_path: Path) -> None:
@@ -186,3 +215,66 @@ def test_la_commande_exclut_les_essais_choisis_et_l_ecrit_au_journal(tmp_path: P
     ligne = json.loads((espace / "REPLICATION_REGION.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert ligne["verdict"]["verdict"] == "NON_REPLIQUEE" and ligne["mesure"]["essais_exclus"] == 40
     assert ligne["amendement"].startswith("2026-12-02"), "le jugement dit sous quelle regle il a ete rendu"
+
+
+def test_une_corruption_interne_du_journal_suspend_le_jugement(tmp_path: Path, capsys) -> None:
+    campagne, espace = tmp_path / "campagne", tmp_path / "rejeu"
+    campagne.mkdir()
+    espace.mkdir()
+    with (campagne / "TRIALS.jsonl").open("w", encoding="utf-8", newline="\n") as flux:
+        flux.write(json.dumps(_essai(1_800_000, 0.25, 120.0, 0.4)) + "\n")
+        flux.write('{"ligne":"tronquee\n')
+        flux.write(json.dumps(_essai(1_800_000, 0.25, 120.0, 0.5)) + "\n")
+
+    assert juge.main(["--campagne", str(campagne), "--espace", str(espace)]) == 3
+    sortie = capsys.readouterr().out
+    assert "journal" in sortie.lower() and "corruption interne" in sortie.lower()
+    assert not (espace / "REPLICATION_REGION.jsonl").exists()
+
+
+def test_une_fin_de_journal_tronquee_est_distinguee_et_ne_produit_pas_de_jugement(tmp_path: Path, capsys) -> None:
+    campagne, espace = tmp_path / "campagne", tmp_path / "rejeu"
+    campagne.mkdir()
+    espace.mkdir()
+    (campagne / "TRIALS.jsonl").write_text(
+        json.dumps(_essai(1_800_000, 0.25, 120.0, 0.4)) + "\n" + '{"sequence_index":', encoding="utf-8"
+    )
+
+    assert juge.main(["--campagne", str(campagne), "--espace", str(espace)]) == 3
+    sortie = capsys.readouterr().out.lower()
+    assert "fin de journal incomplete" in sortie
+    assert not (espace / "REPLICATION_REGION.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    ("champ", "valeur"),
+    [
+        ("daily_mean_usd_per_active_day", float("nan")),
+        ("daily_mean_usd_per_active_day", float("inf")),
+        ("daily_mean_usd_per_active_day", float("-inf")),
+        ("closed_trade_count", -1),
+        ("closed_trade_count", 10.5),
+        ("active_day_count", -1),
+        ("active_day_count", 2.5),
+    ],
+)
+def test_les_mesures_non_finies_ou_compteurs_hors_domaine_interdisent_le_verdict(champ, valeur) -> None:
+    essais = _lot(30, 0.2)
+    invalide = _essai(1_800_000, 0.25, 120.0, 0.4)
+    invalide[champ] = valeur
+    mesure = juge.mesurer([*essais, invalide])
+
+    assert mesure["preuves_invalides"] == 1
+    assert juge.juger(mesure)["verdict"] == "PREUVES_INVALIDES"
+
+
+def test_un_index_d_essai_choisi_mal_type_ne_peut_pas_rester_dans_le_jugement() -> None:
+    essai = _essai(1_800_000, 0.25, 120.0, 0.4)
+    essai["sequence_index"] = "10"
+
+    mesure = juge.mesurer([essai], exclus={10})
+
+    assert mesure["preuves_invalides"] == 1
+    assert mesure["essais_exclus"] == 0
+    assert mesure["R"]["essais"] == 0
+    assert juge.juger(mesure)["verdict"] == "PREUVES_INVALIDES"

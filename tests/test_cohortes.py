@@ -4,8 +4,16 @@ REDUCE/CLOSE du leader, auto-KILL sur expectancy live négative, isolation ALPHA
 from __future__ import annotations
 
 import json
+import time
 
 from hl_observer.experimental import cohortes as CO
+
+# 9/12/2026 : depuis D40/D41 (commit ff61be2b), une table d'edge n'est admise que datée, de source de prix connue et
+# de moins de 3 jours (horloge réelle) ; la table gelée porte aussi sa provenance de gel. Les fixtures suivent ce contrat.
+_MAINTENANT_MS = time.time_ns() // 1_000_000
+_DATEE = {"source_prix": "candles_5m", "maj_ms": _MAINTENANT_MS}
+_GELEE = {"source_prix": "candles_5m", "version": "v1", "gele_le_ms": _MAINTENANT_MS,
+          "source_maj_ms": _MAINTENANT_MS - 60_000}
 
 
 def _setup(root):
@@ -15,8 +23,8 @@ def _setup(root):
     (root / "runtime" / "data" / "vaults_scores.json").write_text(json.dumps({
         "retenus": ["0xV"], "classement": [{"vault": "0xV", "retenu": True, "score": 100.0, "facteurs": {}}]}))
     (root / "runtime" / "data" / "copy_prelim_gele_v1.json").write_text(json.dumps(
-        {"table": {"SOL": {"edge_brut_bps": 60.0, "net_bps": 48.0, "horizon_ms": 3_600_000.0,
-                           "stop_bps": 35.0, "take_profit_bps": 54.0}}}))
+        {**_GELEE, "table": {"SOL": {"edge_brut_bps": 60.0, "net_bps": 48.0, "horizon_ms": 3_600_000.0,
+                                     "stop_bps": 35.0, "take_profit_bps": 54.0}}}))
 
 
 def _l2(coin, *, received_ts_ms=1_000_000_000_000, exchange_ts_ms=None):
@@ -282,7 +290,7 @@ def test_probe_exclut_les_coins_alpha(tmp_path):
     _setup(tmp_path)
     # SOL est dans ALPHA (gelé) ; on le met AUSSI dans la table PROBE -> il doit être EXCLU côté PROBE
     (tmp_path / "runtime" / "data" / "copy_prelim_probe.json").write_text(json.dumps(
-        {"table": {"SOL": {"edge_brut_bps": 40.0, "horizon_ms": 3.6e6, "stop_bps": 40.0},
+        {**_DATEE, "table": {"SOL": {"edge_brut_bps": 40.0, "horizon_ms": 3.6e6, "stop_bps": 40.0},
                    "DOT": {"edge_brut_bps": 40.0, "horizon_ms": 3.6e6, "stop_bps": 40.0}}}))
     tp = CO.charger_table(CO.PROBE, tmp_path)
     assert "SOL" not in tp and "DOT" in tp                          # anti-double-comptage : SOL réservé à ALPHA
@@ -402,7 +410,8 @@ def test_isolation_alpha_probe(tmp_path):
     _setup(tmp_path)
     # PROBE trade un coin HORS ALPHA (DOT), ses propres fichiers -> pas de pollution croisée
     (tmp_path / "runtime" / "data" / "copy_prelim_probe.json").write_text(json.dumps(
-        {"table": {"DOT": {"edge_brut_bps": 40.0, "horizon_ms": 3_600_000.0, "stop_bps": 40.0, "take_profit_bps": 60.0}}}))
+        {**_DATEE, "table": {"DOT": {"edge_brut_bps": 40.0, "horizon_ms": 3_600_000.0, "stop_bps": 40.0,
+                                     "take_profit_bps": 60.0}}}))
     etat = CO.etat_initial(CO.PROBE, tmp_path)
     r = CO.traiter_fill(CO.PROBE, etat, _fill(coin="DOT", sz=5), tmp_path, now_ms=1e12, lecteur_l2=_l2_at(1e12), token=etat["token"])  # 750 ≥ 500
     assert r and r.get("ouverture") and r["ouverture"]["notional_usd"] <= 15.0              # notional PROBE tout petit

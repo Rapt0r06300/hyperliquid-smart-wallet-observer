@@ -24,6 +24,10 @@ Pure function, no I/O, paper/simulation only. Nothing here places orders.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import math
+import numbers
+
 # Deep books on Hyperliquid — top-of-leaderboard perp markets. Conservative
 # static fallback; a measured score always wins when available.
 DEEP_LIQUIDITY_COINS: frozenset[str] = frozenset(
@@ -118,9 +122,17 @@ def notional_proxy_score(
     full_scale_usdc: float = NOTIONAL_FULL_SCALE_USDC,
 ) -> float:
     """Legacy proxy: fill/cluster notional scaled to 0..1. No artificial floor."""
-    if full_scale_usdc <= 0:
+    if (
+        isinstance(notional_usdc, bool)
+        or not isinstance(notional_usdc, numbers.Real)
+        or not math.isfinite(float(notional_usdc))
+        or isinstance(full_scale_usdc, bool)
+        or not isinstance(full_scale_usdc, numbers.Real)
+        or not math.isfinite(float(full_scale_usdc))
+        or full_scale_usdc <= 0
+    ):
         return 0.0
-    value = max(0.0, float(notional_usdc or 0.0)) / float(full_scale_usdc)
+    value = max(0.0, float(notional_usdc)) / float(full_scale_usdc)
     return max(0.0, min(1.0, value))
 
 
@@ -140,6 +152,60 @@ def static_tier_score(coin: str) -> float | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class RealtimeLiquidityEvidence:
+    score: float | None
+    source: str
+    status: str
+
+
+def _finite_real(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def resolve_realtime_liquidity_evidence(
+    *,
+    coin: str,
+    leader_notional_usdc: float,
+    cluster_notional_usdc: float,
+    consensus_wallets: int,
+    measured_market_score: float | None = None,
+) -> RealtimeLiquidityEvidence:
+    """Return the score together with its actual source and validation state.
+
+    A valid measurement, including a measured zero, is authoritative and is
+    never raised by a static tier or a notional proxy. Malformed measurements
+    fail closed instead of silently falling through to an estimate.
+    """
+    if not isinstance(coin, str) or not coin.strip() or any(ord(char) < 32 for char in coin):
+        return RealtimeLiquidityEvidence(None, "NONE", "INVALID_MARKET")
+    leader = _finite_real(leader_notional_usdc)
+    cluster = _finite_real(cluster_notional_usdc)
+    if leader is None or cluster is None or leader < 0 or cluster < 0:
+        return RealtimeLiquidityEvidence(None, "NONE", "INVALID_NOTIONAL")
+    if isinstance(consensus_wallets, bool) or not isinstance(consensus_wallets, int) or consensus_wallets < 0:
+        return RealtimeLiquidityEvidence(None, "NONE", "INVALID_CONSENSUS_COUNT")
+
+    if measured_market_score is not None:
+        measured = _finite_real(measured_market_score)
+        if measured is None or not 0.0 <= measured <= 1.0:
+            return RealtimeLiquidityEvidence(None, "MEASURED_MARKET", "INVALID_MEASUREMENT")
+        return RealtimeLiquidityEvidence(measured, "MEASURED_MARKET", "MEASURED")
+
+    basis = cluster if consensus_wallets >= 2 else leader
+    proxy = notional_proxy_score(basis)
+    tier = static_tier_score(coin)
+    if tier is not None:
+        return RealtimeLiquidityEvidence(max(tier, proxy), "STATIC_TIER_AND_NOTIONAL_PROXY", "ESTIMATED")
+    return RealtimeLiquidityEvidence(proxy, "NOTIONAL_PROXY", "ESTIMATED")
+
+
 def resolve_realtime_liquidity_score(
     *,
     coin: str,
@@ -155,25 +221,16 @@ def resolve_realtime_liquidity_score(
     (a large consensus burst is extra evidence), never sink a deep market
     because one copied fill was small.
     """
-    basis = (
-        float(cluster_notional_usdc or 0.0)
-        if int(consensus_wallets or 0) >= 2
-        else float(leader_notional_usdc or 0.0)
+    evidence = resolve_realtime_liquidity_evidence(
+        coin=coin,
+        leader_notional_usdc=leader_notional_usdc,
+        cluster_notional_usdc=cluster_notional_usdc,
+        consensus_wallets=consensus_wallets,
+        measured_market_score=measured_market_score,
     )
-    proxy = notional_proxy_score(basis)
-
-    if measured_market_score is not None:
-        try:
-            measured = float(measured_market_score)
-        except (TypeError, ValueError):
-            measured = 0.0
-        if measured > 0:
-            return max(0.0, min(1.0, max(measured, proxy)))
-
-    tier = static_tier_score(coin)
-    if tier is not None:
-        return max(tier, proxy)
-    return proxy
+    # Existing scalar consumers fail closed to a score below any positive gate.
+    # New callers should use the evidence API to retain the reason and source.
+    return evidence.score if evidence.score is not None else 0.0
 
 
 __all__ = [
@@ -183,6 +240,8 @@ __all__ = [
     "MID_TIER_SCORE",
     "NOTIONAL_FULL_SCALE_USDC",
     "notional_proxy_score",
+    "RealtimeLiquidityEvidence",
+    "resolve_realtime_liquidity_evidence",
     "resolve_realtime_liquidity_score",
     "static_tier_score",
 ]

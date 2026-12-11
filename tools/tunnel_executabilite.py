@@ -113,7 +113,7 @@ def _index_du_coffre(root: Path) -> list[dict[str, Any]]:
 
 
 def charger_carnets_du_coffre(root: Path, *, debut_ms: int | None = None,
-                              fin_ms: int | None = None) -> tuple[dict[str, Any], int, int, dict]:
+                              fin_ms: int | None = None) -> tuple[dict[str, Any], int | None, int | None, dict]:
     """Les instants de RECEPTION des carnets, lus depuis les shards certifies, en flux.
 
     DEUX HORLOGES, ET C'EST VOULU. Les shards sont SELECTIONNES sur l'horloge de l'index
@@ -135,33 +135,45 @@ def charger_carnets_du_coffre(root: Path, *, debut_ms: int | None = None,
     compteurs: dict[str, Any] = {}
     lignes = 0
     sans_reception = 0
-    for row in TR.flux(root, sel["retenus"], famille="book_l2",
-                       debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs):
-        recu = row.get("received_at_ms")
-        coin = row.get("coin")
-        if type(recu) is not int or not isinstance(coin, str) or not coin:
-            sans_reception += 1
-            continue
-        par_coin.setdefault(coin, array("q")).append(recu)
-        lignes += 1
-        mini = recu if mini is None else min(mini, recu)
-        maxi = recu if maxi is None else max(maxi, recu)
+    try:
+        for row in TR.flux(root, sel["retenus"], famille="book_l2",
+                           debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs):
+            recu = row.get("received_at_ms")
+            coin = row.get("coin")
+            if type(recu) is not int or not isinstance(coin, str) or not coin:
+                sans_reception += 1
+                continue
+            par_coin.setdefault(coin, array("q")).append(recu)
+            lignes += 1
+            mini = recu if mini is None else min(mini, recu)
+            maxi = recu if maxi is None else max(maxi, recu)
+    except TR.TrancheInvalide:
+        # Un relevé peut rester visible à titre de diagnostic, mais aucune ligne du préfixe
+        # ne sert à fabriquer une fenêtre de carnets partielle.
+        par_coin.clear()
+        lignes = sans_reception = 0
+        mini = maxi = None
     for v in par_coin.values():
         # `flux` rend les lignes shard par shard : l'ordre global n'est pas garanti.
         v2 = sorted(v)
         del v[:]
         v.extend(v2)
+    refus = compteurs.get("shards_refuses", [])
+    complete = not refus and not sel["sans_bornes"] and bool(sel["retenus"])
     meta = {
         "source": SOURCE_COFFRE,
         "shards_retenus": len(sel["retenus"]),
         "shards_sans_bornes": len(sel["sans_bornes"]),
         "shards_lus": compteurs.get("shards_lus", 0),
-        "shards_refuses": compteurs.get("shards_refuses", []),
+        "shards_refuses": refus,
         "lignes_sans_horloge_index": compteurs.get("lignes_sans_horloge", 0),
         "lignes_sans_horloge_de_reception": sans_reception,
         "lignes_retenues": lignes,
+        "complete": complete,
+        "raison": ("TRANCHE_INCOMPLETE" if refus else "SHARDS_SANS_BORNES" if sel["sans_bornes"]
+                   else "AUCUN_SHARD" if not sel["retenus"] else "OK"),
     }
-    return par_coin, int(mini or 0), int(maxi or 0), meta
+    return par_coin, mini, maxi, meta
 
 
 def fills_du_coffre(root: Path, *, debut_ms: int | None = None, fin_ms: int | None = None,
@@ -227,11 +239,13 @@ def mesurer(root: Path, *, octets_fills: int, octets_carnets: int,
     etapes = Counter()
     motifs = Counter()
     lecture: dict[str, Any] = {}
+    compteurs_fills: dict[str, Any] = {}
     if str(source) == SOURCE_COFFRE:
         carnets, lane_min, lane_max, meta_carnets = charger_carnets_du_coffre(
             root, debut_ms=debut_ms, fin_ms=fin_ms)
-        fills = fills_du_coffre(root, debut_ms=debut_ms, fin_ms=fin_ms, compteurs=lecture)
-        lecture.update(meta_carnets)
+        fills = fills_du_coffre(root, debut_ms=debut_ms, fin_ms=fin_ms, compteurs=compteurs_fills)
+        lecture["carnets"] = meta_carnets
+        lecture["fills"] = compteurs_fills
     else:
         carnets, lane_min, lane_max = charger_carnets(root, octets_carnets)
         meta_carnets = {"source": SOURCE_RUBAN,
@@ -292,6 +306,9 @@ def mesurer(root: Path, *, octets_fills: int, octets_carnets: int,
 
         # L'instant du signal doit être couvert par la fenêtre de carnets observée, sinon on ne
         # juge PAS : une absence de carnet hors fenêtre est une absence de MESURE, pas un refus.
+        if lane_min is None or lane_max is None:
+            motifs["COUVERTURE_CARNETS_INCOMPLETE"] += 1
+            continue
         if not (lane_min + LIAISON.AGE_MAX_MS <= recu <= lane_max):
             motifs["HORS_FENETRE_DE_MESURE"] += 1
             continue
@@ -356,6 +373,19 @@ def mesurer(root: Path, *, octets_fills: int, octets_carnets: int,
         # le detail par compte est volumineux : il reste dans le rapport JSON, pas a l'ecran
     fraicheur = FRAICHEUR.evaluer(collecte_ms=lane_max or None,
                                   elements=_instant_chaine_de_preuve(root))
+    if str(source) == SOURCE_COFFRE:
+        refuses_carnets = list(meta_carnets.get("shards_refuses") or [])
+        refuses_fills = list(compteurs_fills.get("shards_refuses") or [])
+        lecture.update({
+            "shards_lus": int(meta_carnets.get("shards_lus", 0)) + int(compteurs_fills.get("shards_lus", 0)),
+            "shards_refuses_carnets": refuses_carnets,
+            "shards_refuses_fills": refuses_fills,
+            "shards_refuses": ([{"famille": "book_l2", **r} for r in refuses_carnets]
+                                + [{"famille": "fills_forward", **r} for r in refuses_fills]),
+        })
+    lecture_incomplete = (str(source) == SOURCE_COFFRE
+                          and (not meta_carnets.get("complete", True)
+                               or bool(compteurs_fills.get("shards_refuses"))))
     return {
         "fraicheur_de_la_preuve": fraicheur,
         "schema": "hypersmart.tunnel_executabilite.v1",
@@ -364,10 +394,16 @@ def mesurer(root: Path, *, octets_fills: int, octets_carnets: int,
         "real_execution": False,
         "fenetre_carnets": {
             "debut_ms": lane_min, "fin_ms": lane_max,
-            "duree_min": round((lane_max - lane_min) / 60000.0, 1),
+            "duree_min": round((lane_max - lane_min) / 60000.0, 1)
+            if lane_min is not None and lane_max is not None else None,
             "coins": len(carnets),
             "lignes": sum(len(v) for v in carnets.values()),
         },
+        "mesure_complete": not lecture_incomplete,
+        "raison_incompletude": (
+            meta_carnets.get("raison") if not meta_carnets.get("complete", True)
+            else "TRANCHE_FILLS_INCOMPLETE" if compteurs_fills.get("shards_refuses") else None
+        ),
         "source": str(source),
         "bornes_de_lecture": (
             {"octets_fills": octets_fills, "octets_carnets": octets_carnets}

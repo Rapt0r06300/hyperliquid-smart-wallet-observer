@@ -17,6 +17,7 @@ from tools.collecter_userfills_poll import (
     _ecrire_page_sante,
     _load_state,
     _save_state,
+    _fetch_all_fills,
     poll_once,
 )
 
@@ -235,3 +236,50 @@ def test_delayed_response_never_advances_watermark_beyond_queried_interval(tmp_p
     assert audit[0]["observed_at_ms"] == 1_200_000
     assert audit[0]["window_end_ms"] == 1_000_000
     assert json.loads((tmp_path / OUT_FILLS).read_text(encoding="utf-8"))["observed_at_ms"] == 1_200_000
+
+
+def test_short_rest_page_outside_requested_inclusive_bounds_is_incomplete() -> None:
+    for ts in (999, 2_001):
+        result = _fetch_all_fills(
+            lambda *_args, stamp=ts: [_fill(stamp, stamp)],
+            "0xLEAD", 1_000, 2_000, max_pages=1,
+        )
+        assert result.complete is False
+        assert result.reason == "FILL_OUTSIDE_QUERY_WINDOW"
+        assert result.invalid_rows == 1
+
+
+def test_rest_page_refuses_contradictory_leader_but_accepts_case_variation() -> None:
+    mismatch = _fetch_all_fills(
+        lambda *_: [{**_fill(1_500, 7), "vault": "0xOTHER"}],
+        "0xLEAD", 1_000, 2_000, max_pages=1,
+    )
+    matching = _fetch_all_fills(
+        lambda *_: [{**_fill(1_500, 7), "vault": "0xlead"}],
+        "0xLEAD", 1_000, 2_000, max_pages=1,
+    )
+    assert (mismatch.complete, mismatch.reason) == (False, "VAULT_IDENTITY_MISMATCH")
+    assert matching.complete is True
+
+
+def test_poll_audit_distinguishes_empty_window_from_rows_filtered_as_too_late(tmp_path: Path) -> None:
+    from hl_observer.collection.forward_poll_fills import LeaderWatermark
+
+    empty_audit: list[dict] = []
+    poll_once(
+        tmp_path / "empty", ["0xLEAD"],
+        {"0xLEAD": LeaderWatermark(initialised=True, high_water_ms=1_000)},
+        poster=lambda *_: [], now_ms=1_000_000, poll_audit=empty_audit,
+    )
+    late_audit: list[dict] = []
+    poll_once(
+        tmp_path / "late", ["0xLEAD"],
+        {"0xLEAD": LeaderWatermark(initialised=True, high_water_ms=1_000)},
+        poster=lambda *_: [_fill(2_000, 2)], now_ms=1_000_000, poll_audit=late_audit,
+    )
+    empty, late = empty_audit[0], late_audit[0]
+    assert empty["activity_status"] == "EMPTY_RESPONSE"
+    assert empty["raw_fill_count"] == 0 and empty["causal_fill_count"] == 0
+    assert late["activity_status"] == "READ_BUT_NOT_FORWARD_CAUSAL"
+    assert late["raw_fill_count"] == 1 and late["causal_fill_count"] == 0
+    assert late["too_late_fill_count"] == 1 and late["filtered_fill_count"] == 1

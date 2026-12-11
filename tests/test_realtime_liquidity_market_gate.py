@@ -19,6 +19,7 @@ from hl_observer.markets.realtime_liquidity import (
     DEEP_TIER_SCORE,
     MID_TIER_SCORE,
     notional_proxy_score,
+    resolve_realtime_liquidity_evidence,
     resolve_realtime_liquidity_score,
     static_tier_score,
 )
@@ -88,7 +89,7 @@ class TestMeasuredScoreDominates:
         )
         assert score == 0.5
 
-    def test_invalid_measured_falls_back(self) -> None:
+    def test_measured_zero_is_not_raised_by_tier(self) -> None:
         score = resolve_realtime_liquidity_score(
             coin="BTC",
             leader_notional_usdc=45.0,
@@ -96,7 +97,28 @@ class TestMeasuredScoreDominates:
             consensus_wallets=1,
             measured_market_score=0.0,
         )
-        assert score == DEEP_TIER_SCORE
+        assert score == 0.0
+
+    def test_invalid_measured_is_explicit_and_scalar_fails_closed(self) -> None:
+        evidence = resolve_realtime_liquidity_evidence(
+            coin="BTC",
+            leader_notional_usdc=2_500.0,
+            cluster_notional_usdc=2_500.0,
+            consensus_wallets=1,
+            measured_market_score=float("nan"),
+        )
+        score = resolve_realtime_liquidity_score(
+            coin="BTC",
+            leader_notional_usdc=2_500.0,
+            cluster_notional_usdc=2_500.0,
+            consensus_wallets=1,
+            measured_market_score=float("nan"),
+        )
+
+        assert evidence.score is None
+        assert evidence.source == "MEASURED_MARKET"
+        assert evidence.status == "INVALID_MEASUREMENT"
+        assert score == 0.0
 
 
 class TestGateIntegration:

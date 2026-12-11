@@ -103,20 +103,58 @@ def adopter_les_anciens(racine: Path, *, dire: Callable[[str], None] = print) ->
     return bilan
 
 
-def ecrire_l_index(racine: Path) -> dict[str, Any]:
+def ecrire_l_index(racine: Path, *, statut: str = "INCONNU",
+                   incomplets: Sequence[dict[str, str]] = ()) -> dict[str, Any]:
     """``DERIVES_INDEX.json`` : pour chaque tiroir dérivé, d'où il vient, combien de fichiers et d'octets, qui le lit."""
     tiroirs: dict[str, Any] = {}
     base = racine / DERIVES
     for dossier in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
-        fichiers = [f for f in dossier.rglob("*") if f.is_file() and ".tmp" not in f.name]
+        tous = [f for f in dossier.rglob("*") if f.is_file() and ".tmp" not in f.name]
+        recus = [f for f in tous if f.name.endswith(".receipt.json")]
+        fichiers = [f for f in tous if f not in recus]
         tiroirs[dossier.name] = {**TIROIRS.get(dossier.name, {"origine": "INCONNUE", "source": "?", "lecteur": "?"}),
-                                 "fichiers": len(fichiers), "octets": sum(f.stat().st_size for f in fichiers)}
+                                 "fichiers": len(fichiers), "octets": sum(f.stat().st_size for f in fichiers),
+                                 "recus": len(recus), "octets_recus": sum(f.stat().st_size for f in recus)}
     contenu = {"schema": "hypersmart.coffre_derives.v1", "genere_ms": int(time.time() * 1000),
+               "statut": statut, "incomplets": list(incomplets),
                "regle": "Données dérivées et reconstructibles depuis le coffre, déposées par le Certificateur seul "
                         "(étape 3ter) ; le labo les lit, il n'y écrit jamais. Origine EXTERNE jamais mélangée à ALINA.",
                "tiroirs": tiroirs}
     _ecrire_json(racine / INDEX, contenu)
     return contenu
+
+
+def _trouver_incomplets(resultat: Any, chemin: str = "") -> list[dict[str, str]]:
+    """Détecte les échecs et reports imbriqués sans confondre compteur de progrès et couverture complète."""
+    trouves: list[dict[str, str]] = []
+    if isinstance(resultat, dict):
+        arret = resultat.get("arret")
+        if arret:
+            trouves.append({"etape": chemin or "producteur", "raison": str(arret)})
+        statut = resultat.get("statut")
+        if statut is not None and str(statut).upper() not in {"TERMINE", "OK", "COMPLET"}:
+            trouves.append({"etape": chemin or "producteur", "raison": f"statut producteur {statut}"})
+        if "shards" in resultat:
+            try:
+                visites = int(resultat.get("nouveaux", 0)) + int(resultat.get("deja_faits", 0))
+                attendus = int(resultat["shards"])
+            except (TypeError, ValueError):
+                trouves.append({"etape": chemin or "producteur", "raison": "compteurs de shards invalides"})
+            else:
+                if visites < attendus:
+                    trouves.append({"etape": chemin or "producteur",
+                                    "raison": f"sorties certifiées {visites}/{attendus}"})
+        for cle, valeur in resultat.items():
+            if isinstance(valeur, (dict, list, tuple)):
+                trouves.extend(_trouver_incomplets(valeur, f"{chemin}.{cle}" if chemin else str(cle)))
+            elif isinstance(valeur, str) and any(m in valeur.casefold() for m in ("échec", "echec", "erreur", "budget atteint", "au passage suivant")):
+                trouves.append({"etape": f"{chemin}.{cle}" if chemin else str(cle), "raison": valeur})
+    elif isinstance(resultat, (list, tuple)):
+        for indice, valeur in enumerate(resultat):
+            trouves.extend(_trouver_incomplets(valeur, f"{chemin}[{indice}]"))
+    elif isinstance(resultat, str) and any(m in resultat.casefold() for m in ("échec", "echec", "erreur", "budget atteint", "au passage suivant")):
+        trouves.append({"etape": chemin or "producteur", "raison": resultat})
+    return trouves
 
 
 def producteurs_du_certificateur(budget_fin: float) -> list[tuple[str, Callable[[Path, Callable[[str], None]], Any]]]:
@@ -178,22 +216,35 @@ def deposer(racine: Path, *, producteurs: Sequence[tuple[str, Callable[[Path, Ca
         dire(f"[VERROU] {explication}")
         return {"statut": "VERROU_PRIS", "explication": explication}
     debut = time.monotonic()
-    bilan: dict[str, Any] = {"statut": "TERMINE", "etapes": {}}
+    incomplets: list[dict[str, str]] = []
+    bilan: dict[str, Any] = {"statut": "EN_COURS", "etapes": {}, "incomplets": incomplets}
     try:
+        ecrire_l_index(racine, statut="EN_COURS", incomplets=[{"etape": "certificateur", "raison": "passe en cours"}])
         bilan["adoption"] = adopter_les_anciens(racine, dire=dire)
+        if bilan["adoption"].get("laisses"):
+            incomplets.append({"etape": "adoption", "raison": "anciens dérivés non adoptés : conflit de destination"})
         for nom, faire in (producteurs if producteurs is not None else producteurs_du_certificateur(debut + budget_s)):
             if time.monotonic() - debut > budget_s:
                 bilan["statut"] = "BUDGET_ATTEINT"
                 bilan["etapes"][nom] = "au passage suivant"
+                incomplets.append({"etape": nom, "raison": "budget atteint avant exécution"})
                 continue
             dire(f"-- {nom}")
             try:
                 bilan["etapes"][nom] = faire(racine, dire)
             except Exception as erreur:  # noqa: BLE001 - un producteur en échec n'empêche pas les autres
                 bilan["etapes"][nom] = f"ÉCHEC {type(erreur).__name__}: {erreur}"
+                incomplets.append({"etape": nom, "raison": bilan["etapes"][nom]})
                 dire(f"   [AVERTISSEMENT] {nom} : {type(erreur).__name__} — repris au passage suivant")
+        for nom, resultat in bilan["etapes"].items():
+            incomplets.extend(_trouver_incomplets(resultat, nom))
+        uniques = {(item["etape"], item["raison"]): item for item in incomplets}
+        incomplets = list(uniques.values())
+        bilan["statut"] = "INCOMPLET" if incomplets else "TERMINE"
+        bilan["incomplets"] = incomplets
+        index = ecrire_l_index(racine, statut=bilan["statut"], incomplets=incomplets)
         bilan["index"] = {nom: {"fichiers": t["fichiers"], "octets": t["octets"]}
-                          for nom, t in ecrire_l_index(racine)["tiroirs"].items()}
+                          for nom, t in index["tiroirs"].items()}
         bilan["duree_s"] = round(time.monotonic() - debut, 1)
     finally:
         verrou_pid.rendre(racine / VERROU)
@@ -218,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     budget_s = JUSQU_AU_BOUT_S if args.jusqu_au_bout else args.budget_s
     bilan = deposer(Path(args.root), budget_s=budget_s, dire=lambda t: print(t, flush=True))
     print(f"Données dérivées : {bilan['statut']}" + (f" en {bilan.get('duree_s')} s" if bilan.get("duree_s") else ""), flush=True)
-    return 2 if bilan["statut"] == "VERROU_PRIS" else 0
+    return 0 if bilan["statut"] == "TERMINE" else 2
 
 
 if __name__ == "__main__":

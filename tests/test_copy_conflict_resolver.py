@@ -65,3 +65,53 @@ def test_native_symbols_that_differ_by_case_are_never_merged():
 
     assert {decision.coin for decision, _ in grouped} == {"kPEPE", "KPEPE"}
     assert all(decision.decision == "FOLLOW" for decision, _ in grouped)
+
+
+def test_close_and_reduce_actions_cannot_become_open_votes():
+    for action in ("CLOSE_LONG", "CLOSE_SHORT", "REDUCE_ONLY_BUY", "REVERSE_TO_LONG"):
+        decision = resolve_copy_conflict([
+            LeaderVote(wallet="0x1", coin="HYPE", side=action),
+            LeaderVote(wallet="0x2", coin="HYPE", side="LONG"),
+        ])
+        assert decision.decision == "NO_TRADE"
+        assert decision.winning_side is None
+        assert any(reason.startswith("INVALID_LEADER_VOTE:") for reason in decision.reasons)
+
+
+def test_dictionary_weight_distinguishes_absent_null_and_zero():
+    absent = resolve_copy_conflict([{"wallet": "0x1", "coin": "HYPE", "side": "BUY"}])
+    explicit_null = resolve_copy_conflict([{
+        "wallet": "0x1", "coin": "HYPE", "side": "BUY", "score": None,
+    }])
+    explicit_zero = resolve_copy_conflict([{
+        "wallet": "0x1", "coin": "HYPE", "side": "BUY", "score": 0,
+    }])
+
+    assert absent.decision == "FOLLOW" and absent.long_score == 1.0
+    assert explicit_null.decision == "NO_TRADE" and explicit_null.long_score == 0.0
+    assert explicit_zero.decision == "NO_TRADE" and explicit_zero.long_score == 0.0
+
+
+def test_non_finite_weights_and_overflow_fail_closed():
+    for score in (float("nan"), float("inf"), float("-inf")):
+        decision = resolve_copy_conflict([{
+            "wallet": "0x1", "coin": "HYPE", "side": "LONG", "score": score,
+        }])
+        assert decision.decision == "NO_TRADE"
+        assert "WEIGHT_INVALID" in decision.reasons[0]
+
+    overflow = resolve_copy_conflict([
+        LeaderVote(wallet="0x1", coin="HYPE", side="LONG", score=1e308),
+        LeaderVote(wallet="0x2", coin="HYPE", side="LONG", score=1e308),
+    ])
+    assert overflow.decision == "NO_TRADE"
+    assert overflow.reasons == ("NON_FINITE_VOTE_AGGREGATE",)
+
+
+def test_invalid_majority_threshold_fails_closed():
+    for ratio in (float("nan"), float("inf"), 0.5, True):
+        decision = resolve_copy_conflict([
+            LeaderVote(wallet="0x1", coin="HYPE", side="LONG"),
+        ], min_majority_ratio=ratio)
+        assert decision.decision == "NO_TRADE"
+        assert decision.reasons == ("INVALID_MIN_MAJORITY_RATIO",)

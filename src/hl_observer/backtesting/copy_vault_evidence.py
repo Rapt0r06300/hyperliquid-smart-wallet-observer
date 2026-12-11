@@ -483,7 +483,9 @@ def temporal_evidence(evaluation: Mapping[str, Any]) -> dict[str, Any]:
     def proof_segment(summary: Mapping[str, Any], *, count: int) -> dict[str, Any]:
         return {key: summary.get(key) for key in (
             "gross_pnl_usd", "fees_usd", "spread_cost_usd", "slippage_cost_usd",
-            "latency_cost_usd", "net_pnl_usd", "net_pnl_usd_exact_decimal",
+            "latency_cost_usd", "funding_pnl_usd", "funding_pnl_usd_exact_decimal",
+            "net_after_carry_usd", "net_after_carry_usd_exact_decimal",
+            "funding_reconciliation_ok", "net_pnl_usd", "net_pnl_usd_exact_decimal",
             "trade_ids_count", "trade_ids_sha256",
             "duplicate_trade_ids",
         )} | {"sample_count": count, "liquidatable_net": summary.get("LIQUIDATABLE_NET") is True}

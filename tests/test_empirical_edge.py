@@ -28,8 +28,10 @@ import pytest
 from hl_observer.edge.empirical_edge import (
     MIN_ECHANTILLON,
     REFUS_CALIBRATION_ABSENTE,
+    REFUS_CALIBRATION_INVALIDE,
     REFUS_ECHANTILLON_TROP_PETIT,
     REFUS_NON_EMPIRIQUE,
+    EmpiricalEdge,
     edge_from_calibration,
     empirical_edge_refusal,
     load_calibration,
@@ -136,6 +138,46 @@ def test_the_old_proxy_is_only_reachable_by_an_explicit_flag(monkeypatch, tmp_pa
 
 def test_a_missing_edge_object_is_refused():
     assert empirical_edge_refusal(None) == REFUS_NON_EMPIRIQUE
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("value_bps", float("nan")),
+    ("value_bps", float("inf")),
+    ("value_bps", float("-inf")),
+    ("value_bps", True),
+    ("sample_size", MIN_ECHANTILLON - 1),
+    ("sample_size", True),
+    ("horizon_ms", 60_000),
+    ("source", ""),
+    ("measured_at", ""),
+])
+def test_corrupt_in_memory_empirical_edge_is_refused_at_consumption(monkeypatch, field, value):
+    from dataclasses import replace
+
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "1")
+    edge = EmpiricalEdge(
+        value_bps=12.0,
+        is_empirical=True,
+        source="OOS_TEST_MEASUREMENT",
+        sample_size=MIN_ECHANTILLON,
+        horizon_ms=30_000,
+        measured_at="2026-12-10T00:00:00Z",
+        note="test only",
+    )
+    assert empirical_edge_refusal(replace(edge, **{field: value})) == REFUS_CALIBRATION_INVALIDE
+
+
+def test_ab_switch_never_bypasses_non_finite_empirical_value(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    edge = EmpiricalEdge(
+        value_bps=float("nan"),
+        is_empirical=True,
+        source="OOS_TEST_MEASUREMENT",
+        sample_size=MIN_ECHANTILLON,
+        horizon_ms=30_000,
+        measured_at="2026-12-10T00:00:00Z",
+    )
+    assert empirical_edge_refusal(edge) == REFUS_CALIBRATION_INVALIDE
 
 
 # --------------------------------------------------------- robustesse

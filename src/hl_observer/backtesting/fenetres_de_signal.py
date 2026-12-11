@@ -141,3 +141,21 @@ def ranger(
         horloges.setdefault(coin, array.array("q")).append(int(ts_ms))
     else:
         by_coin.setdefault(coin, []).append(dict(row) if not isinstance(row, dict) else row)
+
+
+def bloquants_de_rejouabilite(
+    aucune_ligne: bool, lignes_rejetees: bool, non_causales: int,
+    preuve_sure_incomplete: bool, l2_incompletes: int,
+) -> list[str]:
+    """Motifs qui empechent un rejeu de qualite preuve, dans l'ordre historique.
+
+    10/12/2026 : sorti tel quel de ``load_observed_books`` (le fichier depassait 800 lignes).
+    """
+    motifs = (
+        (aucune_ligne, "NO_OBSERVED_BOOK_ROWS"),
+        (lignes_rejetees, "INVALID_OR_REJECTED_ROWS"),
+        (non_causales, "NON_CAUSAL_BOOK_ROWS"),
+        (preuve_sure_incomplete, "SAFE_MANIFEST_L2_EVIDENCE_INCOMPLETE"),
+        (l2_incompletes, "CAUSAL_L2_LEVELS_INCOMPLETE"),
+    )
+    return [motif for condition, motif in motifs if condition]

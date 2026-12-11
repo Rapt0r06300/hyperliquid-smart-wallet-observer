@@ -85,6 +85,9 @@ def test_le_carry_est_la_seule_loi_CONFIRMEE():
     ("classer les essais par dollars par jour pour choisir les suivants", "note_d_un_essai_par_trade"),
     ("optimiser les vingt réglages du moteur pour trouver un gain", "reglages_du_moteur_et_resultat_par_trade"),
     ("vendre les contrats d'actions au funding le plus élevé et acheter ceux au funding le plus bas", "funding_en_coupe_contrats_d_actions"),
+    ("suivre l'élan quotidien des contrats d'actions sur 20 jours", "elan_et_tendance_quotidiens_frais_reduits"),
+    ("acheter les perdants de la veille et vendre les gagnants de la veille", "retour_a_la_moyenne_quotidien_frais_reduits"),
+    ("réagir à la minute à un pic de volume ou à un déséquilibre en prenant le prix d'en face", "banc_minute_le_cout_decide"),
 ])
 def test_une_idee_deja_mesuree_retrouve_sa_loi(idee, cle_attendue):
     assert cle_attendue in [l.cle for l in chercher(idee)]

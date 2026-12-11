@@ -6,7 +6,6 @@ changed here.
 """
 from __future__ import annotations
 
-import array
 import json
 import math
 from collections import Counter
@@ -36,6 +35,7 @@ from hl_observer.backtesting.copy_vault_protocol import (
     INSTRUMENT_IDENTITY_SCHEMA,
     canonical_copy_vault_coin,
 )
+from hl_observer.backtesting.copy_vault_signal_alignment import AvailabilityClocks
 from hl_observer.collection import copy_vault_gap_windows as GAPS
 from hl_observer.collection import copy_vault_reference_binding as LIAISON
 
@@ -49,6 +49,7 @@ CHECKPOINT_STATE_RELPATH = "runtime/data/copy_vault_checkpoint_tail_state.json"
 # Outils purs de `fenetres_de_signal.py`, RE-EXPORTES ici (F401 attendu, pas un oubli).
 from hl_observer.backtesting.fenetres_de_signal import (  # noqa: E402
     MARGE_FENETRE_SIGNAL_MS,  # noqa: F401
+    bloquants_de_rejouabilite,
     bornes_ou_rien,
     dans_les_fenetres,
     fenetres_normalisees,  # noqa: F401
@@ -185,7 +186,10 @@ def load_observed_books(
     _lire_ligne_source = LIAISON.LecteurBorne(resolved_root)
     wanted = {canonical_copy_vault_coin(coin) for coin in coins} if coins is not None else None
     by_coin: dict[str, list[dict[str, Any]]] = {}
-    horloges: dict[str, array.array] = {}
+    horloges = (
+        AvailabilityClocks(basis="RECEIVED_OR_OBSERVED_AT_MS")
+        if horloges_seulement else {}
+    )
     invalid = 0
     future_rows_rejected = 0
     past_rows_rejected = 0
@@ -271,6 +275,10 @@ def load_observed_books(
         row = {
             "coin": coin,
             "ts_ms": ts_ms,
+            "availability_ts_ms": ts_ms,
+            "availability_time_basis": (
+                "RECEIVED_AT_MS" if causal_observation else "COLLECTION_OBSERVED_AT_MS"
+            ),
             "bid": bid,
             "ask": ask,
             "capacity_usd": capacity_usd,
@@ -717,20 +725,15 @@ def load_observed_books(
         safe_causaux_vus if horloges_seulement
         else sum(predicats_de_rejouabilite(row)[1] for row in all_rows)
     )
-    replay_grade_blockers: list[str] = []
-    if aucune_ligne:
-        replay_grade_blockers.append("NO_OBSERVED_BOOK_ROWS")
-    if invalid or sum(l2_rejection_reasons.values()):
-        replay_grade_blockers.append("INVALID_OR_REJECTED_ROWS")
-    if non_causal_rows:
-        replay_grade_blockers.append("NON_CAUSAL_BOOK_ROWS")
-    if safe_causal_rows != valid:
-        replay_grade_blockers.append("SAFE_MANIFEST_L2_EVIDENCE_INCOMPLETE")
-    if incomplete_causal_l2_rows:
-        replay_grade_blockers.append("CAUSAL_L2_LEVELS_INCOMPLETE")
+    replay_grade_blockers = bloquants_de_rejouabilite(
+        aucune_ligne, bool(invalid or sum(l2_rejection_reasons.values())), non_causal_rows,
+        safe_causal_rows != valid, incomplete_causal_l2_rows)
     replay_grade_ready = not replay_grade_blockers
     return (horloges if horloges_seulement else by_coin), {
         "horloges_seulement": bool(horloges_seulement),
+        "availability_clock_schema_version": "hypersmart.copy_vault_availability_clock.v1",
+        "availability_clock_verified": True,
+        "availability_clock_basis": "RECEIVED_OR_OBSERVED_AT_MS",
         "sources": [relative_path, causal_relative_path, bbo_relative_path],
         "exists": path.is_file() or causal_path.is_file() or bbo_path.is_file(),
         "rows_read": rows_read,
@@ -774,9 +777,7 @@ def load_observed_books(
         "checkpoint_protocol_mismatches_rejected": checkpoint_protocol_mismatches,
         "coins": len(by_coin),
         "source_counts": source_counts,
-        "causal_forward_rows": (
-            source_counts["causal_ws"] + source_counts["causal_info_checkpoint"]
-        ),
+        "causal_forward_rows": source_counts["causal_ws"] + source_counts["causal_info_checkpoint"],
         "non_causal_rows": non_causal_rows,
         "safe_causal_rows": safe_causal_rows,
         "replay_grade_ready": replay_grade_ready,
@@ -790,9 +791,6 @@ def load_observed_books(
 
 
 __all__ = [
-    "CHECKPOINT_COLLECTOR_PROTOCOL",
-    "MAX_TARGET_LAG_MS",
-    "load_observed_books",
-    "validate_complete_causal_l2",
-    "future_book_access_receipt",
+    "CHECKPOINT_COLLECTOR_PROTOCOL", "MAX_TARGET_LAG_MS", "load_observed_books",
+    "validate_complete_causal_l2", "future_book_access_receipt",
 ]

@@ -78,12 +78,90 @@ def test_seule_une_preuve_robuste_deverrouille_la_whitelist(tmp_path):
             "ts_ms": (20_000 + day) * 86_400_000,
             "regime": "TREND" if day % 2 else "RANGE",
             "metaorder_id": "meta-%d" % day,
+            "causal_reference_proven": True,
+            "mark_at_fill_causal": True,
+            "event_identity_available": True,
+            "reception_timestamp_available": True,
+            "executable_reference": True,
+            "scope": "CAUSAL_EXECUTABLE_FORWARD",
         })
     result = m.construire_whitelist(tmp_path, fills=rows)
     assert result["survivent_net_simple"] == 1
     assert result["survivent_net"] == 1
     assert result["gardes"][0]["adresse"] == "0xrobuste"
     assert result["details"][0]["lcb_net_bps"] > 0
+    assert result["details"][0]["economic_status"] == "UNMEASURABLE"
+    assert result["details"][0]["net_pnl_bps"] == "UNMEASURABLE"
+    assert result["details"][0]["fee_floor_proxy_bps"] == 21.0
+
+
+def test_proxy_positif_sans_preuve_causale_ne_devient_pas_garde(tmp_path):
+    import importlib.util as _u
+    from pathlib import Path as _P
+
+    racine = _P(__file__).resolve().parents[1]
+    spec = _u.spec_from_file_location("wl_proxy", racine / "tools" / "ecrire_copy_whitelist.py")
+    m = _u.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    rows = []
+    for day in range(20):
+        rows.append({
+            "adresse": "0xproxy", "coin": "BTC", "side": "B",
+            "mid_at_fill": 100.0, "mid_forward": 100.30,
+            "ts_ms": (20_000 + day) * 86_400_000,
+            "regime": "TREND" if day % 2 else "RANGE",
+            "metaorder_id": "proxy-%d" % day,
+            "scope": "RETROSPECTIVE_DIAGNOSTIC_ONLY",
+            "causal_reference_proven": False,
+            "event_identity_available": False,
+            "reception_timestamp_available": False,
+            "executable_reference": False,
+        })
+
+    result = m.construire_whitelist(tmp_path, fills=rows)
+
+    assert result["gardes"] == []
+    assert result["survivent_proxy_simple"] == 1
+    detail = result["details"][0]
+    assert detail["fee_floor_proxy_bps"] == 21.0
+    assert detail["net_pnl_bps"] == "UNMEASURABLE"
+    assert detail["economic_status"] == "UNMEASURABLE"
+    assert detail["preuve_causale_complete"] is False
+
+
+def test_echec_reconstruction_nutilise_pas_un_forward_perime(tmp_path, monkeypatch):
+    import importlib.util as _u
+    import json
+    from pathlib import Path as _P
+
+    racine = _P(__file__).resolve().parents[1]
+    spec = _u.spec_from_file_location("wl_stale", racine / "tools" / "ecrire_copy_whitelist.py")
+    m = _u.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    forward = tmp_path / m.FILLS_DEFAUT
+    forward.parent.mkdir(parents=True, exist_ok=True)
+    forward.write_text(json.dumps({
+        "adresse": "0xstale", "coin": "BTC", "side": "B", "ts_ms": 1_700_000_000_000,
+        "mid_at_fill": 100.0, "mid_forward": 101.0,
+        "causal_reference_proven": True, "mark_at_fill_causal": True,
+        "event_identity_available": True, "reception_timestamp_available": True,
+        "executable_reference": True, "scope": "CAUSAL_EXECUTABLE_FORWARD",
+    }) + "\n", encoding="utf-8")
+    monkeypatch.setattr(m, "construire_fills_forward", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("test")))
+
+    output = m.ecrire(tmp_path)
+    result = json.loads(output.read_text(encoding="utf-8"))
+
+    assert result["gardes"] == []
+    assert result["details"] == []
+    assert result["economic_status"] == "UNMEASURABLE"
+    assert result["generation_status"] == "FAILED_CLOSED"
+    assert result["generation_error"] == "FORWARD_RECONSTRUCTION_FAILED"
+    from hl_observer.signals.porte_copy_whitelist import MOTIF_VIDE, charger_whitelist
+
+    loaded = charger_whitelist(tmp_path, now=result["genere_ts"])
+    assert loaded["adresses"] == frozenset()
+    assert loaded["motif_indispo"] == MOTIF_VIDE
 
 
 def test_des_markouts_30_minutes_qui_se_chevauchent_ne_sont_pas_independants(tmp_path):

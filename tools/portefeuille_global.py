@@ -246,6 +246,11 @@ class PortefeuilleGlobal:
             or not math.isclose(quantite_ajoutee * float(prix), float(notional), rel_tol=1e-8, abs_tol=1e-8)
         ):
             return {"refus": "FILL_QUANTITY_INCOHERENT"}
+        plafond_coin = self.capital_initial * self.max_expo_coin_frac
+        if not math.isfinite(plafond_coin) or plafond_coin < 0.0:
+            return {"refus": "LIMITE_CONCENTRATION_CONFIG_INVALIDE"}
+        if self.exposition_coin(p["coin"]) + abs(float(notional)) > plafond_coin + 1e-9:
+            return {"refus": "LIMITE_CONCENTRATION_COIN", "coin": p["coin"]}
         marge = self._marge(notional); cout = _cost_usd(notional, couts)
         if marge + cout > self.cash + 1e-9:
             return {"refus": "CAPITAL_INSUFFISANT"}

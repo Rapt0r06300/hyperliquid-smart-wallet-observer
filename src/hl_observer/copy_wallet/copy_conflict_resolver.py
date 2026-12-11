@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from collections import defaultdict
 from typing import Iterable
@@ -32,17 +33,34 @@ class CopyConflictDecision:
     reasons: tuple[str, ...]
 
 
+_SIDE_BUCKETS = {
+    "LONG": "LONG",
+    "BUY": "LONG",
+    "OPEN_LONG": "LONG",
+    "SHORT": "SHORT",
+    "SELL": "SHORT",
+    "OPEN_SHORT": "SHORT",
+}
+
+
 def _side_bucket(side: str) -> str:
-    side_u = str(side).upper()
-    if any(word in side_u for word in LONG_WORDS):
-        return "LONG"
-    if any(word in side_u for word in SHORT_WORDS):
-        return "SHORT"
-    return "UNKNOWN"
+    """Map only explicit open directions; close/reduce labels are never open signals."""
+    if not isinstance(side, str):
+        return "UNKNOWN"
+    return _SIDE_BUCKETS.get(side.strip().upper(), "UNKNOWN")
 
 
 def resolve_copy_conflict(votes: Iterable[LeaderVote | dict[str, object]], *, min_majority_ratio: float = 1.35) -> CopyConflictDecision:
-    rows = _normalise_votes(votes)
+    try:
+        majority_ratio = float(min_majority_ratio)
+    except (TypeError, ValueError, OverflowError):
+        majority_ratio = math.nan
+    if isinstance(min_majority_ratio, bool) or not math.isfinite(majority_ratio) or majority_ratio < 1.0:
+        return _refusal("INVALID_MIN_MAJORITY_RATIO")
+
+    rows, invalid = _normalise_votes(votes)
+    if invalid:
+        return _refusal("INVALID_LEADER_VOTE:" + ",".join(sorted(set(invalid))))
     coins = {vote.coin for vote in rows if vote.coin}
     if len(coins) > 1:
         return CopyConflictDecision(
@@ -54,13 +72,20 @@ def resolve_copy_conflict(votes: Iterable[LeaderVote | dict[str, object]], *, mi
             reasons=("MIXED_COIN_VOTES_REQUIRE_GROUPING",),
         )
     coin = rows[0].coin if rows else ""
-    long_score = sum(max(v.score, 0.0) for v in rows if _side_bucket(v.side) == "LONG")
-    short_score = sum(max(v.score, 0.0) for v in rows if _side_bucket(v.side) == "SHORT")
+    try:
+        long_score = math.fsum(v.score for v in rows if _side_bucket(v.side) == "LONG")
+        short_score = math.fsum(v.score for v in rows if _side_bucket(v.side) == "SHORT")
+    except (OverflowError, ValueError):
+        return _refusal("NON_FINITE_VOTE_AGGREGATE", coin=coin)
+    if not math.isfinite(long_score) or not math.isfinite(short_score):
+        return _refusal("NON_FINITE_VOTE_AGGREGATE", coin=coin)
     if long_score <= 0 and short_score <= 0:
         return CopyConflictDecision(coin=coin, decision="NO_TRADE", winning_side=None, long_score=0.0, short_score=0.0, reasons=("NO_DIRECTIONAL_VOTES",))
     if long_score > 0 and short_score > 0:
-        ratio = max(long_score, short_score) / max(min(long_score, short_score), 1e-9)
-        if ratio < float(min_majority_ratio):
+        larger, smaller = max(long_score, short_score), min(long_score, short_score)
+        # Equivalent to larger / smaller < majority_ratio without overflow when the
+        # minority score is extremely small.
+        if smaller > larger / majority_ratio:
             return CopyConflictDecision(
                 coin=coin,
                 decision="NO_TRADE",
@@ -93,7 +118,10 @@ def resolve_copy_conflicts_by_coin(
     """
 
     grouped: dict[str, list[LeaderVote]] = defaultdict(list)
-    for vote in _normalise_votes(votes):
+    rows, invalid = _normalise_votes(votes)
+    if invalid:
+        return ((_refusal("INVALID_LEADER_VOTE:" + ",".join(sorted(set(invalid)))), ()),)
+    for vote in rows:
         if vote.coin:
             grouped[vote.coin].append(vote)
     return tuple(
@@ -105,30 +133,86 @@ def resolve_copy_conflicts_by_coin(
     )
 
 
-def _normalise_votes(votes: Iterable[LeaderVote | dict[str, object]]) -> list[LeaderVote]:
+def _refusal(reason: str, *, coin: str = "") -> CopyConflictDecision:
+    return CopyConflictDecision(
+        coin=coin,
+        decision="NO_TRADE",
+        winning_side=None,
+        long_score=0.0,
+        short_score=0.0,
+        reasons=(reason,),
+    )
+
+
+def _score(value: object, *, missing: bool = False) -> float | None:
+    """Missing dict score keeps the legacy unit weight; explicit null/zero means zero."""
+    if missing:
+        return 1.0
+    if value is None:
+        return 0.0
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(result) or result < 0.0:
+        return None
+    return result
+
+
+def _normalise_votes(
+    votes: Iterable[LeaderVote | dict[str, object]],
+) -> tuple[list[LeaderVote], list[str]]:
     rows: list[LeaderVote] = []
+    invalid: list[str] = []
     for vote in votes:
         if isinstance(vote, LeaderVote):
-            rows.append(
-                LeaderVote(
-                    wallet=str(vote.wallet or ""),
-                    coin=preserve_native_instrument_symbol(vote.coin),
-                    side=str(vote.side or ""),
-                    score=float(vote.score or 0.0),
-                    observed_at_ms=int(vote.observed_at_ms or 0),
-                )
-            )
+            wallet = str(vote.wallet or "").strip()
+            coin = preserve_native_instrument_symbol(vote.coin)
+            side = str(vote.side or "").strip()
+            score = _score(vote.score)
+            if not wallet or not coin or _side_bucket(side) == "UNKNOWN":
+                invalid.append("IDENTITY_OR_OPEN_SIDE_INVALID")
+                continue
+            if score is None:
+                invalid.append("WEIGHT_INVALID")
+                continue
+            try:
+                observed_at_ms = int(vote.observed_at_ms or 0)
+            except (TypeError, ValueError, OverflowError):
+                invalid.append("OBSERVATION_TIME_INVALID")
+                continue
+            rows.append(LeaderVote(wallet, coin, side, score, observed_at_ms))
+            continue
+        if not isinstance(vote, dict):
+            invalid.append("ROW_TYPE_INVALID")
+            continue
+        wallet = str(vote.get("wallet") or "").strip()
+        coin = preserve_native_instrument_symbol(vote.get("coin"))
+        side = str(vote.get("side") or vote.get("action") or "").strip()
+        score = _score(vote.get("score"), missing="score" not in vote)
+        if not wallet or not coin or _side_bucket(side) == "UNKNOWN":
+            invalid.append("IDENTITY_OR_OPEN_SIDE_INVALID")
+            continue
+        if score is None:
+            invalid.append("WEIGHT_INVALID")
+            continue
+        try:
+            observed_at_ms = int(vote.get("observed_at_ms") or 0)
+        except (TypeError, ValueError, OverflowError):
+            invalid.append("OBSERVATION_TIME_INVALID")
             continue
         rows.append(
             LeaderVote(
-                wallet=str(vote.get("wallet") or ""),
-                coin=preserve_native_instrument_symbol(vote.get("coin")),
-                side=str(vote.get("side") or vote.get("action") or ""),
-                score=float(vote.get("score") or 1.0),
-                observed_at_ms=int(vote.get("observed_at_ms") or 0),
+                wallet=wallet,
+                coin=coin,
+                side=side,
+                score=score,
+                observed_at_ms=observed_at_ms,
             )
         )
-    return rows
+    return rows, invalid
 
 
 __all__ = [

@@ -7,6 +7,9 @@ from fractions import Fraction
 from functools import lru_cache
 
 LCB_DECIMAL_PRECISION = 80
+# 10/12/2026 : défini ici pour que train_statistics et train_realized_drawdown partagent UNE valeur
+# sans import circulaire (train_statistics le ré-exporte, inchangé).
+SCHEMA_VERSION = "hypersmart.train_selection_statistics.v3"
 NORMAL_TAIL_COEFFICIENT_UPPER_BOUND = Decimal("0.41")
 NORMAL_CRITICAL_Z_SEARCH_UPPER_BOUND = Decimal("40")
 

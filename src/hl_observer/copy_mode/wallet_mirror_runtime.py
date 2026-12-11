@@ -7,9 +7,9 @@ then a risk/sizing layer may convert them to ``PaperIntent`` objects.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
-from typing import Iterable
 
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 from hl_observer.position_lifecycle.reconstructor import LifecycleAction
@@ -35,6 +35,7 @@ class MirrorCandidate:
     source_fill_refs: tuple[str, ...] = field(default_factory=tuple)
     confidence: float = 0.0
     reason_codes: tuple[str, ...] = field(default_factory=tuple)
+    max_signal_age_ms: int = 3_000
 
     @property
     def is_entry(self) -> bool:
@@ -100,8 +101,9 @@ def mirror_candidate_from_delta(
     if delta.leader_event_time_ms is None:
         reasons.append("LEADER_TIME_MISSING")
     else:
-        age_ms = max(0, int(observed_time_ms) - int(delta.leader_event_time_ms))
-        if age_ms > cfg.max_signal_age_ms:
+        if int(delta.leader_event_time_ms) > int(observed_time_ms):
+            reasons.append("MIRROR_SIGNAL_AFTER_OBSERVATION")
+        elif int(observed_time_ms) - int(delta.leader_event_time_ms) > int(cfg.max_signal_age_ms):
             reasons.append("MIRROR_SIGNAL_TOO_OLD")
     if float(leader_price or 0.0) <= 0:
         reasons.append("LEADER_PRICE_INVALID")
@@ -123,7 +125,15 @@ def mirror_candidate_from_delta(
         fill_refs = (*fill_refs, delta.evidence_ref)
 
     return MirrorCandidate(
-        candidate_id=_candidate_id(delta, leader_price, observed_time_ms, wallet_score, copyability_score, fill_refs),
+        candidate_id=_candidate_id(
+            delta,
+            leader_price,
+            observed_time_ms,
+            wallet_score,
+            copyability_score,
+            fill_refs,
+            int(cfg.max_signal_age_ms),
+        ),
         leader_wallet=delta.wallet.lower(),
         coin=preserve_native_instrument_symbol(delta.coin),
         leader_action=delta.action.value,
@@ -139,6 +149,7 @@ def mirror_candidate_from_delta(
         source_fill_refs=fill_refs,
         confidence=round(float(delta.confidence), 8),
         reason_codes=tuple(dict.fromkeys(reasons)),
+        max_signal_age_ms=int(cfg.max_signal_age_ms),
     )
 
 
@@ -159,6 +170,7 @@ def candidate_to_paper_intent(
         f"copy_ratio={candidate.copy_ratio:.8f}",
         f"wallet_score={candidate.wallet_score:.4f}",
         f"copyability_score={candidate.copyability_score:.4f}",
+        f"max_signal_age_ms={candidate.max_signal_age_ms}",
         f"candidate_id={candidate.candidate_id}",
         "strategy_kind=" + StrategyKind.COPY_FOLLOW.value,
     )
@@ -203,6 +215,7 @@ def _candidate_id(
     wallet_score: float,
     copyability_score: float,
     source_fill_refs: tuple[str, ...],
+    max_signal_age_ms: int,
 ) -> str:
     blob = "|".join(
         str(part)
@@ -217,6 +230,7 @@ def _candidate_id(
             wallet_score,
             copyability_score,
             ",".join(source_fill_refs),
+            max_signal_age_ms,
         )
     )
     return "mirror:" + sha256(blob.encode("utf-8")).hexdigest()[:32]

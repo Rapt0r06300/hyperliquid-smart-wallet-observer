@@ -69,7 +69,16 @@ def charger_forward(path: str, adresse: str | None = None) -> list[dict[str, Any
 def markout_bps(rec: Mapping[str, Any]) -> float | None:
     """Markout copyable signé (mid à l'action → mid forward), en bps. `None` si non calculable."""
     m0, m1 = rec.get("mid_at_fill"), rec.get("mid_forward")
-    if not (isinstance(m0, (int, float)) and isinstance(m1, (int, float)) and m0 > 0):
+    if (
+        isinstance(m0, bool) or isinstance(m1, bool)
+        or not isinstance(m0, (int, float)) or not isinstance(m1, (int, float))
+    ):
+        return None
+    try:
+        m0, m1 = float(m0), float(m1)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(m0) or not math.isfinite(m1) or m0 <= 0.0 or m1 <= 0.0:
         return None
     side = str(rec.get("side") or "").strip().upper()
     if side in {"BUY", "LONG", "B"}:
@@ -78,7 +87,8 @@ def markout_bps(rec: Mapping[str, Any]) -> float | None:
         sens = -1.0
     else:
         return None
-    return sens * (m1 / m0 - 1.0) * 1e4
+    result = sens * ((m1 - m0) / m0) * 1e4
+    return result if math.isfinite(result) else None
 
 
 def _episodes(recs: Sequence[Mapping[str, Any]], *, cout_bps: float,
@@ -93,7 +103,13 @@ def _episodes(recs: Sequence[Mapping[str, Any]], *, cout_bps: float,
         c = float((cout_par_coin or {}).get(coin, cout_bps))
         episode = {
             "wallet": str(r.get("adresse")), "coin": coin, "ts_ms": r.get("ts_ms"),
-            "gross_bps": round(g, 4), "net_bps": round(g - c, 4), "cout_bps": c,
+            "gross_bps": round(g, 4),
+            "fee_floor_proxy_bps": round(g - c, 4),
+            # Compatibilité avec scoring_robuste : ce champ historique reste un proxy,
+            # jamais un PnL net complet ni une preuve d'exécution.
+            "net_bps": round(g - c, 4),
+            "cout_bps": c,
+            "cout_model": "FLAT_TAKER_FEE_FLOOR_ONLY",
         }
         # La robustesse dépend de ces dimensions. Les perdre ici rendrait chaque régime
         # invisible et empêcherait aussi la déduplication des métaordres/TWAP connus.
@@ -116,7 +132,7 @@ def evaluer_wallet(recs: Sequence[Mapping[str, Any]], *, adresse: str = "?",
 
     core = critere_core(eps)                                  # votes, jours, regimes, coins, LCB, concentration
     agg_g = agreger_en_grappes(eps, cle_valeur="gross_bps")   # votes gross indépendants
-    agg_n = agreger_en_grappes(eps, cle_valeur="net_bps")     # votes net indépendants
+    agg_n = agreger_en_grappes(eps, cle_valeur="fee_floor_proxy_bps")
     votes_net = agg_n["votes_bps"]
     net_mean = round(statistics.mean(votes_net), 4) if votes_net else None
     net_med = round(statistics.median(votes_net), 4) if votes_net else None
@@ -146,8 +162,21 @@ def evaluer_wallet(recs: Sequence[Mapping[str, Any]], *, adresse: str = "?",
     return {
         "wallet": adresse,
         "n_raw": len(eps), "n_independent": n_votes, "facteur_replication": agg_n["facteur_replication"],
-        "gross_bps": gross_mean, "cout_bps": cout_bps, "net_bps_mean": net_mean, "net_bps_median": net_med,
-        "lcb_net_bps": lcb_net, "concentration": conc,
+        "gross_bps": gross_mean,
+        "fee_floor_proxy_bps_mean": net_mean,
+        "fee_floor_proxy_bps_median": net_med,
+        "fee_floor_proxy_lcb_bps": lcb_net,
+        "cout_bps": cout_bps,
+        # Alias de lecture historique. Le nom est conservé, sa portée est rendue explicite.
+        "net_bps_mean": net_mean,
+        "net_bps_median": net_med,
+        "lcb_net_bps": lcb_net,
+        "net_bps_semantics": "MID_MARKOUT_MINUS_FLAT_TAKER_FEE_FLOOR_ONLY",
+        "net_bps_is_complete_pnl": False,
+        "net_pnl_bps": UNMEASURABLE,
+        "economic_status": UNMEASURABLE,
+        "verdict_scope": "PROXY_SCREENING_ONLY",
+        "concentration": conc,
         "n_jours": core["n_jours"], "n_regimes_mesures": core["n_regimes"], "n_coins": core["n_coins"],
         "par_coin": par_coin, "raisons_core": core["raisons"],
         "cout_optimiste_si_illiquide": illiquide,
@@ -184,7 +213,7 @@ def classer_population(path: str, *, cout_bps: float = FRAIS_TAKER_ROUNDTRIP_BPS
 
 def temporal_placebo_receipt(*, observed_net_bps: float, placebo_net_bps: float,
                              observed_count: int, placebo_count: int, min_samples: int = 30) -> dict[str, Any]:
-    """Compare the observed copy edge with an activity-matched temporal placebo."""
+    """Compare fee-floor proxies diagnostically; this is not a PnL or proof receipt."""
     values = (observed_net_bps, placebo_net_bps)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) for value in values):
         return {"status": UNMEASURABLE, "reason": "net_markout_missing"}
@@ -195,10 +224,16 @@ def temporal_placebo_receipt(*, observed_net_bps: float, placebo_net_bps: float,
     if observed_count < min_samples or placebo_count < min_samples:
         return {"status": "MORE_DATA", "reason": "placebo_or_observed_sample_insufficient"}
     edge_vs_placebo = float(observed_net_bps) - float(placebo_net_bps)
-    return {"status": "PROVEN", "observed_net_bps": float(observed_net_bps),
-            "placebo_net_bps": float(placebo_net_bps), "edge_vs_placebo_bps": round(edge_vs_placebo, 8),
+    return {"status": "DIAGNOSTIC_ONLY", "observed_net_bps": float(observed_net_bps),
+            "placebo_net_bps": float(placebo_net_bps),
+            "observed_fee_floor_proxy_bps": float(observed_net_bps),
+            "placebo_fee_floor_proxy_bps": float(placebo_net_bps),
+            "net_bps_semantics": "MID_MARKOUT_MINUS_FLAT_TAKER_FEE_FLOOR_ONLY",
+            "net_pnl_bps": UNMEASURABLE, "economic_status": UNMEASURABLE,
+            "edge_vs_placebo_bps": round(edge_vs_placebo, 8),
             "beats_placebo": edge_vs_placebo > 0,
-            "decision": "CANDIDATE" if edge_vs_placebo > 0 else "REJECTED"}
+            "decision": "CANDIDATE_FOR_VALIDATION" if edge_vs_placebo > 0 else "REJECTED",
+            "promotion": "DISABLED", "paper_read_only": True, "real_execution": False}
 
 
 def compare_l2_confirmation_receipt(

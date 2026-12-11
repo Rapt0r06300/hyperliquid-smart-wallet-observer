@@ -1,7 +1,7 @@
 """Garde overshoot live : relie le champion déployé au flux asset_ctx réel.
 
 Garde-fous vérifiés : OFF sans opt-in (ne lit même pas la tape), bloque le coin en
-débordement quand opt-in, causal, fail-open.
+débordement quand opt-in, causal, fail-closed si le contexte n'est pas prouvablement frais.
 """
 from __future__ import annotations
 
@@ -38,7 +38,8 @@ def _ecrire_tape(root, lignes):
     tape = root.joinpath(*G.TAPE_REL)
     tape.parent.mkdir(parents=True, exist_ok=True)
     tape.write_text(
-        "\n".join(json.dumps({"source": "metaAndAssetCtxs", **x}) for x in lignes) + "\n",
+        "\n".join(json.dumps({"source": "metaAndAssetCtxs", "received_at_ms": x["ts_ms"], **x})
+                    for x in lignes) + "\n",
         encoding="utf-8",
     )
 

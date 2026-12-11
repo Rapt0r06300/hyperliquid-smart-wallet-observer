@@ -127,8 +127,97 @@ def test_texte_du_journal_echappe(tmp_path: Path) -> None:
 
 def test_la_page_dit_quand_elle_n_est_plus_mise_a_jour(tmp_path: Path) -> None:
     page = _page(tmp_path)
-    assert f"const GENERE_MS = {MAINTENANT};" in page
-    assert "n'est plus mis à jour" in page
+    assert f"let GENERE_MS = {MAINTENANT};" in page
+    assert "tableau est périmé" in page
+
+
+def test_fraicheur_visible_en_secondes_sans_etiquette_trompeuse() -> None:
+    assert T.il_y_a(0.4) == "il y a 0,4 s"
+    assert T.il_y_a(3.2) == "il y a 3,2 s"
+
+
+def test_actualisation_rapide_preserve_la_position_et_les_sections_ouvertes(tmp_path: Path) -> None:
+    page = _page(tmp_path)
+    assert "const PERIME_S = 5, RECHARGE_S = 1;" in page
+    assert 'fetch("/snapshot?since=" + GENERE_MS + "&ts=" + Date.now(), {cache: "no-store"})' in page
+    assert "const LIVE_POLL_MS = 250;" in page
+    assert 'else if (location.protocol === "file:")' in page
+    assert 'ecrireSession("tableau-scroll"' in page
+    assert "window.scrollTo(position.x, position.y)" in page
+    assert 'lireSession("ouvert-" + d.id)' in page
+
+
+def test_serveur_live_est_boucle_locale_lecture_seule_et_sert_la_derniere_capture(tmp_path: Path) -> None:
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    page = tmp_path / "TABLEAU_DU_LABO.html"
+    page.write_text('<meta name="capture-ms" content="1"><html>capture-one</html>', encoding="utf-8")
+    server, thread, url = T._serveur_local(page)
+    try:
+        assert server.server_address[0] == "127.0.0.1"
+        with urlopen(url, timeout=2) as response:
+            assert response.headers["Cache-Control"].startswith("no-store")
+            assert response.read() == b'<meta name="capture-ms" content="1"><html>capture-one</html>'
+        page.write_text('<meta name="capture-ms" content="2"><html>capture-two</html>', encoding="utf-8")
+        with urlopen(url + "snapshot", timeout=2) as response:
+            assert response.read() == b'<meta name="capture-ms" content="2"><html>capture-two</html>'
+        with urlopen(url + "snapshot?since=2", timeout=2) as response:
+            assert response.status == 204 and response.read() == b""
+        try:
+            urlopen(url + "not-a-route", timeout=2)
+        except HTTPError as exc:
+            assert exc.code == 404
+        else:
+            raise AssertionError("route inattendue exposée")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_arret_du_lanceur_ferme_aussi_le_serveur_local(tmp_path: Path, monkeypatch) -> None:
+    from urllib.error import URLError
+    from urllib.request import urlopen
+
+    ouvertures: list[str] = []
+    monkeypatch.setattr(T, "_deja_ouvert", lambda _lock: None)
+    monkeypatch.setattr(T, "_ouvrir", ouvertures.append)
+
+    def arreter_apres_la_premiere_capture(_echeance: float, _intervalle: float) -> float:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(T, "_attendre_cycle_suivant", arreter_apres_la_premiere_capture)
+    sortie = tmp_path / "runtime" / "TABLEAU_DU_LABO.html"
+    assert T.main([
+        "--racine", str(tmp_path), "--sortie", str(sortie), "--boucle", "1", "--ouvrir",
+    ]) == 0
+    assert len(ouvertures) == 1 and ouvertures[0].startswith("http://127.0.0.1:")
+    try:
+        urlopen(ouvertures[0], timeout=0.5)
+    except URLError:
+        pass
+    else:
+        raise AssertionError("le serveur local reste actif après l'arrêt du lanceur")
+    verrou = json.loads((sortie.parent / "VERROU.json").read_text(encoding="utf-8"))
+    assert verrou["pid"] is None
+
+
+def test_lanceur_du_tableau_demande_un_cycle_rapide() -> None:
+    launcher = (RACINE / "TABLEAU-DU-LABO.cmd").read_text(encoding="utf-8")
+    assert "--boucle 1 --ouvrir" in launcher
+
+
+def test_une_lecture_lente_ne_declenche_pas_de_cycles_de_rattrapage_en_rafale(monkeypatch) -> None:
+    monotonic_values = iter((12.5, 12.5))
+    slept: list[float] = []
+    monkeypatch.setattr(T.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(T.time, "sleep", slept.append)
+
+    next_deadline = T._attendre_cycle_suivant(10.0, 1.0)
+
+    assert next_deadline == 12.5
+    assert slept == [0.0]
 
 
 def test_ecriture_atomique(tmp_path: Path) -> None:

@@ -77,13 +77,22 @@ def composer(**options) -> dict:
 # ------------------------------------------------------------------ lire
 def test_un_essai_est_allege_et_recoit_sa_note_par_trade(tmp_path: Path) -> None:
     journal = tmp_path / "TRIALS.jsonl"
-    lignes = [json.dumps(essai(1, pb=-12.0)), "{illisible", json.dumps(essai(2, trades=5)), json.dumps(["pas un essai"])]
+    lignes = [json.dumps(essai(1, pb=-12.0)), json.dumps(essai(2, trades=5))]
     journal.write_text("\n".join(lignes) + "\n", encoding="utf-8")
     lus = cerveau.lire_la_campagne(journal)
     assert [e["sequence_index"] for e in lus] == [1, 2]
     assert lus[0]["note"] == pytest.approx(-12.0) and lus[1]["note"] is None, "5 trades : pas de note"
     assert "campaign_config" not in lus[0] and lus[0]["closed_trade_count"] == 100
     assert cerveau.lire_la_campagne(tmp_path / "absent.jsonl") == []
+
+
+@pytest.mark.parametrize("ligne_invalide", ["{illisible", json.dumps(["pas un essai"])])
+def test_une_campagne_partiellement_illisible_est_refusee_pour_la_memoire(tmp_path: Path, ligne_invalide: str) -> None:
+    journal = tmp_path / "TRIALS.jsonl"
+    journal.write_text(json.dumps(essai(1)) + "\n" + ligne_invalide + "\n" + json.dumps(essai(2)) + "\n", encoding="utf-8")
+
+    with pytest.raises(cerveau.juge.JournalEssaisInvalide):
+        cerveau.lire_la_campagne(journal)
 
 
 # ------------------------------------------------------------------ composer un lot
@@ -916,3 +925,18 @@ def test_tout_essai_positif_meme_de_quelques_centimes_est_gele_et_devient_un_par
     assert nouveaux[0]["id"] in parents and "cv-a-000000000001" in parents, "les deux registres donnent des parents"
     registre_moteur = (racine / cerveau.REGISTRE_DES_GELS).read_text(encoding="utf-8")
     assert "labo-85f89262c6f1" not in registre_moteur, "le registre du moteur n'est jamais touché"
+
+
+def test_les_doublons_stricts_d_un_essai_sont_dedoublonnes_sans_ecrasement() -> None:
+    choix = [{"indice": 10, "source": "statistique"}]
+    essai = {"sequence_index": 10, "daily_mean_usd_per_active_day": 0.02, "parameters": {"horizon_ms": 900_000}}
+
+    assert cerveau._essais_plannifies(choix, [essai, dict(essai)]) == [(choix[0], essai)]
+
+
+def test_deux_resultats_contradictoires_pour_le_meme_essai_sont_refuses() -> None:
+    choix = [{"indice": 10, "source": "statistique"}]
+    premier = {"sequence_index": 10, "daily_mean_usd_per_active_day": 2.0, "parameters": {"horizon_ms": 900_000}}
+    second = {**premier, "daily_mean_usd_per_active_day": -3.0}
+
+    assert cerveau._essais_plannifies(choix, [premier, second]) is None

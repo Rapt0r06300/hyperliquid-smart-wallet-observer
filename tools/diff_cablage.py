@@ -18,7 +18,7 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.audit.cablage import auditer_les_modules  # noqa: E402
+from hl_observer.audit.cablage import auditer_les_modules, collecter_lanceurs_cablage  # noqa: E402
 
 
 def _charger_ancien(chemin: Path) -> tuple[set[str], set[str]]:
@@ -45,15 +45,7 @@ def _sources() -> dict[str, str]:
 
 def _lanceurs() -> dict[str, str]:
     """T3d : un `python -m hl_observer.X` dans un .ps1 est un POINT D'ENTREE."""
-    out: dict[str, str] = {}
-    for motif in ("*.cmd", "*.ps1", "*.sh", "tools/**/*.ps1", "tools/**/*.cmd"):
-        for p in RACINE.glob(motif):
-            if p.is_file():
-                try:
-                    out[str(p.relative_to(RACINE))] = p.read_text(encoding="utf-8-sig", errors="ignore")
-                except OSError:
-                    continue
-    return out
+    return collecter_lanceurs_cablage(RACINE)
 
 
 def _outils() -> dict[str, str]:

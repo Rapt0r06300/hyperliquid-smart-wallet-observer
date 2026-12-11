@@ -30,6 +30,7 @@ Résultat EXPLORATOIRE : une précondition d'information, jamais une preuve de r
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -69,13 +70,22 @@ class OrderIntentConfig:
         return asdict(self)
 
 
-def order_lifetimes(snapshots: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
-    """Vie observée de chaque ordre : ``(table des ordres, suivi par leader)``.
+def order_lifetimes(
+    snapshots: Iterable[Mapping[str, Any]], *, include_observations: bool = False
+) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]] | tuple[
+    pd.DataFrame,
+    dict[str, dict[str, Any]],
+    dict[tuple[str, Any], list[tuple[int, float, str]]],
+]:
+    """Vie observée de chaque ordre et, sur demande, son historique horodaté.
 
-    Table : une ligne par ``(vault, dex, oid)`` avec premier et dernier instant où l'ordre a été VU.
-    Suivi : par leader, fenêtre couverte et nombre de carnets détaillés ou résumés."""
+    La table agrégée conserve le contrat historique utilisé par le rejeu jumeau.
+    L'historique est une liste compacte de ``(ts_ms, px, genre)`` par ordre ;
+    ``match_fills`` l'utilise pour joindre uniquement les observations antérieures.
+    """
     ordres: dict[tuple[str, str, int], dict[str, Any]] = {}
     suivi: dict[str, dict[str, Any]] = {}
+    observations: dict[tuple[str, Any], list[tuple[int, float, str]]] = {}
     for snap in snapshots:
         vault, ts = str(snap.get("vault") or "").lower(), snap.get("ts_ms")
         if not vault or type(ts) is not int or ts <= 0 or not isinstance(snap.get("orders"), list):
@@ -88,47 +98,149 @@ def order_lifetimes(snapshots: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFram
             continue
         dex = str(snap.get("dex") or "")
         for ordre in snap["orders"]:
-            cle = (vault, dex, ordre["oid"])
+            oid = ordre["oid"]
+            prix = float(ordre["px"])
+            genre = str(ordre.get("genre") or "")
+            if include_observations:
+                observations.setdefault((vault, oid), []).append((ts, prix, genre))
+            cle = (vault, dex, oid)
             vie = ordres.get(cle)
             if vie is None:
-                ordres[cle] = {"vault": vault, "dex": dex, "oid": ordre["oid"], "coin": ordre["coin"],
-                               "side": ordre["side"], "px": float(ordre["px"]), "genre": ordre.get("genre") or "",
-                               "premier_ms": ts, "dernier_ms": ts, "vues": 1}
+                ordres[cle] = {
+                    "vault": vault,
+                    "dex": dex,
+                    "oid": oid,
+                    "coin": ordre["coin"],
+                    "side": ordre["side"],
+                    "px": prix,
+                    "genre": genre,
+                    "premier_ms": ts,
+                    "dernier_ms": ts,
+                    "vues": 1,
+                }
             else:
                 vie["premier_ms"], vie["dernier_ms"] = min(vie["premier_ms"], ts), max(vie["dernier_ms"], ts)
                 vie["vues"] += 1
                 if ts >= vie["dernier_ms"]:
-                    vie["px"] = float(ordre["px"])          # un ordre modifié garde son identité : dernier prix vu
+                    vie["px"] = prix  # l'ordre modifié garde son identité : dernier prix observé
     colonnes = ["vault", "dex", "oid", "coin", "side", "px", "genre", "premier_ms", "dernier_ms", "vues"]
-    return pd.DataFrame(list(ordres.values()), columns=colonnes), suivi
+    vies = pd.DataFrame(list(ordres.values()), columns=colonnes)
+    if include_observations:
+        for historique in observations.values():
+            historique.sort(key=lambda ligne: ligne[0])
+        return vies, suivi, observations
+    return vies, suivi
 
 
-def match_fills(fills: pd.DataFrame, vies: pd.DataFrame, suivi: Mapping[str, Mapping[str, Any]],
-                config: OrderIntentConfig | None = None) -> pd.DataFrame:
-    """Fills survenus pendant le suivi du carnet de leur leader, rapprochés de l'ordre qui les a produits.
+def match_fills(
+    fills: pd.DataFrame,
+    vies: pd.DataFrame,
+    suivi: Mapping[str, Mapping[str, Any]],
+    config: OrderIntentConfig | None = None,
+    *,
+    order_observations: Mapping[tuple[str, Any], list[tuple[int, float, str]]] | None = None,
+) -> pd.DataFrame:
+    """Rapproche chaque fill avec l'état du dernier ordre strictement antérieur.
 
-    Colonnes ajoutées : ``avance_ms`` (exécution − première vue de l'ordre ; ``NaN`` si jamais vu),
-    ``anticipable``, ``px_ordre``, ``genre``."""
+    Sans historique détaillé, aucune anticipabilité n'est affirmée. L'observation
+    au timestamp du fill ne prouve pas l'ordre causal et reste donc non attestée.
+    """
     config = config or OrderIntentConfig()
+    extra = {
+        "avance_ms": [],
+        "anticipable": [],
+        "px_ordre": [],
+        "genre": [],
+        "last_order_observation_ms": [],
+        "last_observation_age_ms": [],
+        "observation_status": [],
+    }
     if not len(fills):
-        return fills.assign(avance_ms=[], anticipable=[], px_ordre=[], genre=[])
-    debut = fills["vault"].map(lambda v: (suivi.get(v) or {}).get("debut_ms", np.nan)).to_numpy(dtype=float)
-    fin = fills["vault"].map(lambda v: (suivi.get(v) or {}).get("fin_ms", np.nan)).to_numpy(dtype=float)
+        return fills.assign(**extra)
+    debut = fills["vault"].map(lambda v: (suivi.get(str(v).lower()) or {}).get("debut_ms", np.nan)).to_numpy(dtype=float)
+    fin = fills["vault"].map(lambda v: (suivi.get(str(v).lower()) or {}).get("fin_ms", np.nan)).to_numpy(dtype=float)
     detaille = fills["vault"].map(
-        lambda v: bool(suivi.get(v)) and suivi[v]["carnets"] > suivi[v]["carnets_resumes"]).to_numpy(dtype=bool)
+        lambda v: bool(suivi.get(str(v).lower()))
+        and suivi[str(v).lower()]["carnets"] > suivi[str(v).lower()]["carnets_resumes"]
+    ).to_numpy(dtype=bool)
     temps = fills["time"].to_numpy(dtype=float)
     couverts = fills.loc[detaille & (temps >= debut) & (temps <= fin)].copy()
     if not len(couverts):
-        return couverts.assign(avance_ms=[], anticipable=[], px_ordre=[], genre=[])
-    # un oid est unique sur la plateforme : pas besoin du dex pour rapprocher
-    cles = vies.drop_duplicates(["vault", "oid"])[["vault", "oid", "px", "genre", "premier_ms", "dernier_ms"]]
-    joint = couverts.merge(cles, how="left", on=["vault", "oid"], suffixes=("", "_ordre"))
-    joint["avance_ms"] = joint["time"] - joint["premier_ms"]
-    revu = (joint["time"] - joint["dernier_ms"]) <= config.max_gap_ms
-    joint["anticipable"] = (joint["avance_ms"] >= config.min_lead_ms) & revu
-    joint["px_ordre"] = joint["px_ordre"] if "px_ordre" in joint.columns else joint["px"]
-    joint["genre"] = joint["genre"].fillna("")
-    return joint.drop(columns=["premier_ms", "dernier_ms"])
+        return couverts.assign(**extra)
+
+    avances: list[float] = []
+    anticipables: list[bool] = []
+    prix_ordres: list[float] = []
+    genres: list[str] = []
+    dernieres_observations: list[float] = []
+    ages: list[float] = []
+    statuts: list[str] = []
+    for fill in couverts.itertuples(index=False):
+        fill_ts = int(fill.time)
+        vault = str(fill.vault or "").lower()
+        historique = (order_observations or {}).get((vault, fill.oid))
+        if not historique:
+            avances.append(np.nan)
+            anticipables.append(False)
+            prix_ordres.append(np.nan)
+            genres.append("")
+            dernieres_observations.append(np.nan)
+            ages.append(np.nan)
+            statuts.append(
+                "ORDER_OBSERVATION_HISTORY_UNAVAILABLE"
+                if order_observations is None
+                else "ORDER_HISTORY_UNKNOWN"
+            )
+            continue
+
+        position = bisect_left(historique, (fill_ts,)) - 1
+        if position < 0:
+            same_timestamp = historique[0][0] == fill_ts
+            status = (
+                "ORDER_OBSERVATION_AT_FILL_UNATTESTED"
+                if same_timestamp
+                else "ONLY_FUTURE_ORDER_OBSERVATION"
+            )
+            avances.append(np.nan)
+            anticipables.append(False)
+            prix_ordres.append(np.nan)
+            genres.append("")
+            dernieres_observations.append(np.nan)
+            ages.append(np.nan)
+            statuts.append(status)
+            continue
+
+        observed_ts, observed_px, observed_genre = historique[position]
+        age_ms = fill_ts - observed_ts
+        first_seen_ms = historique[0][0]
+        lead_ms = fill_ts - first_seen_ms
+        price_valid = np.isfinite(observed_px) and observed_px > 0.0
+        if not price_valid:
+            status = "ORDER_OBSERVATION_PRICE_INVALID"
+        elif age_ms <= 0:
+            status = "ORDER_OBSERVATION_AT_FILL_UNATTESTED"
+        elif age_ms > config.max_gap_ms:
+            status = "ORDER_OBSERVATION_TOO_OLD"
+        elif lead_ms < config.min_lead_ms:
+            status = "ORDER_FIRST_OBSERVATION_TOO_RECENT"
+        else:
+            status = "ANTICIPABLE"
+        avances.append(float(lead_ms))
+        anticipables.append(status == "ANTICIPABLE")
+        prix_ordres.append(float(observed_px) if price_valid else np.nan)
+        genres.append(str(observed_genre))
+        dernieres_observations.append(float(observed_ts))
+        ages.append(float(age_ms))
+        statuts.append(status)
+
+    couverts["avance_ms"] = avances
+    couverts["anticipable"] = anticipables
+    couverts["px_ordre"] = prix_ordres
+    couverts["genre"] = genres
+    couverts["last_order_observation_ms"] = dernieres_observations
+    couverts["last_observation_age_ms"] = ages
+    couverts["observation_status"] = statuts
+    return couverts
 
 
 def twin_order_replay(vies: pd.DataFrame, panel: Any, half_spread_bps: Mapping[str, float],
@@ -201,7 +313,9 @@ def run_order_intent_study(
     """Étude complète. ``fills`` : fills OBSERVÉS (``vault, coin, time, oid, signe, crossed, is_open, notional``).
     ``panel`` (facultatif) : prix pour la borne haute de valeur d'un ordre jumeau."""
     config = config or OrderIntentConfig()
-    vies, suivi = order_lifetimes(snapshots)
+    vies, suivi, order_observations = order_lifetimes(
+        snapshots, include_observations=True
+    )
     base = {"schema_version": SCHEMA_VERSION, "mechanism": "copy_vault_order_intent_v1", "config": config.as_dict(),
             "paper_read_only": True, "real_execution": False, "economically_proven": False,
             "caveats": [
@@ -214,13 +328,20 @@ def run_order_intent_study(
         return {**base, "inputs": {"carnets": 0, "leaders_suivis": 0},
                 "verdicts": [{"hypothesis": H_ORDER_INTENT, "status": "UNMEASURABLE", "economically_proven": False,
                               "reason": "aucun carnet d'ordres de leader au coffre"}]}
-    table = match_fills(fills, vies, suivi, config)
+    table = match_fills(
+        fills, vies, suivi, config, order_observations=order_observations
+    )
     resumes = sorted(v for v, etat in suivi.items() if etat["carnets"] == etat["carnets_resumes"])
     jours = sorted({int(t) // DAY_MS for t in table["time"]}) if len(table) else []
     entrees = {"carnets": int(sum(etat["carnets"] for etat in suivi.values())), "leaders_suivis": len(suivi),
                "leaders_au_carnet_resume": len(resumes), "ordres_distincts": int(len(vies)),
                "fills_pendant_le_suivi": int(len(table)), "jours": len(jours),
-               "leaders_avec_fills": int(table["vault"].nunique()) if len(table) else 0}
+               "leaders_avec_fills": int(table["vault"].nunique()) if len(table) else 0,
+               "order_observation_status_counts": (
+                   {str(status): int(count) for status, count in
+                    table["observation_status"].value_counts().sort_index().items()}
+                   if len(table) else {}
+               )}
     mesures: dict[str, Any] = {}
     if len(table):
         vus = table["avance_ms"].notna()

@@ -79,10 +79,12 @@ def run_paper_replay_experiment(
         tick = _first_tick_at_or_after(ticks_by_coin.get(delta.coin.upper(), []), decision_time)
         if tick is None:
             skipped_no_future_price += 1
-            equity, unrealized, drawdown = engine.mark_to_market(
-                _latest_marks_before(ticks_by_coin, decision_time),
-                timestamp_ms=decision_time,
-            )
+            # An earlier tick is not a mark observed at decision_time. Preserve
+            # the last evidenced ledger state and leave stale positions unvalued.
+            snapshot = engine.ledger.snapshot()
+            equity = float(snapshot["equity_usdc"])
+            unrealized = float(snapshot["unrealized_pnl_usdc"])
+            drawdown = float(snapshot["drawdown_usdc"])
             decisions.append(
                 BacktestReplayDecision(
                     delta_id=delta.delta_id,
@@ -142,9 +144,17 @@ def run_paper_replay_experiment(
             for tick in ticks
             if tick.coin.upper() in final_marks
         )
-        final_equity, _, max_drawdown = engine.mark_to_market(
-            final_marks, timestamp_ms=final_timestamp_ms
-        )
+        if (
+            engine.ledger.last_mark_timestamp_ms is None
+            or final_timestamp_ms >= engine.ledger.last_mark_timestamp_ms
+        ):
+            final_equity, _, max_drawdown = engine.mark_to_market(
+                final_marks, timestamp_ms=final_timestamp_ms
+            )
+        else:
+            snapshot = engine.ledger.snapshot()
+            final_equity = float(snapshot["equity_usdc"])
+            max_drawdown = float(snapshot["drawdown_usdc"])
     else:
         # There is no market observation from which to create a ledger mark.
         # With no executable tick, no position can have been opened in this replay.

@@ -14,6 +14,8 @@ funding). 0 réseau, 0 ordre réel.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections import OrderedDict
 from typing import Any
@@ -25,6 +27,49 @@ from hl_observer.mega_cablage.fill_ledger_stage import ExecuteurPaper, normalise
 from hl_observer.mega_cablage.netting_routing_stage import netter_et_router
 from hl_observer.mega_cablage.risk_stage import filtrer_risque
 from hl_observer.strategies.active_scope import require_active_strategy
+
+
+def _identite_carnet_execution(book: dict[str, Any], *, coin: str, decision_ts_ms: Any) -> str | None:
+    exchange_ts_ms = book.get("exchange_ts_ms", book.get("ts_ex"))
+    received_ts_ms = book.get("received_ts_ms")
+    source = book.get("source")
+    data_origin = book.get("data_origin")
+    if (type(exchange_ts_ms) is not int or type(received_ts_ms) is not int
+            or type(decision_ts_ms) is not int or exchange_ts_ms <= 0
+            or received_ts_ms < exchange_ts_ms or decision_ts_ms < received_ts_ms
+            or not isinstance(source, str) or not source.strip()
+            or not isinstance(data_origin, str) or not data_origin.strip()):
+        return None
+    try:
+        payload = json.dumps({"coin": coin, "book": book}, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _preuve_execution(fill: Any, *, book: dict[str, Any], coin: str,
+                      decision_ts_ms: Any, execution_accepted: Any) -> dict[str, Any]:
+    snapshot_id = _identite_carnet_execution(book, coin=coin, decision_ts_ms=decision_ts_ms)
+    requested = float(fill.requested_notional_usdc)
+    filled = float(fill.filled_notional_usdc)
+    ratio = float(fill.fill_ratio)
+    return {
+        "requested_notional": requested,
+        "filled_notional": filled,
+        "fill_ratio": ratio,
+        "execute": execution_accepted is True and fill.missed is False and filled > 0,
+        "partial": fill.partial is True,
+        "missed": fill.missed is True,
+        "reason": fill.reason,
+        "replay_safe": fill.replay_safe is True and snapshot_id is not None,
+        "snapshot_id": snapshot_id,
+        "book_age_ms": fill.book_age_ms,
+        "book_source": book.get("source"),
+        "data_origin": book.get("data_origin"),
+        "exchange_ts_ms": book.get("exchange_ts_ms", book.get("ts_ex")),
+        "received_ts_ms": book.get("received_ts_ms"),
+    }
 
 
 class MegaCablage:
@@ -138,7 +183,7 @@ class MegaCablage:
             cp = intent_copie(ev, notre_equity=capital_dimensionnement,
                               leader_equity=leader_equity, venue=self.venue)
             if cp.get("refuse"):
-                rejets.append({"coin": coin, "raison": "COPY_%s" % cp.get("raison")})
+                rejets.append({"coin": coin, "raison": f"COPY_{cp.get('raison')}"})
                 continue
             cv = ev.get("cross_venue")
             if cv is not None or ev.get("cross_venue_edge_bps") is not None:
@@ -199,12 +244,20 @@ class MegaCablage:
                                           current_marks=market_marks,
                                           current_marked_coins=current_marked_coins,
                                           current_mark_observations=market_mark_observations)
-            fills.append({"cle": c["cle"], "execute": res.get("execute"), "action": res.get("action"),
+            fill = res.get("fill")
+            execution_evidence = (_preuve_execution(
+                fill, book=book, coin=c["coin"], decision_ts_ms=ts_ms,
+                execution_accepted=res.get("execute"),
+            ) if fill is not None else None)
+            trace_fill = {"cle": c["cle"], "execute": res.get("execute"), "action": res.get("action"),
                           "raison": res.get("raison"), "fill_price": res.get("fill_price"),
                           "filled_notional": res.get("filled_notional"),
                           "notional_non_execute": round(max(0.0, float(cand.get("notional", 0.0)) -
                                                              float(candidate.get("notional", 0.0))), 8)
-                          if is_reduction else 0.0})
+                          if is_reduction else 0.0}
+            if execution_evidence is not None:
+                trace_fill["execution_evidence"] = execution_evidence
+            fills.append(trace_fill)
         cross_venue: list[dict[str, Any]] = []
         # ts_ms absent/non numérique (ex. log sans timestamp) → tick non causal : événements déjà rejetés à
         # l'admission, on NE marque PAS (fail-closed, jamais de mark_to_market fabriqué à un temps inventé).
@@ -223,7 +276,7 @@ class MegaCablage:
                        routes_par_cle: dict[str, list] | None = None) -> dict[str, Any]:
         """Groupe un flux plat d'événements par ts_ms (ordre stable) et traite chaque tick. `flux` provient TOUJOURS
         du feed_adapter en amont (mêmes événements pour tous les points d'entrée)."""
-        groupes: "OrderedDict[Any, list]" = OrderedDict()
+        groupes: OrderedDict[Any, list] = OrderedDict()
         for ev in flux:
             groupes.setdefault(ev.get("ts_ms"), []).append(ev)
         for _, evs in groupes.items():

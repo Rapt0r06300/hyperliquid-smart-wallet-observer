@@ -142,6 +142,8 @@ raise SystemExit(code)
     scripts = (
         "rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
         "catalogue_labo.py", "conduire_labo_par_tranches.py",
+        # 10/12/2026 : le vrai dépôt a l'outil des dérivés ; scellé sans lui, le plan est bloqué (code 35)
+        "coffre_derives.py",
     )
     for script in scripts:
         if script == "catalogue_labo.py" and not catalogue_present:
@@ -211,6 +213,8 @@ raise SystemExit(code)
     for name in (
         "rattrapage_complet.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py",
         "catalogue_labo.py", "conduire_labo_par_tranches.py",
+        # 10/12/2026 : le vrai dépôt a l'outil des dérivés ; scellé sans lui, le plan est bloqué (code 35)
+        "coffre_derives.py",
     ):
         (tools / name).write_text(stub, encoding="utf-8")
 

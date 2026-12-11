@@ -104,12 +104,17 @@ def test_resultat_negatif_est_saute_si_source_identique_puis_rejoue_si_modifie(t
 
 def test_le_code_erreur_de_la_source_est_conserve_dans_le_checkpoint(tmp_path: Path) -> None:
     now_ms = int(time.time() * 1000)
+    # 10/12/2026 : fenêtre ALIGNÉE sur une heure pile (comme les tâches de la carte des trous). Avant, elle partait de
+    # « maintenant − 2 h » : une fenêtre d'une minute ne contenait une bougie 1 h attendue qu'à la 59e minute de
+    # l'heure ; le reste du temps l'outil répondait HORS_PORTEE et le test échouait selon l'heure de lancement.
+    heure_ms = 60 * 60_000
+    debut_ms = (now_ms // heure_ms - 2) * heure_ms
     task = {
         "famille": "candle",
         "coin": "BTC",
         "intervalle": "1h",
-        "debut_ms": now_ms - 2 * 60 * 60_000,
-        "fin_ms": now_ms - 2 * 60 * 60_000 + 59_999,
+        "debut_ms": debut_ms,
+        "fin_ms": debut_ms + 59_999,
         "cle": "candle|BTC|1h|failure-test",
     }
 

@@ -121,6 +121,7 @@ MEMOIRE_IDENTITES_MIN = 128 * 1024 * 1024        # jamais moins : en dessous, ch
 MEMOIRE_A_LAISSER_LIBRE = 6 * 1024 ** 3          # aux collecteurs et au labo (son garde reprend à 5,2 Go libres)
 CONTENUS_MAX = 24_000_000                        # empreintes de contenu gardées (≈ 190 Mo) avant de repartir de zéro
 MEMOIRE_DITE_TOUS_LES = 100                      # la fenêtre dit ce que les deux listes occupent, tous les N fichiers
+LOCAL_INDEX_CHECKPOINT_EVERY = 4                 # borne la visibilité et l'écriture amplifiée du catalogue LOCAL
 
 
 def budget_des_identites(disponible: int, pris: int, *, plafond: int | None = None, plancher: int | None = None,
@@ -533,8 +534,159 @@ def _tronc(nom: str) -> str:
     return _ROTATION.sub("", base)
 
 
-def _prefixes_connus(source: Path, etat: dict[str, Any], version: int) -> list[tuple[int, str]]:
+class _IndexEtatSources:
+    """Indexes in-memory lookups over the source registry without changing its durable format."""
+
+    def __init__(self, etat: dict[str, Any]) -> None:
+        self._etat = etat
+        self._ordre: dict[str, int] = {}
+        self._sha_par_cle: dict[str, str | None] = {}
+        self._par_tronc: dict[str, str | list[str]] = {}
+        self._par_sha: dict[str, str | list[str]] = {}
+        self._prefixes_top_cache: dict[tuple[str, int, int], tuple[tuple[int, str], ...]] = {}
+        self._suivant = 0
+        for cle, entree in etat.items():
+            self.mettre_a_jour(str(cle), entree)
+
+    def _ajouter(self, groupes: dict[str, str | list[str]], groupe: str, cle: str) -> None:
+        actuel = groupes.get(groupe)
+        if actuel is None:
+            groupes[groupe] = cle
+        elif isinstance(actuel, str):
+            if actuel != cle:
+                groupes[groupe] = [actuel, cle] if self._ordre[actuel] < self._ordre[cle] else [cle, actuel]
+        else:
+            if self._ordre[actuel[-1]] < self._ordre[cle]:
+                actuel.append(cle)
+            else:
+                position = next((i for i, autre in enumerate(actuel) if self._ordre[autre] > self._ordre[cle]), len(actuel))
+                actuel.insert(position, cle)
+
+    @staticmethod
+    def _retirer(groupes: dict[str, str | list[str]], groupe: str, cle: str) -> None:
+        actuel = groupes.get(groupe)
+        if actuel == cle:
+            groupes.pop(groupe, None)
+        elif isinstance(actuel, list) and cle in actuel:
+            actuel.remove(cle)
+            if len(actuel) == 1:
+                groupes[groupe] = actuel[0]
+            elif not actuel:
+                groupes.pop(groupe, None)
+
+    @staticmethod
+    def _cles(actuel: str | list[str] | None) -> list[str]:
+        if actuel is None:
+            return []
+        return [actuel] if isinstance(actuel, str) else actuel
+
+    @staticmethod
+    def _prefixes_entree(entree: dict[str, Any], version: int) -> set[tuple[int, str]]:
+        if int(entree.get("certif_version", 1)) < version:
+            return set()
+        result: set[tuple[int, str]] = set()
+        if entree.get("prefixe_octets") and entree.get("prefixe_sha256"):
+            result.add((int(entree["prefixe_octets"]), str(entree["prefixe_sha256"])))
+        for ancien in entree.get("prefixes_precedents") or []:
+            if isinstance(ancien, list) and len(ancien) == 2 and ancien[0] and ancien[1]:
+                result.add((int(ancien[0]), str(ancien[1])))
+        return result
+
+    def _invalider_prefixes(self, tronc: str) -> None:
+        for cle_cache in [cle for cle in self._prefixes_top_cache if cle[0] == tronc]:
+            self._prefixes_top_cache.pop(cle_cache, None)
+
+    @staticmethod
+    def _fusionner_top(
+        deja: tuple[tuple[int, str], ...], ajoutes: set[tuple[int, str]], limite: int,
+    ) -> tuple[tuple[int, str], ...]:
+        resultat = list(deja)
+        for candidat in ajoutes:
+            if candidat in resultat or (len(resultat) >= limite and candidat <= resultat[-1]):
+                continue
+            resultat.append(candidat)
+            resultat.sort(reverse=True)
+            del resultat[limite:]
+        return tuple(resultat)
+
+    def mettre_a_jour(self, cle: str, entree: Any) -> None:
+        """Mirror one durable registry assignment, preserving dict insertion-order tie breaks."""
+        tronc = _tronc(cle)
+        existe = cle in self._sha_par_cle
+        if not existe:
+            self._ordre[cle] = self._suivant
+            self._suivant += 1
+        if not isinstance(entree, dict):
+            if existe:
+                ancien_sha = self._sha_par_cle.pop(cle)
+                self._retirer(self._par_tronc, tronc, cle)
+                if ancien_sha is not None:
+                    self._retirer(self._par_sha, ancien_sha, cle)
+                self._invalider_prefixes(tronc)
+            return
+        ancien_sha = self._sha_par_cle.get(cle)
+        sha = entree.get("sha256")
+        sha = sha if isinstance(sha, str) else None
+        if not existe:
+            self._ajouter(self._par_tronc, tronc, cle)
+        if ancien_sha != sha:
+            if ancien_sha is not None:
+                self._retirer(self._par_sha, ancien_sha, cle)
+            if sha is not None:
+                self._ajouter(self._par_sha, sha, cle)
+        self._sha_par_cle[cle] = sha
+        if existe:
+            self._invalider_prefixes(tronc)
+        else:
+            prefixes_entree = self._prefixes_entree(entree, 1)
+            for cle_cache, prefixes in list(self._prefixes_top_cache.items()):
+                if cle_cache[0] != tronc:
+                    continue
+                admissibles = prefixes_entree if int(entree.get("certif_version", 1)) >= cle_cache[1] else set()
+                self._prefixes_top_cache[cle_cache] = self._fusionner_top(prefixes, admissibles, cle_cache[2])
+
+    def prefixes(self, source: Path, version: int) -> list[tuple[int, str]]:
+        tronc = _tronc(source.name)
+        connus: set[tuple[int, str]] = set()
+        for cle in self._cles(self._par_tronc.get(tronc)):
+            entree = self._etat.get(cle)
+            if not isinstance(entree, dict):
+                continue
+            connus.update(self._prefixes_entree(entree, version))
+        return sorted(connus, reverse=True)
+
+    def prefixes_candidates(self, source: Path, version: int, limite: int) -> list[tuple[int, str]]:
+        """Return the longest prefix candidates with bounded work after the first group scan."""
+        limite = max(0, int(limite))
+        if limite == 0:
+            return []
+        tronc = _tronc(source.name)
+        cle_cache = (tronc, version, limite)
+        cached = self._prefixes_top_cache.get(cle_cache)
+        if cached is None:
+            candidats: tuple[tuple[int, str], ...] = ()
+            for cle in self._cles(self._par_tronc.get(tronc)):
+                entree = self._etat.get(cle)
+                if isinstance(entree, dict):
+                    candidats = self._fusionner_top(candidats, self._prefixes_entree(entree, version), limite)
+            cached = candidats
+            self._prefixes_top_cache[cle_cache] = cached
+        return list(cached)
+
+    def avec_sha(self, sha256: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(cle, self._etat[cle]) for cle in self._cles(self._par_sha.get(sha256))
+                if isinstance(self._etat.get(cle), dict)]
+
+    def avec_tronc(self, tronc: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(cle, self._etat[cle]) for cle in self._cles(self._par_tronc.get(tronc))
+                if isinstance(self._etat.get(cle), dict)]
+
+
+def _prefixes_connus(source: Path, etat: dict[str, Any], version: int,
+                     index: _IndexEtatSources | None = None) -> list[tuple[int, str]]:
     """Préfixes déjà scellés (règle courante) pour ce ruban, du plus long au plus court."""
+    if index is not None:
+        return index.prefixes(source, version)
     tronc = _tronc(source.name)
     connus: set[tuple[int, str]] = set()
     for cle, e in etat.items():
@@ -552,7 +704,8 @@ def _prefixes_connus(source: Path, etat: dict[str, Any], version: int) -> list[t
 
 def _reprise_append_only(source: Path, fin: int | None, etat: dict[str, Any], *, essais: int = 5,
                          version: int = 1,
-                         progression: Callable[[int, int], None] | None = None) -> int:
+                         progression: Callable[[int, int], None] | None = None,
+                         index: _IndexEtatSources | None = None) -> int:
     """Offset à partir duquel sceller : fin du plus long préfixe DÉJÀ scellé de ce ruban.
 
     Un ruban de collecte ne fait que grossir : si ses N premiers octets ont le SHA-256 d'un
@@ -560,7 +713,9 @@ def _reprise_append_only(source: Path, fin: int | None, etat: dict[str, Any], *,
     ``.jsonl.gz`` — on compare alors le flux décompressé), seuls les octets suivants sont
     nouveaux. Sans préfixe reconnu (fichier réécrit, nouvelle session) on rescelle tout :
     jamais de donnée sautée sur une simple supposition."""
-    candidats = [c for c in _prefixes_connus(source, etat, version) if fin is None or c[0] <= fin]
+    prefixes = (index.prefixes_candidates(source, version, essais) if index is not None
+                else _prefixes_connus(source, etat, version))
+    candidats = [c for c in prefixes if fin is None or c[0] <= fin]
     if source.suffix == ".gz":  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
         # 23/11/2026 -- ARCHIVE : sa longueur decompressee est connue sans la decompresser (index d'une archive par
         # blocs, sinon champ ISIZE du gzip). Avant, les 5 prefixes les PLUS LONGS etaient essayes a l'aveugle : un
@@ -582,10 +737,17 @@ def _reprise_append_only(source: Path, fin: int | None, etat: dict[str, Any], *,
                 if empreintes.get(octets) == sha:
                     return octets
         return 0
-    for octets, sha in candidats[:essais]:
-        cb = (lambda lus, total=octets: progression(lus, total)) if progression else None
-        if _sha256_prefixe(source, octets, progression=cb) == sha:
-            return octets
+    # Même traitement multi-frontières que pour les archives gzip : le chemin texte ne
+    # doit pas rouvrir/reparcourir le ruban une fois par ancien préfixe. On conserve
+    # l'ordre historique (longueur décroissante) pour le même choix en cas de match.
+    essayes = candidats[:essais]
+    if essayes:
+        plus_long = max(octets for octets, _sha in essayes)
+        cb = (lambda lus: progression(lus, plus_long)) if progression else None
+        empreintes = _sha256_prefixes(source, [octets for octets, _sha in essayes], progression=cb)
+        for octets, sha in essayes:
+            if empreintes.get(octets) == sha:
+                return octets
     return 0
 
 
@@ -637,7 +799,9 @@ def _periode_des_lignes(source: Path, famille: str) -> tuple[int | None, int | N
     return debut_ms, fin_ms
 
 
-def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja_vus, faits: set) -> int | None:
+def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja_vus, faits: set,
+                                 entrees_en_cours: list[dict[str, Any]] | None = None,
+                                 batch_id: str | None = None) -> int | None:
     """Identités du coffre (famille) sur la période RÉELLE d'une archive : la plus ancienne et la plus récente de ses lignes.
 
     23/11/2026 : la première version supposait « première ligne -> horodatage de rotation du nom, sinon + 6 h ». Une
@@ -647,8 +811,17 @@ def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja
     if debut_ms is None:
         return None     # période illisible : l'appelant NE DÉPOSE RIEN (échec fermé), le fichier reste à prouver
     index = _lire_json(coffre / "LOCAL_INDEX.json") or {}
+    shards = list(index.get("shards", []))
+    shards_connus = {s.get("shard") for s in shards if isinstance(s, dict)}
+    if batch_id:
+        for entree in entrees_en_cours or []:
+            if entree.get("famille") != famille or not entree.get("shard"):
+                continue
+            if entree["shard"] not in shards_connus:
+                shards.append(_entree_d_index(batch_id, entree))
+                shards_connus.add(entree["shard"])
     n = 0
-    for s in index.get("shards", []):
+    for s in shards:
         if not isinstance(s, dict) or s.get("famille") != famille or s.get("shard") in faits:
             continue
         a, b = s.get("ts_min_ms"), s.get("ts_max_ms")
@@ -1289,18 +1462,31 @@ def _precharger_identites_du_ruban(
     return charges
 
 
-def _lots_ayant_scelle(source: Path, sha_src: str, frontiere: int, etat: dict[str, Any]) -> list[str]:
+def _lots_ayant_scelle(source: Path, sha_src: str, frontiere: int, etat: dict[str, Any],
+                       index: _IndexEtatSources | None = None) -> list[str]:
     """Lots qui ont déjà scellé ce contenu : même SHA, ou préfixe reconnu d'un ruban homonyme."""
     lots: set[str] = set()
-    for cle, e in etat.items():
+    if index is None:
+        candidats = list(etat.items())
+    else:
+        par_tronc = index.avec_tronc(_tronc(source.name))
+        par_sha = index.avec_sha(sha_src)
+        cles = {cle for cle, _ in par_tronc} | {cle for cle, _ in par_sha}
+        candidats = [(cle, etat[cle]) for cle in sorted(cles, key=index._ordre.__getitem__) if cle in etat]
+    prefixes_a_hacher: list[tuple[str, int, str]] = []
+    for cle, e in candidats:
         if not isinstance(e, dict) or not e.get("batch"):
             continue
         if e.get("sha256") == sha_src:
             lots.add(str(e["batch"]))
         elif (Path(str(cle).replace(chr(92), "/")).name == source.name and e.get("prefixe_octets")
-              and e.get("prefixe_sha256") and int(e["prefixe_octets"]) <= frontiere
-              and _sha256_prefixe(source, int(e["prefixe_octets"])) == e["prefixe_sha256"]):
-            lots.add(str(e["batch"]))
+              and e.get("prefixe_sha256") and int(e["prefixe_octets"]) <= frontiere):
+            prefixes_a_hacher.append((str(e["batch"]), int(e["prefixe_octets"]), str(e["prefixe_sha256"])))
+    if prefixes_a_hacher:
+        empreintes = _sha256_prefixes(source, [taille for _batch, taille, _sha in prefixes_a_hacher])
+        for batch, taille, sha in prefixes_a_hacher:
+            if empreintes.get(taille) == sha:
+                lots.add(batch)
     return sorted(lots)
 
 
@@ -1690,6 +1876,9 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             _log(log, f"   (memoire) {restes['fichiers']:,} fichier(s) de travail d'un passage interrompu retire(s) "
                       f"({restes['octets'] / 1048576:.1f} Mo rendus au disque).")
         points_repris = _reprendre_les_points_inacheves(root, coffre, etat, log)
+        # Lookup tables are per passage and never replace the durable registry. Recovery runs
+        # first so the indexes reflect the exact repaired state and preserve insertion order.
+        index_etat = _IndexEtatSources(etat)
         portee = "TOUT le projet" if args.tout else "la collecte en cours (runtime/data)"
         _log(log, f"ETAPE 1/3 - Je cherche les donnees dans : {portee}")
         def progression_scan(mesure: dict[str, Any]) -> None:
@@ -1849,6 +2038,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
         _log(log, "ETAPE 2/3 - Je certifie chaque fichier (% = progression totale) :")
         t0 = time.monotonic()
         faits_octets = 0
+        entrees_checkpoint_index = 0
         _ecrire_statut(root, active=True, stage="CERTIFICATION", n=n,
                        octets_total=total_octets, pct=0.0, pct_confirme=0.0,
                        pct_estime=0.0, octets_estimes_faits=0, pct_mode="CONFIRME_ET_FICHIER",
@@ -1942,15 +2132,16 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             if True:
                 # Même contenu déjà scellé sous un autre chemin (ruban déplacé en archive) :
                 # le resceller ne créerait que des doublons d'un lot à l'autre.
-                jumeau = next((c for c, e in etat.items() if isinstance(e, dict)
-                               and e.get("sha256") == sha_src and c != cle_src
-                               and int(e.get("certif_version", 1)) >= version), None)
+                jumeau = next(((c, e) for c, e in index_etat.avec_sha(sha_src)
+                               if c != cle_src and int(e.get("certif_version", 1)) >= version), None)
                 if jumeau is not None:
-                    _log(log, f"        meme contenu deja certifie ({Path(jumeau).name}) - je passe.")
-                    etat[cle_src] = {"sha256": sha_src, **src_etat, "batch": etat[jumeau].get("batch"),
-                                     "meme_contenu_que": jumeau, "certif_version": version,
-                                     "prefixe_octets": etat[jumeau].get("prefixe_octets"),
-                                     "prefixe_sha256": etat[jumeau].get("prefixe_sha256")}
+                    cle_jumeau, entree_jumeau = jumeau
+                    _log(log, f"        meme contenu deja certifie ({Path(cle_jumeau).name}) - je passe.")
+                    etat[cle_src] = {"sha256": sha_src, **src_etat, "batch": entree_jumeau.get("batch"),
+                                     "meme_contenu_que": cle_jumeau, "certif_version": version,
+                                     "prefixe_octets": entree_jumeau.get("prefixe_octets"),
+                                     "prefixe_sha256": entree_jumeau.get("prefixe_sha256")}
+                    index_etat.mettre_a_jour(cle_src, etat[cle_src])
                     suivi_fichier.publier("DOUBLON VÉRIFIÉ", total_logique or taille, total_logique)
                     faits_octets += taille
                     continue
@@ -1977,12 +2168,13 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                     progression=lambda lus, total: suivi_fichier.publier(
                         "VÉRIFICATION PRÉFIXE", lus, total
                     ),
+                    index=index_etat,
                 )
                 rattrapage = False
                 if version > 1 and not debut and frontiere is not None:
                     # Règle de certification corrigée : je relis TOUT le ruban, mais les lignes
                     # déjà déposées par un lot précédent ne doivent pas l'être une seconde fois.
-                    lots = _lots_ayant_scelle(source, sha_src, frontiere, etat)
+                    lots = _lots_ayant_scelle(source, sha_src, frontiere, etat, index_etat)
                     if rattrapage_par_identite(source.name) and (lots or "archive" in source.parts):
                         # C'est l'IDENTITE qui a ete corrigee : tout ce que ce ruban a deja depose
                         # (tous lots) est precharge, et seules les lignes que l'ancienne identite
@@ -2008,7 +2200,8 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 # tools/auditer_doublons_coffre.py). Un ruban en clair qui n'est PAS remis a zero apres scellement
                 # (hors FLUX_VIVANTS) et dont le prefixe n'est plus reconnu est traite comme une rotation.
                 if (not debut and not rattrapage and (source.suffix == ".gz" or source.name not in FLUX_VIVANTS)  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
-                        and (_cle_fichier(source) in a_prouver_gz or _prefixes_connus(source, etat, version))):
+                        and (_cle_fichier(source) in a_prouver_gz
+                             or index_etat.prefixes_candidates(source, version, 1))):
                     # 23/11/2026 -- ROTATION D'UN RUBAN SCELLE AU FIL DE L'EAU, PREFIXE NON RECONNU. Sans cela,
                     # elle se rescellait EN ENTIER (vu le 23/11 : 148 526 micro-BBO et 784 648 BBO redeposes). Les
                     # identites du coffre sur SA periode sont prechargees : seules les lignes absentes entrent.
@@ -2016,7 +2209,10 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                     if rendues:
                         _log(log, f"        (memoire) {rendues:,} empreinte(s) de contenu rendue(s) ; celles de la periode "
                                   "de ce fichier sont relues au coffre.")
-                    connues = _precharger_identites_fenetre(coffre, source, famille, contenus_coffre, shards_fenetre)
+                    connues = _precharger_identites_fenetre(
+                        coffre, source, famille, contenus_coffre, shards_fenetre,
+                        entrees_en_cours=entrees_manifeste, batch_id=batch_id,
+                    )
                     if connues is None:
                         _log(log, "        [!] archive a prouver sans aucun horodatage lisible : je ne depose RIEN "
                                   "(sinon elle entrerait en entier) ; elle reste a prouver.")
@@ -2068,6 +2264,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                     source, frontiere,
                     progression=lambda lus: suivi_fichier.publier("HASH PRÉFIXE FINAL", lus, frontiere),
                 )
+            index_etat.mettre_a_jour(cle_src, etat[cle_src])
             if entree is not None:
                 # 3/12/2026 -- LE MANIFESTE PORTE L'ENTRÉE DU REGISTRE. Manifeste, index et registre des sources sont
                 # trois fichiers écrits l'un après l'autre : un arrêt entre deux les laisse en désaccord. Le 3/12 (et le
@@ -2079,10 +2276,8 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 entree["cle_source"] = cle_src
                 entree["etat_source"] = dict(etat[cle_src])
             if entrees_manifeste:
-                # POINT DE REPRISE après chaque fichier : manifeste, index et état sont écrits
-                # (atomiquement) au fur et à mesure. Une interruption — Ctrl+C, coupure, arrêt du
-                # PC — ne laisse donc jamais un shard déposé hors index, ni un fichier déjà
-                # scellé à refaire (ce qui créerait des doublons d'un lot à l'autre).
+                # Le manifeste cumulatif reste durable après chaque fichier et sert de journal
+                # de reprise ; le gros index et le registre sont consolidés par petits groupes.
                 manifeste_partiel = {
                     "schema": "hypersmart.coffre_certifie.local.v1",
                     "batch_id": batch_id, "tier": "LOCAL",
@@ -2093,8 +2288,19 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                     "non_certifies": non_certifies, "en_cours": True,
                 }
                 _ecrire_json_atomique(coffre / "local" / "manifests" / f"{batch_id}.json", manifeste_partiel)
-                _maj_local_index(coffre, manifeste_partiel)
-                _ecrire_json_atomique(etat_path, etat)
+                n_entrees = len(entrees_manifeste)
+                if (n_entrees == 1 or n_entrees % LOCAL_INDEX_CHECKPOINT_EVERY == 0
+                        or entree is None):
+                    _maj_local_index(coffre, manifeste_partiel)
+                    _ecrire_json_atomique(etat_path, etat)
+                    entrees_checkpoint_index = n_entrees
+
+        # Publier le dernier groupe avant de marquer le manifeste terminé. Une panne entre
+        # ce point et la clôture reste récupérable depuis le manifeste cumulatif.
+        if entrees_manifeste and entrees_checkpoint_index < len(entrees_manifeste):
+            _maj_local_index(coffre, manifeste_partiel)
+            _ecrire_json_atomique(etat_path, etat)
+            entrees_checkpoint_index = len(entrees_manifeste)
 
         if pool_scellement is not None:
             pool_scellement.shutdown(wait=True)       # mémoire des processus de travail rendue avant le recensement
@@ -2144,8 +2350,10 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
         }
         anomalies = verifier_lot(root, entrees_manifeste)
         manifeste["integrite"] = {"verifie": True, "anomalies": anomalies}
-        _ecrire_json_atomique(coffre / "local" / "manifests" / f"{batch_id}.json", manifeste)
         _maj_local_index(coffre, manifeste)
+        # Le catalogue et le registre sont durables avant le marqueur de fin. Si l'écriture
+        # du manifeste final échoue, son état en_cours permet encore une reprise idempotente.
+        _ecrire_json_atomique(coffre / "local" / "manifests" / f"{batch_id}.json", manifeste)
         if anomalies:
             _log(log, "")
             _log(log, f"[INTEGRITE] {len(anomalies)} anomalie(s) dans ce lot - a corriger avant usage :")
@@ -2432,12 +2640,11 @@ def _lignes_deja_a_l_index(
 def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, Any], log) -> int:
     """Termine le point de reprise qu'un passage interrompu a laissé à moitié écrit ; rend le nombre de fichiers repris.
 
-    Après chaque fichier, un passage écrit trois choses dans cet ordre : le manifeste du lot, l'index, le registre des
-    sources. Un arrêt entre deux (Ctrl+C, fenêtre fermée, mémoire épuisée) laisse le DERNIER fichier scellé connu du
-    manifeste seulement — son shard hors de l'index — ou de l'index sans le registre. Ici, avant toute lecture :
+    Le manifeste ``en_cours`` est le journal durable de chaque fichier fini. L'index et le registre peuvent être
+    consolidés par petits groupes ; après une coupure, chaque entrée du manifeste est donc réconciliée, pas seulement
+    la dernière. Un arrêt entre manifeste, index et registre ne perd pas l'identité du shard ni l'état source.
 
-    * seuls les manifestes marqués « en cours » sont regardés, et seulement leur dernière entrée (les précédentes ont
-      eu leur point de reprise complet) ;
+    * seuls les manifestes marqués « en cours » sont regardés ; les entrées déjà à l'index sont des no-op idempotents ;
     * le registre n'est pas touché s'il connaît déjà ce lot pour cette source, ou un lot PLUS RÉCENT ;
     * un shard n'est classé comme remplacé que si son SHA est conforme au manifeste et si un shard ACTIF, vérifié par
       SHA, contient chaque paire identité native + octets JSONL ; le fichier source reste physiquement conservé ;
@@ -2455,17 +2662,12 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
     idx: dict[str, Any] | None = None
     index_modifie = False
     repris = 0
-    for chemin in sorted(dossier.glob("*.json")):
-        manifeste = _lire_json(chemin)
-        if not isinstance(manifeste, dict) or not manifeste.get("en_cours"):
-            continue
-        fichiers, batch = manifeste.get("fichiers"), str(manifeste.get("batch_id") or "")
-        if not batch or not isinstance(fichiers, list) or not fichiers or not isinstance(fichiers[-1], dict):
-            continue
-        entree = fichiers[-1]
+
+    def reprendre_entree(manifeste: dict[str, Any], batch: str, entree: dict[str, Any]) -> None:
+        nonlocal idx, index_modifie, repris
         cle = entree.get("cle_source") or entree.get("source")
         if not isinstance(cle, str) or not cle:
-            continue
+            return
         actuel = etat.get(cle)
         lot_actuel = actuel.get("batch") if isinstance(actuel, dict) else None
         source_deja_traitee = isinstance(actuel, dict) and (
@@ -2473,7 +2675,7 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
         )
         shard = entree.get("shard")
         if source_deja_traitee and not shard:
-            continue
+            return
         etat_source = entree.get("etat_source")
         if source_deja_traitee:
             # Un lot plus récent protège l'état courant de la source, pas le shard historique
@@ -2482,7 +2684,8 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
         elif not isinstance(etat_source, dict):
             etat_source = _etat_d_une_archive_scellee_en_entier(root, entree, batch)
         if not source_deja_traitee and not isinstance(etat_source, dict):
-            continue
+            return
+
         detail_shard = "aucun shard dans le manifeste"
         if shard:
             if idx is None:
@@ -2490,14 +2693,14 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
                                                "tier": "LOCAL", "lots": [], "shards": []}
             if source_deja_traitee and any(isinstance(s, dict) and s.get("shard") == shard
                                            for s in idx.get("shards", [])):
-                continue
+                return
             deja_remplace = any(isinstance(s, dict) and s.get("shard") == shard
                                 for s in idx.get("shards_remplaces", []))
             chemin_shard = root / shard
             if not chemin_shard.is_file() or _sha256_fichier(chemin_shard) != entree.get("shard_sha256"):
                 _log(log, f"   [!] point de reprise inacheve du passage {batch} NON repris : le shard "
                           f"{Path(shard).name} est absent ou different de son manifeste ; sa source sera relue.")
-                continue
+                return
             deja_indexe = any(isinstance(s, dict) and s.get("shard") == shard for s in idx.get("shards", []))
             if not deja_indexe and not deja_remplace:
                 try:
@@ -2506,7 +2709,7 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
                     _log(log, f"   [!] point de reprise inacheve du passage {batch} NON repris : comparaison exacte "
                               f"impossible ({type(exc).__name__}: {exc}) ; le shard reste sur disque et le coffre "
                               "demeure à réconcilier.")
-                    continue
+                    return
                 if lignes and presentes == lignes and remplacant:
                     remplace = _entree_d_index(batch, entree)
                     remplace.update({
@@ -2552,6 +2755,17 @@ def _reprendre_les_points_inacheves(root: Path, coffre: Path, etat: dict[str, An
         detail_registre = "l'état plus récent de sa source est conservé ; " if source_deja_traitee else "le registre de source est restauré ; "
         _log(log, f"   point de reprise inacheve du passage {batch} termine : {Path(cle.replace(chr(92), '/')).name} "
                   f"({int(entree.get('deposes') or 0):,} ligne(s) deja scellee(s)) ; {detail_registre}{detail_shard}.")
+
+    for chemin in sorted(dossier.glob("*.json")):
+        manifeste = _lire_json(chemin)
+        if not isinstance(manifeste, dict) or not manifeste.get("en_cours"):
+            continue
+        fichiers, batch = manifeste.get("fichiers"), str(manifeste.get("batch_id") or "")
+        if not batch or not isinstance(fichiers, list):
+            continue
+        for entree in fichiers:
+            if isinstance(entree, dict):
+                reprendre_entree(manifeste, batch, entree)
     if repris:
         if index_modifie:
             _ecrire_json_atomique(idx_path, idx)

@@ -152,7 +152,7 @@ def test_la_revalidation_ne_TOUCHE_JAMAIS_entry_ts_ms():
 
     assert g.ouvertes["HYPE"]["entry_ts_ms"] == T0, "entry_ts_ms a été réécrit"
     assert g.ouvertes["HYPE"]["age_reference_ts_ms"] == T0 + 400 * H
-    assert apres >= avant, "le funding RÉGLÉ a chuté : discontinuité de PnL stable"
+    assert avant is None and apres is None, "sans reçu de règlement, le funding doit rester non mesurable"
 
 
 def test_l_age_utilise_l_horloge_DEDIEE_pas_l_entree():

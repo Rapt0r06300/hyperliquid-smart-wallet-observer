@@ -67,6 +67,11 @@ def _settle(
         if capital_scenario_usd is not None
         else float(MAX_GROSS_EXPOSURE_USD)
     )
+    starting_equity_usd = (
+        float(capital_scenario_usd)
+        if capital_scenario_usd is not None
+        else float(PAPER_EQUITY_USD)
+    )
     scenario_params = dict(params)
     profit_ceiling_active = (
         float(params["daily_profit_lock_usd"]) < NO_PROFIT_CEILING_USD
@@ -74,11 +79,27 @@ def _settle(
     scenario_params["core_notional_usd"] = float(params["core_notional_usd"]) * sizing_scale
     scenario_params["probe_notional_usd"] = float(params["probe_notional_usd"]) * sizing_scale
     scenario_params["daily_profit_lock_usd"] = float(params["daily_profit_lock_usd"]) * sizing_scale
-    if params.get("daily_loss_cap_usd") is not None:
+    raw_daily_loss_cap = params.get("daily_loss_cap_usd")
+    if raw_daily_loss_cap is not None:
+        if isinstance(raw_daily_loss_cap, bool):
+            raise ValueError("COPY_V21_DAILY_LOSS_CAP_INVALID")
         try:
-            scenario_params["daily_loss_cap_usd"] = float(params["daily_loss_cap_usd"]) * sizing_scale
-        except (TypeError, ValueError, OverflowError):
-            scenario_params["daily_loss_cap_usd"] = None
+            daily_loss_cap = float(raw_daily_loss_cap)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("COPY_V21_DAILY_LOSS_CAP_INVALID") from exc
+        if not math.isfinite(daily_loss_cap) or daily_loss_cap <= 0.0:
+            raise ValueError("COPY_V21_DAILY_LOSS_CAP_INVALID")
+        scaled_daily_loss_cap = daily_loss_cap * sizing_scale
+        if (
+            not math.isfinite(scaled_daily_loss_cap)
+            or scaled_daily_loss_cap <= 0.0
+            or scaled_daily_loss_cap > starting_equity_usd
+        ):
+            raise ValueError("COPY_V21_DAILY_LOSS_CAP_OUTSIDE_EQUITY")
+        scenario_params["daily_loss_cap_usd"] = scaled_daily_loss_cap
+    else:
+        # L'absence/None est la seule désactivation autorisée par le contrat.
+        scenario_params["daily_loss_cap_usd"] = None
     audit: dict[str, int] = defaultdict(int)
     trades: list[dict[str, Any]] = []
     placebos: list[dict[str, Any]] = []
@@ -126,20 +147,10 @@ def _settle(
         # Plafond de perte journalière : une fois -X USD réalisés dans la journée,
         # on cesse d'ouvrir (écrête les pires jours). Causal : ne compte que les
         # trades déjà clôturés au plus tard au signal.
-        loss_cap = scenario_params.get("daily_loss_cap_usd")
-        if loss_cap is not None:
-            try:
-                loss_cap_value = float(loss_cap)
-            except (TypeError, ValueError, OverflowError):
-                loss_cap_value = None
-            if (
-                loss_cap_value is not None
-                and math.isfinite(loss_cap_value)
-                and loss_cap_value > 0.0
-                and realized_today <= -loss_cap_value
-            ):
-                audit["DAILY_LOSS_CAP_REJECTED"] += 1
-                continue
+        loss_cap_value = scenario_params["daily_loss_cap_usd"]
+        if loss_cap_value is not None and realized_today <= -loss_cap_value:
+            audit["DAILY_LOSS_CAP_REJECTED"] += 1
+            continue
         locked = profit_ceiling_active and realized_today >= float(
             scenario_params["daily_profit_lock_usd"]
         )

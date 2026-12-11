@@ -34,7 +34,10 @@ JOUR_MS = 86_400_000
 def _cas(signaux, carnets_par_coin):
     """Les memes donnees dans les deux formes : dicts pour le labo, array pour la sonde."""
     metaorders = [{"coin": c, "signal_ts_ms": ts, "action": a} for c, ts, a in signaux]
-    books = {c: [{"ts_ms": ts} for ts in sorted(tss)] for c, tss in carnets_par_coin.items()}
+    books = {
+        c: [{"ts_ms": ts, "availability_ts_ms": ts} for ts in sorted(tss)]
+        for c, tss in carnets_par_coin.items()
+    }
     horloges = {c: array.array("q", sorted(tss)) for c, tss in carnets_par_coin.items()}
     return metaorders, books, horloges
 

@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import sys
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -261,3 +262,127 @@ def test_cache_funding_corrompu_est_reconstruit(tmp_path):
     reconstruit = list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
 
     assert reconstruit == attendu
+
+
+# 9/12/2026 (« aucun écran ne doit bug ») : sur le coffre, les demi-écarts prennent 10 à 15 minutes et le panneau de mids
+# plusieurs minutes ; la fenêtre restait muette tout ce temps. Les lignes d'avancement ne changent aucun résultat.
+def test_la_lecture_des_demi_spreads_dit_ce_qu_elle_lit_et_ce_qui_vient_du_cache(tmp_path, capsys):
+    shards = [_shard(tmp_path / "s", f"bbo_{k}", _cotations(k)) for k in range(4)]
+    direct = E.load_half_spreads(shards)
+    E.load_half_spreads(shards[:1], cache_dir=tmp_path / "cache", workers=1)
+    capsys.readouterr()
+    assert E.load_half_spreads(shards, cache_dir=tmp_path / "cache", workers=1) == direct
+    sortie = capsys.readouterr().out
+    assert "[demi-écarts] 4 lots : 1 déjà en cache, 3 à lire" in sortie
+    assert "[demi-écarts] 3/3 lots lus" in sortie
+
+
+def test_le_panneau_de_mids_dit_s_il_est_relu_ou_construit(tmp_path, capsys):
+    shards = [_shard(tmp_path / "m", "allmids_a", _mids(1_000)), _shard(tmp_path / "m", "allmids_b", _mids(90_000))]
+    E.load_mid_panel(shards, 120_000, cache_dir=tmp_path / "cache")
+    construit = capsys.readouterr().out
+    assert "[prix] panneau de mids : construction depuis 2 lots" in construit
+    assert "[prix] panneau de mids : 100 instants x 2 coins" in construit
+    E.load_mid_panel(shards, 120_000, cache_dir=tmp_path / "cache")
+    assert "[prix] panneau de mids relu du cache (2 lots)" in capsys.readouterr().out
+
+
+def test_la_lecture_du_funding_dit_ce_qu_elle_lit_et_ce_qui_vient_du_cache(tmp_path, capsys):
+    """9/12/2026 (« aucun écran ne doit bug ») : la relance de 21:43 est restée muette pendant tout le funding."""
+    lignes = [{"coin": "BTC", "ts_ms": 1_795_000_000_000 + i, "funding": 1e-5 * i} for i in range(20)]
+    shards = [_funding(tmp_path / "f", f"asset_ctx_{k}", lignes) for k in range(3)]
+    direct = list(E.load_funding(shards))
+    list(E.load_funding(shards[:1], cache_dir=tmp_path / "cache", workers=1))
+    capsys.readouterr()
+    assert list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1)) == direct
+    sortie = capsys.readouterr().out
+    assert "[funding] 3 lots : 1 déjà en cache, 2 à lire" in sortie
+    assert "[funding] 2/2 lots lus" in sortie
+
+
+# 9/12/2026 : deux lots externes asset_ctx (3,99 et 2,21 Go compressés, ~1 ligne/s/coin) demandaient ~75 Go en tuples
+# Python ; la réplication papier a été coupée deux fois. Voir aussi tests/test_funding_fenetre_utile.py.
+def _signature(lignes) -> list[tuple]:
+    return [(c, type(t).__name__, t, type(f).__name__, f.hex() if type(f) is float else f) for c, t, f in lignes]
+
+
+def test_le_chargeur_du_funding_ne_rend_que_les_lignes_utiles_de_la_fenetre(tmp_path):
+    rng = np.random.default_rng(7)
+    a = 1_795_000_000_000
+
+    def lignes() -> list[dict]:
+        out = [{"coin": ["BTC", "ETH", "SOL", ""][int(rng.integers(0, 4))], "ts_ms": int(a + rng.integers(-5e7, 5e7)),
+                "funding": float(rng.choice([0.0, -0.0, float(rng.normal(0, 1e-5))]))} for _ in range(300)]
+        out.append({"coin": "ADA", "ts_ms": a - 90_000_000, "funding": 1e-5})        # vu seulement hors fenêtre
+        out.append({"coin": "ETH", "ts_ms": a + 99_000_000, "funding": float("inf")})   # hors fenêtre, invalide
+        return out
+
+    melange = [{"coin": "SOL", "ts_ms": a, "funding": 0}, {"coin": "XRP", "ts_ms": a + 60_000_000, "funding": 2e-6},
+               {"coin": "XRP", "ts_ms": a + 1, "funding": "0.0001"}]               # types mêlés : relu directement
+    shards = [_funding(tmp_path / "f", f"asset_ctx_{k}", lignes()) for k in range(3)]
+    shards.append(_funding(tmp_path / "f", "asset_ctx_melange", melange))
+    fenetre = (a - 10_000_000, a + 10_000_000)
+    attendu = _signature(E.cop.funding_utile(E.load_funding(shards), fenetre))
+    assert 0 < len(attendu) < sum(1 for _ in E.load_funding(shards))
+    assert _signature(E.load_funding(shards, fenetre=fenetre)) == attendu
+    for workers in (1, 2):
+        cache = tmp_path / f"cache{workers}"
+        assert _signature(E.load_funding(shards, cache_dir=cache, workers=workers, fenetre=fenetre)) == attendu
+        assert _signature(E.load_funding(shards, cache_dir=cache, workers=workers, fenetre=fenetre)) == attendu  # relu
+        assert _signature(E.load_funding(shards, cache_dir=cache, workers=workers)) == _signature(E.load_funding(shards))
+
+
+def test_le_processus_de_lecture_du_funding_ne_garde_pas_un_tuple_python_par_ligne(tmp_path):
+    lignes = [{"coin": f"C{i % 40}", "ts_ms": 1_795_000_000_000 + i, "funding": 1e-6 * (i % 97)} for i in range(200_000)]
+    shard = _funding(tmp_path / "f", "asset_ctx_gros", lignes)
+    tracemalloc.start()
+    try:
+        E._funding_d_un_shard((shard["path"], shard["sha256"], str(tmp_path / "cache")))
+        _, pic = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert pic < 12 * 1024 * 1024, f"pic {pic / 1024 ** 2:.1f} Mo"   # tuples Python : ~35 Mo ; tableaux compacts : ~5 Mo
+    assert _signature(E.load_funding([shard], cache_dir=tmp_path / "cache", workers=1)) == _signature(
+        E.load_funding([shard]))
+
+
+# 9/12/2026 (soir) : troisième coupure de la réplication (22:36). Le cache d'UN lot externe (324 M lignes) tenait ~6,5 Go
+# de tableaux d'un seul tenant, et sa relecture rechargeait tout pour n'en garder qu'une fenêtre. Le lot est maintenant
+# mis en cache par PARTIES de taille bornée, relues une à une : mêmes lignes, même ordre, mêmes types.
+def test_un_tres_gros_lot_de_funding_est_mis_en_cache_et_relu_par_parties_en_memoire_bornee(tmp_path, monkeypatch):
+    monkeypatch.setattr(E, "LIGNES_PAR_PARTIE", 20_000)
+    a = 1_795_000_000_000
+    lignes = [{"coin": f"C{i % 40}", "ts_ms": a + i, "funding": 1e-6 * (i % 97)} for i in range(200_000)]
+    shard = _funding(tmp_path / "f", "asset_ctx_geant", lignes)
+    job = (shard["path"], shard["sha256"], str(tmp_path / "cache"))
+    tracemalloc.start()
+    try:
+        E._funding_d_un_shard(job)
+        _, pic_ecriture = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert pic_ecriture < 2.5 * 1024 * 1024, f"écriture : pic {pic_ecriture / 1024 ** 2:.1f} Mo"
+    fenetre = (a + 150_000, a + 160_000)
+    tracemalloc.start()
+    try:
+        utiles = sum(1 for _ in E.load_funding([shard], cache_dir=tmp_path / "cache", workers=1, fenetre=fenetre))
+        _, pic_lecture = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert utiles == 10_001 + 40
+    assert pic_lecture < 2.5 * 1024 * 1024, f"relecture : pic {pic_lecture / 1024 ** 2:.1f} Mo"
+    direct = _signature(E.load_funding([shard]))
+    assert _signature(E.load_funding([shard], cache_dir=tmp_path / "cache", workers=1)) == direct
+    assert _signature(E.load_funding([shard], cache_dir=tmp_path / "cache", workers=2, fenetre=fenetre)) == _signature(
+        E.cop.funding_utile(E.load_funding([shard]), fenetre))
+
+
+def test_une_partie_abimee_d_un_gros_lot_fait_reconstruire_tout_le_lot(tmp_path, monkeypatch):
+    monkeypatch.setattr(E, "LIGNES_PAR_PARTIE", 3)
+    lignes = [{"coin": "BTC", "ts_ms": 1_795_000_000_000 + i, "funding": float(i) / 1e6} for i in range(10)]
+    shards = [_funding(tmp_path / "f", "a", lignes)]
+    attendu = list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1))
+    fichiers = sorted((tmp_path / "cache" / "funding").glob("*.npz"))
+    assert len(fichiers) == 1 + 4, [f.name for f in fichiers]           # un sommaire et quatre parties
+    fichiers[2].write_bytes(b"partie tronquee")
+    assert list(E.load_funding(shards, cache_dir=tmp_path / "cache", workers=1)) == attendu

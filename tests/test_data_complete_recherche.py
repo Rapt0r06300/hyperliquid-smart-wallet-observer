@@ -123,16 +123,53 @@ def test_e2e_donnees_completes_toutes_sources_vers_rapport(tmp_path, monkeypatch
     assert resume["accounting"]["n_parsed"] >= 4
     assert resume["corpus_comptes"]["utilises"] > 0 and resume["corpus_comptes"]["episodes"] > 0
     assert resume["n_fast_screen"] > 0 and resume["n_exact_replays"] > 0
-    assert resume["n_forward_events"] > 0
+    # 10/12/2026 : le moteur d'exécution (durci par Codex) refuse une latence ABSENTE (« pas zéro ») et une latence
+    # positive sans carnet horodaté à l'instant d'exécution. Les ticks BBO réels n'en portent pas : chaque épisode
+    # réel est donc NON MESURABLE (motif dit), aucun survivant, aucun suivi en avant. Avant, l'entrée se faisait
+    # implicitement sur le tick observé (latence 0 supposée) : 8 survivants / 152 suivis qui n'étaient pas prouvés.
+    episodes = COR.construire(
+        CAT.cataloguer_complet(tmp_path, tmp_path / "rd_motif", dossiers=("runtime/data",))["sources"], root=tmp_path,
+    )["episodes"]
+    assert episodes and all("latence_ms" not in e for e in episodes)
+    motifs = {o["reason"] for o in PL.nets_exact(episodes[:20], sens=1, horizon_ms=1000)}
+    assert motifs == {"LATENCY_UNKNOWN"}
+    assert resume["n_survivants"] == 0 and resume["n_forward_events"] == 0
     # logs -> refus rejoués (gate vs no-gate) + gaps
     assert resume["log_analyse"]["gate_vs_nogate"]["n_refuses_rejoues"] >= 2
     # CSV d'utilisation + lignée produits
     for f in ("data_source_accounting.csv", "trial_source_usage.csv", "archive_live_coverage.csv",
-              "log_analysis.csv", "gap_recovery.csv", "data_lineage.jsonl"):
+              "log_analysis.csv", "gap_recovery.csv"):
         assert (rd / "results" / f).exists(), f
-    lignee = LIN.charger(rd)
-    assert lignee and any(x.get("statut") == "AUDITABLE" for x in lignee)
+    # 10/12/2026 : la lignée s'écrit par VERDICT FINAL (source -> ... -> PnL) ; aucun épisode mesurable = aucun PnL,
+    # donc aucune ligne « AUDITABLE » à prétendre. La lignée d'un vrai verdict : test suivant.
+    assert LIN.charger(rd) == []
     # rapport contient la section d'utilisation des données
     fin = ORCH.finaliser(tmp_path)
     md = (tmp_path / "RAPPORT-RECHERCHE.md").read_text(encoding="utf-8")
     assert "UTILISATION DE TOUTES LES DONNÉES" in md and "Sources : détectées" in md
+
+
+def test_e2e_latence_declaree_donne_suivi_et_lignee_auditable(tmp_path, monkeypatch):
+    """10/12/2026 : même chaîne de bout en bout, mais chaque épisode DÉCLARE une latence de 0 ms (hypothèse de TEST,
+    écrite ici : entrée sur le carnet du tick observé). Le moteur mesure alors, et chaque verdict final doit avoir
+    sa lignée source -> ... -> PnL marquée AUDITABLE."""
+    import recherche_mission_bornee as ORCH
+    _fixtures(tmp_path)
+    monkeypatch.setattr(ORCH, "RACINE", tmp_path)
+    construire = COR.construire
+
+    def construire_latence_declaree(*args, **kwargs):
+        cons = construire(*args, **kwargs)
+        for episode in cons["episodes"]:
+            episode["latence_ms"] = 0.0
+        return cons
+
+    monkeypatch.setattr(COR, "construire", construire_latence_declaree)
+    rd = Path(ORCH.demarrer(tmp_path, exiger_flux=False)["rundir"])
+    resume = PL.executer_pipeline_donnees_completes(tmp_path, rd, code_sha="e2e", dossiers=("runtime/data",))
+    assert resume["n_survivants"] > 0 and resume["n_forward_events"] > 0
+    lignee = LIN.charger(rd)
+    finals = json.loads((rd / "resultats" / "final_verdicts.json").read_text(encoding="utf-8"))
+    assert finals and len(lignee) == len(finals)
+    assert all(x.get("statut") == "AUDITABLE" for x in lignee)
+    assert LIN.pnl_auditable(rd, finals[0]["trial_id"])

@@ -18,13 +18,79 @@ from hl_observer.backtesting.train_statistics import (
     select_unambiguous_lcb_candidate,
     stable_hash,
     summarize_complete_utc_days,
-    summarize_independent_train_rows,
     summarize_daily_values,
+    summarize_independent_train_rows,
+    summarize_realized_drawdown,
     summarize_train_rows,
     top_positive_share,
     top_positive_share_within_limit,
 )
 from hl_observer.economics.numeric import float_not_above, float_not_below
+
+
+def test_realized_drawdown_uses_settlement_order_not_daily_net() -> None:
+    first_path = summarize_realized_drawdown(
+        [
+            {"exit_ts_ms": 1_000, "net_pnl_usd": -4.0},
+            {"exit_ts_ms": 2_000, "net_pnl_usd": -4.0},
+            {"exit_ts_ms": 3_000, "net_pnl_usd": 9.0},
+        ],
+        value_key="net_pnl_usd",
+        settlement_timestamp_key="exit_ts_ms",
+        initial_equity_usd=100.0,
+    )
+    second_path = summarize_realized_drawdown(
+        [
+            {"exit_ts_ms": 1_000, "net_pnl_usd": -4.0},
+            {"exit_ts_ms": 2_000, "net_pnl_usd": 9.0},
+            {"exit_ts_ms": 3_000, "net_pnl_usd": -4.0},
+        ],
+        value_key="net_pnl_usd",
+        settlement_timestamp_key="exit_ts_ms",
+        initial_equity_usd=100.0,
+    )
+
+    assert first_path["status"] == second_path["status"] == "MEASURABLE"
+    assert first_path["max_realized_drawdown_usd"] == 8.0
+    assert second_path["max_realized_drawdown_usd"] == 4.0
+    assert [row["equity_usd_exact_decimal"] for row in first_path["settlement_curve"]] == [
+        "100.0", "96.0", "92.0", "101.0"
+    ]
+    assert first_path["open_position_liquidation_included"] is False
+
+
+def test_realized_drawdown_groups_same_millisecond_without_inventing_order() -> None:
+    result = summarize_realized_drawdown(
+        [
+            {"exit_ts_ms": 1_000, "net_pnl_usd": -4.0},
+            {"exit_ts_ms": 1_000, "net_pnl_usd": 9.0},
+        ],
+        value_key="net_pnl_usd",
+        settlement_timestamp_key="exit_ts_ms",
+        initial_equity_usd=100.0,
+    )
+
+    assert result["settlement_count"] == 1
+    assert result["max_realized_drawdown_usd"] == 0.0
+    assert result["same_timestamp_policy"] == "AGGREGATE_PNL_AT_TIMESTAMP_NO_INTRATIMESTAMP_ORDER"
+
+
+def test_realized_drawdown_fails_closed_on_missing_close_or_invalid_pnl() -> None:
+    result = summarize_realized_drawdown(
+        [
+            {"exit_ts_ms": 1_000, "net_pnl_usd": -4.0},
+            {"exit_ts_ms": None, "net_pnl_usd": 9.0},
+        ],
+        value_key="net_pnl_usd",
+        settlement_timestamp_key="exit_ts_ms",
+        initial_equity_usd=100.0,
+    )
+
+    assert result["status"] == "UNMEASURABLE"
+    assert result["reason"] == "INVALID_OR_MISSING_SETTLEMENT_DATA"
+    assert result["invalid_rows"] == 1
+    assert result["settlement_curve"] == []
+    assert result["max_realized_drawdown_usd"] is None
 
 
 def test_bonferroni_lcb_reste_strictement_train_et_positif_sur_jours_stables() -> None:

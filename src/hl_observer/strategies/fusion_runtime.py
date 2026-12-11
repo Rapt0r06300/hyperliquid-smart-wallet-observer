@@ -290,8 +290,9 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
         paper_engine = FusionPaperEngineSummary(
             decisions=(),
             accepted_count=0,
-            equity_usdt=float(payload.current_equity),
-            drawdown_usdt=max(0.0, float(payload.peak_equity) - float(payload.current_equity)),
+            equity_usdt=float(payload.current_equity) if drawdown.drawdown_pct is not None else None,
+            drawdown_usdt=(max(0.0, float(payload.peak_equity) - float(payload.current_equity))
+                           if drawdown.drawdown_pct is not None else None),
         )
     elif _frozen_forward_mode_requested(payload):
         # Fusion receives votes and BBO, not V21's certified fills and L2 tapes.
@@ -301,8 +302,9 @@ def run_fusion_strategy_runtime(payload: FusionRuntimeInput) -> FusionRuntimeRes
         paper_engine = FusionPaperEngineSummary(
             decisions=(),
             accepted_count=0,
-            equity_usdt=float(payload.current_equity),
-            drawdown_usdt=max(0.0, float(payload.peak_equity) - float(payload.current_equity)),
+            equity_usdt=float(payload.current_equity) if drawdown.drawdown_pct is not None else None,
+            drawdown_usdt=(max(0.0, float(payload.peak_equity) - float(payload.current_equity))
+                           if drawdown.drawdown_pct is not None else None),
         )
         close_order = _build_consensus_close_order(
             payload.open_positions,

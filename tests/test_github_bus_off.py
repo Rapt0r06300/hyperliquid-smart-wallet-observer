@@ -5,9 +5,8 @@ CE QUE LE RAPPORT CODEX AFFIRMAIT :
       de trade accepte. [...] Elles doivent etre retirees de la chaine comptable. »
 
 CE QUE LE VRAI CODE FAIT, VERIFIE PAR EXECUTION :
-    `_ledger_closed_trade_stats` exige DEUX conditions pour compter un trade :
-      (a) une action contenant CLOSE / REDUCE / EXIT / TRAILING_STOP / STOP_LOSS / TAKE_PROFIT ;
-      (b) un `estimated_net_pnl_usdc` NUMERIQUE.
+    `_ledger_closed_trade_stats` exige désormais une action de sortie, un PnL explicitement
+    strict et fini, un reliquat nul, et une identité stable d'épisode.
     Un ENGINE_EVALUATION a `paper_action_type="ENGINE_EVALUATION"` et `estimated_net_pnl_usdc=None`.
     Il echoue aux DEUX. 171 evaluations + 1 vraie fermeture -> closed_trades = 1.
 
@@ -45,7 +44,12 @@ def _vraie_fermeture(pnl: float = -3.5) -> dict:
     return {
         "paper_action_type": "CLOSE",
         "bot_replay_action": "CLOSE",
+        "status": "LOCAL_REPLAY",
+        "pnl_strict": True,
+        "size_after": 0.0,
+        "paper_position_instance_id": "episode-k1",
         "estimated_net_pnl_usdc": pnl,
+        "round_trip_net_pnl_usdc": pnl,
         "coin": "ETH",
         "leader_side": "SHORT",
         "delta_key": "k1",
@@ -94,6 +98,7 @@ def test_an_event_without_numeric_pnl_is_never_a_trade():
     """Le 2e verrou : meme un evenement qui SE DIT CLOSE ne compte pas sans PnL numerique."""
     faux = _vraie_fermeture()
     faux["estimated_net_pnl_usdc"] = None
+    faux["round_trip_net_pnl_usdc"] = None
     assert _ledger_closed_trade_stats([faux])["closed_trades"] == 0
 
 
@@ -108,6 +113,7 @@ def test_real_closes_are_still_counted_normally():
     """On ne casse pas la comptabilite en durcissant : un vrai trade reste un vrai trade."""
     gagnant = _vraie_fermeture(pnl=+2.0)
     gagnant["delta_key"] = "k2"
+    gagnant["paper_position_instance_id"] = "episode-k2"
     stats = _ledger_closed_trade_stats([_vraie_fermeture(-1.0), gagnant])
     assert stats["closed_trades"] == 2
     assert stats["winning_trades"] == 1

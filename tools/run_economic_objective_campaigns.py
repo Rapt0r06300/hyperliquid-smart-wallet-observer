@@ -529,6 +529,9 @@ def run_campaigns(
     )
     copy_raw = {
         "schema_version": "hypersmart.copy_vault_executable_campaign.v1",
+        "family": "copy_vault",
+        "campaign_id": copy_freeze.get("campaign_id") if isinstance(copy_freeze, dict) else None,
+        "parameters_sha256": copy_freeze.get("parameters_sha256") if isinstance(copy_freeze, dict) else None,
         "canonical_input_audit": canonical_input_audit,
         "metaorder_audit": metaorder_audit,
         "book_meta": copy_book_meta,

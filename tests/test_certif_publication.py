@@ -92,7 +92,8 @@ with Path(os.environ['FAKE_CERT_CALLS']).open('a', encoding='utf-8') as calls:
 raise SystemExit(int(os.environ['FAKE_GARDES_RC']) if name == 'certif_publication.py' else 0)
 """
     for script in ("rattrapage_complet.py", "certif_publication.py", "sceller_coffre_local.py",
-                   "cryptohftdata_compacteur.py", "catalogue_labo.py", "conduire_labo_par_tranches.py"):
+                   "cryptohftdata_compacteur.py", "catalogue_labo.py", "conduire_labo_par_tranches.py",
+                   "coffre_derives.py"):  # 10/12/2026 : scellé sans les dérivés du labo, le Certificateur rend 35 (Codex)
         (tools / script).write_text(stub, encoding="utf-8")
     calls = tmp_path / "calls.txt"
     for nom, rc in (("POUSSER-GITHUB.cmd", pousser_rc), ("ALINA_SYNC_COMPLETE.cmd", alina_rc)):

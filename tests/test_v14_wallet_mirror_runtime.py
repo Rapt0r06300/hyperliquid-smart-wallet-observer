@@ -108,7 +108,14 @@ def test_mirror_slippage_guard_blocks_low_depth():
     assert decision.evidence["depth_result"]["fill_ratio"] < 1.0
 
 
-def test_mirror_paper_trade_has_not_an_order_and_keeps_evidence():
+def test_mirror_paper_trade_has_not_an_order_and_keeps_evidence(monkeypatch):
+    # 10/12/2026 : le garde-fou de risque est actif par défaut et BLOQUE toute entrée sans état de portefeuille
+    # (RISK_STATE_UNAVAILABLE, Codex). On fournit un portefeuille sain, restauré après le test.
+    from hl_observer.risk import risk_gate_runtime as risk_runtime
+    from hl_observer.risk.risk_gate import RiskGateState
+
+    monkeypatch.setattr(risk_runtime, "_STATE", RiskGateState())
+    monkeypatch.setattr(risk_runtime, "_STATE_CONFIGURED", True)
     candidate = mirror_candidate_from_delta(
         _delta(),
         leader_price=25.0,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -74,6 +75,8 @@ def _local_receipt_timestamp_ms(row: Mapping[str, Any]) -> int | None:
 
     if "received_at_ms" in row:
         return _strict_positive_int(row.get("received_at_ms"))
+    if is_causal_live_source(row.get("source")):
+        return None
     return _strict_positive_int(row.get("observed_at_ms"))
 
 
@@ -200,6 +203,7 @@ def cluster_metaorders(
     non_entry_events = 0
     direction_contradictions = 0
     source_evidence_missing = 0
+    numeric_overflow_events = 0
     for raw in entries:
         input_events += 1
         try:
@@ -227,7 +231,13 @@ def cluster_metaorders(
             price = _finite_number(raw.get("px"))
             size = _finite_number(raw.get("sz"))
             if price is not None and price > 0.0 and size is not None and size > 0.0:
-                taille_usd = price * size
+                product = price * size
+                if math.isfinite(product):
+                    taille_usd = product
+                else:
+                    numeric_overflow_events += 1
+                    invalid_events += 1
+                    continue
         move_frac = _finite_number(raw.get("move_frac"))
         if move_frac is None:
             move_frac = 0.0
@@ -268,17 +278,56 @@ def cluster_metaorders(
             "is_snapshot": _snapshot_flag(raw),
             "taille_usd": taille_usd,
             "move_frac": move_frac,
+            "source_sequence": (
+                _strict_non_negative_int(raw.get("source_sequence"))
+                if raw.get("source_sequence_verified") is True
+                else None
+            ),
+            "source_sequence_verified": raw.get("source_sequence_verified") is True,
         })
-    canonical.sort(key=lambda row: (row["ts_ms"], row["event_id"]))
+    tied_actions: dict[tuple[str, str, int, int], list[dict[str, Any]]] = {}
+    for row in canonical:
+        tied_actions.setdefault(
+            (row["vault"], row["coin"], row["direction"], row["ts_ms"]), []
+        ).append(row)
+    ambiguous_order_keys: set[tuple[str, str, int, int]] = set()
+    for key, tied in tied_actions.items():
+        actions = {row["action"] for row in tied}
+        if not ({"OPEN", "ADD"} <= actions):
+            continue
+        sequences = [row["source_sequence"] for row in tied]
+        verified_sequence_order = (
+            all(row["source_sequence_verified"] and seq is not None for row, seq in zip(tied, sequences))
+            and len(set(sequences)) == len(sequences)
+        )
+        receipt_times = [row.get("local_receipt_at_ms") for row in tied]
+        verified_receipt_order = (
+            all(type(value) is int and value > 0 for value in receipt_times)
+            and len(set(receipt_times)) == len(receipt_times)
+        )
+        if not (verified_sequence_order or verified_receipt_order):
+            ambiguous_order_keys.add(key)
+    canonical.sort(key=lambda row: (
+        row["ts_ms"],
+        0 if row["source_sequence_verified"] else 1 if row["local_receipt_at_ms"] is not None else 2,
+        row["source_sequence"] if row["source_sequence_verified"] else
+        row["local_receipt_at_ms"] if row["local_receipt_at_ms"] is not None else 0,
+        row["event_id"],
+    ))
 
     active: dict[tuple[str, str, int], dict[str, Any]] = {}
     completed: list[dict[str, Any]] = []
     for row in canonical:
         key = (row["vault"], row["coin"], row["direction"])
+        tied_key = (*key, row["ts_ms"])
+        ambiguous_same_timestamp = tied_key in ambiguous_order_keys
         cluster = active.get(key)
         if (
             cluster is None
-            or row["action"] == "OPEN"
+            or (
+                row["action"] == "OPEN"
+                and not (ambiguous_same_timestamp and cluster["last_fill_ts_ms"] == row["ts_ms"])
+            )
             or row["ts_ms"] - cluster["last_fill_ts_ms"] > gap
         ):
             if cluster is not None:
@@ -289,6 +338,7 @@ def cluster_metaorders(
                 "direction": row["direction"],
                 "action": row["action"],
                 "first_fill_ts_ms": row["ts_ms"],
+                "observed_at_ms": row["observed_at_ms"],
                 "signal_ts_ms": (
                     row["local_receipt_at_ms"]
                     if row["causal_forward_eligible"]
@@ -315,6 +365,8 @@ def cluster_metaorders(
                 "source_evidence_refs": [],
                 "source_evidence_missing_count": 0,
                 "source_evidence_unverified_count": 0,
+                "signal_admission_status": "ADMISSIBLE",
+                "numeric_validation_status": "FINITE",
             }
             cluster["first_event_id"] = row["event_id"]
             cluster["metaorder_id"] = canonical_metaorder_id(
@@ -328,8 +380,25 @@ def cluster_metaorders(
         cluster["last_fill_ts_ms"] = row["ts_ms"]
         cluster["last_fill_received_at_ms"] = row["local_receipt_at_ms"]
         cluster["fill_count"] += 1
-        cluster["leader_notional_usd"] += float(row["taille_usd"])
-        cluster["move_frac_audit_sum"] += float(row["move_frac"])
+        if cluster["numeric_validation_status"] == "FINITE":
+            new_notional = cluster["leader_notional_usd"] + float(row["taille_usd"])
+            new_move_sum = cluster["move_frac_audit_sum"] + float(row["move_frac"])
+            if not math.isfinite(new_notional) or not math.isfinite(new_move_sum):
+                numeric_overflow_events += 1
+                cluster["leader_notional_usd"] = None
+                cluster["move_frac_audit_sum"] = None
+                cluster["numeric_validation_status"] = "NON_FINITE_AGGREGATE"
+                cluster["signal_admission_status"] = "REJECTED_NUMERIC_OVERFLOW"
+                cluster["causal_forward_eligible"] = False
+            else:
+                cluster["leader_notional_usd"] = new_notional
+                cluster["move_frac_audit_sum"] = new_move_sum
+        if ambiguous_same_timestamp:
+            cluster["signal_admission_status"] = "AMBIGUOUS_SAME_TIMESTAMP_ORDER"
+            cluster["causal_forward_eligible"] = False
+            cluster["action"] = "AMBIGUOUS"
+            cluster["signal_time_basis"] = "UNRESOLVED_TIED_EXCHANGE_TIMESTAMP"
+            cluster["leader_notional_usd_at_signal"] = None
         cluster["member_event_ids"].append(row["event_id"])
         evidence_ref = _source_evidence_reference(row, event_id=row["event_id"])
         if evidence_ref is None:
@@ -364,7 +433,8 @@ def cluster_metaorders(
     completed.extend(active.values())
 
     for cluster in completed:
-        cluster["leader_notional_usd"] = round(cluster["leader_notional_usd"], 8)
+        if cluster["numeric_validation_status"] == "FINITE":
+            cluster["leader_notional_usd"] = round(cluster["leader_notional_usd"], 8)
         cluster["metaorder_total_notional_usd"] = cluster["leader_notional_usd"]
         receipt_times = [
             _strict_positive_int(member.get("local_receipt_at_ms"))
@@ -375,10 +445,12 @@ def cluster_metaorders(
             if receipt_times and all(value is not None for value in receipt_times)
             else None
         )
-        cluster["leader_notional_usd_at_signal"] = round(
-            float(cluster["leader_notional_usd_at_signal"]), 8
-        )
-        cluster["move_frac_audit_sum"] = round(cluster["move_frac_audit_sum"], 10)
+        if cluster["leader_notional_usd_at_signal"] is not None:
+            cluster["leader_notional_usd_at_signal"] = round(
+                float(cluster["leader_notional_usd_at_signal"]), 8
+            )
+        if cluster["move_frac_audit_sum"] is not None:
+            cluster["move_frac_audit_sum"] = round(cluster["move_frac_audit_sum"], 10)
         cluster["source_evidence_refs"].sort(
             key=lambda item: (item["event_ts_ms"], item["dataset_id"], item["event_id"])
         )
@@ -423,6 +495,8 @@ def cluster_metaorders(
         "source_evidence_unverified_events": sum(
             int(row.get("source_evidence_unverified_count") or 0) for row in completed
         ),
+        "numeric_overflow_rejected": numeric_overflow_events,
+        "ambiguous_same_timestamp_orders": len(ambiguous_order_keys),
     }
 
 

@@ -61,7 +61,7 @@ def _f(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     x = float(v)
-    return None if x != x else x
+    return x if math.isfinite(x) else None
 
 
 def _charger_allmids_tape(
@@ -169,58 +169,179 @@ def charger_marks(
     return {c: sorted(set(pts)) for c, pts in par_coin.items() if pts}
 
 
+def _mark_detail_le_plus_proche(
+    points: list[tuple[float, float]], cible: float, tolerance_s: float
+) -> tuple[float, float, float] | None:
+    """(timestamp, mid, décalage signé mark-cible) du mark proche, diagnostique seulement."""
+    target, tolerance = _f(cible), _f(tolerance_s)
+    if target is None or tolerance is None or tolerance < 0:
+        return None
+    valid: list[tuple[float, float]] = []
+    for point in points:
+        if not isinstance(point, (tuple, list)) or len(point) != 2:
+            continue
+        ts, mid = _f(point[0]), _f(point[1])
+        if ts is not None and mid is not None and mid > 0:
+            valid.append((ts, mid))
+    if not valid:
+        return None
+    if any(valid[index][0] > valid[index + 1][0] for index in range(len(valid) - 1)):
+        return None
+    ts = [t for t, _ in valid]
+    return _mark_detail_indexe(valid, ts, target, tolerance)
+
+
+def _mark_detail_indexe(
+    points: list[tuple[float, float]], timestamps: list[float], cible: float, tolerance_s: float
+) -> tuple[float, float, float] | None:
+    i = bisect.bisect_left(timestamps, cible)
+    best: tuple[float, float, float] | None = None
+    for j in (i - 1, i):
+        if 0 <= j < len(points):
+            mark_ts, mid = points[j]
+            offset = mark_ts - cible
+            if abs(offset) <= tolerance_s and (best is None or abs(offset) < abs(best[2])):
+                best = (mark_ts, mid, offset)
+    return best
+
+
 def mark_le_plus_proche(points: list[tuple[float, float]], cible: float,
                         tolerance_s: float) -> tuple[float, float] | None:
-    """`(mid, ecart_s)` du mark le plus proche de `cible`, **avant ou après**, ou None.
+    """`(mid, écart_s)` du mark diagnostique le plus proche, avant ou après, ou None.
 
     L'ancienne règle ne regardait qu'après : un mark 30 s AVANT le fill était rejeté quand un
     mark 290 s APRÈS était retenu. Rien ne justifie cette asymétrie — et elle coûtait la
     moitié des appariements possibles.
     """
-    if not points:
-        return None
-    ts = [t for t, _ in points]
-    i = bisect.bisect_left(ts, cible)
-    best: tuple[float, float] | None = None
-    for j in (i - 1, i):
-        if 0 <= j < len(points):
-            d = abs(points[j][0] - cible)
-            if d <= float(tolerance_s) and (best is None or d < best[1]):
-                best = (points[j][1], d)
-    return best
+    detail = _mark_detail_le_plus_proche(points, cible, tolerance_s)
+    return (detail[1], abs(detail[2])) if detail is not None else None
 
 
-def diagnostic_recouvrement(marks: dict[str, list[tuple[float, float]]],
-                            fills_ts: list[float]) -> dict[str, Any]:
-    """Les marks couvrent-ils la période des fills ? Le contrôle qui manquait.
+def diagnostic_recouvrement(
+    marks: dict[str, list[tuple[float, float]]],
+    fills_ts: list[float] | None = None,
+    *,
+    fills_par_coin: dict[str, list[float]] | None = None,
+    horizon_s: float = 0.0,
+    max_gap_s: float = TOLERANCE_FILL_S,
+) -> dict[str, Any]:
+    """Diagnostique la couverture par instrument, sur les instants d'entrée et d'horizon.
 
-    Ce bug a vécu 11 heures parce que le pipeline rendait 173 lignes au lieu de 7 000 **sans
-    rien dire**. Une mesure qui perd 97 % de sa matière doit le déclarer, pas se contenter
-    d'être petite.
+    Sans identité instrument des fills, un agrégat global ne peut certifier la couverture.
+    Les gaps de marks dans la fenêtre sollicitée invalident aussi la continuité, même si les
+    premiers et derniers points encadrent tous les fills.
     """
-    tm = [t for pts in marks.values() for t, _ in pts]
-    tf = [t for t in (fills_ts or ()) if _f(t) is not None]
-    if not tm or not tf:
-        return {"rompu": True, "motif": "marks ou fills absents",
-                "marks_n": len(tm), "fills_n": len(tf)}
-    m0, m1 = min(tm), max(tm)
-    f0, f1 = min(tf), max(tf)
-    debut, fin = max(m0, f0), min(m1, f1)
-    chevauche = max(0.0, fin - debut)
-    duree_fills = max(1e-9, f1 - f0)
-    frac = chevauche / duree_fills
-    retard_h = (f1 - m1) / 3600.0
-    rompu = frac < RECOUVREMENT_MIN_FRAC
+    if not isinstance(fills_par_coin, dict) or not fills_par_coin:
+        return {
+            "rompu": True,
+            "motif": "identité instrument des fills absente : couverture par coin non démontrable",
+            "coverage_scope": "UNMEASURABLE_GLOBAL_ONLY",
+            "fills_n": len([t for t in (fills_ts or []) if _f(t) is not None]),
+            "marks_n": sum(len(points) for points in marks.values()),
+            "per_coin": {},
+        }
+    horizon, max_gap = _f(horizon_s), _f(max_gap_s)
+    if horizon is None or horizon < 0 or max_gap is None or max_gap <= 0:
+        return {"rompu": True, "motif": "horizon ou tolérance de gap invalide",
+                "coverage_scope": "UNMEASURABLE", "per_coin": {}}
+
+    per_coin: dict[str, dict[str, Any]] = {}
+    required = covered = 0
+    for coin, raw_fills in sorted(fills_par_coin.items()):
+        raw_points = marks.get(coin, [])
+        points = raw_points if isinstance(raw_points, list) else []
+        valid_points = [
+            (ts, mid) for point in points
+            if isinstance(point, (tuple, list)) and len(point) == 2
+            and (ts := _f(point[0])) is not None
+            and (mid := _f(point[1])) is not None and mid > 0
+        ]
+        if any(valid_points[i][0] > valid_points[i + 1][0]
+               for i in range(len(valid_points) - 1)):
+            per_coin[coin] = {"rompu": True, "motif": "marks non triés", "fills_n": 0}
+            continue
+        point_timestamps = [ts for ts, _ in valid_points]
+        fill_times = [t for t in (_f(value) for value in raw_fills) if t is not None]
+        if not fill_times or not valid_points:
+            per_coin[coin] = {
+                "rompu": True,
+                "motif": "fills du coin ou marks du même coin absents",
+                "fills_n": len(fill_times), "marks_n": len(valid_points),
+                "entry_covered": 0, "forward_covered": 0 if horizon else None,
+                "coverage_fraction": 0.0,
+            }
+            required += len(fill_times) * (2 if horizon > 0 else 1)
+            continue
+
+        starts = [min(fill_times), max(fill_times) + horizon]
+        window_start, window_end = starts[0], starts[1]
+        relevant_gaps = [
+            valid_points[i + 1][0] - valid_points[i][0]
+            for i in range(len(valid_points) - 1)
+            if valid_points[i + 1][0] > window_start and valid_points[i][0] < window_end
+            and valid_points[i + 1][0] - valid_points[i][0] > max_gap
+        ]
+        entry_covered = sum(
+            _mark_detail_indexe(valid_points, point_timestamps, ts, TOLERANCE_FILL_S) is not None
+            for ts in fill_times
+        )
+        forward_covered = sum(
+            _mark_detail_indexe(
+                valid_points, point_timestamps, ts + horizon, TOLERANCE_FORWARD_S
+            ) is not None
+            for ts in fill_times
+        ) if horizon > 0 else None
+        coin_required = len(fill_times) * (2 if horizon > 0 else 1)
+        coin_covered = entry_covered + (forward_covered or 0)
+        required += coin_required
+        covered += coin_covered
+        fraction = coin_covered / coin_required if coin_required else 0.0
+        end_lag = max(fill_times) - valid_points[-1][0]
+        entry_incomplete = entry_covered != len(fill_times)
+        forward_incomplete = horizon > 0 and forward_covered != len(fill_times)
+        coin_broken = entry_incomplete or forward_incomplete or bool(relevant_gaps)
+        per_coin[coin] = {
+            "rompu": coin_broken,
+            "fills_n": len(fill_times),
+            "marks_n": len(valid_points),
+            "entry_covered": entry_covered,
+            "forward_covered": forward_covered,
+            "coverage_fraction": round(fraction, 4),
+            "internal_gap_count": len(relevant_gaps),
+            "largest_internal_gap_s": max(relevant_gaps) if relevant_gaps else 0.0,
+            "marks_finissent_avant_dernier_fill_h": round(end_lag / 3600.0, 3),
+            "motif": (
+                "gap interne supérieur à %.3f s" % max_gap if relevant_gaps
+                else "mark d'entrée absent pour un ou plusieurs fills" if entry_incomplete
+                else "mark d'horizon absent pour un ou plusieurs fills" if forward_incomplete
+                else ""
+            ),
+        }
+    mapped_fills = sum(item.get("fills_n", 0) for item in per_coin.values())
+    expected_fills = (
+        len([t for t in (fills_ts or []) if _f(t) is not None])
+        if fills_ts is not None else mapped_fills
+    )
+    fills_without_coin = max(0, expected_fills - mapped_fills)
+    required += fills_without_coin * (2 if horizon > 0 else 1)
+    fraction = covered / required if required else 0.0
+    broken_coins = [coin for coin, value in per_coin.items() if value.get("rompu")]
+    if fills_without_coin:
+        broken_coins.append("UNKNOWN_COIN")
     return {
-        "rompu": rompu,
-        "recouvrement_frac": round(frac, 4),
-        "recouvrement_h": round(chevauche / 3600.0, 2),
-        "fills_etendue_h": round(duree_fills / 3600.0, 2),
-        "marks_finissent_avant_les_fills_h": round(retard_h, 2),
-        "marks_n": len(tm), "fills_n": len(tf),
-        "motif": ("les marks s'arretent %.1f h AVANT le dernier fill : la consolidation "
-                  "ou la collecte est en retard — la mesure de markout est structurellement "
-                  "incomplete, ce n'est PAS un resultat" % retard_h) if rompu else "",
+        "rompu": bool(broken_coins) or not per_coin,
+        "coverage_scope": "PER_INSTRUMENT_AND_HORIZON",
+        "recouvrement_frac": round(fraction, 4),
+        "fills_n": expected_fills,
+        "fills_without_coin_identity": fills_without_coin,
+        "marks_n": sum(item.get("marks_n", 0) for item in per_coin.values()),
+        "internal_gap_count": sum(item.get("internal_gap_count", 0) for item in per_coin.values()),
+        "coins_rompus": broken_coins,
+        "per_coin": per_coin,
+        "motif": (
+            "couverture insuffisante ou gap interne pour : " + ", ".join(broken_coins)
+            if broken_coins else ""
+        ),
     }
 
 
@@ -253,14 +374,29 @@ def apparier_avec_cause(marks: dict[str, list[tuple[float, float]]], *, coin: st
     pts = marks.get(preserve_native_instrument_symbol(coin))
     if not pts:
         return {"ok": False, "cause": "COIN_SANS_MARK"}
-    a = mark_le_plus_proche(pts, t, tolerance_fill_s)
+    a = _mark_detail_le_plus_proche(pts, t, tolerance_fill_s)
     if a is None:
         return {"ok": False, "cause": "PAS_DE_MARK_AU_FILL"}
-    b = mark_le_plus_proche(pts, t + float(horizon_s), tolerance_forward_s)
+    b = _mark_detail_le_plus_proche(pts, t + float(horizon_s), tolerance_forward_s)
     if b is None:
         return {"ok": False, "cause": "PAS_DE_MARK_FORWARD"}
-    return {"ok": True, "mid_at_fill": a[0], "mid_forward": b[0],
-            "ecart_fill_s": round(a[1], 3), "ecart_forward_s": round(b[1], 3)}
+    return {
+        "ok": True,
+        "mid_at_fill": a[1],
+        "mid_forward": b[1],
+        "ecart_fill_s": round(abs(a[2]), 3),
+        "ecart_forward_s": round(abs(b[2]), 3),
+        "mark_at_fill_ts_s": a[0],
+        "mark_at_fill_offset_s": round(a[2], 6),
+        "mark_forward_ts_s": b[0],
+        "mark_forward_offset_s": round(b[2], 6),
+        "mark_at_fill_causal": a[2] <= 0.0,
+        "causal_reference_proven": False,
+        "event_identity_available": False,
+        "reception_timestamp_available": False,
+        "executable_reference": False,
+        "scope": "RETROSPECTIVE_DIAGNOSTIC_ONLY",
+    }
 
 
 __all__ = ["TOLERANCE_FILL_S", "TOLERANCE_FORWARD_S", "RECOUVREMENT_MIN_FRAC",

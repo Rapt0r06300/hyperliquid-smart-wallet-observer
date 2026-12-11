@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from hl_observer.risk.risk_engine_v3 import (
     EntryCostGuardConfig,
     SessionEntryRiskContext,
@@ -123,3 +127,32 @@ def test_coin_loss_quarantine_matches_exact_native_symbol_only():
 
     assert "COIN_SIDE_LOSS_QUARANTINE_REQUIRES_HIGHER_EDGE" not in other_symbol.reason_codes
     assert "COIN_SIDE_LOSS_QUARANTINE_REQUIRES_HIGHER_EDGE" in exact_symbol.reason_codes
+
+
+@pytest.mark.parametrize("edge", [math.nan, math.inf, -math.inf, None, True, False, "40"])
+def test_d537_non_numeric_or_non_finite_edge_is_unmeasurable(edge):
+    decision = evaluate_entry_cost_guard(
+        coin="BTC",
+        wallet="0xabc",
+        notional_usdt=60.0,
+        edge_net_bps=edge,
+        context=SessionEntryRiskContext(fee_drag_ratio=0.52),
+    )
+    assert not decision.accepted
+    assert "EDGE_UNMEASURABLE" in decision.reason_codes
+    assert decision.observed_edge_bps is None
+
+
+def test_d537_zero_edge_is_refused_and_finite_margin_passes():
+    context = SessionEntryRiskContext(fee_drag_ratio=0.52)
+    zero = evaluate_entry_cost_guard(
+        coin="BTC", wallet="0xabc", notional_usdt=60.0, edge_net_bps=0.0,
+        context=context,
+    )
+    adequate = evaluate_entry_cost_guard(
+        coin="BTC", wallet="0xabc", notional_usdt=60.0, edge_net_bps=40.0,
+        context=context,
+    )
+    assert not zero.accepted
+    assert "ENTRY_EDGE_BELOW_SESSION_REQUIREMENT" in zero.reason_codes
+    assert adequate.accepted

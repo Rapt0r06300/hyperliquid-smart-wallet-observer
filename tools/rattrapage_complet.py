@@ -999,7 +999,11 @@ def phase_trous(root: Path, *, budget_s: float, plan_seul: bool = False,
         debut = time.time()
         # 2. INVENTAIRE — lecture seule
         print("  [rattrapage] >>> 2. Inventaire", flush=True)
-        carte = CT.construire(Path(root), travailleurs=travailleurs, budget_s=max(0.0, budget_s * 0.6))
+        carte = CT.construire(
+            Path(root), travailleurs=travailleurs, budget_s=max(0.0, budget_s * 0.6),
+            journal=lambda message: print(message, flush=True),
+            **({"progression_callback": progression_callback} if progression_callback is not None else {}),
+        )
         CT.afficher(carte)
         print(f"  [trous] carte écrite : {CT.ecrire(Path(root), carte)}")
         taches = RT.plan(carte)

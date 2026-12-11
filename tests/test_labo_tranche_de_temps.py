@@ -71,6 +71,8 @@ def test_les_deux_chargeurs_acceptent_REELLEMENT_ces_bornes():
 # Les deux tests ci-dessus lisent le CODE. Celui-ci fait tourner la campagne et regarde ce que les
 # chargeurs reçoivent vraiment : une inspection peut rester verte sur un appel mort.
 
+# 10/12/2026 : le contrat d'alignement durci (copy_vault_signal_alignment) date un carnet à son heure de RÉCEPTION ;
+# le vrai chargeur (copy_vault_book_loader) la fournit toujours. Les carnets d'exemple la portent donc aussi.
 def _workspace_minimal(tmp_path):
     import hashlib
     import json
@@ -99,7 +101,7 @@ def _workspace_minimal(tmp_path):
 def test_la_tranche_arrive_VRAIMENT_aux_deux_chargeurs(tmp_path, monkeypatch):
     instants = [10 * 86_400_000 + 10_000, 11 * 86_400_000 + 10_000]
     metaordres = [{"signal_ts_ms": t, "action": "ADD", "coin": "BTC"} for t in instants]
-    carnets = {"BTC": [{"ts_ms": t - 1_000} for t in instants]}
+    carnets = {"BTC": [{"ts_ms": t - 1_000, "received_at_ms": t - 1_000} for t in instants]}
     recus = {}
 
     class Pipeline:
@@ -147,7 +149,7 @@ def test_SANS_tranche_les_chargeurs_ne_recoivent_aucune_borne(tmp_path, monkeypa
 
     def faux_carnets(*_a, **kw):
         recus["carnets"] = (kw.get("depuis_ms", "ABSENT"), kw.get("as_of_ms", "ABSENT"))
-        return {"BTC": [{"ts_ms": t - 1_000} for t in instants]}, {}
+        return {"BTC": [{"ts_ms": t - 1_000, "received_at_ms": t - 1_000} for t in instants]}, {}
 
     monkeypatch.setattr(local_lab, "_load_pipeline", lambda: Pipeline())
     monkeypatch.setattr(local_lab.cv, "cluster_metaorders", lambda _e: (metaordres, {}))
@@ -286,7 +288,7 @@ def test_une_tranche_COURTE_s_arrete_avant_la_recherche(tmp_path, monkeypatch):
     jour = 10 * 86_400_000
     instants = [jour + 10_000, jour + 20_000]          # deux signaux, UNE journée UTC
     metaordres = [{"signal_ts_ms": t, "action": "ADD", "coin": "BTC"} for t in instants]
-    carnets = {"BTC": [{"ts_ms": t - 1_000} for t in instants]}
+    carnets = {"BTC": [{"ts_ms": t - 1_000, "received_at_ms": t - 1_000} for t in instants]}
 
     class Pipeline:
         @staticmethod
@@ -351,7 +353,7 @@ def _lancer_une_tranche(tmp_path, monkeypatch, **kw):
     jour = 10 * 86_400_000
     instants = [jour + 10_000, jour + 20_000]
     metaordres = [{"signal_ts_ms": t, "action": "ADD", "coin": "BTC"} for t in instants]
-    carnets = {"BTC": [{"ts_ms": t - 1_000} for t in instants]}
+    carnets = {"BTC": [{"ts_ms": t - 1_000, "received_at_ms": t - 1_000} for t in instants]}
 
     class Pipeline:
         @staticmethod

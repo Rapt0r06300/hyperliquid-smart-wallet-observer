@@ -98,7 +98,11 @@ def lire(racine: Path) -> dict[str, Any]:
         etat = json.loads((racine / ETAT_DU_LABO).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         etat = {}
-    return {"mesures": mesures, "gels": gels, "avant": avant, "exploration": (etat or {}).get("exploration")}
+    # 10/12/2026 : PISTES LIBRES (tools/piste_libre.py) : idées hors grammaire, déclarées d'avance, un seul regard.
+    libres = [m for m in lignes if m.get("type") == "LIBRE_MESURE"]
+    gels_libres = {str(m.get("ident")) for m in lignes if m.get("type") == "LIBRE_GEL"}
+    return {"mesures": mesures, "gels": gels, "avant": avant, "exploration": (etat or {}).get("exploration"),
+            "libres": libres, "gels_libres": gels_libres}
 
 
 def _lignes_du_tableur(donnees: Mapping[str, Any]) -> list[list[str]]:
@@ -116,6 +120,17 @@ def _lignes_du_tableur(donnees: Mapping[str, Any]) -> list[list[str]]:
                        EN_AVANT.get(str(j.get("verdict")), "") if j else ("gelée, pas encore jugée" if ident in donnees["gels"] else ""),
                        _tab(j.get("net_moyen_pb")), str(j.get("trades") or "") if j else "", str(m.get("a") or "")[:10],
                        str(REGISTRE_DU_BANC).replace("\\", "/"), DONNEES.get(str(m.get("donnees") or "alina"), "nos collectes")])
+    for m in donnees.get("libres") or []:
+        b = m.get("bilan") or {}
+        d, c = b.get("decouverte") or {}, b.get("confirmation") or {}
+        lignes.append(["piste libre", str(m.get("n") or ""), str(m.get("en_clair") or m.get("ident")),
+                       "inscrite après coup (verdict d'origine)" if m.get("apres_coup") else "déclarée d'avance",
+                       str(m.get("preenregistrement") or ""), VERDICTS.get(str(b.get("verdict")), str(b.get("verdict"))),
+                       str(m.get("ident")), _tab(d.get("net_moyen_pb")), str(d.get("trades") or ""), _tab(d.get("borne_basse_pb")),
+                       _tab(c.get("net_moyen_pb")), str(c.get("trades") or ""), _tab(c.get("borne_basse_pb")),
+                       _tab((m.get("dollars_par_jour_100") or {}).get("confirmation")),
+                       "gelée, pas encore jugée" if str(m.get("ident")) in donnees.get("gels_libres", set()) else "",
+                       "", "", str(m.get("a") or "")[:10], str(REGISTRE_DU_BANC).replace("\\", "/"), "coffre"])
     expl = donnees.get("exploration")
     if isinstance(expl, Mapping) and expl.get("essais"):
         meilleur = expl.get("meilleur") or {}
@@ -203,6 +218,23 @@ def _document(donnees: Mapping[str, Any]) -> str:
             deux = sum(1 for m in g if (net(m, "decouverte") or -1.0) > 0 and (net(m, "confirmation") or -1.0) > 0)
             texte.append(f"| {univers} | {SOURCES.get(source, source)} | {len(g)} | {_md(statistics.median(dec)) if dec else '—'} | "
                          f"{_md(statistics.median(conf)) if conf else '—'} | {deux} ({deux / len(g):.0%}) |")
+    libres = sorted(donnees.get("libres") or [], key=lambda m: int(m.get("n") or 0))
+    texte += ["", "## Pistes libres (idées hors grammaire : déclarées d'avance, un seul regard, règles du banc)", ""]
+    if libres:
+        texte += ["| n° | Piste | Verdict | Découverte pb/trade (trades) | Confirmation pb/trade (trades) | Comment |",
+                  "|---:|---|---|---:|---:|---|"]
+        for m in libres:
+            b = m.get("bilan") or {}
+            d, c = b.get("decouverte") or {}, b.get("confirmation") or {}
+            comment = ("inscrite après coup : " + _cellule(m.get("preenregistrement") or "")) if m.get("apres_coup") else "déclarée d'avance"
+            if str(m.get("ident")) in donnees.get("gels_libres", set()):
+                comment += " ; GELÉE (pas une preuve : seuls les jours d'après comptent)"
+            texte.append(f"| {m.get('n')} | {_cellule(m.get('en_clair') or m.get('ident'))} | "
+                         f"{VERDICTS.get(str(b.get('verdict')), str(b.get('verdict')))} | "
+                         f"{_md(d.get('net_moyen_pb'))} ({d.get('trades', '—')}) | {_md(c.get('net_moyen_pb'))} ({c.get('trades', '—')}) | "
+                         f"{comment} |")
+    else:
+        texte.append("Aucune pour l'instant. Outil : `tools/piste_libre.py` (declarer, puis mesurer une seule fois).")
     texte += ["", f"## 5. Les {len(L.LOIS)} lois mesurées", ""]
     texte += [f"- **{loi.titre}** — {LOIS.get(loi.verdict, loi.verdict.lower())} ({loi.date}) : {_cellule(loi.chiffre)} "
               f"_Vérifier : {loi.ou_verifier or '—'}_" for loi in L.LOIS]

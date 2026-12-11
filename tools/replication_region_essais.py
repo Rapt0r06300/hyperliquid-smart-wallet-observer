@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 import time
@@ -45,6 +46,11 @@ HYPOTHESE: dict[str, Any] = {
     # Criteres de replication.
     "essais_min": 30,
     "jours_actifs_min": 6,
+    # Chaque temoin doit avoir la meme profondeur minimale d'essais et de jours.
+    # Ce seuil ne rend pas les essais independants; il empeche seulement qu'un bras
+    # d'une observation serve de comparateur a un bras de trente observations.
+    "essais_temoins_min": 30,
+    "jours_actifs_temoins_min": 6,
 }
 
 
@@ -59,15 +65,38 @@ REGISTRE_DES_CHOIX = "CERVEAU_CHOIX.jsonl"
 SOURCES_SANS_REGARD = frozenset({"hasard", "hypothese"})
 
 
+class JournalEssaisInvalide(ValueError):
+    """Le journal n'est pas entierement lisible ; aucun verdict ne peut en etre tire."""
+
+
 def _nombre(valeur: Any) -> float | None:
     if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
         return None
-    return float(valeur)
+    try:
+        resultat = float(valeur)
+    except OverflowError:
+        return None
+    return resultat if math.isfinite(resultat) else None
+
+
+def _compteur(valeur: Any) -> tuple[int | None, bool]:
+    """Return (count, invalid). Missing values are invalid when the metric is present."""
+    if isinstance(valeur, bool) or not isinstance(valeur, int) or valeur < 0:
+        return None, True
+    return valeur, False
+
+
+def _index_sequence(essai: Mapping[str, Any], *, requis: bool) -> tuple[int | None, bool]:
+    valeur = essai.get("sequence_index")
+    if valeur is None:
+        return None, requis
+    if isinstance(valeur, bool) or not isinstance(valeur, int) or valeur < 0:
+        return None, True
+    return valeur, False
 
 
 def indices_choisis(espace: Path) -> set[int]:
-    """Les points de la suite choisis D'APRES LES RESULTATS dans ce rejeu. Registre absent : aucun (tous les essais
-    viennent de la suite du moteur). Registre illisible : ``ValueError`` -- on ne juge pas sans savoir lesquels."""
+    """Les indices des points choisis d'apres les resultats. Registre illisible : ``ValueError``."""
     fichier = Path(espace) / REGISTRE_DES_CHOIX
     if not fichier.exists():
         return set()
@@ -76,10 +105,20 @@ def indices_choisis(espace: Path) -> set[int]:
         if not ligne.strip():
             continue
         try:
-            for choix in json.loads(ligne)["choix"]:
+            choix_ligne = json.loads(ligne)
+            if not isinstance(choix_ligne, dict) or not isinstance(choix_ligne.get("choix"), list):
+                raise ValueError("liste de choix absente ou invalide")
+            for choix in choix_ligne["choix"]:
+                if not isinstance(choix, dict):
+                    raise ValueError("choix invalide")
                 if str(choix.get("source")) not in SOURCES_SANS_REGARD:
-                    choisis.add(int(choix["indice"]))
-        except (KeyError, TypeError, AttributeError) as exc:
+                    index = choix.get("indice")
+                    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                        raise ValueError("indice de choix invalide")
+                    choisis.add(index)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            if isinstance(exc, ValueError) and str(exc).startswith("registre des choix"):
+                raise
             raise ValueError(f"registre des choix illisible : {type(exc).__name__}") from exc
     return choisis
 
@@ -104,30 +143,54 @@ def region(parametres: Mapping[str, Any]) -> str | None:
     return None
 
 
-def mesurer(essais: Iterable[Mapping[str, Any]], *, exclus: Iterable[int] = ()) -> dict[str, Any]:
-    """Par groupe : nombre d'essais retenus, mediane, part d'essais positifs, mediane des jours actifs. ``exclus`` :
-    les points de la suite choisis d'apres les resultats (``indices_choisis``) ; ils ne jugent pas l'hypothese."""
+def _mesurer_et_profiler(essais: Iterable[Mapping[str, Any]], *, exclus: Iterable[int] = ()) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Mesure et profil dans une seule lecture du même flux d'essais."""
     moyennes: dict[str, list[float]] = {"R": [], "T1": [], "T2": []}
     jours: dict[str, list[int]] = {"R": [], "T1": [], "T2": []}
+    par_duree: dict[int, list[tuple[float, int]]] = {}
     choisis = frozenset(exclus)
-    lus = retenus = ecartes = 0
+    lus = retenus = ecartes = invalides = 0
+    motifs_invalides: dict[str, int] = {}
     for essai in essais:
         lus += 1
-        if choisis and essai.get("sequence_index") in choisis:
+        index, index_invalide = _index_sequence(essai, requis=bool(choisis))
+        if index_invalide:
+            invalides += 1
+            motifs_invalides["sequence_index_invalide"] = motifs_invalides.get("sequence_index_invalide", 0) + 1
+            continue
+        if index is not None and index in choisis:
             ecartes += 1
             continue
-        moyenne = _nombre(essai.get("daily_mean_usd_per_active_day"))
-        trades = _nombre(essai.get("closed_trade_count")) or 0
-        if moyenne is None or trades < HYPOTHESE["trades_min"]:
+        moyenne_brute = essai.get("daily_mean_usd_per_active_day")
+        if moyenne_brute is None:
+            continue
+        moyenne = _nombre(moyenne_brute)
+        if moyenne is None:
+            invalides += 1
+            motifs_invalides["metrique_non_finie_ou_invalide"] = motifs_invalides.get("metrique_non_finie_ou_invalide", 0) + 1
+            continue
+        trades, trades_invalides = _compteur(essai.get("closed_trade_count"))
+        jours_actifs, jours_invalides = _compteur(essai.get("active_day_count"))
+        if trades_invalides or jours_invalides:
+            invalides += 1
+            motif = "compteur_hors_domaine"
+            motifs_invalides[motif] = motifs_invalides.get(motif, 0) + 1
+            continue
+        assert trades is not None and jours_actifs is not None
+        if trades < HYPOTHESE["trades_min"]:
             continue
         retenus += 1
         parametres = essai.get("parameters")
+        duree = _nombre(parametres.get("horizon_ms")) if isinstance(parametres, Mapping) else None
+        if duree is not None and duree.is_integer():
+            par_duree.setdefault(int(duree), []).append((moyenne, trades))
         groupe = region(parametres) if isinstance(parametres, Mapping) else None
         if groupe is None:
             continue
         moyennes[groupe].append(moyenne)
-        jours[groupe].append(int(_nombre(essai.get("active_day_count")) or 0))
-    sortie: dict[str, Any] = {"essais_lus": lus, "essais_retenus": retenus, "essais_exclus": ecartes}
+        jours[groupe].append(jours_actifs)
+    sortie: dict[str, Any] = {"essais_lus": lus, "essais_retenus": retenus, "essais_exclus": ecartes,
+                              "preuves_invalides": invalides, "motifs_preuves_invalides": motifs_invalides}
     for groupe, valeurs in moyennes.items():
         sortie[groupe] = {
             "essais": len(valeurs),
@@ -135,38 +198,44 @@ def mesurer(essais: Iterable[Mapping[str, Any]], *, exclus: Iterable[int] = ()) 
             "part_positive": (sum(1 for v in valeurs if v > 0) / len(valeurs)) if valeurs else None,
             "jours_actifs_medians": statistics.median(jours[groupe]) if valeurs else None,
         }
-    return sortie
+    profil = [{"duree_s": duree // 1000, "essais": len(v), "mediane": statistics.median(m for m, _ in v),
+               "part_positive": sum(1 for m, _ in v if m > 0) / len(v),
+               "trades_medians": statistics.median(n for _, n in v)} for duree, v in sorted(par_duree.items())]
+    return sortie, profil
+
+
+def mesurer(essais: Iterable[Mapping[str, Any]], *, exclus: Iterable[int] = ()) -> dict[str, Any]:
+    """Par groupe : nombre d'essais retenus, mediane, part positive, jours actifs et preuves invalides."""
+    return _mesurer_et_profiler(essais, exclus=exclus)[0]
 
 
 def profil_par_duree(essais: Iterable[Mapping[str, Any]], *, exclus: Iterable[int] = ()) -> list[dict[str, Any]]:
     """DESCRIPTIF : par duree de detention, mediane et part d'essais positifs parmi les essais retenus. Ne juge rien.
     Memes essais que le jugement : ceux de ``exclus`` (choisis d'apres les resultats) n'y sont pas."""
-    par: dict[int, list[tuple[float, int]]] = {}
-    choisis = frozenset(exclus)
-    for essai in essais:
-        if choisis and essai.get("sequence_index") in choisis:
-            continue
-        moyenne = _nombre(essai.get("daily_mean_usd_per_active_day"))
-        trades = _nombre(essai.get("closed_trade_count")) or 0
-        parametres = essai.get("parameters")
-        duree = _nombre(parametres.get("horizon_ms")) if isinstance(parametres, Mapping) else None
-        if moyenne is None or duree is None or trades < HYPOTHESE["trades_min"]:
-            continue
-        par.setdefault(int(duree), []).append((moyenne, int(trades)))
-    return [{"duree_s": duree // 1000, "essais": len(v), "mediane": statistics.median(m for m, _ in v),
-             "part_positive": sum(1 for m, _ in v if m > 0) / len(v),
-             "trades_medians": statistics.median(n for _, n in v)} for duree, v in sorted(par.items())]
+    return _mesurer_et_profiler(essais, exclus=exclus)[1]
 
 
 def juger(mesure: Mapping[str, Any]) -> dict[str, Any]:
     """Applique le critere pre-enregistre. Un critere non mesurable vaut ``None``, jamais vrai."""
     r, t1, t2 = mesure["R"], mesure["T1"], mesure["T2"]
     mediane = r["mediane"]
+    assez_essais_temoins = all(
+        mesure[groupe]["essais"] >= HYPOTHESE["essais_temoins_min"] for groupe in ("T1", "T2")
+    )
+    assez_de_jours_temoins = all(
+        mesure[groupe]["jours_actifs_medians"] is not None
+        and mesure[groupe]["jours_actifs_medians"] >= HYPOTHESE["jours_actifs_temoins_min"]
+        for groupe in ("T1", "T2")
+    )
     temoins = None
-    if mediane is not None and t1["mediane"] is not None and t2["mediane"] is not None:
+    if (assez_essais_temoins and assez_de_jours_temoins and mediane is not None
+            and t1["mediane"] is not None and t2["mediane"] is not None):
         temoins = mediane > t1["mediane"] and mediane > t2["mediane"]
     criteres: dict[str, bool | None] = {
+        "preuves_valides": mesure.get("preuves_invalides", 0) == 0,
         "assez_d_essais": r["essais"] >= HYPOTHESE["essais_min"],
+        "assez_essais_temoins": assez_essais_temoins,
+        "assez_de_jours_temoins": assez_de_jours_temoins,
         "mediane_positive": (mediane > 0) if mediane is not None else None,
         "majorite_positive": (r["part_positive"] >= 0.5) if r["part_positive"] is not None else None,
         "bat_les_temoins": temoins,
@@ -174,30 +243,45 @@ def juger(mesure: Mapping[str, Any]) -> dict[str, Any]:
         if r["jours_actifs_medians"] is not None else None,
     }
     manques = [nom for nom, tenu in criteres.items() if tenu is False]
-    if not criteres["assez_d_essais"]:
+    if not criteres["preuves_valides"]:
+        verdict = "PREUVES_INVALIDES"
+    elif not criteres["assez_d_essais"]:
         verdict = "TROP_PEU_D_ESSAIS"          # MORE_DATA : ni replication, ni refutation
+    elif t1["essais"] == 0 and t2["essais"] == 0:
+        verdict = "TEMOINS_ABSENTS"
+    elif not assez_essais_temoins or not assez_de_jours_temoins:
+        verdict = "TEMOINS_INSUFFISANTS"       # MORE_DATA : comparaison asymetrique ou trop courte
     elif manques:
         verdict = "NON_REPLIQUEE"
     elif temoins is None:
         verdict = "TEMOINS_ABSENTS"            # MORE_DATA : la comparaison n'est pas mesurable
     else:
         verdict = "REPLIQUEE"
-    return {"verdict": verdict, "criteres": criteres, "criteres_manques": manques}
+    return {
+        "verdict": verdict,
+        "criteres": criteres,
+        "criteres_manques": manques,
+        "portee": "TRAIN_EXPLORATOIRE_SEULEMENT",
+        "preuve_economique_finale": False,
+    }
 
 
 def lire_essais(chemin: Path) -> Iterator[dict[str, Any]]:
     """Les essais d'un ``TRIALS.jsonl``, un par un : le journal de la campagne du 19/11 pesait 99 Mo."""
     with chemin.open("r", encoding="utf-8") as flux:
-        for ligne in flux:
-            ligne = ligne.strip()
+        for numero, brute in enumerate(flux, start=1):
+            ligne = brute.strip()
             if not ligne:
                 continue
             try:
                 essai = json.loads(ligne)
-            except ValueError:
-                continue
-            if isinstance(essai, dict):
-                yield essai
+            except ValueError as exc:
+                corruption_interne = any(reste.strip() for reste in flux)
+                zone = "corruption interne" if corruption_interne else "fin de journal incomplete ou invalide"
+                raise JournalEssaisInvalide(f"{zone}, ligne {numero}") from exc
+            if not isinstance(essai, dict):
+                raise JournalEssaisInvalide(f"objet d'essai invalide, ligne {numero}")
+            yield essai
 
 
 def campagne_de(espace: Path, racine: Path = RACINE) -> Path:
@@ -248,9 +332,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[MORE_DATA] Registre des essais choisis illisible ({type(exc).__name__}) : je ne juge pas sans savoir "
               "quels essais ont ete choisis d'apres les resultats.")
         return 3
-    mesure = mesurer(lire_essais(essais), exclus=exclus)
+    try:
+        mesure, profil = _mesurer_et_profiler(lire_essais(essais), exclus=exclus)
+    except (OSError, UnicodeError, JournalEssaisInvalide) as exc:
+        print(f"[MORE_DATA] Journal d'essais incomplet ou illisible ({exc}) ; aucun jugement ni apprentissage ecrit.")
+        return 3
     verdict = juger(mesure)
-    profil = profil_par_duree(lire_essais(essais), exclus=exclus)
     a.espace.mkdir(parents=True, exist_ok=True)
     with (a.espace / JOURNAL).open("a", encoding="utf-8", newline="\n") as flux:
         flux.write(json.dumps({

@@ -16,13 +16,16 @@ from hl_observer.datasets.v2_pipeline import (
 from hl_observer.datasets.v2_export import build_manifest_from_tick_shard
 
 
-def _event(ts: int, *, connection: str = "ws-1", gap_count: int = 0) -> TickEnvelope:
+def _event(ts: int, *, connection: str = "ws-1", gap_count: int = 0, snapshot: bool = False) -> TickEnvelope:
+    # 10/12/2026 : l'écrivain (partitioned_tick_dataset) ne croit un carnet Bybit/OKX/Gate/Bitget en mises à jour
+    # qu'à partir d'une IMAGE COMPLÈTE valide au début de chaque connexion — comme les vrais collecteurs l'envoient
+    # (native_market_tape : SNAPSHOT + depth_curve_replay_ready). `snapshot=True` fabrique cette image.
     return TickEnvelope(
         source_id="bybit_public_ws",
         channel="l2Book",
         instrument="BTCUSDT",
-        event_kind="UPDATE",
-        raw_payload={"topic": "orderbook.200.BTCUSDT", "ts": ts},
+        event_kind="SNAPSHOT" if snapshot else "UPDATE",
+        raw_payload={"topic": "orderbook.200.BTCUSDT", "ts": ts, **({"type": "snapshot"} if snapshot else {})},
         exchange_ts_ms=ts,
         received_ts_ms=ts + 5,
         local_monotonic_ns=ts * 1_000,
@@ -37,6 +40,7 @@ def _event(ts: int, *, connection: str = "ws-1", gap_count: int = 0) -> TickEnve
         parsed_summary={
             "transport_rtt_ms": 12.0,
             "clock_offset_ms": 2.0,
+            **({"depth_curve_replay_ready": True, "bid_levels": 1, "ask_levels": 1} if snapshot else {}),
         },
     )
 
@@ -369,7 +373,7 @@ def test_bundle_index_preserves_collection_config_and_continuation_cursor(tmp_pa
 
 def test_remote_digest_is_required_before_safe(tmp_path) -> None:
     writer = PartitionedTickDatasetWriter(tmp_path / "ticks", rotate_bytes=10_000_000)
-    writer.append(_event(1000))
+    writer.append(_event(1000, snapshot=True))
     writer.append(_event(1010))
     writer.rotate_all()
 
@@ -435,7 +439,7 @@ def test_gap_inside_shard_is_rejected_even_with_remote_hash(tmp_path) -> None:
 
 def test_wrong_remote_digest_never_promotes_safe(tmp_path) -> None:
     writer = PartitionedTickDatasetWriter(tmp_path / "ticks", rotate_bytes=10_000_000)
-    writer.append(_event(1000))
+    writer.append(_event(1000, snapshot=True))
     writer.rotate_all()
     build_bundle(
         tmp_path / "ticks",
@@ -888,7 +892,7 @@ def test_safe_requires_explicit_replay_compatibility() -> None:
 
 def test_queue_loss_attached_after_export_invalidates_old_replay_receipt(tmp_path):
     writer = PartitionedTickDatasetWriter(tmp_path / "ticks", rotate_bytes=100000)
-    writer.append(_event(1000))
+    writer.append(_event(1000, snapshot=True))
     writer.rotate_all()
     build_bundle(
         tmp_path / "ticks",
@@ -911,7 +915,7 @@ def test_queue_loss_attached_after_export_invalidates_old_replay_receipt(tmp_pat
 def test_corrupt_integrity_proof_cannot_become_safe(tmp_path) -> None:
     import json
     writer = PartitionedTickDatasetWriter(tmp_path / "ticks")
-    writer.append(_event(1000))
+    writer.append(_event(1000, snapshot=True))
     writer.rotate_all()
     build_bundle(tmp_path / "ticks", tmp_path / "bundle", collector_version="a" * 40)
     manifest_path = next((tmp_path / "bundle" / "manifests").glob("*.json"))
@@ -937,7 +941,7 @@ def test_collector_replay_only_admission_never_stages_reject_payload(tmp_path) -
     import json
 
     writer = PartitionedTickDatasetWriter(tmp_path / "raw")
-    writer.append(_event(1_000, connection="good"))
+    writer.append(_event(1_000, connection="good", snapshot=True))
     writer.append(_event(1_010, connection="bad", gap_count=1))
     writer.rotate_all()
 

@@ -213,14 +213,20 @@ def test_anticipabilite_seul_un_ordre_vu_assez_tot_et_revu_recemment_compte():
         _fill(LEADER, 1, T0 + 2 * 3_600_000),                      # après la fin du suivi : hors mesure
         _fill(AUTRE, 150, T0 + 10 * minute),                       # carnet résumé : leader écarté
     ])
-    vies, suivi = I.order_lifetimes(carnets)
+    vies, suivi, observations = I.order_lifetimes(carnets, include_observations=True)
     assert suivi[AUTRE]["carnets_resumes"] == 2 and len(vies) == 3
-    table = I.match_fills(fills, vies, suivi)
+    table = I.match_fills(fills, vies, suivi, order_observations=observations)
     assert list(table["oid"]) == [1, 2, 4, 3] and list(table["anticipable"]) == [True, False, False, False]
     assert table["avance_ms"].iloc[0] == 10 * minute and pd.isna(table["avance_ms"].iloc[1])
     etude = I.run_order_intent_study(carnets, fills)
     mesures = etude["anticipability"]
     assert etude["inputs"]["leaders_au_carnet_resume"] == 1 and etude["inputs"]["fills_pendant_le_suivi"] == 4
+    assert etude["inputs"]["order_observation_status_counts"] == {
+        "ANTICIPABLE": 1,
+        "ORDER_FIRST_OBSERVATION_TOO_RECENT": 1,
+        "ORDER_HISTORY_UNKNOWN": 1,
+        "ORDER_OBSERVATION_TOO_OLD": 1,
+    }
     assert mesures["part_notionnel_anticipable"] == pytest.approx(10_000 / 50_000)
     assert mesures["part_notionnel_ordre_vu"] == pytest.approx(40_000 / 50_000)
     assert mesures["part_notionnel_agressif_anticipable"] == 0.0
@@ -337,3 +343,86 @@ def test_le_jumeau_subit_l_execution_a_contre_courant_et_l_etude_le_rapporte():
     assert avec["twin_order_replay"]["jumeaux_executes"] == 1
     assert I.run_order_intent_study(carnets, pd.DataFrame(), reglages)["twin_order_replay"] == {}
     assert I.twin_order_replay(pd.DataFrame(), _panel_jumeau(prix), {})["ordres_d_entree"] == 0
+
+
+# ------------------------------------------------------------------ observations causales avant fill (D99)
+
+def _snapshot_intention(ts, px=None):
+    orders = [] if px is None else [{
+        "oid": 99001, "coin": "WLD", "side": "A", "px": str(px),
+        "genre": "ENTREE_LIMITE",
+    }]
+    return {"vault": LEADER, "dex": "Hyperliquid", "ts_ms": int(ts), "orders": orders}
+
+
+def _match_intention(carnets, times, config=None):
+    vies, suivi, observations = I.order_lifetimes(carnets, include_observations=True)
+    fills = pd.DataFrame([_fill(LEADER, 99001, t) for t in times])
+    return I.match_fills(
+        fills, vies, suivi, config, order_observations=observations
+    )
+
+
+def test_une_reobservation_future_ne_peut_pas_rendre_un_fill_anticipable():
+    t0, fill_ts = 100_000, 1_300_000
+    prefixe = [_snapshot_intention(t0, 100), _snapshot_intention(1_400_000)]
+    etendu = [*prefixe, _snapshot_intention(1_500_000, 99)]
+    avant = _match_intention(prefixe, [fill_ts]).iloc[0]
+    apres = _match_intention(etendu, [fill_ts]).iloc[0]
+    assert bool(avant["anticipable"]) is False
+    assert bool(apres["anticipable"]) is False
+    assert avant["observation_status"] == apres["observation_status"] == "ORDER_OBSERVATION_TOO_OLD"
+    assert avant["last_order_observation_ms"] == apres["last_order_observation_ms"] == t0
+    assert avant["last_observation_age_ms"] == apres["last_observation_age_ms"] == fill_ts - t0
+
+
+def test_une_observation_au_meme_instant_que_le_fill_ne_prouve_pas_la_priorite():
+    fill_ts = 500_000
+    row = _match_intention(
+        [_snapshot_intention(fill_ts, 100), _snapshot_intention(fill_ts + 1_000)],
+        [fill_ts],
+    ).iloc[0]
+    assert bool(row["anticipable"]) is False
+    assert row["observation_status"] == "ORDER_OBSERVATION_AT_FILL_UNATTESTED"
+
+
+def test_fill_partiel_utilise_la_derniere_reobservation_strictement_anterieure():
+    carnets = [
+        _snapshot_intention(T0, 100),
+        _snapshot_intention(T0 + 70_000, 102),
+        _snapshot_intention(T0 + 170_000, 103),
+        _snapshot_intention(T0 + 190_000),
+    ]
+    table = _match_intention(carnets, [T0 + 80_000, T0 + 180_000])
+    assert list(table["anticipable"]) == [True, True]
+    assert list(table["px_ordre"]) == [102.0, 103.0]
+    assert list(table["last_observation_age_ms"]) == [10_000, 10_000]
+    assert list(table["observation_status"]) == ["ANTICIPABLE", "ANTICIPABLE"]
+
+
+def test_un_ordre_observe_uniquement_apres_le_fill_est_inconnu_a_la_decision():
+    fill_ts = 500_000
+    row = _match_intention(
+        [_snapshot_intention(fill_ts - 1_000), _snapshot_intention(fill_ts + 1, 100),
+         _snapshot_intention(fill_ts + 2_000)],
+        [fill_ts],
+    ).iloc[0]
+    assert bool(row["anticipable"]) is False
+    assert row["observation_status"] == "ONLY_FUTURE_ORDER_OBSERVATION"
+
+
+def test_age_de_la_derniere_vue_accepte_900s_et_refuse_900s_plus_1ms():
+    config = I.OrderIntentConfig(min_lead_ms=60_000, max_gap_ms=900_000)
+    limite = T0 + 900_000
+    a_la_limite = _match_intention(
+        [_snapshot_intention(T0, 100), _snapshot_intention(limite + 1)],
+        [limite], config,
+    ).iloc[0]
+    apres_limite = _match_intention(
+        [_snapshot_intention(T0, 100), _snapshot_intention(limite + 2)],
+        [limite + 1], config,
+    ).iloc[0]
+    assert bool(a_la_limite["anticipable"]) is True
+    assert a_la_limite["last_observation_age_ms"] == 900_000
+    assert bool(apres_limite["anticipable"]) is False
+    assert apres_limite["observation_status"] == "ORDER_OBSERVATION_TOO_OLD"

@@ -208,10 +208,32 @@ def empirical_edge_refusal(edge: EmpiricalEdge | None) -> str:
     DENY-BY-DEFAULT : sans edge empirique, on ne trade pas. Le flag permet de retablir l'ancien
     proxy UNIQUEMENT pour une comparaison A/B -- jamais comme comportement par defaut.
     """
-    if not _vrai(ENV_REQUIRE_EMPIRICAL, "1"):
-        return ""                        # mode A/B explicite : l'ancien proxy reprend la main
+    require_empirical = _vrai(ENV_REQUIRE_EMPIRICAL, "1")
     if edge is None:
-        return REFUS_NON_EMPIRIQUE
+        return REFUS_NON_EMPIRIQUE if require_empirical else ""
+    if not isinstance(edge, EmpiricalEdge):
+        return REFUS_CALIBRATION_INVALIDE
+
+    # This gate is also the last check before the PAPER adapter consumes value_bps. Do not rely
+    # only on edge_from_calibration(): callers, stale adapters, or corrupted in-memory objects
+    # can construct EmpiricalEdge directly. The explicit A/B switch may bypass the empirical
+    # requirement, but never the integrity checks on a value that would enter the PAPER ledger.
+    value = None if isinstance(edge.value_bps, bool) else _finite_float(edge.value_bps)
+    if (type(edge.is_empirical) is not bool or value is None
+            or type(edge.sample_size) is not int or edge.sample_size < 0
+            or type(edge.horizon_ms) is not int or edge.horizon_ms < 0
+            or not isinstance(edge.source, str) or not isinstance(edge.measured_at, str)
+            or not isinstance(edge.note, str)):
+        return REFUS_CALIBRATION_INVALIDE
+    if edge.is_empirical and (
+            edge.sample_size < MIN_ECHANTILLON
+            or edge.horizon_ms != HORIZON_EDGE_MS
+            or not edge.source.strip()
+            or not edge.measured_at.strip()):
+        return REFUS_CALIBRATION_INVALIDE
+
+    if not require_empirical:
+        return ""                        # mode A/B explicite, après validation de l'intégrité
     if not edge.is_empirical:
         return edge.source or REFUS_NON_EMPIRIQUE
     return ""

@@ -32,7 +32,9 @@ from hl_observer.hyperliquid.ws_client import (
 
 
 def _book(levels: int = 8) -> dict[str, object]:
+    # 10/12/2026 : le lecteur vérifie l'identité du marché (`coin`), toujours présente dans un vrai l2Book.
     return {
+        "coin": "BTC",
         "time": 1_000,
         "levels": [
             [{"px": str(100 - i), "sz": "1"} for i in range(levels)],

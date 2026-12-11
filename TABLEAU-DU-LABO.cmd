@@ -9,7 +9,7 @@ set "PYTHONUNBUFFERED=1"
 title ALINA SMART FLOW - TABLEAU DU LABO
 
 rem 9/12/2026 (Florent : "refais l'UI du labo afin de tout voir, rouge et vert pour perte et gain, simple a comprendre,
-rem voir les ameliorations en direct") : page du labo dans le navigateur, reecrite toutes les 10 s tant que cette
+rem voir les ameliorations en direct") : page du labo dans le navigateur, reecrite environ chaque seconde tant que cette
 rem fenetre reste ouverte. LECTURE SEULE, PAPER : rien n'est ecrit ailleurs que runtime\tableau_du_labo.
 set "TL_PYTHON="
 set "TL_PY_ARGS="
@@ -47,7 +47,7 @@ echo ================================================================
 echo.
 
 call "%~dp0tools\launcher_log.cmd" "TABLEAU_DU_LABO" START monitor "read-only-lab-dashboard" ""
-"%TL_PYTHON%" %TL_PY_ARGS% "%~dp0tools\tableau_du_labo.py" --racine "%~dp0." --boucle 10 --ouvrir %*
+"%TL_PYTHON%" %TL_PY_ARGS% "%~dp0tools\tableau_du_labo.py" --racine "%~dp0." --boucle 1 --ouvrir %*
 set "RC=%ERRORLEVEL%"
 call "%~dp0tools\launcher_log.cmd" "TABLEAU_DU_LABO" RESULT monitor "read-only-lab-dashboard" "%RC%"
 call "%~dp0tools\launcher_log.cmd" "TABLEAU_DU_LABO" EXIT completion "monitor-stopped" "%RC%"

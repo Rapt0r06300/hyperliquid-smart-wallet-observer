@@ -29,12 +29,14 @@ from hl_observer.backtesting.copy_vault_protocol import (
     HORIZONS_MS,
     MAX_TARGET_LAG_MS,
     NOTIONAL_USD,
+    PAPER_EQUITY_USD,
 )
 from hl_observer.backtesting.train_statistics import (
     exact_net_rank_value,
     profit_factor_above_one,
     select_unambiguous_lcb_candidate,
     stable_hash,
+    summarize_realized_drawdown,
     summarize_train_rows,
     top_positive_share_within_limit,
 )
@@ -267,6 +269,12 @@ def assess_train_variant(
         "statistics": statistics,
         "execution_statistics": execution_statistics,
         "economic_summary": economic,
+        "realized_drawdown": summarize_realized_drawdown(
+            rows,
+            value_key="net_pnl_usd",
+            settlement_timestamp_key="exit_ts_ms",
+            initial_equity_usd=PAPER_EQUITY_USD,
+        ),
         "placebo_summary": placebo,
         "placebo_statistics": placebo_statistics,
         "scoring_value_key": net_value_key,

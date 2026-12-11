@@ -36,11 +36,17 @@ TROU_ROTATION = "input_rotation"
 TROU_EXPIRATION = "checkpoint_expired"
 TROU_DEBORDEMENT = "pending_overflow"
 TROU_REJET_INVALIDE = "invalid_input_rejected"
+TROU_LECTURE = "input_read_error"
+TROU_REJET_TARDIF = "stale_fill_rejected"
+TROU_REJET_ORDRE = "out_of_order_fill_rejected"
 #: 17/11/2026 — l'écrivain lui-même n'observait pas (arrêté, endormi, bloqué). Avant, un arrêt
 #: n'était visible que par les checkpoints qu'il faisait expirer : sans checkpoint en attente, il
 #: ne laissait AUCUNE fenêtre, et la durée « sûre » publiée à la porte de preuve l'incluait.
 TROU_ARRET = "writer_outage"
-NATURES = (TROU_ROTATION, TROU_EXPIRATION, TROU_DEBORDEMENT, TROU_REJET_INVALIDE, TROU_ARRET)
+NATURES = (
+    TROU_ROTATION, TROU_EXPIRATION, TROU_DEBORDEMENT, TROU_REJET_INVALIDE,
+    TROU_ARRET, TROU_LECTURE, TROU_REJET_TARDIF, TROU_REJET_ORDRE,
+)
 
 #: Compteur de l'écrivain correspondant à chaque nature.
 COMPTEUR_PAR_NATURE = {
@@ -49,11 +55,17 @@ COMPTEUR_PAR_NATURE = {
     TROU_DEBORDEMENT: "pending_overflow_rejected",
     TROU_REJET_INVALIDE: "invalid_rejected",
     TROU_ARRET: "writer_outages",
+    TROU_LECTURE: "input_read_errors",
+    TROU_REJET_TARDIF: "stale_rejected",
+    TROU_REJET_ORDRE: "out_of_order_rejected",
 }
 
 #: Compteurs nés après le journal. Absents des anciens états, ils valent zéro uniquement pour
 #: ces états versionnés; dès qu'ils existent, chaque incident doit être expliqué par une fenêtre.
-COMPTEURS_FACULTATIFS = frozenset({"writer_outages", "invalid_rejected"})
+COMPTEURS_FACULTATIFS = frozenset({
+    "writer_outages", "invalid_rejected", "input_read_errors",
+    "stale_rejected", "out_of_order_rejected",
+})
 
 #: Le journal est borné : l'état est réécrit atomiquement à chaque passe, il ne doit pas enfler.
 #: Au-delà, on ne tronque pas en silence : on compte les pertes et plus rien n'est certifiable.

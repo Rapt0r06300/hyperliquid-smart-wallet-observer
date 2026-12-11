@@ -82,6 +82,8 @@ def test_070_observed_edge_must_beat_temporal_placebo() -> None:
     result = temporal_placebo_receipt(
         observed_net_bps=5.0, placebo_net_bps=1.0, observed_count=30, placebo_count=30
     )
-    assert result["status"] == "PROVEN"
+    assert result["status"] == "DIAGNOSTIC_ONLY"
     assert result["beats_placebo"] is True
-    assert result["decision"] == "CANDIDATE"
+    assert result["decision"] == "CANDIDATE_FOR_VALIDATION"
+    assert result["net_pnl_bps"] == "UNMEASURABLE"
+    assert result["economic_status"] == "UNMEASURABLE"

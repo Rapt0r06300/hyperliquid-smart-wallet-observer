@@ -20,9 +20,8 @@ def test_index_equivalent_multi_marche_doublons_bornes_et_audit(tmp_path):
         {"coin": "BTC", "exchange_ts_ms": 150, "bid": 14},
         {"coin": "SOL", "exchange_ts_ms": 120, "bid": 11},
         {"coin": "BTC", "exchange_ts_ms": 100, "bid": 15},
-        {"coin": "ETH", "bid": 12},
         {"coin": "BTC", "exchange_ts_ms": 150, "bid": 16},
-    ]
+    ]   # 10/12/2026 : plus de ligne sans horloge ici — elle fait désormais refuser TOUT le lot (voir le test suivant)
     _, entree = _ecrire(tmp_path, donnees)
     coins = ("BTC", "ETH")
     index = IndexCarnets.construire(tmp_path, entree, famille="book_l2", coins=coins)
@@ -31,6 +30,15 @@ def test_index_equivalent_multi_marche_doublons_bornes_et_audit(tmp_path):
         ref = list(coffre_tranches.flux(tmp_path, [entree], famille="book_l2", coins=coins,
                                         debut_ms=debut, fin_ms=fin, compteurs=audit))
         assert index.lire(debut, fin) == (ref, audit)
+
+
+def test_une_ligne_sans_horloge_fait_refuser_le_lot_comme_le_flux_strict(tmp_path):
+    """10/12/2026 : `coffre_tranches.flux` refuse tout le lot dès qu'une ligne n'a pas d'horloge ; l'index aussi."""
+    _, entree = _ecrire(tmp_path, [{"coin": "BTC", "exchange_ts_ms": 100, "bid": 1}, {"coin": "ETH", "bid": 12}])
+    with pytest.raises(coffre_tranches.TrancheInvalide):
+        list(coffre_tranches.flux(tmp_path, [entree], famille="book_l2", coins=("BTC", "ETH")))
+    with pytest.raises(IndexRefuse, match="HORLOGE_NON_ATTRIBUABLE"):
+        IndexCarnets.construire(tmp_path, entree, famille="book_l2", coins=("BTC", "ETH"))
 
 
 def test_refuse_source_changee_et_gzip_incomplet_meme_si_sha_declare(tmp_path):

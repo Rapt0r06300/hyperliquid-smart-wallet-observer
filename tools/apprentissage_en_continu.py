@@ -25,6 +25,7 @@ if str(RACINE / "src") not in sys.path:
 
 from hl_observer.experimental import apprentissage_parallele as AP  # noqa: E402
 
+MODULE_AUTONOME_DESACTIVE = True
 VERROU = Path("runtime") / "auto_amelioration" / "apprentissage_en_continu.lock"
 
 
@@ -162,6 +163,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--racine", default=str(RACINE))
     p.add_argument("--intervalle", type=float, default=300.0)
     a = p.parse_args(argv)
+    # Le module autonome est retire ; conserver le code et ses resultats historiques.
+    if MODULE_AUTONOME_DESACTIVE:
+        print("[apprentissage] module autonome desactive", flush=True)
+        return 0
     root = Path(a.racine)
     verrou = root / VERROU
     verrou_handle = _acquerir_verrou(verrou, pid=os.getpid())

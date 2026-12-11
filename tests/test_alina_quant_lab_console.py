@@ -6,15 +6,15 @@ import sqlite3
 from pathlib import Path
 
 import tools.alina_quant_lab_console as lab
-from hl_observer.backtesting.copy_vault_v21_frozen import PROTOCOL, _verified_freeze
 from hl_observer.backtesting.copy_vault_protocol import MAX_GROSS_EXPOSURE_USD
+from hl_observer.backtesting.copy_vault_v21_frozen import PROTOCOL, _verified_freeze
 from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.simulation.economic_freeze_registry import parameter_hash
 from tools.alina_quant_lab_console import (
-    _verified_economic_freeze_verdict,
     _pytest_counts,
     _run_group,
     _test_groups,
+    _verified_economic_freeze_verdict,
     assess_physical_freeze,
 )
 
@@ -427,6 +427,119 @@ def test_copy_vault_lab_launcher_checks_complete_test_runtime() -> None:
     assert '"%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% -c' in launcher
 
 
+def test_preflight_requires_exact_safe_shard_hashes(tmp_path: Path, monkeypatch, capsys) -> None:
+    from hl_observer.backtesting import copy_vault_local_lab as local_lab
+
+    monkeypatch.setenv("ALINA_QUANT_NO_OPEN", "1")
+    monkeypatch.setattr(lab, "ROOT", tmp_path)
+    monkeypatch.setattr(lab, "_restore_processes", lambda: [])
+    monkeypatch.setattr(lab, "assess_physical_freeze", lambda _path: {
+        "status": "MISSING", "reason": "fixture",
+    })
+    monkeypatch.setattr(lab, "inspect_local_safe_corpus", lambda _root: {
+        "status": "RESTORE_RECEIPTS_MATCH_NOT_REHASHED",
+        "reported_usable_shards": 1,
+        "safe_registry_rows": 1,
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "receipt_catalog_sha256": "b" * 64,
+        "active_catalog_sha256": "a" * 64,
+        "reason": "RESTORE_REPORT_NOT_BOUND_TO_ACTIVE_SCOPE_AND_CATALOG",
+    })
+    audit_calls = []
+
+    def partial_audit(recovery_root, *, progress=None):
+        audit_calls.append(Path(recovery_root))
+        return [], {
+            "status": "SAFE_PARTIAL",
+            "reason": "LOCAL_SAFE_SHARDS_MISSING_OR_REJECTED",
+            "expected_safe_shards": 1,
+            "expected_catalog_safe_shards": 1,
+            "verified_catalog_safe_shards": 0,
+            "missing_count": 1,
+            "missing_sample": ["cv-missing-1"],
+            "rejected_count": 0,
+            "certificate_index_status": "CURRENT_CATALOG_AND_COPY_VAULT_COUNTS",
+        }
+
+    monkeypatch.setattr(local_lab, "_verified_assets", partial_audit)
+
+    assert lab.run_lab(preflight_only=True) == 1
+    assert audit_calls == [tmp_path / "runtime" / "recovery" / "full"]
+    reports = list((tmp_path / "runtime" / "reports" / "copy_vault_quant_lab").glob("*"))
+    result = json.loads((reports[0] / "resultat.json").read_text(encoding="utf-8"))
+    assert result["status"] == "PREFLIGHT_BLOCKED"
+    assert result["safe_data_audit"]["missing_shards"] == 1
+    assert result["safe_data_audit"]["verified_catalog_safe_shards"] == 0
+    output = capsys.readouterr().out
+    assert "NON COURANT" in output
+    assert "Motif : LOCAL_SAFE_SHARDS_MISSING_OR_REJECTED" in output
+    report = (reports[0] / "RAPPORT.md").read_text(encoding="utf-8")
+    assert '"cv-missing-1"' in report
+
+
+def test_preflight_reports_exact_safe_hashes_without_claiming_profit(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from hl_observer.backtesting import copy_vault_local_lab as local_lab
+
+    monkeypatch.setenv("ALINA_QUANT_NO_OPEN", "1")
+    monkeypatch.setattr(lab, "ROOT", tmp_path)
+    monkeypatch.setattr(lab, "_restore_processes", lambda: [])
+    monkeypatch.setattr(lab, "assess_physical_freeze", lambda _path: {
+        "status": "MISSING", "reason": "fixture",
+    })
+    monkeypatch.setattr(lab, "inspect_local_safe_corpus", lambda _root: {
+        "status": "RESTORE_RECEIPTS_MATCH_NOT_REHASHED",
+        "reported_usable_shards": 1,
+        "safe_registry_rows": 1,
+        "selection_scope": "ALL_SAFE_REPLAYABLE",
+        "receipt_catalog_sha256": "a" * 64,
+        "active_catalog_sha256": "a" * 64,
+        "reason": "RESTORE_AND_REGISTRY_RECEIPTS_MATCH; LAB_REHASHES_SHARDS_BEFORE_REPLAY",
+    })
+    monkeypatch.setattr(local_lab, "_verified_assets", lambda _root, *, progress=None: ([
+        (tmp_path / "shard.gz", {"dataset_id": "cv-1"}),
+    ], {
+        "status": "SAFE_COMPLETE",
+        "reason": None,
+        "source_index_sha256": "a" * 64,
+        "certificate_index_status": "CURRENT_CATALOG_AND_COPY_VAULT_COUNTS",
+        "certificate_catalog_sha256": "a" * 64,
+        "expected_safe_shards": 1,
+        "expected_catalog_safe_shards": 1,
+        "verified_catalog_safe_shards": 1,
+        "missing_count": 0,
+        "rejected_count": 0,
+        "hashes_recomputed": 1,
+        "hashing_mode": "BOUNDED_PARALLEL_EXACT_SHA256",
+        "heartbeat_evidence_missing_dataset_ids": [],
+    }))
+
+    assert lab.run_lab(preflight_only=True) == 0
+    reports = list((tmp_path / "runtime" / "reports" / "copy_vault_quant_lab").glob("*"))
+    result = json.loads((reports[0] / "resultat.json").read_text(encoding="utf-8"))
+    assert result["status"] == "PREFLIGHT_READY"
+    assert result["safe_data_audit"]["exact_sha256_verified"] is True
+    assert result["safe_data_audit"]["economic_proof_allowed"] is False
+    assert result["safe_data_audit"]["alinasync_restore_receipt_matches_active_catalog"] is True
+
+
+def test_preflight_fails_closed_when_exact_safe_audit_throws(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.backtesting import copy_vault_local_lab as local_lab
+
+    def broken_audit(_root, *, progress=None):
+        raise OSError("fixture audit read failure")
+
+    monkeypatch.setattr(local_lab, "_verified_assets", broken_audit)
+    result = lab._exact_safe_preflight(tmp_path / "runtime" / "recovery" / "full")
+
+    assert result["status"] == "PREFLIGHT_BLOCKED"
+    assert result["physical_audit_status"] == "AUDIT_ERROR"
+    assert result["exact_sha256_verified"] is False
+    assert result["economic_proof_allowed"] is False
+    assert lab._safe_audit_count(result.get("missing_count")) == "inconnu"
+
+
 def test_lab_writes_complete_reports_when_a_group_is_interrupted(
     tmp_path: Path, monkeypatch,
 ) -> None:
@@ -777,13 +890,16 @@ def test_legacy_economic_missing_optional_module_is_no_go(monkeypatch) -> None:
     assert lab.run_economic_lab() == 2
 
 
-def test_launcher_keeps_safe_default_and_local_legacy_mode() -> None:
+def test_launcher_default_is_autonomous_and_keeps_safe_and_legacy_modes() -> None:
+    """11/12/2026 (Florent : un seul labo à la racine) : le double-clic lance le pilote autonome ; le moteur en continu
+    reste disponible par son nom (`safe`), comme `once` et le mode local historique."""
     source = (ROOT / "LANCER_LAB_QUANT_COPY_VAULT.cmd").read_text(encoding="utf-8")
-    assert 'set "ALINA_LAB_MODE=safe"' in source
+    assert 'if not defined ALINA_LAB_MODE set "ALINA_LAB_MODE=autonome"' in source
+    assert '"%ALINA_LAB_MODE%"=="safe"' in source
     assert "--safe-research" in source
     assert '"%ALINA_LAB_MODE%"=="once"' in source
     assert "--safe-research --once" in source
-    assert "safe (continu) / once (un passage)" in source
+    assert "autonome (defaut, il gere tout seul) / safe (moteur en continu) / once (un passage)" in source
     assert '--legacy-local-economic' in source
     assert '"--tests-only"' not in source
 

@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -341,35 +343,132 @@ def lire_le_jugement(espace: Path) -> dict[str, Any] | None:
 
 
 def trouver_le_corpus(racine: Path) -> tuple[Path, dict[str, Any], str] | None:
-    """Le corpus prepare le plus recent ET complet (toutes les tranches de son plan), son plan et sa demande."""
+    """Le corpus le plus recent dont chaque tranche appartient au plan et passe la vérification physique."""
+    from labo_deux_phases import (
+        TranchePreparéeInvalide,
+        _nom_de_tranche,
+        _tranches_du_plan,
+        verifier_tranche_preparee,
+    )
+
     trouves = []
     for dossier in (Path(racine) / "runtime").glob("labo_deux_phases_*"):
         plan, corpus = _lire_json(dossier / "plan_tranches.json"), dossier / "phase1"
         if not isinstance(plan, dict) or not corpus.is_dir():
             continue
-        pretes = sum(1 for t in corpus.iterdir() if t.is_dir() and (t / "MANIFESTE.json").is_file())
-        if pretes and pretes == len(plan.get("tranches") or []):
+        try:
+            bornes = _tranches_du_plan(dossier / "plan_tranches.json")
+            brut = plan.get("tranches") or plan.get("plan") or []
+            if not isinstance(brut, list) or not bornes or len(bornes) != len(brut):
+                continue
+            attendu = {_nom_de_tranche(i, debut, fin): (debut, fin)
+                       for i, (debut, fin) in enumerate(bornes, start=1) if 0 <= debut < fin}
+            if len(attendu) != len(bornes):
+                continue
+            presents = {p.name for p in corpus.iterdir() if p.is_dir()}
+            if presents != set(attendu):
+                continue
             demande = _lire_json(dossier / "DEMANDE.json") or {}
-            trouves.append((float((plan.get("couverture") or {}).get("dernier_ms") or 0), corpus, plan, str(demande.get("depuis_utc") or "")))
-    if not trouves:
-        return None
-    _fin, corpus, plan, depuis = max(trouves, key=lambda t: (t[0], str(t[1])))
-    return corpus, plan, depuis
+            fin = float((plan.get("couverture") or {}).get("dernier_ms") or 0)
+            if not math.isfinite(fin):
+                continue
+            trouves.append((fin, corpus, plan, str(demande.get("depuis_utc") or ""), attendu))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    for _fin, corpus, plan, depuis, attendu in sorted(trouves, key=lambda t: (t[0], str(t[1])), reverse=True):
+        try:
+            for nom, fenetre in attendu.items():
+                verifier_tranche_preparee(corpus / nom, attendue=fenetre, identite=nom)
+        except (OSError, ValueError, TranchePreparéeInvalide):
+            continue
+        return corpus, plan, depuis
+    return None
 
 
 def trouver_l_espace(racine: Path, corpus: Path) -> Path:
-    """Le dossier de rejeu qui explore deja ce corpus (le dernier a avoir rendu un resultat), sinon celui du corpus."""
+    """Reprend seulement une campagne liée aux rubans actuels, même si le chemin a changé."""
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import MANIFESTE, _actifs_du_corpus
+    from hl_observer.backtesting.copy_vault_local_lab import (
+        _source_asset_inventory_error,
+        _source_selection_digest,
+    )
+
+    racine, corpus = Path(racine), Path(corpus)
+    actifs, _vides = _actifs_du_corpus(racine, corpus)
+    identites = sorted((a["dataset_id"], a["family"], a["bytes"], a["sha256"]) for a in actifs)
+    tranches = sum(1 for p in corpus.iterdir() if p.is_dir())
+
+    def compatible(manifeste: Any) -> bool:
+        if (not isinstance(manifeste, dict) or manifeste.get("max_leaders")
+                or manifeste.get("paper_read_only") is not True
+                or manifeste.get("real_execution") is not False
+                or manifeste.get("safe_catalog_status") != "LOCAL_CERTIFIED"
+                or manifeste.get("exploratory_only") is not True
+                or manifeste.get("champion_eligible") is not False
+                or manifeste.get("tranches") != tranches
+                or _source_asset_inventory_error(manifeste)):
+            return False
+        declares = manifeste["verified_source_assets"]
+        identites_declarees = sorted((a["dataset_id"], a["family"], a["bytes"], a["sha256"])
+                                    for a in declares)
+        return (identites_declarees == identites
+                and manifeste["selection_digest"] == _source_selection_digest(
+                    manifeste["source_index_sha256"], actifs))
+
+    def journal_lie(chemin: Path, digest: str) -> bool:
+        if chemin.is_symlink() or not chemin.is_file():
+            return False
+        vu = False
+        try:
+            with chemin.open(encoding="utf-8") as flux:
+                for ligne in flux:
+                    if not ligne.strip():
+                        continue
+                    resultat = json.loads(ligne)
+                    if (not isinstance(resultat, dict)
+                            or resultat.get("schema") != "hypersmart.labo_deux_phases.resultat.v1"
+                            or resultat.get("selection_digest") != digest):
+                        return False
+                    vu = True
+        except (OSError, ValueError):
+            return False
+        return vu
+
     candidats = []
-    for dossier in [*(Path(racine) / "runtime").glob("labo_adapte_*"), Path(corpus).parent]:
-        manifeste = _lire_json(dossier / "SAFE_INPUT_MANIFEST.json")
-        resultats = dossier / "RESULTATS_PHASE2.jsonl"
-        if (not isinstance(manifeste, dict) or (dossier / "PERIME_LIRE_AVANT.txt").exists() or manifeste.get("max_leaders")
-                or not resultats.is_file()):
+    for dossier in [*(racine / "runtime").glob("labo_adapte_*"), corpus.parent]:
+        fichier = dossier / "SAFE_INPUT_MANIFEST.json"
+        if (dossier.is_symlink() or fichier.is_symlink()
+                or (dossier / "PERIME_LIRE_AVANT.txt").exists()):
             continue
-        with contextlib.suppress(OSError):
-            if Path(str(manifeste.get("corpus") or "")).resolve() == Path(corpus).resolve():
+        manifeste = _lire_json(fichier)
+        resultats = dossier / "RESULTATS_PHASE2.jsonl"
+        if compatible(manifeste) and journal_lie(resultats, manifeste["selection_digest"]):
+            with contextlib.suppress(OSError):
                 candidats.append((resultats.stat().st_mtime, dossier))
-    return max(candidats)[1] if candidats else Path(corpus).parent
+    if candidats:
+        return max(candidats, key=lambda ligne: (ligne[0], str(ligne[1])))[1]
+
+    original = corpus.parent
+    fichier_original = original / "SAFE_INPUT_MANIFEST.json"
+    if (not (original / "RESULTATS_PHASE2.jsonl").exists()
+            and (not fichier_original.exists() or compatible(_lire_json(fichier_original)))):
+        return original
+
+    # Ce nom n'est qu'un espace de reprise : la preuve reste le manifeste écrit par la phase 2.
+    empreinte = hashlib.sha256()
+    empreinte.update((original / "plan_tranches.json").read_bytes())
+    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        empreinte.update(dossier.name.encode("utf-8"))
+        empreinte.update((dossier / MANIFESTE).read_bytes())
+    base = racine / "runtime" / f"labo_adapte_{empreinte.hexdigest()}"
+    for numero in range(1, 1001):
+        dossier = base if numero == 1 else Path(f"{base}_{numero}")
+        if not dossier.exists():
+            return dossier
+        if (not (dossier / "RESULTATS_PHASE2.jsonl").exists()
+                and compatible(_lire_json(dossier / "SAFE_INPUT_MANIFEST.json"))):
+            return dossier
+    raise RuntimeError("AUCUN_ESPACE_DE_REPRISE_SANS_CONFLIT")
 
 
 # ====================================================================================== le pilote

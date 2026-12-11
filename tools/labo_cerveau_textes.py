@@ -6,6 +6,7 @@ d'apprentissage comme un gain.
 """
 from __future__ import annotations
 
+import math
 import statistics
 import sys
 from collections.abc import Mapping, Sequence
@@ -66,6 +67,83 @@ def _fr(nombre: float, decimales: int = 1) -> str:
 
 def pb(valeur: float | None) -> str:
     return "non mesuré" if valeur is None else f"{valeur:+.1f}".replace(".", ",").replace("-", "−") + " pb"
+
+
+def _compteur_entier(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def resume_preuve_apprentissage(
+    meilleur_pb: Any, *, essais: Any = None, mesures: Any = None
+) -> str:
+    """Describe TRAIN evidence without turning missing or zero scores into losses."""
+    nombre: float | None = None
+    if isinstance(meilleur_pb, (int, float)) and not isinstance(meilleur_pb, bool):
+        try:
+            candidat = float(meilleur_pb)
+        except (OverflowError, TypeError, ValueError):
+            candidat = math.nan
+        if math.isfinite(candidat):
+            nombre = candidat
+
+    oos_absent = "Les résultats OOS/forward ne sont pas fournis dans ce résumé."
+    mention_non_preuve = "Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité."
+    if nombre is None:
+        return (
+            "Pas de résultat mesurable en apprentissage (TRAIN) dans ce résumé ; "
+            "le résultat est inconnu, ce n'est pas une perte."
+            f" {oos_absent} {mention_non_preuve}"
+        )
+
+    n_essais = _compteur_entier(essais)
+    n_mesures = _compteur_entier(mesures)
+    compteurs_valides = (
+        n_essais is not None
+        and n_mesures is not None
+        and n_essais > 0
+        and 0 < n_mesures <= n_essais
+    )
+    compteurs_incoherents = (
+        (essais is not None and n_essais is None)
+        or (mesures is not None and n_mesures is None)
+        or (
+            n_essais is not None
+            and n_mesures is not None
+            and n_mesures > n_essais
+        )
+    )
+
+    if nombre > 0:
+        conclusion = (
+            f"TRAIN uniquement : le meilleur score mesuré est {pb(nombre)} ; "
+            "c'est exploratoire uniquement."
+        )
+    elif nombre == 0:
+        conclusion = (
+            f"TRAIN : résultat mesuré nul ({pb(nombre)}) ; aucun avantage positif "
+            "n'est mesuré, sans démontrer une perte."
+        )
+    elif compteurs_valides and n_mesures == n_essais:
+        conclusion = (
+            f"TRAIN : les {n_essais} essais mesurés sont négatifs ; meilleur score "
+            f"{pb(nombre)}. Ce constat ne valide pas les résultats OOS/forward."
+        )
+    elif compteurs_valides:
+        non_mesures = n_essais - n_mesures
+        conclusion = (
+            f"TRAIN : {n_mesures}/{n_essais} essais mesurés ; le meilleur score est "
+            f"{pb(nombre)}. {non_mesures} essais non mesurés, donc on ne conclut pas "
+            "sur l'ensemble du lot."
+        )
+    else:
+        conclusion = (
+            f"TRAIN : le meilleur score mesuré est négatif ({pb(nombre)}), mais le "
+            "nombre d'essais non mesurés n'est pas établi ; on ne conclut pas que tous perdent."
+        )
+
+    if compteurs_incoherents:
+        conclusion += " Les compteurs fournis sont incomplets ou incohérents."
+    return f"{conclusion} {oos_absent} {mention_non_preuve}"
 
 
 def dire_valeur(nom: str, valeur: Any) -> str:
@@ -319,17 +397,19 @@ def entree_du_carnet(bilan: Mapping[str, Any], lecons: Mapping[str, Mapping[str,
         rejet = bilan["ia_lecon_rejetee"]
         lignes.append(f"- **Leçon de l'IA REJETÉE par le labo** ({rejet.get('raison')}) : « {rejet.get('lecon')} ». "
                       "Elle n'est pas gardée ; l'IA lira ce rejet avant ses prochaines propositions.")
-    positif = bilan.get("meilleur_pb") is not None and bilan["meilleur_pb"] > 0
-    lignes.append("- **Niveau de preuve** : " + (
-        "un essai rapporte plus qu'il ne coûte sur les jours d'apprentissage. Ce n'est pas une preuve : il doit encore "
-        "tenir sur les jours tenus à l'écart, puis en suivi en avant." if positif else
-        "aucun gain. Tous les essais perdent encore : ne rien faire (0 $) fait mieux. Perdre moins d'un passage au suivant "
-        "n'est pas une preuve de gain."))
+    lignes.append(
+        "- **Niveau de preuve** : "
+        + resume_preuve_apprentissage(
+            bilan.get("meilleur_pb"),
+            essais=bilan.get("essais_du_lot"),
+            mesures=bilan.get("notes_du_lot"),
+        )
+    )
     return "\n".join(lignes) + "\n"
 
 
 def lignes_pour_le_bilan(memoire: Mapping[str, Any]) -> list[str]:
-    """Ce que le pilote affiche dans « OU EN EST LE LABO » : le dernier passage appris, en trois lignes."""
+    """Ce que le pilote affiche dans « OU EN EST LE LABO » : le dernier passage appris, en quelques lignes."""
     lots = [lot for campagne in (memoire.get("campagnes") or {}).values() for lot in campagne.get("lots") or []]
     if not lots:
         return []
@@ -337,6 +417,13 @@ def lignes_pour_le_bilan(memoire: Mapping[str, Any]) -> list[str]:
     lignes = [f"Dernier lot appris (n° {dernier.get('lot')} du cerveau) : chaque trade rapporte {pb(dernier.get('mediane_pb_du_lot'))} après frais "
               f"(médiane), meilleur réglage {pb(dernier.get('meilleur_pb'))}. Il faut dépasser 0.",
               f"Qui choisit le mieux (essais dans le meilleur quart) : {_qui_a_le_mieux_choisi(dernier.get('par_source') or {})}."]
+    lignes.append(
+        resume_preuve_apprentissage(
+            dernier.get("meilleur_pb"),
+            essais=dernier.get("essais_du_lot", dernier.get("essais")),
+            mesures=dernier.get("notes_du_lot", dernier.get("notes")),
+        )
+    )
     lecons = memoire.get("lecons") or {}
     marche = ce_qui_marche_en_mots(lecons, reglages_nets(lecons), combien=2)
     lignes.append("Ce qui perd le moins : " + (" ; ".join(marche) if marche else "aucun réglage ne fait de différence nette pour l'instant") + ".")

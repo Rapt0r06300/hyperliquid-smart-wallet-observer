@@ -18,7 +18,10 @@ rem Audit SAFE: 4 lectures SHA-256 exactes en parallele, sans reutiliser de cach
 set "ALINA_QUANT_HASH_WORKERS=4"
 
 set "ALINA_LAB_MODE=%~1"
-if not defined ALINA_LAB_MODE set "ALINA_LAB_MODE=safe"
+rem 11/12/2026 - Florent : "Met le a la racine mais on avait deja un labo". UN SEUL labo a la racine : le double-clic
+rem   lance le PILOTE AUTONOME (il gere tout seul et s'adapte a la RAM ; avant : safe, qui charge ~16 Go d'un bloc).
+rem   Le moteur en continu reste disponible par son nom : LANCER_LAB_QUANT_COPY_VAULT.cmd safe
+if not defined ALINA_LAB_MODE set "ALINA_LAB_MODE=autonome"
 set "ALINA_LAUNCH_RUN_ID=%DATE%_%TIME%_%RANDOM%_%RANDOM%"
 set "ALINA_LAUNCH_MODE=%ALINA_LAB_MODE%"
 set "ALINA_LAUNCH_PYTHON=unresolved"
@@ -27,9 +30,10 @@ call "%~dp0tools\launcher_log.cmd" "LANCER_LAB_QUANT_COPY_VAULT" START preflight
 echo.
 echo ================================================================
 echo   ALINA SMART FLOW - COPY-VAULT LAB
-echo   Double clic : shards SAFE locaux, replays/backtests en continu
-echo   Arret propre : CTRL+C dans cette fenetre
-echo   Modes : safe (continu) / once (un passage) / autonome (il gere tout seul) / deux-phases (rejeu complet, reprise automatique) / tranches / tranches-plan / copiabilite / tests / preflight / research / legacy
+echo   Double clic : le LABO AUTONOME - il gere tout seul et s'adapte a la RAM
+echo   Ou il en est : runtime\labo_autonome\OU_EN_EST_LE_LABO.txt
+echo   Arret propre : creer runtime\labo_autonome\ARRET.txt (ou fermer cette fenetre)
+echo   Modes : autonome (defaut, il gere tout seul) / safe (moteur en continu) / once (un passage) / deux-phases (rejeu complet, reprise automatique) / tranches / tranches-plan / copiabilite / tests / preflight / research / legacy
 echo   tranches : le meme moteur, tranche par tranche - peu de memoire, tourne a cote des collecteurs, reprend par son journal
 echo   copiabilite : que reste-t-il au copieur apres observation et couts ? [coffre LOCAL, exploratoire]
 echo   PAPER / READ-ONLY - aucun ordre, aucune collecte
@@ -244,7 +248,9 @@ if not exist "%ALINA_LAB_2P%\plan_tranches.json" (
   echo [MORE_DATA] Plan de tranches indisponible : rien a rejouer. Pas de relance memoire.
   exit /b 34
 )
-start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 1 --contrat-lanceur --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --journal "%ALINA_LAB_2P%\phase1.log"
+set "ALINA_LAB_INDEX_OPTION="
+if "%ALINA_LAB_INDEX_CARNETS%"=="1" set "ALINA_LAB_INDEX_OPTION=--index-carnets"
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 1 --contrat-lanceur %ALINA_LAB_INDEX_OPTION% --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --journal "%ALINA_LAB_2P%\phase1.log"
 set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
 if "%ALINA_LAB_2P_RC%"=="0" goto :two_phase_explore
 if not "%ALINA_LAB_2P_RC%"=="33" if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
@@ -264,7 +270,7 @@ if not "%ALINA_LAB_GARDE_RC%"=="0" (
     echo [REFUS] Garde memoire : exploration non lancee ^(code %ALINA_LAB_GARDE_RC%^).
     exit /b %ALINA_LAB_GARDE_RC%
 )
-start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --contrat-lanceur --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
+start "" /B /LOW /WAIT "%ALINA_LAB_PYTHON%" %ALINA_LAB_PY_ARGS% "%~dp0tools\labo_deux_phases.py" "%~dp0." --phase 2 --contrat-lanceur --cerveau --plan "%ALINA_LAB_2P%\plan_tranches.json" --sortie "%ALINA_LAB_2P%\phase1" --espace "%ALINA_LAB_2P%" --resultats "%ALINA_LAB_2P%\RESULTATS_PHASE2.jsonl" --journal "%ALINA_LAB_2P%\phase2.log"
 set "ALINA_LAB_2P_RC=%ERRORLEVEL%"
 if not "%ALINA_LAB_2P_RC%"=="15" exit /b %ALINA_LAB_2P_RC%
 set /a ALINA_LAB_2P_ESSAIS+=1

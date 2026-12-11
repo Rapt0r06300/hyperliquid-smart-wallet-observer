@@ -10,8 +10,12 @@ Aucun ordre réel.
 """
 from __future__ import annotations
 
+from itertools import count
+
 from hl_observer.strategies.strategy_mode import GRINDER, SNIPER
 from hl_observer.ui.status_routes import _paper_ledger_projection_from_status_state
+
+_EVENT_IDS = count()
 
 
 class _State:
@@ -32,6 +36,7 @@ class _State:
 
 def _close(mode: str, net: float) -> dict:
     return {
+        "delta_key": f"test-engine-pnl-wired:{next(_EVENT_IDS)}",
         "paper_action_type": "CLOSE",
         "strategy_mode": mode,
         "coin": "BTC",

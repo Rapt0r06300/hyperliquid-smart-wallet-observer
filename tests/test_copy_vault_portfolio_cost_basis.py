@@ -59,6 +59,29 @@ def test_global_portfolio_uses_quantity_weighted_basis(sens, expected_pnl, tmp_p
     assert resumed.reconcilier()["coherent"] is True
 
 
+def test_global_portfolio_add_respects_coin_concentration_cap(tmp_path):
+    portfolio = PortefeuilleGlobal(
+        tmp_path / "concentration-cap",
+        capital_initial=100.0,
+        levier=3.0,
+        max_expo_coin_frac=0.5,
+    )
+    opened = portfolio.ouvrir("btc", coin="BTC", sens=1, notional=50.0, prix=100.0)
+    assert opened.get("refus") is None
+    cash_before_add = portfolio.cash
+    quantity_before_add = portfolio.positions["btc"]["quantity"]
+
+    added = portfolio.ajouter("btc", notional=50.0, prix=100.0)
+
+    assert added["refus"] == "LIMITE_CONCENTRATION_COIN"
+    assert portfolio.exposition_coin("BTC") == pytest.approx(50.0)
+    assert portfolio.cash == pytest.approx(cash_before_add)
+    assert portfolio.positions["btc"]["quantity"] == pytest.approx(quantity_before_add)
+    events = [json.loads(line) for line in portfolio.ledger_path.read_text(encoding="utf-8").splitlines()]
+    assert [event["type"] for event in events] == ["OPEN"]
+    assert portfolio.reconcilier()["coherent"] is True
+
+
 def test_global_portfolio_migrates_legacy_weighted_entry_from_ledger(tmp_path):
     directory = tmp_path / "legacy"
     directory.mkdir()

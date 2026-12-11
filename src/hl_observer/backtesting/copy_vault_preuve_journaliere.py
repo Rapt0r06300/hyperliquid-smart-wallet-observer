@@ -410,8 +410,14 @@ def _paired_daily_comparison_receipt(
             mismatch_reason = "MATCHED_COMPARISON_DAY_INDEX_MISMATCH"
             continue
         day_ms = 86_400_000
+        first_full_day_ms = ((start_ms + day_ms - 1) // day_ms) * day_ms
+        expected_full_days = list(
+            range(first_full_day_ms, end_ms - day_ms + 1, day_ms)
+        )
         if (
-            any(
+            not expected_full_days
+            or baseline_days != expected_full_days
+            or any(
                 type(day) is not int or day < 0 or day % day_ms != 0
                 for day in baseline_days
             )
@@ -482,6 +488,9 @@ def _paired_daily_comparison_receipt(
             "candidate_daily_mean_net_pnl_usd_exact_decimal": format(
                 candidate_mean, "f"
             ),
+            "reported_candidate_net_positive_vs_cash": candidate_mean > 0,
+            "reported_candidate_outperforms_baseline": mean_difference > 0,
+            "economic_interpretation": "DIAGNOSTIC_ONLY_NOT_PROOF",
             "daily_mean_improvement_usd_exact_decimal": format(
                 mean_difference, "f"
             ),

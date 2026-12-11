@@ -93,3 +93,63 @@ def test_meme_entree_meme_choix() -> None:
     deux.ajuster(passe)
     assert S.choisir_avec_le_substitut(candidats, un, combien=12, part_du_hasard=0.2, graine=3) == \
         S.choisir_avec_le_substitut(candidats, deux, combien=12, part_du_hasard=0.2, graine=3)
+
+
+def test_les_reglages_absents_hors_domaine_ou_bool_ne_deviennent_pas_la_premiere_valeur() -> None:
+    hors_domaine = [{"parameters": {"a": 99, "b": i, "muet": "x"}, "note": 10.0} for i in range(15)]
+    support_valide = [{"parameters": {"a": i % 10, "b": i // 10, "muet": "y"}, "note": -10.0}
+                      for i in range(15)]
+    manquant = {"parameters": {"a": 1, "b": 2}, "note": 100.0}
+    booleen = {"parameters": {"a": True, "b": 2, "muet": "z"}, "note": 100.0}
+    modele = S.Substitut(DOMAINES)
+
+    assert not modele.ajuster(hors_domaine + support_valide + [manquant, booleen])
+    assert modele.motif_refus == "NOTES_VALIDES_INSUFFISANTES"
+    assert modele.rejets["VALEUR_HORS_DOMAINE:a"] == 15
+    assert modele.rejets["AXE_ABSENT:muet"] == 1
+    assert modele.rejets["TYPE_INVALIDE:a"] == 1
+    assert modele.support["notes_valides"] < S.NOTES_MIN
+
+
+def test_reglages_valides_et_support_effectif_autorisent_l_ajustement() -> None:
+    essais = [{"parameters": {"a": i % 10, "b": (i // 10) % 10, "muet": "xyz"[i % 3]},
+               "note": float((i % 10) - abs((i % 10) - ((i // 10) % 10)))} for i in range(S.NOTES_MIN)]
+    modele = S.Substitut(DOMAINES)
+
+    assert modele.ajuster(essais)
+    assert modele.support["notes_valides"] == S.NOTES_MIN
+    assert modele.support["reglages_projetes_uniques"] >= S.CONFIGURATIONS_UNIQUES_MIN
+    assert np.isfinite(modele.prevoir([essais[0]["parameters"]])[0]).all()
+
+
+def test_repetitions_seules_ne_suffisent_pas_a_apprendre_la_surface() -> None:
+    params = {"a": 4, "b": 4, "muet": "x"}
+    modele = S.Substitut(DOMAINES)
+
+    assert not modele.ajuster([{"parameters": params, "note": float(i)} for i in range(S.NOTES_MIN)])
+    assert modele.motif_refus == "DIVERSITE_PROJETEE_INSUFFISANTE"
+    assert modele.support["repetitions"] == S.NOTES_MIN - 1
+
+
+def test_un_seul_axe_variable_ne_suffit_pas_a_apprendre_les_interactions() -> None:
+    essais = [{"parameters": {"a": 4, "b": 4, "muet": "xyz"[i % 3]}, "note": float(i)}
+              for i in range(S.NOTES_MIN)]
+    modele = S.Substitut(DOMAINES)
+
+    assert not modele.ajuster(essais)
+    assert modele.support["reglages_projetes_uniques"] == 3
+    assert modele.support["axes_actifs"] == 1
+    assert modele.motif_refus == "DIVERSITE_PROJETEE_INSUFFISANTE"
+
+
+def test_notes_extremes_restent_finies_ou_font_refuser_le_modele() -> None:
+    essais = [{"parameters": {"a": i % 10, "b": (i // 10) % 10, "muet": "x"}, "note": 1e308}
+              for i in range(S.NOTES_MIN)]
+    modele = S.Substitut(DOMAINES)
+
+    if modele.ajuster(essais):
+        prevues, ecarts = modele.prevoir([e["parameters"] for e in essais[:3]])
+        assert np.isfinite(prevues).all() and np.isfinite(ecarts).all()
+    else:
+        assert modele.motif_refus
+        assert not modele.pret

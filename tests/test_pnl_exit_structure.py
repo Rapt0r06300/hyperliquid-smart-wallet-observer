@@ -23,6 +23,72 @@ from pathlib import Path
 
 import pytest
 
+
+def _funding_receipt(position, end_ms, total_usdt):
+    from decimal import Decimal
+
+    from hl_observer.paper_trading.funding_settlement import (
+        sha256_canonique,
+        sha256_recu_financement,
+    )
+
+    period = 3_600_000
+    entry = position["entry_ts_ms"]
+    boundaries = list(range((entry // period + 1) * period, end_ms + 1, period))
+    amount = Decimal(str(total_usdt)) / Decimal(len(boundaries))
+    events = [
+        {
+            "event_id": f"event-{index}",
+            "settlement_ts_ms": boundary,
+            "amount_usdt": str(amount),
+            "venue": "HYPERLIQUID",
+            "account_id": "paper-account",
+            "position_id": "paper-instance-1",
+            "coin": position["coin"],
+        }
+        for index, boundary in enumerate(boundaries)
+    ]
+    source_proof = {
+        "source": "HYPERLIQUID_USER_FUNDING",
+        "query_start_ts_ms": entry,
+        "query_end_ts_ms": end_ms,
+        "received_at_ms": end_ms,
+        "page_count": 1,
+        "pagination_complete": True,
+        "complete": True,
+        "events_sha256": sha256_canonique(events),
+    }
+    receipt = {
+        "schema_version": 1,
+        "source": "HYPERLIQUID_USER_FUNDING",
+        "source_receipt": source_proof,
+        "source_receipt_sha256": sha256_canonique(source_proof),
+        "venue": "HYPERLIQUID",
+        "account_id": "paper-account",
+        "position_id": "paper-instance-1",
+        "coin": position["coin"],
+        "start_ts_ms": entry,
+        "end_ts_ms": end_ms,
+        "period_ms": period,
+        "entry_boundary_order": "OPEN_AFTER_SETTLEMENT" if entry % period == 0 else None,
+        "end_boundary_order": None,
+        "events": events,
+        "coverage": [
+            {
+                "settlement_ts_ms": boundary,
+                "status": "COMPLETE",
+                "amount_usdt": str(amount),
+                "event_ids": [f"event-{index}"],
+            }
+            for index, boundary in enumerate(boundaries)
+        ],
+        "net_funding_settled_usdt": str(Decimal(str(total_usdt))),
+    }
+    receipt["receipt_sha256"] = sha256_recu_financement(receipt)
+    position["funding_settlements"] = receipt
+    position["funding_settlement_source"] = receipt["source"]
+    position["funding_settlement_evidence_count"] = len(events)
+
 from hl_observer.paper_trading.sl_tp import SLTPConfig, evaluate_sl_tp
 from hl_observer.paper_trading.sltp_runtime import apply_sltp_exits
 from hl_observer.paper_trading.vol_adjusted_barriers import adjust_config
@@ -253,8 +319,10 @@ def test_funding_is_charged_to_long_positions(monkeypatch):
                          "avg_price": 100.0, "entry_costs": 0.0,
                          "fee_already_embedded_in_entry_price": False,
                          "opened_at_ms": t0, "wallet_address": "0xw",
-                         "entry_ts_ms": t0, "net_funding_settled": -0.42, "funding_settlement_source": "USER_FUNDING", "funding_settlement_evidence_complete": True, "funding_settlement_evidence_count": 8}
+                         "entry_ts_ms": t0, "venue": "HYPERLIQUID", "account_id": "paper-account",
+                         "paper_position_instance_id": "paper-instance-1"}
     }
+    _funding_receipt(positions["0xw|SOL|LONG"], t0 + int(8.4 * 3600 * 1000), "-0.42")
     ledger: list[dict] = []
     apply_sltp_exits(positions, ledger, {"SOL": 100.0}, now_ms=t0 + int(8.4 * 3600 * 1000),
                      config=SLTPConfig(take_profit_bps=110.0, stop_loss_bps=60.0))
@@ -280,8 +348,10 @@ def test_funding_is_received_by_short_positions(monkeypatch):
     positions = {
         "0xw|SOL|SHORT": {"coin": "SOL", "direction": "SHORT", "side": "SHORT", "size": -5.0,
                           "avg_price": 100.0, "opened_at_ms": t0, "wallet_address": "0xw",
-                         "entry_ts_ms": t0, "net_funding_settled": 0.2, "funding_settlement_source": "USER_FUNDING", "funding_settlement_evidence_complete": True, "funding_settlement_evidence_count": 4}
+                         "entry_ts_ms": t0, "venue": "HYPERLIQUID", "account_id": "paper-account",
+                         "paper_position_instance_id": "paper-instance-1"}
     }
+    _funding_receipt(positions["0xw|SOL|SHORT"], t0 + int(4 * 3600 * 1000), "0.2")
     ledger: list[dict] = []
     apply_sltp_exits(positions, ledger, {"SOL": 100.0}, now_ms=t0 + int(4 * 3600 * 1000),
                      config=SLTPConfig(take_profit_bps=110.0, stop_loss_bps=60.0))

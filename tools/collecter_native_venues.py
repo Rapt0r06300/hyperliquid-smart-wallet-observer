@@ -132,7 +132,20 @@ def envelope_from_snapshot(
     *,
     monotonic_ns: int | None = None,
     clock_domain_id: str | None = None,
-) -> TickEnvelope:
+) -> TickEnvelope | None:
+    # 9/12/2026 : un carnet désynchronisé n'a plus d'heure (``_desync`` la remet à 0) ; l'enregistrement partait avec
+    # ``received_ts_ms`` = 0 et le vérificateur refusait TOUT le morceau (264 687 morceaux). Il est daté par le message
+    # qui l'a déclenché (heure murale ET monotone du même message) ; sans heure de message, rien n'est écrit.
+    received_ts_ms = snapshot.receive_ts_ms
+    receive_mono_ns = snapshot.receive_mono_ns
+    if not (type(received_ts_ms) is int and received_ts_ms > 0):
+        transport = raw_payload.get("_alina_transport") if isinstance(raw_payload, Mapping) else None
+        heure = transport.get("receive_wall_ts_ms") if isinstance(transport, Mapping) else None
+        if not (type(heure) is int and heure > 0):
+            return None
+        received_ts_ms = heure
+        mono = transport.get("receive_mono_ns")
+        receive_mono_ns = mono if type(mono) is int and mono > 0 else None
     return TickEnvelope(
         source_id=f"{snapshot.venue}_public_readonly",
         channel="native_market",
@@ -140,12 +153,12 @@ def envelope_from_snapshot(
         event_kind=FeedEventKind.SNAPSHOT,
         raw_payload=dict(raw_payload),
         exchange_ts_ms=snapshot.exchange_ts_ms or None,
-        received_ts_ms=snapshot.receive_ts_ms,
+        received_ts_ms=received_ts_ms,
         local_monotonic_ns=(
             monotonic_ns
             if monotonic_ns is not None
-            else snapshot.receive_mono_ns
-            if snapshot.receive_mono_ns is not None
+            else receive_mono_ns
+            if receive_mono_ns is not None
             else time.monotonic_ns()
         ),
         connection_id=snapshot.connection_id,
@@ -186,13 +199,13 @@ class RecordingNativeVenueCoordinator(NativeVenueCoordinator):
         payload: Mapping[str, object],
     ) -> NativeMarketSnapshot | None:
         if snapshot is not None:
-            self._on_snapshot(
-                envelope_from_snapshot(
-                    snapshot,
-                    payload,
-                    clock_domain_id=self._clock_domain_id,
-                )
+            envelope = envelope_from_snapshot(
+                snapshot,
+                payload,
+                clock_domain_id=self._clock_domain_id,
             )
+            if envelope is not None:
+                self._on_snapshot(envelope)
         return snapshot
 
     def ingest_bybit(self, payload: Mapping[str, object], **kwargs: Any) -> NativeMarketSnapshot | None:

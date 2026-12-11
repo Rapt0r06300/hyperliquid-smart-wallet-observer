@@ -19,6 +19,26 @@ def test_tick_simple_ouvre_et_reconcilie():
     tick = p.traiter_tick([ev], leader_equity_par_vault={"A": 100000.0})   # Copy-Vault sizing under $100
     assert tick["fills"][0]["execute"] is True and tick["fills"][0]["action"] == "OPEN"
     assert tick["pnl"]["reconcilie"] is True
+    evidence = tick["fills"][0]["execution_evidence"]
+    assert evidence["requested_notional"] > 0
+    assert evidence["filled_notional"] > 0
+    assert evidence["snapshot_id"] is None
+    assert evidence["replay_safe"] is False
+
+
+def test_trace_fill_lie_au_carnet_causal_sans_inventer_une_preuve():
+    p = MegaCablage(notre_equity=100.0, notional_max=100.0)
+    book = {**BOOK, "exchange_ts_ms": TS - 50, "received_ts_ms": TS - 25,
+            "source": "fixture_bbo", "data_origin": "TEST_FIXTURE"}
+    event = {"coin": "BTC", "px": 60000.0, "mid": 60000.0, "sz": 0.5,
+             "signe": 1, "ts_ms": TS, "vault": "A", "book": book}
+    tick = p.traiter_tick([event], leader_equity_par_vault={"A": 100000.0})
+    evidence = tick["fills"][0]["execution_evidence"]
+    assert evidence["snapshot_id"]
+    assert evidence["received_ts_ms"] == TS - 25
+    assert evidence["book_source"] == "fixture_bbo"
+    # Cost truth is absent in this fixture; a timestamped book alone cannot prove executable capacity.
+    assert evidence["replay_safe"] is False
 
 
 def test_evenement_carnet_croise_rejete_no_trade():

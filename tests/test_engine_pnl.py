@@ -14,6 +14,8 @@ Aucun ordre réel.
 """
 from __future__ import annotations
 
+from itertools import count
+
 import pytest
 
 from hl_observer.strategies.engine_pnl import (
@@ -22,10 +24,13 @@ from hl_observer.strategies.engine_pnl import (
 )
 from hl_observer.strategies.strategy_mode import GRINDER, SNIPER, UNKNOWN_LEGACY
 
+_EVENT_IDS = count()
+
 
 def _close(mode: str | None, net: float, *, brut: float | None = None,
            frais: float = 0.0, action: str = "CLOSE") -> dict:
     e: dict = {
+        "delta_key": f"test-engine-pnl:{next(_EVENT_IDS)}",
         "paper_action_type": action,
         "estimated_net_pnl_usdc": net,
         "gross_pnl_usdc": net if brut is None else brut,
@@ -145,3 +150,105 @@ def test_garbage_never_crashes_the_report():
         rep = rapport_par_moteur(bad)  # type: ignore[arg-type]
         assert set(rep["moteurs"]) == {GRINDER, SNIPER, UNKNOWN_LEGACY}
         assert rep["real_execution"] is False
+
+
+def test_a_partial_reduction_realizes_pnl_without_claiming_full_close():
+    reduction = _close(SNIPER, -7.0, action="REDUCE")
+    reduction.update({"delta_key": "reduce-1", "matched_position_key": "position-1", "reduced_qty": 0.25})
+    close = _close(SNIPER, -3.0, action="CLOSE")
+    close.update({"delta_key": "close-1", "matched_position_key": "position-1", "closed_qty": 0.75})
+
+    result = attribuer_pnl_par_moteur([reduction, close])[SNIPER]
+
+    assert result.pnl_net_usdc == pytest.approx(-10.0)
+    assert result.trades == 2
+    assert result.reductions == 1
+    assert result.positions_fermees == 1
+    assert result.mesurable is True
+
+
+def test_successive_reductions_and_final_close_keep_distinct_event_accounting():
+    events = []
+    for event_id, amount, quantity in (("reduce-a", -2.0, 0.2), ("reduce-b", -3.0, 0.3)):
+        reduction = _close(SNIPER, amount, action="REDUCE")
+        reduction.update({"delta_key": event_id, "matched_position_key": "position-2", "reduced_qty": quantity})
+        events.append(reduction)
+    close = _close(SNIPER, -1.0, action="CLOSE")
+    close.update({"delta_key": "close-final", "matched_position_key": "position-2", "closed_qty": 0.5})
+    events.append(close)
+
+    result = attribuer_pnl_par_moteur(events)[SNIPER]
+
+    assert result.pnl_net_usdc == pytest.approx(-6.0)
+    assert result.reductions == 2
+    assert result.positions_fermees == 1
+    assert result.trades == 3
+
+
+def test_position_key_reuse_starts_a_new_attribution_generation():
+    events = [
+        {"paper_action_type": "OPEN", "strategy_mode": SNIPER, "matched_position_key": "reused"},
+        {"delta_key": "sniper-close", "paper_action_type": "CLOSE", "matched_position_key": "reused",
+         "estimated_net_pnl_usdc": -2.0},
+        {"paper_action_type": "OPEN", "strategy_mode": GRINDER, "matched_position_key": "reused"},
+        {"delta_key": "grinder-close", "paper_action_type": "CLOSE", "matched_position_key": "reused",
+         "estimated_net_pnl_usdc": 3.0},
+    ]
+
+    result = attribuer_pnl_par_moteur(events)
+
+    assert result[SNIPER].pnl_net_usdc == pytest.approx(-2.0)
+    assert result[GRINDER].pnl_net_usdc == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("net", [None, float("nan"), float("inf"), float("-inf"), True])
+def test_missing_or_non_finite_realized_net_is_not_converted_to_zero(net):
+    close = _close(SNIPER, 0.0)
+    close["delta_key"] = f"bad-net:{repr(net)}"
+    close["estimated_net_pnl_usdc"] = net
+    result = attribuer_pnl_par_moteur([close])[SNIPER]
+
+    assert result.trades == 0
+    assert result.pnl_net_usdc == 0.0  # known subtotal, explicitly marked unusable
+    assert result.mesurable is False
+    assert "REALIZED_NET_PNL_MISSING_OR_INVALID" in result.motifs_non_mesurables
+    assert result.as_dict()["pnl_net_usdc"] is None
+
+
+def test_true_zero_realized_net_is_measurable():
+    result = attribuer_pnl_par_moteur([_close(SNIPER, 0.0)])[SNIPER]
+    assert result.trades == 1
+    assert result.pnl_net_usdc == 0.0
+    assert result.mesurable is True
+
+
+def test_close_before_a_future_open_does_not_inherit_the_future_engine():
+    close = _close(None, -20.0)
+    close.update({"delta_key": "close-before-open", "matched_position_key": "same-position"})
+    future_open = {
+        "paper_action_type": "OPEN",
+        "strategy_mode": SNIPER,
+        "matched_position_key": "same-position",
+    }
+
+    result = attribuer_pnl_par_moteur([close, future_open])
+
+    assert result[SNIPER].trades == 0
+    assert result[UNKNOWN_LEGACY].pnl_net_usdc == pytest.approx(-20.0)
+
+
+def test_exact_replay_is_counted_once_and_conflicting_replay_is_unmeasurable():
+    event = _close(SNIPER, -20.0)
+    event["delta_key"] = "same-economic-close"
+    duplicate = dict(event)
+    exact = attribuer_pnl_par_moteur([event, duplicate])[SNIPER]
+    assert exact.pnl_net_usdc == pytest.approx(-20.0)
+    assert exact.trades == 1
+    assert exact.mesurable is True
+
+    conflicting = dict(event, estimated_net_pnl_usdc=-10.0)
+    result = attribuer_pnl_par_moteur([event, conflicting])[SNIPER]
+    assert result.trades == 1
+    assert result.mesurable is False
+    assert "ECONOMIC_EVENT_ID_CONFLICT" in result.motifs_non_mesurables
+    assert result.as_dict()["pnl_net_usdc"] is None

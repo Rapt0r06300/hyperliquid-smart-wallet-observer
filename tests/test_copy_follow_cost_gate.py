@@ -64,7 +64,9 @@ def test_les_predisent_mais_perdent_restent_VISIBLES_dans_details(tmp_path):
 def test_la_regle_dit_que_le_bar_est_le_NET(tmp_path):
     from tools.ecrire_copy_whitelist import construire_whitelist
     r = construire_whitelist(tmp_path, fills=[])
-    assert "NET" in r["regle"] and "cout de suivi" in r["regle"]
+    # 10/12/2026 : règle réécrite par Codex, plus honnête : le markout moins le forfait de suivi (9 bps) n'est qu'un
+    # PROXY de présélection, PAS le PnL net (écart, glissement, profondeur, funding non mesurés).
+    assert "PROXY" in r["regle"] and "9 bps" in r["regle"] and "pas le PnL net" in r["regle"]
     assert r["cout_de_suivi_bps"] == pytest.approx(9.0)
 
 

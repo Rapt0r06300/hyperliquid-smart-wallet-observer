@@ -17,10 +17,39 @@ producteur sur le **vrai** consommateur.
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
+import hashlib
+
 from hl_observer.backtesting import agregation_tranches as AG
 from hl_observer.backtesting.copy_vault_local_lab import _signal_coverage
 
 JOUR = 86_400_000
+
+
+def _journee_tranche(index: int):
+    debut = (13 + index) * JOUR
+    return debut, debut + JOUR - 1
+
+
+def _tranches_de_trois_jours():
+    result = []
+    for index in range(6):
+        debut = (13 + index // 2) * JOUR + (index % 2) * (JOUR // 2)
+        result.append((debut, debut + JOUR // 2 - 1))
+    return result
+
+
+def _recus(rapports, tranches):
+    resultat = []
+    for rapport, tranche in zip(rapports, tranches, strict=True):
+        identity = hashlib.sha256(f"contract-fixture:{tranche}".encode()).hexdigest()
+        receipt, error = AG.preparer_rapport(
+            {**rapport, "candidates_tested": 0},
+            tranche, tranche_data_identity=identity,
+        )
+        assert error is None and receipt is not None
+        resultat.append(receipt)
+    return resultat
 
 
 def test_le_producteur_publie_la_LISTE_des_journees():
@@ -59,31 +88,25 @@ def test_DEUX_TRANCHES_DE_LA_MEME_JOURNEE_ne_font_qu_une_journee():
 
 def test_SIX_tranches_de_SIX_journees_franchissent_le_seuil():
     """Le cas qui doit devenir possible : c'est ce que la conduite vise."""
+    tranches = [_journee_tranche(i) for i in range(6)]
     rapports = [
         {"status": "MORE_DATA", "signal_coverage": _signal_coverage([(13 + i) * JOUR + 1])}
         for i in range(6)
     ]
-    agregat = AG.combiner(
-        rapports,
-        tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
-        jours_minimum=6,
-    )
+    agregat = AG.combiner(_recus(rapports, tranches), tranches=tranches, jours_minimum=6)
     assert agregat["jours"]["distincts"] == 6
     assert agregat["assez_de_jours"] is True
     assert agregat["exploitable"] is True
 
 
 def test_SIX_tranches_de_TROIS_journees_ne_franchissent_PAS_le_seuil():
-    """La contrepartie : l'union ne doit pas devenir une façon de gonfler le compte."""
+    """L'union ne doit pas devenir une façon de gonfler le compte."""
+    tranches = _tranches_de_trois_jours()
     rapports = [
-        {"status": "MORE_DATA", "signal_coverage": _signal_coverage([(13 + i % 3) * JOUR + 1])}
+        {"status": "MORE_DATA", "signal_coverage": _signal_coverage([(13 + i // 2) * JOUR + 1])}
         for i in range(6)
     ]
-    agregat = AG.combiner(
-        rapports,
-        tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
-        jours_minimum=6,
-    )
+    agregat = AG.combiner(_recus(rapports, tranches), tranches=tranches, jours_minimum=6)
     assert agregat["jours"]["distincts"] == 3
     assert agregat["exploitable"] is False
     assert agregat["raison_non_exploitable"] == "JOURNEES_INSUFFISANTES"
@@ -94,8 +117,8 @@ def test_une_couverture_VIDE_ne_declare_aucune_journee():
     assert couverture["utc_days"] == [] and couverture["distinct_utc_days"] == 0
     union = AG.unir_les_jours([{"signal_coverage": couverture}])
     assert union["distincts"] == 0
-    assert union["tranches_sans_jours_declares"] == 1, (
-        "une tranche sans journée doit être comptée à part, pas confondue avec une tranche absente")
+    assert union["tranches_sans_jours_declares"] == 0
+    assert union["tranches_sans_signaux"] == 1
 
 
 def test_les_journees_sont_des_DATES_lisibles_pas_des_numeros():

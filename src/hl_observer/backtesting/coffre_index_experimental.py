@@ -74,15 +74,20 @@ class IndexCarnets:
             racine, [{"shard": str(chemin_rel)}], famille=famille, coins=coins,
             verifier_sha=False, compteurs=audit,
         )
-        with closing(source):
-            for ligne in source:
-                if len(lignes) >= max_lignes:
-                    raise IndexRefuse("LIMITE_LIGNES")
-                ts = coffre_tranches.instant_de(ligne, famille)
-                if ts is None:
-                    raise IndexRefuse("HORLOGE_INCOHERENTE")
-                instants.append((ts, len(lignes)))
-                lignes.append(ligne)
+        try:
+            with closing(source):
+                for ligne in source:
+                    if len(lignes) >= max_lignes:
+                        raise IndexRefuse("LIMITE_LIGNES")
+                    ts = coffre_tranches.instant_de(ligne, famille)
+                    if ts is None:
+                        raise IndexRefuse("HORLOGE_INCOHERENTE")
+                    instants.append((ts, len(lignes)))
+                    lignes.append(ligne)
+        except coffre_tranches.TrancheInvalide as exc:
+            # 10/12/2026 : le flux strict refuse le lot entier (ligne sans horloge, sans marché, illisible) : même motif.
+            refus = audit.get("shards_refuses") or [{}]
+            raise IndexRefuse(str(refus[0].get("motif") or "SOURCE_INCOMPLETE")) from exc
         if audit["shards_lus"] != 1 or audit["shards_refuses"]:
             motif = next(iter(audit["shards_refuses"]), {}).get("motif", "SOURCE_INCOMPLETE")
             raise IndexRefuse(motif)

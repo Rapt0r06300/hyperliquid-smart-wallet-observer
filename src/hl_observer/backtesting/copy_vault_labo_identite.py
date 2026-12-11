@@ -22,11 +22,15 @@ l'inventaire DECLARES et refuse s'ils ne concordent pas.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hl_observer.alerts.durability import SingleWriterFileLock
+from hl_observer.alerts.validation import WriterBusy
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
 #: Dans le dossier du rejeu : un releve par corpus explore (JSONL, en ajout seulement).
@@ -92,41 +96,167 @@ def _dire(selection: Mapping[str, Any]) -> str:
 
 def _a_des_tentatives(campagne: Path) -> bool:
     for nom in _RECUS:
+        chemin = campagne / nom
         try:
-            if (campagne / nom).stat().st_size > 0:
+            if chemin.stat().st_size > 0:
                 return True
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError:
+            raise
     return False
+
+
+def _processus_actif(pid: int) -> bool:
+    """Unknown process state is treated as active, so a live reservation is never stolen."""
+    if pid <= 0:
+        return True
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ouvrir = kernel32.OpenProcess
+        ouvrir.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        ouvrir.restype = wintypes.HANDLE
+        attendre = kernel32.WaitForSingleObject
+        attendre.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        attendre.restype = wintypes.DWORD
+        fermer = kernel32.CloseHandle
+        fermer.argtypes = [wintypes.HANDLE]
+        fermer.restype = wintypes.BOOL
+
+        handle = ouvrir(0x00100000, False, pid)  # SYNCHRONIZE, sans droits de lecture/ecriture
+        if not handle:
+            # PID absent => arrete ; tout autre echec est incertain et donc traite comme actif.
+            return ctypes.get_last_error() not in {87, 1168}  # INVALID_PARAMETER / NOT_FOUND
+        try:
+            return attendre(handle, 0) != 0  # WAIT_OBJECT_0 signifie que le processus est termine.
+        finally:
+            fermer(handle)
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _ecrire_selection_atomique(fichier: Path, voulue: Mapping[str, Any]) -> None:
+    fichier.parent.mkdir(parents=True, exist_ok=True)
+    contenu = json.dumps(
+        {
+            "schema": SCHEMA_SELECTION,
+            "selection": dict(voulue),
+            "owner_pid": os.getpid(),
+            "ecrit_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "note": "selection d'ordres des tentatives de cette campagne ; une autre selection est refusee",
+        },
+        ensure_ascii=False,
+        indent=1,
+        allow_nan=False,
+    ) + "\n"
+    descripteur, nom_temporaire = tempfile.mkstemp(
+        prefix=f".{fichier.name}.", suffix=".tmp", dir=fichier.parent
+    )
+    temporaire = Path(nom_temporaire)
+    try:
+        with os.fdopen(descripteur, "w", encoding="utf-8", newline="\n") as flux:
+            descripteur = -1
+            flux.write(contenu)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, fichier)
+        temporaire = None
+    finally:
+        if descripteur >= 0:
+            os.close(descripteur)
+        if temporaire is not None:
+            try:
+                temporaire.unlink()
+            except FileNotFoundError:
+                pass
 
 
 def selection_en_conflit(campagne: str | Path, selection: Mapping[str, Any]) -> str | None:
     """``None`` si ``selection`` peut etre exploree dans ``campagne`` ; sinon le motif du refus.
 
-    La selection est ecrite dans le dossier de campagne. Tant que la campagne n'a aucune tentative, elle peut encore
-    changer (il n'y a rien avec quoi se melanger) ; ensuite seule la meme selection continue la campagne."""
+    La selection est ecrite dans le dossier de campagne. Tant qu'aucune tentative n'existe et que le processus ayant
+    reserve la selection est termine, une nouvelle selection peut la remplacer ; une reservation active est immuable
+    pour eviter deux phases 2 concurrentes sur des populations differentes."""
     campagne, voulue = Path(campagne), _normaliser(selection)
     fichier = campagne / SELECTION
-    connue: Any = None
-    try:
-        connue = json.loads(fichier.read_text(encoding="utf-8")).get("selection")
-    except (OSError, ValueError, AttributeError):
-        connue = None
-    if isinstance(connue, dict):
-        connue = _normaliser(connue)
-        if connue == voulue:
-            return None
-        if _a_des_tentatives(campagne):
-            return (f"SELECTION_DIFFERENTE_DANS_LA_MEME_CAMPAGNE: cette campagne explore deja {_dire(connue)} ; "
-                    f"y ranger {_dire(voulue)} continuerait la meme sequence de parametres sur d'autres signaux")
     try:
         campagne.mkdir(parents=True, exist_ok=True)
-        provisoire = fichier.with_suffix(".json.tmp")
-        provisoire.write_text(json.dumps({
-            "schema": SCHEMA_SELECTION, "selection": voulue, "ecrit_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "note": "selection d'ordres des tentatives de cette campagne ; une autre selection est refusee",
-        }, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        provisoire.replace(fichier)
+        with SingleWriterFileLock(fichier.with_name(f".{fichier.name}.lock")):
+            connue: Any = None
+            owner_pid: int | None = None
+            etat_lecture = "ABSENTE"
+            try:
+                if fichier.is_symlink():
+                    return "SELECTION_ILLISIBLE: le fichier de selection est un lien symbolique"
+                contenu = fichier.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                contenu = None
+            except OSError as exc:
+                _noter_echec("backtesting/copy_vault_labo_identite.py:lecture_selection", exc)
+                etat_lecture = "ILLISIBLE"
+                contenu = None
+
+            if contenu is not None:
+                try:
+                    document = json.loads(contenu)
+                    if not isinstance(document, dict) or not isinstance(document.get("selection"), dict):
+                        raise ValueError("selection absente ou invalide")
+                    if document.get("schema") not in (None, SCHEMA_SELECTION):
+                        raise ValueError("schema de selection inconnu")
+                    connue = _normaliser(document["selection"])
+                    owner_brut = document.get("owner_pid")
+                    if owner_brut is not None:
+                        if isinstance(owner_brut, bool) or not isinstance(owner_brut, int) or owner_brut <= 0:
+                            raise ValueError("processus proprietaire invalide")
+                        owner_pid = owner_brut
+                    etat_lecture = "LISIBLE"
+                except (ValueError, TypeError, OverflowError) as exc:
+                    _noter_echec("backtesting/copy_vault_labo_identite.py:selection_malformee", exc)
+                    etat_lecture = "ILLISIBLE"
+
+            if etat_lecture == "LISIBLE" and connue == voulue:
+                return None
+
+            try:
+                tentatives = _a_des_tentatives(campagne)
+            except OSError as exc:
+                _noter_echec("backtesting/copy_vault_labo_identite.py:lecture_tentatives", exc)
+                return "TENTATIVES_ILLISIBLES: impossible de verifier si cette campagne a deja des essais"
+
+            if tentatives:
+                if etat_lecture != "LISIBLE":
+                    return (
+                        "SELECTION_ABSENTE_OU_ILLISIBLE: des tentatives existent, mais leur population d'ordres "
+                        "ne peut pas etre verifiee"
+                    )
+                return (
+                    f"SELECTION_DIFFERENTE_DANS_LA_MEME_CAMPAGNE: cette campagne explore deja {_dire(connue)} ; "
+                    f"y ranger {_dire(voulue)} continuerait la meme sequence de parametres sur d'autres signaux"
+                )
+
+            if owner_pid is not None and _processus_actif(owner_pid):
+                return (
+                    "SELECTION_EN_COURS: une phase 2 a reserve cette selection et son processus est encore actif; "
+                    "attendre sa fin ou utiliser un dossier de campagne distinct"
+                )
+
+            try:
+                _ecrire_selection_atomique(fichier, voulue)
+            except (OSError, ValueError, TypeError, OverflowError) as exc:
+                _noter_echec("backtesting/copy_vault_labo_identite.py:ecriture_selection", exc)
+                return "SELECTION_ECRITURE_REFUSEE: la selection n'a pas ete durablement enregistree"
+            return None
+    except WriterBusy:
+        return "SELECTION_VERROU_OCCUPE: une autre instance modifie la selection de cette campagne"
     except OSError as exc:
-        _noter_echec("backtesting/copy_vault_labo_identite.py:selection_du_rejeu", exc)   # la selection reste acceptee
-    return None
+        _noter_echec("backtesting/copy_vault_labo_identite.py:verrou_selection", exc)
+        return "SELECTION_VERROU_INDISPONIBLE: impossible de proteger l'identite de la campagne"

@@ -16,9 +16,11 @@ synthétique, aucun trade forcé, aucune exécution réelle.
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hl_observer.experimental.cohort_paper_bridge import (
     ECONOMIC_SOURCE,
@@ -98,11 +100,20 @@ def charger_store(coh: Cohorte, root: Path) -> dict:
     p = _p(coh, root, "positions.json")
     try:
         raw = p.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        # An absent first-run store is the only condition that may initialize
-        # an empty paper account. Permission and corruption errors must not
-        # silently erase open positions or realized PnL.
-        store = {"cash": coh.budget_usd, "ouvertes": {}, "realise_total_usd": 0.0}
+    except FileNotFoundError as missing_positions:
+        # A cold start is safe only when the journal is absent too. If it
+        # exists, the position snapshot may have been lost after paper activity;
+        # recreating the contractual budget would erase losses and open risk.
+        journal = _p(coh, root, "ledger.jsonl")
+        try:
+            with journal.open("rb"):
+                pass
+        except FileNotFoundError:
+            store = {"cash": coh.budget_usd, "ouvertes": {}, "realise_total_usd": 0.0}
+        else:
+            raise RuntimeError(
+                "positions_absentes_avec_ledger_existant: reprise paper bloquee"
+            ) from missing_positions
     else:
         store = json.loads(raw)
     store.setdefault("ouvertes", {})
@@ -199,10 +210,33 @@ def _expectancy(coh: Cohorte, root: Path, *, run_id: str | None = None, trigger_
     trigger_version (étiquette). Validité RUN-AGNOSTIQUE (un cycle traverse un redémarrage). Les cycles d'une
     AUTRE config comptent à part LEGACY_CROSS_RUN — jamais reclassés. `run_id` ignoré (audit). PnL/ROI cumulé
     + alpha placebo moyen inclus."""
+    ledger_path = _p(coh, root, "ledger.jsonl")
     try:
-        evs = [json.loads(l) for l in _p(coh, root, "ledger.jsonl").read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
-    except OSError:
-        return {"n_trades": 0}
+        raw = ledger_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        positions_path = _p(coh, root, "positions.json")
+        try:
+            with positions_path.open("rb"):
+                pass
+        except FileNotFoundError:
+            return {"n_trades": 0, "etat": "AUCUN_HISTORIQUE"}
+        except OSError:
+            return {"n_trades": 0, "etat": "UNMEASURABLE", "motif": "lecture_positions_impossible"}
+        return {"n_trades": 0, "etat": "UNMEASURABLE", "motif": "ledger_absent_avec_positions_existantes"}
+    except (OSError, UnicodeError):
+        return {"n_trades": 0, "etat": "UNMEASURABLE", "motif": "lecture_ledger_impossible"}
+
+    evs = []
+    for numero, ligne in enumerate(raw.splitlines(), start=1):
+        if not ligne.strip():
+            continue
+        try:
+            evenement = json.loads(ligne)
+        except (json.JSONDecodeError, UnicodeError):
+            return {"n_trades": 0, "etat": "UNMEASURABLE", "motif": "json_ledger_invalide", "ligne": numero}
+        if not isinstance(evenement, dict):
+            return {"n_trades": 0, "etat": "UNMEASURABLE", "motif": "evenement_ledger_non_objet", "ligne": numero}
+        evs.append(evenement)
     closes = [c for c in evs if c.get("evt") == "CLOSE"]
     n_legacy = 0
     cle = config_hash if config_hash is not None else trigger_version   # config_hash = clé PRÉCISE ; sinon l'étiquette
@@ -216,26 +250,78 @@ def _expectancy(coh: Cohorte, root: Path, *, run_id: str | None = None, trigger_
                 n_legacy += 1                                  # LEGACY_CROSS_RUN : autre config -> à part, JAMAIS reclassé
         closes = courant
     if not closes:
-        return {"n_trades": 0, "n_legacy_cross_run": n_legacy}
-    pnls = [float(c.get("realized_usd") or 0.0) for c in closes]
-    rois = [float(c.get("realized_usd") or 0.0) / (float(c.get("notional_usd") or 0.0) or 1.0) * 100 for c in closes]
-    lat = [float(c["latence_ms"]) for c in closes if c.get("latence_ms") is not None]
-    alphas = [float(c["alpha_vs_marche_bps"]) for c in closes if c.get("alpha_vs_marche_bps") is not None]
+        return {"n_trades": 0, "n_legacy_cross_run": n_legacy, "etat": "AUCUN_CYCLE_CLOTURE"}
+
+    def nombre_fini(value: Any) -> bool:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            return False
+
+    pnls = []
+    rois = []
+    lat = []
+    alphas = []
+    for numero, close in enumerate(closes, start=1):
+        realized = close.get("realized_usd")
+        if not nombre_fini(realized):
+            return {
+                "n_trades": 0,
+                "n_legacy_cross_run": n_legacy,
+                "etat": "UNMEASURABLE",
+                "motif": "realized_usd_absent_ou_invalide",
+                "cloture": numero,
+            }
+        realized_value = float(realized)
+        pnls.append(realized_value)
+
+        notional = close.get("notional_usd")
+        if notional is not None:
+            if not nombre_fini(notional) or float(notional) <= 0:
+                return {
+                    "n_trades": 0,
+                    "n_legacy_cross_run": n_legacy,
+                    "etat": "UNMEASURABLE",
+                    "motif": "notional_usd_invalide",
+                    "cloture": numero,
+                }
+            rois.append(realized_value / float(notional) * 100)
+
+        for field, target in (("latence_ms", lat), ("alpha_vs_marche_bps", alphas)):
+            value = close.get(field)
+            if value is None:
+                continue
+            if not nombre_fini(value):
+                return {
+                    "n_trades": 0,
+                    "n_legacy_cross_run": n_legacy,
+                    "etat": "UNMEASURABLE",
+                    "motif": f"{field}_invalide",
+                    "cloture": numero,
+                }
+            target.append(float(value))
+
     n = len(pnls)
     return {"n_trades": n, "winrate_pct": round(sum(1 for p in pnls if p > 0) / n * 100, 1),
             "expectancy_usd_par_trade": round(sum(pnls) / n, 4), "pnl_cumule_usd": round(sum(pnls), 4),
-            "roi_moyen_par_trade_pct": round(sum(rois) / n, 3),
+            "roi_moyen_par_trade_pct": round(sum(rois) / n, 3) if len(rois) == n else None,
+            "n_roi_mesurable": len(rois),
             "alpha_vs_marche_moyen_bps": round(sum(alphas) / len(alphas), 2) if alphas else None,
-            "latence_moyenne_ms": round(sum(lat) / len(lat)) if lat else None, "n_legacy_cross_run": n_legacy}
+            "latence_moyenne_ms": round(sum(lat) / len(lat)) if lat else None,
+            "n_legacy_cross_run": n_legacy, "etat": "MESURABLE"}
 
 
 def cohorte_active(coh: Cohorte, root: Path, *, run_id: str | None = None, trigger_version: str | None = None,
                    config_hash: str | None = None) -> bool:
     """AUTO-KILL : une cohorte dont l'expectancy LIVE (config COURANTE seule, clé config_hash) est négative sur
     assez de trades se met en pause. Une autre config (legacy) ne peut ni sauver ni tuer la config courante."""
+    ex = _expectancy(coh, root, run_id=run_id, trigger_version=trigger_version, config_hash=config_hash)
+    if ex.get("etat") == "UNMEASURABLE":
+        return False               # aucune nouvelle entrée si le journal de risque n'est pas fiable
     if not coh.edge_requis:        # RAW = baseline de MESURE : gouvernée par le CAP 20 cycles, pas par l'auto-KILL d'expectancy
         return True                # (on VEUT l'échantillon complet jusqu'à 20 ; la perte reste bornée par son budget minuscule)
-    ex = _expectancy(coh, root, run_id=run_id, trigger_version=trigger_version, config_hash=config_hash)
     return not (ex.get("n_trades", 0) >= 10 and ex.get("expectancy_usd_par_trade", 0.0) < 0)
 
 

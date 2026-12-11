@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+import json
 
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
 from hl_observer.paper_trading.exec_model import ExecModelConfig, ExecResult, simulate_execution
@@ -329,11 +330,27 @@ def execute_paper_intent(
         and not is_maker
         and timestamp_refusal is None
     ):
+        contract_id = _execution_contract_id(
+            intent=intent,
+            market=market,
+            config=config,
+            strict_book=strict_book,
+            min_fill_ratio=min_fill_ratio,
+            max_book_age_ms=max_book_age_ms,
+            is_maker=is_maker,
+            latency_sec=latency_sec,
+            top_depth_usdc=top_depth_usdc,
+            queue_ahead_usdc=queue_ahead_usdc,
+            queue_depletion_usdc=queue_depletion_usdc,
+            traded_through_usdc=traded_through_usdc,
+            adverse_selection_bps=adverse_selection_bps,
+        )
         outcome = liquidity_ledger.execute_once(
             plan_id=plan.plan_id,
             truth=market.execution_truth,
             execution_side=plan.execution_side,
             execute=run_execution,
+            contract_id=contract_id,
         )
         execution = outcome.result
         reservation = outcome.reservation
@@ -425,6 +442,49 @@ def _intent_id(intent: PaperExecutionIntent) -> str:
         )
     )
     return "paper-intent:" + sha256(material.encode("utf-8")).hexdigest()
+
+
+def _execution_contract_id(
+    *,
+    intent: PaperExecutionIntent,
+    market: CausalMarketSnapshot,
+    config: ExecModelConfig | None,
+    strict_book: bool,
+    min_fill_ratio: float,
+    max_book_age_ms: int,
+    is_maker: bool,
+    latency_sec: float,
+    top_depth_usdc: float | None,
+    queue_ahead_usdc: float,
+    queue_depletion_usdc: float | None,
+    traded_through_usdc: float | None,
+    adverse_selection_bps: float | None,
+) -> str:
+    """Fingerprint every input that can change the paper fill or its costs.
+
+    The plan ID intentionally remains stable across model changes so the liquidity
+    ledger can reject reuse of the same order identity under a different contract.
+    """
+    material = {
+        "schema": "alina.paper_execution_contract.v1",
+        "intent_id": _intent_id(intent),
+        "market_snapshot_id": market.snapshot_id,
+        "market_reference_mid": market.reference_mid,
+        "execution_truth": asdict(market.execution_truth) if market.execution_truth is not None else None,
+        "model": asdict(config or ExecModelConfig()),
+        "strict_book": strict_book,
+        "min_fill_ratio": min_fill_ratio,
+        "max_book_age_ms": max_book_age_ms,
+        "is_maker": is_maker,
+        "latency_sec": latency_sec,
+        "top_depth_usdc": top_depth_usdc,
+        "queue_ahead_usdc": queue_ahead_usdc,
+        "queue_depletion_usdc": queue_depletion_usdc,
+        "traded_through_usdc": traded_through_usdc,
+        "adverse_selection_bps": adverse_selection_bps,
+    }
+    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return "paper-execution-contract:" + sha256(encoded).hexdigest()
 
 
 def _consumed_book_result(

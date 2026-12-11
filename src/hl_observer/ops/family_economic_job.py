@@ -18,7 +18,7 @@ from hl_observer.datasets.economic_memory import record_certified_proof
 from hl_observer.datasets.replay_workspace import prepare_replay_workspace
 from hl_observer.ops import autonomous_research_job as canonical_job
 from hl_observer.ops.autonomous_research_status import status_path, write_status
-from hl_observer.ops.final_economic_certification import certify_campaign
+from hl_observer.ops.final_economic_certification import certify_workspace
 from hl_observer.strategies.active_scope import strategy_can_materialize
 
 SUITE_CAMPAIGN_FAMILY = {
@@ -83,7 +83,35 @@ def record_family_economic_memory(
     if campaign.get("paper_read_only") is not True or campaign.get("real_execution") is not False:
         raise RuntimeError("economic campaign lost paper/read-only guards")
 
-    recertified = certify_campaign(campaign_family, campaign)
+    workspace_certification = certify_workspace(workspace)
+    family_rows = (
+        workspace_certification.get("families")
+        if isinstance(workspace_certification.get("families"), Mapping)
+        else {}
+    )
+    recertified = family_rows.get(campaign_family)
+    if not isinstance(recertified, Mapping):
+        recertified = {"certified": False, "reasons": ["FINAL_FAMILY_CERTIFICATION_MISSING"]}
+    identity_audit = workspace_certification.get("cross_family_trade_reuse_audit")
+    if (
+        recertified.get("certified") is True
+        and (
+            not isinstance(identity_audit, Mapping)
+            or identity_audit.get("no_reuse") is not True
+        )
+    ):
+        recertified = {
+            **dict(recertified),
+            "certified": False,
+            "reasons": [
+                *(
+                    list(recertified.get("reasons") or [])
+                    if isinstance(recertified.get("reasons"), list)
+                    else []
+                ),
+                "GLOBAL_TRADE_IDENTITY_AUDIT_INCOMPLETE",
+            ],
+        }
     if recertified.get("certified") is not True:
         reasons = recertified.get("reasons") if isinstance(recertified.get("reasons"), list) else []
         if campaign.get("objective_status") == "ATTEINT":

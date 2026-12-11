@@ -114,6 +114,12 @@ def test_simulation_overview_huge_db_uses_live_state_when_snapshot_is_stale_or_e
             "bot_replay_action": "PAPER_CLOSE_REPLAYED",
             "estimated_net_pnl_usdc": 2.5,
             "paper_position_instance_id": "paper-pos-closed-1",
+            # 10/12/2026 : un trade fermé ne compte que s'il est STRICTEMENT mesuré (paper_episode_stats, Codex) :
+            # rejeu local, PnL strict, position revenue à zéro.
+            "status": "LOCAL_REPLAY",
+            "pnl_strict": True,
+            "matched_position_key": "HYPE:LONG",
+            "size_after": 0.0,
         }
     ]
     monkeypatch.setenv("HYPERSMART_OVERVIEW_FAST_SNAPSHOT", "1")

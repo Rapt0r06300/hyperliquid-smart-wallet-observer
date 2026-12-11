@@ -11,7 +11,8 @@ slippage de profondeur (VWAP par notionnel), impact, funding (sur la durée de d
 
 Chaque évaluation renvoie UN OBJET PAR ÉPISODE avec identité stable (episode_id, entry_ts, exit_ts, status).
 `evaluer_episodes` renvoie une liste de MÊME longueur que le corpus : UNMEASURABLE / NO_FILL / NO_DATA gardent
-leur identité — on ne filtre jamais pour re-zipper ensuite. 0 réseau, 0 ordre, paper-only.
+leur identité — on ne filtre jamais pour re-zipper ensuite. Une latence absente n'est pas zéro ; une latence
+positive sans carnets horodatés aux instants d'exécution n'est pas mesurable. 0 réseau, 0 ordre, paper-only.
 """
 from __future__ import annotations
 
@@ -29,18 +30,31 @@ PROFILS_FRAIS = {
     "hl_perp_2026_07_vip":          {"maker_bps": 0.0, "taker_bps": 2.0, "date": "2026-07-26", "source": "grille HL réduite"},
 }
 PROFIL_DEFAUT = "hl_perp_2026_07_conservateur"
+SOURCE_DOC_FRAIS = "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees"
 
 
 def frais_par_jambe(profil: str, *, maker: bool, user_fees_bps=None) -> float:
-    """bps de frais pour UNE jambe. Si `user_fees_bps` (réel) fourni -> l'utilise ; sinon profil versionné.
-    Coût CONSERVATEUR quand la donnée manque (profil conservateur par défaut)."""
+    """bps d'une jambe. Les taux de profil sont des hypothèses scénarios; un nom inconnu est refusé."""
     if user_fees_bps is not None:
         try:
-            return float(user_fees_bps)
-        except (TypeError, ValueError):
-            pass
-    p = PROFILS_FRAIS.get(profil) or PROFILS_FRAIS[PROFIL_DEFAUT]
-    return float(p["maker_bps"] if maker else p["taker_bps"])
+            value = float(user_fees_bps)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("FEE_RATE_INVALID") from exc
+        if isinstance(user_fees_bps, bool) or not math.isfinite(value) or value < 0:
+            raise ValueError("FEE_RATE_INVALID")
+        return value
+    if not isinstance(profil, str) or profil not in PROFILS_FRAIS:
+        raise ValueError("FEE_PROFILE_UNKNOWN")
+    if type(maker) is not bool:
+        raise ValueError("FEE_ROLE_INVALID")
+    p = PROFILS_FRAIS[profil]
+    try:
+        value = float(p["maker_bps"] if maker else p["taker_bps"])
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("FEE_PROFILE_INVALID") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("FEE_PROFILE_INVALID")
+    return value
 
 
 def _num(x):
@@ -160,18 +174,34 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     """UN objet par épisode. status ∈ OK / UNMEASURABLE / NO_FILL / NO_DATA. PnL depuis entry_px/exit_px."""
     coin = ep.get("coin")
     ts = _num(ep.get("ts_ms")) or 0.0
-    latence_ms = _num(ep.get("latence_ms")) or 0.0
+    latence_declared = "latence_ms" in ep and ep.get("latence_ms") is not None
+    latence_ms = _num(ep.get("latence_ms"))
+    latence_valid = latence_ms is not None and latence_ms >= 0.0 and not isinstance(ep.get("latence_ms"), bool)
     requested_notional = _num(notional_usd)
     minimum_fill = _num(min_fill_ratio)
     eid = ep.get("episode_id") or hashlib.sha256(
         ("%s|%s|%s|%s" % (coin, ts, sens, horizon_ms)).encode()).hexdigest()[:16]
     base = {"episode_id": eid, "coin": coin, "sens": sens, "horizon_ms": horizon_ms,
-            "entry_ts": ts + latence_ms, "exit_ts": ts + latence_ms + horizon_ms, "modele": modele_exec,
+            "entry_ts": ts + latence_ms if latence_valid else None,
+            "exit_ts": ts + latence_ms + horizon_ms if latence_valid else None,
+            "modele": modele_exec,
             "requested_notional_usd": requested_notional}
     if requested_notional is None or requested_notional <= 0.0:
         return {**base, "status": "UNMEASURABLE", "reason": "REQUESTED_NOTIONAL_INVALID", "net_bps": None}
     if minimum_fill is None or not 0.0 < minimum_fill <= 1.0:
         return {**base, "status": "UNMEASURABLE", "reason": "MIN_FILL_RATIO_INVALID", "net_bps": None}
+    if not latence_declared:
+        return {**base, "status": "UNMEASURABLE", "reason": "LATENCY_UNKNOWN", "net_bps": None,
+                "latence_ms": None, "promotable": False}
+    if not latence_valid:
+        return {**base, "status": "UNMEASURABLE", "reason": "LATENCY_INVALID", "net_bps": None,
+                "latence_ms": ep.get("latence_ms"), "promotable": False}
+    if latence_ms > 0.0:
+        # Current episode schema has an event-time entry book and an exit book keyed only by horizon.
+        # Neither proves the book available at t+latency or t+latency+horizon, so never reuse them.
+        return {**base, "status": "UNMEASURABLE", "reason": "LATENCY_ALIGNED_OBSERVATIONS_MISSING",
+                "net_bps": None, "latence_ms": latence_ms, "promotable": False}
+    base["latence_ms"] = latence_ms
     bid, ask = _bid_ask(ep)
     if bid is None:
         return {**base, "status": "NO_DATA", "reason": "ENTRY_BBO_INVALID", "net_bps": None}
@@ -242,9 +272,36 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     else:
         gross_bps = (entry_px - exit_px) / entry_px * 1e4
     # ── coûts SÉPARÉS au-delà du prix ──
-    fee_in = frais_par_jambe(profil, maker=maker, user_fees_bps=ep.get("user_fee_in_bps"))
-    fee_out = frais_par_jambe(profil, maker=False, user_fees_bps=ep.get("user_fee_out_bps"))  # sortie taker (conservateur)
+    user_fee_in = ep.get("user_fee_in_bps")
+    user_fee_out = ep.get("user_fee_out_bps")
+    try:
+        fee_in = frais_par_jambe(profil, maker=maker, user_fees_bps=user_fee_in)
+        fee_out = frais_par_jambe(profil, maker=False, user_fees_bps=user_fee_out)  # sortie taker
+    except ValueError as exc:
+        reason = str(exc)
+        return {**base, "status": "UNMEASURABLE", "reason": reason, "net_bps": None,
+                "exit_source": src_exit, "exit_px": exit_px, "promotable": False,
+                "fee_evidence_status": "INVALID_OR_UNVERIFIED_FEE_INPUT"}
     fees_bps = fee_in + fee_out
+    profile = PROFILS_FRAIS.get(profil)
+    fee_provenance = {
+        "entry": ({"basis": "UNVERIFIED_EPISODE_FIELD", "fee_bps": fee_in, "role": "entry"}
+                   if user_fee_in is not None else
+                   {"basis": "VERSIONED_STRESS_PROFILE", "fee_bps": fee_in, "role": "entry",
+                    "profile": profil, "source_date": profile["date"], "source": profile["source"],
+                    "source_url": SOURCE_DOC_FRAIS}),
+        "exit": ({"basis": "UNVERIFIED_EPISODE_FIELD", "fee_bps": fee_out, "role": "exit"}
+                 if user_fee_out is not None else
+                 {"basis": "VERSIONED_STRESS_PROFILE", "fee_bps": fee_out, "role": "exit",
+                  "profile": profil, "source_date": profile["date"], "source": profile["source"],
+                  "source_url": SOURCE_DOC_FRAIS}),
+    }
+    fee_sources = {fee_provenance[leg]["basis"] for leg in ("entry", "exit")}
+    fee_evidence_status = (
+        "STRESS_SCENARIO_ONLY" if fee_sources == {"VERSIONED_STRESS_PROFILE"} else
+        "USER_RATE_UNVERIFIED" if fee_sources == {"UNVERIFIED_EPISODE_FIELD"} else
+        "MIXED_UNVERIFIED_AND_SCENARIO"
+    )
     impact_bps = _num(ep.get("impact_bps")) or 0.0
     latence_bps = _num(ep.get("latence_bps")) or 0.0
     # funding sur la durée de détention (funding_bps_par_h × heures), signé selon le sens
@@ -260,6 +317,7 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
     return {**base, "status": "OK", "entry_px": entry_px, "exit_px": exit_px,
             "exit_source": src_exit, "approximate": approximate,
             "promotable": (not approximate and quantity_verified),
+            "economic_proof_admissible": fee_evidence_status == "EXACT_VERIFIED",
             "quantity_verified": quantity_verified,
             "quantity_source": "L2_DEPTH" if quantity_verified else "MAKER_QUEUE_MODEL",
             "filled_notional_usd": filled_notional, "filled_quantity": filled_quantity,
@@ -269,6 +327,7 @@ def evaluer_episode(ep: dict, *, sens: int, horizon_ms: int, modele_exec: str = 
             "spread_bps": round(spread_effectif_bps, 4), "slippage_bps": round(slippage_bps, 4),
             "impact_bps": round(impact_bps, 4), "funding_bps": round(funding_bps, 4),
             "latency_bps": round(latence_bps, 4), "fill": round(frac, 4), "profil_frais": profil,
+            "fee_evidence_status": fee_evidence_status, "fee_provenance": fee_provenance,
             "net_bps": round(net_bps, 4)}
 
 

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
+from numbers import Real
 
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
+
 
 @dataclass(frozen=True, slots=True)
 class V19RiskGate:
@@ -314,7 +317,12 @@ def evaluate_entry_cost_guard(
 
     if observed_notional < required_min_notional:
         reasons.append("NO_MICRO_TRADE_NOTIONAL")
-    if edge_net_bps is None:
+    edge_is_measurable = (
+        not isinstance(edge_net_bps, bool)
+        and isinstance(edge_net_bps, Real)
+        and math.isfinite(float(edge_net_bps))
+    )
+    if not edge_is_measurable:
         reasons.append("EDGE_UNMEASURABLE")
     elif float(edge_net_bps) < required_min_edge:
         reasons.append("ENTRY_EDGE_BELOW_SESSION_REQUIREMENT")
@@ -336,7 +344,7 @@ def evaluate_entry_cost_guard(
         required_min_notional_usdt=round(required_min_notional, 8),
         required_min_edge_bps=round(required_min_edge, 8),
         observed_notional_usdt=round(observed_notional, 8),
-        observed_edge_bps=round(float(edge_net_bps), 8) if edge_net_bps is not None else None,
+        observed_edge_bps=round(float(edge_net_bps), 8) if edge_is_measurable else None,
         evidence={
             "fee_drag_ratio": round(float(ctx.fee_drag_ratio or 0.0), 8),
             "fee_drag_active": fee_drag_active,

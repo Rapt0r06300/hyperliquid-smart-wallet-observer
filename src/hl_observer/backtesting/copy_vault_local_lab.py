@@ -37,6 +37,9 @@ from hl_observer.backtesting.copy_vault_chargeurs_safe import (
     charger_leader_fills_safe as _charger_leader_fills_safe,
 )
 from hl_observer.backtesting.copy_vault_contexte_tranchable import publier_le_contexte_tranchable
+from hl_observer.backtesting.copy_vault_identite_campagne import (  # 10/12/2026 : sorti (taille)
+    campaign_comparison_contract as _campaign_comparison_contract,
+)
 from hl_observer.backtesting.copy_vault_identite_campagne import (
     digest_de_campagne as _digest_de_campagne,  # noqa: F401 - lu par `copy_vault_prior_campaign_count` et les tests
 )
@@ -1916,6 +1919,8 @@ def _checkpoint_resume_state(
                 or reservation.get("parameter_signature") != row.get("parameter_signature")
                 or reservation.get("engine_source_sha256") != row.get("engine_source_sha256")
                 or reservation.get("campaign_config_sha256") != row.get("campaign_config_sha256")
+                or reservation.get("comparison_contract_sha256")
+                != row.get("comparison_contract_sha256")
             ):
                 raise ValueError(f"Copy-Vault trial has no matching durable attempt at row {index}")
     max_sequence = max(
@@ -2611,6 +2616,30 @@ def run_local_campaign(
         else Path(__file__).resolve().parents[3]
     )
     campaign_config, _ = _campaign_search_config(bounds)
+    freeze_path = repository_root / "runtime" / "codex_research" / "COPY_V21_PHYSICAL_FREEZE.json"
+    baseline_freeze_sha256 = None
+    if freeze_path.is_file() and not freeze_path.is_symlink():
+        try:
+            baseline_freeze_sha256 = _sha256(freeze_path)
+        except OSError:
+            baseline_freeze_sha256 = None
+    engine_source_sha = _campaign_engine_source_sha256(pipeline)
+    comparison_contract = _campaign_comparison_contract(
+        selection_digest=selection_digest,
+        source_catalog_sha256=source_catalog_sha,
+        source_asset_inventory_sha256=str(
+            input_manifest.get("source_asset_inventory_sha256") or ""
+        ),
+        baseline_freeze_sha256=baseline_freeze_sha256,
+        engine_source_sha256=engine_source_sha,
+        bounds=bounds,
+    )
+    comparison_contract_sha256 = (
+        _canonical_json_sha256(comparison_contract)
+        if comparison_contract is not None else None
+    )
+    campaign_config["comparison_contract"] = comparison_contract
+    campaign_config["comparison_contract_sha256"] = comparison_contract_sha256
     calendar_coverage = {
         "status": calendar_coverage_status,
         "complete_utc_day_count": len(complete_utc_day_starts_ms or []),
@@ -2625,7 +2654,6 @@ def run_local_campaign(
     }
     campaign_config["calendar_coverage"] = calendar_coverage
     campaign_config_sha = _canonical_json_sha256(campaign_config)
-    engine_source_sha = _campaign_engine_source_sha256(pipeline)
     campaign_root = Path(campaign_root) if campaign_root else (
         repository_root / "runtime" / "codex_research" / "copy_vault_continuous_lab"
         / _nom_de_campagne(selection_digest, tranche)
@@ -2748,9 +2776,11 @@ def run_local_campaign(
         prior_trial_count = int(prior_trial_count or 0)
         baseline_train: dict[str, Any] | None = None
         baseline_comparison_basis = BASELINE_COMPARISON_BASIS
-        freeze_path = repository_root / "runtime" / "codex_research" / "COPY_V21_PHYSICAL_FREEZE.json"
         try:
-            current_freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
+            current_freeze_bytes = freeze_path.read_bytes()
+            if hashlib.sha256(current_freeze_bytes).hexdigest() != baseline_freeze_sha256:
+                raise ValueError("CURRENT_COPY_VAULT_BASELINE_CHANGED_DURING_RUN")
+            current_freeze = json.loads(current_freeze_bytes.decode("utf-8", "strict"))
             params = dict(current_freeze.get("freeze", current_freeze).get("parameters") or {})
             core_notional = _number(params["core_notional_usd"])
             probe_notional = _number(params["probe_notional_usd"])
@@ -2868,6 +2898,8 @@ def run_local_campaign(
                 "engine_source_sha256": engine_source_sha,
                 "campaign_config_sha256": campaign_config_sha,
                 "campaign_config": campaign_config,
+                "comparison_contract": comparison_contract,
+                "comparison_contract_sha256": comparison_contract_sha256,
                 "calendar_coverage": calendar_coverage,
                 "next_sequence_index": sequence_index,
                 "campaign_trials": len(history_rows),
@@ -2924,6 +2956,8 @@ def run_local_campaign(
                 ),
                 "engine_source_sha256": engine_source_sha,
                 "campaign_config_sha256": campaign_config_sha,
+                "comparison_contract": comparison_contract,
+                "comparison_contract_sha256": comparison_contract_sha256,
                 "proposal_method": campaign_config["proposal_method"],
                 "proposal_seed": campaign_config["proposal_seed"],
                 "temporal_windows": dict(bounds),
@@ -3104,6 +3138,8 @@ def run_local_campaign(
                 "attempt_receipt_sha256": attempt["attempt_receipt_sha256"],
                 "engine_source_sha256": engine_source_sha,
                 "campaign_config_sha256": campaign_config_sha,
+                "comparison_contract": comparison_contract,
+                "comparison_contract_sha256": comparison_contract_sha256,
                 "calendar_coverage_status": calendar_coverage_status,
                 "complete_utc_day_count": len(complete_utc_day_starts_ms or []),
                 "calendar_coverage": calendar_coverage,
@@ -3407,6 +3443,11 @@ def run_local_campaign(
             if input_change_check is not None and completed_this_run % 25 == 0 and input_change_check():
                 status, reason = "DATASET_CHANGED", "LOCAL_SAFE_INPUTS_CHANGED_DURING_SEARCH"
                 break
+        if status == "SEARCH_SPACE_EXHAUSTED":
+            persist_checkpoint(status)
+        elif not continuous and status == "SEARCH_RUNNING":
+            status, reason = "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE", "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE"
+            persist_checkpoint(status)
         final_best_train = best.get("train") if isinstance(best, dict) else None
         champion_deploye_path = None
         champion_deploye_refuse = None
@@ -3517,6 +3558,8 @@ def run_local_campaign(
             "engine_source_sha256": engine_source_sha,
             "campaign_config_sha256": campaign_config_sha,
             "campaign_config": campaign_config,
+            "comparison_contract": comparison_contract,
+            "comparison_contract_sha256": comparison_contract_sha256,
             "calendar_coverage": calendar_coverage,
             "next_sequence_index": next_sequence,
             "campaign_trials": len(durable_rows),

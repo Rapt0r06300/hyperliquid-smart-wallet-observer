@@ -654,6 +654,8 @@ def execute_metaorder(
         "coin": metaorder["coin"],
         "direction": direction,
         "signal_ts_ms": signal_ms,
+        "source_decision_ts_ms": signal_ms,
+        "signal_time_basis": metaorder.get("signal_time_basis"),
         "first_fill_ts_ms": int(metaorder.get("first_fill_ts_ms") or signal_ms),
         "signal_source": metaorder.get("signal_source") or "REST_BACKFILL",
         "confirmation_fill_count": metaorder.get("confirmation_fill_count"),

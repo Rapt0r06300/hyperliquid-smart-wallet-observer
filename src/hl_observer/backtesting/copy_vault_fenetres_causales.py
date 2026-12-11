@@ -15,7 +15,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 
-
 def _fenetre_apres_signal() -> int:
     """Combien de temps APRES un signal un carnet peut encore servir.
 
@@ -55,8 +54,12 @@ def ancres_utiles(
     sans la moindre coupure reelle. Le plafond, pose pour la memoire, detruisait la mesure.
 
     Le replay cherche trois instants par signal : `t` (reference), `t + delai` (entree) et
-    `t + delai + horizon` (sortie) -- pour CHACUN des horizons que le labo explore, puisqu'il les
-    cherche. On garde donc des carnets autour de ces instants-la, et de nulle part ailleurs.
+    `t + delai + horizon` (sortie nominale) -- pour CHACUN des horizons que le labo explore,
+    puisqu'il les cherche. L'entree peut cependant etre retardee jusqu'a `MAX_TARGET_LAG_MS` ;
+    chaque horizon garde donc aussi l'ancre de sortie a ce retard maximal. Sans elle, les deux
+    carnets peuvent concourir pour le meme budget et le plus proche de la sortie nominale evince
+    celui qui correspond a l'entree effectivement retardee. Ces deux bornes restent fixes par
+    horizon et ne croissent pas avec le nombre de signaux voisins.
 
     `pas_ms` quantifie les ancres : deux instants separes de moins d'un pas n'ont pas besoin de
     deux carnets, puisque le meme carnet repond pour les deux. C'est ce qui empeche le budget de
@@ -65,6 +68,9 @@ def ancres_utiles(
     exactes: set[int] = set()
     crans: set[int] = set()
     pas = max(1, int(pas_ms))
+    from hl_observer.backtesting import copy_vault_executable as cv
+
+    retard_entree_max_ms = max(0, int(cv.MAX_TARGET_LAG_MS))
     for brut in instants:
         t = int(brut)
         # LA REFERENCE ET L'ENTREE NE SE QUANTIFIENT PAS.
@@ -79,8 +85,12 @@ def ancres_utiles(
         exactes.add(t)
         exactes.add(t + int(delai_ms))
         # Les sorties, elles, se quantifient sans dommage : leur cible depend de l'horizon cherche
-        # ET de l'instant d'entree reel, donc elle est deja approximative a quelques secondes.
+        # ET de l'instant d'entree reel. Conserver les ancres aux deux bornes de retard admissibles
+        # permet au budget en aval de ne pas confondre la sortie nominale et la sortie retardee.
         # C'est ce qui empeche le budget de croitre avec le nombre de signaux voisins.
         for horizon in horizons_ms:
-            crans.add((t + int(delai_ms) + int(horizon)) // pas)
+            cible_sortie = t + int(delai_ms) + int(horizon)
+            crans.add(cible_sortie // pas)
+            if retard_entree_max_ms:
+                crans.add((cible_sortie + retard_entree_max_ms) // pas)
     return sorted(exactes | {cran * pas for cran in crans})

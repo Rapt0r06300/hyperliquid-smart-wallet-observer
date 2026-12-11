@@ -15,7 +15,7 @@ def test_certify_workspace_ignores_malformed_cross_family_pair_key(
     monkeypatch.setattr(
         certification,
         "certify_campaign",
-        lambda family, _payload: {
+        lambda family, _payload, **_kwargs: {
             "family": family,
             "certified": True,
             "reasons": [],

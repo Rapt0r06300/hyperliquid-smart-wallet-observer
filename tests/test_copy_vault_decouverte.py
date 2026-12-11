@@ -60,7 +60,189 @@ def test_enrichir_entre_apres_l_observation_et_paie_le_funding():
     cout = 2 * (D.DecouverteConfig().taker_bps + 1.0 + 1.0)
     assert r["net_suivre_4h"] == pytest.approx(-cout - 4 * 1e-4 * 1e4)  # long, funding positif : il paie 4 heures
     assert r["net_contrer_4h"] == pytest.approx(-cout + 4 * 1e-4 * 1e4)
-    assert r["funding"] == "paie" and r["tendance"] == "avec"
+    assert r["funding"] == "paie" and r["tendance"] == "stable"
+    assert r["mouvement_24h_entree_bps"] == pytest.approx(1_000.0)
+
+
+def test_tendance_est_figee_a_la_disponibilite_et_non_au_prix_d_entree():
+    prix = [100.0] * 80
+    prix[30] = 101.0
+    prix[31] = 102.0
+    panel = _panel({"BTC": prix})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 29 * H + 54 * 60_000], "notional": [5e3], "n_fills": [1]})
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding={}, demi_ecarts={"BTC": 1.0},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    r = out.iloc[0]
+    assert r["entree"] == T0 + 31 * H
+    assert r["mouvement_24h_bps"] == pytest.approx(0.0)
+    assert r["mouvement_24h_entree_bps"] == pytest.approx(100.0)
+    assert r["tendance"] == "stable"
+    altered_entry = prix.copy()
+    altered_entry[30] = 105.0
+    alternative, _ = D.enrichir(dec, _panel({"BTC": altered_entry}), bar_ms=H, funding={}, demi_ecarts={"BTC": 1.0},
+                                 config=D.DecouverteConfig(horizons_h=(4,)))
+    assert alternative.iloc[0]["mouvement_24h_bps"] == pytest.approx(r["mouvement_24h_bps"])
+    assert alternative.iloc[0]["tendance"] == r["tendance"]
+
+
+def test_entree_sur_bougie_manquante_attend_le_prochain_close_disponible():
+    prix = [100.0] * 80
+    prix[30] = None  # le close à l'heure cible n'existe pas pour ce coin
+    prix[31] = 102.0
+    panel = _panel({"BTC": prix})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 29 * H + 54 * 60_000], "notional": [5e3], "n_fills": [1]})
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding={}, demi_ecarts={"BTC": 1.0},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    r = out.iloc[0]
+    assert r["entree_cible"] == T0 + 31 * H
+    assert r["entree"] == T0 + 32 * H
+    assert r["mouvement_24h_bps"] == pytest.approx(0.0)
+    assert r["mouvement_24h_entree_bps"] == pytest.approx(200.0)
+
+
+@pytest.mark.parametrize(("signed_move", "expected"), [(100.0, "avec"), (-100.0, "contre"), (0.0, "stable")])
+def test_classes_tendance_avec_contre_et_stable(signed_move, expected):
+    prix = [100.0] * 80
+    prix[5] = 100.0 - signed_move / 100.0
+    panel = _panel({"BTC": prix})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 29 * H + 54 * 60_000], "notional": [5e3], "n_fills": [1]})
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding={}, demi_ecarts={"BTC": 0.0},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    assert out.iloc[0]["tendance"] == expected
+    assert out.iloc[0]["ecart_mesure"]
+
+
+def test_mouvement_inconnu_si_le_prix_de_reference_est_absent():
+    prix = [None] * 30 + [100.0] * 50
+    panel = _panel({"BTC": prix})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 29 * H + 54 * 60_000], "notional": [5e3], "n_fills": [1]})
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding={}, demi_ecarts={},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    assert out.iloc[0]["tendance"] == "inconnue"
+
+
+def test_funding_partiel_est_visible_mais_ne_devient_pas_un_net_complet():
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["long", "short"], "coin": ["BTC", "BTC"], "signe": [1, -1],
+                        "action": ["OPEN", "OPEN"], "t0": [T0 + 2 * H, T0 + 12 * H],
+                        "notional": [5e3, 5e3], "n_fills": [1, 1]})
+    taux = {("BTC", T0 // H + hour): 1e-3 for hour in (5, 6, 7, 15, 16, 17)}
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding=taux, demi_ecarts={"BTC": 1.0},
+                        config=D.DecouverteConfig(horizons_h=(4,), couverture_funding_min=0.5))
+    assert out["funding_statut_4h"].tolist() == ["partiel_non_impute", "partiel_non_impute"]
+    assert out["funding_couverture_4h"].tolist() == pytest.approx([0.75, 0.75])
+    assert out["funding_seuil_diagnostic_atteint_4h"].tolist() == [True, True]
+    assert out["funding_cumule_observe_bps_4h"].tolist() == pytest.approx([30.0, 30.0])
+    assert out["net_suivre_4h"].isna().all() and out["net_contrer_4h"].isna().all()
+
+
+@pytest.mark.parametrize(("bad_hour", "net_complet"), [(2, True), (5, False), (20, True)])
+@pytest.mark.parametrize("bad_rate", [float("nan"), float("inf"), -float("inf")])
+def test_funding_invalide_ne_contamine_pas_les_autres_heures(bad_hour, net_complet, bad_rate):
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 2 * H], "notional": [5e3], "n_fills": [1]})
+    funding = {("BTC", T0 // H + hour): 1e-4 for hour in range(4, 8)}
+    funding[("BTC", T0 // H + bad_hour)] = bad_rate
+    out, rejets = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": 1.0},
+                             config=D.DecouverteConfig(horizons_h=(4,)))
+    if net_complet:
+        assert out.iloc[0]["net_suivre_4h"] == pytest.approx(-2 * (D.DecouverteConfig().taker_bps + 2.0) - 4.0)
+    else:
+        assert np.isnan(out.iloc[0]["net_suivre_4h"])
+        assert out.iloc[0]["funding_statut_4h"] == "partiel_non_impute"
+    assert rejets["funding_taux_ou_heure_invalide"] == 1
+
+
+@pytest.mark.parametrize(("spread", "expected_status", "expected_cost"), [
+    (0.0, "mesure_fournie_non_horodatee", 2 * (D.DecouverteConfig().taker_bps + 1.0)),
+    (-15.0, "defaut_declare_mesure_invalide", 2 * (D.DecouverteConfig().taker_bps + 9.0)),
+    (float("nan"), "defaut_declare_mesure_invalide", 2 * (D.DecouverteConfig().taker_bps + 9.0)),
+])
+def test_demi_spread_invalide_ne_peut_pas_reduire_artificiellement_les_couts(spread, expected_status, expected_cost):
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 2 * H], "notional": [5e3], "n_fills": [1]})
+    funding = {("BTC", T0 // H + hour): 0.0 for hour in range(80)}
+    out, rejets = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": spread},
+                             config=D.DecouverteConfig(horizons_h=(4,), demi_ecart_defaut_bps=8.0))
+    assert out.iloc[0]["demi_ecart_statut"] == expected_status
+    assert out.iloc[0]["cout_bps"] == pytest.approx(expected_cost)
+    assert out.iloc[0]["net_suivre_4h"] == pytest.approx(-expected_cost)
+    assert rejets["demi_ecart_invalide_defaut"] == int(not np.isfinite(spread) or spread < 0)
+
+
+@pytest.mark.parametrize("bad_component", [float("nan"), float("inf"), -1.0])
+def test_configuration_de_cout_invalide_bloque_le_net(bad_component):
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 2 * H], "notional": [5e3], "n_fills": [1]})
+    out, rejets = D.enrichir(dec, panel, bar_ms=H, funding={}, demi_ecarts={"BTC": 1.0},
+                             config=D.DecouverteConfig(horizons_h=(4,), glissement_bps=bad_component))
+    assert np.isnan(out.iloc[0]["cout_bps"])
+    assert np.isnan(out.iloc[0]["net_suivre_4h"])
+    assert rejets["configuration_cout_invalide"] == 1
+
+
+def test_pnl_non_fini_est_inconnu_et_ne_peut_pas_entrer_dans_une_cellule():
+    prix = [100.0] * 80
+    prix[2] = 1e-300
+    prix[6] = 1e300
+    panel = _panel({"BTC": prix})
+    dec = pd.DataFrame({"unit": ["u"], "coin": ["BTC"], "signe": [1], "action": ["OPEN"],
+                        "t0": [T0 + 2 * H], "notional": [5e3], "n_fills": [1]})
+    funding = {("BTC", T0 // H + hour): 0.0 for hour in range(80)}
+    out, rejets = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": 1.0},
+                             config=D.DecouverteConfig(horizons_h=(4,)))
+    assert np.isnan(out.iloc[0]["brut_4h"])
+    assert np.isnan(out.iloc[0]["net_suivre_4h"])
+    assert np.isnan(out.iloc[0]["net_contrer_4h"])
+    assert rejets["net_inconnu_4h"] == 1
+
+
+def test_funding_nul_observe_est_neutre_et_distinct_d_un_funding_absent():
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["zero", "absent"], "coin": ["BTC", "BTC"], "signe": [1, -1],
+                        "action": ["OPEN", "OPEN"], "t0": [T0 + 2 * H, T0 + 10 * H],
+                        "notional": [5e3, 5e3], "n_fills": [1, 1]})
+    funding = {("BTC", T0 // H + 2): 0.0}
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": 1.0},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    assert out["funding"].tolist() == ["neutre", "inconnu"]
+    assert out["funding_statut_pre_entree"].tolist() == ["observe", "absent"]
+    assert out.loc[0, "funding_heure_pre_entree"] == T0 // H + 2
+    assert out.loc[0, "funding_taux_pre_entree"] == 0.0
+    assert np.isnan(out.loc[1, "funding_taux_pre_entree"])
+
+
+def test_funding_complet_est_impute_avec_le_signe_correct_pour_les_deux_sens():
+    panel = _panel({"BTC": [100.0] * 80})
+    dec = pd.DataFrame({"unit": ["long", "short"], "coin": ["BTC", "BTC"], "signe": [1, -1],
+                        "action": ["OPEN", "OPEN"], "t0": [T0 + 2 * H, T0 + 12 * H],
+                        "notional": [5e3, 5e3], "n_fills": [1, 1]})
+    funding = {("BTC", T0 // H + hour): 1e-4 for hour in range(80)}
+    out, _ = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": 1.0},
+                        config=D.DecouverteConfig(horizons_h=(4,)))
+    assert out["funding_statut_4h"].tolist() == ["complet", "complet"]
+    assert out["net_suivre_4h"].tolist() == pytest.approx([-17.0, -9.0])
+    assert out["net_contrer_4h"].tolist() == pytest.approx([-9.0, -17.0])
+
+
+def test_dimensions_recherche_exposent_les_classes_neutres():
+    assert "stable" in D.DIMENSIONS["tendance"][0]
+    assert "neutre" in D.DIMENSIONS["funding"][0]
+    config = D.DecouverteConfig()
+    cellules = D.generer_cellules(D.Methode(profondeur=1), config)
+    assert any(("tendance", "stable") in cellule["predicats"] for cellule in cellules)
+    assert any(("funding", "neutre") in cellule["predicats"] for cellule in cellules)
+    n_categories = sum(len(values) for values, _ in D.DIMENSIONS.values())
+    assert len(cellules) == 2 * len(config.horizons_h) * (1 + n_categories)
+    assert len(cellules) - 2 * len(config.horizons_h) * (1 + n_categories - 2) == 16
+    assert D.DecouverteConfig().as_dict()["causal_features_version"] == "copy-vault-causal-features.v3"
 
 
 def _table_brute(rows):
@@ -711,7 +893,11 @@ def test_l_exces_retire_le_regime_de_marche():
     assert np.isnan(exces_meme_sens(net, jour, unite, cote, np.zeros(n, dtype=bool))).all()
 
 
-def test_un_gagnant_de_regime_n_est_pas_gele_quand_l_exces_est_exige():
+def test_un_gagnant_de_regime_n_est_pas_gele_quand_l_exces_est_exige(monkeypatch):
+    # Ce test garde le jeu de categories historique pour isoler la porte "exces" de l'ajout stable/neutre.
+    for dim, nouvelles in (("tendance", {"stable"}), ("funding", {"neutre"})):
+        valeurs, raison = D.DIMENSIONS[dim]
+        monkeypatch.setitem(D.DIMENSIONS, dim, (tuple(v for v in valeurs if v not in nouvelles), raison))
     table = _table(seed=14)
     rng = np.random.default_rng(14)
     signe = table["signe"].to_numpy(dtype=float)

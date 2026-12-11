@@ -274,6 +274,8 @@ def test_alina_return_est_strictement_derive_de_la_certification_canonique(
     project_sha = "1" * 40
     _write_job_result(result_dir, workspace, project_sha=project_sha)
     monkeypatch.setattr(self_hosted_return, "build_decision", lambda _root: {})
+    from hl_observer.ops import final_economic_certification
+    monkeypatch.setattr(final_economic_certification.time, "time_ns", lambda: 1_900_000_000_000_000_000)
 
     base = certify_workspace(workspace)
     canonical = certify_daily_workspace(workspace)
@@ -284,7 +286,8 @@ def test_alina_return_est_strictement_derive_de_la_certification_canonique(
     assert returned["project_sha"] == project_sha
     assert returned["economic_certification"] == base
     assert returned["daily_target_assessment"] == canonical
-    assert base["all_families_certified"] is True
+    assert base["all_families_certified"] is False
+    assert base["families"]["copy_vault"]["raw_proof_audit"]["complete"] is False
     assert returned["daily_target_assessment"]["all_families_certified"] is False
     assert returned["daily_target_assessment"]["families"]["copy_vault"]["daily_target_reached"] is False
     assert "FORWARD_OBSERVATION_DURATION_MISSING" in returned["daily_target_assessment"]["families"]["copy_vault"]["reasons"]
@@ -350,6 +353,8 @@ def test_alina_return_ne_surclasse_jamais_un_more_data_ou_kill(
     _write_workspace(workspace, weak_family="copy_vault")
     _write_job_result(result_dir, workspace, project_sha="2" * 40)
     monkeypatch.setattr(self_hosted_return, "build_decision", lambda _root: {})
+    from hl_observer.ops import final_economic_certification
+    monkeypatch.setattr(final_economic_certification.time, "time_ns", lambda: 1_900_000_000_000_000_000)
 
     canonical = certify_workspace(workspace)
     returned = self_hosted_return.build_return(result_dir)

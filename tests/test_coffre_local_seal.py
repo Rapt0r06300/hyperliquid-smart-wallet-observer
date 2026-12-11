@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -19,6 +20,101 @@ from hl_observer.datasets.coffre_certifie import (  # noqa: E402
 import sceller_coffre_local as scl  # noqa: E402
 
 NOW = 1_800_000_000_000  # horloge fixe pour des tests déterministes
+
+
+def test_reprise_append_only_ruban_texte_hache_les_frontieres_en_une_lecture(tmp_path, monkeypatch):
+    source = tmp_path / "runtime" / "data" / "bbo_tape.jsonl"
+    source.parent.mkdir(parents=True)
+    contenu = b"0123456789abcdef" * 8
+    source.write_bytes(contenu)
+    etat = {
+        "runtime/data/bbo_tape_1794306635046325200.jsonl": {
+            "certif_version": 1, "prefixe_octets": 128, "prefixe_sha256": "f" * 64,
+        },
+        "runtime/data/bbo_tape_1794306635046326200.jsonl": {
+            "certif_version": 1, "prefixe_octets": 96,
+            "prefixe_sha256": hashlib.sha256(contenu[:96]).hexdigest(),
+        },
+        "runtime/data/bbo_tape_1794306635046327200.jsonl": {
+            "certif_version": 1, "prefixe_octets": 64, "prefixe_sha256": "e" * 64,
+        },
+    }
+    ouvertures = []
+    ouvrir_reel = scl.ouvrir_lecture
+
+    def compter_ouverture(path, mode="rb"):
+        ouvertures.append(Path(path))
+        return ouvrir_reel(path, mode)
+
+    monkeypatch.setattr(scl, "ouvrir_lecture", compter_ouverture)
+    monkeypatch.setattr(
+        scl, "_sha256_prefixe",
+        lambda *_a, **_kw: pytest.fail("une frontière texte ne doit pas être relue séparément"),
+    )
+
+    debut = scl._reprise_append_only(source, 128, etat, essais=3)
+
+    assert debut == 96  # premier match dans l'ordre historique 128, 96, 64
+    assert ouvertures == [source]
+
+
+def test_reprise_append_only_ruban_texte_sans_frontiere_connue_recommence_a_zero(tmp_path):
+    source = tmp_path / "runtime" / "data" / "bbo_tape.jsonl"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"0123456789abcdef" * 8)
+    etat = {
+        "runtime/data/bbo_tape_1794306635046325200.jsonl": {
+            "certif_version": 1, "prefixe_octets": 128, "prefixe_sha256": "f" * 64,
+        },
+        "runtime/data/bbo_tape_1794306635046326200.jsonl": {
+            "certif_version": 1, "prefixe_octets": 96, "prefixe_sha256": "e" * 64,
+        },
+    }
+
+    assert scl._reprise_append_only(source, 128, etat, essais=2) == 0
+
+
+def test_index_registre_preserve_ordre_versions_et_mises_a_jour():
+    source = Path("runtime/data/bbo_tape.jsonl")
+    premier = "runtime/data/bbo_tape_1794306635046325200.jsonl"
+    second = "runtime/data/bbo_tape_1794306635046326200.jsonl"
+    etat = {
+        premier: {"certif_version": 2, "sha256": "a" * 64,
+                  "prefixe_octets": 128, "prefixe_sha256": "b" * 64,
+                  "prefixes_precedents": [[64, "c" * 64]]},
+        second: {"certif_version": 1, "sha256": "a" * 64,
+                  "prefixe_octets": 96, "prefixe_sha256": "d" * 64,
+                  "batch": "ancien"},
+    }
+    index = scl._IndexEtatSources(etat)
+
+    assert index.prefixes(source, 2) == scl._prefixes_connus(source, etat, 2)
+    assert index.prefixes_candidates(source, 2, 2) == scl._prefixes_connus(source, etat, 2)[:2]
+    assert index.avec_sha("a" * 64) == list(etat.items())
+    assert scl._lots_ayant_scelle(source, "a" * 64, 128, etat, index) == \
+        scl._lots_ayant_scelle(source, "a" * 64, 128, etat)
+
+    nouvelle_entree = {"certif_version": 2, "sha256": "e" * 64, "prefixe_octets": 80,
+                       "prefixe_sha256": "f" * 64, "batch": "nouveau"}
+    etat[premier] = nouvelle_entree
+    index.mettre_a_jour(premier, nouvelle_entree)
+    assert index.avec_sha("a" * 64) == [(second, etat[second])]
+    assert index.prefixes(source, 2) == scl._prefixes_connus(source, etat, 2)
+    assert index.prefixes_candidates(source, 2, 2) == scl._prefixes_connus(source, etat, 2)[:2]
+    assert index.avec_sha("e" * 64) == [(premier, nouvelle_entree)]
+
+    entree_reliee = {**nouvelle_entree, "sha256": "a" * 64}
+    etat[premier] = entree_reliee
+    index.mettre_a_jour(premier, entree_reliee)
+    assert index.avec_sha("a" * 64) == [(premier, entree_reliee), (second, etat[second])]
+
+    troisieme = "runtime/data/bbo_tape_1794306635046327200.jsonl"
+    entree_ajoutee = {"certif_version": 2, "sha256": "g" * 64, "prefixe_octets": 112,
+                      "prefixe_sha256": "h" * 64}
+    etat[troisieme] = entree_ajoutee
+    index.mettre_a_jour(troisieme, entree_ajoutee)
+    assert index.prefixes(source, 2) == scl._prefixes_connus(source, etat, 2)
+    assert index.prefixes_candidates(source, 2, 2) == scl._prefixes_connus(source, etat, 2)[:2]
 
 
 def _fill(**kw):

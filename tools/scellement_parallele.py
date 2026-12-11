@@ -162,8 +162,26 @@ def evenements(pool: Executor, lignes: Iterable[str], *, famille: str, source_ta
         return preparer(argument)
 
     for ligne in lignes:
+        octets_ligne = len(ligne.encode("utf-8"))
+        if octets_ligne > lot_octets:
+            # Ne jamais envoyer une seule ligne au pool si elle dépasse déjà le budget.
+            # On vide d'abord les lots antérieurs pour conserver l'ordre du fichier, puis on
+            # traite cette ligne seule dans le processus principal.
+            if courant:
+                envoyer(courant)
+                courant, taille = [], 0
+            while attente:
+                yield from resultat(*attente.popleft())
+            argument = (famille, source_tag, int(now_ms), bool(rattrapage), nom_source, [ligne])
+            yield from preparer(argument)
+            continue
+        if courant and (len(courant) >= lot or taille + octets_ligne > lot_octets):
+            envoyer(courant)
+            courant, taille = [], 0
+            while len(attente) >= en_vol:
+                yield from resultat(*attente.popleft())
         courant.append(ligne)
-        taille += len(ligne)
+        taille += octets_ligne
         if len(courant) >= lot or taille >= lot_octets:
             envoyer(courant)
             courant, taille = [], 0

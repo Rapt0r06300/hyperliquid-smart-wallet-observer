@@ -608,6 +608,11 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             "spread_cost_usd": None,
             "slippage_cost_usd": None,
             "latency_cost_usd": None,
+            "funding_pnl_usd": None,
+            "funding_pnl_usd_exact_decimal": None,
+            "net_after_carry_usd": None,
+            "net_after_carry_usd_exact_decimal": None,
+            "funding_reconciliation_ok": False,
             "net_pnl_usd": None,
             "net_pnl_usd_exact_decimal": None,
             "roi_pct": None,
@@ -681,6 +686,56 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     net_total = decimal_sum(conservative_nets)
     if net_total is None:
         raise ValueError("Copy-Vault summary could not aggregate conservative PnL")
+
+    funding_values: list[Decimal] = []
+    after_carry_values: list[Decimal] = []
+    funding_reconciliation_ok = True
+    for row in rows:
+        carry_status = row.get("carry_status")
+        carry = decimal_value(row.get("carry_pnl_usd"))
+        carry_exact = decimal_value(row.get("carry_pnl_usd_exact_decimal"))
+        if carry_exact is None and carry_status == "MEASURED_ZERO_NO_SETTLEMENT_CROSSED":
+            carry_exact = Decimal(0)
+        base_net = decimal_value(row.get("net_pnl_usd"))
+        after = decimal_value(row.get("net_after_carry_usd_exact_decimal"))
+        if after is None:
+            after = decimal_value(row.get("net_after_carry_usd"))
+        crossings = row.get("settlement_crossing_count")
+        if (
+            carry_status == "MEASURED_ZERO_NO_SETTLEMENT_CROSSED"
+            and carry_exact == 0
+            and carry == 0
+            and type(crossings) is int
+            and crossings == 0
+        ):
+            pass
+        elif (
+            carry_status == "MEASURED"
+            and carry is not None
+            and carry_exact is not None
+            and (decimal_difference(carry, carry_exact) is not None and decimal_difference(carry, carry_exact).copy_abs() <= USD_RECONCILIATION_ABS_TOLERANCE)
+            and type(crossings) is int
+            and crossings > 0
+            and bool(row.get("carry_provenance"))
+        ):
+            pass
+        else:
+            funding_reconciliation_ok = False
+        expected_after = (
+            decimal_sum((base_net, carry_exact))
+            if base_net is not None and carry_exact is not None
+            else None
+        )
+        if after is None or expected_after is None or not (decimal_difference(after, expected_after) is not None and decimal_difference(after, expected_after).copy_abs() <= USD_RECONCILIATION_ABS_TOLERANCE):
+            funding_reconciliation_ok = False
+        if carry_exact is None or after is None:
+            funding_reconciliation_ok = False
+        else:
+            funding_values.append(carry_exact)
+            after_carry_values.append(after)
+    funding_total = decimal_sum(funding_values) if funding_reconciliation_ok else None
+    after_carry_total = decimal_sum(after_carry_values) if funding_reconciliation_ok else None
+
     total_discrepancy = decimal_difference(recomputed_net_total, reported_net_total)
     economic_reconciliation_ok = economic_reconciliation_ok and (
         total_discrepancy is not None
@@ -891,7 +946,23 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         ),
         "gross_pnl_usd": gross, "fees_usd": fees,
         "spread_cost_usd": spread, "slippage_cost_usd": slippage,
-        "latency_cost_usd": latency, "net_pnl_usd": net,
+        "latency_cost_usd": latency,
+        "funding_pnl_usd": (
+            _output_float(funding_total, round_down=True)
+            if funding_total is not None else None
+        ),
+        "funding_pnl_usd_exact_decimal": (
+            format(funding_total, "f") if funding_total is not None else None
+        ),
+        "net_after_carry_usd": (
+            _output_float(after_carry_total, round_down=True)
+            if after_carry_total is not None else None
+        ),
+        "net_after_carry_usd_exact_decimal": (
+            format(after_carry_total, "f") if after_carry_total is not None else None
+        ),
+        "funding_reconciliation_ok": funding_reconciliation_ok,
+        "net_pnl_usd": net,
         "net_pnl_usd_exact_decimal": format(net_total, "f"),
         "roi_pct": _output_float(roi, round_down=True),
         "max_drawdown_usd": _output_float(max_drawdown, round_up=True),

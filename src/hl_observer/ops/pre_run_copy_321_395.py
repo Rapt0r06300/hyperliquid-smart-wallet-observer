@@ -31,6 +31,16 @@ from hl_observer.collection.vault_fills_backfill import (
 )
 from hl_observer.collection.vault_ledger import marquer_retraits_ledger, parser_ledger
 
+
+def _generalize_vaults(rows, *, oos_start_ms):
+    """Synthetic requirement fixtures declare their full event inventory explicitly."""
+    return derive_heldout_vault_generalization(
+        rows,
+        oos_start_ms=oos_start_ms,
+        observation_events=rows,
+        observation_inventory_complete=True,
+    )
+
 FACETS = ("CONTRACT", "POSITIVE_PATH", "NEGATIVE_FAIL_CLOSED", "DETERMINISM_CAUSALITY", "EVIDENCE_PROVENANCE")
 COPY_REQUIREMENTS = (
     ("userfills_pagination", "userFillsByTime et pagination bornée"),
@@ -401,17 +411,17 @@ def _scenario_capacity():
 
 def _scenario_consistency():
     rows = [_strict_trade(i, vault=f"0x{i % 2 + 10:x}", net=1.0) for i in range(6)]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=1)
+    proof = _generalize_vaults(rows, oos_start_ms=1)
     concentrated = [
         _strict_trade(20, vault="0xB", net=5.0),
         _strict_trade(21, vault="0xC", net=0.1),
         _strict_trade(22, vault="0xC", net=0.1),
     ]
-    pc = derive_heldout_vault_generalization(concentrated, oos_start_ms=1)
+    pc = _generalize_vaults(concentrated, oos_start_ms=1)
     return Scenario(
         bool(proof and proof["profitable_vault_ratio"] == 1.0 and proof["one_big_win_dependency"] is False),
         bool(pc and pc["one_big_win_dependency"] is True),
-        proof == derive_heldout_vault_generalization(rows, oos_start_ms=1),
+        proof == _generalize_vaults(rows, oos_start_ms=1),
         {"largest_share": proof["largest_positive_trade_share"] if proof else None},
     )
 
@@ -422,14 +432,14 @@ def _scenario_drawdown_regime():
         _strict_trade(31, vault="0xB", net=-0.5),
         _strict_trade(32, vault="0xC", net=1),
     ]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=1)
-    bad = derive_heldout_vault_generalization(
+    proof = _generalize_vaults(rows, oos_start_ms=1)
+    bad = _generalize_vaults(
         [_strict_trade(33, vault="0xD", net=1, tamper_gross=True)], oos_start_ms=1
     )
     return Scenario(
         bool(proof and proof["max_drawdown_usd"] == 0.5 and proof["execution_regimes"]),
         bool(bad and not bad["economic_claim_eligible"] and bad["net_bps"] is None),
-        proof == derive_heldout_vault_generalization(rows, oos_start_ms=1),
+        proof == _generalize_vaults(rows, oos_start_ms=1),
         {"drawdown": proof["max_drawdown_usd"] if proof else None},
     )
 
@@ -462,12 +472,12 @@ def _scenario_vault_conflicts():
         _strict_trade(42, vault="0xB", ts_ms=10000, direction=1),
         _strict_trade(43, vault="0xC", ts_ms=20000, direction=1),
     ]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=1)
-    clean = derive_heldout_vault_generalization(cleanrows, oos_start_ms=1)
+    proof = _generalize_vaults(rows, oos_start_ms=1)
+    clean = _generalize_vaults(cleanrows, oos_start_ms=1)
     return Scenario(
         bool(proof and proof["vault_conflict_pairs"] == 1),
         bool(clean and clean["vault_conflict_pairs"] == 0),
-        proof == derive_heldout_vault_generalization(rows, oos_start_ms=1),
+        proof == _generalize_vaults(rows, oos_start_ms=1),
         {"conflicts": proof["vault_conflict_pairs"] if proof else None},
     )
 
@@ -478,12 +488,12 @@ def _scenario_unseen_holdout():
         _strict_trade(51, vault="0xA", ts_ms=300),
         _strict_trade(52, vault="0xB", ts_ms=300),
     ]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=200)
-    only = derive_heldout_vault_generalization(rows[:2], oos_start_ms=200)
+    proof = _generalize_vaults(rows, oos_start_ms=200)
+    only = _generalize_vaults(rows[:2], oos_start_ms=200)
     return Scenario(
         bool(proof and proof["vaults_held_out"] == ["0xb"]),
         bool(only and only["sample_count"] == 0 and only["net_bps"] is None),
-        proof == derive_heldout_vault_generalization(rows, oos_start_ms=200),
+        proof == _generalize_vaults(rows, oos_start_ms=200),
         {"vaults": proof["vaults_held_out"] if proof else None},
     )
 
@@ -534,10 +544,10 @@ def _scenario_oos_forward():
 
 def _scenario_costs_sample_size():
     rows = [_strict_trade(100 + i, vault=f"0x{i % 4 + 10:x}", net=0.25) for i in range(20)]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=1)
+    proof = _generalize_vaults(rows, oos_start_ms=1)
     tampered = list(rows)
     tampered[-1] = _strict_trade(999, vault="0xF", net=0.25, tamper_gross=True)
-    bad = derive_heldout_vault_generalization(tampered, oos_start_ms=1)
+    bad = _generalize_vaults(tampered, oos_start_ms=1)
     return Scenario(
         bool(
             proof
@@ -551,7 +561,7 @@ def _scenario_costs_sample_size():
             and bad["net_bps"] is None
             and bad["rejection_reasons"].get("ECONOMIC_RECONCILIATION_FAILED", 0) == 1
         ),
-        proof == derive_heldout_vault_generalization(rows, oos_start_ms=1),
+        proof == _generalize_vaults(rows, oos_start_ms=1),
         {"sample_count": proof["sample_count"] if proof else None},
     )
 

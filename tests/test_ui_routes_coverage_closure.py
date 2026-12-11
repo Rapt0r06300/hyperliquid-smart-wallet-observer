@@ -294,3 +294,97 @@ def test_v12_risk_panel_rejects_recent_snapshot_with_stale_market_mark(tmp_path:
     assert risk["total_loss_pct"] is None
     assert risk["halted"] is None
     assert risk["valuation_unavailable_reason"] == "OPEN_POSITION_MARK_STALE_OR_INVALID"
+
+
+def test_closed_position_session_equity_does_not_double_count_entry_fee(
+    tmp_path: Path,
+):
+    settings = load_settings()
+    db_path = tmp_path / "session-equity.sqlite3"
+    settings.database_url = f"sqlite:///{db_path}"
+    settings.logs_dir = str(tmp_path / "logs")
+    init_db(settings.database_url)
+    state = UiState()
+    state.simulation_starting_equity_usdt = PAPER_EQUITY_USD
+    state.simulation_realized_pnl_usdc = 2.0
+    state.simulation_processed_delta_keys = {"entry-1", "close-1"}
+    state.simulation_ledger_events = [
+        {
+            "delta_key": "entry-1",
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_ENTRY_REPLAYED",
+            "paper_action_type": "OPEN",
+            "estimated_net_pnl_usdc": -0.5,
+            "fee_cost_usdc": 0.5,
+            "pnl_strict": True,
+            "pnl_accounting_status": "ENTRY_FEE_REALIZED",
+        },
+        {
+            "delta_key": "close-1",
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_CLOSE_REPLAYED",
+            "paper_action_type": "CLOSE",
+            "estimated_net_pnl_usdc": 2.5,
+            "round_trip_net_pnl_usdc": 2.5,
+            "entry_cost_carried_usdc": 0.5,
+            "gross_pnl_usdc": 3.3,
+            "fee_cost_usdc": 0.3,
+            "funding_cost_usdc": 0.0,
+            "pnl_strict": True,
+            "pnl_accounting_status": "STRICT_ALL_COSTS_KNOWN",
+        },
+    ]
+
+    client = TestClient(create_ui_app(settings, state))
+    payload = client.get("/api/simulation/overview?limit=5").json()
+    bot = payload["bot_simulation"]
+
+    assert bot["realized_net_pnl_usdc"] == 2.5
+    assert bot["current_equity_usdt"] == 102.5
+    assert bot["new_realized_delta_usdc"] == 0.0
+    assert bot["paper_cash_accounting_complete"] is True
+    assert payload["equity"]["current_pnl_usdc"] == 2.5
+
+    # A subsequent overview refresh must reconstruct the same cash balance from
+    # the ledger; it must not compound or re-add either the entry fee or close.
+    repeated = client.get("/api/simulation/overview?limit=5").json()
+    assert repeated["bot_simulation"]["realized_net_pnl_usdc"] == 2.5
+    assert repeated["bot_simulation"]["current_equity_usdt"] == 102.5
+
+
+def test_session_equity_is_unavailable_for_unreconstructable_legacy_close(tmp_path: Path):
+    settings = load_settings()
+    settings.database_url = f"sqlite:///{(tmp_path / 'legacy-close.sqlite3').as_posix()}"
+    settings.logs_dir = str(tmp_path / "logs")
+    init_db(settings.database_url)
+    state = UiState()
+    state.simulation_starting_equity_usdt = PAPER_EQUITY_USD
+    state.simulation_realized_pnl_usdc = 2.0
+    state.simulation_ledger_events = [
+        {
+            "delta_key": "entry-legacy",
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_ENTRY_REPLAYED",
+            "paper_action_type": "OPEN",
+            "estimated_net_pnl_usdc": -0.5,
+            "fee_cost_usdc": 0.5,
+            "pnl_strict": True,
+            "pnl_accounting_status": "ENTRY_FEE_REALIZED",
+        },
+        {
+            "delta_key": "close-legacy-ambiguous",
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_CLOSE_REPLAYED",
+            "paper_action_type": "CLOSE",
+            "estimated_net_pnl_usdc": 2.5,
+            "pnl_strict": True,
+        },
+    ]
+
+    payload = TestClient(create_ui_app(settings, state)).get("/api/simulation/overview?limit=5").json()
+
+    assert payload["bot_simulation"]["paper_cash_accounting_complete"] is False
+    assert payload["bot_simulation"]["paper_cash_accounting_status"] == "UNMEASURABLE_STRICT_LEDGER_CASH_DELTA"
+    assert payload["bot_simulation"]["realized_net_pnl_usdc"] is None
+    assert payload["bot_simulation"]["current_equity_usdt"] is None
+    assert payload["equity"]["current_pnl_usdc"] is None

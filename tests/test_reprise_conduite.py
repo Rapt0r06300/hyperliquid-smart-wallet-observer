@@ -9,8 +9,13 @@ Ces tests verrouillent ce que la reprise reprend, et surtout ce qu'elle REFUSE d
 """
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
+import pytest
+
+from hl_observer.backtesting import agregation_tranches as AG
 from tools import conduire_labo_par_tranches as CD
 
 HEURE = 3_600_000
@@ -23,9 +28,52 @@ def _journal(tmp_path):
     return tmp_path / "reprise.jsonl"
 
 
+#: Le corpus du harnais : un vrai digest de 64 caractères hexadécimaux, comme un manifeste SAFE.
+CORPUS_DE_TEST = hashlib.sha256(b"synthetic-safe-fixture").hexdigest()
+
+
+@pytest.fixture(autouse=True)
+def _ram_saine_par_defaut(monkeypatch):
+    """Comme dans test_conduire_labo_par_tranches : sans gouverneur injecté, ``conduire`` lirait la VRAIE mémoire du
+    PC et ces tests rougiraient selon sa charge."""
+    from hl_observer.ops import budget_ram as _RAM
+
+    monkeypatch.setitem(CD.conduire.__kwdefaults__, "gouverneur",
+                        lambda **_k: {"action": _RAM.CONTINUER, "niveau": "VERT", "facteur": 1.0, "raison": "test"})
+    monkeypatch.setitem(CD.conduire.__kwdefaults__, "respirer", lambda: {})
+
+
+def _identites(workspace, plan, lignes=None):
+    """Identité déterministe d'une tranche : corpus + bornes + nombre de lignes (la CLI réelle met le SHA des octets)."""
+    corpus = CD.digest_du_corpus(Path(workspace))
+    return {
+        tuple(t): hashlib.sha256(
+            f"synthetic-test:{corpus}:{tuple(t)}:{int(lignes(tuple(t))) if lignes else 0}".encode()
+        ).hexdigest()
+        for t in plan
+    }
+
+
+def _cd(workspace, tranches, **kw):
+    """10/12/2026 : la conduite ne lance plus une tranche sans identité EXACTE de ses données (manifeste SAFE et
+    empreinte des octets, règle stricte de Codex). Le harnais fournit les deux, comme la CLI réelle."""
+    if not (Path(workspace) / "SAFE_INPUT_MANIFEST.json").exists():
+        _manifeste(workspace, CORPUS_DE_TEST)
+    if "identites_donnees_par_tranche" not in kw:
+        kw["identites_donnees_par_tranche"] = _identites(
+            workspace, kw.get("plan_complet", tranches), kw.get("lignes_par_tranche"))
+    return CD.conduire(workspace, tranches, **kw)
+
+
 def _conduire(tmp_path, tranches, lancer, **kw):
-    return CD.conduire(tmp_path, tranches, lancer=lancer,
-                       journal_reprise=_journal(tmp_path), **kw)
+    return _cd(tmp_path, tranches, lancer=lancer, journal_reprise=_journal(tmp_path), **kw)
+
+
+def _recu(tranche, identite):
+    """Un reçu tel que la conduite l'écrit : schéma, bornes et identité des données."""
+    recu, erreur = AG.preparer_rapport({"status": "MORE_DATA"}, tranche, tranche_data_identity=identite)
+    assert erreur is None, erreur
+    return recu
 
 
 # ───────────────────────── l'empreinte d'un découpage ─────────────────────────
@@ -64,12 +112,16 @@ def test_une_tranche_deja_faite_n_est_PAS_relancee(tmp_path):
 
 def test_une_conduite_INTERROMPUE_reprend_ou_elle_s_est_arretee(tmp_path):
     """Le cas réel : la troisième tranche meurt, on relance, seules les manquantes repartent."""
+    # 10/12/2026 : un agrégat n'est exploitable que si chaque tranche DÉCLARE ses journées UTC couvertes
+    # (sinon COUVERTURE_JOURNEES_INCOMPLETE) et si la mesure essentielle (PnL net) est sommée (sinon
+    # MESURES_ESSENTIELLES_INCOMPLETES). T1..T3 tombent toutes le 1970-01-01.
     def premier_essai(_w, tranche):
         if tranche == T3:
             raise MemoryError("arrêté pour mémoire")
-        return {"status": "MORE_DATA"}
+        return {"status": "MORE_DATA", "net_pnl_usd": 1.0, "candidates_tested": 1,
+                "signal_coverage": {"utc_days": ["1970-01-01"]}}
 
-    avant = _conduire(tmp_path, [T1, T2, T3], premier_essai)
+    avant = _conduire(tmp_path, [T1, T2, T3], premier_essai, additifs=("net_pnl_usd",))
     assert len(avant["rapports"]) == 2 and avant["incidents"][0]["erreur"] == "MemoryError"
     assert avant["agregat"]["exploitable"] is False
 
@@ -77,19 +129,25 @@ def test_une_conduite_INTERROMPUE_reprend_ou_elle_s_est_arretee(tmp_path):
 
     def second_essai(_w, tranche):
         relances.append(tranche)
-        return {"status": "MORE_DATA"}
+        return {"status": "MORE_DATA", "net_pnl_usd": 1.0, "candidates_tested": 1,
+                "signal_coverage": {"utc_days": ["1970-01-01"]}}
 
-    apres = _conduire(tmp_path, [T1, T2, T3], second_essai)
+    apres = _conduire(tmp_path, [T1, T2, T3], second_essai, additifs=("net_pnl_usd",))
     assert relances == [T3], "seule la tranche manquante est refaite"
     assert apres["tranches_reprises"] == 2 and len(apres["rapports"]) == 3
     assert apres["agregat"]["exploitable"] is True
+    assert apres["agregat"]["totaux"]["net_pnl_usd"]["total"] == 3.0, "deux reçus repris + une tranche refaite"
 
 
 def test_un_rapport_repris_est_MARQUE_comme_tel(tmp_path):
-    _conduire(tmp_path, [T1], lambda _w, _t: {"status": "MORE_DATA"})
+    """10/12/2026 (Codex) : le reçu repris est rendu TEL QU'IL A ÉTÉ ÉCRIT, sans champ ajouté ; la reprise se voit au
+    compteur publié et à l'identité des données revérifiée."""
+    premier = _conduire(tmp_path, [T1], lambda _w, _t: {"status": "MORE_DATA"})
     repris = _conduire(tmp_path, [T1], lambda _w, _t: {"status": "PROVEN"})
-    assert repris["rapports"][0]["repris_du_journal"] is True
+    assert repris["tranches_reprises"] == 1
     assert repris["rapports"][0]["status"] == "MORE_DATA", "c'est bien l'ancien rapport"
+    assert repris["rapports"][0] == premier["rapports"][0], "le reçu n'est ni réécrit ni complété"
+    assert repris["rapports"][0]["tranche_data_identity"] == _identites(tmp_path, [T1])[T1]
 
 
 def test_une_tranche_en_ECHEC_n_est_pas_notee_au_journal(tmp_path):
@@ -104,11 +162,14 @@ def test_une_tranche_en_ECHEC_n_est_pas_notee_au_journal(tmp_path):
 # ───────────────────────── ce que la reprise REFUSE ─────────────────────────
 
 def test_un_journal_d_un_AUTRE_decoupage_est_IGNORE(tmp_path):
-    """Les bornes viennent de la densité du ruban : si le ruban change, le découpage change."""
-    _conduire(tmp_path, [T1, T2], lambda _w, _t: {"status": "MORE_DATA"})
+    """Les bornes viennent de la densité du ruban : si le ruban change, le découpage change, et les données de
+    chaque tranche avec lui (10/12/2026 : l'identité d'une tranche est celle de ses données, pas du découpage)."""
+    _conduire(tmp_path, [T1, T2], lambda _w, _t: {"status": "MORE_DATA"},
+              lignes_par_tranche={T1: 300, T2: 300}.get)
     appels = []
-    autre = CD.conduire(tmp_path, [T1, T3], journal_reprise=_journal(tmp_path),
-                        lancer=lambda _w, t: appels.append(t) or {"status": "MORE_DATA"})
+    autre = _cd(tmp_path, [T1, T3], journal_reprise=_journal(tmp_path),
+                lancer=lambda _w, t: appels.append(t) or {"status": "MORE_DATA"},
+                lignes_par_tranche={T1: 280, T3: 300}.get)
     assert appels == [T1, T3], "aucune tranche reprise : le découpage n'est pas le même"
     assert autre["tranches_reprises"] == 0
 
@@ -116,10 +177,10 @@ def test_un_journal_d_un_AUTRE_decoupage_est_IGNORE(tmp_path):
 def test_une_ligne_TRONQUEE_est_comptee_et_sautee_jamais_devinee(tmp_path):
     """Une interruption peut couper la dernière ligne en deux."""
     chemin = _journal(tmp_path)
-    identite = CD.identite_de_tranche(T1, 10)
+    identite = hashlib.sha256(b"T1-10").hexdigest()
     with open(chemin, "w", encoding="utf-8", newline="") as flux:
         flux.write(json.dumps({"empreinte": identite, "tranche": list(T1),
-                               "rapport": {"status": "MORE_DATA"}}) + "\n")
+                               "rapport": _recu(T1, identite)}) + "\n")
         flux.write('{"empreinte": "' + identite + '", "tranche": [3600')   # coupée
     lu = CD.lire_le_journal(chemin, {T1: identite})
     assert len(lu["rapports"]) == 1 and lu["lignes_illisibles"] == 1
@@ -127,7 +188,7 @@ def test_une_ligne_TRONQUEE_est_comptee_et_sautee_jamais_devinee(tmp_path):
 
 def test_un_rapport_NON_LISIBLE_dans_le_journal_est_refuse(tmp_path):
     chemin = _journal(tmp_path)
-    identite = CD.identite_de_tranche(T1, 10)
+    identite = hashlib.sha256(b"T1-10").hexdigest()
     with open(chemin, "w", encoding="utf-8", newline="") as flux:
         flux.write(json.dumps({"empreinte": identite, "tranche": list(T1),
                                "rapport": "tout va bien"}) + "\n")
@@ -144,8 +205,8 @@ def test_un_journal_ABSENT_n_est_pas_une_erreur(tmp_path):
 def test_SANS_journal_la_conduite_fonctionne_comme_avant(tmp_path):
     """La non-régression : la reprise est une option, pas une obligation."""
     appels = []
-    resultat = CD.conduire(tmp_path, [T1],
-                           lancer=lambda _w, t: appels.append(t) or {"status": "MORE_DATA"})
+    resultat = _cd(tmp_path, [T1],
+                   lancer=lambda _w, t: appels.append(t) or {"status": "MORE_DATA"})
     assert appels == [T1] and resultat["tranches_reprises"] == 0
     assert not (tmp_path / "reprise.jsonl").exists()
 
@@ -153,7 +214,8 @@ def test_SANS_journal_la_conduite_fonctionne_comme_avant(tmp_path):
 def test_l_empreinte_du_decoupage_est_PUBLIEE(tmp_path):
     """Pour qu'on puisse vérifier à quoi un journal appartient sans le relire ligne à ligne."""
     resultat = _conduire(tmp_path, [T1, T2], lambda _w, _t: {"status": "MORE_DATA"})
-    assert resultat["empreinte_du_decoupage"] == CD.empreinte_du_decoupage([T1, T2])
+    assert resultat["empreinte_du_decoupage"] == CD.empreinte_du_decoupage(
+        [T1, T2], corpus=CD.digest_du_corpus(tmp_path))
 
 
 def test_les_lignes_d_un_autre_decoupage_sont_COMPTEES(tmp_path):
@@ -162,7 +224,7 @@ def test_les_lignes_d_un_autre_decoupage_sont_COMPTEES(tmp_path):
     with open(chemin, "w", encoding="utf-8", newline="") as flux:
         flux.write(json.dumps({"empreinte": "autre", "tranche": list(T1),
                                "rapport": {"status": "MORE_DATA"}}) + "\n")
-    lu = CD.lire_le_journal(chemin, {T1: CD.identite_de_tranche(T1, 10)})
+    lu = CD.lire_le_journal(chemin, {T1: hashlib.sha256(b"T1-10").hexdigest()})
     assert lu["rapports"] == {} and lu["autre_decoupage"] == 1
 # ───────── l'empreinte couvre AUSSI le corpus, pas seulement les bornes ─────────
 # Les bornes viennent de la densité du ruban, donc un ruban différent donne presque toujours un
@@ -252,14 +314,14 @@ def test_une_nouvelle_collecte_ne_fait_PAS_refaire_les_tranches_deja_calculees(t
         return {"status": "MORE_DATA"}
 
     # première conduite : deux tranches
-    CD.conduire(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
-                lignes_par_tranche=lignes.get)
+    _cd(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
+        lignes_par_tranche=lignes.get)
     assert faits == [T1, T2]
 
     # la collecte a avancé : une tranche de plus, les deux premières inchangées
     faits.clear()
-    resultat = CD.conduire(tmp_path, [T1, T2, T3], lancer=lancer,
-                           journal_reprise=_journal(tmp_path), lignes_par_tranche=lignes.get)
+    resultat = _cd(tmp_path, [T1, T2, T3], lancer=lancer,
+                   journal_reprise=_journal(tmp_path), lignes_par_tranche=lignes.get)
     assert faits == [T3], "seule la nouvelle tranche est calculée"
     assert resultat["tranches_reprises"] == 2
     assert len(resultat["rapports"]) == 3
@@ -273,57 +335,62 @@ def test_une_tranche_dont_les_DONNEES_ont_change_est_refaite(tmp_path):
         faits.append(tranche)
         return {"status": "MORE_DATA"}
 
-    CD.conduire(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
-                lignes_par_tranche={T1: 300, T2: 300}.get)
+    _cd(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
+        lignes_par_tranche={T1: 300, T2: 300}.get)
     faits.clear()
     # T1 a reçu des fills de plus (rattrapage, re-matérialisation) : son identité change
-    resultat = CD.conduire(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
-                           lignes_par_tranche={T1: 450, T2: 300}.get)
+    resultat = _cd(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path),
+                   lignes_par_tranche={T1: 450, T2: 300}.get)
     assert faits == [T1], "T1 est refaite, T2 est reprise"
     assert resultat["tranches_reprises"] == 1
 
 
 def test_l_identite_d_une_tranche_ne_depend_PAS_de_ses_voisines():
-    """C'est ce qui rend la reprise stable quand le découpage s'allonge."""
-    a = CD.identite_de_tranche(T1, 300)
-    b = CD.identite_de_tranche(T1, 300)
-    assert a == b
-    assert CD.identite_de_tranche(T1, 301) != a, "le nombre de lignes compte"
-    assert CD.identite_de_tranche(T2, 300) != a, "les bornes comptent"
+    """C'est ce qui rend la reprise stable quand le découpage s'allonge. 10/12/2026 : l'identité est désormais
+    EXACTE (corpus + bornes + nombre de lignes + empreinte des octets de chaque heure)."""
+    densite = {HEURE: 300, 2 * HEURE: 300}
+    octets = {HEURE: "a" * 64, 2 * HEURE: "b" * 64}
+
+    def identite(tranches, *, d=densite, o=octets, corpus=CORPUS_DE_TEST):
+        return CD.identites_exactes_par_tranche(tranches, densite=d, empreintes_par_seau=o, corpus=corpus)
+
+    seule, avec = identite([T1]), identite([T1, T2])
+    assert seule[T1] == avec[T1] and len(seule[T1]) == 64
+    assert identite([T1], d={**densite, HEURE: 301})[T1] != seule[T1], "le nombre de lignes compte"
+    assert identite([T1], o={**octets, HEURE: "d" * 64})[T1] != seule[T1], "le contenu compte, à nombre égal"
+    assert avec[T2] != seule[T1], "les bornes comptent"
+    assert identite([T1], corpus="e" * 64)[T1] != seule[T1], "le corpus compte"
+    assert identite([T1], corpus=CD.CORPUS_INCONNU)[T1] == "", "sans corpus, pas d'identité"
 
 
-def test_SANS_compteur_de_lignes_on_retombe_sur_le_decoupage_entier(tmp_path):
-    """Plus prudent, mais sans reprise au-delà d'une nouvelle collecte : le dire plutôt que deviner."""
+def test_SANS_identite_de_donnees_AUCUNE_tranche_n_est_lancee(tmp_path):
+    """10/12/2026 (règle stricte, Codex) : avant, sans compteur de lignes, on retombait sur le découpage entier.
+    Désormais une tranche sans identité exacte de ses données n'est PAS lancée : incident nommé, jamais un zéro,
+    rien au journal."""
+    _manifeste(tmp_path, CORPUS_DE_TEST)
     faits = []
-
-    def lancer(_w, tranche):
-        faits.append(tranche)
-        return {"status": "MORE_DATA"}
-
-    CD.conduire(tmp_path, [T1, T2], lancer=lancer, journal_reprise=_journal(tmp_path))
-    faits.clear()
-    CD.conduire(tmp_path, [T1, T2, T3], lancer=lancer, journal_reprise=_journal(tmp_path))
-    assert faits == [T1, T2, T3], "le découpage a changé : tout est refait, faute d'identité stable"
+    resultat = CD.conduire(tmp_path, [T1, T2], journal_reprise=_journal(tmp_path),
+                           lancer=lambda _w, t: faits.append(t) or {"status": "MORE_DATA"})
+    assert faits == []
+    assert [i["erreur"] for i in resultat["incidents"]] == ["IDENTITE_DONNEES_ABSENTE"] * 2
+    assert resultat["agregat"]["exploitable"] is False
+    assert not _journal(tmp_path).exists() or _journal(tmp_path).read_text(encoding="utf-8") == ""
 
 
-def test_le_journal_PUBLIE_le_corpus_sans_s_en_servir_pour_comparer(tmp_path):
-    """Une reprise qui traverse deux corpus reste acceptée, mais elle doit se VOIR."""
-    import json as _json
-
-    (tmp_path / "SAFE_INPUT_MANIFEST.json").write_text(
-        _json.dumps({"selection_digest": "a" * 64}), encoding="utf-8")
-    CD.conduire(tmp_path, [T1], lancer=lambda _w, _t: {"status": "MORE_DATA"},
-                journal_reprise=_journal(tmp_path), lignes_par_tranche={T1: 300}.get)
-    ligne = _json.loads(_journal(tmp_path).read_text(encoding="utf-8").splitlines()[0])
+def test_le_journal_PUBLIE_le_corpus_et_ne_reprend_JAMAIS_un_autre_corpus(tmp_path):
+    """10/12/2026 : avant, une reprise traversant deux corpus était acceptée si la tranche gardait son nombre de
+    lignes. Règle stricte (Codex) : le corpus attendu est comparé ; même avec des données identiques octet pour
+    octet, un autre corpus fait refaire la tranche. Le corpus reste publié dans chaque ligne du journal."""
+    identites = {T1: hashlib.sha256(b"memes-octets").hexdigest()}
+    _manifeste(tmp_path, "a" * 64)
+    _cd(tmp_path, [T1], lancer=lambda _w, _t: {"status": "MORE_DATA"},
+        journal_reprise=_journal(tmp_path), identites_donnees_par_tranche=identites)
+    ligne = json.loads(_journal(tmp_path).read_text(encoding="utf-8").splitlines()[0])
     assert ligne["corpus"] == "a" * 64
 
-    # corpus remplacé : la tranche est quand même reprise, car ses données n'ont pas changé
-    (tmp_path / "SAFE_INPUT_MANIFEST.json").write_text(
-        _json.dumps({"selection_digest": "b" * 64}), encoding="utf-8")
+    _manifeste(tmp_path, "b" * 64)            # corpus remplacé, données de la tranche inchangées
     faits = []
-    resultat = CD.conduire(tmp_path, [T1],
-                           lancer=lambda _w, t: faits.append(t) or {"status": "MORE_DATA"},
-                           journal_reprise=_journal(tmp_path), lignes_par_tranche={T1: 300}.get)
-    assert faits == [] and resultat["tranches_reprises"] == 1
+    resultat = _cd(tmp_path, [T1], lancer=lambda _w, t: faits.append(t) or {"status": "MORE_DATA"},
+                   journal_reprise=_journal(tmp_path), identites_donnees_par_tranche=identites)
+    assert faits == [T1] and resultat["tranches_reprises"] == 0
     assert resultat["digest_du_corpus"] == "b" * 64, "le corpus courant reste publié"
-

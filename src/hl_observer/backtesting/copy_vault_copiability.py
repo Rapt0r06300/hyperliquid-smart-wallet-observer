@@ -56,7 +56,9 @@ from hl_observer.backtesting.copy_vault_copiability_entrees import (  # noqa: F4
     build_mid_panel,
     build_print_panel,
     detect_sybil_clusters,
+    fenetre_utile_du_funding,
     fills_frame_from_rows,
+    funding_utile,
     parse_fill_row,
     prepare_fills,
 )
@@ -642,6 +644,8 @@ __all__ = [
     "build_funding_rates",
     "build_mid_panel",
     "build_print_panel",
+    "fenetre_utile_du_funding",
+    "funding_utile",
     "classify_units",
     "collection_needs",
     "decay_curves",

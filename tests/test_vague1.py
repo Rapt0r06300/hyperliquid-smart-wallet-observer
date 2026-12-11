@@ -85,6 +85,7 @@ def _fill(
     *,
     coin="BTC",
     regime=None,
+    preuves_causales=False,
 ):
     row = {
         "adresse": adresse,
@@ -96,6 +97,12 @@ def _fill(
     }
     if regime is not None:
         row["regime"] = regime
+    if preuves_causales:
+        # 10/12/2026 : une garde exige désormais ces preuves (contrat durci par Codex) ; sans elles, le wallet
+        # reste une simple observation (`gardes_observation`), jamais dans la whitelist de production.
+        row.update(causal_reference_proven=True, mark_at_fill_causal=True, event_identity_available=True,
+                   reception_timestamp_available=True, executable_reference=True,
+                   scope="CAUSAL_EXECUTABLE_FORWARD")
     return row
 
 
@@ -116,6 +123,7 @@ def test_whitelist_garde_le_predicteur_robuste_et_rejette_le_contrarien(tmp_path
             15.0,
             base + i * jour_ms,
             regime="TREND" if i % 2 == 0 else "RANGE",
+            preuves_causales=True,
         )
         for i in range(40)
     ]
@@ -125,6 +133,7 @@ def test_whitelist_garde_le_predicteur_robuste_et_rejette_le_contrarien(tmp_path
             -6.0,
             base + i * jour_ms,
             regime="TREND" if i % 2 == 0 else "RANGE",
+            preuves_causales=True,
         )
         for i in range(40)
     ]
@@ -138,13 +147,21 @@ def test_whitelist_garde_le_predicteur_robuste_et_rejette_le_contrarien(tmp_path
     assert detail["lcb_net_bps"] > 0
     assert detail["concentration"] <= 0.35
     assert r["rejetes"] == 1
+    # Mêmes fills SANS preuves causales : candidat robuste observé, mais jamais garde (deny-by-default).
+    sans_preuves = [{k: v for k, v in f.items() if k not in (
+        "causal_reference_proven", "mark_at_fill_causal", "event_identity_available",
+        "reception_timestamp_available", "executable_reference", "scope")} for f in bons + mauvais]
+    r2 = m.construire_whitelist(tmp_path, fills=sans_preuves)
+    assert r2["gardes"] == []
+    assert [g["adresse"] for g in r2["gardes_observation"]] == ["0xBON"]
 
 
 def test_whitelist_VIDE_verrouille_deny_by_default(tmp_path):
     m = _outil("ecrire_copy_whitelist")
     chemin = m.ecrire(tmp_path, fills=[])
     d = json.loads(chemin.read_text(encoding="utf-8"))
-    assert d["gardes"] == [] and "verrouille" in d["regle"]
+    # 10/12/2026 : la règle dit maintenant « copy restreint (deny-by-default) » (texte de Codex).
+    assert d["gardes"] == [] and "deny-by-default" in d["regle"]
 
 
 def test_whitelist_historique_trop_court_NON_garde(tmp_path):

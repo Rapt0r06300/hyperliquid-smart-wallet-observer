@@ -20,6 +20,7 @@ Ce que ces tests protègent :
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -255,6 +256,55 @@ def test_le_carnet_de_sortie_d_un_horizon_long_est_garde(tmp_path: Path, monkeyp
     assert len(horodatages) < len(lignes), "il borne bien la memoire"
 
 
+def test_le_budget_par_ancre_garde_la_sortie_apres_une_entree_retardee(tmp_path: Path) -> None:
+    """Le budget doit préserver le carnet correspondant à l'entrée réellement retardée.
+
+    Un seul ancrage de sortie nominal fait concourir le carnet à +1 ms et le carnet à
+    ``MAX_TARGET_LAG_MS``. Le premier est toujours plus proche de l'ancrage nominal, même si le
+    second est celui que le replay consulte après son entrée retardée.
+    """
+    from hl_observer.backtesting import copy_vault_executable as cv
+    from hl_observer.backtesting.copy_vault_local_lab import _PARAMETER_DOMAINS
+
+    signal = 100_000_000
+    horizon = max(dict(_PARAMETER_DOMAINS)["horizon_ms"])
+    sortie_nominale = signal + int(cv.COPY_DELAY_MS) + int(horizon)
+    sortie_apres_entree_retardee = sortie_nominale + int(cv.MAX_TARGET_LAG_MS)
+    lignes = [
+        {"coin": "BTC", "exchange_ts_ms": sortie_nominale + 1,
+         "ts_ms": sortie_nominale + 1, **_cotation()},
+        {"coin": "BTC", "exchange_ts_ms": sortie_apres_entree_retardee,
+         "ts_ms": sortie_apres_entree_retardee, **_cotation()},
+    ]
+    shard_path = tmp_path / "runtime/coffre_certifie/shards/d61.jsonl"
+    shard_path.parent.mkdir(parents=True, exist_ok=True)
+    contenu = "".join(json.dumps(row, sort_keys=True) + "\n" for row in lignes).encode()
+    shard_path.write_bytes(contenu)
+    _index(tmp_path, [{
+        "famille": "book_l2",
+        "shard": "runtime/coffre_certifie/shards/d61.jsonl",
+        "sha256": hashlib.sha256(contenu).hexdigest(),
+        "ts_min_ms": min(row["ts_ms"] for row in lignes),
+        "ts_max_ms": max(row["ts_ms"] for row in lignes),
+        "coins": ["BTC"],
+        "octets": len(contenu),
+    }])
+
+    gardes, audit = deux_phases.carnets_du_coffre(
+        tmp_path,
+        coins=["BTC"],
+        debut_ms=signal,
+        fin_ms=signal,
+        familles=("book_l2",),
+        instants_par_coin={"BTC": [signal]},
+    )
+
+    horodatages = [row["ts_ms"] for row in gardes["BTC"]]
+    assert sortie_apres_entree_retardee in horodatages
+    assert sortie_nominale + 1 in horodatages
+    assert audit["non_explique"] == 0
+
+
 def test_les_connexions_concurrentes_ne_sont_pas_melangees() -> None:
     """DEFAUT MESURE LE 19/11/2026 : 95 % des refus venaient d'un melange d'observateurs.
 
@@ -283,7 +333,8 @@ def test_les_connexions_concurrentes_ne_sont_pas_melangees() -> None:
 
 
 def test_les_ancres_couvrent_les_trois_instants_du_replay() -> None:
-    """Reference, entree, et UNE sortie par horizon explore : rien de plus, rien de moins."""
+    """Reference, entree et sorties nominale/retardee pour chaque horizon explore."""
+    from hl_observer.backtesting import copy_vault_executable as cv
     from hl_observer.backtesting.copy_vault_local_lab import _PARAMETER_DOMAINS
 
     horizons = tuple(dict(_PARAMETER_DOMAINS)["horizon_ms"])
@@ -291,16 +342,19 @@ def test_les_ancres_couvrent_les_trois_instants_du_replay() -> None:
     ancres = deux_phases.ancres_utiles(
         [signal], delai_ms=delai, horizons_ms=horizons, pas_ms=pas)
 
-    for cible, nom in [(signal, "reference"), (signal + delai, "entree")] + [
-        (signal + delai + h, f"sortie a {h} ms") for h in horizons
-    ]:
+    sorties = [
+        (signal + delai + h, f"sortie nominale a {h} ms") for h in horizons
+    ] + [
+        (signal + delai + int(cv.MAX_TARGET_LAG_MS) + h, f"sortie retardee a {h} ms")
+        for h in horizons
+    ]
+    for cible, nom in [(signal, "reference"), (signal + delai, "entree")] + sorties:
         assert any(0 <= cible - a <= pas for a in ancres), f"aucune ancre pour la {nom}"
     # DEUX REGIMES, ET C'EST VOULU. La reference et l'entree sont EXACTES : ce sont elles qui
     # decident de l'episode, et une ancre arrondie vers le bas les laissait deriver d'un pas --
     # assez pour faire refuser 418 candidats sur 418 en VALIDATION. Les sorties, elles, se
-    # quantifient : leur cible depend de l'horizon cherche ET de l'instant d'entree reel, donc
-    # elle est deja approximative. C'est ce qui empeche le budget de croitre avec le nombre de
-    # signaux voisins.
+    # quantifient : chacune garde ses deux bornes d'entree admissibles. C'est ce qui evite de
+    # sacrifier la sortie effective tout en empechant le budget de croitre avec les signaux voisins.
     seul = deux_phases.ancres_utiles([signal], delai_ms=delai, horizons_ms=horizons, pas_ms=pas)
     paire = deux_phases.ancres_utiles(
         [signal, signal + 1], delai_ms=delai, horizons_ms=horizons, pas_ms=pas)

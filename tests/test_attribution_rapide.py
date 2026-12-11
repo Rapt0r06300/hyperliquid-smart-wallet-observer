@@ -19,7 +19,7 @@ for _p in (RACINE / "src", RACINE / "tests"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from _reference_attribution_copiabilite import attribute_pnl_reference  # noqa: E402
+from _reference_attribution_copiabilite_rebalances import attribute_pnl_reference  # noqa: E402
 from hl_observer.backtesting.copy_vault_copiability_entrees import CopiabilityConfig, PricePanel  # noqa: E402
 from hl_observer.backtesting.copy_vault_copiability_mesures import attribute_pnl  # noqa: E402
 
@@ -94,12 +94,10 @@ NOUVEAUX_CHAMPS_FUNDING = ("funding_measured_k", "funding_coverage_k", "partial_
 
 
 def _egaux_attribution(rapide, origine):
-    """Egalite AU BIT avec la reference figee, sous la regle funding du 26/11/2026.
+    """Egalite AU BIT avec l'oracle lent après les règles d'exécution D157/D158.
 
-    La reference est la copie d'origine (avant l'acceleration du 24/11). Depuis, ``net_k*_usd`` ne vaut plus le net
-    calcule que si le funding est mesure sur au moins ``MIN_FUNDING_COVERAGE`` de l'exposition (sinon ``None``), et
-    trois champs funding s'ajoutent. Tout le reste doit rester identique au bit : chaque champ d'origine, le tableau
-    journalier, et ``partial_net_excluding_unmeasured_funding`` doit valoir l'ANCIEN net, au bit.
+    L'oracle indépendant applique l'ouverture depuis un état initial à plat et refuse les
+    rééquilibrages sans mark frais. ``net_k*_usd`` reste conditionné à la couverture du funding.
     """
     from hl_observer.backtesting import copy_vault_copiability_mesures as mesures
 

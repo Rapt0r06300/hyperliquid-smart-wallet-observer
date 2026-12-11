@@ -26,6 +26,10 @@ tranche, et une campagne sans tranche garde exactement l'ancien chemin.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
+from typing import Any
+
+from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD, PAPER_LEVERAGE
 
 #: Ce qui sépare le digest de la tranche dans un nom de dossier. Choisi parce qu'un digest
 #: hexadécimal ne peut pas le contenir : la coupure est donc sans ambiguïté.
@@ -105,7 +109,45 @@ def est_tranchee(nom: str) -> bool:
     return SEPARATEUR in nom
 
 
+# 10/12/2026 : sorti tel quel de `copy_vault_local_lab` (taille du fichier) ; ce labo le ré-exporte sous
+# son ancien nom `_campaign_comparison_contract`. Même identité : la comparaison TRAIN est liée à SA campagne.
+def campaign_comparison_contract(
+    *,
+    selection_digest: str,
+    source_catalog_sha256: str,
+    source_asset_inventory_sha256: str,
+    baseline_freeze_sha256: str | None,
+    engine_source_sha256: str,
+    bounds: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Immutable identity for TRAIN comparisons; absent evidence stays explicitly unbound."""
+    digests = (
+        selection_digest, source_catalog_sha256, source_asset_inventory_sha256,
+        baseline_freeze_sha256, engine_source_sha256,
+    )
+    if any(
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(char not in "0123456789abcdef" for char in value)
+        for value in digests
+    ):
+        return None
+    return {
+        "schema": "alina.copy_vault_baseline_comparison.v1",
+        "family": "copy_vault",
+        "selection_digest": selection_digest,
+        "source_catalog_sha256": source_catalog_sha256,
+        "source_asset_inventory_sha256": source_asset_inventory_sha256,
+        "baseline_freeze_sha256": baseline_freeze_sha256,
+        "temporal_windows": dict(bounds),
+        # This source closure includes replay, fills, fees, spread, depth and funding logic.
+        "engine_cost_execution_closure_sha256": engine_source_sha256,
+        "paper_capital_usd": PAPER_EQUITY_USD,  # = PAPER_CAPITAL_USD du labo local
+        "paper_leverage": PAPER_LEVERAGE,
+    }
+
+
 __all__ = [
     "SEPARATEUR", "nom_de_campagne", "digest_de_campagne", "est_tranchee",
-    "empreinte_de_tranche", "tranche_valide",
+    "empreinte_de_tranche", "tranche_valide", "campaign_comparison_contract",
 ]

@@ -152,26 +152,35 @@ def test_le_certificateur_ANNONCE_le_plan_apres_un_scellement_reussi():
     # 2/12/2026 : depuis la fusion du rattrapage (1/12) la branche de succès contient un « ) else ( » INTÉRIEUR (le
     # message du rattrapage) ; chercher le premier « ) else ( » venu coupait la branche avant le plan. La branche de
     # succès va jusqu'au « ) else ( » de DÉBUT DE LIGNE, celui qui lui répond.
+    # 9/12/2026 (D37/D38, d3c21900 puis 5edd984e) : le plan a son PROPRE bloc, gardé par un scellement ET un catalogue
+    # réussis (une passe partielle de rattrapage ne l'empêche plus : elle reste signalée) ; le bloc se ferme sur le « ) »
+    # de début de ligne.
     lignes = texte.splitlines()
-    debut = next(i for i, x in enumerate(lignes) if x.startswith('if "%RC%"=="0" ('))
-    fin = next(i for i, x in enumerate(lignes) if i > debut and x.startswith(") else ("))
+    # 10/12/2026 : la garde peut exiger d'autres étapes réussies (Codex y a ajouté les dérivés du labo, code 35) ;
+    # on exige son début (scellement + catalogue) et qu'elle ouvre le bloc.
+    garde = 'if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0"'
+    debut = next(i for i, x in enumerate(lignes) if x.startswith(garde) and x.rstrip().endswith("("))
+    fin = next(i for i, x in enumerate(lignes) if i > debut and x == ")")
     succes = " ".join(lignes[debut:fin])
     assert "conduire_labo_par_tranches.py" in succes, (
         "le plan ne doit s'annoncer qu'après un scellement réussi")
-    assert "conduire_labo_par_tranches.py" not in " ".join(lignes[fin:]), "jamais dans la branche d'échec ni après"
+    assert "conduire_labo_par_tranches.py" not in " ".join(lignes[:debut] + lignes[fin:]), "jamais hors de ce bloc"
 
 
 def test_le_plan_ne_fait_JAMAIS_echouer_la_certification():
     """Un coffre correctement scellé ne doit pas être déclaré en échec parce qu'un affichage a
-    manqué. Le code réel du plan doit être journalisé sans devenir celui du certificateur."""
+    manqué. Le code réel du plan doit être journalisé sans devenir celui du certificateur.
+
+    9/12/2026 (D37/D38) : un plan non valide rend le statut global INCOMPLET (34 : pas de rejeu sans plan frais,
+    test_certification_replay_handoff_contract) ; le scellement reste valide et rien ne coupe la passe."""
     import pathlib
 
     lanceur = pathlib.Path(__file__).resolve().parents[1] / "Certificateur Coffre Fort.cmd"
     texte = lanceur.read_text(encoding="utf-8")
     debut = texte.index("PLAN DU PROCHAIN REJEU DU LABO")
-    bloc = texte[debut:texte.index(") else (", debut)]
+    bloc = texte[debut:texte.index("\n)\n", debut)]
     assert 'set "RC_PLAN=!ERRORLEVEL!"' in bloc, "le code est lu après le plan, pendant l'exécution"
-    assert 'if not "!RC_PLAN!"=="0" echo' in bloc, "l'échec du plan est signalé, pas propagé"
+    assert 'if not "!RC_PLAN!"=="0" (' in bloc and "[INCOMPLET]" in bloc, "l'échec du plan est signalé"
     assert 'RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"' in bloc
     assert "exit /b" not in bloc, "aucune sortie ne doit couper la certification"
     assert "%ERRORLEVEL%" not in bloc, (

@@ -18,6 +18,7 @@ et ``champion_drift_receipt`` (moyenne de suivi contre la moyenne qui a fait gel
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -40,11 +41,78 @@ PH_DELTA_ECARTS = 0.25          # marge toleree, en ecarts-types de reference
 PH_LAMBDA_ECARTS = 5.0          # seuil d'alarme, en ecarts-types de reference
 
 
+def _empreinte_configuration(config: D.DecouverteConfig) -> tuple[dict[str, Any], str]:
+    """Retourne la configuration canonique du gel et son identité stable."""
+    valeurs = config.as_dict()
+    contenu = json.dumps(valeurs, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return valeurs, hashlib.sha256(contenu.encode("utf-8")).hexdigest()
+
+
+def _configuration_gel(challenger: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """Vérifie que la configuration archivée est présente et correspond à son empreinte."""
+    valeurs = challenger.get("configuration_gel")
+    empreinte = challenger.get("configuration_gel_sha256")
+    if not isinstance(valeurs, Mapping) or not isinstance(empreinte, str):
+        return None, "CONFIGURATION_NON_VERIFIEE"
+    try:
+        contenu = json.dumps(valeurs, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        return None, "CONFIGURATION_GEL_CORROMPUE"
+    calculee = hashlib.sha256(contenu.encode("utf-8")).hexdigest()
+    if calculee != empreinte:
+        return None, "CONFIGURATION_GEL_CORROMPUE"
+    return empreinte, None
+
+
+def _empreinte_contrat_gel(contrat: Mapping[str, Any]) -> str:
+    contenu = json.dumps(contrat, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
+
+
+def _contrat_gel(challenger: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    contrat = challenger.get("identite_gel")
+    empreinte = challenger.get("identite_gel_sha256")
+    if not isinstance(contrat, Mapping) or not isinstance(empreinte, str):
+        return None, "IDENTITE_GEL_NON_VERIFIEE"
+    try:
+        calculee = _empreinte_contrat_gel(contrat)
+    except (TypeError, ValueError):
+        return None, "IDENTITE_GEL_CORROMPUE"
+    references_coherentes = (
+        contrat.get("reference_moyenne_bps") == _mesure_finie_ou_inconnue(challenger.get("reference_moyenne_bps"))
+        and contrat.get("reference_ecart_bps") == _mesure_finie_ou_inconnue(challenger.get("reference_ecart_bps"))
+        and contrat.get("dsr_au_gel") == _mesure_finie_ou_inconnue(challenger.get("dsr_au_gel"))
+    )
+    champs_coherents = (
+        contrat.get("id_cellule") == challenger.get("id_cellule")
+        and contrat.get("campagne") == challenger.get("campagne")
+        and contrat.get("methode_version") == challenger.get("methode_version")
+        and contrat.get("palier") == challenger.get("palier")
+        and contrat.get("sources") == challenger.get("sources")
+        and contrat.get("configuration_sha256") == challenger.get("configuration_gel_sha256")
+        and references_coherentes
+    )
+    if calculee != empreinte or not champs_coherents:
+        return None, "IDENTITE_GEL_CORROMPUE"
+    return empreinte, None
+
+
+def _mesure_finie_ou_inconnue(valeur: Any) -> float | None:
+    if valeur is None or isinstance(valeur, bool):
+        return None
+    try:
+        nombre = float(valeur)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return nombre if math.isfinite(nombre) else None
+
+
 def etat_initial() -> dict[str, Any]:
     return {
         "schema": SCHEMA,
         "champion": AUCUN_TRADE,
         "research_leader": None,
+        "research_leader_historique": [],
         "pile_champions": [],
         "challengers": {},
         "journal": [],
@@ -60,8 +128,11 @@ def _normaliser_etat(etat: Mapping[str, Any], *, ts_ms: int) -> tuple[dict[str, 
         raise ValueError("invalid Copy-Vault challenger state")
     nouvel.setdefault("pile_champions", [])
     nouvel.setdefault("research_leader", None)
+    nouvel.setdefault("research_leader_historique", [])
     if not isinstance(nouvel["pile_champions"], list):
         raise ValueError("invalid Copy-Vault champion history")
+    if not isinstance(nouvel["research_leader_historique"], list):
+        raise ValueError("invalid Copy-Vault research leader history")
 
     events: list[dict[str, Any]] = []
     current = nouvel.get("champion", AUCUN_TRADE)
@@ -111,22 +182,57 @@ def perimer_challengers(etat: Mapping[str, Any], *, sources: str, ts_ms: int) ->
 
 def enregistrer_geles(etat: Mapping[str, Any], geles: Sequence[Mapping[str, Any]], *, gel_ms: int,
                       campagne: str, methode_version: int, palier: str = "CANDIDAT",
-                      sources: str | None = None) -> dict[str, Any]:
+                      sources: str | None = None, config: D.DecouverteConfig | None = None) -> dict[str, Any]:
     """Ajoute les nouveaux gels. Un candidat DEJA gele garde sa date d'origine (son suivi ne repart jamais de zero)."""
     nouvel, migration_events = _normaliser_etat(etat, ts_ms=gel_ms)
     nouvel["journal"].extend(migration_events)
+    config = config or D.DecouverteConfig()
+    configuration_gel, empreinte_config = _empreinte_configuration(config)
     for g in geles:
-        if g["id"] in nouvel["challengers"]:
-            continue
+        identifiant = str(g["id"])
         e = g.get("selection") or g.get("exploration") or {}
-        nouvel["challengers"][g["id"]] = {
-            "id": g["id"], "direction": g["direction"], "horizon_h": int(g["horizon_h"]),
+        contrat = {
+            "version": 1,
+            "id_cellule": str(g["id"]),
+            "campagne": str(campagne),
+            "methode_version": int(methode_version),
+            "palier": str(palier),
+            "sources": sources,
+            "configuration_sha256": empreinte_config,
+            "reference_moyenne_bps": _mesure_finie_ou_inconnue(e.get("moyenne_bps")),
+            "reference_ecart_bps": _mesure_finie_ou_inconnue(e.get("ecart_bps")),
+            "dsr_au_gel": _mesure_finie_ou_inconnue(g.get("dsr")),
+        }
+        empreinte_contrat = _empreinte_contrat_gel(contrat)
+        precedent = nouvel["challengers"].get(identifiant)
+        if isinstance(precedent, Mapping):
+            empreinte_precedente, erreur_gel = _contrat_gel(precedent)
+            if not erreur_gel and empreinte_precedente == empreinte_contrat:
+                continue
+            # Même cellule sous un autre gel = identité distincte; l'ancien reste archivé.
+            identifiant = f"{identifiant}@gel-{empreinte_contrat[:12]}"
+            precedent = nouvel["challengers"].get(identifiant)
+            if isinstance(precedent, Mapping):
+                empreinte_precedente, erreur_gel = _contrat_gel(precedent)
+                if not erreur_gel and empreinte_precedente == empreinte_contrat:
+                    continue
+                raise ValueError("frozen contract digest collision for challenger")
+        nouvel["challengers"][identifiant] = {
+            "id": identifiant, "id_cellule": str(g["id"]), "direction": g["direction"],
+            "horizon_h": int(g["horizon_h"]),
             "predicats": [list(p) for p in g["predicats"]], "gel_ms": int(gel_ms), "campagne": campagne,
             "methode_version": int(methode_version), "etat": "GELE",
             "reference_moyenne_bps": e.get("moyenne_bps"), "reference_ecart_bps": e.get("ecart_bps"),
-            "dsr_au_gel": g.get("dsr"), "palier": palier, "sources": sources}
-        nouvel["journal"].append({"ts_ms": int(gel_ms), "evenement": "GEL", "id": g["id"], "campagne": campagne,
-                                  "palier": palier})
+            "dsr_au_gel": g.get("dsr"), "palier": palier, "sources": sources,
+            "configuration_gel": dict(configuration_gel), "configuration_gel_sha256": empreinte_config,
+            "identite_gel": contrat, "identite_gel_sha256": empreinte_contrat}
+        if identifiant != g["id"]:
+            nouvel["journal"].append({"ts_ms": int(gel_ms), "evenement": "GEL_IDENTITE_DISTINCTE",
+                                      "id": identifiant, "id_cellule": g["id"],
+                                      "identite_gel_sha256": empreinte_contrat})
+        nouvel["journal"].append({"ts_ms": int(gel_ms), "evenement": "GEL", "id": identifiant, "campagne": campagne,
+                                  "palier": palier, "configuration_gel_sha256": empreinte_config,
+                                  "identite_gel_sha256": empreinte_contrat})
     return nouvel
 
 
@@ -145,26 +251,29 @@ def page_hinkley(x: Sequence[float], *, reference: float, ecart: float) -> dict[
     return {"alarme": jour_alarme is not None, "statistique": stat, "jour_alarme": jour_alarme, "seuil": lam}
 
 
-def masque_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int) -> np.ndarray:
+def masque_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int,
+                    config: D.DecouverteConfig | None = None) -> np.ndarray:
     """Décisions observées après gel; un agrégat est daté à sa disponibilité, pas à son premier fill."""
     if not len(table):
         return np.zeros(0, dtype=bool)
     h = int(challenger["horizon_h"])
-    t_decision = D.temps_disponibilite_ms(table)
+    config = config or D.DecouverteConfig()
+    t_decision = D.temps_disponibilite_ms(table, config)
     suivi = table["entree_suivi"].to_numpy(dtype=np.int64)
     sortie = table["entree"].to_numpy(dtype=np.int64) + h * D.HEURE_MS
     valeurs = table[f"net_{challenger['direction']}_{h}h"].to_numpy(dtype=float)
-    direct = D.masque_observation_directe(table)
+    direct = D.masque_observation_directe(table, config)
     return (D.masque_cellule(table, challenger) & (t_decision > int(challenger["gel_ms"])) & (suivi > 0)
             & (t_decision >= suivi)
             & (sortie <= int(now_ms)) & np.isfinite(valeurs) & direct)
 
 
-def serie_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int) -> tuple[np.ndarray, np.ndarray]:
+def serie_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int,
+                   config: D.DecouverteConfig | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Net journalier du challenger sur ses decisions de SUIVI."""
     if not len(table):
         return np.array([], dtype=np.int64), np.array([])
-    m = masque_de_suivi(table, challenger, now_ms=now_ms)
+    m = masque_de_suivi(table, challenger, now_ms=now_ms, config=config)
     valeurs = table[f"net_{challenger['direction']}_{int(challenger['horizon_h'])}h"].to_numpy(dtype=float)
     return D.serie_journaliere(valeurs, table["jour"].to_numpy(dtype=np.int64), pd.factorize(table["unit"])[0], m)
 
@@ -173,22 +282,45 @@ def evaluer(etat: Mapping[str, Any], table: pd.DataFrame, *, now_ms: int,
             config: D.DecouverteConfig | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Update research surveillance; statistical event studies never create an economic champion."""
     config = config or D.DecouverteConfig()
+    _, empreinte_configuration_evaluation = _empreinte_configuration(config)
     nouvel, evenements = _normaliser_etat(etat, ts_ms=now_ms)
+    leader_precedent = nouvel.get("research_leader")
     series: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     actifs = [c for c in nouvel["challengers"].values() if c["etat"] in ("GELE", "SUIVI", "CHAMPION")]
     for c in actifs:
-        jours, x = serie_de_suivi(table, c, now_ms=now_ms)
+        empreinte_gel, erreur_config = _configuration_gel(c)
+        identite_gel, erreur_identite = _contrat_gel(c)
+        motif = (erreur_config or erreur_identite or
+                 ("CONFIGURATION_DIFFERE_DU_GEL" if empreinte_gel != empreinte_configuration_evaluation else None))
+        if motif:
+            c["etat"] = ("CONFIGURATION_NON_VERIFIEE" if erreur_config else
+                         "IDENTITE_GEL_NON_VERIFIEE" if erreur_identite else "PERIME_CONFIGURATION")
+            c["suivi"] = {"verdict": "MORE_DATA", "raison": motif}
+            evenements.append({"ts_ms": int(now_ms), "evenement": c["etat"], "id": c["id"],
+                               "configuration_gel_sha256": c.get("configuration_gel_sha256"),
+                               "identite_gel_sha256": c.get("identite_gel_sha256"),
+                               "configuration_evaluation_sha256": empreinte_configuration_evaluation})
+            if nouvel.get("research_leader") == c["id"]:
+                nouvel["research_leader"] = None
+            continue
+        jours, x = serie_de_suivi(table, c, now_ms=now_ms, config=config)
         series[c["id"]] = (jours, x)
         c["suivi"] = D.resumer(x, config)
         c["derive"] = page_hinkley(x.tolist(), reference=c.get("reference_moyenne_bps"),
                                    ecart=c.get("reference_ecart_bps"))
-        t_suivi = D.temps_disponibilite_ms(table)[masque_de_suivi(table, c, now_ms=now_ms)] if len(table) else []
+        t_suivi = (D.temps_disponibilite_ms(table, config)[
+            masque_de_suivi(table, c, now_ms=now_ms, config=config)
+        ] if len(table) else [])
         c["recus"] = {
             "forward_freeze": forward_freeze_receipt([{"signal_ts_ms": int(t)} for t in t_suivi],
                                                     freeze_ts_ms=int(c["gel_ms"])),
             "champion_drift": champion_drift_receipt([float(c["reference_moyenne_bps"])] if c.get("reference_moyenne_bps") is not None else [],
                                                       x.tolist()),
         }
+        c["recus"]["forward_freeze"]["configuration_gel_sha256"] = empreinte_gel
+        c["recus"]["champion_drift"]["configuration_gel_sha256"] = empreinte_gel
+        c["recus"]["forward_freeze"]["identite_gel_sha256"] = identite_gel
+        c["recus"]["champion_drift"]["identite_gel_sha256"] = identite_gel
         n, ic = c["suivi"].get("n_jours", 0), c["suivi"].get("ic95")
         raison = None
         if n >= INVALIDE_APRES_JOURS and ic and ic[1] < 0:
@@ -236,10 +368,24 @@ def evaluer(etat: Mapping[str, Any], table: pd.DataFrame, *, now_ms: int,
             "research_only": True,
             "economic_verdict": "MORE_DATA",
         })
+    leader_courant = nouvel.get("research_leader") if eligibles else None
+    historique = nouvel["research_leader_historique"]
+    if leader_precedent and leader_precedent != leader_courant and leader_precedent not in historique:
+        historique.append(leader_precedent)
+    nouvel["research_leader"] = leader_courant
     nouvel["journal"].extend(evenements)
     nouvel["recommandation_paper"] = {
         "champion": AUCUN_TRADE,
-        "research_leader": nouvel.get("research_leader"),
+        "research_leader": leader_courant,
+        "research_leader_historique": list(historique),
+        "statut_recherche_courante": (
+            "PREUVE_COURANTE_ADMISSIBLE_REPLAY_EXECUTABLE" if leader_courant
+            else "INDISPONIBLE_AUCUNE_LIGNE_COURANTE" if not len(table)
+            else "INDISPONIBLE_PREUVE_COURANTE_INSUFFISANTE"
+        ),
+        "jours_de_preuve_courante": int(
+            nouvel["challengers"].get(leader_courant, {}).get("suivi", {}).get("n_jours", 0)
+        ) if leader_courant else 0,
         "economic_verdict": "MORE_DATA",
         "economically_proven": False,
         "applique_au_moteur": False,

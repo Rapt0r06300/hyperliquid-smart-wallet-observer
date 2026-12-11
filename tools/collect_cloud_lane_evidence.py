@@ -47,9 +47,10 @@ def inspect_file(path: Path) -> dict[str, Any]:
     if not result["present"]:
         return result
     digest = hashlib.sha256()
-    size = rows = invalid = missing_identity_or_time = 0
+    size = rows = invalid = missing_identity_or_time = invalid_query_rows = 0
     streams: dict[tuple[str, str, int], dict[str, Any]] = {}
     query_windows: dict[str, list[list[int]]] = {}
+    query_activity: dict[str, dict[str, Any]] = {}
     is_jsonl = path.suffix in {".jsonl", ".ndjson"}
     with path.open("rb") as handle:
         for line in handle:
@@ -68,12 +69,39 @@ def inspect_file(path: Path) -> dict[str, Any]:
             rows += 1
             if path.name == "poll_lane_coverage.ndjson" and row.get("coverage_eligible") is True:
                 start, end, wallet = row.get("window_start_ms"), row.get("window_end_ms"), row.get("vault")
-                if (type(start) is int and type(end) is int and 0 < start < end
-                        and isinstance(wallet, str) and wallet and row.get("status") == "COMPLETE"):
+                semantics = row.get("query_interval_semantics")
+                if (type(start) is int and type(end) is int and 0 < start <= end
+                        and isinstance(wallet, str) and wallet and row.get("status") == "COMPLETE"
+                        and semantics == "INCLUSIVE_MS_V1"):
                     windows = query_windows.setdefault(wallet.lower(), [])
-                    windows.append([start, end])
+                    windows.append([start, end + 1])
                     if len(windows) >= 128:
                         query_windows[wallet.lower()] = merge_windows(windows)
+                    activity = query_activity.setdefault(wallet.lower(), {
+                        "completed_queries": 0, "empty_responses": 0, "raw_fills_read": 0,
+                        "causal_fills_emitted": 0, "filtered_fills": 0,
+                        "too_late_fills": 0, "already_covered_fills": 0,
+                        "duplicate_fills": 0, "invalid_fills": 0,
+                    })
+                    def count(name: str, *fallbacks: str) -> int:
+                        for key in (name, *fallbacks):
+                            value = row.get(key)
+                            if type(value) is int and value >= 0:
+                                return value
+                        return 0
+                    activity["completed_queries"] += 1
+                    activity["raw_fills_read"] += count("raw_fill_count", "fills")
+                    activity["causal_fills_emitted"] += count("causal_fill_count")
+                    activity["filtered_fills"] += count("filtered_fill_count")
+                    activity["too_late_fills"] += count("too_late_fill_count")
+                    activity["already_covered_fills"] += count("already_covered_fill_count")
+                    activity["duplicate_fills"] += count("duplicate_in_poll_count")
+                    activity["invalid_fills"] += count("invalid_fill_count", "invalid_rows")
+                    if row.get("activity_status") == "EMPTY_RESPONSE" or count("raw_fill_count", "fills") == 0:
+                        activity["empty_responses"] += 1
+                elif row.get("status") == "COMPLETE":
+                    invalid += 1
+                    invalid_query_rows += 1
             ts = _timestamp(row)
             vault, coin = row.get("vault"), row.get("coin")
             vault = vault if isinstance(vault, str) else ""
@@ -110,8 +138,13 @@ def inspect_file(path: Path) -> dict[str, Any]:
         result.update(rows=rows, invalid_json_rows=invalid,
                       missing_identity_or_time=missing_identity_or_time, per_stream=per_stream)
         if path.name == "poll_lane_coverage.ndjson":
+            result["invalid_complete_query_rows"] = invalid_query_rows
             result["complete_rest_query_windows_by_wallet"] = {
                 wallet: merge_windows(windows) for wallet, windows in sorted(query_windows.items())
+            }
+            result["complete_rest_query_window_semantics"] = "HALF_OPEN_MS_V1"
+            result["rest_query_activity_by_wallet"] = {
+                wallet: values for wallet, values in sorted(query_activity.items())
             }
     return result
 

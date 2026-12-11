@@ -98,6 +98,21 @@ def test_fusion_strategy_runtime_executes_copy_vault_only(monkeypatch):
     assert result.strategy_scope["active_families"] == ["copy_vault"]
 
 
+@pytest.mark.parametrize("equity", [float("nan"), float("inf"), float("-inf")])
+def test_fusion_blocks_copy_orders_when_equity_cannot_be_measured(monkeypatch, equity):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+
+    result = run_fusion_strategy_runtime(_payload(current_equity=equity))
+
+    assert result.drawdown.triggered is True
+    assert result.drawdown.drawdown_pct is None
+    assert result.drawdown.reason == "EQUITY_OBSERVATION_INVALID"
+    assert result.paper_orders == ()
+    assert result.paper_engine.accepted_count == 0
+    assert result.paper_engine.equity_usdt is None
+    assert result.paper_engine.drawdown_usdt is None
+
+
 def test_fusion_strategy_runtime_can_emit_paper_close_against_open_position(monkeypatch):
     # EDGE FABRIQUE (2026-07-11) : par defaut le bot refuse desormais un edge non
     # empirique. Ce test exerce l'ANCIEN chemin -> mode A/B explicite.

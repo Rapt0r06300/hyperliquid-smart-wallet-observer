@@ -33,9 +33,9 @@ def test_approximate_positive_result_never_reaches_holdout_or_pass(tmp_path):
 
 
 def test_promotable_flow_separates_measured_from_promotable():
-    ep_appx = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+    ep_appx = {"coin": "BTC", "ts_ms": 0, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1,
                "asks": ((100.1, 1.0),), "fwd_mid": {1000: 100.5}}
-    ep_book = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+    ep_book = {"coin": "BTC", "ts_ms": 0, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1,
                "asks": ((100.1, 1.0),), "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
     eps = MEP.evaluer_episodes([ep_appx, ep_book], sens=1, horizon_ms=1000)
     assert len(PL._nets_ok(eps)) == 2          # diagnostic : les deux mesurés
@@ -66,7 +66,7 @@ def test_concentration_replays_same_signal():
 
 def test_capacity_requires_real_l2():
     # sans profondeur L2 -> DATA_MISSING_L2 (jamais un chiffre inventé)
-    corpus_sans = [{"coin": "BTC", "ts_ms": i, "bid": 99.9, "ask": 100.1,
+    corpus_sans = [{"coin": "BTC", "ts_ms": i, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1,
                     "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}} for i in range(20)]
     capa = MP.capacite_reelle(corpus_sans, sens=1, horizon_ms=1000, courbe_capacite=MEP.courbe_capacite)
     assert capa["capacite_non_nulle"] is None and capa["motif"] == "DATA_MISSING_L2"
@@ -186,7 +186,8 @@ import jobs_continue as JOBS  # noqa: E402
 
 
 def _ctx_corpus():
-    corpus = [{"coin": ("BTC" if i % 2 else "ETH"), "regime": ("vol" if i % 3 else "calme"), "ts_ms": float(i),
+    corpus = [{"coin": ("BTC" if i % 2 else "ETH"), "regime": ("vol" if i % 3 else "calme"),
+               "ts_ms": float(i), "latence_ms": 0.0,
                "bid": 99.9, "ask": 100.1, "asks": ((100.1, 1.0),),
                "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}} for i in range(40)]
     return {"corpus": corpus,

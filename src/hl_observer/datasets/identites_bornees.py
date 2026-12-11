@@ -72,6 +72,7 @@ _RANG_DE_L_INSTANT = {
     "position": 3, "allmids": 1, "assetctx": 2, "liq": 2, "overshoot": 2, "venue": 2, "disp": 2,
     "twap": 4, "spot_ctx": 2, "position_rattrapee": 3,          # 8/12/2026 : familles ajoutées (« Répare tout »)
     "grappe_liquidation": 1,                                    # 9/12/2026 : carte des liquidations
+    "issue_hip4": 1,                                            # 10/12/2026 : issues HIP-4 (réception, marché)
 }
 #: Les BBO rangent le leur dans un tuple imbriqué : ("bbo", (venue, coin, ts_ex, sequence)) — ou un texte, sans instant.
 _RANG_DANS_UN_BBO = 2

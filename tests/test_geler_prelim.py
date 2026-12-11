@@ -22,7 +22,8 @@ GP = _mod("geler_prelim_copie")
 def test_gel_puis_refus_ecrasement(tmp_path):
     (tmp_path / "runtime" / "data").mkdir(parents=True)
     (tmp_path / "runtime" / "data" / "copy_prelim_edge.json").write_text(json.dumps(
-        {"source_prix": "candles_5m", "table": {"AVAX": {"net_bps": 24.6, "stop_bps": 30.0}}}))
+        {"source_prix": "candles_5m", "maj_ms": 1_765_000_000_000,      # 9/12/2026 (ff61be2b) : provenance datée exigée
+         "table": {"AVAX": {"net_bps": 24.6, "stop_bps": 30.0}}}))
     r1 = GP.geler(tmp_path)
     assert r1["statut"] == "GELE" and r1["coins"] == ["AVAX"] and (tmp_path / GP.GELE).exists()
     # 2e appel : gel DÉFINITIF, on n'écrase pas

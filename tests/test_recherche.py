@@ -283,7 +283,8 @@ def test_subsecond_horizons_are_distinct():
     # 8/12/2026 : le moteur d'exécution (durci le 6/12) rend NON MESURABLE une entrée preneuse sans profondeur de
     # carnet (ENTRY_DEPTH_MISSING) ; l'épisode porte donc le carnet que ce test supposait implicitement.
     ep = {"bid": 99.9, "ask": 100.1, "fwd_mid": {250: 100.5, 1000: 100.05},
-          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]], "fees_bps": 1, "slippage_bps": 0.5}
+          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]], "fees_bps": 1, "slippage_bps": 0.5,
+          "latence_ms": 0.0}   # 10/12 : latence absente = non mesurable ; ici entrée SUR le carnet de l'événement
     r250 = PL.moteur_exact(ep, sens=1, horizon_ms=250)
     r1000 = PL.moteur_exact(ep, sens=1, horizon_ms=1000)
     assert r250["net_bps"] != r1000["net_bps"]      # 250 ms ≠ 1 s (prix forward distincts)
@@ -291,7 +292,8 @@ def test_subsecond_horizons_are_distinct():
 
 def test_maker_model_changes_actual_fills():
     ep = {"bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5}, "queue_devant_sz": 1000, "vol_traversant_sz": 200,
-          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]]}   # 8/12 : carnet d'entrée exigé (ENTRY_DEPTH_MISSING)
+          "asks": [[100.1, 10.0]], "bids": [[99.9, 10.0]],   # 8/12 : carnet d'entrée exigé (ENTRY_DEPTH_MISSING)
+          "latence_ms": 0.0}   # 10/12 : latence déclarée (absente = LATENCY_UNKNOWN) ; entrée sur le carnet de l'événement
     taker = PL.moteur_exact(ep, sens=1, horizon_ms=1000, modele_exec="taker")
     maker = PL.moteur_exact(ep, sens=1, horizon_ms=1000, modele_exec="maker_risk_averse")
     assert taker["fill"] == 1.0 and maker["statut"] == "NO_FILL"   # file devant > flux -> pas servi

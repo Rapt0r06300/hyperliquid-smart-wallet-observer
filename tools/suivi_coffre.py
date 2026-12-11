@@ -547,6 +547,24 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
                  f"{compteur('dossiers'):,} dossiers".replace(",", " "))
         L.append(f"  Élément en cours : {chemin_court(progression.get('chemin') or magasin)}")
         L.append("  ETA non calculée : total de fichiers inconnu")
+    elif stage_detail in {"CHARGEMENT_INDEX_TROUS", "LECTURE_FRAGMENTS_TROUS", "ASSEMBLAGE_CARTE_TROUS"}:
+        libelle = {
+            "CHARGEMENT_INDEX_TROUS": "chargement de l'index du coffre",
+            "LECTURE_FRAGMENTS_TROUS": "lecture des fragments pour reperer les trous",
+            "ASSEMBLAGE_CARTE_TROUS": "assemblage de la carte des trous",
+        }
+        L.append(f"  Etape : {libelle[stage_detail]}")
+        if stage_detail != "CHARGEMENT_INDEX_TROUS":
+            L.append(f"  Fragments traites : {compteur('fragments_traites')}/{compteur('fragments_a_lire')} ; "
+                     f"cache : {compteur('fragments_cache')} ; absents : {compteur('fragments_absents')} ; "
+                     f"illisibles : {compteur('fragments_illisibles')} ; lignes lues : {compteur('lignes_lues')}")
+        if type(progression.get("fragments_workers_termines")) is int:
+            L.append(f"  Analyses rendues par les processus : {compteur('fragments_workers_termines')}")
+        if stage_detail == "LECTURE_FRAGMENTS_TROUS" and compteur("workers_observes"):
+            L.append(f"  Activite OS : {compteur('workers_observes')} processus, "
+                     f"{compteur('workers_octets_lus')/1024**2:.1f} Mio lus ; distinct des fragments verifies")
+        if stage_detail == "LECTURE_FRAGMENTS_TROUS" and progression.get("fragment_courant"):
+            L.append(f"  Fragment suivi : {chemin_court(progression['fragment_courant'])}")
     elif stage_detail == "TACHE_RATTRAPAGE":
         nom = str(progression.get("tache") or "rattrapage")
         rang, total = compteur("rang"), compteur("total")

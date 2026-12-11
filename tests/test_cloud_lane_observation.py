@@ -70,12 +70,14 @@ def test_daily_union_does_not_bridge_even_one_millisecond(tmp_path: Path):
 def test_poll_query_windows_only_include_pagination_complete_unsampled_windows(tmp_path: Path):
     day = 20000 * DAY_MS
     tape = tmp_path / "poll_lane_coverage.ndjson"
-    rows = [{"vault": "0xabc", "status": "COMPLETE", "coverage_eligible": True,
-             "window_start_ms": day, "window_end_ms": day + 1000, "observed_at_ms": day + 1200},
-            {"vault": "0xabc", "status": "COMPLETE", "coverage_eligible": False,
-             "window_start_ms": day + 1000, "window_end_ms": day + 2000, "observed_at_ms": day + 2200},
-            {"vault": "0xabc", "status": "INCOMPLETE", "coverage_eligible": True,
-             "window_start_ms": day + 2000, "window_end_ms": day + 3000, "observed_at_ms": day + 3200}]
+    # 11/12/2026 : contrat durci (collect_cloud_lane_evidence, 03:38) : une ligne COMPLETE déclare ses bornes INCLUSIVES
+    # (INCLUSIVE_MS_V1) et la fenêtre est rendue semi-ouverte [début, fin + 1). Même intention, exemple mis au contrat.
+    rows = [{"vault": "0xabc", "status": "COMPLETE", "coverage_eligible": True, "query_interval_semantics": "INCLUSIVE_MS_V1",
+             "window_start_ms": day, "window_end_ms": day + 999, "observed_at_ms": day + 1200},
+            {"vault": "0xabc", "status": "COMPLETE", "coverage_eligible": False, "query_interval_semantics": "INCLUSIVE_MS_V1",
+             "window_start_ms": day + 1000, "window_end_ms": day + 1999, "observed_at_ms": day + 2200},
+            {"vault": "0xabc", "status": "INCOMPLETE", "coverage_eligible": True, "query_interval_semantics": "INCLUSIVE_MS_V1",
+             "window_start_ms": day + 2000, "window_end_ms": day + 2999, "observed_at_ms": day + 3200}]
     tape.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
     assert inspect_file(tape)["complete_rest_query_windows_by_wallet"] == {"0xabc": [[day, day + 1000]]}
 

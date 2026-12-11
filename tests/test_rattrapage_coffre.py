@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -53,11 +55,51 @@ def test_la_couverture_se_lit_dans_les_shards_et_ignore_la_bougie_du_direct(tmp_
     chemin = shards / "lot__candles_1h.jsonl.gz"
     with gzip.open(chemin, "wt", encoding="utf-8") as f:
         f.write("".join(json.dumps(x) + "\n" for x in lignes))
-    index = {"shards": [{"famille": "candle", "shard": str(chemin.relative_to(tmp_path)), "shard_sha256": "a"}]}
+    sha256 = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    index = {"shards": [{"famille": "candle", "shard": str(chemin.relative_to(tmp_path)), "sha256": sha256}]}
     (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text(json.dumps(index), encoding="utf-8")
     assert RC.couverture_du_coffre(tmp_path) == {"1h": {"BTC": [NOW - 5 * H, NOW - 2 * H]}}
-    chemin.unlink()                                                    # 2e lecture : le cache suffit
-    assert RC.couverture_du_coffre(tmp_path) == {"1h": {"BTC": [NOW - 5 * H, NOW - 2 * H]}}
+    chemin.unlink()
+    assert RC.couverture_du_coffre(tmp_path) == {}, "un cache ne prouve pas la presence physique du shard"
+
+
+def test_un_cache_ne_couvre_pas_un_shard_modifie_meme_si_taille_et_mtime_sont_restaurees(tmp_path):
+    shards = tmp_path / "runtime" / "coffre_certifie" / "local" / "shards" / "candle"
+    shards.mkdir(parents=True)
+    chemin = shards / "lot__candles_1h.jsonl.gz"
+    with gzip.open(chemin, "wt", encoding="utf-8") as flux:
+        flux.write(json.dumps({"coin": "BTC", "interval": "1h", "open_ts_ms": NOW - H,
+                               "source": "REST_BACKFILL_1H"}) + "\n")
+    digest = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    relative = str(chemin.relative_to(tmp_path))
+    index_path = tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
+    index_path.write_text(json.dumps({"shards": [{"famille": "candle", "shard": relative, "sha256": digest}]}),
+                          encoding="utf-8")
+    assert RC.couverture_du_coffre(tmp_path) == {"1h": {"BTC": [NOW - H, NOW - H]}}
+
+    stat = chemin.stat()
+    brut = bytearray(chemin.read_bytes())
+    brut[len(brut) // 2] ^= 0x01
+    chemin.write_bytes(brut)
+    os.utime(chemin, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    assert RC.couverture_du_coffre(tmp_path) == {}, "la SHA actuelle doit prevaloir sur un cache ou les metadonnees"
+
+
+def test_un_ancien_cache_sans_sha_attendue_ne_prouve_pas_la_couverture(tmp_path):
+    shard = "runtime/coffre_certifie/local/shards/candle/ancien.jsonl.gz"
+    (tmp_path / "runtime" / "coffre_certifie").mkdir(parents=True)
+    (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text(
+        json.dumps({"shards": [{"famille": "candle", "shard": shard, "shard_sha256": "f" * 64}]}),
+        encoding="utf-8",
+    )
+    cache = tmp_path / RC.CACHE
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"_schema": RC.SCHEMA_CACHE,
+                                 "shards": {f"{shard}|None": {"1h": {"BTC": [NOW - H, NOW]}}}}),
+                     encoding="utf-8")
+
+    assert RC.couverture_du_coffre(tmp_path) == {}
 
 
 def test_ce_qui_attend_le_scellage_n_est_pas_redemande(tmp_path) -> None:

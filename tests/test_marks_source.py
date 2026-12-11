@@ -69,6 +69,23 @@ def test_un_appariement_reussi_transporte_son_ecart_temporel():
     assert r["mid_at_fill"] == 50.0 and r["mid_forward"] == 51.0
     assert r["ecart_fill_s"] == pytest.approx(10.0)
     assert r["ecart_forward_s"] == pytest.approx(5.0)
+    assert r["mark_at_fill_offset_s"] == pytest.approx(-10.0)
+    assert r["mark_at_fill_causal"] is True
+    assert r["executable_reference"] is False
+    assert r["scope"] == "RETROSPECTIVE_DIAGNOSTIC_ONLY"
+
+
+def test_un_mark_post_evenement_est_explicitement_retrospectif():
+    marks = {"BTC": [(1001.0, 100.0), (2800.0, 101.0)]}
+
+    result = ms.apparier_avec_cause(marks, coin="BTC", ts=1000.0, horizon_s=1800.0)
+
+    assert result["mark_at_fill_offset_s"] == pytest.approx(1.0)
+    assert result["mark_at_fill_causal"] is False
+    assert result["causal_reference_proven"] is False
+    assert result["event_identity_available"] is False
+    assert result["reception_timestamp_available"] is False
+    assert result["executable_reference"] is False
 
 
 # ─────────────── LE CONTRÔLE QUI MANQUAIT : le recouvrement ───────────────
@@ -78,23 +95,54 @@ def test_des_marks_qui_s_arretent_avant_les_fills_sont_SIGNALES():
     **sans rien dire**. Une mesure qui perd 97 % de sa matière doit le déclarer."""
     marks = {"BTC": [(0.0, 1.0), (3600.0, 1.0)]}           # s'arrêtent à t=3600
     fills = [7200.0, 10800.0, 14400.0]                      # commencent après
-    d = ms.diagnostic_recouvrement(marks, fills)
+    d = ms.diagnostic_recouvrement(marks, fills, fills_par_coin={"BTC": fills})
     assert d["rompu"] is True
-    assert d["marks_finissent_avant_les_fills_h"] == pytest.approx(3.0)
-    assert "consolidation" in d["motif"]
+    assert d["per_coin"]["BTC"]["marks_finissent_avant_dernier_fill_h"] == pytest.approx(3.0)
+    assert d["coverage_scope"] == "PER_INSTRUMENT_AND_HORIZON"
 
 
 def test_un_recouvrement_sain_n_alerte_pas():
-    marks = {"BTC": [(0.0, 1.0), (100000.0, 1.0)]}
-    d = ms.diagnostic_recouvrement(marks, [1000.0, 5000.0, 9000.0])
+    marks = {"BTC": [(float(t), 1.0) for t in range(0, 10001, 1000)]}
+    fills = [1000.0, 5000.0, 9000.0]
+    d = ms.diagnostic_recouvrement(
+        marks, fills, fills_par_coin={"BTC": fills}, max_gap_s=1200.0
+    )
     assert d["rompu"] is False and d["motif"] == ""
     assert d["recouvrement_frac"] == pytest.approx(1.0)
 
 
 def test_donnees_absentes_comptent_comme_ROMPU_pas_comme_SAIN():
     """Deny-by-default : l'absence de preuve n'est pas une preuve de santé."""
-    assert ms.diagnostic_recouvrement({}, [1.0])["rompu"] is True
-    assert ms.diagnostic_recouvrement({"BTC": [(1.0, 1.0)]}, [])["rompu"] is True
+    assert ms.diagnostic_recouvrement({}, [1.0], fills_par_coin={"BTC": [1.0]})["rompu"] is True
+    assert ms.diagnostic_recouvrement(
+        {"BTC": [(1.0, 1.0)]}, [], fills_par_coin={"BTC": []}
+    )["rompu"] is True
+
+
+def test_couverture_globale_ne_masque_plus_un_coin_absent_ni_un_gap_du_coin_couvert():
+    marks = {"BTC": [(1.0, 100.0), (1000.0, 101.0)], "ETH": [(1.0, 10.0)]}
+
+    result = ms.diagnostic_recouvrement(
+        marks,
+        fills_par_coin={"BTC": [1.0, 1000.0], "ETH": [500.0, 600.0]},
+        max_gap_s=300.0,
+    )
+
+    assert result["rompu"] is True
+    assert result["coins_rompus"] == ["BTC", "ETH"]
+    assert result["per_coin"]["BTC"]["coverage_fraction"] == 1.0
+    assert result["per_coin"]["BTC"]["internal_gap_count"] == 1
+    assert result["per_coin"]["ETH"]["coverage_fraction"] == 0.0
+    assert result["per_coin"]["ETH"]["marks_n"] == 1
+
+
+def test_diagnostic_global_sans_identite_instrument_ne_certifie_pas_la_couverture():
+    result = ms.diagnostic_recouvrement(
+        {"BTC": [(0.0, 1.0), (10_000.0, 1.0)]}, [1.0, 10_000.0]
+    )
+
+    assert result["rompu"] is True
+    assert result["coverage_scope"] == "UNMEASURABLE_GLOBAL_ONLY"
 
 
 # ─────────────── la lecture des shards frais ───────────────
@@ -199,6 +247,8 @@ def test_le_pipeline_joint_les_fills_au_ruban_allmids_sans_replay(tmp_path):
     mesure = json.loads((tmp_path / FILLS_DEFAUT).read_text(encoding="utf-8"))
     assert mesure["mid_at_fill"] == 100.0
     assert mesure["mid_forward"] == 101.0
+    assert mesure["executable_reference"] is False
+    assert mesure["scope"] == "RETROSPECTIVE_DIAGNOSTIC_ONLY"
     diag = json.loads((tmp_path / FILLS_DEFAUT).with_suffix(".diagnostic.json")
                       .read_text(encoding="utf-8"))
     assert diag["sources_marks"]["hl_allmids_tape"] is True

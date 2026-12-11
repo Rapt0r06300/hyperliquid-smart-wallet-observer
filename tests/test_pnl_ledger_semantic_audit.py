@@ -32,6 +32,7 @@ def _complete_lifecycle(*, funding_settlement_id: str | None = None) -> PaperLed
         timestamp_ms=1,
         fee_bps=5.0,
     )
+    ledger.mark_to_market({"HYPE": 11.0}, timestamp_ms=2)
     ledger.open_position(
         coin="HYPE",
         side="LONG",
@@ -40,6 +41,7 @@ def _complete_lifecycle(*, funding_settlement_id: str | None = None) -> PaperLed
         timestamp_ms=2,
         fee_bps=5.0,
     )
+    ledger.mark_to_market({"HYPE": 12.0}, timestamp_ms=3)
     ledger.reduce_or_close(
         coin="HYPE",
         side="LONG",
@@ -47,6 +49,7 @@ def _complete_lifecycle(*, funding_settlement_id: str | None = None) -> PaperLed
         fill_price=12.0,
         timestamp_ms=3,
         fee_bps=5.0,
+        indicative_mark_price=12.0,
     )
     funding_refs = (
         {"funding_settlement_id": funding_settlement_id}
@@ -67,6 +70,7 @@ def _complete_lifecycle(*, funding_settlement_id: str | None = None) -> PaperLed
         fill_price=9.0,
         timestamp_ms=5,
         fee_bps=5.0,
+        indicative_mark_price=9.0,
     )
     return ledger
 

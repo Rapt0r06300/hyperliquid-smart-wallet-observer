@@ -240,6 +240,12 @@ FLUX: tuple[Flux, ...] = (
          "grappes de prix de liquidation des comptes SUIVIS (borgne par construction), versées en ajout seul par "
          "l'enregistreur depuis runtime/data/liquidation_map.sqlite3 ; scellé SUR PLACE", "grappe_liquidation",
          DISPONIBLE, "aucun calcul du rejeu ne le lit (famille hors périmètre CopyVault)"),
+    # 10/12/2026 — collecte UNIQUE autorisée par Florent : issues des marchés HIP-4 réglés (le coffre ne gardait que les
+    # règlements gagnants, le lecteur de fills jetant ceux à prix 0).
+    Flux("issues_hip4_reglees.jsonl", DATA, "tools/collecter_issues_hip4.py",
+         "issues (settleFraction) et descriptions des marchés à issue HIP-4 réglés, réponses brutes de settledOutcome, "
+         "collecte unique en lecture seule", "issue_hip4", DISPONIBLE,
+         "recherche hors Copy-Vault : calibration des marchés à issue (test pré-enregistré du 10/12) ; exclu du rejeu"),
     # 8/12/2026 — « on invente pas on rattrape ! » : positions des fenêtres sans photo, rattrapées depuis les fills avec
     # double preuve (chaîne startPosition + photos observées avant et après), dans leur PROPRE famille.
     Flux("rattrapage_positions.jsonl", DATA, "tools/rattraper_positions.py",
@@ -300,6 +306,7 @@ EQUIVALENT_SAFE: dict[str, tuple[str, ...]] = {
     "twap": (),                            # 8/12/2026 : collecté sur ce PC seulement
     "spot_ctx": (),                        # 8/12/2026 : reconnu par son contenu (tools/collecter_spot_ctx.py), ce PC seul
     "grappe_liquidation": (),              # 9/12/2026 : versée sur ce PC seulement (liquidation_recorder.py)
+    "issue_hip4": (),                      # 10/12/2026 : collecte unique sur ce PC (collecter_issues_hip4.py)
     "position_rattrapee": (),              # 8/12/2026 : rattrapée sur ce PC depuis les fills, aucune contrepartie cloud
     "trades_marche": ("trades",),
     "micro_bbo": ("bbo",),

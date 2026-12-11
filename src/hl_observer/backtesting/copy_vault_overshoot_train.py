@@ -31,7 +31,12 @@ from hl_observer.backtesting.copy_vault_v4_train import (
     _strict_positive_int,
     assess_train_variant,
 )
-from hl_observer.backtesting.overshoot_signal import build_overshoot_index, copie_bloquee
+from hl_observer.backtesting.overshoot_signal import (
+    MAX_CONTEXT_AGE_MS,
+    build_overshoot_index,
+    copie_bloquee,
+    etat_overshoot_at,
+)
 
 #: seuils d'overshoot (bps) testés. ``None`` = pas de filtre (variante baseline comparable
 #: dans le MÊME budget de multiplicité -> comparaison honnête filtré vs non filtré).
@@ -43,21 +48,48 @@ def filtrer_continuations(
     continuations: Sequence[Mapping[str, Any]],
     index: Mapping[str, tuple[list[int], list[float]]],
     seuil_bps: float | None,
+    *, max_age_ms: int | None = None, age_unknown_coins: Sequence[str] = (),
+    age_unknown_request_times: Mapping[str, Sequence[int]] | None = None,
+    audit: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Garde les continuations HORS débordement. ``seuil None`` -> aucune filtre.
 
     Causal : le filtre ne lit que l'overshoot d'horodatage ``<= signal_ts_ms``. Une
     continuation sans ``signal_ts_ms`` entier n'est jamais filtrée (prudence)."""
     if seuil_bps is None:
+        if audit is not None:
+            audit.clear()
+            audit.update({"NO_FILTER": len(continuations)})
         return [dict(c) for c in continuations]
+    strict_freshness = max_age_ms is not None
+    counts: dict[str, int] = {}
     gardees: list[dict[str, Any]] = []
     for c in continuations:
         ts = c.get("signal_ts_ms")
         if not isinstance(ts, int) or isinstance(ts, bool):
-            gardees.append(dict(c))
+            if strict_freshness:
+                counts["AGE_UNKNOWN"] = counts.get("AGE_UNKNOWN", 0) + 1
+            else:
+                gardees.append(dict(c))
             continue
-        if not copie_bloquee(index, c.get("coin"), ts, seuil_bps=seuil_bps):
+        if strict_freshness:
+            observation = etat_overshoot_at(index, c.get("coin"), ts, max_age_ms=max_age_ms,
+                                            age_unknown_coins=age_unknown_coins,
+                                            age_unknown_request_times=age_unknown_request_times)
+            status = observation["status"]
+            if status != "FRESH":
+                counts[status] = counts.get(status, 0) + 1
+                continue  # sans contexte frais : abstention explicite, jamais d'hypothèse « calme »
+            if abs(float(observation["overshoot_bps"])) > float(seuil_bps):
+                counts["OVERSHOOT_BLOCKED"] = counts.get("OVERSHOOT_BLOCKED", 0) + 1
+                continue
+            counts["FRESH_CLEAR"] = counts.get("FRESH_CLEAR", 0) + 1
             gardees.append(dict(c))
+        elif not copie_bloquee(index, c.get("coin"), ts, seuil_bps=seuil_bps):
+            gardees.append(dict(c))
+    if audit is not None:
+        audit.clear()
+        audit.update(counts)
     return gardees
 
 
@@ -73,7 +105,9 @@ def explore_overshoot_filtered_train(
         [dict(row) for row in metaorders],
         key=lambda row: (int(row.get("signal_ts_ms") or 0), str(row.get("metaorder_id") or "")),
     )
-    index = build_overshoot_index(asset_ctx_rows)
+    diagnostic_contexte: dict[str, Any] = {}
+    index = build_overshoot_index(asset_ctx_rows, timestamp_field="received_at_ms",
+                                  diagnostics=diagnostic_contexte)
     grid = [
         (required, int(horizon), seuil)
         for required in REQUIRED_OBSERVED_FILLS
@@ -89,11 +123,22 @@ def explore_overshoot_filtered_train(
                 ordered, required_observed_fills=required,
             )
         continuations, selection_audit = cont_cache[required]
-        filtrees = filtrer_continuations(continuations, index, seuil)
         purge_ms = COPY_DELAY_MS + int(horizon) + MAX_TARGET_LAG_MS
-        bounds = temporal_bounds(filtrees, purge_ms=purge_ms)
+        # La fenêtre d'évaluation est fixée avant le filtre : chaque seuil est comparé sur les
+        # mêmes dates, y compris les signaux auxquels la politique choisit de s'abstenir.
+        bounds = temporal_bounds(continuations, purge_ms=purge_ms)
         ts0 = _strict_positive_int(bounds.get("train_start_ms"))
         ts1 = _strict_positive_int(bounds.get("train_end_ms"))
+        filtre_audit: dict[str, Any] = {}
+        filtrees = filtrer_continuations(
+            continuations, index, seuil,
+            max_age_ms=MAX_CONTEXT_AGE_MS if seuil is not None else None,
+            age_unknown_coins=diagnostic_contexte.get("coins_age_inconnu") or (),
+            age_unknown_request_times=(
+                diagnostic_contexte.get("instants_demande_sans_reception") or {}
+            ),
+            audit=filtre_audit,
+        )
         if ts0 is not None and ts1 is not None and ts1 >= ts0 and filtrees:
             trades, replay_audit = replay_metaorders(
                 filtrees, books_by_coin, horizon_ms=horizon,
@@ -107,7 +152,8 @@ def explore_overshoot_filtered_train(
         else:
             replay_audit = {
                 "metaorders_considered": 0, "completed_positions": 0,
-                "INVALID_OR_MISSING_TRAIN_BOUNDS": len(filtrees),
+                ("NO_QUALIFYING_CONTINUATIONS" if ts0 is not None and ts1 is not None and ts1 >= ts0
+                 else "INVALID_OR_MISSING_TRAIN_BOUNDS"): len(continuations),
             }
             placebo_audit = dict(replay_audit)
             trades = []
@@ -125,6 +171,9 @@ def explore_overshoot_filtered_train(
             {
                 "required_observed_fills": required, "horizon_ms": horizon,
                 "overshoot_seuil_bps": seuil,
+                "overshoot_context_max_age_ms": MAX_CONTEXT_AGE_MS if seuil is not None else None,
+                "train_window_ms": [ts0, ts1],
+                "overshoot_selection_audit": filtre_audit,
                 "continuations_gardees": len(filtrees),
                 "continuations_totales": len(continuations),
                 "selection_audit": selection_audit, "replay_audit": replay_audit,
@@ -134,6 +183,8 @@ def explore_overshoot_filtered_train(
     eligibles = [v for v in variants if v.get("eligible")]
     return {
         "mechanism": MECHANISM_OVERSHOOT, "trial_count": trial_count,
+        "asset_ctx_availability_time_field": "received_at_ms",
+        "asset_ctx_diagnostics": diagnostic_contexte,
         "variants": variants, "eligible_count": len(eligibles),
     }
 
@@ -151,8 +202,10 @@ def explorer_si_le_contexte_existe(
     multiplicité sans qu'aucun ne teste quoi que ce soit. ``LookupError`` : l'appelant note
     l'exploration comme sautée, avec sa raison.
     """
-    if not build_overshoot_index(asset_ctx_rows):
-        raise LookupError("NO_ASSET_CTX_POINTS")
+    diagnostic: dict[str, Any] = {}
+    if not build_overshoot_index(asset_ctx_rows, timestamp_field="received_at_ms", diagnostics=diagnostic):
+        suffix = ": NO_RECEIVED_AT" if diagnostic.get("lignes_sans_horloge_disponible") else ""
+        raise LookupError(f"NO_ASSET_CTX_POINTS{suffix}")
     return explore_overshoot_filtered_train(metaorders, books_by_coin, asset_ctx_rows)
 
 

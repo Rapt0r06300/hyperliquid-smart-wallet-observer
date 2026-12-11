@@ -244,6 +244,11 @@ def test_dynamic_router_endpoints_cover_nested_fastapi_paths(tmp_path, monkeypat
 
 def test_dynamic_cli_and_argparse_paths_are_finite_and_offline(tmp_path, monkeypatch) -> None:
     _install_offline_guards(monkeypatch)
+    # 10/12/2026 : les commandes tournent dans le dossier TEMPORAIRE, pas dans le vrai dépôt. `runtime_check` (et
+    # d'autres) parcourent le dossier courant : sur le vrai dépôt (millions de fichiers collectés) ce test passait de
+    # 2 min 23 (22/11) à plus de 9 min, et grossissait avec les données sans qu'aucun code change. Ce qu'il vérifie
+    # (chaque commande finit, hors ligne) est inchangé ; aucune commande ne peut plus écrire dans le vrai dépôt.
+    monkeypatch.chdir(tmp_path)
     settings = _settings(tmp_path, "cli")
     attempts = 0
     module = importlib.import_module("hl_observer.cli")

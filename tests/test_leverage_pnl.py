@@ -39,33 +39,22 @@ def _open(engine: PaperEngine, price: float = 100.0):
     )
 
 
-def test_leverage_scales_pnl_and_keeps_margin_exposure():
+def test_leverage_above_paper_equity_is_refused_by_canonical_ledger():
     cfg1 = PaperEngineConfig(max_position_usdt=100.0, leverage=1.0, default_top_depth_usdt=1_000_000.0)
     cfg5 = PaperEngineConfig(max_position_usdt=100.0, leverage=5.0, default_top_depth_usdt=1_000_000.0)
     e1, e5 = PaperEngine(config=cfg1), PaperEngine(config=cfg5)
     r1, r5 = _open(e1), _open(e5)
-    assert r1.accepted and r5.accepted
+    assert r1.accepted
+    assert len(e1.positions) == len(e1.ledger.positions) == 1
+    assert e1.ledger.reconciliation().ok
 
-    # leveraged coin quantity is ~5x
-    q1 = e1.positions[0].quantity
-    q5 = e5.positions[0].quantity
-    assert abs(q5 / q1 - 5.0) < 0.05
-
-    # +1% move: unrealized PnL is meaningful (NOT cents) and ~5x bigger at 5x
-    _, u1, _ = e1.mark_to_market({"HYPE": 101.0}, timestamp_ms=1_700_000_001_000)
-    _, u5, _ = e5.mark_to_market({"HYPE": 101.0}, timestamp_ms=1_700_000_001_000)
-    assert u1 > 0 and u5 > 0
-    assert u5 >= 3.0                       # ~5$ on 100$ @5x for +1% (minus fees) -> euros, not cents
-    assert 4.0 < (u5 / u1) < 6.0           # scales ~linearly with leverage
-
-    # Margin is the capital locked by the risk cap; gross exposure is leveraged
-    # notional and must not be mislabeled as margin.
-    assert abs(e1._margin_locked_usdt() - e5._margin_locked_usdt()) < 1e-6
-    assert e5._margin_locked_usdt() <= 100.0 + 1e-6
-    assert 4.9 < e5._gross_exposure_usdt() / e1._gross_exposure_usdt() < 5.1
-
-    # the stored position notional IS leveraged (true HL position size)
-    assert abs(e5.positions[0].notional_usdt / e1.positions[0].notional_usdt - 5.0) < 0.05
+    # The paper contract is 100 USD gross exposure at 1x. The engine may not
+    # publish a leveraged position that its canonical capital ledger rejects.
+    assert not r5.accepted
+    assert "CAPITAL_AVAILABLE_EXCEEDED" in r5.reason_codes
+    assert e5.positions == ()
+    assert e5.ledger.positions == {}
+    assert e5.ledger.reconciliation().ok
 
 
 def test_default_leverage_is_one_backward_compatible():

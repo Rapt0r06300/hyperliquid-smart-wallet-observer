@@ -113,6 +113,29 @@ def partition_forward_fills(
     max_observation_lag_ms: int | None = DEFAULT_MAX_OBSERVATION_LAG_MS,
     query_end_ms: int | None = None,
 ) -> tuple[list[dict[str, Any]], LeaderWatermark]:
+    causal, next_watermark, _audit = partition_forward_fills_detailed(
+        watermark,
+        polled_fills,
+        observed_at_ms=observed_at_ms,
+        max_observation_lag_ms=max_observation_lag_ms,
+        query_end_ms=query_end_ms,
+    )
+    return causal, next_watermark
+
+
+def partition_forward_fills_detailed(
+    watermark: LeaderWatermark,
+    polled_fills: Sequence[Mapping[str, Any]],
+    *,
+    observed_at_ms: int,
+    max_observation_lag_ms: int | None = DEFAULT_MAX_OBSERVATION_LAG_MS,
+    query_end_ms: int | None = None,
+) -> tuple[list[dict[str, Any]], LeaderWatermark, dict[str, int]]:
+    """Partition a poll and retain counts for every exclusion class.
+
+    The counts are diagnostic only. They never turn old, duplicate, malformed,
+    or bootstrap rows into forward evidence.
+    """
     """Partitionne une passe de poll en fills causaux + nouveau high-water.
 
     Renvoie ``(causal_fills, nouveau_watermark)``. Garanties :
@@ -134,23 +157,42 @@ def partition_forward_fills(
     new_ids = set(watermark.high_water_ids)
     causal: list[dict[str, Any]] = []
     seen_in_poll: set[tuple[int, str]] = set()
+    audit = {
+        "raw_fill_count": len(polled_fills),
+        "invalid_fill_count": 0,
+        "future_fill_count": 0,
+        "already_covered_fill_count": 0,
+        "duplicate_in_poll_count": 0,
+        "too_late_fill_count": 0,
+        "bootstrap_fill_count": 0,
+        "causal_fill_count": 0,
+    }
 
+    mappings = [f for f in polled_fills if isinstance(f, Mapping)]
+    audit["invalid_fill_count"] += len(polled_fills) - len(mappings)
     ordered = sorted(
-        (f for f in polled_fills if isinstance(f, Mapping)),
+        mappings,
         key=lambda f: (_fill_time_ms(f) or 0, _fill_identity(f) or ""),
     )
     for fill in ordered:
         ts = _fill_time_ms(fill)
         identity = _fill_identity(fill)
-        if ts is None or identity is None or ts > covered_until:
+        if ts is None or identity is None:
+            audit["invalid_fill_count"] += 1
             continue  # fail-closed : sans horloge/identité, jamais causal
+        if ts > covered_until:
+            audit["future_fill_count"] += 1
+            continue
         # Déjà couvert par le high-water : antérieur, ou même ms déjà observé.
         if ts < watermark.high_water_ms:
+            audit["already_covered_fill_count"] += 1
             continue
         if ts == watermark.high_water_ms and identity in watermark.high_water_ids:
+            audit["already_covered_fill_count"] += 1
             continue
         event_key = (ts, identity)
         if event_key in seen_in_poll:
+            audit["duplicate_in_poll_count"] += 1
             continue
         seen_in_poll.add(event_key)
         # Fill nouveau relativement au high-water -> met à jour le high-water.
@@ -163,6 +205,7 @@ def partition_forward_fills(
         # pas un signal causal exploitable -> on l'a vu (high-water avance) mais on
         # ne l'émet PAS. C'est ce qui bloque la pollution des fills vieux de jours.
         if max_observation_lag_ms is not None and (observed_at_ms - ts) > int(max_observation_lag_ms):
+            audit["too_late_fill_count"] += 1
             continue
         # Causal UNIQUEMENT si le leader était déjà observé (sinon : préexistant).
         if watermark.initialised:
@@ -175,6 +218,9 @@ def partition_forward_fills(
                 "received_at_ms": int(observed_at_ms),
                 "observation_transport": "hyperliquid_rest_poll",
             })
+            audit["causal_fill_count"] += 1
+        else:
+            audit["bootstrap_fill_count"] += 1
 
     # Plancher anti-régression : le high-water ne reste jamais bloqué dans le passé
     # profond (sinon startTime=high_water re-tirerait des centaines de jours).
@@ -187,7 +233,7 @@ def partition_forward_fills(
         initialised=True,
         high_water_ms=new_hw,
         high_water_ids=new_ids,
-    )
+    ), audit
 
 
 # Cap de réponse Hyperliquid userFillsByTime (fills par page). Au-delà, paginer.

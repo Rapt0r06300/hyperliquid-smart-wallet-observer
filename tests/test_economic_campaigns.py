@@ -37,7 +37,8 @@ def test_dataset_provenance_names_partial_hash_honestly(tmp_path: Path) -> None:
 
     assert len(result["dataset_fingerprint"]) == 64
     assert result["files"][0]["fingerprint_method"] == "FULL_SHA256"
-    assert result["files"][1] == {"path": "missing.jsonl", "exists": False}
+    # 10/12/2026 : la provenance dit aussi si le fichier manquant était REQUIS (contrat durci par Codex).
+    assert result["files"][1] == {"path": "missing.jsonl", "exists": False, "required": True}
 
 
 def test_protocole_copy_vault_v9_ne_reutilise_pas_un_gel_v8(tmp_path: Path) -> None:
@@ -314,6 +315,25 @@ def test_executable_copy_campaign_maps_only_closed_liquidatable_evidence(tmp_pat
     report = {
         "schema_version": "hypersmart.copy_vault_executable_campaign.v1",
         "economic_contract": economic_contract,
+        "params": {
+            "walk_forward_bounds": {
+                "train_start_ms": 1,
+                "train_end_ms": 99,
+                "validation_start_ms": 100,
+                "validation_end_ms": 149,
+                "oos_start_ms": 150,
+                "oos_end_ms": 199,
+            }
+        },
+        "proof_window": {
+            "frozen_at_ms": 100,
+            "proof_start_ms": 200,
+            "completed_cutoff_exclusive_ms": 400,
+            "oos_day_start_ms": 200,
+            "oos_day_end_ms": 299,
+            "forward_start_ms": 300,
+            "forward_end_ms": 399,
+        },
         "vault_generalization": {"sample_count": 20, "net_bps": 3.0},
         "metaorder_audit": {"metaorders": 3},
         "book_meta": {
@@ -410,6 +430,7 @@ def test_executable_copy_campaign_maps_only_closed_liquidatable_evidence(tmp_pat
     assert "OOS_NO_LOOKAHEAD_PROOF_MISSING" in campaign["objective_reasons"]
     assert campaign["copy_checkpoint_integrity"]["proof_trade_count"] == 2
     assert campaign["daily_evidence"]["min_daily_net_pnl_usd"] == 4.1
+    assert campaign["period"]["proof_window"] == report["proof_window"]
 
 
 def test_executable_copy_campaign_zero_closed_is_non_mesurable() -> None:

@@ -196,6 +196,44 @@ def test_attribution_execution_separee_de_l_inventaire_et_cout_inconnu_exclu():
     assert unknown["unmeasured_turnover_k1_usd"] == unknown["turnover_k1_usd"]  # tracé, pas supposé gratuit
 
 
+def test_attribution_facture_ouverture_au_debut_d_une_fenetre_plate():
+    """Une simulation démarrant à plat doit inclure l'ouverture au premier instant."""
+    rows = [
+        _fill("0xA", "BTC", 0, "B", 100.0, 1.0, 0.0, "Open Long", tid=1, lag_s=0),
+        _fill("0xA", "BTC", 300, "A", 100.15, 1.0, 1.0, "Close Long", tid=2, lag_s=0),
+    ]
+    fills, _ = _prepared(rows)
+    panel = _panel([(s, 100.0 + 0.15 * s / 300.0) for s in range(0, 301, 5)])
+    cfg = cop.CopiabilityConfig(rebalance_minutes=(5,), reaction_delay_ms=0, taker_fee_bps=10.0)
+
+    report = cop.attribute_pnl(fills, panel, {"BTC": 0.0}, {}, cfg, funding_rates={"BTC": np.zeros(len(panel.ts))})
+    leader = report["leaders"][0]
+
+    assert leader["turnover_k5_usd"] == pytest.approx(200.15)
+    assert leader["cost_k5_usd"] == pytest.approx(0.20015)
+    assert report["initial_portfolio_state"] == "FLAT_AT_PANEL_START"
+
+
+def test_reequilibrage_sans_prix_frais_est_refuse_et_la_position_precedente_persiste():
+    """Un signal connu à une borne sans prix ne peut générer ni exposition ni PnL anticipés."""
+    rows = [_fill("0xA", "BTC", 10, "B", 100.0, 1.0, 0.0, "Open Long", tid=1, lag_s=0)]
+    fills, _ = _prepared(rows)
+    snapshots = [(T0, {"BTC": 100.0}), (T0 + 60_000, {"ETH": 1.0})]
+    for second in range(70, 181, 5):
+        price = 100.0 + 0.1 * (second - 70) if second <= 120 else 105.0 + (second - 120) / 60.0
+        snapshots.append((T0 + second * 1000, {"BTC": price, "ETH": 1.0}))
+    panel = cop.build_mid_panel(snapshots, stale_ms=10_000)
+    cfg = cop.CopiabilityConfig(rebalance_minutes=(1,), reaction_delay_ms=0, taker_fee_bps=0.0)
+
+    report = cop.attribute_pnl(fills, panel, {"BTC": 0.0}, {}, cfg, measure_execution=False,
+                               funding_rates={"BTC": np.zeros(len(panel.ts))})
+    leader = report["leaders"][0]
+
+    assert leader["inventory_k1_usd"] == pytest.approx(1.0)
+    assert leader["turnover_k1_usd"] == pytest.approx(105.0)
+    assert leader["refused_rebalances_k1_count"] == 1
+
+
 def test_resultats_passes_insensibles_aux_prix_futurs():
     """Garde anti-fuite : modifier les prix après le dernier instant utilisé ne change rien."""
     rows = [

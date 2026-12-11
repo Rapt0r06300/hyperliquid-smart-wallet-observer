@@ -1605,3 +1605,44 @@ Chaîne locale : Certificateur Coffre Fort.cmd:249 → sceller_coffre_local.py:1
 - [ ] **D640 - P1 - Empêcher deux vérifications simultanées de refaire le même travail.** Risque statique, lignes 133-150,203-210,245-248 : l'écriture SQLite est validée dossier par dossier et l'index utilise un nom temporaire fixe ; le verrou SQLite par transaction ne désigne pas un propriétaire pour tout le passage. Mettre un verrou non bloquant sur la vérification complète et une publication indexée par génération. Tester deux vérificateurs, arrêt du propriétaire et reprise sans refaire les fragments déjà prouvés.
 - [ ] **D641 - P0 - Lier le raccourci de dossier à une génération réellement immuable.** Lignes 165-177 : même taille/date du manifeste de dossier suffit à ne pas observer ses fragments. Risque statique distinct de D635/D636 : un dossier intact en apparence peut masquer une modification externe sans événement d'inventaire. Accélérer seulement sous contrat d'immuabilité prouvable et version de politique ; sur génération douteuse, vérifier les octets ou laisser le statut non démontré. Tester modification à taille/date restaurées et relance sur une vraie génération inchangée.
 
+
+
+## Vérification du 09/12 — Reprise et admission du labo deux phases
+
+- **D65 — Complément vérifié.** Un refus des carnets déclenche encore `KeyError('carnets_gardes')`. Plus grave : un refus des transactions (`SHARDS_REFUSES`) donne une tranche vide déclarée prête, avec manifeste et sans motif d'arrêt. Le refus des positions est également ignoré par la phase 1 ; ne pas assimiler cette source à une série vide. Suspendre cette tranche, conserver les références refusées, demander le rattrapage et contrôler la réparation avant de la compter.
+- **D192 — Complément vérifié.** La phase 1 saute une tranche si `MANIFESTE.json` existe, même réduit à `{}` et sans les deux fichiers. La phase 2 lancée seule atteint le moteur avec un plan de deux tranches et une seule préparée. Exiger l'identité du plan, les bornes, les fichiers et leurs empreintes à la reprise et avant l'exploration. Tester tranche absente, manifeste seul et corpus complet, sans lancer l'IA sur un corpus incomplet.
+- **D142 — Contrôle distinct sur les doublons en fusion.** Deux tranches intègres contenaient le même `metaorder_id` avec sens et heure contradictoires. Le chargeur a gardé le premier comme s'il s'agissait d'un doublon identique. Valider l'égalité des champs économiques et causaux avant déduplication ; isoler le conflit avec ses deux sources. Tester ordre des tranches inversé et doublon strictement identique.
+- **D150 / D162 / D172 — Premier lot économique après validation des entrées.** Comparer la copie actuelle, l'abstention sous une marge après coûts, le même filtre complété par la pression du carnet avant la décision et un témoin qui enlève autant de trades. Garder les mêmes jours inédits, les mêmes signaux de départ et 100 USD simulés. Le critère principal est le gain net en dollars par jour, jours sans transaction compris si couverts ; publier aussi l'incertitude et le nombre de trades écartés. Aucun gain de PnL démontré à ce stade.
+
+
+### Checkpoint local — lot de 20 corrections vérifiées (11 décembre 2026)
+
+Branche `main`, HEAD local avant/après tests : `528805b2e84638a37c3c7f962276ba406c5d3e46`. Registre append-only : les entrées historiques et les ajouts parallèles du 09/12 sont conservés sans réécriture. Chaque tâche ci-dessous a une reproduction/test ciblé correspondant ; statut du lot : `IMPLEMENTED_AND_VERIFIED`.
+
+| Dxx | Correction et preuve ciblée |
+| --- | --- |
+| D355 | Les fills hors des bornes inclusives d’une réponse REST rendent la page incomplète ; test 999/2001 ms pour une fenêtre 1000–2000 dans `tests/test_collecter_userfills_poll.py`. |
+| D356 | Les fenêtres inclusives sont normalisées en intervalles demi-ouverts, sans effacer un vrai trou de 1 ms ; tests de journée complète, trou et ancienne sémantique inconnue dans `tests/test_cloud_lane_query_semantics.py`. |
+| D357 | L’audit distingue réponse vide et fills lus mais trop tardifs/filtrés ; `test_poll_audit_distinguishes_empty_window_from_rows_filtered_as_too_late`. |
+| D358 | Identité du vault de la réponse contrôlée contre celle interrogée, casse normalisée ; `test_rest_page_refuses_contradictory_leader_but_accepts_case_variation`. |
+| D367 | OPEN/ADD à timestamp égal ne sont pas départagés par un ID opaque ; sans ordre source vérifiable le métaordre est non actionnable, tandis qu’une séquence vérifiée résout le cas ; tests `tests/test_copy_vault_causal_selection_d367_d369.py`. |
+| D368 | Produit et sommes non finis sont refusés et ne deviennent pas un signal publiable ; test de débordement produit/cumul dans le même fichier. |
+| D369 | Un événement LIVE ne reçoit pas une preuve de réception causale depuis le seul champ historique `observed_at_ms` ; test LIVE_WS sans `received_at_ms` dans le même fichier. |
+| D381 | Admission TRAIN exige signal, entrée et sortie dans l’ordre causal et des preuves SAFE des jambes ; `test_vnext_train_requires_causal_entry_exit_times_and_book_receipts`. |
+| D387 | Le brut TRAIN est recalculé avec prix exécutés, quantité et sens ; long/short et PnL déclaré falsifié testés par `test_vnext_reconstructs_gross_pnl_from_both_prices_quantity_and_direction`. |
+| D388 | Résultats contradictoires d’un même métaordre sont écartés indépendamment de l’ordre des lignes ; permutation et doublon exact testés par `test_vnext_conflicting_metaorder_results_are_excluded_independent_of_row_order`. |
+| D389 | Retards d’entrée et de sortie au-delà du maximum sont signalés ; limite exacte et +1 ms vérifiés dans `tests/test_reconciliation_carnets.py`. |
+| D390 | Une capture unique ne peut pas servir simultanément d’entrée et de sortie ; sortie non postérieure testée dans le même fichier. |
+| D391 | Identité de continuité refuse les identifiants vides/booléens et les époques booléennes/négatives ; cas invalides et valides paramétrés. |
+| D392 | Les résultats sont ventilés par horizon, sans extrapoler le résultat court au long ; matrice court/long testée séparément. |
+| D393 | Le bilan conserve les fills lus, évalués, illisibles et hors couverture et vérifie leur conservation ; test de dénominateur mixte. |
+| D394 | La lecture bornée JSONL conserve une ligne à la frontière exacte, écarte seulement un préfixe tronqué et n’admet pas une dernière ligne inachevée ; offsets et états testés. |
+| D398 | Un front récent funding absent ne vaut plus « à jour » ; la dette et le nombre minimal de requêtes sont signalés pour front ancien seul, front récent seul et absence totale, avec paire cohérente témoin ; `tests/test_rattrapage_plan.py`. |
+| D401 | Le bilan est incomplet si l’index est absent/malformé ou si un code obligatoire manque ; passage réellement réussi et étape optionnelle explicitement non applicable testés dans `tests/test_bilan_certificateur.py`. |
+| D402 | Un code d’échec `preuves` bloque le statut complet même si les autres étapes requises réussissent ; test dédié dans le même fichier. |
+| D406 | Une erreur E/S au milieu d’un shard propage l’échec et ne met pas en cache l’ensemble partiel ; réessai complet vérifié par `test_lecture_partielle_du_shard_ne_remplit_pas_le_cache_et_est_reessayable`. |
+
+Validation ciblée hors CI : `python -m pytest -q tests/test_collecter_userfills_poll.py tests/test_cloud_lane_query_semantics.py tests/test_copy_vault_causal_selection_d367_d369.py tests/test_copy_vault_vnext_train.py tests/test_reconciliation_carnets.py tests/test_rattrapage_plan.py tests/test_bilan_certificateur.py tests/test_prouver_scellement.py` — **109 tests passent**. Compilation Python des modules modifiés : succès. Aucun service, bot ou collecteur lancé ; aucune donnée runtime modifiée ; aucun commit/push.
+
+Limite de portée : le rattachement PnL/Ollama à la génération exacte du Coffre-Fort et le refus global des corpus incomplets restent à traiter dans les fichiers du laboratoire modifiés en parallèle ; ils ne sont pas déclarés résolus par ce lot. Aucun benchmark long ni résultat économique n’a été produit. Prochaine reprise : réconcilier sans écraser ces changements parallèles, puis tester le verrou de génération de bout en bout sur entrées figées.
+

@@ -50,11 +50,16 @@ def test_la_reference_et_l_entree_ne_sont_jamais_quantifiees():
 
 
 def test_la_sortie_est_quantifiee_au_pas():
-    """La sortie depend de l'horizon ET de l'entree reelle : elle est deja approximative."""
+    """Chaque horizon garde la sortie nominale et la borne de retard d'entree."""
+    from hl_observer.backtesting import copy_vault_executable as cv
+
     pas = 15_000
     ancres = ancres_utiles([0], delai_ms=3_000, horizons_ms=[60_000], pas_ms=pas)
     sorties = [a for a in ancres if a not in (0, 3_000)]
-    assert sorties == [((3_000 + 60_000) // pas) * pas]
+    assert sorties == sorted({
+        ((3_000 + 60_000) // pas) * pas,
+        ((3_000 + 60_000 + int(cv.MAX_TARGET_LAG_MS)) // pas) * pas,
+    })
 
 
 def test_chaque_horizon_explore_recoit_son_ancre():
@@ -89,9 +94,11 @@ def test_les_ancres_sont_triees_et_sans_doublon():
 
 def test_pas_nul_ou_negatif_ne_divise_jamais_par_zero():
     """Un pas absurde doit etre ramene a 1, jamais lever ZeroDivisionError en pleine campagne."""
+    from hl_observer.backtesting import copy_vault_executable as cv
+
     for pas in (0, -5):
         ancres = ancres_utiles([0], delai_ms=1_000, horizons_ms=[2_000], pas_ms=pas)
-        assert ancres == [0, 1_000, 3_000]
+        assert ancres == sorted({0, 1_000, 3_000, 3_000 + int(cv.MAX_TARGET_LAG_MS)})
 
 
 def test_aucun_signal_rend_une_liste_vide():

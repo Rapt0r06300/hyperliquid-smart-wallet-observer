@@ -46,16 +46,20 @@ for _chemin in (RACINE / "src", RACINE):
 
 from hl_observer.backtesting.copy_vault_coffre_vers_labo import (  # noqa: E402
     ACTIONS_COPIEES_PAR_LA_POLITIQUE,
+    REGLE_POSITION_AVANT,
     carnets_du_coffre,
     copiable_par_la_politique,
     fills_du_coffre,
     positions_du_coffre,
 )
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
+    _lire_jsonl,
     MANIFESTE,
+    TranchePreparéeInvalide,
     ecart_avec_le_manifeste,
     manifeste_de_provenance_locale,
     preparer_tranche,
+    verifier_tranche_preparee,
 )
 from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
     fusionner_positions,
@@ -172,9 +176,47 @@ def _nombre(valeur: Any) -> float | None:
         return None
 
 
+def _refus_source(nom: str, audit: dict[str, Any]) -> str | None:
+    if audit.get("status") != "SHARDS_REFUSES":
+        return None
+    refus = audit.get("shards_refuses") or (audit.get("integrite") or {}).get("shards_refuses") or []
+    return f"SOURCE_COFFRE_INCOMPLETE {nom}: {json.dumps(refus, ensure_ascii=False)}"
+
+
+def tranche_reprenable(dossier: Path, bornes: tuple[int, int], nom: str) -> bool:
+    """Vrai si la tranche deja preparee peut etre reprise telle quelle : manifeste, rubans, bornes, identite ET regle de
+    position d'aujourd'hui (10/12/2026). Sinon elle est reconstruite : un corpus ne melange jamais deux regles."""
+    if not (dossier / MANIFESTE).exists():
+        return False
+    try:
+        verifier_tranche_preparee(dossier, attendue=bornes, identite=nom, regle_position=REGLE_POSITION_AVANT)
+    except TranchePreparéeInvalide as erreur:
+        print(f"   [A REPRENDRE] {erreur}", flush=True)
+        try:
+            regle = (_lire_jsonl(dossier / MANIFESTE) or [{}])[0].get("regle_position_avant")
+        except (OSError, ValueError, AttributeError):
+            return False
+        if regle != REGLE_POSITION_AVANT:     # « ne rien supprimer » : gardee a cote, jamais ecrasee
+            print(f"   [REGLE ANTERIEURE] gardee dans {mettre_de_cote(dossier)} ; reconstruite", flush=True)
+        return False
+    return True
+
+
+def mettre_de_cote(dossier: Path) -> Path:
+    """Sort une tranche de `phase1` (la phase 2 lit tous ses sous-dossiers) vers `../tranches_regle_anterieure/`."""
+    cote = dossier.parent.parent / "tranches_regle_anterieure"
+    cote.mkdir(parents=True, exist_ok=True)
+    cible, rang = cote / dossier.name, 2
+    while cible.exists():
+        cible, rang = cote / f"{dossier.name}_{rang}", rang + 1
+    dossier.rename(cible)
+    return cible
+
+
 def phase_1(
     workspace: Path, tranches: list[tuple[int, int]], sortie: Path, *, reprendre: bool = True,
     min_notionnel: float | None = None, premier_rang: int = 1, sans_carnets: bool = False,
+    index_carnets: bool = False,
 ) -> dict[str, Any]:
     """Prepare chaque tranche sur disque. Reprend ou elle s'est arretee.
 
@@ -190,11 +232,18 @@ def phase_1(
     arret: str | None = None
     motif_arret: str | None = None
 
+    lecteur = None
+    if index_carnets and not sans_carnets:
+        from hl_observer.backtesting.coffre_index_labo import LecteurCarnetsIndexe
+        lecteur = LecteurCarnetsIndexe()
+        print("[INDEX] Carnets book_l2 : option experimentale active.", flush=True)
+
     dernier_rang = premier_rang + len(tranches) - 1
     for index, (debut, fin) in enumerate(tranches, start=premier_rang):
         nom = _nom_de_tranche(index, debut, fin)
         dossier = sortie / nom
-        if reprendre and (dossier / MANIFESTE).exists():
+        marque = dossier / MARQUE_SANS_CARNETS
+        if reprendre and marque.exists() == sans_carnets and tranche_reprenable(dossier, (debut, fin), nom):
             sautees += 1
             continue
 
@@ -217,6 +266,10 @@ def phase_1(
         # entre une ouverture et un renforcement est indecidable pour 99,6 % des fills -- et la
         # politique gelee ne copie QUE les renforcements. C'etait la cause racine du refus unanime.
         positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
+        if arret := _refus_source("positions", positions_audit):
+            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+            print(f"   [ARRET] {arret}", flush=True)
+            break
         if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
             print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
                   f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
@@ -233,6 +286,10 @@ def phase_1(
         # moment ou nous l avons apprise. La causalite reste imposee par position_avant.
         derivees, audit_derivees = positions_depuis_les_fills(
             workspace, debut_ms=debut, fin_ms=fin)
+        if arret := _refus_source("positions derivees", audit_derivees):
+            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+            print(f"   [ARRET] {arret}", flush=True)
+            break
         if audit_derivees.get("observations_gardees"):
             avant_fusion = len(positions)
             positions = fusionner_positions(positions, derivees)
@@ -241,6 +298,10 @@ def phase_1(
                   f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
         entrees, fills_audit = fills_du_coffre(
             workspace, debut_ms=debut, fin_ms=fin, positions=positions or None)
+        if arret := _refus_source("transactions", fills_audit):
+            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+            print(f"   [ARRET] {arret}", flush=True)
+            break
         if fills_audit.get("status") == "COFFRE_ABSENT":
             print(f"        [REPLI] coffre absent -> pipeline local ({fills_audit['chemin']})")
             entrees, _audit = pipeline.charger_entrees_alpha_notional_fixe_avec_audit(
@@ -254,7 +315,10 @@ def phase_1(
                   f"{fills_audit.get('doublons_de_hash', 0)} doublon(s) dont "
                   f"{fills_audit.get('doublons_plus_informatifs', 0)} corrige(s))", flush=True)
             print(f"        actions : {fills_audit.get('actions')}", flush=True)
-        metaordres, _meta_audit = cv.cluster_metaorders(entrees)
+        # Les CLOSE ont deja servi a reconstruire les positions et restent dans le bilan des fills.
+        # Le moteur ne les groupe jamais en entrees ; son audit de groupement n'est pas utilise ici.
+        metaordres, _meta_audit = cv.cluster_metaorders(
+            row for row in entrees if row.get("action") != "CLOSE")
         del entrees
         gc.collect()
         # D'ABORD, NE GARDER QUE CE QUE LA POLITIQUE SAIT COPIER. Voir
@@ -299,7 +363,12 @@ def phase_1(
         else:
             carnets, carnets_audit = carnets_du_coffre(
                 workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
-                instants_par_coin=instants)
+                instants_par_coin=instants,
+                **({"lire_flux": lecteur.flux} if lecteur is not None else {}))
+        if arret := _refus_source("carnets", carnets_audit):
+            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+            print(f"   [ARRET] {arret}", flush=True)
+            break
         if carnets_audit.get("status") == "COFFRE_ABSENT":
             # Repli explicite, jamais silencieux : on DIT d'ou viennent les carnets.
             print(f"        [REPLI] coffre absent -> rubans locaux ({carnets_audit['chemin']})")
@@ -318,6 +387,8 @@ def phase_1(
                 "schema": "hypersmart.tranche_sans_carnets.v1", "tranche": [debut, fin],
                 "pourquoi": "signaux seuls, pour les juges en avant ; aucun carnet L2 lu : le moteur refuse ce corpus",
                 "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n", encoding="utf-8")
+        else:
+            marque.unlink(missing_ok=True)
         audit = manifeste["audit_carnets"]
         # L'ALLEGEMENT REEL SE MESURE SUR LES LIGNES LUES AU COFFRE, pas sur `carnets_vus` :
         # `carnets_utiles` ne voit que des carnets DEJA filtres en flux, donc elle en ecarte
@@ -359,6 +430,8 @@ def phase_1(
     # traverse. `carnets_vus` ne compte que ce qui avait deja passe le filtre en flux.
     lues = sum(int(m.get("audit_coffre", {}).get("lignes_lues") or 0) for m in faits)
     gardes = sum(m["audit_carnets"]["carnets_gardes"] for m in faits)
+    if lecteur is not None:
+        print(f"[INDEX] {dict(lecteur.stats)}", flush=True)
     return {
         "tranches_du_plan": len(tranches),
         "tranches_preparees": len(faits),
@@ -430,6 +503,12 @@ def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]
 
         plan = labo_cerveau.preparer(workspace, espace, taille=taille)
         indices = sorted({int(choix["indice"]) for choix in (plan or {}).get("choix") or []})
+        if plan is None:
+            print("[IA] Aucun lot guide disponible ; suite du moteur.", flush=True)
+        else:
+            etat = (plan.get("ia") or {}).get("etat") or "NON_DOCUMENTE"
+            origine = "lot repris, aucun nouvel appel" if plan.get("repris") else "lot prepare"
+            print(f"[IA] {origine} ; etat Ollama : {etat}.", flush=True)
     except Exception as erreur:  # noqa: BLE001 - jamais une raison de ne pas chercher
         print(f"[cerveau] indisponible ({type(erreur).__name__}: {erreur}) : ce lot suit la suite du moteur, comme avant.",
               flush=True)
@@ -529,6 +608,8 @@ def main(argv: list[str] | None = None) -> int:
                          help="notionnel minimum du leader, applique DES la phase 1")
     parseur.add_argument("--sans-carnets", action="store_true",
                          help="phase 1 : signaux seuls, sans carnets L2 (dossier des juges en avant ; le moteur le refuse)")
+    parseur.add_argument("--index-carnets", action="store_true",
+                         help="index experimental book_l2, limite a la phase 1")
     parseur.add_argument("--sans-reprise", action="store_true",
                          help="refait les tranches deja preparees")
     parseur.add_argument("--rangs", default="",
@@ -631,7 +712,8 @@ def _conduire(args: argparse.Namespace) -> int:
         print(f"=== PHASE 1 : preparer {len(tranches)} tranche(s) -> {sortie} ===")
         bilan = phase_1(workspace, tranches, sortie, reprendre=not args.sans_reprise,
                         min_notionnel=args.min_notionnel, premier_rang=premier_rang,
-                        **({"sans_carnets": True} if args.sans_carnets else {}))
+                        **({"sans_carnets": True} if args.sans_carnets else {}),
+                        **({"index_carnets": True} if getattr(args, "index_carnets", False) else {}))
         allegement = bilan["allegement"]
         print(f"=== PHASE 1 terminee : {bilan['tranches_preparees']} preparee(s), "
               f"{bilan['tranches_deja_faites']} deja faite(s) ===")
@@ -648,6 +730,22 @@ def _conduire(args: argparse.Namespace) -> int:
             return _code_arret_preparation(motif, contrat_lanceur=getattr(args, "contrat_lanceur", False))
 
     if args.phase in ("2", "tout"):
+        if args.phase == "tout" or args.plan is not None or args.contrat_lanceur:
+            try:
+                attendu = _tranches_du_plan(plan)
+                if not attendu:
+                    raise ValueError("plan vide")
+                noms = {_nom_de_tranche(i, d, f): (d, f)
+                        for i, (d, f) in enumerate(attendu, start=1)}
+                presents = {p.name for p in sortie.iterdir() if p.is_dir()}
+                if set(noms) != presents:
+                    raise ValueError(f"tranches manquantes={sorted(set(noms) - presents)} ; "
+                                     f"tranches etrangeres={sorted(presents - set(noms))}")
+                for nom, fenetre in noms.items():
+                    verifier_tranche_preparee(sortie / nom, attendue=fenetre, identite=nom)
+            except (OSError, ValueError, TypeError, TranchePreparéeInvalide) as erreur:
+                print(f"[REFUS] CORPUS_INCOMPLET: {erreur}", flush=True)
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
         if sans_carnets:
             # 4/12/2026 (n° 308) : sans carnets, aucun signal n'est executable ; explorer ce corpus rendrait « rien ne
@@ -709,6 +807,7 @@ def _conduire(args: argparse.Namespace) -> int:
         if args.cerveau:
             lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
         else:
+            print("[IA] Pilotage Ollama desactive pour cet essai.", flush=True)
             lot_choisi = ({"indices_choisis": lire_les_indices_choisis(args.indices_choisis)}
                           if args.indices_choisis is not None else {})
         resultat = phase_2(espace, sortie, max_trials=args.max_trials, continu=args.continu,

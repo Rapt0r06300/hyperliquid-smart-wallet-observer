@@ -8,13 +8,18 @@ from hl_observer.collection.tick_dataset import TickEnvelope
 from hl_observer.datasets.v2_export import build_manifest_from_tick_shard
 
 
-def _event(ts: int) -> TickEnvelope:
+# 10/12/2026 : l'écrivain (partitioned_tick_dataset, Codex) ne croit les mises à jour d'un carnet qu'après une IMAGE
+# COMPLÈTE valide (SNAPSHOT + depth_curve_replay_ready + niveaux des deux côtés), comme l'envoient les vrais collecteurs.
+_IMAGE_VALIDE = {"depth_curve_replay_ready": True, "bid_levels": 1, "ask_levels": 1}
+
+
+def _event(ts: int, *, snapshot: bool = False) -> TickEnvelope:
     return TickEnvelope(
         source_id="bybit_public_ws",
         channel="l2Book",
         instrument="BTCUSDT",
-        event_kind="UPDATE",
-        raw_payload={"topic": "orderbook.200.BTCUSDT", "ts": ts},
+        event_kind="SNAPSHOT" if snapshot else "UPDATE",
+        raw_payload={"topic": "orderbook.200.BTCUSDT", "ts": ts, **({"type": "snapshot"} if snapshot else {})},
         exchange_ts_ms=ts,
         received_ts_ms=ts + 5,
         local_monotonic_ns=ts * 1_000,
@@ -24,6 +29,7 @@ def _event(ts: int) -> TickEnvelope:
             "access": "read_only",
             "authenticated": False,
         },
+        **({"parsed_summary": dict(_IMAGE_VALIDE)} if snapshot else {}),
     )
 
 
@@ -94,7 +100,7 @@ def test_historical_userfills_snapshots_have_separate_exact_counts(tmp_path) -> 
 def test_explicit_unchanged_cumulative_gap_baseline_is_not_a_local_gap(tmp_path) -> None:
     writer = PartitionedTickDatasetWriter(tmp_path)
     for ts in (1000, 1010):
-        event = _event(ts)
+        event = _event(ts, snapshot=ts == 1000)
         event.gap_count = 5
         event.provenance["gap_count_semantics"] = "cumulative"
         writer.append(event)
@@ -549,7 +555,7 @@ def test_copy_vault_http_snapshot_without_receive_semantics_remains_unreplayable
 def test_verified_full_depth_snapshot_reanchors_sequence_without_false_gap(tmp_path):
     writer = PartitionedTickDatasetWriter(tmp_path)
     for exchange_ts, sequence, kind, predecessor in [
-        (1000, 1000, "UPDATE", None),
+        (1000, 1000, "SNAPSHOT", -1),     # 10/12 : une connexion commence par une image complète (avant : UPDATE)
         (1010, 3000, "SNAPSHOT", -1),
         (1020, 3001, "UPDATE", 3000),
     ]:
@@ -560,7 +566,7 @@ def test_verified_full_depth_snapshot_reanchors_sequence_without_false_gap(tmp_p
             local_monotonic_ns=exchange_ts * 1000, sequence=sequence,
             connection_id="okx-1",
             provenance={"access": "read_only", "transport": "websocket", "authenticated": False},
-            parsed_summary={"prev_sequence": predecessor},
+            parsed_summary={"prev_sequence": predecessor, **(_IMAGE_VALIDE if kind == "SNAPSHOT" else {})},
         ))
     [shard] = writer.rotate_all()
     report = build_manifest_from_tick_shard(shard, collector_version="test")
@@ -582,7 +588,7 @@ def test_incremental_gap_after_real_snapshot_is_still_reported(tmp_path):
             local_monotonic_ns=exchange_ts * 1000, sequence=sequence,
             connection_id="okx-1",
             provenance={"access": "read_only", "transport": "websocket", "authenticated": False},
-            parsed_summary={"prev_sequence": previous},
+            parsed_summary={"prev_sequence": previous, **(_IMAGE_VALIDE if kind == "SNAPSHOT" else {})},
         ))
     shards = writer.rotate_all()
     assert len(shards) == 2
@@ -661,7 +667,7 @@ def test_repeated_l2_snapshots_are_independent_receive_observations(tmp_path) ->
             exchange_ts_ms=1000, received_ts_ms=received, local_monotonic_ns=mono,
             connection_id="okx-1", sequence=10,
             provenance={"access": "read_only", "transport": "websocket", "authenticated": False},
-            parsed_summary={"prev_sequence": -1, "book_state": "EXPLOITABLE"},
+            parsed_summary={"prev_sequence": -1, "book_state": "EXPLOITABLE", **_IMAGE_VALIDE},
         ))
     [shard] = writer.rotate_all()
     report = build_manifest_from_tick_shard(shard, collector_version="test")

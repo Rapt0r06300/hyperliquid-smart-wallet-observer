@@ -48,6 +48,14 @@ def test_simulation_overview_exposes_paper_ledger_and_links_equity_spikes(tmp_pa
             "estimated_net_pnl_usdc": 1.2,
             "fee_cost_usdc": 0.03,
             "evidence_hash": "ev:test-spike",
+            # 10/12/2026 : un trade fermé n'est compté que STRICTEMENT mesuré (paper_episode_stats, Codex), et la
+            # caisse exige le mouvement EXPLICITE de la fermeture (le PnL aller-retour inclut les frais d'entrée déjà
+            # payés à l'ouverture : le prendre pour la caisse les compterait deux fois).
+            "close_delta_pnl_usdc": 1.2,
+            "pnl_strict": True,
+            "paper_position_instance_id": "paper-pos-spike-1",
+            "matched_position_key": "HYPE:LONG",
+            "size_after": 0.0,
         }
     ]
 

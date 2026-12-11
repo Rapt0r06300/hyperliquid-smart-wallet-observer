@@ -40,6 +40,7 @@ from typing import Any
 from hl_observer.backtesting.copy_vault_coffre_vers_labo import (
     _fenetre_apres_signal,
     une_seule_connexion_par_coin,
+    REGLE_POSITION_AVANT,
 )
 from hl_observer.backtesting.copy_vault_labo_allegement import (
     ReleveDesConnexions,
@@ -52,6 +53,7 @@ from hl_observer.backtesting.copy_vault_labo_allegement import (
 )
 from hl_observer.backtesting.copy_vault_labo_serialisation import (
     _ecrire_jsonl,
+    _ecrire_jsonl_avec_empreinte,
     _empreinte,
     _flux_jsonl,
     _lire_jsonl,
@@ -157,10 +159,10 @@ def preparer_tranche(
     utiles, audit = carnets_utiles(metaordres, carnets, fenetre_ms=fenetre_ms)
 
     chemin_meta = sortie / FICHIER_METAORDRES
-    n_meta = _ecrire_jsonl(chemin_meta, (dict(o) for o in metaordres))
+    n_meta, sha_meta = _ecrire_jsonl_avec_empreinte(chemin_meta, (dict(o) for o in metaordres))
 
     chemin_carnets = sortie / FICHIER_CARNETS
-    n_carnets = _ecrire_jsonl(
+    n_carnets, sha_carnets = _ecrire_jsonl_avec_empreinte(
         chemin_carnets,
         ({"coin": coin, "carnets": liste} for coin, liste in sorted(utiles.items())),
     )
@@ -168,6 +170,7 @@ def preparer_tranche(
     instants = [int(o["signal_ts_ms"]) for o in metaordres]
     manifeste = {
         "format_version": FORMAT_VERSION,
+        "regle_position_avant": REGLE_POSITION_AVANT,
         "identite": identite or (f"{tranche[0]}-{tranche[1]}" if tranche else "sans-tranche"),
         "tranche_debut_ms": tranche[0] if tranche else None,
         "tranche_fin_ms": tranche[1] if tranche else None,
@@ -176,8 +179,8 @@ def preparer_tranche(
         "signal_ts_min_ms": min(instants) if instants else None,
         "signal_ts_max_ms": max(instants) if instants else None,
         "audit_carnets": audit,
-        "sha256_metaordres": _empreinte(chemin_meta),
-        "sha256_carnets": _empreinte(chemin_carnets),
+        "sha256_metaordres": sha_meta,
+        "sha256_carnets": sha_carnets,
     }
     _ecrire_jsonl(sortie / MANIFESTE, [manifeste])
     return manifeste
@@ -606,6 +609,48 @@ def jours_utc_complets_depuis_manifestes(
     return [], "UNMEASURABLE_SOURCE_CONTINUITY_NOT_PROVEN"
 
 
+def verifier_tranche_preparee(
+    dossier: Path, *, attendue: tuple[int, int] | None = None,
+    identite: str | None = None, regle_position: str | None = None,
+) -> dict[str, Any]:
+    """Valide le manifeste et les deux rubans, meme lorsqu'un ruban est vide.
+
+    `regle_position` (la REPRISE de la phase 1, 10/12/2026) : refuse une tranche construite avec une autre regle de
+    position que celle demandee. La phase 2 ne la passe pas : elle relit les anciens corpus tels quels.
+    """
+    try:
+        chemin_manifeste = dossier / MANIFESTE
+        if not chemin_manifeste.is_file():
+            raise ValueError("manifeste absent")
+        fiches = _lire_jsonl(chemin_manifeste)
+        if len(fiches) != 1 or not isinstance(fiches[0], dict):
+            raise ValueError("un seul manifeste attendu")
+        manifeste = fiches[0]
+        version = manifeste.get("format_version")
+        if type(version) is not int or version != FORMAT_VERSION:
+            raise ValueError(f"format {version} au lieu de {FORMAT_VERSION}")
+        if regle_position is not None and manifeste.get("regle_position_avant") != regle_position:
+            raise ValueError(f"règle de position {manifeste.get('regle_position_avant') or 'antérieure au 10/12/2026'} "
+                             f"au lieu de {regle_position}")
+        if identite is not None and manifeste.get("identite") != identite:
+            raise ValueError("identite etrangere au plan")
+        if attendue is not None:
+            debut = manifeste.get("tranche_debut_ms")
+            fin = manifeste.get("tranche_fin_ms")
+            if type(debut) is not int or type(fin) is not int or (debut, fin) != attendue:
+                raise ValueError("bornes etrangeres au plan")
+        for nom, cle in ((FICHIER_METAORDRES, "sha256_metaordres"),
+                         (FICHIER_CARNETS, "sha256_carnets")):
+            chemin = dossier / nom
+            if not chemin.is_file():
+                raise ValueError(f"{nom} absent")
+            if _empreinte(chemin) != manifeste.get(cle):
+                raise ValueError(f"{nom} modifie depuis la phase 1")
+    except (OSError, ValueError, TypeError) as erreur:
+        raise TranchePreparéeInvalide(f"{dossier.name}: {erreur}") from erreur
+    return manifeste
+
+
 def charger_tranches_preparees(
     racine: Path,
     *,
@@ -643,32 +688,14 @@ def charger_tranches_preparees(
 
     metaordres: list[dict[str, Any]] = []
     carnets: dict[str, list[dict[str, Any]]] = {}
-    vus: set[tuple] = set()
+    vus: dict[tuple, tuple[dict[str, Any], str]] = {}
     doublons = 0
     manifestes: list[dict[str, Any]] = []
 
     for dossier in dossiers:
-        chemin_manifeste = dossier / MANIFESTE
-        if not chemin_manifeste.exists():
-            raise TranchePreparéeInvalide(f"{dossier.name}: manifeste absent")
-        manifeste = _lire_jsonl(chemin_manifeste)[0]
-        if int(manifeste.get("format_version", -1)) != FORMAT_VERSION:
-            raise TranchePreparéeInvalide(
-                f"{dossier.name}: format {manifeste.get('format_version')} "
-                f"au lieu de {FORMAT_VERSION}"
-            )
+        manifeste = verifier_tranche_preparee(dossier)
         chemin_meta = dossier / FICHIER_METAORDRES
         chemin_carnets = dossier / FICHIER_CARNETS
-        for chemin, cle in ((chemin_meta, "sha256_metaordres"),
-                            (chemin_carnets, "sha256_carnets")):
-            if not chemin.exists():
-                raise TranchePreparéeInvalide(f"{dossier.name}: {chemin.name} absent")
-            reel = _empreinte(chemin)
-            if reel != manifeste.get(cle):
-                raise TranchePreparéeInvalide(
-                    f"{dossier.name}: {chemin.name} modifie depuis la phase 1 "
-                    f"({reel[:12]} au lieu de {str(manifeste.get(cle))[:12]})"
-                )
 
         for ordre in (() if sans_metaordres else _flux_jsonl(chemin_meta)):
             # LE FILTRE S'APPLIQUE ICI, PAS APRES. Filtrer une fois tout charge ne protege rien :
@@ -686,10 +713,16 @@ def charger_tranches_preparees(
                 str(ordre.get("notional_usd", "")),
             )
             if cle_ordre in vus:
+                precedent, origine = vus[cle_ordre]
+                if type(identifiant) is str and identifiant and precedent != ordre:
+                    raise TranchePreparéeInvalide(
+                        f"METAORDRE_CONTRADICTOIRE: {identifiant} ({origine}, {dossier.name})"
+                    )
                 doublons += 1
                 continue
-            vus.add(cle_ordre)
-            metaordres.append(_alleger_metaordre(ordre))
+            ordre = _alleger_metaordre(ordre)
+            vus[cle_ordre] = (ordre, dossier.name)
+            metaordres.append(ordre)
 
         for bloc in (() if sans_carnets else _flux_jsonl(chemin_carnets)):
             # `sans_carnets` existe pour le passage de COMPTAGE. Sans lui, ce passage ne retenait

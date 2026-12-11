@@ -159,19 +159,24 @@ def construire(root: Path) -> dict:
     # 4/12/2026 : tiroir DERIVES (barres à la minute, historique externe en barres, funding horaire, cache du banc),
     # déposé par le Certificateur seul (étape 3ter, tools/coffre_derives.py).
     derives = _lire(coffre / "derives" / "DERIVES_INDEX.json") or {}
+    statut_derives = derives.get("statut", "INCONNU")
     for nom, t in sorted((derives.get("tiroirs") or {}).items()):
         entrees.append({"famille": f"derives/{nom}", "tiroir": "DERIVES", "origine": t.get("origine"),
                         "ou": f"{COFFRE.as_posix()}/derives/{nom}/ (déposé par le Certificateur, étape 3ter)",
                         "format": "tableaux numpy (.npz) ou parquet, dérivés et reconstructibles depuis le coffre",
                         "lecteur": t.get("lecteur"), "source": t.get("source"), "fichiers": t.get("fichiers"),
-                        "octets": t.get("octets")})
+                        "octets": t.get("octets"), "statut": statut_derives,
+                        "admission_labo": "ELIGIBLE" if statut_derives == "TERMINE" else "BLOQUEE",
+                        "incomplets": derives.get("incomplets", [])})
     par_tiroir: dict[str, dict] = {}
     for e in entrees:
         t = par_tiroir.setdefault(f"{e['tiroir']} / {e['origine']}", {"familles": 0, "octets": 0})
         t["familles"] += 1
         t["octets"] += int(e.get("octets") or 0)
     return {"schema": SCHEMA, "genere_ms": int(time.time() * 1000), "regles": REGLES, "par_tiroir": par_tiroir,
-            "familles": entrees}
+            "familles": entrees, "statut_derives": statut_derives,
+            "admission_labo_derives": "ELIGIBLE" if statut_derives == "TERMINE" else "BLOQUEE",
+            "incomplets_derives": derives.get("incomplets", [])}
 
 
 def inscrire_tiroir_externe(root: Path) -> bool:
@@ -204,7 +209,11 @@ def inscrire_tiroir_derives(root: Path) -> bool:
     index = _lire(coffre / "COFFRE_INDEX.json")
     if not isinstance(derives, dict) or not isinstance(index, dict) or not isinstance(index.get("tiers"), dict):
         return False
+    statut = derives.get("statut", "INCONNU")
     index["tiers"]["DERIVES"] = {"index": f"{COFFRE.as_posix()}/derives/DERIVES_INDEX.json", "palier": "DERIVES",
+                                 "statut": statut,
+                                 "admission_labo": "ELIGIBLE" if statut == "TERMINE" else "BLOQUEE",
+                                 "incomplets": derives.get("incomplets", []),
                                  "note": "données dérivées du coffre, déposées par le Certificateur seul (étape 3ter) ; "
                                          "le labo les lit, il n'y écrit jamais",
                                  "tiroirs": {nom: {"fichiers": t.get("fichiers"), "octets": t.get("octets"),
@@ -240,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"   {tiroir:30s} {t['familles']:4d} famille(s) {t['octets'] / 1e9:9.2f} Go", flush=True)
     print(f"   tiroir EXTERNE dans COFFRE_INDEX.json : {'inscrit' if inscrit else 'rien a inscrire'}", flush=True)
     print(f"   tiroir DERIVES dans COFFRE_INDEX.json : {'inscrit' if derives else 'rien a inscrire'}", flush=True)
+    statut_derives = catalogue.get("statut_derives", "INCONNU")
+    if statut_derives != "TERMINE":
+        print(f"[INCOMPLET] Admission du labo bloquée : DERIVES_INDEX={statut_derives}; "
+              "reprendre le Certificateur avant toute analyse.", flush=True)
+        return 2
     return 0
 
 

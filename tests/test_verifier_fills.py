@@ -267,3 +267,53 @@ def test_la_verification_profonde_du_ledger_retrouve_un_ancien_mouvement_et_repr
     assert VF.executer_ledger_profond(tmp_path, debut_ms=debut, fin_ms=fin, now_ms=NOW, poster=poster,
                                       limiteur=_Limiteur(), journal=lambda _t: None) == {}
     assert appels == []
+
+
+def test_fill_source_sans_tid_n_est_jamais_compte_comme_deja_present(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    source = _brut(77, T + 7)
+    source.pop("tid")
+    bilan = VF.verifier_un_vault(tmp_path, V, T, T + 1000, tids=None,
+                                 poster=lambda *_: [source], limiteur=_Limiteur(), now_ms=NOW)
+    assert bilan["etat"] == "ECHEC"
+    assert bilan["motif"] == "IDENTIFIANT_SOURCE_INVALIDE"
+    assert bilan["deja_au_coffre"] is None
+    assert bilan["manquants_ajoutes"] == 0
+    assert bilan["verifie_jusqu_a_ms"] == T
+    assert not (tmp_path / VF.SORTIE).exists()
+
+
+def test_reponse_ledger_non_liste_reste_incomplete(tmp_path: Path, monkeypatch) -> None:
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    bilan = VF.verifier_ledger_un_vault(tmp_path, V, T, T + 3000, connus=set(),
+                                        poster=lambda *_: {"error": "temporarily unavailable"},
+                                        limiteur=_Limiteur(), now_ms=NOW)
+    assert bilan["etat"] == "ECHEC_PARTIEL"
+    assert bilan["deja_au_coffre"] is None
+    assert bilan["manquants_ajoutes"] == 0
+    assert bilan["verifie_jusqu_a_ms"] == T
+    assert not (tmp_path / VF.SORTIE_LEDGER).exists()
+
+
+def test_ledger_sature_a_la_granularite_minimale_n_est_pas_complet(tmp_path: Path, monkeypatch) -> None:
+    import backfill_vault_fills as BVF
+
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(CF, "ceder_au_direct", lambda *a, **k: 0.0)
+    monkeypatch.setattr(CF, "prendre_la_pause", lambda *a, **k: 0.0)
+    page = [{"time": T + 1, "hash": f"0x{i:064x}", "delta": {"type": "deposit", "usdc": "1"}}
+            for i in range(BVF.CAP_LEDGER)]
+    bilan = VF.verifier_ledger_un_vault(tmp_path, V, T, T + 3000, connus=set(),
+                                        poster=lambda *_: page, limiteur=_Limiteur(), now_ms=NOW)
+    assert bilan["etat"] == "ECHEC_PARTIEL"
+    assert bilan["deja_au_coffre"] is None
+    assert bilan["manquants_ajoutes"] == 0
+    assert bilan["verifie_jusqu_a_ms"] == T
+    assert not (tmp_path / VF.SORTIE_LEDGER).exists()

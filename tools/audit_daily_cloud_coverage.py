@@ -91,6 +91,8 @@ def aggregate_day(receipts: list[dict[str, Any]], day: int) -> dict[str, Any]:
         for file in receipt.get("files") or []:
             if not isinstance(file, dict) or file.get("present") is not True:
                 continue
+            if collector == "userfills_poll":
+                invalid += max(0, int(file.get("invalid_complete_query_rows") or 0))
             name = Path(str(file.get("path", ""))).name
             for stream in file.get("per_stream") or []:
                 if not isinstance(stream, dict) or stream.get("day_start_ms") != day:
@@ -142,13 +144,31 @@ def aggregate_day(receipts: list[dict[str, Any]], day: int) -> dict[str, Any]:
         "selection_sha256_by_collector": {c: sorted(values) for c, values in scopes.items()},
         "rest_query_coverage_by_wallet": {
             wallet: {"covered_ms": sum(b - a for a, b in merge_windows(windows)),
-                     "missing_intervals_ms": _missing(windows, day)}
+                     "missing_intervals_ms": _missing(windows, day),
+                     "activity": _query_activity_for_wallet(receipts, wallet)}
             for wallet, windows in sorted(queries.items())
         },
         "source_continuity_proven": False, "complete_utc_days": [],
         "status": "UNMEASURABLE_SOURCE_CONTINUITY_NOT_PROVEN",
         "paper_read_only": True, "real_execution": False,
     }
+
+
+def _query_activity_for_wallet(receipts: list[dict[str, Any]], wallet: str) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for receipt in receipts:
+        if not isinstance(receipt, dict):
+            continue
+        for file in receipt.get("files") or []:
+            if not isinstance(file, dict) or file.get("complete_rest_query_window_semantics") != "HALF_OPEN_MS_V1":
+                continue
+            activity = (file.get("rest_query_activity_by_wallet") or {}).get(wallet)
+            if not isinstance(activity, dict):
+                continue
+            for name, value in activity.items():
+                if type(value) is int and value >= 0:
+                    totals[name] = totals.get(name, 0) + value
+    return totals
 
 
 def download_receipts(root: Path, day: dt.datetime, dest: Path, *, budget_s: int = 900):

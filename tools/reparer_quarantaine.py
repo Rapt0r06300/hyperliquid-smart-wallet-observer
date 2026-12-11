@@ -64,16 +64,20 @@ def _empreinte(identite: tuple) -> bytes:
     return hashlib.blake2b(repr(identite).encode("utf-8"), digest_size=16).digest()
 
 
-def lire_quarantaine(root: Path, familles: set[str] | None) -> Iterator[tuple[str, str, str, str, dict]]:
-    """(lot, famille, tronc du ruban d'origine, raison, enregistrement) de chaque ligne en quarantaine."""
+def lire_quarantaine(root: Path, familles: set[str] | None,
+                     avancement: dict[str, int] | None = None) -> Iterator[tuple[str, str, str, str, dict]]:
+    """(lot, famille, tronc du ruban d'origine, raison, enregistrement) de chaque ligne en quarantaine.
+    ``avancement`` (10/12/2026), s'il est donné, reçoit ``fichiers`` (à relire) et ``fichiers_lus`` (commencés)."""
     import sceller_coffre_local as S
 
-    for f in sorted((root / QUARANTAINE).rglob("*.jsonl")):
-        if "__" not in f.name:
-            continue
+    fichiers = [f for f in sorted((root / QUARANTAINE).rglob("*.jsonl"))
+                if "__" in f.name and not (familles and f.name.split("__", 1)[0] not in familles)]
+    if avancement is not None:
+        avancement["fichiers"] = len(fichiers)
+    for k, f in enumerate(fichiers, 1):
+        if avancement is not None:
+            avancement["fichiers_lus"] = k
         famille, base = f.name.split("__", 1)
-        if familles and famille not in familles:
-            continue
         # « bbo_tape_1793….jsonl » -> « bbo_tape » : le nom de quarantaine porte DÉJÀ « .jsonl » (23/11 : un
         # « .jsonl » de trop gardait la rotation dans le nom, que le certificateur n'aurait pas reconnu)
         tronc = S._tronc(base.split("__")[0])
@@ -108,14 +112,26 @@ def sans_notre_etiquette(rec: dict) -> dict:
     return origine if _somme_de_controle(origine) == origine["checksum"] else rec
 
 
+#: Au plus une minute sans rien dire pendant la relecture de la quarantaine.
+AVANCEMENT_S = 60.0
+
+
 def candidats(root: Path, familles: set[str] | None, now_ms: int) -> tuple[dict, Counter]:
     """Lignes acceptées par les règles d'aujourd'hui, une par identité : {famille: {empreinte: (ts, tronc, rec)}}."""
     import sceller_coffre_local as S
 
     par: dict[str, dict[bytes, tuple[int, str, dict]]] = defaultdict(dict)
     bilan: Counter = Counter()
-    for lot, famille, tronc, raison, rec in lire_quarantaine(root, familles):
+    # 10/12/2026 — « Aucun écran ne doit bug » : cette relecture a duré 47 min sans une ligne ; elle dit où elle en est.
+    avancement = {"fichiers": 0, "fichiers_lus": 0}
+    dernier_mot = time.monotonic()
+    for lot, famille, tronc, raison, rec in lire_quarantaine(root, familles, avancement):
         bilan["lues"] += 1
+        if time.monotonic() - dernier_mot >= AVANCEMENT_S:
+            dernier_mot = time.monotonic()
+            acceptees = sum(v for k, v in bilan.items() if k.startswith("acceptee:"))
+            print(f"  quarantaine relue : {bilan['lues']:,} ligne(s), {acceptees:,} acceptée(s) ; fichier(s) "
+                  f"{avancement['fichiers_lus']}/{avancement['fichiers']}".replace(",", " "), flush=True)
         norm, decision, motif = C.certifier_record(rec, famille=famille, source=str(rec.get("source") or tronc),
                                                    now_ms=now_ms)
         if decision == C.QUARANTAINE:

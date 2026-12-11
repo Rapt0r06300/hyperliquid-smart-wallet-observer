@@ -20,7 +20,7 @@ INDEX = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 ZSTD = Path("runtime") / "coffre_certifie" / "ZSTD_DERNIER_PASSAGE.json"
 #: étapes dont l'échec rend le passage incomplet (« saute » = non lancée parce qu'une étape d'avant n'a pas réussi)
 # 5/12/2026 : le rattrapage et les dérivés vont jusqu'au bout ; s'ils ont été coupés, le passage n'est pas complet.
-OBLIGATOIRES = ("rattrapage", "scellement", "zstd", "derives", "catalogue")
+OBLIGATOIRES = ("rattrapage", "preuves", "scellement", "zstd", "derives", "catalogue")
 
 
 #: 5/12/2026 (audit de vitesse, « Fais un audit […] beaucoup plus rapide ») : la durée réelle de chaque étape, lue dans
@@ -74,6 +74,18 @@ def _go(octets: float) -> str:
     return f"{octets / 1e9:.2f}".replace(".", ",") + " Go"
 
 
+def _index_valide(index: Any) -> bool:
+    """An absent, malformed, or partially shaped index cannot prove a completed pass."""
+    if not isinstance(index, dict) or not isinstance(index.get("shards"), list):
+        return False
+    return all(
+        isinstance(shard, dict)
+        and isinstance(shard.get("shard"), str) and bool(shard["shard"].strip())
+        and isinstance(shard.get("famille"), str) and bool(shard["famille"].strip())
+        for shard in index["shards"]
+    )
+
+
 def bilan(root: Path, *, codes: dict[str, str], dire: Callable[[str], Any] = print) -> dict[str, Any]:
     root = Path(root)
     dire("")
@@ -81,11 +93,12 @@ def bilan(root: Path, *, codes: dict[str, str], dire: Callable[[str], Any] = pri
     dire("  BILAN DE CE PASSAGE DU CERTIFICATEUR")
     dire("=" * 78)
     index = _lire(root / INDEX)
-    shards = [e for e in (index or {}).get("shards") or [] if isinstance(e, dict)]
+    shards = [e for e in index.get("shards", []) if isinstance(e, dict)] if isinstance(index, dict) else []
     zst = [e for e in shards if str(e.get("shard", "")).endswith(".zst")]
     gz = [e for e in shards if str(e.get("shard", "")).endswith(".gz")]
-    if index is None:
-        dire("  [!] coffre introuvable (LOCAL_INDEX.json absent ou illisible)")
+    index_valide = _index_valide(index)
+    if not index_valide:
+        dire("  [!] index du coffre absent ou invalide (LOCAL_INDEX.json illisible ou shards mal formés)")
     else:
         dire(f"  Coffre : {len(shards)} fragments, {_go(sum(int(e.get('octets') or 0) for e in shards))} sur le disque")
         dire(f"  Compression : {len(zst)} en zstd ({_go(sum(int(e.get('octets') or 0) for e in zst))}), "
@@ -103,17 +116,23 @@ def bilan(root: Path, *, codes: dict[str, str], dire: Callable[[str], Any] = pri
     if durees:
         dire("  Durées réelles : " + " ; ".join(f"{nom} {_duree(s)}" for nom, s in durees)
              + f" — total {_duree(sum(s for _n, s in durees))}")
-    complet = all(codes.get(k, "0") == "0" for k in OBLIGATOIRES)
+    absentes = [k for k in OBLIGATOIRES if k not in codes]
+    en_echec = [k for k in OBLIGATOIRES if k in codes and codes[k] != "0"]
+    complet = index_valide and not absentes and not en_echec
     dire("-" * 78)
     if complet:
         dire("  PASSAGE TERMINÉ : tout ce qui était prêt est scellé au coffre. Le Certificateur s'arrête ;")
         dire("  les nouvelles données attendront le prochain lancement. Tu peux fermer cette fenêtre.")
     else:
-        manque = [k for k in OBLIGATOIRES if codes.get(k, "0") != "0"]
-        dire(f"  PASSAGE INCOMPLET ({', '.join(manque)}) : rien n'est perdu, la suite reprendra au prochain lancement.")
+        raisons = ([f"codes absents: {', '.join(absentes)}"] if absentes else [])
+        raisons += ([f"codes non réussis: {', '.join(en_echec)}"] if en_echec else [])
+        if not index_valide:
+            raisons.append("index absent/invalide")
+        dire(f"  PASSAGE INCOMPLET ({'; '.join(raisons)}) : rien n'est perdu, la suite reprendra au prochain lancement.")
         dire("  Le Certificateur s'arrête quand même : il ne tourne jamais en boucle.")
     dire("=" * 78)
-    return {"fragments": len(shards), "zstd": len(zst), "gzip": len(gz), "complet": complet}
+    return {"fragments": len(shards), "zstd": len(zst), "gzip": len(gz), "complet": complet,
+            "index_valide": index_valide, "etapes_absentes": absentes, "etapes_en_echec": en_echec}
 
 
 def main(argv: list[str] | None = None) -> int:

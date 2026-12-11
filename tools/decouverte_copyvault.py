@@ -400,13 +400,21 @@ def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], e
         (root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8")).get("shards", [])}
     chemins: list[Path] = []
     morceaux_fenetres: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
-    if plancher is not None:
-        for item in shards.get("fills_forward", []):
-            nom = item["shard"]
-            if ("vault_fills_poll" in nom or "vault_fills_live" in nom) and fin_shard.get(nom, 0) >= plancher:
-                chemins.append(_compact_du_shard(root, item))
-                if "vault_fills_poll" in nom:
-                    morceaux_fenetres.append(_fenetres_du_shard(root, item))
+    # 10/12/2026 (« aucun ecran ne doit bug ») : compaction, episodes et groupes duraient des minutes sans une ligne
+    lots = [item for item in shards.get("fills_forward", []) if plancher is not None
+            and ("vault_fills_poll" in item["shard"] or "vault_fills_live" in item["shard"])
+            and fin_shard.get(item["shard"], 0) >= plancher]
+    print(f"[decouverte] lecture de {len(lots)} lot(s) de fills observes (compactes une fois, puis relus du cache) "
+          f"et des episodes rattrapes...", flush=True)
+    dernier = time.time()
+    for k, item in enumerate(lots, 1):
+        nom = item["shard"]
+        chemins.append(_compact_du_shard(root, item))
+        if "vault_fills_poll" in nom:
+            morceaux_fenetres.append(_fenetres_du_shard(root, item))
+        if time.time() - dernier >= 30:
+            print(f"[decouverte] lots de fills compactes : {k}/{len(lots)}", flush=True)
+            dernier = time.time()
     fenetres = S.fusionner_fenetres(morceaux_fenetres)
     del morceaux_fenetres
     t_compact = time.time() - t
@@ -415,6 +423,7 @@ def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], e
     morceaux, rejets = [], {}
     for g in range(N_GROUPES):
         _garde_ram()
+        print(f"[decouverte] groupe de vaults {g + 1}/{N_GROUPES}...", flush=True)
         groupe = set(vaults[g::N_GROUPES])
         dec, rej = S.decisions_depuis_parties(_parties_du_groupe(chemins, episodes, groupe), groupe,
                                               entree_suivi_ms=entrees, depuis_ms=None, config=config,
@@ -467,6 +476,7 @@ def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: 
     try:
         dec, infos = decisions_des_sources(root, shards, entrees, config=config)
         t = time.time()
+        print("[decouverte] prix 1 h, funding et ecarts mesures, puis enrichissement des decisions...", flush=True)
         panel = build_candle_panel(bougies_1h(shards["candle"]), interval_ms=D.HEURE_MS)
         coins = set(dec["coin"].unique()) if len(dec) else set()
         debut_h = int(dec["t0"].min()) // D.HEURE_MS - 48 if len(dec) else 0

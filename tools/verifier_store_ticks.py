@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import zlib
+from collections import deque
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -62,16 +63,30 @@ SHA_DIFFERENT = "SHA_DIFFERENT"
 METADATA_INVALID = "METADATA_INVALID"
 PAYLOAD_INVALID = "PAYLOAD_INVALID"
 SHA_CHANGED_DURING_READ = "SHA_CHANGED_DURING_READ"
+#: 9/12/2026 — lot SANS manifeste qui est le DÉBUT EXACT du lot suivant (même dossier, rotation suivante), lui-même
+#: prouvé : l'écrivain a été coupé entre le lot et son manifeste, puis relancé sur le même fichier en cours. Mesuré :
+#: 3 sur 3, aucune donnée perdue. Une COPIE : ni anomalie, ni donnée comptée (ses lignes sont comptées dans le suivant).
+#: Aucun manifeste n'est fabriqué ; la preuve dit où est la copie.
+COPIE_EN_TETE_DU_SUIVANT = "COPIE_EN_TETE_DU_SUIVANT"
+STATUTS_SANS_ANOMALIE = frozenset({OK, COPIE_EN_TETE_DU_SUIVANT})
+_SQL_SANS_ANOMALIE = "('OK','COPIE_EN_TETE_DU_SUIVANT')"
 TICK_RECORD_SCHEMA = "hypersmart.tick.v1"
 VALIDATION_MAX_S = 2.0
 #: 8/12/2026 — version des règles de vérification d'un morceau (`verifier_shard`, `_sha256_et_stats_ticks`).
 #: Un verdict d'invalidité n'est réutilisé que s'il a été rendu avec CES règles : changer une règle = changer cette
 #: valeur, et tous les morceaux invalides sont relus. Mesuré : 298 247 morceaux invalides relus à chaque passe.
-REGLES_VERIFICATION = "2026-12-08.2"   # .2 : manifeste sous-compté par la reprise d'un fichier en cours (voir plus bas)
+REGLES_VERIFICATION = "2026-12-09.1"   # .2 : manifeste sous-compté (reprise) ; 09.1 : état désynchronisé à heure nulle
 #: 8/12/2026 — marque laissée sur un morceau accepté au schéma de REPRISE PROUVÉ (compte et bornes MESURÉS, manifeste
 #: jamais réécrit). Mesuré : 33 553 morceaux refusés, 600 sur 600 de ce schéma, empreinte SHA-256 conforme, lignes de
 #: tête présentes dans aucun autre morceau (150 sur 150).
 MANIFESTE_SOUS_COMPTE = "manifeste_sous_compte_reprise_fichier_en_cours:compte_et_bornes_mesures"
+#: 9/12/2026 — marque laissée sur un morceau dont des lignes « carnet désynchronisé » portaient ``received_ts_ms`` = 0
+#: (``envelope_from_snapshot`` datait l'enregistrement avec l'heure du CARNET, remise à 0 par la désynchronisation ;
+#: corrigé dans le collecteur). Leur heure est celle du message reçu, écrite DANS la ligne
+#: (``raw_payload._alina_transport.receive_wall_ts_ms``) : rattrapée, jamais inventée. Mesuré : 264 687 morceaux refusés
+#: (3,08 Go) ; 1 923 tirés au hasard sur 3 plateformes = 1 923 de ce schéma, empreinte SHA-256 conforme.
+DESYNC_HEURE_DU_MESSAGE = "etat_desynchronise_sans_heure_de_carnet:heure_du_message_mesuree"
+_QUALITES_SANS_CARNET = frozenset({"DESYNC", "UNMEASURABLE"})
 #: Verdicts déterministes : même fichier + même manifeste + mêmes règles = même verdict.
 VERDICTS_IMMUABLES = frozenset({"PAYLOAD_INVALID", "METADATA_INVALID"})
 
@@ -92,6 +107,24 @@ def _charger_ligne(ligne: bytes) -> Any:
         except ValueError:
             pass
     return json.loads(ligne)
+
+
+def _heure_du_message_desync(evenement: dict[str, Any]) -> int | None:
+    """L'heure de réception du message qui a déclenché un état « carnet désynchronisé » SANS carnet, ou None.
+    Rien d'autre n'est rattrapé : un carnet présent, une autre qualité, un autre canal ou une heure absente = refus."""
+    resume = evenement.get("parsed_summary")
+    if (evenement.get("channel") != "native_market" or not isinstance(resume, dict)
+            or resume.get("quality") not in _QUALITES_SANS_CARNET or resume.get("bids") or resume.get("asks")):
+        return None
+    brut = evenement.get("raw_payload")
+    if isinstance(brut, str):
+        try:
+            brut = _charger_ligne(brut.encode("utf-8"))
+        except ValueError:
+            return None
+    transport = brut.get("_alina_transport") if isinstance(brut, dict) else None
+    heure = transport.get("receive_wall_ts_ms") if isinstance(transport, dict) else None
+    return heure if type(heure) is int and heure > 0 else None
 
 
 def _connexion(path: Path) -> sqlite3.Connection:
@@ -276,7 +309,7 @@ def _resume_store_absent(root: Path) -> dict[str, Any]:
         "SELECT SUM(present=1), SUM(present=1 AND statut='OK'), "
         "SUM(CASE WHEN present=1 AND statut='OK' THEN octets ELSE 0 END), "
         "SUM(CASE WHEN present=1 THEN octets ELSE 0 END), "
-        "SUM(present=1 AND statut!='OK'), SUM(present=0), "
+        "SUM(present=1 AND statut NOT IN " + _SQL_SANS_ANOMALIE + "), SUM(present=0), "
         "SUM(CASE WHEN present=0 THEN octets ELSE 0 END) FROM shards"
     ).fetchone()
     cnx.commit()
@@ -323,12 +356,18 @@ class _LecteurHachant:
 
 def _sha256_et_stats_ticks(
     shard: Path, mesures: dict[str, Any] | None = None, *, bornes: tuple[int, int] | None = None,
-    compteurs: dict[str, int] | None = None,
+    compteurs: dict[str, int] | None = None, queue: int | None = None,
 ) -> tuple[str, int, int | None, int | None]:
     """Valide le JSONL métier et calcule les compteurs lors de l'unique lecture gzip. Avec ``bornes`` (les bornes de
-    réception DÉCLARÉES par le manifeste), ``compteurs`` reçoit le nombre de lignes avant, dans et après elles."""
+    réception DÉCLARÉES par le manifeste), ``compteurs`` reçoit le nombre de lignes avant, dans et après elles.
+
+    9/12/2026 — avec ``compteurs`` seulement (``verifier_shard``, qui exige ensuite la preuve complète) : une ligne
+    « carnet désynchronisé » à heure nulle compte à l'heure de son message (``desync_heure_du_message``) ; avec
+    ``queue`` (le compte DÉCLARÉ), ``queue_min``/``queue_max`` = heures BRUTES des ``queue`` dernières lignes."""
     if compteurs is not None:
-        compteurs.update(avant_bornes=0, dans_bornes=0, apres_bornes=0)
+        compteurs.update(avant_bornes=0, dans_bornes=0, apres_bornes=0, desync_heure_du_message=0)
+    derniers: deque[int] | None = (
+        deque(maxlen=queue) if compteurs is not None and type(queue) is int and queue > 0 else None)
     digest = hashlib.sha256()
     nombre = 0
     premier: int | None = None
@@ -350,14 +389,24 @@ def _sha256_et_stats_ticks(
                     if not isinstance(evenement, dict) or evenement.get("schema_version") != TICK_RECORD_SCHEMA:
                         raise ValueError(f"événement ticks invalide à la ligne {numero}")
                     recu = evenement.get("received_ts_ms")
+                    brut_recu = recu
+                    if type(recu) is int and recu == 0 and compteurs is not None:
+                        heure = _heure_du_message_desync(evenement)
+                        if heure is not None:
+                            compteurs["desync_heure_du_message"] += 1
+                            recu = heure
                     if type(recu) is not int or recu <= 0:
                         raise ValueError(f"timestamp received_ts_ms invalide à la ligne {numero}")
+                    if derniers is not None:
+                        derniers.append(brut_recu)
                     nombre += 1
                     premier = recu if premier is None else min(premier, recu)
                     dernier = recu if dernier is None else max(dernier, recu)
                     if bornes is not None and compteurs is not None:
-                        compteurs["avant_bornes" if recu < bornes[0] else
-                                  "apres_bornes" if recu > bornes[1] else "dans_bornes"] += 1
+                        compteurs["avant_bornes" if brut_recu < bornes[0] else
+                                  "apres_bornes" if brut_recu > bornes[1] else "dans_bornes"] += 1
+            if derniers:
+                compteurs["queue_min"], compteurs["queue_max"] = min(derniers), max(derniers)
     finally:
         if mesures is not None:
             total_s = time.perf_counter() - debut_traitement
@@ -472,7 +521,9 @@ def _snapshot_repertoire_ntfs(
                 ("EndOfFile", ctypes.c_longlong), ("AllocationSize", ctypes.c_longlong),
                 ("FileAttributes", wintypes.DWORD), ("FileNameLength", wintypes.DWORD),
                 ("EaSize", wintypes.DWORD), ("ShortNameLength", ctypes.c_byte),
-                ("ShortName", wintypes.WCHAR * 12), ("FileId", ctypes.c_longlong),
+                # 10/12/2026 : NON signé, comme st_ino d'os.stat ; signé, un identifiant >= 2**63 différait de 2**64 et
+                # le fichier intact passait pour « changé pendant la lecture » à chaque passage
+                ("ShortName", wintypes.WCHAR * 12), ("FileId", ctypes.c_ulonglong),
                 ("FileName", wintypes.WCHAR * 1),
             ]
 
@@ -561,14 +612,17 @@ def _snapshot_repertoire_ntfs(
             return None
         if file_id_directory is None:
             return None
-        taille_dir = int(st_dir.st_size)
+        # 10/12/2026 : PAS la taille du dossier. NTFS la tient en retard (AAOIUSDT/shards : 0 puis 12 845 056 entre deux
+        # listages à 1 s d'écart, rien n'écrivant) : « changé pendant le parcours » à chaque passe. Un ajout, un retrait
+        # ou un renommage change l'heure d'écriture ET l'heure de changement du dossier ; chaque entrée est en plus
+        # comparée une à une (empreinte par fichier).
         mtime_dir = int(st_dir.st_mtime_ns)
         dir_before = json.dumps(
-            [st_dir.st_dev, file_id_directory, taille_dir, mtime_dir, int(basic_before.ChangeTime)],
+            [st_dir.st_dev, file_id_directory, mtime_dir, int(basic_before.ChangeTime)],
             separators=(",", ":"),
         )
         dir_after = json.dumps(
-            [st_dir.st_dev, file_id_directory, taille_dir, mtime_dir, int(basic_after.ChangeTime)],
+            [st_dir.st_dev, file_id_directory, mtime_dir, int(basic_after.ChangeTime)],
             separators=(",", ":"),
         )
         return entries, dir_after, dir_before == dir_after
@@ -592,7 +646,8 @@ def verifier_shard(
         if not isinstance(meta, dict):
             return MANIFESTE_ILLISIBLE, {}
     except FileNotFoundError:
-        return MANIFESTE_ABSENT, {}
+        copie = _copie_en_tete_du_suivant(shard)
+        return (COPIE_EN_TETE_DU_SUIVANT, copie) if copie is not None else (MANIFESTE_ABSENT, {})
     except (OSError, ValueError):
         return MANIFESTE_ILLISIBLE, {"metadata_issues": ["manifest_not_readable_regular_file"]}
     expected_sha = meta.get("sha256")
@@ -653,7 +708,8 @@ def verifier_shard(
         compteurs: dict[str, int] = {}
         bornes = (first_ms, last_ms) if type(first_ms) is int and type(last_ms) is int else None
         actual_sha, actual_count, actual_first, actual_last = _sha256_et_stats_ticks(
-            shard, mesures, bornes=bornes, compteurs=compteurs)
+            shard, mesures, bornes=bornes, compteurs=compteurs,
+            queue=event_count if type(event_count) is int else None)
         manifeste_relu = manifeste.read_bytes()
         shard_apres = _empreinte_fichier(shard) if verifier_stabilite else shard_avant
         manifeste_apres = _empreinte_fichier(manifeste) if verifier_stabilite else manifeste_avant
@@ -693,6 +749,19 @@ def verifier_shard(
             infos["metadata_issues"].append("empty_received_bounds_mismatch")
     elif actual_first != first_ms or actual_last != last_ms:
         infos["metadata_issues"].append("received_bounds_mismatch")
+    if compteurs.get("desync_heure_du_message"):
+        # 9/12/2026 — états « carnet désynchronisé » à heure nulle (voir ``DESYNC_HEURE_DU_MESSAGE``). Accepté SEULEMENT
+        # si le manifeste décrit EXACTEMENT les ``event_count`` dernières lignes (heures brutes, 0 compris) et que rien
+        # d'autre ne cloche ; compte et bornes MESURÉS, marque visible. Sinon : refusé, jamais un autre schéma.
+        if _desync_prouve(issues, event_count, first_ms, last_ms, actual_count, compteurs):
+            marques = [*issues, DESYNC_HEURE_DU_MESSAGE]
+            if event_count < actual_count:
+                marques.append(MANIFESTE_SOUS_COMPTE)
+            infos["metadata_issues"] = marques
+            infos["evenements"], infos["premier_ms"], infos["dernier_ms"] = actual_count, actual_first, actual_last
+            return OK, infos
+        infos["metadata_issues"].append("desync_heure_nulle_non_prouvee")
+        return METADATA_INVALID, infos
     if issues and _reprise_prouvee(issues, event_count, first_ms, last_ms, actual_count, actual_first, actual_last,
                                    compteurs):
         # 8/12/2026 — le SEUL schéma accepté malgré un manifeste faux : un écrivain relancé a repris le fichier en
@@ -715,6 +784,56 @@ def _reprise_prouvee(issues: list[str], declares: Any, premier: Any, dernier: An
             and type(premier) is int and type(dernier) is int and premier_lu is not None and premier_lu < premier
             and dernier_lu == dernier and compteurs.get("dans_bornes") == declares
             and compteurs.get("apres_bornes") == 0 and compteurs.get("avant_bornes") == lus - declares)
+
+
+_NOM_DE_LOT = re.compile(r"ticks\.[^.]+\.(\d+)\.jsonl\.gz")
+
+
+def _copie_en_tete_du_suivant(shard: Path) -> dict[str, Any] | None:
+    """Voir ``COPIE_EN_TETE_DU_SUIVANT``. None dès que la preuve manque : pas de suivant, suivant sans manifeste ou non
+    prouvé, contenu qui n'est pas exactement son début, lot vide ou illisible."""
+    nom = _NOM_DE_LOT.fullmatch(shard.name)
+    if nom is None:
+        return None
+    rotation = int(nom.group(1))
+    try:
+        suivants = []
+        with os.scandir(shard.parent) as entrees:
+            for entree in entrees:
+                autre = _NOM_DE_LOT.fullmatch(entree.name)
+                if autre is not None and int(autre.group(1)) > rotation:
+                    suivants.append((int(autre.group(1)), entree.name))
+        if not suivants:
+            return None
+        suivant = shard.with_name(min(suivants)[1])
+        if not suivant.with_name(suivant.name + ".manifest.json").is_file():
+            return None
+        if verifier_shard(suivant, verifier_stabilite=False)[0] != OK:
+            return None
+        brut = shard.read_bytes()
+        contenu = gzip.decompress(brut)
+        if not contenu or not contenu.endswith(b"\n") or not gzip.decompress(suivant.read_bytes()).startswith(contenu):
+            return None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+    return {"evenements": contenu.count(b"\n"), "sha256_actuel": hashlib.sha256(brut).hexdigest(),
+            "integrite_sha256": "INCONNU", "integrite_taille": "INCONNU",
+            "metadata_issues": [f"manifeste_absent:copie_exacte_en_tete_de:{suivant.name}"]}
+
+
+_ECARTS_DESYNC = frozenset({"first_received_ts_ms_invalid", "last_received_ts_ms_invalid", "received_bounds_mismatch",
+                            "event_count_mismatch"})
+
+
+def _desync_prouve(issues: list[str], declares: Any, premier: Any, dernier: Any, lus: int,
+                   compteurs: dict[str, int]) -> bool:
+    """Le manifeste décrit exactement les ``declares`` dernières lignes (heures brutes, 0 compris), rien d'autre ne
+    cloche, et un compte déclaré plus petit que les lignes lues est bien signalé (reprise d'un fichier en cours)."""
+    return (compteurs.get("desync_heure_du_message", 0) > 0 and set(issues) <= _ECARTS_DESYNC
+            and type(declares) is int and 0 < declares <= lus
+            and type(premier) is int and type(dernier) is int
+            and compteurs.get("queue_min") == premier and compteurs.get("queue_max") == dernier
+            and ("event_count_mismatch" in issues) == (declares < lus))
 
 
 def _relatif(root: Path, path: Path) -> str:
@@ -1160,7 +1279,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
             mutations = True
             controles += 1
             verifies += statut == OK
-            anomalies += statut != OK
+            anomalies += statut not in STATUTS_SANS_ANOMALIE
             # Checkpoint fragmentaire : un arrêt au milieu du dossier ne refait pas les
             # SHA déjà prouvés. Le dossier et le périmètre restent incomplets jusqu'à
             # validation de l'inventaire et du snapshot de rotation ci-dessous.
@@ -1339,7 +1458,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         "SUM(CASE WHEN statut = 'OK' THEN evenements END), "
         "MIN(CASE WHEN statut = 'OK' THEN premier_ms END), "
         "MAX(CASE WHEN statut = 'OK' THEN dernier_ms END), "
-        "SUM(CASE WHEN statut IS NOT 'OK' THEN 1 ELSE 0 END) "
+        "SUM(CASE WHEN COALESCE(statut, '') NOT IN " + _SQL_SANS_ANOMALIE + " THEN 1 ELSE 0 END) "
         "FROM shards WHERE present=1 GROUP BY source, canal ORDER BY source, canal"
     ):
         compteurs = {
@@ -1370,7 +1489,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         }
         for ligne in cnx.execute(
             "SELECT chemin,statut,integrite_sha256,integrite_taille,sha256,sha256_actuel,metadata_issues_json "
-            "FROM shards WHERE present=1 AND statut IS NOT 'OK' ORDER BY chemin LIMIT 200"
+            "FROM shards WHERE present=1 AND COALESCE(statut, '') NOT IN " + _SQL_SANS_ANOMALIE + " ORDER BY chemin LIMIT 200"
         )
     ]
     historique = cnx.execute(
@@ -1419,9 +1538,20 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=str(RACINE))
     p.add_argument("--budget-s", type=float, default=45.0, help="durée maximale de ce passage (s)")
+    p.add_argument("--intervalle-progression-s", type=float, default=30.0,
+                   help="au plus une ligne d'avancement par intervalle (s) ; la première tout de suite")
     args = p.parse_args(argv)
+
+    def afficher_avancement(etat: dict[str, Any]) -> None:
+        # 10/12/2026 (« aucun écran ne doit bug ») : lancé à la main pour une heure, le passage restait muet jusqu'au bilan
+        print(f"[ticks] avancement : {etat['ticks_dossiers_faits']:,} dossier(s) fait(s) "
+              f"({etat['ticks_dossiers_connus']:,} connu(s) au passage précédent) · "
+              f"{etat['ticks_controles']:,} shard(s) contrôlé(s) · anomalies {etat['ticks_anomalies']} · "
+              f"{etat['ticks_dossier']}", flush=True)
+
     try:
-        resume = verifier_store(Path(args.root), budget_s=args.budget_s)
+        resume = verifier_store(Path(args.root), budget_s=args.budget_s, progression=afficher_avancement,
+                                intervalle_progression_s=args.intervalle_progression_s)
     except VerificationEnCours as exc:
         print(f"[ticks] {exc} : rien n'a été modifié, l'index existant reste valable.")
         return 0

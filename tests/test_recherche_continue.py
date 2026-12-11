@@ -54,18 +54,45 @@ def test_nouvelles_donnees_consommees_entre_cycles(tmp_path):
     assert n3 is True                             # détectées
 
 
+def _amorcer_puis_nouvelles_donnees(tmp_path, decal):
+    """10/12/2026 (règle de Codex, corpus_incremental) : le 1er passage CONSTRUIT le corpus et n'écrit aucun essai
+    (BOOTSTRAP_COMPLETE_RELOAD_REQUIRED) ; ensuite un passage ne rejoue que les fenêtres touchées par des données
+    NOUVELLES (sans nouveauté : NO_REAL_EPISODES_IN_SCOPE, rien n'est recompté)."""
+    _donnees(tmp_path, n=160, decal=decal)
+
+
 def test_pas_de_double_comptage_campagnes_separees(tmp_path):
+    rd = _run(tmp_path)
+    RC.boucle_continue(tmp_path, stop_event=threading.Event(), max_cycles=1, intervalle_s=0.0)   # amorçage
+    for decal in (200, 400):
+        _amorcer_puis_nouvelles_donnees(tmp_path, decal)
+        RC.boucle_continue(tmp_path, stop_event=threading.Event(), max_cycles=1, intervalle_s=0.0)
+    camps = sorted((rd / "campagnes").glob("camp-*"))
+    assert len(camps) == 3
+    # l'amorçage n'écrit AUCUN essai (corpus pas encore relu en entier)
+    assert not (camps[0] / "ledger" / "trials_results.jsonl").exists()
+    amorce = json.loads((camps[0] / "resultats" / "pipeline_resume.json").read_text(encoding="utf-8"))
+    assert amorce["no_trials_written"] is True
+    # chaque campagne suivante a SON ledger séparé (pas de fusion/double comptage)
+    l1 = (camps[1] / "ledger" / "trials_results.jsonl")
+    l2 = (camps[2] / "ledger" / "trials_results.jsonl")
+    assert l1.exists() and l2.exists() and camps[1].name != camps[2].name
+
+
+def test_sans_donnees_nouvelles_aucun_essai_n_est_recompte(tmp_path):
     rd = _run(tmp_path)
     RC.boucle_continue(tmp_path, stop_event=threading.Event(), max_cycles=2, intervalle_s=0.0)
     camps = sorted((rd / "campagnes").glob("camp-*"))
-    # chaque campagne a SON ledger séparé (pas de fusion/double comptage)
-    l0 = (camps[0] / "ledger" / "trials_results.jsonl")
-    l1 = (camps[1] / "ledger" / "trials_results.jsonl")
-    assert l0.exists() and l1.exists() and camps[0].name != camps[1].name
+    assert len(camps) == 2
+    second = json.loads((camps[1] / "resultats" / "pipeline_resume.json").read_text(encoding="utf-8"))
+    assert second["reason"] == "NO_REAL_EPISODES_IN_SCOPE" and second["no_trials_written"] is True
+    assert not any((c / "ledger" / "trials_results.jsonl").exists() for c in camps)
 
 
 def test_dashboard_compteurs_non_nuls_et_duree(tmp_path):
     rd = _run(tmp_path)
+    RC.boucle_continue(tmp_path, stop_event=threading.Event(), max_cycles=1, intervalle_s=0.0)   # amorçage
+    _amorcer_puis_nouvelles_donnees(tmp_path, 200)
     RC.boucle_continue(tmp_path, stop_event=threading.Event(), max_cycles=1, intervalle_s=0.0)
     etat = json.loads((rd / "LIVE-RESEARCH-STATE.json").read_text())
     assert etat["totaux"]["fast_screen"] > 0 and etat["totaux"]["exact_replays"] > 0

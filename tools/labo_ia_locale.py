@@ -265,13 +265,18 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
         return None
     if not _mesure_finie(temperature) or type(contexte) is not int or contexte < 128:
         return None
-    options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": contexte}
+    # 9/12/2026 : sortie plafonnée à ce qui reste du contexte (consigne estimée large, 1 jeton pour 4 caractères au
+    # plus) : une réflexion qui tourne en rond s'arrête là au lieu d'attendre le délai ; coupée, elle est refusée.
+    caracteres = sum(len(str(m.get("content", ""))) for m in messages)
+    options: dict[str, Any] = {"temperature": float(temperature), "num_ctx": contexte,
+                               "num_predict": max(256, contexte - caracteres // 4)}
     if graine is not None:
         options["seed"] = int(graine)
     corps = {"model": modele, "messages": [dict(m) for m in messages], "stream": False, "think": bool(reflexion),
              "format": dict(schema), "keep_alive": int(garder_s), "options": options}
     requete = urllib.request.Request(adresse + "/api/chat", data=json.dumps(corps).encode("utf-8"),
                                      headers={"Content-Type": "application/json"}, method="POST")
+    debut = time.monotonic()      # 9/12/2026 : chaque appel dit sa durée, pannes comprises
     try:
         with (ouvrir or _ouvreur_direct().open)(requete, timeout=delai_s) as reponse:
             brut = _lire_json_strict(reponse.read().decode("utf-8"))
@@ -288,7 +293,7 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
             and modele_ok and compteurs_valides and not tronquee and not coupee
         )
         if rapport is not None:
-            rapport.update(jetons_consigne=consigne, jetons_reponse=produits, fin=fin,
+            rapport.update(duree_s=round(time.monotonic() - debut, 1), jetons_consigne=consigne, jetons_reponse=produits, fin=fin,
                            consigne_tronquee=tronquee, reponse_coupee=coupee, modele_demande=modele,
                            modele_recu=recu if isinstance(recu, str) else None, contrat_valide=False)
         if not contrat_valide:
@@ -297,7 +302,10 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
         if not isinstance(message, dict) or message.get("role") != "assistant" or message.get("tool_calls"):
             return None
         objet = _lire_json_strict(message.get("content"))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, http.client.HTTPException):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, http.client.HTTPException) as panne:
+        if rapport is not None:
+            rapport.setdefault("duree_s", round(time.monotonic() - debut, 1))
+            rapport["panne"] = type(panne).__name__
         return None
     if isinstance(objet, dict):
         if rapport is not None:

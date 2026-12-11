@@ -46,6 +46,10 @@ def test_en_mode_autonome_le_garde_memoire_met_en_pause_au_lieu_d_arreter() -> N
     assert sum("ALINA_LAB_GARDE_ADAPTE=1" in x for x in actives) == 1, "aucun autre mode ne passe en garde adapte ici"
 
 
-def test_le_mode_par_defaut_reste_safe() -> None:
-    """Le double-clic nu garde son sens canonique ; le pilote se demande par son nom."""
-    assert 'if not defined ALINA_LAB_MODE set "ALINA_LAB_MODE=safe"' in _actives()
+def test_le_double_clic_lance_le_labo_autonome() -> None:
+    """11/12/2026, Florent : « Met le à la racine mais on avait déjà un labo » → UN SEUL labo à la racine. Le double-clic
+    nu lance le pilote autonome (il s'adapte à la RAM) ; le moteur en continu se demande par son nom (`safe`)."""
+    actives = _actives()
+    assert 'if not defined ALINA_LAB_MODE set "ALINA_LAB_MODE=autonome"' in actives
+    assert sum("if not defined ALINA_LAB_MODE" in x for x in actives) == 1, "un seul défaut"
+    assert ') else if /I "%ALINA_LAB_MODE%"=="safe" (' in actives, "safe reste disponible par son nom"

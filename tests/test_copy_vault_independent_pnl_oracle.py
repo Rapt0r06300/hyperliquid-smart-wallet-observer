@@ -370,6 +370,7 @@ def _fixture_ledger() -> PaperLedger:
         refs={"requested_quantity": "1.0", "filled_quantity": "1.0", "fill_ratio": "1.0", "partial_fill": False},
     )
     ledger.mark_to_market({"BTC": 101.0}, timestamp_ms=before_midnight + 500)
+    ledger.mark_to_market({"BTC": 109.0}, timestamp_ms=after_midnight)
     ledger.open_position(
         coin="BTC", side="LONG", notional_usdc=55.0, quantity=0.5,
         fill_price=110.0, timestamp_ms=after_midnight, fee_bps=5.0,
@@ -384,11 +385,13 @@ def _fixture_ledger() -> PaperLedger:
     ledger.reduce_or_close(
         coin="BTC", side="LONG", quantity=0.5, fill_price=108.0,
         timestamp_ms=after_midnight + 300, fee_bps=5.0, position_id="copy:long",
+        indicative_mark_price=108.0,
         refs={"requested_quantity": "1.0", "filled_quantity": "0.5", "fill_ratio": "0.5", "partial_fill": True},
     )
     ledger.reduce_or_close(
         coin="BTC", side="LONG", quantity=1.0, fill_price=99.0,
         timestamp_ms=after_midnight + 400, fee_bps=5.0, position_id="copy:long",
+        indicative_mark_price=99.0,
     )
 
     ledger.open_position(
@@ -404,10 +407,12 @@ def _fixture_ledger() -> PaperLedger:
     ledger.reduce_or_close(
         coin="ETH", side="SHORT", quantity=1.0, fill_price=55.0,
         timestamp_ms=after_midnight + 800, fee_bps=5.0, position_id="copy:short",
+        indicative_mark_price=55.0,
     )
     ledger.reduce_or_close(
         coin="ETH", side="SHORT", quantity=1.0, fill_price=52.0,
         timestamp_ms=after_midnight + 900, fee_bps=5.0, position_id="copy:short",
+        indicative_mark_price=52.0,
     )
     return ledger
 

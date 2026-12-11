@@ -15,6 +15,7 @@ def _episode(**overrides):
         "episode_id": "episode-one",
         "coin": "HYPE",
         "ts_ms": 1_800_000_000_000,
+        "latence_ms": 0.0,
         "bid": 99.0,
         "ask": 100.0,
         "asks": ((100.0, 1.0),),
@@ -105,6 +106,54 @@ def test_taker_without_entry_depth_is_unmeasurable():
     assert result["filled_notional_usd"] == 0.0
 
 
+def test_positive_latency_cannot_reuse_event_time_entry_or_old_horizon_exit():
+    episode = _episode(
+        latence_ms=80.0,
+        fwd_bid={1000: 101.0, 1080: 80.0},
+        fwd_ask={1000: 102.0, 1080: 81.0},
+    )
+
+    result = MEP.evaluer_episode(episode, sens=1, horizon_ms=1000)
+
+    assert result["entry_ts"] == episode["ts_ms"] + 80.0
+    assert result["exit_ts"] == episode["ts_ms"] + 1080.0
+    assert result["status"] == "UNMEASURABLE"
+    assert result["reason"] == "LATENCY_ALIGNED_OBSERVATIONS_MISSING"
+    assert result.get("net_bps") is None
+    assert result.get("promotable") is False
+
+
+def test_missing_latency_is_not_assumed_to_be_zero():
+    episode = _episode()
+    episode.pop("latence_ms")
+
+    result = MEP.evaluer_episode(episode, sens=1, horizon_ms=1000)
+
+    assert result["status"] == "UNMEASURABLE"
+    assert result["reason"] == "LATENCY_UNKNOWN"
+    assert result.get("net_bps") is None
+    assert result["entry_ts"] is None and result["exit_ts"] is None
+
+
+@pytest.mark.parametrize("latency", [-1.0, "not-a-number", True])
+def test_invalid_latency_is_not_accepted_as_zero(latency):
+    result = MEP.evaluer_episode(_episode(latence_ms=latency), sens=1, horizon_ms=1000)
+
+    assert result["status"] == "UNMEASURABLE"
+    assert result["reason"] == "LATENCY_INVALID"
+    assert result.get("net_bps") is None
+    assert result["entry_ts"] is None and result["exit_ts"] is None
+
+
+def test_explicit_zero_latency_uses_event_and_horizon_snapshots():
+    result = MEP.evaluer_episode(_episode(latence_ms=0.0), sens=1, horizon_ms=1000)
+
+    assert result["status"] == "OK"
+    assert result["entry_ts"] == 1_800_000_000_000
+    assert result["exit_ts"] == 1_800_000_001_000
+    assert result["exit_px"] == pytest.approx(101.0)
+
+
 def test_forward_signal_after_as_of_time_waits_then_opens_at_boundary():
     portfolio = PortefeuillePaper(100.0, levier=1.0)
     candidate = {
@@ -129,6 +178,11 @@ def test_forward_signal_after_as_of_time_waits_then_opens_at_boundary():
             "filled_quantity": notional_usd / 100.0,
             "quantity_verified": True,
             "requested_notional_usd": notional_usd,
+            "fees_bps": 0.0,
+            "slippage_bps": 0.0,
+            "impact_bps": 0.0,
+            "funding_bps": 0.0,
+            "latency_bps": 0.0,
         }
 
     kwargs = {
@@ -181,6 +235,11 @@ def test_global_forward_candidate_keeps_each_episode_market_identity():
             "filled_quantity": notional_usd / price,
             "quantity_verified": True,
             "requested_notional_usd": notional_usd,
+            "fees_bps": 0.0,
+            "slippage_bps": 0.0,
+            "impact_bps": 0.0,
+            "funding_bps": 0.0,
+            "latency_bps": 0.0,
         }
 
     result = FPF.simuler(
@@ -263,6 +322,11 @@ def test_forward_replay_does_not_reopen_closed_signal_after_portfolio_restart(tm
             "filled_quantity": notional_usd / ep["price"],
             "quantity_verified": True,
             "requested_notional_usd": notional_usd,
+            "fees_bps": 0.0,
+            "slippage_bps": 0.0,
+            "impact_bps": 0.0,
+            "funding_bps": 0.0,
+            "latency_bps": 0.0,
         }
 
     kwargs = {
@@ -321,6 +385,11 @@ def test_distinct_native_events_at_same_timestamp_have_distinct_admissions():
             "filled_quantity": notional_usd / ep["price"],
             "quantity_verified": True,
             "requested_notional_usd": notional_usd,
+                "fees_bps": 0.0,
+                "slippage_bps": 0.0,
+                "impact_bps": 0.0,
+                "funding_bps": 0.0,
+                "latency_bps": 0.0,
         }
 
     result = FPF.simuler(

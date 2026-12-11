@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import json
 import os
+import string
 import time
 from pathlib import Path
 from typing import Any
 
-from hl_observer.datasets.flux_compresse import ouvrir_lecture
+from hl_observer.datasets.flux_compresse import _sha256_fichier, cle_d_origine, ouvrir_lecture
 from hl_observer.ops import remplacement_patient
 from hl_observer.ops.echec_silencieux import noter as _noter_echec
 
@@ -36,7 +37,7 @@ CACHE = Path("runtime") / "data" / "rattrapage_couverture_coffre.json"
 #: jours-coins de funding absents du coffre. Un front arrière plus vieux que ce seuil est un plancher.
 PROFONDEUR_FUNDING_J = 1100.0
 MARGE_PLANCHER_J = 30.0
-SCHEMA_CACHE = "hypersmart.rattrapage_couverture_coffre.v1"
+SCHEMA_CACHE = "hypersmart.rattrapage_couverture_coffre.v2"
 
 
 def _series_d_un_shard(chemin: Path, famille: str) -> dict[str, dict[str, list[int]]]:
@@ -86,13 +87,30 @@ def couverture_du_coffre(root: Path, *, cache: bool = True) -> dict[str, dict[st
             memo = {}
     total: dict[str, dict[str, list[int]]] = {}
     neuf: dict[str, Any] = {}
+    racine_resolue = root.resolve()
     for s in shards:
-        cle = f"{s.get('shard')}|{s.get('shard_sha256')}"
+        if not isinstance(s, dict) or not isinstance(s.get("shard"), str):
+            continue
+        sha_attendue = s.get("sha256")
+        if (not isinstance(sha_attendue, str) or len(sha_attendue) != 64
+                or any(c not in string.hexdigits for c in sha_attendue)):
+            continue                         # une entrée sans SHA ne peut ni ouvrir un cache ni prouver une couverture
+        try:
+            chemin_relatif = Path(s["shard"])
+            if chemin_relatif.is_absolute():
+                continue
+            chemin = (root / chemin_relatif).resolve()
+            chemin.relative_to(racine_resolue)       # refuse les chemins sortant du dépôt de données
+            if not chemin.is_file() or _sha256_fichier(chemin) != sha_attendue.lower():
+                continue                         # cache et index ne remplacent pas la preuve des octets présents
+            cle = f"{s['shard']}|{cle_d_origine(s)}"
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
         resume = memo.get(cle)
         if resume is None:
             try:
-                resume = _series_d_un_shard(root / s["shard"], s["famille"])
-            except OSError:
+                resume = _series_d_un_shard(chemin, s["famille"])
+            except (OSError, ValueError):
                 continue                         # shard illisible : il ne prouve rien, on ne l'invente pas
         neuf[cle] = resume
         for serie, par_coin in resume.items():

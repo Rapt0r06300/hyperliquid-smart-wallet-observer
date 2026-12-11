@@ -482,3 +482,97 @@ def test_un_dex_qui_entre_dans_le_suivi_ne_fabrique_aucune_ouverture():
     # un compte suivi sur le seul dex principal n'a aucun changement de périmètre
     seuls, _ = R.instantanes_complets([_snap("0xB", T0, {"ETH": 1.0}, 10.0), _snap("0xB", T0 + minute, {}, 10.0)])
     assert [x["perimetre_change"] for x in seuls] == [False, False]
+
+
+def test_la_fusion_des_portefeuilles_lit_le_flux_sans_le_garder_en_memoire():
+    """9/12/2026 : un lot récent du coffre porte plus de 100 000 instantanés ; garder le flux en liste avant de le lire
+    doublait la mémoire de l'étude. Chaque instantané lu doit être libéré dès qu'il a été converti."""
+    import weakref
+
+    class Instantane(dict):                     # un dict ordinaire n'accepte pas de référence faible
+        pass
+
+    minute = 60_000
+    lus: list[weakref.ref] = []
+    encore_vivants: list[int] = []
+
+    def releves(k):
+        yield _snap("0xA", T0 + k * minute, {"BTC": float(k)}, 1_000.0)
+        if k in (20, 30):                       # le dex xyz entre dans le suivi à la minute 20, reste frais ensuite
+            yield _snap("0xA", T0 + k * minute, {"xyz:XYZ100": 1.0}, 50.0, dex="xyz")
+
+    def flux():
+        for k in range(40):
+            for brut in releves(k):
+                snap = Instantane(brut)
+                lus.append(weakref.ref(snap))
+                yield snap
+                del snap
+                # l'instantané en cours peut encore être tenu par la boucle qui le lit ; aucun des précédents ne doit l'être
+                encore_vivants.append(sum(1 for ref in lus[:-1] if ref() is not None))
+
+    complets, _ = R.instantanes_complets(flux())
+    assert len(complets) == 40 and [x["perimetre_change"] for x in complets].count(True) == 1
+    assert max(encore_vivants) == 0
+
+
+def _leader_synthetique(statut: str, net_par_jour: float | None, jours: int = 25) -> dict:
+    """Un résultat de leader réduit à ce que lit ``synthese_replication``."""
+    jours_utc = list(range(20_000, 20_000 + jours)) if statut == "OK" else []
+    return {"full": {"status": statut, "complete_days": len(jours_utc), "days_utc": jours_utc,
+                     "daily_net_usd": [net_par_jour] * len(jours_utc), "funding_coverage": 1.0},
+            "cost_usd_per_day": {}}
+
+
+def test_un_intervalle_nul_n_est_pas_entierement_negatif():
+    """10/12/2026 : 178 leaders, 0 ordre ; les 2 seuls « mesurés » n'avaient rien à copier (net 0 chaque jour).
+    L'intervalle [0 ; 0] avait rendu REJECTED (« négatif sur toute la plage ») : la règle écrite dit « entièrement
+    négatif », et le plan traduit REJECTED par « abandonner ». Zéro n'est pas une perte."""
+    synthese = R.synthese_replication({"a": _leader_synthetique("OK", 0.0), "b": _leader_synthetique("OK", 0.0)}, CONFIG)
+
+    assert synthese["interval_95"] == (0.0, 0.0)
+    assert synthese["status"] != "REJECTED"
+
+
+def test_des_leaders_sans_precision_de_taille_certifiee_rendent_la_synthese_non_mesurable():
+    """10/12/2026 : sans ``szDecimals`` certifiés, chaque ordre est refusé (prudence voulue du simulateur) et seuls
+    restent « mesurés » les leaders qui n'ont jamais rien échangé : un échantillon biaisé ne rend aucun verdict."""
+    par_leader = {"perdant": _leader_synthetique("OK", -1.0),
+                  **{f"x{k}": _leader_synthetique("UNMEASURABLE_ORDER_SIZE", None) for k in range(3)}}
+
+    synthese = R.synthese_replication(par_leader, CONFIG)
+
+    assert synthese["status"] == "UNMEASURABLE"
+    assert "szDecimals" in synthese["reason"] and "3" in synthese["reason"]
+    assert synthese["leaders_par_statut"] == {"OK": 1, "UNMEASURABLE_ORDER_SIZE": 3}
+
+
+def test_un_leader_perdant_chaque_jour_reste_rejete():
+    synthese = R.synthese_replication({"perdant": _leader_synthetique("OK", -1.0)}, CONFIG)
+
+    assert synthese["status"] == "REJECTED"
+    assert synthese["leaders_par_statut"] == {"OK": 1}
+
+
+@pytest.mark.parametrize("ecarte", ["UNMEASURABLE_EXPOSURE_CAP", "UNMEASURABLE_EQUITY_NON_POSITIVE"])
+def test_un_leader_ecarte_selon_sa_trajectoire_rend_la_synthese_non_mesurable(ecarte):
+    """10/12/2026 (règle fixée AVANT de voir le résultat complet) : un leader écarté parce que SA trajectoire a franchi
+    le plafond x1 entre deux réalignements, ou ruiné le compte, est écarté selon son résultat. Le retirer en silence
+    laisse un échantillon de survivants (vérification réelle : les 2 leaders les plus actifs sur 5 étaient écartés) :
+    aucun verdict, ni PROMISING ni REJECTED, ne sort d'un tel échantillon."""
+    par_leader = {"gagnant": _leader_synthetique("OK", 2.0), "perdant": _leader_synthetique("OK", -1.0),
+                  **{f"x{k}": _leader_synthetique(ecarte, None) for k in range(2)}}
+
+    synthese = R.synthese_replication(par_leader, CONFIG)
+
+    assert synthese["status"] == "UNMEASURABLE"
+    assert "survivant" in synthese["reason"] and "2" in synthese["reason"]
+    assert synthese["leaders_par_statut"] == {"OK": 2, ecarte: 2}
+
+
+@pytest.mark.parametrize("trou", ["UNMEASURABLE_EXPOSURE_MARK", "UNMEASURABLE_FUNDING"])
+def test_un_trou_de_donnees_independant_du_resultat_ne_bloque_pas_le_verdict(trou):
+    """Un prix ou un funding inconnu est un trou de DONNÉES, pas une conséquence du résultat : la règle d'avant reste."""
+    par_leader = {"perdant": _leader_synthetique("OK", -1.0), "x": _leader_synthetique(trou, None)}
+
+    assert R.synthese_replication(par_leader, CONFIG)["status"] == "REJECTED"

@@ -52,6 +52,8 @@ FAMILLE_TWAP = "twap"                     # 8/12/2026 : historique des TWAP des 
 FAMILLE_SPOT_CTX = "spot_ctx"             # 8/12/2026 : contexte du COMPTANT par paire (mark, mid, volume)
 #: 9/12/2026 : carte des liquidations (grappes de liquidationPx des comptes SUIVIS), versée par l'enregistreur
 FAMILLE_GRAPPE_LIQUIDATION = "grappe_liquidation"
+#: 10/12/2026 : issues des marchés HIP-4 réglés (settledOutcome), collecte unique autorisée par Florent
+FAMILLE_ISSUE_HIP4 = "issue_hip4"
 
 #: Sources JAMAIS certifiables : données ESTIMÉES/inférées (non observées directement).
 #: Elles ne doivent JAMAIS entrer dans le coffre comme du SAFE — intégrité du labo.

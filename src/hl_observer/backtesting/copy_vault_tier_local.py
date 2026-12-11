@@ -98,6 +98,12 @@ FAMILLES_EXCLUES_DU_REPLAY: dict[str, str] = {
         "liquidation_recorder.py depuis le 9/12) ; borgne par construction ; aucun rejeu CopyVault ne la lit ; sa "
         "readmission exige une hypothese pre-enregistree (cascade de liquidations)"
     ),
+    # 10/12/2026 : collecte unique autorisée par Florent (recherche hors Copy-Vault).
+    "issue_hip4": (
+        "RECHERCHE_MARCHES_A_ISSUE : issues des marches HIP-4 regles (settledOutcome, collecte unique du 10/12) ; "
+        "lues seulement par le test pre-enregistre de calibration ; le rejeu Copy-Vault ne trade que des "
+        "contrats perpetuels ; leur readmission exige une jambe marche a issue ecrite dans le rejeu"
+    ),
     "spot_ctx": (
         "CONTEXTE_COMPTANT_ESSAI : 18 lignes d'essai du 29/11 (spotMetaAndAssetCtxs : mark, mid, volume des paires "
         "comptant) ; aucun lecteur ; le rejeu ne trade que des perpetuels ; sa readmission exige une collecte "

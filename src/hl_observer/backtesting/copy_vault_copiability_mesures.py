@@ -299,8 +299,6 @@ def _contributions_d_un_coin(tache: dict[str, Any]) -> list[tuple[int, int, dict
     price = tache["price"]
     dpx = np.diff(price)
     base_ok = valid & np.isfinite(dpx)
-    # la rotation est valorisée au dernier prix connu (estimation de coût, pas de PnL)
-    price_known = pd.Series(price).ffill().to_numpy()
     funding_rate, rate = tache["funding_rate"], tache["rate"]
 
     def compresser(ok: np.ndarray) -> dict[str, Any]:
@@ -360,7 +358,30 @@ def _contributions_d_un_coin(tache: dict[str, Any]) -> list[tuple[int, int, dict
         expo = np.abs(p_seen_ok) * price_ok * dt_ok
         r["exposure_usd_hours"] = np.bincount(d_ok, weights=expo, minlength=n_days)
         for k in c0["rebalance_minutes"]:
-            p_k_ok = p_seen[c["ri_ok"][k]]                         # == p_k[:-1][ok]
+            # La simulation commence explicitement à plat. Une cible n'est exécutée
+            # qu'à une borne de rééquilibrage où un prix frais et positif est disponible.
+            # Si le prix manque, l'inventaire réellement simulé reste inchangé jusqu'à
+            # une borne ultérieure exécutable ; aucun prix forward-fillé ne crée de fill.
+            bounds = rebalance_bounds[k]
+            boundaries = np.r_[0, bounds]
+            targets = p_seen[boundaries]
+            positions_executed = np.empty_like(targets, dtype=np.float64)
+            turnover_at_boundary = np.zeros(len(boundaries), dtype=np.float64)
+            refused_at_boundary = np.zeros(len(boundaries), dtype=np.int64)
+            current_position = 0.0
+            for j, boundary in enumerate(boundaries):
+                target = float(targets[j])
+                delta = target - current_position
+                if delta != 0.0:
+                    mark = float(price[boundary])
+                    if not math.isfinite(mark) or mark <= 0.0:
+                        refused_at_boundary[j] = 1
+                    else:
+                        turnover_at_boundary[j] = abs(delta) * mark
+                        current_position = target
+                positions_executed[j] = current_position
+            boundary_for_interval = np.searchsorted(boundaries, c["idx"], side="right") - 1
+            p_k_ok = positions_executed[boundary_for_interval]
             r[f"inventory_k{k}_usd"] = np.bincount(d_ok, weights=p_k_ok * dpx_ok, minlength=n_days)
             # Diagnostic exposition / prédiction : la part « statique » est ce qu'aurait gagné la
             # position MOYENNE de la fenêtre, tenue sans jamais bouger (pari directionnel, bêta).
@@ -382,13 +403,13 @@ def _contributions_d_un_coin(tache: dict[str, Any]) -> list[tuple[int, int, dict
                     c["d_wr"], weights=np.abs(notional_hours[c["with_rate"]]), minlength=n_days)
                 r[f"funding_unmeasured_k{k}_usd_hours"] = np.bincount(
                     c["d_wo"], weights=np.abs(notional_hours[c["without"]]), minlength=n_days)
-            # rotation : non nulle seulement aux débuts de fenêtre de rééquilibrage (p_k y change ; ailleurs
-            # |0| x prix = 0,0, ou NaN écarté) -- mêmes termes, même ordre, sans les zéros
-            b = rebalance_bounds[k]
-            turn = np.abs(p_seen[rebalance_index[k][b]] - p_seen[rebalance_index[k][b - 1]]) * price_known[b]
-            turn_ok = np.isfinite(turn)
-            by_day = np.bincount(day_idx[b][turn_ok], weights=turn[turn_ok], minlength=n_days)
+            # Rotation uniquement au prix frais de la borne réellement exécutée ; la
+            # borne initiale est incluse pour facturer l'ouverture depuis le portefeuille à plat.
+            by_day = np.bincount(day_idx[boundaries], weights=turnover_at_boundary, minlength=n_days)
             r[f"turnover_k{k}_usd"] = by_day
+            r[f"refused_rebalances_k{k}_count"] = np.bincount(
+                day_idx[boundaries], weights=refused_at_boundary, minlength=n_days
+            )
             if rate is None:
                 r[f"unmeasured_turnover_k{k}_usd"] = by_day
             else:
@@ -418,7 +439,9 @@ def attribute_pnl(
       ``t - réaction``), figée entre deux rééquilibrages espacés de K minutes.
     * ``cost_k{K}_usd`` : rotation x (frais taker + demi-spread mesuré). Demi-spread inconnu
       => la paire est exclue du net et comptée dans ``cost_unmeasured_turnover_share``.
-    Les intervalles sans prix frais sont exclus : PnL inconnu, jamais nul.
+    Les intervalles sans prix frais sont exclus : PnL inconnu, jamais nul. Chaque réplication
+    lente commence explicitement à plat au début du panneau ; l'ouverture initiale est facturée.
+    Un rééquilibrage sans mark frais est refusé et sa position précédente est conservée.
 
     ``observation_times`` + ``max_staleness_ms`` (positions issues d'instantanés) : la position
     d'un leader n'est réputée connue que si son dernier instantané date de moins de
@@ -457,6 +480,7 @@ def attribute_pnl(
     fields = ["execution_usd", "inventory_true_usd", "exposure_usd_hours", "leader_closed_pnl_usd", "leader_fee_usd"]
     for k in cfg.rebalance_minutes:
         fields += [f"inventory_k{k}_usd", f"static_k{k}_usd", f"turnover_k{k}_usd", f"cost_k{k}_usd",
+                   f"refused_rebalances_k{k}_count",
                    f"unmeasured_turnover_k{k}_usd", f"funding_k{k}_usd",
                    f"funding_measured_k{k}_usd_hours", f"funding_unmeasured_k{k}_usd_hours"]
     acc = {name: np.zeros((n_units, n_days)) for name in fields}
@@ -578,6 +602,7 @@ def attribute_pnl(
         leaders.append(row)
     return {
         "status": "MEASURED",
+        "initial_portfolio_state": "FLAT_AT_PANEL_START",
         "price_provenance": panel.provenance,
         "market_hours": hours_total,
         "days": [int(x) for x in days],

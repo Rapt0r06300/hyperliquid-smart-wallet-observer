@@ -21,6 +21,7 @@ REFUS motivé. Aucun de ces cas n'est une exception silencieuse.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -44,13 +45,16 @@ MOTIF_HORS_LISTE = "COPY_LEADERS_HORS_WHITELIST"
 MOTIF_CERTIFICATION_VNEXT_INVALIDE = "COPY_CERTIFICATION_VNEXT_ABSENTE_OU_INVALIDE"
 MOTIF_NON_COPIABLE_LABO = "COPY_LEADER_NON_COPIABLE_MESURE_LABO"
 MOTIF_CONSENSUS_CLONES = "COPY_CONSENSUS_CLONES_MEME_OPERATEUR"
+MOTIF_CLASSIFICATION_CONTRADICTOIRE = "COPY_LEADER_CLASSIFICATION_CONTRADICTOIRE"
+
+_CLASSIFICATION_CONTRADICTOIRE = ("__CONTRADICTORY__", "__CONTRADICTORY__")
 
 #: plan publié par l'étude de copiabilité du labo (classes d'opérateurs + grappes d'adresses)
 CHEMIN_PLAN_LABO = Path("runtime") / "data" / "copy_vault_besoins_collecte.json"
 
 
 def charger_classes_labo(root: str | Path = ".") -> dict[str, tuple[str, str]]:
-    """``adresse -> (opérateur, archétype)`` depuis l'étude de copiabilité ; vide si indisponible.
+    """``adresse -> (operateur, archetype)``; les conflits restent explicitement ambigus.
 
     Ces faits ne peuvent que RESTREINDRE : ils n'ouvrent jamais un signal, et leur absence
     laisse intacts tous les autres verrous (whitelist + certification vNext).
@@ -64,38 +68,68 @@ def charger_classes_labo(root: str | Path = ".") -> dict[str, tuple[str, str]]:
     for ligne in lignes:
         if not isinstance(ligne, Mapping):
             continue
-        operateur = str(ligne.get("unit") or "").lower()
-        archetype = str(ligne.get("archetype") or "")
+        operateur = str(ligne.get("unit") or "").strip().lower()
+        archetype = str(ligne.get("archetype") or "").strip().upper()
         if not operateur or not archetype:
             continue
         adresses = ligne.get("addresses") if isinstance(ligne.get("addresses"), list) else []
         for adresse in [operateur, *adresses]:
-            cle = str(adresse or "").lower()
-            if cle:
-                classes[cle] = (operateur, archetype)
+            cle = str(adresse or "").strip().lower()
+            if not cle:
+                continue
+            classification = (operateur, archetype)
+            precedente = classes.get(cle)
+            if precedente == _CLASSIFICATION_CONTRADICTOIRE:
+                continue
+            if precedente is not None and precedente != classification:
+                classes[cle] = _CLASSIFICATION_CONTRADICTOIRE
+            else:
+                classes[cle] = classification
     return classes
 
 
 def charger_whitelist(root: str | Path = ".", *, now: float | None = None) -> dict:
-    """{adresses: frozenset, motif_indispo: str|None}. Ne lève jamais — elle REFUSE."""
+    """Charge une whitelist récente et de forme stricte. Toute ambiguïté refuse."""
     chemin = Path(root) / CHEMIN_WHITELIST
     if not chemin.exists():
         return {"adresses": frozenset(), "motif_indispo": MOTIF_ABSENTE}
     try:
         d = json.loads(chemin.read_text(encoding="utf-8"))
-        gardes = d.get("gardes") or []
-        genere = float(d.get("genere_ts") or 0.0)
-    except (ValueError, OSError, TypeError):
+        if not isinstance(d, Mapping):
+            raise TypeError("whitelist root must be an object")
+        genere_brut = d.get("genere_ts")
+        gardes = d.get("gardes")
+        if (
+            isinstance(genere_brut, bool)
+            or not isinstance(genere_brut, (int, float))
+            or not isinstance(gardes, list)
+            or any(not isinstance(garde, Mapping) for garde in gardes)
+        ):
+            raise TypeError("whitelist timestamp or guards have invalid shape")
+        genere = float(genere_brut)
+        decision_time_raw = time.time() if now is None else now
+        if (
+            isinstance(decision_time_raw, bool)
+            or not isinstance(decision_time_raw, (int, float))
+        ):
+            raise TypeError("decision timestamp must be numeric")
+        decision_time = float(decision_time_raw)
+        if not math.isfinite(genere) or not math.isfinite(decision_time):
+            raise ValueError("whitelist timestamps must be finite")
+        addresses: set[str] = set()
+        for garde in gardes:
+            address = garde.get("adresse")
+            if not isinstance(address, str) or not address.strip():
+                raise TypeError("whitelist guard address has invalid shape")
+            addresses.add(address.strip().lower())
+    except (ValueError, OSError, TypeError, OverflowError):
         return {"adresses": frozenset(), "motif_indispo": MOTIF_ILLISIBLE}
-    age_h = ((now if now is not None else time.time()) - genere) / 3600.0
-    if genere <= 0 or age_h > AGE_MAX_WHITELIST_H:
+    age_seconds = decision_time - genere
+    if genere <= 0 or age_seconds < 0 or age_seconds > AGE_MAX_WHITELIST_H * 3600.0:
         return {"adresses": frozenset(), "motif_indispo": MOTIF_PERIMEE}
-    adresses = frozenset(
-        str(g.get("adresse") or "").lower() for g in gardes if g.get("adresse")
-    )
-    if not adresses:
+    if not addresses:
         return {"adresses": frozenset(), "motif_indispo": MOTIF_VIDE}
-    return {"adresses": adresses, "motif_indispo": None}
+    return {"adresses": frozenset(addresses), "motif_indispo": None}
 
 
 def _certification_vnext_copy_valide(root: str | Path) -> bool:
@@ -147,9 +181,11 @@ def signal_copy_autorise(adresses_votantes, root: str | Path = ".", *,
     # 2) Plusieurs adresses d'un même opérateur ne forment pas un consensus : c'est un seul
     #    signal répété (diversification apparente).
     classes = charger_classes_labo(root)
+    distincts = set(votants)
+    if any(classes.get(a) == _CLASSIFICATION_CONTRADICTOIRE for a in distincts):
+        return False, MOTIF_CLASSIFICATION_CONTRADICTOIRE
     if any(classes.get(a, ("", ""))[1] == "HFT" for a in votants):
         return False, MOTIF_NON_COPIABLE_LABO
-    distincts = set(votants)
     if len(distincts) > 1 and len({classes.get(a, (a, ""))[0] for a in distincts}) == 1:
         return False, MOTIF_CONSENSUS_CLONES
     if not _certification_vnext_copy_valide(root):
@@ -162,5 +198,6 @@ __all__ = [
     "CHEMIN_WHITELIST", "CHEMIN_CERTIFICATION_VNEXT", "MOTIF_ABSENTE",
     "MOTIF_ILLISIBLE", "MOTIF_VIDE", "MOTIF_PERIMEE", "MOTIF_SANS_ADRESSE",
     "MOTIF_HORS_LISTE", "MOTIF_CERTIFICATION_VNEXT_INVALIDE",
-    "MOTIF_NON_COPIABLE_LABO", "MOTIF_CONSENSUS_CLONES", "CHEMIN_PLAN_LABO", "charger_classes_labo",
+    "MOTIF_NON_COPIABLE_LABO", "MOTIF_CONSENSUS_CLONES",
+    "MOTIF_CLASSIFICATION_CONTRADICTOIRE", "CHEMIN_PLAN_LABO", "charger_classes_labo",
 ]

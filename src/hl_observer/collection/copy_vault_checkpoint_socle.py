@@ -13,15 +13,14 @@ signature, aucune clé : la seule destination réseau est l'endpoint public ``/i
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 import errno
 import hashlib
 import json
-import hashlib
 import os
 import time
 import urllib.request
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -215,8 +214,16 @@ def _file_identity_changed(previous: Any, current: list[int | str]) -> bool:
     return longueur > 0 and previous[3] != current[3]
 
 
-def _parse_book(raw: Mapping[str, Any], *, received_at_ms: int) -> dict[str, Any] | None:
+def _parse_book(
+    raw: Mapping[str, Any], *, received_at_ms: int, expected_coin: str | None = None,
+) -> dict[str, Any] | None:
     try:
+        observed_coin = preserve_native_instrument_symbol(raw["coin"])
+        expected_native = (
+            preserve_native_instrument_symbol(expected_coin) if expected_coin is not None else None
+        )
+        if not observed_coin or (expected_native is not None and observed_coin != expected_native):
+            return None
         exchange_ts_ms = _exact_positive_timestamp(raw["time"], "time")
         received_at_ms = _exact_positive_timestamp(received_at_ms, "received_at_ms")
         raw_bids, raw_asks = raw["levels"][0], raw["levels"][1]
@@ -249,6 +256,7 @@ def _parse_book(raw: Mapping[str, Any], *, received_at_ms: int) -> dict[str, Any
     if capacity_usd <= 0:
         return None
     return {
+        "coin": observed_coin,
         "exchange_ts_ms": exchange_ts_ms,
         "bid": bids[0][0],
         "ask": asks[0][0],

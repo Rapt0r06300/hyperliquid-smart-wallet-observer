@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import statistics
 from pathlib import Path
@@ -107,45 +108,104 @@ def partition_de(ts: float, split: dict) -> str | None:
 
 # ─────────── robustesse ───────────
 def walk_forward(episodes: list[dict], *, mode: str = "expanding", k: int = 4, embargo_ms: float = 300_000.0) -> dict:
-    """Walk-forward expanding|rolling sur `k` plis chronologiques, avec embargo. Rend le net médian OOS agrégé."""
-    ep = sorted([e for e in episodes if e.get("ts_ms") is not None and e.get("net_bps") is not None],
-                key=lambda e: e["ts_ms"])
-    if len(ep) < k * 2:
-        return {"n": len(ep), "oos_net_median_bps": None, "motif": "TROP_PEU"}
-    taille = len(ep) // (k + 1)
-    oos = []
-    for i in range(1, k + 1):
-        deb_test = i * taille
-        if mode == "rolling":
-            train = ep[max(0, deb_test - taille):deb_test]
-        else:
-            train = ep[:deb_test]
-        test = ep[deb_test:deb_test + taille]
-        if not train or not test:
+    """Walk-forward expanding|rolling sur k plis, avec reliquat final visible et embargo explicite."""
+    if (mode not in {"expanding", "rolling"} or type(k) is not int or k < 1
+            or isinstance(embargo_ms, bool) or not isinstance(embargo_ms, (int, float))
+            or not math.isfinite(float(embargo_ms)) or embargo_ms < 0):
+        return {"n": 0, "oos_net_median_bps": None, "oos_net_moyen_bps": None,
+                "motif": "PARAMETRES_INVALIDES"}
+    mesurables, non_mesurables = [], 0
+    for episode in episodes:
+        if not isinstance(episode, dict):
+            non_mesurables += 1
             continue
-        t_cut = train[-1]["ts_ms"]
-        test = [e for e in test if e["ts_ms"] - t_cut > embargo_ms]   # embargo
-        oos += [e["net_bps"] for e in test]
-    return {"n": len(oos), "oos_net_median_bps": (statistics.median(oos) if oos else None),
-            "oos_net_moyen_bps": (statistics.fmean(oos) if oos else None)}
+        ts, net = episode.get("ts_ms"), episode.get("net_bps")
+        if (isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(float(ts))
+                or isinstance(net, bool) or not isinstance(net, (int, float)) or not math.isfinite(float(net))):
+            non_mesurables += 1
+            continue
+        mesurables.append(episode)
+    ep = sorted(mesurables, key=lambda e: float(e["ts_ms"]))
+    if len(ep) < k * 2:
+        return {"n": 0, "n_input_mesurable": len(ep), "n_non_mesurables": non_mesurables,
+                "oos_net_median_bps": None, "oos_net_moyen_bps": None, "motif": "TROP_PEU",
+                "oos_episode_ids": [], "n_non_evalues_fin": 0}
+    taille_train_initiale = len(ep) // (k + 1)
+    disponibles = len(ep) - taille_train_initiale
+    taille_base, reliquat = divmod(disponibles, k)
+    oos, oos_ids, purges, plis = [], [], [], []
+    curseur = taille_train_initiale
+    for index in range(k):
+        taille_test = taille_base + (1 if index < reliquat else 0)
+        fin_test = curseur + taille_test
+        train = (ep[max(0, curseur - taille_train_initiale):curseur]
+                 if mode == "rolling" else ep[:curseur])
+        test = ep[curseur:fin_test]
+        conserves = []
+        if train:
+            t_cut = float(train[-1]["ts_ms"])
+            for episode in test:
+                if float(episode["ts_ms"]) - t_cut <= float(embargo_ms):
+                    purges.append(episode.get("episode_id") or episode.get("event_id"))
+                    continue
+                conserves.append(episode)
+        else:
+            purges.extend(episode.get("episode_id") or episode.get("event_id") for episode in test)
+        oos.extend(float(episode["net_bps"]) for episode in conserves)
+        oos_ids.extend(episode.get("episode_id") or episode.get("event_id") for episode in conserves)
+        plis.append({"fold": index, "train_count": len(train), "test_start_index": curseur,
+                     "test_end_index": fin_test, "test_event_ids": [
+                         episode.get("episode_id") or episode.get("event_id") for episode in test
+                     ], "oos_event_ids": [
+                         episode.get("episode_id") or episode.get("event_id") for episode in conserves
+                     ]})
+        curseur = fin_test
+    non_evalues_fin = ep[curseur:]
+    return {"n": len(oos), "n_input_mesurable": len(ep), "n_non_mesurables": non_mesurables,
+            "oos_net_median_bps": (statistics.median(oos) if oos else None),
+            "oos_net_moyen_bps": (statistics.fmean(oos) if oos else None),
+            "oos_episode_ids": oos_ids, "n_embargo_exclus": len(purges),
+            "ids_embargo_exclus": purges, "plis": plis,
+            "n_non_evalues_fin": len(non_evalues_fin),
+            "ids_non_evalues_fin": [episode.get("episode_id") or episode.get("event_id")
+                                     for episode in non_evalues_fin]}
+
+
+def _stationary_indices(n: int, mean_block: int, rng) -> list[int]:
+    """Circular stationary-bootstrap indices; blocks continue across the sample boundary."""
+    if type(n) is not int or n < 1 or type(mean_block) is not int or mean_block < 1:
+        raise ValueError("n et mean_block doivent être des entiers strictement positifs")
+    indices = [rng.randrange(n)]
+    restart_probability = 1.0 / mean_block
+    while len(indices) < n:
+        if rng.random() < restart_probability:
+            indices.append(rng.randrange(n))
+        else:
+            indices.append((indices[-1] + 1) % n)
+    return indices
 
 
 def bootstrap_bloc(nets: list[float], *, n_boot: int = 500, taille_bloc: int = 10, seed: int = 7) -> dict:
-    """Stationary block bootstrap de la MÉDIANE : IC 95 % robuste à l'autocorrélation (blocs)."""
-    xs = [x for x in nets if isinstance(x, (int, float))]
+    """Circular stationary bootstrap de la médiane; aucune observation invalide n'est silencieusement éliminée."""
+    if type(n_boot) is not int or n_boot < 1 or type(taille_bloc) is not int or taille_bloc < 1:
+        return {"ic_bas": None, "ic_haut": None, "n": 0, "motif": "PARAMETRES_INVALIDES"}
+    if not isinstance(nets, (list, tuple)) or any(
+        isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))
+        for value in nets
+    ):
+        return {"ic_bas": None, "ic_haut": None, "n": 0, "motif": "RENDEMENTS_INVALIDES"}
+    xs = [float(value) for value in nets]
     if len(xs) < taille_bloc * 2:
         return {"ic_bas": None, "ic_haut": None, "n": len(xs)}
     rng = random.Random(seed)
     meds = []
     for _ in range(n_boot):
-        ech = []
-        while len(ech) < len(xs):
-            d = rng.randrange(len(xs))
-            ech += xs[d:d + taille_bloc]
-        meds.append(statistics.median(ech[:len(xs)]))
+        indices = _stationary_indices(len(xs), taille_bloc, rng)
+        meds.append(statistics.median(xs[index] for index in indices))
     meds.sort()
-    return {"ic_bas": meds[int(0.025 * n_boot)], "ic_haut": meds[int(0.975 * n_boot)],
-            "median": statistics.median(xs), "n": len(xs)}
+    return {"ic_bas": meds[int(0.025 * n_boot)], "ic_haut": meds[min(n_boot - 1, int(0.975 * n_boot))],
+            "median": statistics.median(xs), "n": len(xs), "n_boot": n_boot,
+            "mean_block": taille_bloc, "method": "CIRCULAR_STATIONARY_BOOTSTRAP"}
 
 
 def placebos(episodes: list[dict], *, seed: int = 11) -> dict:
@@ -200,12 +260,28 @@ def gate(candidat: dict, *, seuils: dict | None = None) -> dict:
         return {"verdict": "DATA_MISSING", "raisons": ["net OOS absent"]}
     if not candidat.get("holdout_vu"):
         return {"verdict": "RESEARCH_ONLY", "raisons": ["holdout non consulté (positif discovery seul)"]}
+    # Older frozen candidates predate this explicit protocol field. Keep their existing gate semantics but mark
+    # the omission; every newly preregistered candidate must carry the boolean and cannot pass on a missing placebo.
+    placebo_declare = "placebo_requis" in candidat
+    placebo_requis = candidat.get("placebo_requis", False)
+    if type(placebo_requis) is not bool:
+        return {"verdict": "DATA_MISSING", "raisons": ["placebo_requis doit être un booléen préenregistré"]}
+    placebo_informatif = (
+        ["placebo_non_requis_par_protocole"] if placebo_declare and not placebo_requis else
+        ["placebo_requis_non_declare_compatibilite_legacy"] if not placebo_declare else []
+    )
     # net POSITIF mais une métrique requise NON calculée -> DATA_MISSING (jamais un PASS fabriqué).
     # (net <= 0 continue vers KILL : pas d'edge, quelle que soit la métrique manquante.)
     if nm > s["net_median_min_bps"]:
         manquantes = [k for k in METRIQUES_REQUISES if candidat.get(k) is None]
+        placebo = candidat.get("placebo_median_bps")
+        if placebo_requis and placebo is None:
+            manquantes.append("placebo_median_bps")
         if manquantes:
             return {"verdict": "DATA_MISSING", "raisons": ["métriques non calculées: " + ",".join(manquantes)]}
+        if placebo_requis and (isinstance(placebo, bool) or not isinstance(placebo, (int, float))
+                               or not math.isfinite(float(placebo))):
+            return {"verdict": "DATA_MISSING", "raisons": ["placebo non comparable"]}
     def chk(cond, msg):
         if not cond:
             raisons.append(msg)
@@ -216,7 +292,8 @@ def gate(candidat: dict, *, seuils: dict | None = None) -> dict:
     chk((candidat.get("pbo") if candidat.get("pbo") is not None else 1.0) <= s["pbo_max"], "PBO > %.2f" % s["pbo_max"])
     chk((candidat.get("ic_bas_bps") if candidat.get("ic_bas_bps") is not None else -1) > 0, "borne basse IC <= 0")
     pl = candidat.get("placebo_median_bps")
-    chk(pl is None or nm - pl >= s["placebo_marge_bps"], "placebo trop proche du réel")
+    if placebo_requis and pl is not None:
+        chk(nm - pl >= s["placebo_marge_bps"], "placebo trop proche du réel")
     chk(candidat.get("stress_survit", False), "ne survit pas au stress coûts")
     chk(candidat.get("plateau", False), "pas de plateau de paramètres")
     chk(not candidat.get("un_seul_coin_dominant", True), "un seul coin domine")
@@ -225,11 +302,18 @@ def gate(candidat: dict, *, seuils: dict | None = None) -> dict:
     chk(candidat.get("ledger_reconcilie", False), "ledger non réconcilié")
     chk(candidat.get("securite_verte", False), "sécurité non verte")
     if not raisons:
-        return {"verdict": "PASS_FORWARD_PAPER", "raisons": []}
+        resultat = {"verdict": "PASS_FORWARD_PAPER", "raisons": []}
+        if placebo_informatif:
+            resultat["raisons_informatives"] = placebo_informatif
+        return resultat
     # positif mais imparfait -> SHADOW ; sinon KILL
     if nm > 0 and (candidat.get("pf_oos") or 0) >= 1.0:
-        return {"verdict": "SHADOW", "raisons": raisons}
-    return {"verdict": "KILL", "raisons": raisons}
+        resultat = {"verdict": "SHADOW", "raisons": raisons}
+    else:
+        resultat = {"verdict": "KILL", "raisons": raisons}
+    if placebo_informatif:
+        resultat["raisons_informatives"] = placebo_informatif
+    return resultat
 
 
 __all__ = ["partitions_temporelles", "sceller_split", "partition_de", "walk_forward", "bootstrap_bloc",

@@ -148,8 +148,13 @@ def test_la_position_ne_regarde_jamais_apres_le_fill() -> None:
     series = {("0xleader", "BTC"): [(1_000_001, 9.0)]}
     assert pont.position_avant(
         series, vault="0xleader", coin="BTC", instant_ms=1_000_000) is None
-    # Pile à l'instant du fill, en revanche, la position lui est bien antérieure.
+    # Pile à l'instant du fill non plus (10/12/2026) : les positions DÉRIVÉES des fills portent la valeur APRÈS le
+    # fill à son propre instant ; la lire ferait passer une ouverture pour un renforcement (13 % de faux ADD mesurés).
     series = {("0xleader", "BTC"): [(1_000_000, 9.0)]}
+    assert pont.position_avant(
+        series, vault="0xleader", coin="BTC", instant_ms=1_000_000) is None
+    # Une milliseconde avant le fill, elle est connue.
+    series = {("0xleader", "BTC"): [(999_999, 9.0)]}
     assert pont.position_avant(
         series, vault="0xleader", coin="BTC", instant_ms=1_000_000) == 9.0
 

@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Mapping
 
-from tools.persist_analysis_scoreboard import _load, build_improvement_ledger
+from hl_observer.alerts.durability import SingleWriterFileLock
+from tools.persist_analysis_scoreboard import (
+    _load,
+    _lock_path_for,
+    _write_json_atomic,
+    build_improvement_ledger,
+)
 
 STAGE_BY_KIND = {
     "backtest": "BACKTEST",
@@ -17,7 +22,7 @@ STAGE_BY_KIND = {
 }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--campaign-manifest", required=True)
     parser.add_argument("--scoreboard", required=True)
@@ -25,7 +30,7 @@ def main() -> int:
     parser.add_argument("--repository", required=True)
     parser.add_argument("--unit-id", required=True)
     parser.add_argument("--output", default="catalog/ECONOMIC_IMPROVEMENT_LEDGER.json")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     manifest = _load(Path(args.campaign_manifest))
     scoreboard = _load(Path(args.scoreboard))
@@ -61,22 +66,24 @@ def main() -> int:
         raise ValueError("incomplete campaign provenance")
 
     output = Path(args.output)
-    previous = _load(output) if output.is_file() else None
-    ledger = build_improvement_ledger(
-        scoreboard,
-        previous,
-        campaign_id=campaign_id,
-        phase_epoch=phase_epoch,
-        source_collection_epoch=source_epoch,
-        dataset_selection_id=selection_id,
-        code_sha=code_sha,
-        analysis_stage=stage,
-        evidence_tag=args.evidence_tag,
-        evidence_repository=args.repository,
-        unit_id=args.unit_id,
-    )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(ledger, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    with SingleWriterFileLock(_lock_path_for(output)):
+        if output.is_symlink():
+            raise ValueError("refusing symlink output")
+        previous = _load(output) if output.is_file() else None
+        ledger = build_improvement_ledger(
+            scoreboard,
+            previous,
+            campaign_id=campaign_id,
+            phase_epoch=phase_epoch,
+            source_collection_epoch=source_epoch,
+            dataset_selection_id=selection_id,
+            code_sha=code_sha,
+            analysis_stage=stage,
+            evidence_tag=args.evidence_tag,
+            evidence_repository=args.repository,
+            unit_id=args.unit_id,
+        )
+        _write_json_atomic(output, ledger)
     print(json.dumps({
         "output": str(output),
         "campaign_id": campaign_id,

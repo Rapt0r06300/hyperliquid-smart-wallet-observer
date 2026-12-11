@@ -47,13 +47,18 @@ def test_every_copy_requirement_has_distinct_executable_result_and_hashed_eviden
 
 def test_strict_heldout_excludes_seen_vault_and_rejects_cost_tampering() -> None:
     rows = [_strict_trade(1, vault="0xA", ts_ms=100), _strict_trade(2, vault="0xA", ts_ms=300), _strict_trade(3, vault="0xB", ts_ms=300)]
-    proof = derive_heldout_vault_generalization(rows, oos_start_ms=200)
+    proof = derive_heldout_vault_generalization(
+        rows, oos_start_ms=200, observation_events=rows, observation_inventory_complete=True
+    )
     assert proof is not None
     assert proof["vaults_held_out"] == ["0xb"]
     assert proof["sample_count"] == 1
     assert proof["economic_claim_eligible"] is True
     assert proof["net_bps"] is not None
-    bad = derive_heldout_vault_generalization([_strict_trade(4, vault="0xC", ts_ms=300, tamper=True)], oos_start_ms=200)
+    bad_rows = [_strict_trade(4, vault="0xC", ts_ms=300, tamper=True)]
+    bad = derive_heldout_vault_generalization(
+        bad_rows, oos_start_ms=200, observation_events=bad_rows, observation_inventory_complete=True
+    )
     assert bad is not None
     assert bad["economic_claim_eligible"] is False
     assert bad["net_bps"] is None

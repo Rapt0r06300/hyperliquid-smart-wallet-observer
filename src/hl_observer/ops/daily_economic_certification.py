@@ -313,13 +313,24 @@ def apply_daily_gate(
 def certify_daily_campaign(
     expected_family: str,
     payload: Mapping[str, Any] | None,
+    *,
+    raw_proof: Mapping[str, Any] | None = None,
+    evaluation_time_ms: int | None = None,
 ) -> dict[str, Any]:
     """Certification stricte, puis MESURE du net par jour (qui n'est pas un gate).
 
     Voir `apply_daily_gate` : le montant par jour est publie, jamais exige.
     """
 
-    return apply_daily_gate(certify_campaign(expected_family, payload), payload)
+    return apply_daily_gate(
+        certify_campaign(
+            expected_family,
+            payload,
+            raw_proof=raw_proof,
+            evaluation_time_ms=evaluation_time_ms,
+        ),
+        payload,
+    )
 
 
 def certify_daily_workspace(workspace: str | Path) -> dict[str, Any]:

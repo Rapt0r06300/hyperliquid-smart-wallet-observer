@@ -117,9 +117,9 @@ DIMENSIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "taille": (("grosse", "normale"), "ordre grand pour CE leader (centile causal >= 80 %) : Kyle, l'informe charge"),
     "consensus": (("seul", "accompagne"), "un autre leader a pris le meme sens sur le coin dans les 4 h : agregation"),
     "opposition": (("non", "oui"), "un autre leader a pris le sens inverse dans les 4 h : desaccord, bruit"),
-    "tendance": (("avec", "contre"), "la decision suit ou remonte le mouvement du coin sur 24 h : momentum / contrarien"),
+    "tendance": (("avec", "contre", "stable"), "mouvement signe sur 24 h au moment de disponibilite du signal; stable dans la bande declaree"),
     "volatilite": (("calme", "agite"), "mouvement absolu du coin sur 24 h au-dessus de la mediane d'EXPLORATION"),
-    "funding": (("recoit", "paie"), "le sens de la decision encaisse ou paie le funding : portage sans info, foule"),
+    "funding": (("recoit", "paie", "neutre"), "le sens de la decision encaisse, paie ou observe un taux nul; le taux absent reste inconnu"),
     "historique": (("gagnant", "perdant"), "net passe DENOUE de ce leader, ramene vers zero : persistance du talent"),
     "session": (("asie", "europe", "us"), "heure UTC de la decision : liquidite et participants differents"),
     "agressif": (("oui", "non"), "le leader a paye l'ecart pour entrer tout de suite (fill « crossed ») : urgence, "

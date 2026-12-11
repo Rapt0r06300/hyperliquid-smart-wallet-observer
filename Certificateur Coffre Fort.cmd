@@ -58,6 +58,7 @@ set "RESET="
 set "RATTRAPAGE=1"
 set "RATTRAPAGE_BUDGET=2400"
 set "RC_RATT=0"
+set "RC_DERIVES=0"
 set "RC_CAT=0"
 set "PLAN_SEUL="
 set "PUBLIER=1"
@@ -304,7 +305,9 @@ rem     funding horaire reel, cache du banc des hypotheses) deposees DANS le cof
 rem     sous le verrou du certificateur, jusqu'au bout depuis le 5/12/2026 (avant : 45 minutes puis la suite au passage
 rem     suivant) ; les anciens emplacements hors du coffre sont adoptes (deplaces, jamais ecrases). Le labo ne fait que
 rem     les LIRE.
-rem     N'echoue jamais la certification du coffre.
+rem     Un echec de ces derives ne retire pas les shards SAFE deja scelles, mais le statut du catalogue
+rem     doit bloquer tout plan/admission du labo jusqu'a reprise complete.
+if defined LOCAL_SCELLE set "RC_DERIVES=2"
 if exist "%CV_ROOT%tools\coffre_derives.py" if defined LOCAL_SCELLE (
   echo === ETAPE 3ter : donnees derivees du labo deposees dans le coffre ===
   "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --jusqu-au-bout
@@ -330,7 +333,7 @@ if exist "%CV_ROOT%tools\catalogue_labo.py" (
 )
 echo.
 rem Une passe partielle de rattrapage reste visible. Elle ne bloque pas le plan des données déjà scellées.
-if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" (
+if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" if "%RC_DERIVES%"=="0" (
   if not "%RC_RATT%"=="0" echo [INCOMPLET] Plan sur les donnees deja scellees ; le rattrapage devra reprendre.
   rem --- ETAPE 3 (18/11/2026) : annoncer le decoupage que le prochain rejeu du labo fera.
   rem     Lu dans l'INDEX du coffre, sans ouvrir un shard (0,4 s). Ne lance PAS le labo :
@@ -348,6 +351,7 @@ if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" (
 )
 if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"
 if "%RC%"=="0" if not "%RC_CAT%"=="0" set "RC=%RC_CAT%"
+if "%RC%"=="0" if not "%RC_DERIVES%"=="0" set "RC=35"
 if "%RC%"=="0" if not "%RC_PLAN%"=="0" set "RC=34"
 if "%RC%"=="0" (
   if not defined RATTRAPAGE (
@@ -374,6 +378,7 @@ if "%RC%"=="0" (
 ) else if "%RC_SCELLAGE%"=="0" (
   echo [INCOMPLET] Le scellement local a reussi, mais une autre etape obligatoire n'est pas confirmee.
   if not "%RC_RATT%"=="0" echo             Rattrapage non confirme ^(code %RC_RATT%^).
+  if not "%RC_DERIVES%"=="0" echo             Derives du labo non completes ^(code %RC_DERIVES%^); admission et plan bloques.
   if not "%RC_CAT%"=="0" echo             Catalogue du labo non actualise ^(code %RC_CAT%^).
   echo   Index   : runtime\coffre_certifie\COFFRE_INDEX.json
   echo   Couverture : runtime\coffre_certifie\COUVERTURE_PROJET.json

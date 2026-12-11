@@ -24,10 +24,16 @@ trancher plus tard.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+import re
 import statistics
 import sys
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 _RACINE = Path(__file__).resolve().parents[1]
 for _chemin in (_RACINE / "src", _RACINE):
@@ -35,50 +41,250 @@ for _chemin in (_RACINE / "src", _RACINE):
         sys.path.insert(0, str(_chemin))
 
 from audit_selection_labo import BORNES_PAR_DEFAUT, gel_au_contrat  # noqa: E402
+
+from hl_observer.backtesting import copy_vault_local_lab as _local_lab  # noqa: E402
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
+    ecart_avec_le_manifeste,
     entrees_de_phase_2,
 )
-from hl_observer.backtesting.copy_vault_local_lab import _PARAMETER_DOMAINS  # noqa: E402
 from hl_observer.backtesting.copy_vault_v21_frozen import (  # noqa: E402
     evaluate_frozen_v21_segment,
 )
+from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
 from hl_observer.simulation.economic_freeze_registry import parameter_hash  # noqa: E402
 
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_CHECKPOINT_SCHEMA = "hypersmart.copy_vault_search_checkpoint.v2"
+_ACCEPTED_CHECKPOINT_STATES = {
+    "SEARCH_SPACE_EXHAUSTED", "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE",
+}
 
-def challengers_archives(racine: Path) -> list[dict]:
-    """Les essais du corpus CORRIGE, reconnus a leur nombre de journees actives.
 
-    Trois journees actives etaient impossible avant les corrections du 19/11 (le corpus n'en
-    portait que deux au maximum) : c'est donc un marqueur fiable, et il ne demande pas de se fier
-    a un horodatage de fichier.
-    """
-    dossiers = sorted(
-        (racine / "runtime/codex_research/copy_vault_continuous_lab").glob("*/TRIALS.jsonl"),
-        key=lambda p: p.stat().st_mtime, reverse=True)
-    if not dossiers:
-        return []
-    essais = []
-    with open(dossiers[0], "rb") as flux:
-        for brut in flux:
-            brut = brut.strip()
-            if not brut:
+def _sha256_value(value: object) -> bool:
+    return isinstance(value, str) and _SHA256_RE.fullmatch(value) is not None
+
+
+def _strict_int(value: object) -> bool:
+    return type(value) is int
+
+
+def _finite_economic_score(value: object) -> bool:
+    if type(value) not in {int, float}:
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        return False
+
+
+def comparison_contract(racine: Path, bornes: Mapping[str, Any]) -> dict[str, Any]:
+    """Identité complète requise avant de comparer un essai TRAIN à la baseline."""
+    manifest_path = racine / "SAFE_INPUT_MANIFEST.json"
+    freeze_path = racine / "runtime/codex_research/COPY_V21_PHYSICAL_FREEZE.json"
+    if manifest_path.is_symlink() or freeze_path.is_symlink():
+        raise ValueError("manifeste ou gel de référence lié symboliquement")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    freeze_bytes = freeze_path.read_bytes()
+    if not isinstance(manifest, dict):
+        raise ValueError("SAFE_INPUT_MANIFEST illisible")
+    if (manifest.get("source_asset_inventory_complete") is not True
+            or not _sha256_value(manifest.get("selection_digest"))
+            or not _sha256_value(manifest.get("source_index_sha256"))
+            or not _sha256_value(manifest.get("source_asset_inventory_sha256"))):
+        raise ValueError("identité de corpus incomplète ou invalide")
+    if not freeze_bytes:
+        raise ValueError("gel baseline vide")
+    engine_sha = _local_lab._campaign_engine_source_sha256(_local_lab._load_pipeline())
+    if not _sha256_value(engine_sha):
+        raise ValueError("empreinte du moteur invalide")
+    contract = _local_lab._campaign_comparison_contract(
+        selection_digest=manifest["selection_digest"],
+        source_catalog_sha256=manifest["source_index_sha256"],
+        source_asset_inventory_sha256=manifest["source_asset_inventory_sha256"],
+        baseline_freeze_sha256=hashlib.sha256(freeze_bytes).hexdigest(),
+        engine_source_sha256=engine_sha,
+        bounds=bornes,
+    )
+    if contract is None:
+        raise ValueError("identité de comparaison incomplète")
+    return contract
+
+
+def _read_jsonl(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    with path.open("rb") as stream:
+        for line_number, raw in enumerate(stream, 1):
+            if not raw.strip():
+                continue
+            if not raw.endswith(b"\n"):
+                errors.append(f"ligne {line_number}: fin de journal non terminée")
                 continue
             try:
-                t = json.loads(brut.decode("utf-8", "replace"))
-            except ValueError:
+                value = json.loads(raw.decode("utf-8", "strict"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                errors.append(f"ligne {line_number}: JSON illisible")
                 continue
-            if int(t.get("active_day_count") or 0) >= 3:
-                essais.append(t)
-    return essais
+            if not isinstance(value, dict):
+                errors.append(f"ligne {line_number}: objet JSON attendu")
+                continue
+            rows.append(value)
+    return rows, errors
+
+
+def challengers_archives(
+    racine: Path, expected_contract: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Charge uniquement des archives dont l'identité et les deux journaux sont attestés."""
+    archive_root = racine / "runtime/codex_research/copy_vault_continuous_lab"
+    contract = dict(expected_contract)
+    contract_sha = _local_lab._canonical_json_sha256(contract)
+    report: dict[str, Any] = {
+        "status": "UNMEASURABLE", "trials": [], "scores": [],
+        "rejected_rows": 0, "eligible_rows": 0, "reasons": Counter(),
+        "archives_checked": 0, "archives_accepted": 0,
+    }
+    if not _sha256_value(contract.get("selection_digest")):
+        report["reasons"]["CONTRACT_SELECTION_DIGEST_INVALID"] += 1
+        return report
+    try:
+        checkpoints = sorted(archive_root.glob("*/CHECKPOINT.json"), key=lambda p: p.as_posix())
+    except OSError:
+        report["reasons"]["ARCHIVE_DIRECTORY_UNREADABLE"] += 1
+        return report
+    for checkpoint_path in checkpoints:
+        if checkpoint_path.is_symlink():
+            continue
+        try:
+            checkpoint_bytes = checkpoint_path.read_bytes()
+            checkpoint = json.loads(checkpoint_bytes.decode("utf-8", "strict"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(checkpoint, dict):
+            continue
+        archived_contract = checkpoint.get("comparison_contract")
+        if (checkpoint.get("selection_digest") != contract["selection_digest"]
+                or archived_contract != contract
+                or checkpoint.get("comparison_contract_sha256") != contract_sha):
+            continue
+        report["archives_checked"] += 1
+        report["reasons"].pop("NO_MATCHING_ARCHIVE", None)
+        campaign = checkpoint.get("campaign_config")
+        if (checkpoint.get("schema") != _CHECKPOINT_SCHEMA
+                or checkpoint.get("status") not in _ACCEPTED_CHECKPOINT_STATES
+                or not isinstance(campaign, dict)
+                or campaign.get("family") != "copy_vault"
+                or campaign.get("paper_capital_usd") != PAPER_EQUITY_USD
+                or campaign.get("temporal_windows") != contract["temporal_windows"]
+                or campaign.get("comparison_contract") != contract
+                or campaign.get("comparison_contract_sha256") != contract_sha
+                or checkpoint.get("comparison_contract_sha256") != contract_sha
+                or checkpoint.get("source_catalog_sha256") != contract["source_catalog_sha256"]
+                or checkpoint.get("source_asset_inventory_sha256")
+                != contract["source_asset_inventory_sha256"]
+                or checkpoint.get("engine_source_sha256")
+                != contract["engine_cost_execution_closure_sha256"]
+                or checkpoint.get("campaign_config_sha256")
+                != _local_lab._canonical_json_sha256(campaign)):
+            report["reasons"]["CHECKPOINT_CONTRACT_INVALID"] += 1
+            continue
+        trial_path = checkpoint_path.parent / "TRIALS.jsonl"
+        attempts_path = checkpoint_path.parent / "ATTEMPTS.jsonl"
+        if trial_path.is_symlink() or attempts_path.is_symlink():
+            report["reasons"]["JOURNAL_SYMLINK"] += 1
+            continue
+        try:
+            trials, trial_errors = _read_jsonl(trial_path)
+            attempts, attempt_errors = _read_jsonl(attempts_path)
+            # A second checkpoint read detects a concurrent append/update without locking or
+            # interfering with the running laboratory.
+            if checkpoint_path.read_bytes() != checkpoint_bytes:
+                report["reasons"]["CHECKPOINT_CHANGED_DURING_READ"] += 1
+                continue
+            trial_chain, _ = _local_lab._campaign_trial_chain(trials)
+            attempt_chain, _ = _local_lab._campaign_attempt_chain(attempts)
+        except (OSError, ValueError, TypeError, KeyError):
+            report["reasons"]["RECEIPT_CHAIN_INVALID"] += 1
+            continue
+        if (trial_errors or attempt_errors
+                or not _strict_int(checkpoint.get("campaign_trials"))
+                or checkpoint["campaign_trials"] != len(trials)
+                or not _strict_int(checkpoint.get("campaign_attempts"))
+                or checkpoint["campaign_attempts"] != len(attempts)
+                or not _strict_int(checkpoint.get("attempt_receipt_count"))
+                or checkpoint["attempt_receipt_count"] != len(attempts)
+                or checkpoint.get("trial_receipt_chain_sha256") != trial_chain
+                or checkpoint.get("attempt_receipt_chain_sha256") != attempt_chain):
+            report["reasons"]["JOURNAL_COMPLETENESS_UNPROVEN"] += 1
+            continue
+        report["archives_accepted"] += 1
+        attempts_by_sha = {
+            row.get("attempt_receipt_sha256"): row
+            for row in attempts
+            if isinstance(row.get("attempt_receipt_sha256"), str)
+        }
+        for row in trials:
+            reservation = attempts_by_sha.get(row.get("attempt_receipt_sha256"))
+            if (
+                row.get("comparison_contract") != contract
+                or row.get("comparison_contract_sha256") != contract_sha
+                or row.get("campaign_config_sha256") != checkpoint["campaign_config_sha256"]
+                or row.get("engine_source_sha256") != checkpoint["engine_source_sha256"]
+                or reservation is None
+                or reservation.get("comparison_contract") != contract
+                or reservation.get("comparison_contract_sha256") != contract_sha
+                or reservation.get("campaign_config_sha256") != checkpoint["campaign_config_sha256"]
+                or reservation.get("engine_source_sha256") != checkpoint["engine_source_sha256"]
+            ):
+                report["rejected_rows"] += 1
+                report["reasons"]["MIXED_OR_UNBOUND_TRIALS"] += 1
+                continue
+            days = row.get("active_day_count")
+            trades = row.get("closed_trade_count")
+            score = row.get("daily_mean_usd_per_active_day")
+            if (not _strict_int(days) or days < 0
+                    or not _strict_int(trades) or trades < 0
+                    or not _finite_economic_score(score)
+                    or row.get("status") != "ELIGIBLE"):
+                report["rejected_rows"] += 1
+                report["reasons"]["INVALID_OR_INELIGIBLE_ECONOMIC_ROW"] += 1
+                continue
+            if days < 3 or trades == 0:
+                report["rejected_rows"] += 1
+                report["reasons"]["INSUFFICIENT_ACTIVE_DAYS_OR_TRADES"] += 1
+                continue
+            report["trials"].append(row)
+            report["scores"].append(float(score))
+            report["eligible_rows"] += 1
+    if not report["archives_checked"]:
+        report["reasons"]["NO_MATCHING_ARCHIVE"] += 1
+    if report["scores"] and report["archives_accepted"]:
+        report["status"] = "TRAIN_EXPLORATORY_ONLY"
+    return report
 
 
 def controle_de_fuite(bornes: dict) -> list[tuple[str, bool, str]]:
     """(f) Ce qui se verifie SANS ouvrir les segments tenus a l'ecart."""
-    t0, t1 = int(bornes["train_start_ms"]), int(bornes["train_end_ms"])
-    v0, v1 = int(bornes["validation_start_ms"]), int(bornes["validation_end_ms"])
-    o0, o1 = int(bornes["oos_start_ms"]), int(bornes["oos_end_ms"])
-    purge = int(bornes["purge_ms"])
+    keys = (
+        "train_start_ms", "train_end_ms", "validation_start_ms", "validation_end_ms",
+        "oos_start_ms", "oos_end_ms", "purge_ms",
+    )
+    if any(not _strict_int(bornes.get(key)) for key in keys):
+        return [("bornes entières", False, "borne absente, booléenne ou non entière")]
+    t0, t1 = bornes["train_start_ms"], bornes["train_end_ms"]
+    v0, v1 = bornes["validation_start_ms"], bornes["validation_end_ms"]
+    o0, o1 = bornes["oos_start_ms"], bornes["oos_end_ms"]
+    purge = bornes["purge_ms"]
+    widths = (("TRAIN", t0, t1), ("VALIDATION", v0, v1), ("OOS", o0, o1))
+    width_checks = [
+        (f"fenêtre {name} non vide", start < end, f"{start} < {end}")
+        for name, start, end in widths
+    ]
+    if purge < 0:
+        return [*width_checks, ("purge non négative", False, f"{purge} ms")]
     return [
+        *width_checks,
+        ("purge non négative", True, f"{purge} ms"),
         ("ordre chronologique TRAIN < VALIDATION < OOS", t1 < v0 and v1 < o0,
          f"{t1} < {v0} < {v1} < {o0}"),
         ("fenetres disjointes", t1 < v0 and v1 < o0, "aucun recouvrement"),
@@ -90,29 +296,74 @@ def controle_de_fuite(bornes: dict) -> list[tuple[str, bool, str]]:
     ]
 
 
+def compter_signaux_train(metaordres: list[dict], bornes: Mapping[str, Any]) -> tuple[int, int]:
+    """Compte dans TRAIN inclusivement et rend séparément les timestamps ambigus."""
+    start, end = bornes["train_start_ms"], bornes["train_end_ms"]
+    count = invalid = 0
+    for order in metaordres:
+        timestamp = order.get("signal_ts_ms")
+        if not _strict_int(timestamp):
+            invalid += 1
+        elif start <= timestamp <= end:
+            count += 1
+    return count, invalid
+
+
 def main() -> int:
     racine = Path(".").resolve()
-    metaordres, carnets, _ = entrees_de_phase_2(racine / "runtime/labo_phase1")
-    print(f"\ncorpus : {len(metaordres):,} metaordres, "
-          f"{sum(len(v) for v in carnets.values()):,} carnets, {len(carnets)} coins")
-
     # --- (f) controle de fuite, sans ouvrir les segments tenus a l'ecart ---
     print("\n===== (f) CONTROLE DE FUITE =====")
-    tous_verts = True
-    for libelle, ok, detail in controle_de_fuite(BORNES_PAR_DEFAUT):
-        tous_verts &= ok
+    controles = controle_de_fuite(BORNES_PAR_DEFAUT)
+    tous_verts = bool(controles) and all(ok for _, ok, _ in controles)
+    for libelle, ok, detail in controles:
         print(f"  [{'OK ' if ok else 'NON'}] {libelle:48} {detail}")
-    # Les carnets servent-ils tous une decision causale ? Le moteur le garantit deja par ses
-    # refus ; ici on verifie qu'aucun carnet POSTERIEUR a la fin de TRAIN n'est requis pour
-    # decider dans TRAIN -- c'est la forme de fuite que l'alimentation pourrait introduire.
-    fin_train = int(BORNES_PAR_DEFAUT["train_end_ms"])
-    signaux_train = [o for o in metaordres if int(o["signal_ts_ms"]) <= fin_train]
-    print(f"  [OK ] {'signaux dans TRAIN':48} {len(signaux_train):,} "
-          f"(sur {len(metaordres):,})")
+    if not tous_verts:
+        print("  [BLOQUÉ] structure temporelle invalide : aucun replay ni classement ne sera produit.")
+        return 2
+
+    try:
+        contrat = comparison_contract(racine, BORNES_PAR_DEFAUT)
+        manifeste = json.loads((racine / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
+        refuse = ecart_avec_le_manifeste(manifeste, racine, racine / "runtime/labo_phase1")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        print(f"  [UNMEASURABLE] identité baseline/corpus indisponible : {type(exc).__name__}: {exc}")
+        return 2
+    if refuse:
+        print(f"  [UNMEASURABLE] manifeste non conforme au corpus préparé : {refuse}")
+        return 2
+
+    archives = challengers_archives(racine, contrat)
+    print(
+        f"\n===== (e) CHALLENGERS TRAIN : {archives['eligible_rows']:,} admissibles, "
+        f"{archives['rejected_rows']:,} rejetés, {archives['archives_accepted']:,} archive(s) "
+        "à reçus complets ====="
+    )
+    if archives["status"] != "TRAIN_EXPLORATORY_ONLY" or not archives["scores"]:
+        print("  UNMEASURABLE : aucune distribution de challengers ne correspond à la preuve courante.")
+        for reason, count in sorted(archives["reasons"].items()):
+            print(f"    {reason}: {count}")
+        return 2
+
+    metaordres, carnets, audit = entrees_de_phase_2(racine / "runtime/labo_phase1")
+    signaux_train, timestamps_invalides = compter_signaux_train(metaordres, BORNES_PAR_DEFAUT)
+    if signaux_train == 0 or timestamps_invalides:
+        print(
+            f"  [NON MESURABLE] signaux TRAIN={signaux_train:,}; "
+            f"timestamps absents/non entiers={timestamps_invalides:,}. Aucun classement produit."
+        )
+        return 2
+    print(
+        f"\nCorpus vérifié : {len(metaordres):,} métaordres causaux, "
+        f"{sum(len(v) for v in carnets.values()):,} carnets, {len(carnets)} coins"
+    )
+    print(
+        f"  [MESURÉ] signaux dans TRAIN : {signaux_train:,}/{len(metaordres):,}; "
+        "ce décompte ne certifie pas la causalité des carnets."
+    )
 
     # --- (e) baseline a armes egales, contre les challengers archives ---
     base = gel_au_contrat(racine, BORNES_PAR_DEFAUT)
-    horizons = tuple(dict(_PARAMETER_DOMAINS)["horizon_ms"])
+    horizons = tuple(dict(_local_lab._PARAMETER_DOMAINS)["horizon_ms"])
     print("\n===== (e) BASELINE (gel V21, capital du contrat, verrou neutralise) =====")
     print(f"{'horizon':>9} {'trades':>7} {'jours':>6} {'net USD':>12} {'USD/jour':>10}")
     meilleure = None
@@ -135,14 +386,11 @@ def main() -> int:
         if par_jour is not None and (meilleure is None or par_jour > meilleure[1]):
             meilleure = (libelle, par_jour)
 
-    essais = challengers_archives(racine)
-    quotidiens = sorted(
-        float(t["daily_mean_usd_per_active_day"]) for t in essais
-        if isinstance(t.get("daily_mean_usd_per_active_day"), (int, float)))
-    print(f"\n===== (e) CHALLENGERS : {len(essais):,} essais archives sur le meme corpus =====")
-    if not quotidiens:
-        print("  aucun challenger mesurable -- la comparaison reste UNMEASURABLE")
-        return 0
+    quotidiens = sorted(archives["scores"])
+    print(
+        f"\n===== (e) CHALLENGERS : {archives['eligible_rows']:,} essais admissibles "
+        f"/ {archives['rejected_rows']:,} rejetés, sur le même corpus ====="
+    )
     n = len(quotidiens)
     print(f"  pire {quotidiens[0]:+.4f} | 1er quartile {quotidiens[n // 4]:+.4f} "
           f"| median {statistics.median(quotidiens):+.4f} | 3e quartile "

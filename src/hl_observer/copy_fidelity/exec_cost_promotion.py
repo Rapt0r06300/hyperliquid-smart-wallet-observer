@@ -8,10 +8,12 @@ whose NET edge falls below the floor. Stricter intersection: can only reduce tra
 from __future__ import annotations
 
 import math
+from numbers import Real
 
 ACCEPT_MARKER = "EDGE_OK_FOR_LOCAL_SIMULATION"
 REJECT_REASON = "REJECT_EDGE_NEGATIVE_AFTER_EXEC_COST"
 REJECT_COST_UNAVAILABLE = "REJECT_EXEC_COST_EVIDENCE_UNAVAILABLE"
+REJECT_INVALID_FLOOR = "REJECT_EXEC_COST_FLOOR_INVALID"
 
 
 def net_edge_after_exec(gross_edge_bps: float, exec_cost_bps: float) -> float:
@@ -33,6 +35,13 @@ def apply_exec_cost_promotion(
         # with NaN are false, which previously let an unmeasurable edge through.
         if net_edge_bps is None:
             return REJECT_COST_UNAVAILABLE
+        if (
+            isinstance(net_edge_bps, bool)
+            or not isinstance(net_edge_bps, Real)
+            or isinstance(min_net_edge_bps, bool)
+            or not isinstance(min_net_edge_bps, Real)
+        ):
+            return REJECT_COST_UNAVAILABLE
         try:
             net_edge = float(net_edge_bps)
             floor = float(min_net_edge_bps)
@@ -40,6 +49,10 @@ def apply_exec_cost_promotion(
             return REJECT_COST_UNAVAILABLE
         if not math.isfinite(net_edge) or not math.isfinite(floor):
             return REJECT_COST_UNAVAILABLE
+        # A negative floor is useful only for explicitly non-authoritative
+        # exploration. It cannot certify non-negative net profitability.
+        if floor < 0.0:
+            return REJECT_INVALID_FLOOR
         # A zero floor means strictly positive after modeled costs; break-even
         # is not a profitable signal. For nonzero configured floors retain the
         # usual inclusive floor semantics.
@@ -48,4 +61,11 @@ def apply_exec_cost_promotion(
     return score_reason
 
 
-__all__ = ["ACCEPT_MARKER", "REJECT_REASON", "REJECT_COST_UNAVAILABLE", "net_edge_after_exec", "apply_exec_cost_promotion"]
+__all__ = [
+    "ACCEPT_MARKER",
+    "REJECT_REASON",
+    "REJECT_COST_UNAVAILABLE",
+    "REJECT_INVALID_FLOOR",
+    "net_edge_after_exec",
+    "apply_exec_cost_promotion",
+]

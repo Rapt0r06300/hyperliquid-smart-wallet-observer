@@ -4,6 +4,7 @@ pertes plafonnées. Aucun signal synthétique, aucun trade forcé, aucune exécu
 from __future__ import annotations
 
 import json
+import time
 
 from hl_observer.contrat_paper import PAPER_EQUITY_USD
 from hl_observer.experimental import exploratoire as EX
@@ -26,7 +27,9 @@ def _setup(root, *, move_szi=200.0, prelim=True, retenu="0xAAA", now=1_000_000_0
         {"coin": "HYPE", "hl_bid": 19.99, "hl_ask": 20.01, "taille_min_usd": 5000.0, "collecte_ts": now / 1000.0}))
     if prelim:
         (root / "runtime" / "data" / "copy_prelim_edge.json").write_text(json.dumps(
-            {"table": {"HYPE": {"edge_brut_bps": 35.0, "horizon_ms": 900_000.0, "net_bps": 23.0}}}))
+            # 9/12/2026 : contrat D40/D41 (ff61be2b) — une table admise est datée (moins de 3 jours) et de source connue.
+            {"source_prix": "candles_5m", "maj_ms": time.time_ns() // 1_000_000,
+             "table": {"HYPE": {"edge_brut_bps": 35.0, "horizon_ms": 900_000.0, "net_bps": 23.0}}}))
 
 
 def _signal(*, motor="copy_vault", coin="HYPE", notional=60.0, entry_cost_bps=3.5, edge=25.0,

@@ -7,8 +7,9 @@ leader delta -> proportional sizing -> slippage/depth guard -> risk approval
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from hl_observer.copy_mode.wallet_mirror_runtime import MirrorCandidate, candidate_to_paper_intent
 from hl_observer.paper_trading.paper_connector import PaperSimConnector, PaperSimConnectorResult
@@ -66,12 +67,22 @@ def execute_mirror_candidate_paper(
     config: MirrorPaperExecutionConfig | None = None,
 ) -> MirrorPaperExecutionResult:
     cfg = config or MirrorPaperExecutionConfig()
+    freshness, freshness_reason = _signal_freshness(candidate, observed_at_ms)
+    ratio_policy, ratio_reason = _copy_ratio_policy(candidate.copy_ratio, cfg.sizing.copy_ratio)
+    slippage_policy, slippage_reason = _slippage_budget_policy(
+        candidate.slippage_budget_bps,
+        cfg.slippage.max_slippage_bps,
+    )
     reasons = list(candidate.reason_codes)
+    reasons.extend(reason for reason in (freshness_reason, ratio_reason, slippage_reason) if reason)
     evidence: dict[str, object] = {
         "candidate": candidate.as_dict(),
         "paper_only": True,
         "external_action": False,
-        "observed_at_ms": int(observed_at_ms),
+        "observed_at_ms": observed_at_ms if type(observed_at_ms) is int else None,
+        "signal_freshness": freshness,
+        "copy_ratio_policy": ratio_policy,
+        "slippage_budget_policy": slippage_policy,
     }
     if not candidate.is_entry:
         reasons.append("MIRROR_ENTRY_ONLY")
@@ -82,11 +93,12 @@ def execute_mirror_candidate_paper(
     if reasons:
         return _reject(candidate, reasons, evidence=evidence)
 
+    sizing_config = replace(cfg.sizing, copy_ratio=float(ratio_policy["effective"]))
     sizing = size_proportional_paper_notional(
         leader_size=candidate.leader_size,
         leader_price=candidate.leader_price,
         equity_usdt=equity_usdt,
-        config=cfg.sizing,
+        config=sizing_config,
     )
     evidence["sizing"] = asdict(sizing)
     if not sizing.accepted:
@@ -99,7 +111,7 @@ def execute_mirror_candidate_paper(
         mid_price=mid_price,
         asks=asks,
         bids=bids,
-        config=cfg.slippage,
+        config=replace(cfg.slippage, max_slippage_bps=float(slippage_policy["effective"])),
     )
     evidence["slippage_guard"] = asdict(slippage)
     if not slippage.accepted:
@@ -150,6 +162,116 @@ def execute_mirror_candidate_paper(
         reason_codes=tuple(result.reason_codes),
         evidence=evidence,
     )
+
+
+def _signal_freshness(
+    candidate: MirrorCandidate,
+    decision_at_ms: object,
+) -> tuple[dict[str, int | str | None], str | None]:
+    event_at = candidate.leader_time
+    observed_at = candidate.observed_time
+    max_age = candidate.max_signal_age_ms
+    metadata: dict[str, int | str | None] = {
+        "event_at_ms": event_at if type(event_at) is int else None,
+        "observed_at_ms": observed_at if type(observed_at) is int else None,
+        "decision_at_ms": decision_at_ms if type(decision_at_ms) is int else None,
+        "max_signal_age_ms": max_age if type(max_age) is int else None,
+        "age_at_decision_ms": None,
+        "status": "UNMEASURABLE",
+    }
+    if event_at is None:
+        return metadata, "LEADER_TIME_MISSING"
+    if type(event_at) is not int or event_at < 0:
+        return metadata, "MIRROR_SIGNAL_TIMESTAMP_INVALID"
+    if type(observed_at) is not int or observed_at < 0:
+        reason = "MIRROR_OBSERVATION_TIME_MISSING" if observed_at is None else "MIRROR_OBSERVATION_TIME_INVALID"
+        return metadata, reason
+    if type(decision_at_ms) is not int or decision_at_ms < 0:
+        return metadata, "MIRROR_DECISION_TIME_INVALID"
+    if type(max_age) is not int or max_age < 0:
+        return metadata, "MIRROR_SIGNAL_AGE_POLICY_INVALID"
+    if event_at > observed_at:
+        return metadata, "MIRROR_SIGNAL_AFTER_OBSERVATION"
+    if observed_at > decision_at_ms:
+        return metadata, "MIRROR_DECISION_BEFORE_OBSERVATION"
+
+    age_at_decision = decision_at_ms - event_at
+    metadata["age_at_decision_ms"] = age_at_decision
+    if age_at_decision > max_age:
+        metadata["status"] = "STALE"
+        return metadata, "MIRROR_SIGNAL_TOO_OLD"
+    metadata["status"] = "FRESH"
+    return metadata, None
+
+
+def _finite_nonnegative(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        result = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(result) or result < 0.0:
+        return None
+    return result
+
+
+def _copy_ratio_policy(
+    candidate_ratio: object,
+    policy_maximum: object,
+) -> tuple[dict[str, float | bool | str | None], str | None]:
+    requested = _finite_nonnegative(candidate_ratio)
+    maximum = _finite_nonnegative(policy_maximum)
+    metadata: dict[str, float | bool | str | None] = {
+        "requested": requested,
+        "policy_maximum": maximum,
+        "effective": None,
+        "capped": False,
+        "status": "UNMEASURABLE",
+    }
+    if requested is None or requested <= 0.0:
+        return metadata, "MIRROR_COPY_RATIO_INVALID"
+    if maximum is None:
+        return metadata, "MIRROR_COPY_RATIO_POLICY_INVALID"
+    if maximum == 0.0:
+        return metadata, "MIRROR_DISABLED_BY_CONFIG"
+
+    effective = min(requested, maximum)
+    capped = effective < requested
+    metadata.update(
+        effective=effective,
+        capped=capped,
+        status="CAPPED_BY_POLICY" if capped else "APPLIED",
+    )
+    return metadata, None
+
+
+def _slippage_budget_policy(
+    candidate_budget: object,
+    policy_maximum: object,
+) -> tuple[dict[str, float | bool | str | None], str | None]:
+    requested = _finite_nonnegative(candidate_budget)
+    maximum = _finite_nonnegative(policy_maximum)
+    metadata: dict[str, float | bool | str | None] = {
+        "requested": requested,
+        "policy_maximum": maximum,
+        "effective": None,
+        "capped": False,
+        "status": "UNMEASURABLE",
+    }
+    if requested is None:
+        return metadata, "MIRROR_SLIPPAGE_BUDGET_INVALID"
+    if maximum is None:
+        return metadata, "MIRROR_SLIPPAGE_POLICY_INVALID"
+
+    effective = min(requested, maximum)
+    capped = effective < requested
+    metadata.update(
+        effective=effective,
+        capped=capped,
+        status="CAPPED_BY_POLICY" if capped else "APPLIED",
+    )
+    return metadata, None
 
 
 def _default_risk_fn(intent: PaperIntent) -> tuple[bool, tuple[str, ...]]:

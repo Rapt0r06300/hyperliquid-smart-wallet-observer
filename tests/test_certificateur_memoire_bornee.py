@@ -183,9 +183,9 @@ def test_sans_plafond_atteint_les_memes_lignes_entrent(tmp_path: Path, monkeypat
     noms = _scenario_des_rotations(tmp_path)
     vrai, listes = S._precharger_identites_fenetre, []
 
-    def espion(coffre, source, famille, contenus, faits):
+    def espion(coffre, source, famille, contenus, faits, **kwargs):
         listes.append(contenus)
-        return vrai(coffre, source, famille, contenus, faits)
+        return vrai(coffre, source, famille, contenus, faits, **kwargs)
 
     monkeypatch.setattr(S, "_precharger_identites_fenetre", espion)
     assert _passer(tmp_path, *noms) == 0
@@ -303,7 +303,27 @@ def test_un_passage_coupe_entre_le_manifeste_et_l_index_est_termine_par_le_suiva
     assert [x["total"]["deposes"] for x in index["lots"] if x["batch_id"] == lot["batch_id"]] == [60], "le lot dit son vrai total"
     assert "point de reprise inacheve" in _journaux(tmp_path)
     assert _passer(tmp_path, *noms) == 0 and _deposes(tmp_path) == 60, "et le passage d'après n'a plus rien à faire"
-    assert _journaux(tmp_path).count("point de reprise inacheve") == 1, "une reprise faite n'est pas rejouée à chaque passage"
+
+
+def test_reprise_reconcilie_toutes_les_entrees_du_groupe_non_consolide(tmp_path: Path, monkeypatch):
+    noms = [_archive(tmp_path, i + 1, [_ligne(i * 15 + j) for j in range(15)]).name for i in range(4)]
+    with monkeypatch.context() as coupure:
+        _couper_apres_le_manifeste(coupure, au_fichier=2)
+        with pytest.raises(KeyboardInterrupt):
+            _passer(tmp_path, *noms)
+
+    (manifeste,) = _manifestes(tmp_path)
+    lot = json.loads(manifeste.read_text(encoding="utf-8"))
+    assert lot["en_cours"] is True and len(lot["fichiers"]) == 4
+    assert _deposes(tmp_path) == 15 and len(_shards_sur_disque(tmp_path)) == 4
+
+    assert _passer(tmp_path, *noms) == 0
+    assert [s["shard"] for s in _index(tmp_path)["shards"]] == [e["shard"] for e in lot["fichiers"]]
+    assert len(_shards_sur_disque(tmp_path)) == 4
+    lignes = _lignes_au_coffre(tmp_path)
+    assert len(lignes) == len(set(lignes)) == 60
+    assert all(any(nom in cle for cle in _etat(tmp_path)) for nom in noms)
+    assert _journaux(tmp_path).count("point de reprise inacheve") == 3, "les trois entrées non consolidées sont reprises une fois"
 
 
 def test_un_passage_coupe_entre_l_index_et_le_registre_ne_depose_pas_deux_fois_la_suite_d_un_ruban_vivant(tmp_path: Path, monkeypatch):

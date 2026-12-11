@@ -13,6 +13,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 for _c in (RACINE / "src", RACINE / "tools"):
     if str(_c) not in sys.path:
@@ -50,6 +52,7 @@ def test_l_etape_travaille_sous_le_verrou_du_certificateur_et_ecrit_son_index(tm
     def produire(racine: Path, dire) -> dict:
         (racine / D.DERIVES / "magasin_barres" / "flux").mkdir(parents=True, exist_ok=True)
         (racine / D.DERIVES / "magasin_barres" / "flux" / "x.npz").write_bytes(b"12345")
+        (racine / D.DERIVES / "magasin_barres" / "flux" / "x.npz.receipt.json").write_text("{}\n", encoding="utf-8")
         faits.append("produit")
         return {"nouveaux": 1}
 
@@ -64,6 +67,7 @@ def test_l_etape_travaille_sous_le_verrou_du_certificateur_et_ecrit_son_index(tm
     index = json.loads((tmp_path / D.INDEX).read_text(encoding="utf-8"))
     entree = index["tiroirs"]["magasin_barres"]
     assert entree["fichiers"] == 1 and entree["octets"] == 5 and entree["origine"] == "ALINA (dérivé du coffre LOCAL)"
+    assert entree["recus"] == 1 and entree["octets_recus"] == 4, "les reçus sont inventoriés à part des tableaux dérivés"
 
 
 def test_le_catalogue_du_labo_inscrit_le_tiroir_des_derives(tmp_path: Path) -> None:
@@ -78,3 +82,27 @@ def test_le_catalogue_du_labo_inscrit_le_tiroir_des_derives(tmp_path: Path) -> N
     assert catalogue_labo.inscrire_tiroir_derives(tmp_path) is True
     tiers = json.loads((coffre / "COFFRE_INDEX.json").read_text(encoding="utf-8"))["tiers"]
     assert "LOCAL" in tiers and tiers["DERIVES"]["index"].endswith("DERIVES_INDEX.json")
+
+
+@pytest.mark.parametrize("mode", ["exception", "budget", "partiel"])
+def test_un_producteur_en_echec_ou_partiel_bloque_l_admission_du_labo(tmp_path: Path, mode: str) -> None:
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True)
+    (coffre / "COFFRE_INDEX.json").write_text(json.dumps({"tiers": {"LOCAL": {}}}), encoding="utf-8")
+
+    def produire(_racine: Path, _dire):
+        if mode == "exception":
+            raise OSError("source indisponible")
+        if mode == "budget":
+            return {"shards": 1, "nouveaux": 0, "deja_faits": 0, "arret": "mémoire insuffisante"}
+        return {"shards": 2, "nouveaux": 1, "deja_faits": 0}
+
+    bilan = D.deposer(tmp_path, producteurs=[("dérivés tests", produire)], dire=lambda _t: None)
+    assert bilan["statut"] == "INCOMPLET"
+    index = json.loads((tmp_path / D.INDEX).read_text(encoding="utf-8"))
+    assert index["statut"] == "INCOMPLET" and index["incomplets"]
+    catalogue = catalogue_labo.construire(tmp_path)
+    assert catalogue["admission_labo_derives"] == "BLOQUEE"
+    assert catalogue_labo.main(["--root", str(tmp_path)]) == 2
+    index_coffre = json.loads((coffre / "COFFRE_INDEX.json").read_text(encoding="utf-8"))
+    assert index_coffre["tiers"]["DERIVES"]["admission_labo"] == "BLOQUEE"

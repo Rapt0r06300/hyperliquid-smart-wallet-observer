@@ -482,3 +482,98 @@ def test_le_moteur_refuse_un_corpus_prepare_sans_carnets(tmp_path: Path, capsys,
     capsys.readouterr()
     code = outil.main([str(tmp_path), "--phase", "2", "--sortie", str(sortie), "--espace", str(tmp_path / "espace")])
     assert code == 2 and "sans carnets" in capsys.readouterr().out
+
+
+def test_la_phase_1_ne_fait_pas_regrouper_les_clotures(tmp_path, monkeypatch):
+    from hl_observer.backtesting import copy_vault_executable as cv
+
+    base = {"coin": "BTC", "vault": "v", "direction": 1, "dir": "Open Long", "taille_usd": 40}
+    fills = [{**base, "action": "ADD", "ts_ms": 1000}, {**base, "action": "ADD", "ts_ms": 1100},
+             {**base, "action": "OPEN", "ts_ms": 1200}, {**base, "action": "CLOSE", "ts_ms": 1050}]
+    real_cluster = cv.cluster_metaorders
+    expected, _ = real_cluster(fills)
+    assert len(expected) == 2
+
+    def observe(rows):
+        rows = list(rows)
+        assert [row["action"] for row in rows] == ["ADD", "ADD", "OPEN"]
+        result, audit = real_cluster(rows)
+        assert result == expected
+        return result, audit
+
+    monkeypatch.setattr(cv, "cluster_metaorders", observe)
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+    monkeypatch.setattr(outil, "positions_du_coffre", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: (fills, {
+        "status": "ESSAI", "lignes_lues": 4, "entrees_rendues": 4,
+        "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
+    bilan = outil.phase_1(tmp_path, [(0, 1999)], tmp_path / "phase1", sans_carnets=True)
+    assert bilan["tranches_preparees"] == 1
+
+
+@pytest.mark.parametrize("source", ["positions", "derivees", "transactions", "carnets"])
+def test_un_refus_de_source_ne_devient_jamais_une_tranche_prete(tmp_path, monkeypatch, source):
+    def reponse(nom, lignes, audit):
+        if source == nom:
+            return lignes, dict(audit, status="SHARDS_REFUSES", shards_refuses=[{"shard": "test", "motif": "SHA_DIVERGENT"}])
+        return lignes, audit
+
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+    monkeypatch.setattr(outil, "positions_du_coffre", lambda *a, **k: reponse("positions", {}, {}))
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", lambda *a, **k: reponse("derivees", {}, {}))
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: reponse("transactions", [], {
+        "lignes_lues": 0, "entrees_rendues": 0, "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
+    monkeypatch.setattr(outil, "carnets_du_coffre", lambda *a, **k: reponse("carnets", {}, {} if source == "carnets" else {
+        "lignes_lues": 0, "carnets_gardes": 0, "coins_avec_carnets": 0}))
+    sortie = tmp_path / "phase1"
+    bilan = outil.phase_1(tmp_path, [(0, 2499)], sortie)
+    assert bilan["motif_arret"] == "SOURCE_COFFRE_INCOMPLETE"
+    assert "SHA_DIVERGENT" in bilan["arret"]
+    assert not list(sortie.glob("*/MANIFESTE.json"))
+
+
+def test_reprise_reconstruit_le_manifeste_sans_rubans(tmp_path, monkeypatch):
+    sortie = tmp_path / "phase1"
+    dossier = sortie / "t001_0_2499"
+    dossier.mkdir(parents=True)
+    (dossier / "MANIFESTE.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+    monkeypatch.setattr(outil, "positions_du_coffre", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: ([], {
+        "lignes_lues": 0, "entrees_rendues": 0, "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
+    monkeypatch.setattr(outil, "carnets_du_coffre", lambda *a, **k: ({}, {
+        "lignes_lues": 0, "carnets_gardes": 0, "coins_avec_carnets": 0}))
+    b = outil.phase_1(tmp_path, [(0, 2499)], sortie)
+    assert b["tranches_preparees"] == 1 and b["tranches_deja_faites"] == 0
+    assert (dossier / "metaordres.jsonl").is_file()
+    assert outil.phase_1(tmp_path, [(0, 2499)], sortie)["tranches_deja_faites"] == 1
+
+
+def test_phase_2_refuse_un_plan_dont_une_tranche_manque(tmp_path, monkeypatch):
+    corpus = _corpus(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"tranches": [[0, 2499], [2500, 4999]]}), encoding="utf-8")
+    appels = []
+    monkeypatch.setattr(outil, "phase_2", lambda *a, **k: appels.append(a) or {"candidates_tested": 1})
+    code = outil.main([str(tmp_path), "--phase", "2", "--plan", str(plan), "--sortie", str(corpus),
+                       "--espace", str(tmp_path / "resultats")])
+    assert code != 0
+    assert not appels
+
+
+@pytest.mark.parametrize("conflit", [True, False])
+def test_fusion_distinguant_doublon_identique_et_conflit(tmp_path, conflit):
+    for rang, debut, fin in [(1, 0, 2499), (2, 2500, 4999)]:
+        nom = outil._nom_de_tranche(rang, debut, fin)
+        preparer_tranche(metaordres=[{"metaorder_id": "id", "coin": "BTC", "signal_ts_ms": 1800,
+                                    "side": "short" if rang == 2 and conflit else "long",
+                                    "notional_usd": 100.}], carnets={}, sortie=tmp_path / nom,
+                        identite=nom, tranche=(debut, fin))
+    if conflit:
+        with pytest.raises(deux_phases.TranchePreparéeInvalide, match="METAORDRE_CONTRADICTOIRE"):
+            deux_phases.charger_tranches_preparees(tmp_path)
+    else:
+        ordres, _, audit = deux_phases.charger_tranches_preparees(tmp_path)
+        assert len(ordres) == audit["metaordres_doublons_ecartes"] == 1

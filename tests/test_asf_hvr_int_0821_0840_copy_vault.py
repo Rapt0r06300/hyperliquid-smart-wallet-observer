@@ -2,9 +2,14 @@ from hl_observer.control_plane.phase_controller import (
     economic_freeze_to_controller_boundary_receipt,
 )
 from hl_observer.control_plane.phase_state import AlinaPhaseState
+from hl_observer.simulation.economic_campaign_provenance import canonical_parameters_sha256, freeze_payload_sha256
 
 
 def _freeze(**overrides):
+    # 10/12/2026 : contrat du gel durci (economic_campaign_provenance.verified_freeze_payload) : un gel complet porte
+    # ses paramètres, leur empreinte, sa provenance et l'empreinte de TOUT son contenu, scellée AVANT toute
+    # modification. Les `overrides` s'appliquent APRÈS le scellement : toute altération doit être refusée.
+    parameters = {"delai_s": 30, "mise_usd": 100}
     result = {
         "schema_version": "hypersmart.economic_parameter_freeze.v1",
         "family": "copy_vault",
@@ -12,10 +17,14 @@ def _freeze(**overrides):
         "data_sha256": "d" * 64,
         "config_sha256": "c" * 64,
         "frozen_at_ms": 100,
-        "parameters_sha256": "e" * 64,   # 30/11/2026 : une empreinte doit etre HEXADECIMALE (« p » ne l'est pas)
+        "parameters": parameters,
+        "parameters_sha256": canonical_parameters_sha256(parameters),
+        "selected_before_final_evaluation": True,
+        "dataset_provenance": {"source": "exemple de test", "data_sha256": "d" * 64},
         "paper_only": True,
         "real_execution": False,
     }
+    result["freeze_payload_sha256"] = freeze_payload_sha256(result)
     result.update(overrides)
     return result
 

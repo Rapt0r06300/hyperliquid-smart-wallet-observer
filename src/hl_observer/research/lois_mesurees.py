@@ -751,7 +751,7 @@ LOIS: tuple[Loi, ...] = (
 # dans `lois_mesurees_suite.py` et rejoignent la même liste, dans le même ordre.
 from hl_observer.research.lois_mesurees_suite import lois_suite as _lois_suite  # noqa: E402
 
-LOIS = LOIS + _lois_suite(Loi, VERDICT_REFUTE)
+LOIS = LOIS + _lois_suite(Loi, VERDICT_REFUTE, VERDICT_LIMITE)
 
 _PAR_CLE = {loi_item.cle: loi_item for loi_item in LOIS}
 

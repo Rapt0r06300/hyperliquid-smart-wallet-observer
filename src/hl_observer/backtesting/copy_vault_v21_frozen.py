@@ -195,21 +195,66 @@ def _apply_risk_exit(
         timestamps = [int(row["ts_ms"]) for row in books]
     start = bisect.bisect_right(timestamps, entry_ms)
     end = bisect.bisect_right(timestamps, fallback_exit_ms)
-    trigger_book: Mapping[str, Any] | None = None
     trigger: str | None = None
+    trigger_ts_ms: int | None = None
+    trigger_count = 0
+    attempts: list[dict[str, Any]] = []
     for book in books[start:end]:
         net_bps = _executable_net_bps(trade, book)
-        if net_bps is None:
-            continue
-        if net_bps <= -abs(stop_loss_bps):
-            trigger_book = book
-            trigger = "EXECUTABLE_NET_STOP"
-            break
-        if net_bps >= abs(take_profit_bps):
-            trigger_book = book
-            trigger = "EXECUTABLE_NET_TAKE_PROFIT"
-            break
-    if trigger_book is None:
+        if trigger is None:
+            if net_bps is None:
+                continue
+            if net_bps <= -abs(stop_loss_bps):
+                trigger = "EXECUTABLE_NET_STOP"
+            elif net_bps >= abs(take_profit_bps):
+                trigger = "EXECUTABLE_NET_TAKE_PROFIT"
+            else:
+                continue
+            trigger_ts_ms = int(book["ts_ms"])
+            trigger_count += 1
+        elif trigger == "EXECUTABLE_NET_TAKE_PROFIT":
+            # A refused take-profit is a resting target: retry only while the
+            # observed executable net still meets it. A stop, once triggered,
+            # remains pending and is retried at every later observed book.
+            if net_bps is None or net_bps < abs(take_profit_bps):
+                trigger = None
+                trigger_ts_ms = None
+                continue
+
+        dynamic_horizon = int(book["ts_ms"]) - entry_ms
+        adjusted, reason = cv.execute_metaorder(
+            metaorder,
+            books,
+            horizon_ms=dynamic_horizon,
+            direction_multiplier=(
+                1 if int(trade["direction"]) == int(metaorder["direction"]) else -1
+            ),
+            copy_delay_ms=copy_delay_ms,
+            max_reference_lag_ms=int(max_reference_lag_ms),
+            max_target_lag_ms=FROZEN_MAX_TARGET_LAG_MS,
+            notional_usd=float(trade["notional_usd"]),
+            require_causal_books=True,
+        )
+        attempt = {
+            "trigger": trigger,
+            "trigger_ts_ms": trigger_ts_ms,
+            "attempt_ts_ms": int(book["ts_ms"]),
+            "reason": str(reason),
+        }
+        attempts.append(attempt)
+        if adjusted is not None:
+            return {
+                **adjusted,
+                "risk_exit_policy": "FIRST_EXECUTABLE_NET_STOP_OR_TAKE_PROFIT",
+                "risk_stop_loss_bps": float(stop_loss_bps),
+                "risk_take_profit_bps": float(take_profit_bps),
+                "risk_exit_trigger": str(trigger),
+                "risk_exit_attempts": attempts,
+                "risk_exit_retry_count": len(attempts) - 1,
+                "risk_exit_trigger_count": trigger_count,
+            }, str(trigger)
+
+    if not attempts:
         return {
             **dict(trade),
             "risk_exit_policy": "FIRST_EXECUTABLE_NET_STOP_OR_TAKE_PROFIT",
@@ -217,38 +262,18 @@ def _apply_risk_exit(
             "risk_take_profit_bps": float(take_profit_bps),
             "risk_exit_trigger": "LIFECYCLE_FALLBACK",
         }, "LIFECYCLE_FALLBACK"
-
-    direction_multiplier = (
-        1 if int(trade["direction"]) == int(metaorder["direction"]) else -1
-    )
-    dynamic_horizon = int(trigger_book["ts_ms"]) - entry_ms
-    adjusted, reason = cv.execute_metaorder(
-        metaorder,
-        books,
-        horizon_ms=dynamic_horizon,
-        direction_multiplier=direction_multiplier,
-        copy_delay_ms=copy_delay_ms,
-        max_reference_lag_ms=int(max_reference_lag_ms),
-        max_target_lag_ms=FROZEN_MAX_TARGET_LAG_MS,
-        notional_usd=float(trade["notional_usd"]),
-        require_causal_books=True,
-    )
-    if adjusted is None:
-        return {
-            **dict(trade),
-            "risk_exit_policy": "FIRST_EXECUTABLE_NET_STOP_OR_TAKE_PROFIT",
-            "risk_stop_loss_bps": float(stop_loss_bps),
-            "risk_take_profit_bps": float(take_profit_bps),
-            "risk_exit_trigger": "RECONSTRUCTION_REFUSED_FALLBACK",
-            "risk_exit_reconstruction_reason": reason,
-        }, "RECONSTRUCTION_REFUSED_FALLBACK"
     return {
-        **adjusted,
+        **dict(trade),
         "risk_exit_policy": "FIRST_EXECUTABLE_NET_STOP_OR_TAKE_PROFIT",
         "risk_stop_loss_bps": float(stop_loss_bps),
         "risk_take_profit_bps": float(take_profit_bps),
-        "risk_exit_trigger": str(trigger),
-    }, str(trigger)
+        "risk_exit_trigger": "RECONSTRUCTION_REFUSED_FALLBACK",
+        "risk_exit_reconstruction_reason": attempts[-1]["reason"],
+        "risk_exit_attempts": attempts,
+        "risk_exit_retry_count": len(attempts) - 1,
+        "risk_exit_trigger_count": trigger_count,
+        "risk_exit_pending_at_fallback": trigger == "EXECUTABLE_NET_STOP",
+    }, "RECONSTRUCTION_REFUSED_FALLBACK"
 
 
 def _mean_daily(statistics: Mapping[str, Any]) -> float | None:

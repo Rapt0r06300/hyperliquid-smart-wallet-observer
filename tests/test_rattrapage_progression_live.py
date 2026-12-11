@@ -87,7 +87,11 @@ def test_phase_trous_transmet_le_callback_aux_taches(tmp_path: Path, monkeypatch
     monkeypatch.setattr(CT, "ecrire", lambda *_a, **_k: tmp_path / "carte.json")
     monkeypatch.setattr(CE, "heures_a_chercher", lambda *_a, **_k: [])
     monkeypatch.setattr(CE, "symboles_du_site", lambda *_a, **_k: [])
-    monkeypatch.setattr(CE, "executer", lambda *_a, **_k: {})
+    # 9/12/2026 : depuis 5edd984e, un passage dont l'étape des carnets ne rend RIEN est PARTIEL (voulu, fail-closed) ;
+    # ici les carnets rendent le bilan réel d'un passage complet (format de carnets_externes.executer).
+    monkeypatch.setattr(CE, "executer", lambda *_a, **_k: {
+        "heures_trouees": 0, "deja_faites": 0, "COMBLE": 0, "SOURCE_VIDE": 0, "SOURCE_VIDE_EN_ATTENTE": 0,
+        "heures_a_reprendre": 0, "ECHEC": 0, "arret": None})
     monkeypatch.setattr(VF, "vaults_suivis", lambda *_a, **_k: [])
     monkeypatch.setattr(VF, "executer", lambda *_a, **_k: {})
     monkeypatch.setattr(VF, "executer_ledger", lambda *_a, **_k: {})

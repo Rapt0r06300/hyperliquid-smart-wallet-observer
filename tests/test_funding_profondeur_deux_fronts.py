@@ -29,6 +29,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("bcv_prof", RACINE / "tools" / "backfill_candles_vaults.py")
 BC = importlib.util.module_from_spec(_spec)
@@ -204,8 +206,8 @@ def test_un_trou_est_signale_au_bilan(tmp_path):
     _etat_initial(root, recent={"TROU": NOW - HEURE}, ancien={"TROU": ancien})
 
     def poster(coin, a, b):
-        if int(b) < loin + HEURE and int(a) <= loin:
-            return [{"coin": coin, "fundingRate": "0.00001", "premium": "0.0", "time": loin}]
+        # 10/12/2026 : comme le vrai `fundingHistory`, rien hors de [startTime, endTime] (une page qui
+        # deborde est desormais rejetee en bloc ; l'ancien faux serveur renvoyait `loin` pour b < loin).
         if int(a) <= loin <= int(b):
             return [{"coin": coin, "fundingRate": "0.00001", "premium": "0.0", "time": loin}]
         return []
@@ -239,3 +241,26 @@ def test_etat_depuis_ruban_dans_les_deux_sens(tmp_path):
     assert BC._etat_depuis_ruban(chemin, "ts_ms", sens="max") == {"X": 50}
     assert BC._etat_depuis_ruban(chemin, "ts_ms", sens="min") == {"X": 10}
     assert BC._etat_depuis_ruban(tmp_path / "absent.jsonl", "ts_ms", sens="min") == {}
+
+
+# ─────────────── 7. UNE PAGE TOUJOURS INVALIDE NE TOURNE PAS SANS FIN (10/12/2026) ───────────────
+@pytest.mark.timeout(60)
+def test_une_page_toujours_invalide_n_est_pas_redemandee_sans_fin(tmp_path):
+    """Depuis le 10/12, une page avec un point hors de la fenetre demandee est INVALIDE (rejetee en bloc).
+    Une erreur qui se repete a l'identique etait redemandee a CHAQUE ronde jusqu'a la fin du budget (25 min
+    de requetes perdues, toutes les 20 s, sur la meme page). Elle est maintenant abandonnee pour cette passe
+    apres quelques essais, et le coin est signale en echec ; la passe suivante le reessaiera."""
+    root = _racine(tmp_path, ["MAUVAIS"])
+    ancien = NOW - 400 * 24 * HEURE
+    _etat_initial(root, recent={"MAUVAIS": NOW - HEURE}, ancien={"MAUVAIS": ancien})
+    appels = []
+
+    def poster(coin, a, b):
+        appels.append((int(a), int(b)))
+        return [{"coin": coin, "fundingRate": "0.00001", "premium": "0.0", "time": int(b) + HEURE}]   # hors fenetre
+
+    bilan = BC.passe_funding(root, now_ms=NOW, poster=poster, dormir=lambda s: None, univers=None,
+                             profondeur_ms=900 * 24 * HEURE, horloge=lambda: 0.0)   # horloge figee : aucun budget ne sauve
+    creusage = [ab for ab in appels if ab[1] < NOW - HEURE]
+    assert "MAUVAIS" in bilan["echecs"]
+    assert len(creusage) <= BC.ESSAIS_MAX_CREUSAGE, creusage

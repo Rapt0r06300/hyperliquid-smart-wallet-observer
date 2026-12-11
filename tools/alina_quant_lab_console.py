@@ -27,12 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from tools.sous_processus_isole import creationflags  # noqa: E402
 from hl_observer.backtesting import copy_vault_fenetre_locale as FENETRE_LOCALE  # noqa: E402
 from hl_observer.backtesting.copy_vault_protocol import (  # noqa: E402
     MAX_GROSS_EXPOSURE_USD as _LIMITE_EXPOSITION_USD,
 )
 from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
+from tools.sous_processus_isole import creationflags  # noqa: E402
 
 CORE_TESTS = (
     "tests/test_copy_vault_v21_frozen.py",
@@ -521,7 +521,45 @@ def _write_html_report(report_dir: Path, summary: dict[str, Any]) -> Path:
     economic = dict(summary.get("economic_result") or {})
     groups = list(summary.get("test_groups") or [])
     status = str(summary.get("status") or "UNKNOWN")
-    status_class = "ok" if status == "PASS" else ("warn" if status == "INTERRUPTED" else "bad")
+    status_class = "ok" if status in {"PASS", "PREFLIGHT_READY"} else (
+        "warn" if status in {"INTERRUPTED", "PREFLIGHT_ONLY"} else "bad"
+    )
+    safe_audit = summary.get("safe_data_audit")
+    safe_audit_section = ""
+    if isinstance(safe_audit, Mapping):
+        audit_reason = safe_audit.get("physical_audit_reason") or safe_audit.get("reason")
+        sample_rows = []
+        for dataset_id in safe_audit.get("missing_sample", [])[:20]:
+            sample_rows.append("<li>Absent : " + html.escape(str(dataset_id)) + "</li>")
+        for rejected in safe_audit.get("rejected_sample", [])[:20]:
+            if isinstance(rejected, Mapping):
+                sample_rows.append(
+                    "<li>Rejeté : "
+                    + html.escape(str(rejected.get("dataset_id") or "inconnu"))
+                    + " — " + html.escape(str(rejected.get("reason") or "motif inconnu")) + "</li>"
+                )
+        safe_audit_section = (
+            "<h2>Vérification physique des données SAFE Copy-Vault</h2><ul>"
+            f"<li>{_safe_audit_count(safe_audit.get('verified_replay_assets'))} / "
+            f"{_safe_audit_count(safe_audit.get('expected_safe_shards'))} shards Copy-Vault hashés.</li>"
+            f"<li>{_safe_audit_count(safe_audit.get('verified_catalog_safe_shards'))} / "
+            f"{_safe_audit_count(safe_audit.get('expected_catalog_safe_shards'))} shards SAFE du périmètre Copy-Vault vérifiés.</li>"
+            f"<li>Absents : {_safe_audit_count(safe_audit.get('missing_count'))} · "
+            f"rejetés : {_safe_audit_count(safe_audit.get('rejected_count'))} · "
+            f"SHA recalculés : {_safe_audit_count(safe_audit.get('hashes_recomputed'))}.</li>"
+            f"<li>Reçu AlinaSync : {html.escape(str(safe_audit.get('alinasync_restore_receipt_status') or 'inconnu'))} · "
+            f"catalogue courant : "
+            f"{'OUI' if safe_audit.get('alinasync_restore_receipt_matches_active_catalog') else 'NON'}.</li>"
+            f"<li>Preuve PnL autorisée par ce contrôle : "
+            f"{'NON' if safe_audit.get('economic_proof_allowed') is False else 'NON MESURÉE'}.</li>"
+            + (f"<li>Motif : {html.escape(str(audit_reason))}</li>" if audit_reason else "")
+            + "</ul>"
+            + (
+                "<details><summary>Exemples d’absents et de rejets</summary><ul>"
+                + "".join(sample_rows) + "</ul></details>"
+                if sample_rows else ""
+            )
+        )
     cards = []
     for row in groups:
         counts = dict(row.get("counts") or {})
@@ -556,9 +594,9 @@ def _write_html_report(report_dir: Path, summary: dict[str, Any]) -> Path:
         "<section style='background:#0f1a2e;border:1px solid #5bc8ff;border-radius:14px;padding:16px 20px;margin:14px 0'>"
         "<p style='color:#5bc8ff;font-weight:700;margin:0 0 6px'>🔬 À quoi sert ce laboratoire ? (en clair)</p>"
         "<p style='margin:4px 0'>Il cherche <b>tout seul</b> la meilleure façon de <b>copier les bons traders</b> "
-        "sur les <b>données passées</b>, en <b>simulation</b> (aucun ordre réel, aucun risque). Il teste des milliers "
-        "de stratégies, <b>ne garde que celles qui battent STRICTEMENT la meilleure actuelle</b> (preuve anti-chance), "
-        "<b>gèle la gagnante</b> et la met sur le moteur — puis recommence en montant la barre. 🎯</p>"
+        "sur les <b>données passées</b>, en <b>simulation</b>. Une pré-vérification ne lance ni la recherche, ni un replay, "
+        "ni une promotion : elle contrôle le logiciel et les données locales et n'autorise jamais une preuve économique. "
+        "Aucun ordre réel n'est possible. 🎯</p>"
         "<p class='muted' style='margin:4px 0 0'>« Préflight » = vérification des données <b>avant</b> la recherche. "
         "Ci-dessous : l'état du coffre SAFE (le « carburant ») et si une stratégie est déjà prouvée rentable.</p>"
         "</section>"
@@ -566,9 +604,10 @@ def _write_html_report(report_dir: Path, summary: dict[str, Any]) -> Path:
         "<p class='answer'><b>Meilleure stratégie prouvée :</b> NON</p>"
         "<p><b>Profit comparable mesuré :</b> NON MESURÉ</p>"
         f"<p><b>Objectif configuré :</b> {html.escape(str(economic.get('configured_daily_profit_lock_usd')))} USD/jour "
-        "— objectif, pas résultat.</p>"
+        "— paramètre de configuration, pas résultat économique.</p>"
         f"<p><b>Notionnels :</b> cœur {html.escape(str(economic.get('core_notional_usd')))} USD · "
         f"sonde {html.escape(str(economic.get('probe_notional_usd')))} USD</p></section>"
+        f"{safe_audit_section}"
         "<h2>Ce que le labo a fait</h2><ul>"
         "<li>Vérification du moteur CopyVault et de ses limites PAPER.</li>"
         "<li>Contrôle de la compatibilité replay/backtest et du freeze local.</li>"
@@ -722,6 +761,86 @@ def _run_group(name: str, tests: list[str], log_path: Path) -> dict[str, Any]:
     }
 
 
+def _exact_safe_preflight(recovery_root: Path, *, progress: Any = None) -> dict[str, Any]:
+    """Rehash the current SAFE Copy-Vault slice without building a replay workspace."""
+    from hl_observer.backtesting.copy_vault_local_lab import _verified_assets
+
+    try:
+        assets, raw_audit = _verified_assets(recovery_root, progress=progress)
+    except Exception as exc:  # noqa: BLE001 - any audit fault must remain a visible block
+        return {
+            "status": "PREFLIGHT_BLOCKED",
+            "physical_audit_status": "AUDIT_ERROR",
+            "physical_audit_reason": f"{type(exc).__name__}: {exc}",
+            "scope": "COPY_VAULT_SAFE_REPLAY_AND_AUXILIARY",
+            "verified_replay_assets": None,
+            "expected_safe_shards": None,
+            "expected_catalog_safe_shards": None,
+            "verified_catalog_safe_shards": None,
+            "missing_count": None,
+            "rejected_count": None,
+            "hashes_recomputed": None,
+            "exact_sha256_verified": False,
+            "certificate_bound_to_active_catalog": False,
+            "economic_proof_allowed": False,
+        }
+    if not isinstance(raw_audit, Mapping):
+        raw_audit = {"status": "UNMEASURABLE", "reason": "SAFE_AUDIT_RESULT_INVALID"}
+    if not isinstance(assets, list):
+        assets = []
+    audit = {key: value for key, value in raw_audit.items() if not key.startswith("_")}
+    expected_replay = audit.get("expected_safe_shards")
+    expected_catalog = audit.get("expected_catalog_safe_shards")
+    source_catalog_sha = audit.get("source_index_sha256")
+    certificate_catalog_sha = audit.get("certificate_catalog_sha256")
+    source_catalog_valid = (
+        isinstance(source_catalog_sha, str)
+        and re.fullmatch(r"[0-9a-f]{64}", source_catalog_sha) is not None
+    )
+    certificate_bound = (
+        audit.get("certificate_index_status") == "CURRENT_CATALOG_AND_COPY_VAULT_COUNTS"
+        and source_catalog_valid
+        and certificate_catalog_sha == source_catalog_sha
+    )
+    exact_hashes = (
+        audit.get("status") == "SAFE_COMPLETE"
+        and type(expected_replay) is int and expected_replay > 0
+        and type(expected_catalog) is int and expected_catalog >= expected_replay
+        and len(assets) == expected_replay
+        and audit.get("verified_catalog_safe_shards") == expected_catalog
+        and audit.get("hashes_recomputed") == expected_catalog
+        and audit.get("missing_count") == 0
+        and audit.get("rejected_count") == 0
+        and audit.get("hashing_mode") == "BOUNDED_PARALLEL_EXACT_SHA256"
+        and certificate_bound
+    )
+    heartbeat_missing = audit.pop("heartbeat_evidence_missing_dataset_ids", [])
+    audit.update({
+        "physical_audit_status": raw_audit.get("status"),
+        "physical_audit_reason": raw_audit.get("reason"),
+        "scope": "COPY_VAULT_SAFE_REPLAY_AND_AUXILIARY",
+        "verified_replay_assets": len(assets),
+        "missing_shards": audit.get("missing_count"),
+        "rejected_shards": audit.get("rejected_count"),
+        "exact_sha256_verified": bool(exact_hashes),
+        "certificate_bound_to_active_catalog": bool(certificate_bound),
+        "heartbeat_evidence_missing_count": (
+            len(heartbeat_missing) if isinstance(heartbeat_missing, list) else None
+        ),
+        "heartbeat_evidence_missing_sample": (
+            heartbeat_missing[:25] if isinstance(heartbeat_missing, list) else []
+        ),
+        "economic_proof_allowed": False,
+        "status": "PREFLIGHT_READY" if exact_hashes else "PREFLIGHT_BLOCKED",
+    })
+    return audit
+
+
+def _safe_audit_count(value: Any) -> str:
+    """Render unknown counts as unknown, never as a misleading zero."""
+    return f"{value:,}" if type(value) is int and value >= 0 else "inconnu"
+
+
 def run_lab(*, preflight_only: bool = False) -> int:
     now = datetime.now(UTC)
     run_id = now.strftime("%Y%m%dT%H%M%S%fZ")
@@ -821,6 +940,57 @@ def run_lab(*, preflight_only: bool = False) -> int:
     else:
         print("\nRESTAURATION SAFE : aucun processus de restauration détecté.", flush=True)
 
+    safe_data_audit: dict[str, Any] | None = None
+    if preflight_only:
+        print("\nPRÉFLIGHT SAFE : rehash exact des shards Copy-Vault locaux; aucun replay ni workspace créé.", flush=True)
+        last_progress = 0.0
+
+        def show_preflight_progress(message: str) -> None:
+            nonlocal last_progress
+            now_monotonic = time.monotonic()
+            if not last_progress or now_monotonic - last_progress >= 1.0:
+                print("[PRÉFLIGHT SAFE] " + message, flush=True)
+                last_progress = now_monotonic
+
+        safe_data_audit = _exact_safe_preflight(
+            ROOT / "runtime" / "recovery" / "full",
+            progress=show_preflight_progress,
+        )
+        safe_data_audit.update({
+            "alinasync_restore_receipt_status": safe.get("status"),
+            "alinasync_restore_receipt_matches_active_catalog": (
+                isinstance(safe.get("receipt_catalog_sha256"), str)
+                and safe.get("receipt_catalog_sha256") == safe.get("active_catalog_sha256")
+            ),
+            "alinasync_safe_registry_rows": safe.get("safe_registry_rows"),
+        })
+        print(
+            "[PRÉFLIGHT SAFE] " + str(safe_data_audit["status"])
+            + f" · fichiers replay {_safe_audit_count(safe_data_audit.get('verified_replay_assets'))}/"
+            + _safe_audit_count(safe_data_audit.get('expected_safe_shards'))
+            + f" · couverture du périmètre catalogue {_safe_audit_count(safe_data_audit.get('verified_catalog_safe_shards'))}/"
+            + _safe_audit_count(safe_data_audit.get('expected_catalog_safe_shards'))
+            + f" · absents {_safe_audit_count(safe_data_audit.get('missing_count'))}"
+            + f" · rejetés {_safe_audit_count(safe_data_audit.get('rejected_count'))}",
+            flush=True,
+        )
+        audit_reason = safe_data_audit.get("physical_audit_reason") or safe_data_audit.get("reason")
+        if audit_reason:
+            print("[PRÉFLIGHT SAFE] Motif : " + str(audit_reason), flush=True)
+        if not safe_data_audit["alinasync_restore_receipt_matches_active_catalog"]:
+            print(
+                "[PRÉFLIGHT SAFE] Le reçu AlinaSync n'est pas lié au catalogue actif; "
+                "l'audit physique actuel est rapporté séparément et ne rafraîchit pas ce reçu.",
+                flush=True,
+            )
+        if safe_data_audit.get("heartbeat_evidence_missing_count"):
+            print(
+                "[PRÉFLIGHT SAFE] Continuité historique non démontrée pour "
+                f"{safe_data_audit['heartbeat_evidence_missing_count']:,} shard(s); "
+                "aucune preuve économique ne sera autorisée par ce contrôle.",
+                flush=True,
+            )
+
     groups: list[dict[str, Any]] = []
     if not preflight_only:
         test_groups = _test_groups()
@@ -850,7 +1020,10 @@ def run_lab(*, preflight_only: bool = False) -> int:
     }
     overall_status = (
         "INTERRUPTED" if interruptions else
-        ("FAIL" if failures else ("PREFLIGHT_ONLY" if preflight_only else "PASS"))
+        ("FAIL" if failures else (
+            safe_data_audit["status"] if preflight_only and safe_data_audit else
+            "PREFLIGHT_ONLY" if preflight_only else "PASS"
+        ))
     )
     summary = {
         "run_id": run_id,
@@ -862,6 +1035,7 @@ def run_lab(*, preflight_only: bool = False) -> int:
         "restore_processes_detected": restore_processes,
         "test_groups": groups,
         "economic_result": economic_result,
+        "safe_data_audit": safe_data_audit,
         "status": overall_status,
     }
     (report_dir / "resultat.json").write_text(
@@ -876,6 +1050,7 @@ def run_lab(*, preflight_only: bool = False) -> int:
         f"- Verdict freeze : {freeze_verdict}",
         f"- Freeze vérifié : `{freeze.get('path', freeze_path)}`",
         f"- Statut global des tests : **{summary['status']}**",
+        f"- Audit SHA-256 physique SAFE : **{safe_data_audit.get('status') if safe_data_audit else 'non exécuté'}**.",
         "",
         "## Résumé simple",
         "",
@@ -897,6 +1072,40 @@ def run_lab(*, preflight_only: bool = False) -> int:
         f"({row['seconds']:.1f} s); journal : {row.get('log', '')}"
         for row in groups
     )
+    if safe_data_audit is not None:
+        report_lines.extend([
+            "",
+            "## Vérification physique du périmètre SAFE Copy-Vault",
+            "",
+            f"- Fichiers Copy-Vault vérifiés par SHA-256 : "
+            f"{_safe_audit_count(safe_data_audit.get('verified_replay_assets'))} / "
+            f"{_safe_audit_count(safe_data_audit.get('expected_safe_shards'))}.",
+            f"- Shards SAFE du périmètre Copy-Vault (dont auxiliaires) : "
+            f"{_safe_audit_count(safe_data_audit.get('verified_catalog_safe_shards'))} / "
+            f"{_safe_audit_count(safe_data_audit.get('expected_catalog_safe_shards'))}.",
+            f"- Absents : {_safe_audit_count(safe_data_audit.get('missing_count'))} · rejetés : "
+            f"{_safe_audit_count(safe_data_audit.get('rejected_count'))} · SHA recalculés : "
+            f"{_safe_audit_count(safe_data_audit.get('hashes_recomputed'))}.",
+            f"- Catalogue certificateur lié à l’actif : "
+            f"{'OUI' if safe_data_audit.get('certificate_bound_to_active_catalog') else 'NON'}.",
+            f"- Reçu AlinaSync : {safe_data_audit.get('alinasync_restore_receipt_status', 'inconnu')} · "
+            f"catalogue courant : "
+            f"{'OUI' if safe_data_audit.get('alinasync_restore_receipt_matches_active_catalog') else 'NON'}.",
+            f"- Motif de l’audit : {safe_data_audit.get('physical_audit_reason') or safe_data_audit.get('reason') or 'aucun'}.",
+            "- Cette vérification d’intégrité ne constitue pas une preuve de PnL.",
+        ])
+        for dataset_id in safe_data_audit.get("missing_sample", [])[:20]:
+            report_lines.append(
+                "- Exemple de shard absent : " + json.dumps(str(dataset_id), ensure_ascii=False)
+            )
+        for rejected in safe_data_audit.get("rejected_sample", [])[:20]:
+            if isinstance(rejected, Mapping):
+                report_lines.append(
+                    "- Exemple de rejet : " + json.dumps(
+                        {"dataset_id": rejected.get("dataset_id"), "reason": rejected.get("reason")},
+                        ensure_ascii=False, sort_keys=True,
+                    )
+                )
     report_lines.extend(
         [
             "",
@@ -914,7 +1123,11 @@ def run_lab(*, preflight_only: bool = False) -> int:
     print(f"RÉSULTAT JSON : {report_dir / 'resultat.json'}", flush=True)
     print(f"INTERFACE : {html_report}", flush=True)
     if preflight_only:
-        final_verdict = "pré-vérification terminée; les tests n'ont pas été lancés."
+        final_verdict = (
+            "pré-vérification prête; aucun test ni backtest lancé."
+            if safe_data_audit and safe_data_audit.get("exact_sha256_verified")
+            else "pré-vérification bloquée par l’audit SAFE; aucun test ni backtest lancé."
+        )
     elif interruptions:
         final_verdict = "interrompu proprement; rapport complet écrit, aucun faux succès."
     elif failures:
@@ -925,6 +1138,8 @@ def run_lab(*, preflight_only: bool = False) -> int:
     _open_report(html_report)
     if interruptions:
         return 130
+    if safe_data_audit is not None and safe_data_audit.get("exact_sha256_verified") is not True:
+        return 1
     return 1 if failures else 0
 
 
@@ -2116,7 +2331,10 @@ def _run_continuous_safe_lab(
             last_dashboard = 0.0
             recent_feed: list[dict[str, Any]] = []
 
-            def on_update(result: Mapping[str, Any]) -> None:
+            def on_update(
+                result: Mapping[str, Any],
+                trial_feed: list[dict[str, Any]] = recent_feed,
+            ) -> None:
                 nonlocal last_dashboard
                 result_trial = dict(result.get("last_trial") or {})
                 # Fil roulant : ce que le labo vient de tester/trouver, pour un
@@ -2129,14 +2347,14 @@ def _run_continuous_safe_lab(
                         if result_trial.get("daily_net_pnl_usd") is not None
                         else result_trial.get("score_usd_per_active_day")
                     )
-                    recent_feed.append({
+                    trial_feed.append({
                         "ts": time.strftime("%H:%M:%S"),
                         "trial": trial_no,
                         "status": result_trial.get("status") or "—",
                         "pnl": pnl_val if isinstance(pnl_val, (int, float)) else None,
                         "found": found,
                     })
-                    del recent_feed[:-30]
+                    del trial_feed[:-30]
                 fields: dict[str, Any] = {
                     "economic_result": dict(result),
                     "status": "RUNNING",
@@ -2163,7 +2381,7 @@ def _run_continuous_safe_lab(
                     "candidates_tested": result.get("candidates_tested"),
                     "search_space_upper_bound": result.get("search_space_upper_bound"),
                     "last_trial": result_trial,
-                    "recent_trials": list(reversed(recent_feed)),
+                    "recent_trials": list(reversed(trial_feed)),
                 })
                 now = time.monotonic()
                 if result_trial.get("strict_improvement_over_baseline_and_prior_best") or now - last_dashboard >= 5:

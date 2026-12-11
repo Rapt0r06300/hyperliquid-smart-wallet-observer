@@ -254,6 +254,7 @@ def test_closed_trade_stats_keep_entry_context_for_pnl_debugging():
                 "delta_key": "entry-hype-1",
                 "source_delta_key": "leader-open-1",
                 "paper_position_instance_id": "paper-pos-1",
+                "status": "LOCAL_REPLAY",
                 "observed_at_ms": 1_000,
                 "coin": "HYPE",
                 "leader_side": "LONG",
@@ -272,6 +273,7 @@ def test_closed_trade_stats_keep_entry_context_for_pnl_debugging():
                 "delta_key": "close-hype-1",
                 "source_delta_key": "leader-open-1",
                 "paper_position_instance_id": "paper-pos-1",
+                "status": "LOCAL_REPLAY",
                 "observed_at_ms": 2_000,
                 "coin": "HYPE",
                 "leader_side": "LONG",
@@ -280,6 +282,9 @@ def test_closed_trade_stats_keep_entry_context_for_pnl_debugging():
                 "entry_price": 100.0,
                 "exit_price": 101.0,
                 "estimated_net_pnl_usdc": 0.55,
+                "round_trip_net_pnl_usdc": 0.55,
+                "pnl_strict": True,
+                "size_after": 0.0,
                 "fee_cost_usdc": 0.05,
             },
         ]
@@ -1165,11 +1170,15 @@ def test_status_quality_guard_can_close_legacy_unevidenced_copy_position_when_ne
     assert state.simulation_virtual_positions == {}
     assert state.simulation_reproduced_exits_total == 1
     assert payload["paper_ledger"]["event_counts"]["CLOSE"] == 1
-    assert payload["closed_trades"] == 1
-    assert payload["winning_trades"] == 1
+    # The quality cleanup did close the position, but its estimated PnL does
+    # not carry strict funding evidence, so it is not an economic trade result.
+    assert payload["closed_trades"] == 0
+    assert payload["winning_trades"] == 0
     close_event = state.simulation_ledger_events[-1]
     assert close_event["paper_action_type"] == "CLOSE"
     assert close_event["status"] == "LOCAL_REPLAY"
+    assert close_event.get("pnl_strict") is not True
+    assert close_event.get("round_trip_net_pnl_usdc") is None
     assert close_event["reason"].startswith("QUALITY_GUARD_LEGACY_UNEVIDENCED_POSITION")
     assert close_event["estimated_net_pnl_usdc"] == 0.9172
     assert payload["realized_pnl_usdt"] == 0.9172
@@ -1185,6 +1194,7 @@ def test_status_counts_closed_winning_and_losing_trades_from_ledger(tmp_path, mo
     state.simulation_ledger_events = [
         {
             "delta_key": "paper-close-win",
+            "paper_position_instance_id": "episode-win",
             "coin": "HYPE",
             "leader_side": "LONG",
             "paper_action_type": "CLOSE",
@@ -1192,6 +1202,9 @@ def test_status_counts_closed_winning_and_losing_trades_from_ledger(tmp_path, mo
             "status": "LOCAL_REPLAY",
             "observed_at_ms": now_ms() - 2_000,
             "estimated_net_pnl_usdc": 1.2,
+            "round_trip_net_pnl_usdc": 1.2,
+            "pnl_strict": True,
+            "size_after": 0.0,
             "gross_pnl_usdc": 1.4,
             "fee_cost_usdc": 0.2,
             "entry_price": 70.0,
@@ -1200,6 +1213,7 @@ def test_status_counts_closed_winning_and_losing_trades_from_ledger(tmp_path, mo
         },
         {
             "delta_key": "paper-close-loss",
+            "paper_position_instance_id": "episode-loss",
             "coin": "SOL",
             "leader_side": "SHORT",
             "paper_action_type": "CLOSE",
@@ -1207,6 +1221,9 @@ def test_status_counts_closed_winning_and_losing_trades_from_ledger(tmp_path, mo
             "status": "LOCAL_REPLAY",
             "observed_at_ms": now_ms() - 1_000,
             "estimated_net_pnl_usdc": -0.4,
+            "round_trip_net_pnl_usdc": -0.4,
+            "pnl_strict": True,
+            "size_after": 0.0,
             "gross_pnl_usdc": -0.2,
             "fee_cost_usdc": 0.2,
             "entry_price": 75.0,
@@ -1243,6 +1260,7 @@ def test_status_get_never_exports_diagnostics_or_writes_logs(tmp_path, monkeypat
     state.simulation_starting_equity_usdt = 1000.0
     state.simulation_ledger_events = [{
         "delta_key": "close-live-export",
+        "paper_position_instance_id": "episode-live-export",
         "coin": "HYPE",
         "leader_side": "LONG",
         "paper_action_type": "CLOSE",
@@ -1250,6 +1268,9 @@ def test_status_get_never_exports_diagnostics_or_writes_logs(tmp_path, monkeypat
         "status": "LOCAL_REPLAY",
         "observed_at_ms": now_ms() - 1_000,
         "estimated_net_pnl_usdc": 0.42,
+        "round_trip_net_pnl_usdc": 0.42,
+        "pnl_strict": True,
+        "size_after": 0.0,
     }]
     app = create_ui_app(settings, state=state)
     before = list((tmp_path / "logs").rglob("*")) if (tmp_path / "logs").exists() else []
@@ -1266,6 +1287,7 @@ def test_status_get_never_exports_diagnostics_or_writes_logs(tmp_path, monkeypat
 def test_closed_trade_stats_ignore_duplicate_full_closes():
     duplicated_close = {
         "delta_key": "quality-close-first-ms",
+        "paper_position_instance_id": "quality-episode",
         "coin": "HYPE",
         "leader_side": "SHORT",
         "paper_action_type": "CLOSE",
@@ -1273,6 +1295,9 @@ def test_closed_trade_stats_ignore_duplicate_full_closes():
         "status": "LOCAL_REPLAY",
         "observed_at_ms": now_ms() - 2_000,
         "estimated_net_pnl_usdc": 0.25,
+        "round_trip_net_pnl_usdc": 0.25,
+        "pnl_strict": True,
+        "size_after": 0.0,
         "gross_pnl_usdc": 0.3,
         "fee_cost_usdc": 0.05,
         "entry_price": 64.363,
@@ -1294,6 +1319,82 @@ def test_closed_trade_stats_ignore_duplicate_full_closes():
     assert stats["winning_trades"] == 1
     assert stats["total_closed_pnl_usdc"] == 0.25
     assert stats["duplicate_full_closes_ignored"] == 1
+
+
+def test_closed_trade_stats_group_only_complete_identified_episodes():
+    position_key = "wallet|BTC|LONG"
+    events = [
+        {
+            "delta_key": "open-a",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "OPEN",
+            "paper_position_instance_id": "episode-a",
+            "matched_position_key": position_key,
+            "paper_decision_confidence": 0.7,
+        },
+        {
+            "delta_key": "reduce-a",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "REDUCE",
+            "paper_position_instance_id": "episode-a",
+            "matched_position_key": position_key,
+            "round_trip_net_pnl_usdc": -0.2,
+            "pnl_strict": True,
+            "size_after": 0.5,
+        },
+        {
+            "delta_key": "close-a",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "CLOSE",
+            "paper_position_instance_id": "episode-a",
+            "matched_position_key": position_key,
+            "round_trip_net_pnl_usdc": 0.7,
+            "pnl_strict": True,
+            "size_after": 0.0,
+        },
+        {
+            "delta_key": "open-b",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "OPEN",
+            "paper_position_instance_id": "episode-b",
+            "matched_position_key": position_key,
+        },
+        {
+            "delta_key": "close-b",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "CLOSE",
+            "paper_position_instance_id": "episode-b",
+            "matched_position_key": position_key,
+            "round_trip_net_pnl_usdc": -0.25,
+            "pnl_strict": True,
+            "size_after": 0.0,
+        },
+        {
+            "delta_key": "open-c",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "OPEN",
+            "paper_position_instance_id": "episode-c",
+            "matched_position_key": position_key,
+        },
+        {
+            "delta_key": "reduce-c",
+            "status": "LOCAL_REPLAY",
+            "paper_action_type": "REDUCE",
+            "paper_position_instance_id": "episode-c",
+            "matched_position_key": position_key,
+            "round_trip_net_pnl_usdc": -4.0,
+            "pnl_strict": True,
+            "size_after": 0.25,
+        },
+    ]
+
+    stats = _ledger_closed_trade_stats(events)
+
+    assert stats["closed_trades"] == 2
+    assert stats["winning_trades"] == 1
+    assert stats["losing_trades"] == 1
+    assert stats["total_closed_pnl_usdc"] == 0.25
+    assert [row["dedupe_identity"] for row in stats["recent_closed_trades"]] == ["episode-a", "episode-b"]
 
 
 def test_status_quality_guard_keeps_evidenced_copy_position_open(tmp_path, monkeypatch):

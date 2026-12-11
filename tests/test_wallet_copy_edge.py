@@ -25,6 +25,41 @@ def test_markout_signe():
     assert W.markout_bps(_rec("0xa", "BTC", "?", 1, 100.0, 101.0)) is None
 
 
+def test_markout_refuse_prix_nuls_non_finis_et_booleens():
+    import math
+    import pytest
+
+    for bad in (0.0, -1.0, float("nan"), float("inf"), -float("inf"), True, 10**400):
+        assert W.markout_bps(_rec("0xa", "BTC", "LONG", 1, 100.0, bad)) is None
+        assert W.markout_bps(_rec("0xa", "BTC", "LONG", 1, bad, 101.0)) is None
+    assert math.isfinite(W.markout_bps(_rec("0xa", "BTC", "LONG", 1, 100.0, 101.0)))
+
+
+def test_cohorte_de_mid_futur_non_fini_ne_devient_pas_un_edge():
+    recs = [_rec("0xbad", "BTC", "LONG", 1, 100.0, float("nan"), i=i) for i in range(20)]
+
+    summary = W.evaluer_wallet(recs, adresse="0xbad")
+
+    assert summary["verdict"] == "MORE_DATA"
+    assert summary["n_raw"] == 0
+    assert "lcb_net_bps" not in summary
+
+
+def test_markout_minus_forfait_reste_un_proxy_et_non_un_pnl_net():
+    # +12 bps de markout - forfait 9 bps = +3 proxy. Si 5 bps d'autres coûts
+    # s'appliquent, le résultat hypothétique serait -2 bps; le module ne les invente pas.
+    rows = [_rec("0xproxy", "BTC", "LONG", 10, 100.0, 100.12)]
+
+    result = W.evaluer_wallet(rows, adresse="0xproxy", cout_bps=9.0)
+
+    assert result["fee_floor_proxy_bps_mean"] == 3.0
+    assert result["fee_floor_proxy_bps_mean"] - 5.0 == -2.0
+    assert result["net_bps_semantics"] == "MID_MARKOUT_MINUS_FLAT_TAKER_FEE_FLOOR_ONLY"
+    assert result["net_bps_is_complete_pnl"] is False
+    assert result["net_pnl_bps"] == W.UNMEASURABLE
+    assert result["economic_status"] == W.UNMEASURABLE
+
+
 def test_memecoin_un_jour_un_coin_est_MORE_DATA():
     # 28 fills PUMP le MÊME jour, gros gains : 1 seule grappe -> 1 vote indépendant -> MORE_DATA.
     recs = [_rec("0xw", "PUMP", "LONG", 5, 100.0, 106.7, i=i) for i in range(28)]

@@ -29,7 +29,10 @@ def test_lot_requires_each_exact_index_once():
     a, b = {"sequence_index": 10}, {"sequence_index": 20}
     assert f(plan, [b, a]) == [(plan[0], a), (plan[1], b)]
     assert f(plan, [b]) is None
-    assert f(plan, [a, b, a]) is None
+    # 10/12/2026 (règle de Codex dans labo_cerveau) : un essai relu À L'IDENTIQUE (reprise) compte une seule fois ;
+    # un doublon CONTRADICTOIRE du même indice refuse tout le lot.
+    assert f(plan, [a, b, a]) == [(plan[0], a), (plan[1], b)]
+    assert f(plan, [a, b, {"sequence_index": 10, "net_usd": 1.0}]) is None
     assert f([{"indice": True}], [{"sequence_index": 1}]) is None
 
 
@@ -54,8 +57,8 @@ def test_projection_after_interruption_does_not_duplicate_carnet():
         assert not (root / "espace/bilan.json").exists()
         state["_ecrire_json"] = write
         assert project(root, root / "espace", "lot-a", payload) == payload["bilan"]
-        assert (root / "carnet.md").read_text().count("résultat du lot") == 1
-        assert json.loads((root / "espace/bilan.json").read_text()) == payload["bilan"]
+        assert (root / "carnet.md").read_text(encoding="utf-8").count("résultat du lot") == 1
+        assert json.loads((root / "espace/bilan.json").read_text(encoding="utf-8")) == payload["bilan"]
 
 
 def test_pending_conclusion_is_projected_without_reapplying_memory():
@@ -75,7 +78,7 @@ def test_pending_conclusion_is_projected_without_reapplying_memory():
                      _lire_json=lambda _: {}, juge=SimpleNamespace(campagne_de=lambda *_: root / campaign),
                      lire_la_campagne=lambda _: [])
         assert state["_conclure_sous_verrou"](root, espace, domaines={}) == projection["bilan"]
-        saved = json.loads((root / "memoire.json").read_text())
+        saved = json.loads((root / "memoire.json").read_text(encoding="utf-8"))
         assert saved["sources"]["ia"]["essais"] == 1
         assert "projection" not in saved["conclusions_v2"][key]
-        assert (root / "carnet.md").read_text().count("une seule contribution") == 1
+        assert (root / "carnet.md").read_text(encoding="utf-8").count("une seule contribution") == 1

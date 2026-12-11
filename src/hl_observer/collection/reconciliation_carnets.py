@@ -45,6 +45,9 @@ SANS_IDENTITE = "IDENTITE_DE_CONNEXION_INCOMPLETE"
 IDENTITES_DIFFERENTES = "CARNETS_DE_CONNEXIONS_DIFFERENTES"
 AUCUN_CARNET_DU_COIN = "AUCUN_CARNET_POUR_CE_COIN"
 HORS_COUVERTURE = "HORS_COUVERTURE_DE_CE_COIN"
+ENTREE_TROP_TARD = "CARNET_D_ENTREE_TROP_TARDIF"
+SORTIE_TROP_TARD = "CARNET_DE_SORTIE_TROP_TARDIF"
+SORTIE_NON_POSTERIEURE = "SORTIE_NON_POSTERIEURE_A_ENTREE"
 
 EXPLICATIONS = {
     SANS_REFERENCE: "aucun carnet dans la fenetre precedant le signal : cout d'entree non calculable",
@@ -54,6 +57,9 @@ EXPLICATIONS = {
     IDENTITES_DIFFERENTES: "les trois carnets viennent de sockets differentes ou sont separes par un trou",
     AUCUN_CARNET_DU_COIN: "ce coin n'est pas suivi du tout : aucun carnet collecte",
     HORS_COUVERTURE: "fill hors de la fenetre ou ce coin a des carnets : NON JUGEABLE, ce n'est pas un defaut de collecte",
+    ENTREE_TROP_TARD: "le premier carnet d'entree arrive apres le retard maximal autorise",
+    SORTIE_TROP_TARD: "le carnet de sortie arrive apres le retard maximal autorise",
+    SORTIE_NON_POSTERIEURE: "l'observation de sortie n'est pas posterieure a celle d'entree",
 }
 
 
@@ -61,9 +67,12 @@ def _identite(carnet: Mapping[str, Any]) -> tuple[Any, Any] | None:
     """(connection_id, l2_gap_epoch) ou ``None`` si l'identité est incomplète."""
     cid = carnet.get("connection_id")
     epoque = carnet.get("l2_gap_epoch")
-    if cid in (None, "") or epoque is None:
+    if (
+        not isinstance(cid, str) or not cid.strip()
+        or type(epoque) is not int or epoque < 0
+    ):
         return None
-    return (cid, epoque)
+    return (cid.strip(), epoque)
 
 
 def _premier_a_partir_de(carnets: Sequence[Mapping[str, Any]], borne_ms: int) -> Mapping[str, Any] | None:
@@ -123,6 +132,13 @@ def reconcilier_un_fill(fill: Mapping[str, Any], carnets_du_coin: Sequence[Mappi
     if sortie is None:
         motifs.append(SANS_SORTIE)
 
+    if entree is not None and int(entree.get("ts_ms")) - (signal_ms + int(delai_ms)) > int(lag_max_ms):
+        motifs.append(ENTREE_TROP_TARD)
+    if sortie is not None and int(sortie.get("ts_ms")) - (signal_ms + int(delai_ms) + horizon) > int(lag_max_ms):
+        motifs.append(SORTIE_TROP_TARD)
+    if entree is not None and sortie is not None and int(sortie.get("ts_ms")) <= int(entree.get("ts_ms")):
+        motifs.append(SORTIE_NON_POSTERIEURE)
+
     if not motifs:
         identites = [_identite(c) for c in (reference, entree, sortie)]
         if any(i is None for i in identites):
@@ -166,7 +182,8 @@ def reconcilier(fills: Sequence[Mapping[str, Any]],
                 carnets_par_coin: Mapping[str, Sequence[Mapping[str, Any]]], *,
                 delai_ms: int = COPY_DELAY_MS, horizon_ms: int | None = None,
                 lag_max_ms: int = MAX_TARGET_LAG_MS,
-                ignorer_hors_couverture: bool = True) -> dict[str, Any]:
+                ignorer_hors_couverture: bool = True,
+                _include_horizon_matrix: bool = True) -> dict[str, Any]:
     """La jauge : part des fills qui auront leurs trois carnets, et POURQUOI les autres non.
 
     Ventilée par coin (C83 : un coin actif sans aucun carnet saute aux yeux) et par motif (C82).
@@ -180,6 +197,9 @@ def reconcilier(fills: Sequence[Mapping[str, Any]],
     complets = 0
     total = 0
     non_jugeables = 0
+    illisibles = 0
+    fills_lus = 0
+    hors_perimetre = 0
     horizon_retenu = int(horizon_ms) if horizon_ms is not None else int(min(HORIZONS_MS))
     couvertures = {
         coin: couverture_du_coin(carnets, delai_ms=delai_ms, horizon_ms=horizon_retenu,
@@ -188,17 +208,24 @@ def reconcilier(fills: Sequence[Mapping[str, Any]],
     }
 
     for fill in fills or ():
-        coin = str(fill.get("coin") or "")
-        if not coin:
+        fills_lus += 1
+        if not isinstance(fill, Mapping):
+            illisibles += 1
+            continue
+        raw_coin = fill.get("coin")
+        if not isinstance(raw_coin, str) or not raw_coin.strip():
+            illisibles += 1
+            continue
+        coin = raw_coin.strip()
+        raw_ts = fill.get("ts_ms")
+        if type(raw_ts) is not int or raw_ts <= 0:
+            illisibles += 1
             continue
         if ignorer_hors_couverture:
             fenetre = couvertures.get(coin)
-            try:
-                ts = int(fill.get("ts_ms"))
-            except (TypeError, ValueError):
-                ts = None
-            if fenetre is not None and ts is not None and not (fenetre[0] <= ts <= fenetre[1]):
+            if fenetre is not None and not (fenetre[0] <= raw_ts <= fenetre[1]):
                 non_jugeables += 1
+                hors_perimetre += 1
                 fiche = par_coin.setdefault(coin, {"fills": 0, "complets": 0, "motifs": {}})
                 fiche.setdefault("non_jugeables", 0)
                 fiche["non_jugeables"] += 1
@@ -221,12 +248,19 @@ def reconcilier(fills: Sequence[Mapping[str, Any]],
         fiche["incomplets"] = fiche["fills"] - fiche["complets"]
         fiche["part_complete"] = round(fiche["complets"] / fiche["fills"], 4) if fiche["fills"] else 0.0
 
-    return {
+    result = {
         "fills": total,
+        "fills_lus": fills_lus,
+        "fills_evalues": total,
+        "fills_illisibles": illisibles,
+        "fills_hors_perimetre": hors_perimetre,
         "fills_non_jugeables_hors_couverture": non_jugeables,
         "complets": complets,
         "incomplets": total - complets,
         "part_complete": round(complets / total, 4) if total else 0.0,
+        "part_complete_sur_fills_lus": round(complets / fills_lus, 4) if fills_lus else 0.0,
+        "part_evaluee_sur_fills_lus": round(total / fills_lus, 4) if fills_lus else 0.0,
+        "population_conservee": fills_lus == total + illisibles + hors_perimetre,
         "par_motif": dict(sorted(par_motif.items(), key=lambda kv: (-kv[1], kv[0]))),
         "explications": {m: EXPLICATIONS.get(m, m) for m in par_motif},
         "par_coin": par_coin,
@@ -237,6 +271,24 @@ def reconcilier(fills: Sequence[Mapping[str, Any]],
         "lag_max_ms": int(lag_max_ms),
         "portee": "CONDITIONS_NECESSAIRES_SEULEMENT_PAS_LE_MOTEUR_D_EXECUTION",
     }
+    if horizon_ms is None and _include_horizon_matrix:
+        result["par_horizon_ms"] = {
+            str(horizon): {
+                key: value for key, value in reconcilier(
+                    fills,
+                    carnets_par_coin,
+                    delai_ms=delai_ms,
+                    horizon_ms=int(horizon),
+                    lag_max_ms=lag_max_ms,
+                    ignorer_hors_couverture=ignorer_hors_couverture,
+                    _include_horizon_matrix=False,
+                ).items()
+                if key in {"fills_lus", "fills_evalues", "fills_illisibles", "fills_hors_perimetre",
+                           "complets", "incomplets", "part_complete", "par_motif", "par_coin"}
+            }
+            for horizon in sorted(set(HORIZONS_MS))
+        }
+    return result
 
 
 def coins_a_corriger(jauge: Mapping[str, Any], *, maximum: int = 20) -> list[dict[str, Any]]:

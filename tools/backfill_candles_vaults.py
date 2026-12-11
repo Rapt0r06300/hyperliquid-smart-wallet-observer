@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import sys
 import time
@@ -94,6 +95,10 @@ SERIE_FUNDING_ANCIEN = "funding_ancien"
 PAGE_FUNDING = 500                # fundingHistory rend au plus 500 points par réponse
 #: Largeur temporelle d'une page de funding : 500 points horaires = 20,8 jours par requete.
 PAGE_FUNDING_MS = PAGE_FUNDING * 3_600_000
+# 10/12/2026 : une page de creusage en erreur etait redemandee a CHAQUE ronde jusqu'a la fin du budget. Depuis que
+# `tirer_funding` rejette en bloc une page invalide (erreur qui se repete a l'identique), cela faisait 25 min de
+# requetes perdues sur la meme page. Au-dela de ce nombre d'erreurs dans une passe, le coin attend la passe suivante.
+ESSAIS_MAX_CREUSAGE = 3
 ETAT = Path("runtime") / "data" / "backfill_candles_etat.json"
 SCHEMA_ETAT = "hypersmart.backfill_candles_etat.v1"
 CAP_CANDLES = 5000                # candleSnapshot ne rend que les 5 000 dernières bougies
@@ -322,7 +327,7 @@ def _post_funding(coin: str, a: int, b: int, *, timeout_s: float = 15.0) -> Any:
 
 
 def tirer_funding(coin: str, a: int, b: int, *, poster=_post_funding) -> tuple[list[dict[str, Any]], bool, str | None]:
-    """``(points de funding, page pleine ?, erreur)``. Un point illisible est écarté, jamais deviné."""
+    """``(points de funding, page pleine ?, erreur)``. Une page partiellement illisible est rejetee."""
     try:
         payload = poster(coin, a, b)
     except urllib.error.HTTPError as exc:
@@ -332,20 +337,48 @@ def tirer_funding(coin: str, a: int, b: int, *, poster=_post_funding) -> tuple[l
     if not isinstance(payload, list):
         return [], False, "ECHEC"
     points: dict[int, dict[str, Any]] = {}
+    invalide = False
     for brut in payload:
-        try:
-            instant, taux = int(brut["time"]), float(brut["fundingRate"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if instant <= 0 or not (taux == taux and abs(taux) < 1.0):     # NaN ou taux horaire absurde : écarté
+        if not isinstance(brut, dict) or brut.get("coin") != coin:
+            invalide = True
             continue
         try:
-            prime = float(brut.get("premium"))
-        except (TypeError, ValueError):
+            instant_brut, taux_brut = brut["time"], brut["fundingRate"]
+            if isinstance(instant_brut, bool) or not isinstance(instant_brut, int):
+                raise ValueError("timestamp invalide")
+            if isinstance(taux_brut, bool):
+                raise ValueError("taux invalide")
+            instant, taux = instant_brut, float(taux_brut)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            invalide = True
+            continue
+        if instant <= 0 or instant < a or instant > b or not math.isfinite(taux) or abs(taux) >= 1.0:
+            invalide = True
+            continue
+        prime_brute = brut.get("premium")
+        if prime_brute is None:
             prime = None
+        else:
+            try:
+                if isinstance(prime_brute, bool):
+                    raise ValueError("premium invalide")
+                prime = float(prime_brute)
+            except (TypeError, ValueError, OverflowError):
+                invalide = True
+                continue
+            if not math.isfinite(prime):
+                invalide = True
+                continue
         # ``funding`` = taux HORAIRE, même nom que dans le contexte d'actif observé : un seul lecteur côté labo
-        points[instant] = {"coin": coin, "ts_ms": instant, "funding": taux, "premium": prime, "interval": "1h",
-                           "source": "REST_FUNDING_HISTORY", "real_execution": False}
+        ligne = {"coin": coin, "ts_ms": instant, "funding": taux, "premium": prime, "interval": "1h",
+                 "source": "REST_FUNDING_HISTORY", "real_execution": False}
+        precedent = points.get(instant)
+        if precedent is not None and precedent != ligne:
+            invalide = True
+            continue
+        points[instant] = ligne
+    if invalide:
+        return [], False, "PAGE_INVALIDE"
     return [points[t] for t in sorted(points)], len(payload) >= PAGE_FUNDING, None
 
 
@@ -538,6 +571,7 @@ def passe_funding(root: Path, *, now_ms: int | None = None, poster=_post_funding
     # ─────────────── FRONT ARRIERE : creuser, une page par coin et par ronde ───────────────
     # Un coin est a creuser si son point le plus ANCIEN est encore au-dessus du plancher.
     restants = [c for c in ordre if int(anciens.get(c) or 0) > plancher]
+    erreurs_creusage: dict[str, int] = {}
     while restants and not compte["arret"]:
         compte["rondes"] += 1
         profs = _profondeurs()
@@ -577,7 +611,9 @@ def passe_funding(root: Path, *, now_ms: int | None = None, poster=_post_funding
                     continue
             if erreur:
                 compte["echecs"].append(coin)
-                encore.append(coin)
+                erreurs_creusage[coin] = erreurs_creusage.get(coin, 0) + 1
+                if erreurs_creusage[coin] < ESSAIS_MAX_CREUSAGE:
+                    encore.append(coin)                 # au-dela : abandonne pour CETTE passe (signale en echec)
                 dormir(cadence.pause(20.0))
                 continue
             cadence.succes()

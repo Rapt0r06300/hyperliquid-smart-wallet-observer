@@ -19,6 +19,82 @@ def _mod(nom: str):
 BF = _mod("backfill_vault_fills")
 
 
+def test_ledger_backfill_only_advances_on_a_fully_readable_page(tmp_path):
+    from hl_observer.collection import collecte_fiable as CF
+
+    vault = "0x" + "1" * 40
+    cases = (
+        ({"error": "upstream unavailable"}, False, 0),
+        ([], True, 0),
+    )
+    for payload, expected_complete, expected_rows in cases:
+        rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+            tmp_path, vault, lookback_j=1, limiteur=CF.Limiteur(0.0),
+            poster=lambda _vault, _start, _end, payload=payload: payload,
+        )
+        assert audit["complete"] is expected_complete
+        assert len(rows) == expected_rows
+        assert bool(audit["failed_windows"]) is not expected_complete
+
+    rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+        tmp_path, vault, lookback_j=1, limiteur=CF.Limiteur(0.0),
+        poster=lambda _vault, start, _end: [
+            {"time": start, "delta": {"type": "deposit", "usdc": "1"}},
+            {"time": "invalid", "delta": {"type": "deposit", "usdc": "2"}},
+        ],
+    )
+    assert audit["complete"] is False and rows == [] and audit["failed_windows"]
+
+    rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+        tmp_path, vault, lookback_j=1, limiteur=CF.Limiteur(0.0),
+        poster=lambda _vault, start, _end: [
+            {"time": start, "delta": {"type": "deposit", "usdc": "1"}},
+            {"time": start, "delta": {}},
+        ],
+    )
+    assert audit["complete"] is False and rows == [] and audit["failed_windows"]
+
+    rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+        tmp_path, vault, lookback_j=1, limiteur=CF.Limiteur(0.0),
+        poster=lambda _vault, start, _end: [
+            {"time": start, "hash": "0xabc", "delta": {"type": "deposit", "usdc": "1"}}
+        ],
+    )
+    assert audit["complete"] is True and len(rows) == 1
+
+
+def test_full_ledger_day_is_subdivided_before_claiming_complete(tmp_path):
+    from hl_observer.collection import collecte_fiable as CF
+
+    calls = []
+
+    def poster(_vault, start, end):
+        calls.append((start, end))
+        row = {"time": start, "hash": str(start), "delta": {"type": "deposit", "usdc": "1"}}
+        return [row] * BF.CAP_LEDGER if len(calls) == 1 else [row]
+
+    rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+        tmp_path, "0x" + "1" * 40, lookback_j=1, limiteur=CF.Limiteur(0.0), poster=poster,
+    )
+    assert audit["complete"] is True
+    assert audit["requested_windows"] == 3
+    assert len(rows) == 2
+    assert calls[1][1] + 1 == calls[2][0]
+
+
+def test_ledger_saturation_at_minute_remains_partial(tmp_path, monkeypatch):
+    from hl_observer.collection import collecte_fiable as CF
+
+    monkeypatch.setattr(BF.VB, "plan_de_requetes", lambda *_args, **_kwargs: [(0, 60_000)])
+    row = {"time": 0, "hash": "0x1", "delta": {"type": "deposit", "usdc": "1"}}
+    rows, audit = BF.backfill_ledger_un_vault_avec_audit(
+        tmp_path, "0x" + "1" * 40, lookback_j=1, limiteur=CF.Limiteur(0.0),
+        poster=lambda *_args: [row] * BF.CAP_LEDGER,
+    )
+    assert rows == [] and audit["complete"] is False
+    assert audit["failed_windows"][0]["error"] == "LEDGER_PAGE_SATURATED_AT_MIN_WINDOW"
+
+
 def test_vaults_cibles_retenus_et_temoin(tmp_path):
     (tmp_path / "runtime" / "data").mkdir(parents=True)
     (tmp_path / "runtime" / "data" / "vaults_scores.json").write_text(json.dumps({

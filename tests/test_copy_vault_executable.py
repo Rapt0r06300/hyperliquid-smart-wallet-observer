@@ -1749,7 +1749,7 @@ def test_execution_refuse_une_position_traversant_un_funding_non_mesure() -> Non
     trade, reason = execute_metaorder(metaorder, books, horizon_ms=300_000)
 
     assert trade is None
-    assert reason == "FUNDING_BOUNDARY_UNPRICED"
+    assert reason == "FUNDING_RATES_UNAVAILABLE"
 
 
 def test_execution_refuse_entree_exactement_a_la_frontiere_de_funding() -> None:
@@ -1766,7 +1766,7 @@ def test_execution_refuse_entree_exactement_a_la_frontiere_de_funding() -> None:
     trade, reason = execute_metaorder(metaorder, books, horizon_ms=300_000)
 
     assert trade is None
-    assert reason == "FUNDING_BOUNDARY_UNPRICED"
+    assert reason == "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS"
 
 
 def _checkpoint_book(

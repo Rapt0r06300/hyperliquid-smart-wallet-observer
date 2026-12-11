@@ -73,11 +73,11 @@ def test_sans_frontiere_franchie_rien_ne_change() -> None:
 
 
 def test_SANS_taux_fournis_la_porte_refuse_comme_avant() -> None:
-    """Le comportement par défaut ne bouge pas d'un iota."""
+    """Une frontière traversée sans flux de taux est distincte d'un ordre temporel ambigu."""
     metaordre, livres = _episode(enjambe=True)
     trade, raison = execute_metaorder(metaordre, livres, horizon_ms=300_000)
     assert trade is None
-    assert raison == "FUNDING_BOUNDARY_UNPRICED"
+    assert raison == "FUNDING_RATES_UNAVAILABLE"
 
 
 def test_AVEC_taux_sans_valeur_exacte_le_reglement_reste_bloque() -> None:
@@ -87,7 +87,7 @@ def test_AVEC_taux_sans_valeur_exacte_le_reglement_reste_bloque() -> None:
         taux_funding=_taux(), couverture_funding_ms=(0, 4 * HEURE_MS),
     )
     assert trade is None
-    assert raison == "FUNDING_SETTLEMENT_VALUATION_UNAVAILABLE"
+    assert raison == "SETTLEMENT_ORACLE_PRICE_NOT_JOINED"
 
 
 def test_taux_positif_ne_permet_pas_de_faire_passser_un_long_sans_oracle() -> None:
@@ -97,7 +97,7 @@ def test_taux_positif_ne_permet_pas_de_faire_passser_un_long_sans_oracle() -> No
         taux_funding=_taux("0.0001"), couverture_funding_ms=(0, 4 * HEURE_MS),
     )
     assert trade is None
-    assert reason == "FUNDING_SETTLEMENT_VALUATION_UNAVAILABLE"
+    assert reason == "SETTLEMENT_ORACLE_PRICE_NOT_JOINED"
 
 
 def test_l_equation_de_conservation_du_net_reste_INTACTE() -> None:
@@ -122,7 +122,7 @@ def test_des_taux_qui_NE_COUVRENT_PAS_l_episode_sont_REFUSES() -> None:
         taux_funding=_taux(), couverture_funding_ms=(2 * HEURE_MS, 4 * HEURE_MS),
     )
     assert trade is None
-    assert raison == "FUNDING_BOUNDARY_RATE_UNOBSERVED", raison
+    assert raison == "FUNDING_RATES_DO_NOT_COVER_EPISODE", raison
 
 
 def test_un_coin_SANS_taux_est_REFUSE_et_non_suppose_gratuit() -> None:
@@ -133,7 +133,7 @@ def test_un_coin_SANS_taux_est_REFUSE_et_non_suppose_gratuit() -> None:
         couverture_funding_ms=(0, 4 * HEURE_MS),
     )
     assert trade is None
-    assert raison == "FUNDING_BOUNDARY_RATE_UNOBSERVED", raison
+    assert raison == "FUNDING_RATES_MISSING_FOR_COIN", raison
 
 
 def _episode_frontiere_sur(instant: str) -> tuple[dict, list[dict]]:
@@ -170,7 +170,7 @@ def test_une_frontiere_PILE_SUR_L_ENTREE_reste_refusee_MEME_avec_les_taux() -> N
         taux_funding=_taux(), couverture_funding_ms=(0, 4 * HEURE_MS),
     )
     assert trade is None
-    assert raison == "FUNDING_BOUNDARY_UNPRICED", raison
+    assert raison == "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS", raison
 
 
 def test_une_frontiere_PILE_SUR_LA_SORTIE_reste_refusee_MEME_avec_les_taux() -> None:
@@ -180,4 +180,4 @@ def test_une_frontiere_PILE_SUR_LA_SORTIE_reste_refusee_MEME_avec_les_taux() -> 
         taux_funding=_taux(), couverture_funding_ms=(0, 4 * HEURE_MS),
     )
     assert trade is None
-    assert raison == "FUNDING_BOUNDARY_UNPRICED", raison
+    assert raison == "FUNDING_SETTLEMENT_ORDER_AMBIGUOUS", raison

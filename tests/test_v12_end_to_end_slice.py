@@ -27,10 +27,12 @@ def test_lifecycle_to_decision_to_funnel():
         evaluate_copy_candidate(CopyInputs(
             lifecycle_action=fresh.action.value, has_known_position=False,
             signal_age_ms=2000, max_signal_age_ms=45000,
-            liquidity_score=0.9, min_liquidity_score=0.2,
+            liquidity_score=0.9, min_liquidity_score=0.2, spread_bps=2.0,
             net_edge_bps=25.0, min_edge_bps=10.0)),                       # accept
-        evaluate_copy_candidate(CopyInputs(signal_age_ms=99999, max_signal_age_ms=45000)),  # SIGNAL_TOO_OLD
-        evaluate_copy_candidate(CopyInputs(signal_age_ms=1000, net_edge_bps=1.0, min_edge_bps=10.0)),  # edge
+        evaluate_copy_candidate(CopyInputs(signal_age_ms=99999, max_signal_age_ms=45000,
+                                           liquidity_score=0.9, spread_bps=2.0)),  # SIGNAL_TOO_OLD
+        evaluate_copy_candidate(CopyInputs(signal_age_ms=1000, liquidity_score=0.9, spread_bps=2.0,
+                                           net_edge_bps=1.0, min_edge_bps=10.0)),  # edge
     ]
     assert decisions[0].accepted is True
     funnel = build_decision_funnel(decisions)

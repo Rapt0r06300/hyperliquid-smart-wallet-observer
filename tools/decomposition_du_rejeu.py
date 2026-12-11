@@ -37,6 +37,7 @@ SCHEMA = "hypersmart.decomposition_du_rejeu.v1"
 ETIQUETTE = "DECOMPOSITION"
 COUTS = ("fees_usd", "spread_cost_usd", "slippage_cost_usd", "latency_cost_usd")
 JOUR_MS = 86_400_000
+TOLERANCE_RECONCILIATION_USD = 1e-6
 
 
 def _nombre(valeur: Any) -> float | None:
@@ -45,59 +46,127 @@ def _nombre(valeur: Any) -> float | None:
     return float(valeur)
 
 
+def _resultat_apres_funding(trade: Mapping[str, Any]) -> tuple[float, float, float] | None:
+    """Retourne net avant funding, funding signé (crédit positif) et net final, uniquement réconciliés."""
+    net_avant = _nombre(trade.get("net_pnl_usd"))
+    funding = _nombre(trade.get("funding_pnl_usd"))
+    net_final = _nombre(trade.get("net_after_funding_usd"))
+    reconciliation = trade.get("funding_reconciliation_ok")
+    if (net_avant is None or funding is None or net_final is None
+            or (reconciliation is not None and reconciliation is not True)):
+        return None
+    if abs((net_avant + funding) - net_final) > TOLERANCE_RECONCILIATION_USD:
+        return None
+    return net_avant, funding, net_final
+
+
 def _bps(montant: float, notionnel: float) -> float | None:
     return montant / notionnel * 1e4 if notionnel > 0 else None
 
 
 def decomposer(trades: Sequence[Mapping[str, Any]], *, inverse: bool = False, coins_max: int = 8) -> dict[str, Any]:
-    """Brut, chaque cout, net ; rapportes au notionnel ; par coin, par jour de sortie et par motif de sortie.
+    """Brut, coûts, net pré-funding et net final réconcilié ; par coin, jour de sortie et motif de sortie.
 
     `inverse=True` pour la liste des jumeaux en sens inverse : leur motif de sortie est dans
     ``placebo_risk_exit_trigger`` (l'evaluateur range celui du trade suivi dans ``risk_exit_trigger`` des deux listes).
     Un trade dont un montant manque est compte dans ``illisibles`` et n'entre dans aucune somme.
     """
     cle_sortie = "placebo_risk_exit_trigger" if inverse else "risk_exit_trigger"
-    notionnel = brut = net = 0.0
+    notionnel = brut = net_avant_funding = funding_partiel = net_final_partiel = 0.0
     couts = dict.fromkeys(COUTS, 0.0)
-    illisibles = gagnants = 0
+    illisibles = funding_non_mesure = gagnants_avant_funding = gagnants_final_partiel = 0
     sorties: Counter[str] = Counter()
     par_coin: dict[str, dict[str, Any]] = {}
-    par_jour: dict[int, list[float]] = {}
+    par_jour: dict[int, list[float | int]] = {}
     for trade in trades:
         montants = {cle: _nombre(trade.get(cle)) for cle in ("notional_usd", "gross_pnl_usd", "net_pnl_usd", *COUTS)}
         if any(v is None for v in montants.values()) or montants["notional_usd"] <= 0:
             illisibles += 1
             continue
         cout_du_trade = sum(montants[cle] for cle in COUTS)
+        avant_funding = float(montants["net_pnl_usd"])
+        financement = _resultat_apres_funding(trade)
         notionnel += montants["notional_usd"]
         brut += montants["gross_pnl_usd"]
-        net += montants["net_pnl_usd"]
+        net_avant_funding += avant_funding
+        gagnants_avant_funding += avant_funding > 0
+        if financement is None:
+            funding_non_mesure += 1
+        else:
+            _, funding_signe, net_final = financement
+            funding_partiel += funding_signe
+            net_final_partiel += net_final
+            gagnants_final_partiel += net_final > 0
         for cle in COUTS:
             couts[cle] += montants[cle]
-        gagnants += montants["net_pnl_usd"] > 0
         sorties[str(trade.get(cle_sortie))] += 1
         coin = par_coin.setdefault(str(trade.get("coin")), {"coin": str(trade.get("coin")), "trades": 0, "brut_usd": 0.0,
-                                                           "couts_usd": 0.0, "net_usd": 0.0})
+                                                           "couts_usd": 0.0, "net_avant_funding_usd": 0.0,
+                                                           "funding_pnl_usd_partiel": 0.0, "net_final_partiel_usd": 0.0,
+                                                           "funding_non_mesure": 0})
         coin["trades"] += 1
         coin["brut_usd"] += montants["gross_pnl_usd"]
         coin["couts_usd"] += cout_du_trade
-        coin["net_usd"] += montants["net_pnl_usd"]
+        coin["net_avant_funding_usd"] += avant_funding
+        if financement is None:
+            coin["funding_non_mesure"] += 1
+        else:
+            coin["funding_pnl_usd_partiel"] += financement[1]
+            coin["net_final_partiel_usd"] += financement[2]
         sortie_ms = trade.get("exit_ts_ms")
         if type(sortie_ms) is int:
-            jour = par_jour.setdefault(sortie_ms // JOUR_MS, [0, 0.0])
+            jour = par_jour.setdefault(sortie_ms // JOUR_MS, [0, 0.0, 0.0, 0.0, 0])
             jour[0] += 1
-            jour[1] += montants["net_pnl_usd"]
+            jour[1] += avant_funding
+            if financement is None:
+                jour[4] += 1
+            else:
+                jour[2] += financement[1]
+                jour[3] += financement[2]
     couts_total = sum(couts.values())
+    financement_complet = illisibles == 0 and funding_non_mesure == 0
+    net_final = net_final_partiel if financement_complet else None
+    for coin in par_coin.values():
+        complet = coin["funding_non_mesure"] == 0 and illisibles == 0
+        coin["net_usd"] = coin["net_final_partiel_usd"] if complet else None
+        coin["funding_pnl_usd"] = coin["funding_pnl_usd_partiel"] if complet else None
+        coin["net_avant_funding_complet_usd"] = coin["net_avant_funding_usd"] if illisibles == 0 else None
+    par_jour_usd = []
+    for jour, (compte, avant, funding, final, incomplets) in sorted(par_jour.items()):
+        complet = incomplets == 0 and illisibles == 0
+        par_jour_usd.append({
+            "jour_utc": dt.datetime.fromtimestamp(jour * 86_400, dt.timezone.utc).strftime("%Y-%m-%d"),
+            "trades": compte,
+            "net_avant_funding_usd": avant if illisibles == 0 else None,
+            "funding_pnl_usd": funding if complet else None,
+            "net_usd": final if complet else None,
+            "funding_non_mesure": incomplets,
+        })
     return {
-        "trades": len(trades), "illisibles": illisibles, "gagnants": int(gagnants),
+        "trades": len(trades), "illisibles": illisibles,
+        "funding_non_mesure": funding_non_mesure,
+        "financement_reconcilie": financement_complet,
+        "gagnants": int(gagnants_final_partiel) if financement_complet else None,
+        "gagnants_avant_funding": int(gagnants_avant_funding) if illisibles == 0 else None,
         "notionnel_total_usd": notionnel,
         "notionnel_moyen_usd": notionnel / (len(trades) - illisibles) if len(trades) > illisibles else None,
-        "brut_usd": brut, "couts_usd": couts, "couts_total_usd": couts_total, "net_usd": net,
-        "brut_bps": _bps(brut, notionnel), "couts_bps": _bps(couts_total, notionnel), "net_bps": _bps(net, notionnel),
+        "brut_usd": brut, "couts_usd": couts, "couts_total_usd": couts_total,
+        "net_avant_funding_usd": net_avant_funding if illisibles == 0 else None,
+        "net_avant_funding_partiel_usd": net_avant_funding,
+        "funding_pnl_usd": funding_partiel if financement_complet else None,
+        "funding_pnl_usd_partiel": funding_partiel,
+        "net_apres_funding_usd": net_final, "net_usd": net_final,
+        "net_apres_funding_partiel_usd": net_final_partiel,
+        "brut_bps": _bps(brut, notionnel), "couts_bps": _bps(couts_total, notionnel),
+        "net_avant_funding_bps": _bps(net_avant_funding, notionnel) if illisibles == 0 else None,
+        "net_bps": _bps(net_final, notionnel) if net_final is not None else None,
         "sorties": dict(sorties),
-        "par_coin": sorted(par_coin.values(), key=lambda c: -abs(c["net_usd"]))[:int(coins_max)],
-        "par_jour_usd": [{"jour_utc": dt.datetime.fromtimestamp(jour * 86_400, dt.timezone.utc).strftime("%Y-%m-%d"),
-                          "trades": compte, "net_usd": montant} for jour, (compte, montant) in sorted(par_jour.items())],
+        "par_coin": sorted(
+            par_coin.values(),
+            key=lambda c: (c["net_usd"] is None, -abs(c["net_usd"]) if c["net_usd"] is not None else 0.0,
+                           c["coin"]),
+        )[:int(coins_max)],
+        "par_jour_usd": par_jour_usd,
     }
 
 
@@ -108,21 +177,40 @@ def ecart_avec_le_verdict(trades: Sequence[Mapping[str, Any]], publie: Mapping[s
     Sans ce controle, on decomposerait un AUTRE calcul que celui qui a ete juge (moteur modifie entre-temps,
     corpus different) en croyant expliquer le verdict.
     """
-    if len(trades) != int(publie.get("trades") or 0):
+    trades_publies = publie.get("trades")
+    if type(trades_publies) is not int or trades_publies < 0:
+        return "nombre de trades publie absent ou invalide"
+    if len(trades) != trades_publies:
         return f"trades : {len(trades)} rejoues pour {publie.get('trades')} publies"
-    net = sum(float(t.get("net_after_funding_usd", t.get("net_pnl_usd")) or 0.0) for t in trades)
-    attendu = _nombre(publie.get("net")) or 0.0
+    nets_finaux = []
+    for numero, trade in enumerate(trades, 1):
+        resultat = _resultat_apres_funding(trade)
+        if resultat is None:
+            return f"funding non mesure ou non reconcilie pour le trade {numero}"
+        nets_finaux.append(resultat[2])
+    net = sum(nets_finaux)
+    attendu = _nombre(publie.get("net"))
+    if attendu is None:
+        return "net final publie absent ou invalide"
     if abs(net - attendu) > tolerance_usd:
         return f"net : {net:.6f} USD rejoue pour {attendu:.6f} USD publie"
     return None
 
 
 def lecture(suivi: Mapping[str, Any], inverse: Mapping[str, Any]) -> str:
-    """Dit, sans seuil, dans lequel des quatre cas on est. Une etiquette de lecture, pas un verdict."""
+    """Classe la décomposition sans seuil ; une mesure de funding incomplète interdit tout signe final."""
     if not suivi.get("trades"):
         return "AUCUN_TRADE"
+    if suivi.get("net_usd") is None:
+        return "FUNDING_NON_MESURE"
+    net_avant = suivi.get("net_avant_funding_usd")
+    net_final = suivi.get("net_usd")
+    if net_avant is not None and ((net_avant > 0 >= net_final) or (net_avant <= 0 < net_final)):
+        return "FUNDING_INVERSE_LE_SENS_NET"
     if suivi["net_usd"] > 0:
         return "SENS_SUIVI_POSITIF_APRES_COUTS"
+    if inverse.get("trades") and inverse.get("net_usd") is None:
+        return "SENS_INVERSE_NON_MESURABLE_APRES_FUNDING"
     if inverse.get("trades") and inverse["net_usd"] > 0:
         return "SENS_INVERSE_POSITIF_APRES_COUTS"
     return "BRUT_POSITIF_MANGE_PAR_LES_COUTS" if suivi["brut_usd"] > 0 else "BRUT_NEGATIF_MAIS_SOUS_LES_COUTS"
@@ -175,10 +263,17 @@ def _montrer(etape: Mapping[str, Any]) -> None:
             print(f"      {nom:<8}: aucun trade decomposable")
             continue
         c = d["couts_usd"]
+        net_avant = (f"{d['net_avant_funding_usd']:+.2f} USD"
+                     if d.get("net_avant_funding_usd") is not None else "n/d (décomposition incomplète)")
+        funding = (f"{d['funding_pnl_usd']:+.2f} USD"
+                   if d.get("funding_pnl_usd") is not None else "n/d (règlement absent/incohérent)")
+        net_final = (f"{d['net_usd']:+.2f} USD ({d['net_bps']:+.1f} pb)"
+                     if d.get("net_usd") is not None else "n/d (funding non réconcilié)")
         print(f"      {nom:<8}: {d['trades']} trades ({d['gagnants']} gagnants), notionnel moyen {d['notionnel_moyen_usd']:.0f} USD | "
               f"brut {d['brut_usd']:+.2f} USD ({d['brut_bps']:+.1f} pb) | couts {d['couts_total_usd']:.2f} USD ({d['couts_bps']:.1f} pb : "
               f"frais {c['fees_usd']:.2f}, ecart {c['spread_cost_usd']:.2f}, glissement {c['slippage_cost_usd']:.2f}, "
-              f"latence {c['latency_cost_usd']:.2f}) | net {d['net_usd']:+.2f} USD ({d['net_bps']:+.1f} pb)")
+              f"latence {c['latency_cost_usd']:.2f}) | net avant funding {net_avant} | "
+              f"funding signé {funding} | net final {net_final}")
         print(f"                sorties : {d['sorties']}")
     print(f"      lecture : {etape['lecture']}")
 

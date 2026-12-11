@@ -148,6 +148,105 @@ def suivre(root: Path, *, ecrire: bool) -> dict:
     return sortie
 
 
+#: Version EXECUTABLE a 100 USD, pre-enregistree le 10/12/2026 a 12:10 (docs/audit/AVANCEMENT_OBJECTIF.md) AVANT toute
+#: mesure de cette version (jamais mesuree, ni sur l'historique ni apres le gel). Meme regle que la cellule gelee, mais
+#: 5 longs + 5 courts de 10 USD a poids egaux au lieu du portefeuille d'inference a ~48 lignes, dont aucune n'atteint
+#: l'ordre minimal de 10 USD a 100 USD. Fenetre principale : barres STRICTEMENT posterieures a la derniere barre au
+#: coffre a l'instant de l'enregistrement (124773 = 8/12/2026 12:00 UTC), que personne n'a vues.
+GEL_100 = "ECHELLE_4H_100USD_GEL.json"
+SUIVI_100 = "SUIVI_ECHELLE_4H_100USD.json"
+BARRE_DEBUT_100 = 124_773
+TIRAGES_100 = 10_000
+JOURS_VERDICT_100, JOURS_REJET_MOYENNE_100 = 30, 90
+
+
+def geler_100(root: Path, *, barre_debut: int = BARRE_DEBUT_100) -> dict:
+    """Ecrit UNE fois la regle de la version a 100 USD, recopiee de la cellule gelee ; un second gel est refuse."""
+    chemin = root / T.RAPPORTS / GEL_100
+    if chemin.exists():
+        raise SystemExit("la version 100 USD est deja gelee : son gel ne se reecrit jamais")
+    parent_path = root / T.RAPPORTS / "ECHELLE_4H_GEL.json"
+    if not parent_path.is_file():
+        raise SystemExit("aucune cellule candidate gelee : pas de version 100 USD sans elle")
+    parent = json.loads(parent_path.read_text(encoding="utf-8"))
+    c = parent["cellule"]
+    gel = {"gele_a": time.time(), "barre_debut": int(barre_debut), "barre_gel_parent": int(parent["barre_gel"]),
+           "regle": {"nom": "volume_surprise_4h_100usd", "signal": c["signal"], "sens": int(c["sens"]),
+                     "rebalancement": int(c["rebalancement"]), "large": False, "par_jambe": PROTOCOLE.par_jambe,
+                     "poids_par_ligne": 0.5 / PROTOCOLE.par_jambe, "capital_usd": 100.0},
+           "verdict": (f"IC 95 % bootstrap par blocs d'un jour ({TIRAGES_100} tirages) sur la fenetre neuve : PROMISING si "
+                       f">= {JOURS_VERDICT_100} jours et borne basse > 0 ; REJECTED si >= {JOURS_VERDICT_100} jours et "
+                       f"borne haute < 0, ou si >= {JOURS_REJET_MOYENNE_100} jours et moyenne <= 0 ; sinon MORE_DATA"),
+           "pre_enregistrement": "docs/audit/AVANCEMENT_OBJECTIF.md, 10/12/2026 12:10",
+           "limites": "arrondi des tailles non modelise (szDecimals absents) ; poids constants entre deux rotations",
+           "note": "ecrit une seule fois ; jamais modifie", "paper_read_only": True, "real_execution": False}
+    T._ecrire(chemin, gel)
+    return gel
+
+
+def verdict_100(resume: dict) -> str:
+    """La regle ecrite d'avance. ``resume`` = sortie de ``F.resumer`` sur des barres (``n_jours`` y compte des barres)."""
+    jours = int(resume.get("n_jours", 0)) / PAR_JOUR
+    ic, moyenne = resume.get("ic95"), resume.get("moyenne_bps")
+    if jours >= JOURS_VERDICT_100 and ic is not None:
+        if ic[0] > 0:
+            return "PROMISING"
+        if ic[1] < 0:
+            return "REJECTED"
+    if jours >= JOURS_REJET_MOYENNE_100 and moyenne is not None and moyenne <= 0:
+        return "REJECTED"
+    return "MORE_DATA"
+
+
+def suivre_100(root: Path, *, ecrire: bool) -> dict:
+    """Suivi PAPER de la version a 100 USD. La fenetre neuve (apres ``barre_debut``) porte seule le verdict ; la fenetre
+    entre le gel de la cellule et ``barre_debut`` est donnee a part : elle a deja ete vue a travers la version large."""
+    if not (root / T.RAPPORTS / "ECHELLE_4H_GEL.json").is_file():
+        raise SystemExit("aucune cellule candidate gelee : pas de version 100 USD sans elle")
+    chemin = root / T.RAPPORTS / GEL_100
+    if not chemin.is_file():
+        if not ecrire:
+            return {"gel": "ABSENT"}
+        geler_100(root)
+    gel = json.loads(chemin.read_text(encoding="utf-8"))
+    r = gel["regle"]
+    gel_v8 = json.loads((root / T.RAPPORTS / "PROTOCOLE_GELE_V8.json").read_text(encoding="utf-8"))
+    panel = F.construire_panel(bougies_4h(root), T.funding(root), protocole=PROTOCOLE, pas_ms=PAS_MS)
+    eligible, rendements = F.univers(panel, PROTOCOLE), F.rendements(panel)
+    score, couts = signaux_4h(panel)[r["signal"]], T.cout_par_coin(gel_v8, panel.coins, PROTOCOLE)
+    net = F.simuler(panel, rendements, eligible, score, sens=r["sens"], rebalancement=r["rebalancement"],
+                    protocole=dataclasses.replace(PROTOCOLE, par_jambe=int(r["par_jambe"])), cout_par_coin=couts,
+                    large=False)["net"]
+    net_large = F.simuler(panel, rendements, eligible, score, sens=r["sens"], rebalancement=r["rebalancement"],
+                          protocole=PROTOCOLE, cout_par_coin=couts, large=True)["net"]
+    config = dataclasses.replace(PROTOCOLE, bloc_bootstrap_jours=PAR_JOUR, tirages=TIRAGES_100)   # blocs d'un jour
+
+    def lire(serie: np.ndarray, debut: int, fin: int) -> dict:
+        dedans = (panel.jours > debut) & (panel.jours <= fin)
+        x = serie[dedans & np.isfinite(serie)] * 1e4                       # pb par barre
+        e = F.resumer(x, config)
+        e.update({"barres_possibles": int(dedans.sum()), "barres_mesurees": int(x.size), "jours": round(x.size / PAR_JOUR, 1),
+                  "bloc_barres": PAR_JOUR, "tirages": TIRAGES_100})
+        if x.size:
+            e.update({"net_bps_par_jour": round(float(x.mean() * PAR_JOUR), 2), "cumul_pct": round(float(x.sum() / 100), 3)})
+        if "ic95" in e:
+            e["ic95_bps_par_jour"] = [round(float(b * PAR_JOUR), 2) for b in e["ic95"]]
+        return e
+
+    fin = int(panel.jours.max())
+    neuve = lire(net, int(gel["barre_debut"]), fin)
+    vue = {**lire(net, int(gel["barre_gel_parent"]), int(gel["barre_debut"])), "non_independante": True,
+           "pourquoi": "fenetre deja vue a travers la version large avant l'enregistrement de cette version"}
+    sortie = {"regle": r, "fenetre_neuve": neuve, "fenetre_deja_vue": vue,
+              "large_meme_fenetre_neuve": lire(net_large, int(gel["barre_debut"]), fin),
+              "verdict": verdict_100(neuve), "regle_du_verdict": gel["verdict"],
+              "debut_fenetre_neuve": T._jour(int(gel["barre_debut"]) // PAR_JOUR), "derniere_barre": T._jour(fin // PAR_JOUR),
+              "calcule_a": time.time(), "paper_read_only": True, "real_execution": False}
+    if ecrire:
+        T._ecrire(root / T.RAPPORTS / SUIVI_100, sortie)
+    return sortie
+
+
 def oos(root: Path) -> dict:
     """Le regard UNIQUE sur les donnees jamais lues, pour la seule cellule candidate gelee. Irreversible : il est
     journalise AVANT la lecture et un second regard est refuse. Fenetre : toutes les barres posterieures au verrou
@@ -202,7 +301,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sans-ecriture", action="store_true")
     ap.add_argument("--suivi", action="store_true", help="suivi PAPER de la cellule candidate apres son gel")
     ap.add_argument("--oos", action="store_true", help="le regard UNIQUE et irreversible sur les donnees jamais lues")
+    ap.add_argument("--suivi-100", action="store_true",
+                    help="suivi PAPER de la version executable a 100 USD (5 + 5 lignes de 10 USD), geler une fois")
     a = ap.parse_args(argv)
+    if a.suivi_100:
+        print(json.dumps(suivre_100(Path(a.root), ecrire=not a.sans_ecriture), ensure_ascii=False))
+        return 0
     if a.oos:
         print(json.dumps(oos(Path(a.root)), ensure_ascii=False, indent=1))
         return 0

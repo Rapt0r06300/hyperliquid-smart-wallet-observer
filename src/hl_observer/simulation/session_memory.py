@@ -15,8 +15,17 @@ from typing import Any
 
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 from hl_observer.instrument_identity import preserve_native_instrument_symbol
+from hl_observer.simulation.paper_episode_stats import closed_paper_episodes
 
 EXIT_ACTION_MARKERS = ("CLOSE", "REDUCE", "STOP", "TAKE_PROFIT", "TRAILING")
+_DELTA_ACCOUNTING_FIELDS = (
+    "status", "coin", "leader_side", "side", "bot_replay_action", "paper_action_type",
+    "exit_method", "matched_position_key", "paper_position_instance_id",
+    "paper_cash_delta_usdc", "close_delta_pnl_usdc", "estimated_net_pnl_usdc",
+    "round_trip_net_pnl_usdc", "entry_cost_carried_usdc", "gross_pnl_usdc",
+    "fee_cost_usdc", "funding_cost_usdc", "pnl_strict", "size_before",
+    "size_after", "size_closed", "bot_position_size_after",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,9 +95,46 @@ def _event_side(row: dict[str, Any]) -> str:
     return str(row.get("leader_side") or row.get("side") or "").upper()
 
 
+def _accounting_signature(row: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(row.get(field) for field in _DELTA_ACCOUNTING_FIELDS)
+
+
 def _is_exit_event(row: dict[str, Any]) -> bool:
-    action = str(row.get("bot_replay_action") or row.get("paper_action_type") or row.get("exit_method") or "").upper()
+    action = str(row.get("paper_action_type") or row.get("bot_replay_action") or row.get("exit_method") or "").upper()
     return any(marker in action for marker in EXIT_ACTION_MARKERS)
+
+
+def _is_entry_event(row: dict[str, Any]) -> bool:
+    action = str(row.get("paper_action_type") or row.get("bot_replay_action") or "").upper()
+    return any(marker in action for marker in ("OPEN", "ENTRY", "INCREASE", "ADD"))
+
+
+def _paper_cash_delta(row: dict[str, Any], *, is_exit: bool) -> float | None:
+    """Return a proven cash movement; round-trip PnL is not itself exit cash."""
+
+    if row.get("pnl_strict") is not True:
+        return None
+    for field in ("paper_cash_delta_usdc", "close_delta_pnl_usdc"):
+        if field in row:
+            value = _measurable_pnl(row.get(field))
+            if value is not None:
+                return value
+            if row.get(field) is None:
+                continue
+            return None
+    if not is_exit:
+        return _measurable_pnl(row.get("estimated_net_pnl_usdc"))
+
+    round_trip = _measurable_pnl(row.get("round_trip_net_pnl_usdc"))
+    entry_cost = _measurable_pnl(row.get("entry_cost_carried_usdc"))
+    if round_trip is not None and entry_cost is not None:
+        return round_trip + entry_cost
+    gross = _measurable_pnl(row.get("gross_pnl_usdc"))
+    exit_fee = _measurable_pnl(row.get("fee_cost_usdc"))
+    funding = _measurable_pnl(row.get("funding_cost_usdc"))
+    if gross is not None and exit_fee is not None and funding is not None:
+        return gross - exit_fee - funding
+    return None
 
 
 def _outcome_streaks(values: list[float | None]) -> tuple[int, int]:
@@ -118,39 +164,78 @@ def coin_side_session_stats(
 
     coin_native = preserve_native_instrument_symbol(coin)
     side_upper = str(side or "").upper()
-    session_pnl = 0.0
-    exit_pnls: list[float | None] = []
+    session_cash_pnl = 0.0
+    exit_cash_pnl = 0.0
     unmeasurable_exit_count = 0
+    unique_local_events: list[dict[str, Any]] = []
+    first_by_delta_key: dict[str, dict[str, Any]] = {}
+    conflicting_delta_keys: set[str] = set()
+    conflict_rows: dict[str, list[dict[str, Any]]] = {}
     for row in events:
         if not isinstance(row, dict) or not _is_local_replay(row):
             continue
+        delta_key = str(row.get("delta_key") or "")
+        if delta_key:
+            previous = first_by_delta_key.get(delta_key)
+            if previous is not None:
+                if _accounting_signature(previous) != _accounting_signature(row):
+                    conflicting_delta_keys.add(delta_key)
+                    conflict_rows.setdefault(delta_key, [previous]).append(row)
+                continue
+            first_by_delta_key[delta_key] = row
+        unique_local_events.append(row)
+
+    duplicate_conflict_for_pair = False
+    for variants in conflict_rows.values():
+        if not any(
+            _event_coin(row) == coin_native and _event_side(row) == side_upper
+            for row in variants
+        ):
+            continue
+        duplicate_conflict_for_pair = True
+        if any(_is_exit_event(row) for row in variants):
+            unmeasurable_exit_count += 1
+
+    cash_accounting_complete = not duplicate_conflict_for_pair
+    filtered_events: list[dict[str, Any]] = []
+    for row in unique_local_events:
+        delta_key = str(row.get("delta_key") or "")
+        if delta_key and delta_key in conflicting_delta_keys:
+            continue
         if _event_coin(row) != coin_native or _event_side(row) != side_upper:
             continue
-        if _is_exit_event(row):
-            pnl = _measurable_pnl(row.get("estimated_net_pnl_usdc"))
-            exit_pnls.append(pnl)
-            if pnl is None:
+        filtered_events.append(row)
+        is_exit = _is_exit_event(row)
+        if not is_exit and not _is_entry_event(row):
+            continue
+        cash_delta = _paper_cash_delta(row, is_exit=is_exit)
+        if cash_delta is None:
+            cash_accounting_complete = False
+            if is_exit:
                 unmeasurable_exit_count += 1
-            else:
-                session_pnl += pnl
-        else:
-            # Entry/mark events can legitimately omit realized PnL. Preserve
-            # existing accounting for measurable values while never treating
-            # an unknown exit as a neutral result.
-            session_pnl += _as_float(row.get("estimated_net_pnl_usdc"), 0.0)
-    losses = sum(1 for value in exit_pnls if value is not None and value < 0)
-    wins = sum(1 for value in exit_pnls if value is not None and value > 0)
-    loss_streak, win_streak = _outcome_streaks(exit_pnls)
+            continue
+        session_cash_pnl += cash_delta
+        if is_exit:
+            exit_cash_pnl += cash_delta
+
+    # A strict cash movement can be known even when legacy rows lack enough
+    # identity to classify an episode. Keep that movement in session PnL, but
+    # omit it from episode streaks instead of mislabeling the cash PnL unknown.
+    episodes = closed_paper_episodes(filtered_events)
+    episode_pnls = [episode.net_pnl_usdc for episode in episodes]
+    losses = sum(1 for value in episode_pnls if value < 0)
+    wins = sum(1 for value in episode_pnls if value > 0)
+    loss_streak, win_streak = _outcome_streaks(episode_pnls)
     return SessionMemoryStats(
         coin=coin_native,
         side=side_upper,
-        session_pnl_usdc=(None if unmeasurable_exit_count else round(session_pnl, 6)),
+        session_pnl_usdc=(None if not cash_accounting_complete else round(session_cash_pnl, 6)),
         realized_exit_pnl_usdc=(
             None
-            if unmeasurable_exit_count
-            else round(sum(value for value in exit_pnls if value is not None), 6)
+            if not cash_accounting_complete
+            else round(exit_cash_pnl, 6)
         ),
-        exit_count=len(exit_pnls),
+        exit_count=len(episodes) + unmeasurable_exit_count,
         unmeasurable_exit_count=unmeasurable_exit_count,
         loss_count=losses,
         win_count=wins,
@@ -186,6 +271,16 @@ def evaluate_coin_side_session_memory(
         return SessionMemoryDecision(
             allow_entry=False,
             reason="COIN_SIDE_UNMEASURABLE_EXIT_PNL_FAIL_CLOSED",
+            stats=stats,
+            required_edge_bps=float(min_edge_required_bps or 0.0),
+            strong_recovery=False,
+            min_consensus=int(min_consensus_after_loss or 0),
+            min_liquidity=float(min_liquidity_after_loss or 0.0),
+        )
+    if stats.session_pnl_usdc is None:
+        return SessionMemoryDecision(
+            allow_entry=False,
+            reason="COIN_SIDE_UNMEASURABLE_CASH_FLOW_FAIL_CLOSED",
             stats=stats,
             required_edge_bps=float(min_edge_required_bps or 0.0),
             strong_recovery=False,

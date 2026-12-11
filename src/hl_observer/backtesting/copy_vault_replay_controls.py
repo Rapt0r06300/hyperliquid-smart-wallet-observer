@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import hashlib
+import json
 import math
 from typing import Any
 
@@ -347,17 +349,57 @@ def future_book_access_receipt(
     )
 
 
-def engine_parity_receipt(*, fast_engine_hash: Any, precise_engine_hash: Any, input_hash: Any) -> dict[str, Any]:
-    """A fast replay is admissible only when it is equivalent on frozen input."""
+def engine_parity_receipt(
+    *,
+    fast_engine_hash: Any,
+    precise_engine_hash: Any,
+    input_hash: Any,
+    fast_input_hash: Any = None,
+    precise_input_hash: Any = None,
+    scenario_hash: Any = None,
+    fast_output: Any = None,
+    precise_output: Any = None,
+) -> dict[str, Any]:
+    """Compare canonical outputs from two engines on the same hashed scenario."""
 
-    identities = (fast_engine_hash, precise_engine_hash, input_hash)
-    valid = all(isinstance(value, str) and bool(value.strip()) for value in identities)
+    def valid_sha256(value: Any) -> bool:
+        return (
+            isinstance(value, str)
+            and len(value) == 64
+            and all(char in "0123456789abcdefABCDEF" for char in value)
+        )
+
+    def output_digest(value: Any) -> str | None:
+        try:
+            encoded = json.dumps(
+                value, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return hashlib.sha256(encoded).hexdigest()
+
+    fast_digest = output_digest(fast_output)
+    precise_digest = output_digest(precise_output)
+    identities = (
+        fast_engine_hash, precise_engine_hash, input_hash,
+        fast_input_hash, precise_input_hash, scenario_hash,
+    )
+    valid = all(valid_sha256(value) for value in identities) and fast_digest is not None and precise_digest is not None
     if valid:
-        valid = fast_engine_hash.strip() == precise_engine_hash.strip()
+        valid = (
+            fast_input_hash.lower() == precise_input_hash.lower() == input_hash.lower()
+            and fast_digest == precise_digest
+        )
     return _base(
         "PROVEN" if valid else "REJECTED",
         verdict="FAST_PRECISE_PARITY" if valid else "FAST_PRECISE_MISMATCH",
-        input_hash=input_hash.strip() if valid else None,
+        input_hash=input_hash.lower() if valid else None,
+        scenario_hash=scenario_hash.lower() if valid else None,
+        fast_engine_hash=fast_engine_hash.lower() if valid else None,
+        precise_engine_hash=precise_engine_hash.lower() if valid else None,
+        fast_output_sha256=fast_digest if valid else None,
+        precise_output_sha256=precise_digest if valid else None,
     )
 
 

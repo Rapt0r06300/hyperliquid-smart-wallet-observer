@@ -12,6 +12,26 @@ from hl_observer.backtesting.copy_vault_vnext_train import (
 def _row(
     *, ts: int, vault: str, coin: str = "ETH", segment: str = "train", net: float = 1.0
 ) -> dict:
+    entry_ts, exit_ts = ts + 1, ts + 2
+    refs = [
+        {
+            "role": role,
+            "dataset_id": f"safe-{role.lower()}",
+            "shard_sha256": "a" * 64,
+            "raw_frame_sha256": "b" * 64,
+            "source_catalog_sha256": "c" * 64,
+            "quality": "SAFE",
+            "manifest_verified": True,
+            "replay_compatible": True,
+            "exchange_ts_ms": receive_ts - 1,
+            "received_at_ms": receive_ts,
+        }
+        for role, receive_ts in (
+            ("REFERENCE", ts),
+            ("ENTRY", entry_ts),
+            ("EXIT", exit_ts),
+        )
+    ]
     return {
         "trade_id": f"{segment}-{vault}-{coin}-{ts}",
         "vault": vault,
@@ -22,8 +42,11 @@ def _row(
         "regime_id": "trend" if (ts // 86_400_000) % 2 == 0 else "range",
         "liquidatable_net": True,
         "public_entity_id": f"entity-{vault.lower()}",
-        "entry_price": 2_000.0,
-        "exit_price": 2_001.0,
+        "entry_ts_ms": entry_ts,
+        "exit_ts_ms": exit_ts,
+        "entry_price": 100.0,
+        "exit_price": 100.0 + net,
+        "quantity": 1.0,
         "notional_usd": 100.0,
         "entry_capacity_usd": 1_000.0,
         "exit_capacity_usd": 1_000.0,
@@ -37,6 +60,8 @@ def _row(
         "slippage_cost_usd": 0.0,
         "latency_cost_usd": 0.0,
         "net_pnl_usd": net,
+        "execution_book_safe_evidence_status": "SAFE_CAUSAL_COMPLETE",
+        "execution_book_evidence_refs": refs,
     }
 
 
@@ -70,6 +95,46 @@ def test_vnext_train_rows_refuse_timestamp_direction_and_numeric_bool_coercion()
         row = dict(base)
         row[field] = value
         assert _train_rows({"trades": [row]}) == []
+
+
+def test_vnext_train_requires_causal_entry_exit_times_and_book_receipts() -> None:
+    valid = _row(ts=1_000, vault="0xa")
+    assert len(_train_rows({"trades": [valid]})) == 1
+
+    missing_entry = dict(valid)
+    missing_entry.pop("entry_ts_ms")
+    reversed_legs = {**valid, "entry_ts_ms": 1_100, "exit_ts_ms": 1_050}
+    missing_exit_book = {
+        **valid,
+        "execution_book_evidence_refs": [
+            row for row in valid["execution_book_evidence_refs"] if row["role"] != "EXIT"
+        ],
+    }
+    assert _train_rows({"trades": [missing_entry]}) == []
+    assert _train_rows({"trades": [reversed_legs]}) == []
+    assert _train_rows({"trades": [missing_exit_book]}) == []
+
+
+def test_vnext_reconstructs_gross_pnl_from_both_prices_quantity_and_direction() -> None:
+    row = _row(ts=1_000, vault="0xa", net=-10.0)
+    assert len(_train_rows({"trades": [row]})) == 1
+    forged = {**row, "gross_pnl_usd": 5.0, "net_pnl_usd": 5.0}
+    assert _train_rows({"trades": [forged]}) == []
+
+    short = {
+        **_row(ts=2_000, vault="0xb", net=10.0),
+        "direction": -1,
+        "exit_price": 90.0,
+    }
+    assert len(_train_rows({"trades": [short]})) == 1
+
+
+def test_vnext_conflicting_metaorder_results_are_excluded_independent_of_row_order() -> None:
+    positive = {**_row(ts=1_000, vault="0xa", net=5.0), "trade_id": "a", "metaorder_id": "same"}
+    negative = {**_row(ts=1_000, vault="0xa", net=-10.0), "trade_id": "b", "metaorder_id": "same"}
+    assert _train_rows({"trades": [positive, negative]}) == []
+    assert _train_rows({"trades": [negative, positive]}) == []
+    assert len(_train_rows({"trades": [positive, dict(positive)]})) == 1
 
 
 def test_vnext_consensus_rejette_parametres_et_lignes_ambigus() -> None:

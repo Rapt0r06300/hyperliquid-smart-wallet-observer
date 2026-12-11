@@ -6,7 +6,7 @@ Calcul pur : aucun réseau, aucun ordre. Voir ``copy_vault_copiability`` (façad
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -366,20 +366,41 @@ def build_funding_rates(
     la grille on retient le dernier taux observé avant lui, s'il date de moins de ``stale_ms``
     (le taux bouge lentement ; au-delà de deux heures on ne le suppose plus). Un coin ou une
     période sans observation reste inconnu : le funding n'est jamais mis à zéro par défaut.
+
+    9/12/2026 (soir) : 16 octets par observation (instants et taux dans deux tableaux compacts) au lieu d'un tuple
+    Python (~150 octets mesurés). Dans la fenêtre du panneau, un seul lot externe apporte des dizaines de millions
+    d'observations : la réplication papier a été coupée par la garde mémoire. Un coin absent du panneau n'est plus
+    gardé du tout (il était ignoré à la fin). Même ordre que l'ancien tri des couples ``(instant, taux)`` (tri stable
+    sur l'instant puis le taux), donc les MÊMES taux au bit près (test d'équivalence avec l'ancien calcul).
     """
 
-    per_coin: dict[str, list[tuple[int, float]]] = {}
+    per_coin: dict[str, tuple[list, list, list, list]] = {}      # tampons (instants, taux) puis morceaux numpy
+    hors_panneau: set[str] = set()
     for coin, ts, rate in observations:
         value = _to_float(rate)
         if coin and type(ts) is int and ts > 0 and math.isfinite(value):
-            per_coin.setdefault(str(coin), []).append((ts, value))
+            cle = str(coin)
+            serie = per_coin.get(cle)
+            if serie is None:
+                if cle in hors_panneau:
+                    continue
+                if panel.column(cle) is None:
+                    hors_panneau.add(cle)
+                    continue
+                serie = per_coin[cle] = ([], [], [], [])
+            serie[0].append(ts)
+            serie[1].append(value)
+            if len(serie[0]) >= _TAMPON_FUNDING:
+                _vider_tampon_funding(serie)
     rates: dict[str, np.ndarray] = {}
-    for coin, rows in per_coin.items():
-        if panel.column(coin) is None:
-            continue
-        rows.sort()
-        times = np.array([r[0] for r in rows], dtype=np.int64)
-        values = np.array([r[1] for r in rows], dtype=np.float64)
+    for coin, serie in per_coin.items():
+        _vider_tampon_funding(serie)
+        brut_t, brut_v = np.concatenate(serie[2]), np.concatenate(serie[3])
+        serie[2].clear()
+        serie[3].clear()
+        ordre = np.lexsort((brut_v, brut_t))
+        times, values = brut_t[ordre], brut_v[ordre]
+        del ordre, brut_t, brut_v
         idx = np.searchsorted(times, panel.ts, side="right") - 1
         known = idx >= 0
         idx = np.clip(idx, 0, len(times) - 1)
@@ -388,6 +409,52 @@ def build_funding_rates(
         rates[coin] = aligned
     return rates
 
+
+
+_TAMPON_FUNDING = 4096
+
+
+def _vider_tampon_funding(serie: tuple[list, list, list, list]) -> None:
+    """Range le tampon Python d'un coin dans deux morceaux numpy compacts (int64, float64), valeurs exactes."""
+    if serie[0]:
+        serie[2].append(np.array(serie[0], dtype=np.int64))
+        serie[3].append(np.array(serie[1], dtype=np.float64))
+        serie[0].clear()
+        serie[1].clear()
+
+
+def fenetre_utile_du_funding(panel: PricePanel, *, stale_ms: int = 7_200_000) -> tuple[int, int] | None:
+    """Instants d'observation qui peuvent compter pour ``build_funding_rates(..., panel, stale_ms=stale_ms)``.
+
+    9/12/2026 : une observation après la fin du panneau n'est jamais « le dernier taux avant » un instant du panneau ;
+    une observation d'avant ``début - stale_ms`` n'est choisie que périmée (NaN), et rien ne la remplace si on l'ôte.
+    Bornes INCLUSES (une observation à ``début - stale_ms`` pile est encore fraîche au premier instant)."""
+    if len(panel.ts) == 0:
+        return None
+    return int(panel.ts[0]) - int(stale_ms), int(panel.ts[-1])
+
+
+def funding_utile(observations: Iterable[tuple[str, int, Any]],
+                  fenetre: tuple[int, int] | None) -> Iterator[tuple[str, int, Any]]:
+    """Sous-suite (même ordre, mêmes objets) qui donne EXACTEMENT les mêmes taux que toutes les observations.
+
+    9/12/2026 : deux lots externes asset_ctx (3,99 et 2,21 Go compressés, historiques depuis avril) demandaient ~75 Go
+    en tuples Python. Garde toute observation dont l'instant (entier) est dans ``fenetre`` ; hors fenêtre, seulement la
+    PREMIÈRE observation valide de chaque coin (elle ne fait que créer la clé du coin, remplie de NaN, comme avant) ;
+    rien d'autre. Sans fenêtre (panneau vide) : tout passe."""
+    if fenetre is None:
+        yield from observations
+        return
+    debut, fin = fenetre
+    vus_hors_fenetre: set[str] = set()
+    for observation in observations:
+        coin, ts, rate = observation
+        if type(ts) is int and debut <= ts <= fin:
+            yield observation
+        elif (coin and type(ts) is int and ts > 0 and math.isfinite(_to_float(rate))
+              and str(coin) not in vus_hors_fenetre):
+            vus_hors_fenetre.add(str(coin))
+            yield observation
 
 def alias_legacy_symbols(panel: PricePanel, native_coins: Iterable[str]) -> tuple[PricePanel, dict[str, str]]:
     """Répare les anciens rubans dont les symboles ont été mis en majuscules à l'écriture.

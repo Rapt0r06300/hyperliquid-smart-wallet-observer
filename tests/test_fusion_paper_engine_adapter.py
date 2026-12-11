@@ -11,6 +11,7 @@ Ces tests verifient donc les DEUX comportements :
     encore, pour pouvoir COMPARER. Il ne doit jamais redevenir le defaut.
 """
 from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote
+from hl_observer.edge.empirical_edge import EmpiricalEdge, REFUS_CALIBRATION_INVALIDE
 from hl_observer.paper_trading.execution_truth import ExecutionTruth
 from hl_observer.paper_trading.fusion_paper_engine_adapter import (
     run_copy_votes_through_paper_engine,
@@ -96,6 +97,55 @@ def test_official_copy_adapter_refuses_leverage_above_paper_contract(monkeypatch
     assert result.accepted_count == 0
     assert result.decisions == ()
     assert "PAPER_LEVERAGE_CONTRACT_VIOLATION" in result.refusal_reasons
+    assert result.paper_only is True
+    assert result.real_execution is False
+
+
+def test_copy_adapter_refuses_corrupt_empirical_edge_before_paper_consumption(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    _install_recorded_books(monkeypatch, {"HYPE": 100.0})
+    corrupt = EmpiricalEdge(
+        value_bps=float("nan"),
+        is_empirical=True,
+        source="OOS_TEST_MEASUREMENT",
+        sample_size=200,
+        horizon_ms=30_000,
+        measured_at="2026-12-10T00:00:00Z",
+    )
+    monkeypatch.setattr(
+        "hl_observer.edge.empirical_edge.edge_from_calibration",
+        lambda **_: corrupt,
+    )
+
+    result = run_copy_votes_through_paper_engine(
+        (
+            LeaderVote(wallet="0x1", coin="HYPE", side="LONG", score=2.0),
+            LeaderVote(wallet="0x2", coin="HYPE", side="LONG", score=1.0),
+        ),
+        market_price=100.0,
+        observed_at_ms=1_000,
+    )
+
+    assert result.accepted_count == 0
+    assert result.decisions == ()
+    assert result.refusal_reasons == (REFUS_CALIBRATION_INVALIDE,)
+    assert result.paper_only is True
+    assert result.real_execution is False
+
+
+def test_copy_adapter_never_turns_leader_closures_into_new_open_positions(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_REQUIRE_EMPIRICAL_EDGE", "0")
+    result = run_copy_votes_through_paper_engine(
+        (
+            LeaderVote(wallet="0x1", coin="HYPE", side="CLOSE_LONG", score=2.0),
+            LeaderVote(wallet="0x2", coin="HYPE", side="CLOSE_LONG", score=1.0),
+        ),
+        market_price=100.0,
+        observed_at_ms=1_000,
+    )
+
+    assert result.accepted_count == 0
+    assert result.decisions == ()
     assert result.paper_only is True
     assert result.real_execution is False
 

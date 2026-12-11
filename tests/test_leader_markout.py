@@ -1,6 +1,8 @@
 """C12/C13 — ne garder que les leaders qui PRÉDISENT (markout forward positif), jeter les contrariens."""
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from hl_observer.copy_wallet.leader_markout import (
@@ -57,3 +59,29 @@ def test_selection_met_les_predicteurs_devant():
 def test_c13_filtre_live():
     assert copier_ce_leader(_fills("SELL", 100.0, 99.0, 30)) is True     # vente gagnante -> copier
     assert copier_ce_leader(_fills("SELL", 100.0, 101.0, 30)) is False   # vente perdante -> ne pas copier
+
+
+@pytest.mark.parametrize("bad_price", [0.0, -1.0, float("nan"), float("inf"), -float("inf"), True, 10**400])
+def test_prix_invalides_ne_produisent_jamais_un_markout(bad_price):
+    assert markout_fill_bps("BUY", 100.0, bad_price) is None
+    assert markout_fill_bps("BUY", bad_price, 101.0) is None
+
+
+def test_une_cohorte_de_prix_futurs_non_finis_ne_peut_pas_etre_predictrice():
+    rows = _fills("BUY", 100.0, float("nan"), MIN_EVENEMENTS)
+    mean, count = markout_leader_bps(rows)
+
+    assert mean is None
+    assert count == 0
+    verdict = juger_leader("0xBAD", rows)
+    assert verdict.predit is False
+    assert verdict.n_evenements == 0
+    assert verdict.motif == "TROP_PEU_D_EVENEMENTS"
+
+
+@pytest.mark.parametrize("threshold", [float("nan"), float("inf"), -float("inf"), True, 10**400])
+def test_seuil_de_classement_invalide_ferme_le_filtre(threshold):
+    verdict = juger_leader("0xPRED", _fills("BUY", 100.0, 101.0, MIN_EVENEMENTS), min_markout_bps=threshold)
+
+    assert verdict.predit is False
+    assert verdict.motif == "SEUIL_INVALIDE"

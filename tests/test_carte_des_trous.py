@@ -174,3 +174,57 @@ def test_fragment_absent_ou_illisible_ne_devient_pas_une_carte_complete(tmp_path
     assert carte["fragments_absents_par_famille"] == {"micro_l2": 1}
     assert carte["fragments_illisibles_par_famille"] == {"book_l2": 1}
     assert carte["familles"]["bbo"]["fragments"] == 1
+
+
+def test_progression_inventaire_distingue_cache_lectures_et_fusion(tmp_path):
+    _coffre(tmp_path, {
+        'a.jsonl.gz': ('bbo', [_bbo(T0)]),
+        'b.jsonl.gz': ('bbo', [_bbo(T0 + 1)]),
+    })
+    events = []
+    baseline = C.construire(tmp_path, journal=lambda _: None, cache=tmp_path/'temoin.jsonl')
+    result = C.construire(tmp_path, journal=lambda _: None, progression_callback=events.append)
+    assert {k:v for k,v in result.items() if k != "genere_ms"} == {k:v for k,v in baseline.items() if k != "genere_ms"}
+    assert any(e['stage'] == 'LECTURE_FRAGMENTS_TROUS' and e['fragments_a_lire'] == 2 for e in events)
+    assert events[-1]['stage'] == 'ASSEMBLAGE_CARTE_TROUS'
+    assert events[-1]['fragments_traites'] == 2
+    cached = []
+    sortie_cache = C.construire(tmp_path, journal=lambda _: None, progression_callback=cached.append)
+    assert {k:v for k,v in sortie_cache.items() if k != "genere_ms"} == {k:v for k,v in baseline.items() if k != "genere_ms"}
+    assert cached[-1]['fragments_cache'] == 2
+    assert cached[-1]['fragments_traites'] == 0
+
+
+def test_attente_du_premier_fragment_affiche_les_autres_analyses(tmp_path, monkeypatch):
+    import scellement_parallele as sp
+    _coffre(tmp_path, {'a.gz': ('bbo', [_bbo(T0)]), 'b.gz': ('bbo', [_bbo(T0 + 1)])})
+
+    class Future:
+        def __init__(self, value, wait):
+            self.value, self.wait, self.finished = value, wait, not wait
+
+        def result(self, timeout=None):
+            if self.wait:
+                self.wait = False
+                raise C.AttenteFuture()
+            self.finished = True
+            return self.value
+
+        def done(self):
+            return self.finished
+
+    class Pool:
+        def submit(self, fn, argument):
+            return Future(fn(argument), wait=Path(argument[0]).name == 'a.gz')
+
+        def shutdown(self, **kw):
+            pass
+
+    monkeypatch.setattr(sp, 'ouvrir', lambda _: Pool())
+    events, console = [], []
+    C.construire(tmp_path, travailleurs=2, journal=console.append, progression_callback=events.append)
+    attente = next(e for e in events if 'fragments_workers_termines' in e)
+    assert attente['fragment_courant'] == 'a.gz'
+    assert attente['fragments_traites'] == 0
+    assert attente['fragments_workers_termines'] == 1
+    assert any('1 analyses rendues' in ligne for ligne in console)

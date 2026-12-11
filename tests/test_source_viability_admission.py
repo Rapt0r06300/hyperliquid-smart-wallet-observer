@@ -20,13 +20,16 @@ def _event(ts: int, kind: str = "UPDATE") -> TickEnvelope:
         provenance={
             "access": "read_only", "transport": "websocket", "authenticated": False,
         },
+        # 10/12/2026 : l'écrivain ne croit les mises à jour qu'après une IMAGE COMPLÈTE valide (Codex).
+        **({"parsed_summary": {"depth_curve_replay_ready": True, "bid_levels": 1, "ask_levels": 1}}
+           if kind == "SNAPSHOT" else {}),
     )
 
 
 def test_source_rejects_unreplayable_before_publication(tmp_path):
     root = tmp_path / "ticks"
     writer = PartitionedTickDatasetWriter(root)
-    writer.append(_event(1000))
+    writer.append(_event(1000, "SNAPSHOT"))
     writer.rotate_all()
     writer.append(_event(1010, "GAP"))
     writer.rotate_all()

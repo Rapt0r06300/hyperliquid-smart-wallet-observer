@@ -13,12 +13,14 @@ from hl_observer.simulation.economic_campaign_provenance import (
     freeze_parameters,
 )
 from hl_observer.simulation.economic_freeze_registry import (
+    REVISION_SCHEMA,
     build_immutable_freeze_revision,
     economic_freeze_safety_receipt,
     first_compatible_freeze,
     first_freeze,
     list_freezes,
     parameter_hash,
+    partition_pre_post_freeze,
     reuse_or_create_freeze,
     split_pre_post_freeze,
 )
@@ -37,14 +39,16 @@ def _freeze_payload_sha256(payload: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def test_immutable_freeze_revision_binds_inputs_without_mutating_previous():
-    previous = {
-        "family": "copy_vault",
-        "revision": 3,
-        "freeze_hash": "a" * 64,
-        "parameters": {"horizon_ms": 1000},
-        "parameters_sha256": parameter_hash({"horizon_ms": 1000}),
-    }
+def test_immutable_freeze_revision_binds_inputs_without_mutating_previous(tmp_path: Path):
+    parameters = {"horizon_ms": 1000}
+    previous = freeze_parameters(
+        tmp_path,
+        "copy_vault",
+        parameters,
+        {"dataset_fingerprint": "a" * 64},
+        campaign_id="revision-parent",
+        frozen_at_ms=1000,
+    )
     before = json.loads(json.dumps(previous))
     revision = build_immutable_freeze_revision(
         previous,
@@ -55,10 +59,15 @@ def test_immutable_freeze_revision_binds_inputs_without_mutating_previous():
         frozen_at_ms=1234,
     )
     assert previous == before
-    assert revision["revision"] == 4
-    assert revision["supersedes_freeze_hash"] == "a" * 64
+    assert revision["schema_version"] == REVISION_SCHEMA
+    assert revision["revision"] == 2
+    assert revision["supersedes_freeze_hash"] == previous["freeze_payload_sha256"]
     assert len(revision["freeze_hash"]) == 64
     assert revision["paper_only"] is True and revision["real_execution"] is False
+    assert economic_freeze_safety_receipt(previous)["status"] == "PROVEN"
+    assert economic_freeze_safety_receipt(
+        revision, previous_freeze=previous
+    )["status"] == "PROVEN"
     changed = build_immutable_freeze_revision(
         previous,
         data_sha256="d" * 64,
@@ -68,6 +77,27 @@ def test_immutable_freeze_revision_binds_inputs_without_mutating_previous():
         frozen_at_ms=1234,
     )
     assert changed["freeze_hash"] != revision["freeze_hash"]
+
+
+def test_revision_requires_a_strictly_later_timestamp_and_increments_exactly(tmp_path: Path):
+    previous = freeze_parameters(
+        tmp_path,
+        "copy_vault",
+        {"horizon_ms": 1000},
+        {},
+        campaign_id="timestamp-parent",
+        frozen_at_ms=1000,
+    )
+    for timestamp in (999, 1000, True, 1000.5):
+        with pytest.raises(ValueError):
+            build_immutable_freeze_revision(
+                previous,
+                data_sha256="b" * 64,
+                config_sha256="c" * 64,
+                seed=1,
+                costs={"fees_bps": 1.0},
+                frozen_at_ms=timestamp,  # type: ignore[arg-type]
+            )
 
 
 def _write(root: Path, family: str, name: str, ts: int, params: dict) -> None:
@@ -264,23 +294,34 @@ def test_forward_freeze_reader_ignores_non_mapping_json_without_crashing(tmp_pat
     ) is None
 
 
-def test_controller_freeze_receipt_rejects_non_sha256_hash_values():
-    payload = {
-        "schema_version": "hypersmart.economic_parameter_freeze.v1",
-        "family": "copy_vault",
-        "freeze_hash": "a" * 64,
-        "data_sha256": "b" * 64,
-        "config_sha256": "c" * 64,
-        "parameters_sha256": "d" * 64,
-        "frozen_at_ms": 1000,
-        "paper_only": True,
-        "real_execution": False,
-    }
-    assert economic_freeze_safety_receipt(payload)["status"] == "PROVEN"
+def test_controller_freeze_receipt_accepts_only_versioned_intact_shapes(tmp_path: Path):
+    base = freeze_parameters(
+        tmp_path,
+        "copy_vault",
+        {"horizon_ms": 1000},
+        {},
+        campaign_id="receipt-parent",
+        frozen_at_ms=1000,
+    )
+    assert economic_freeze_safety_receipt(base)["status"] == "PROVEN"
+    revision = build_immutable_freeze_revision(
+        base,
+        data_sha256="b" * 64,
+        config_sha256="c" * 64,
+        seed=3,
+        costs={"fees_bps": 1.0},
+        frozen_at_ms=1100,
+    )
+    assert economic_freeze_safety_receipt(revision)["status"] == "REJECTED"
+    assert economic_freeze_safety_receipt(
+        revision, previous_freeze=base
+    )["status"] == "PROVEN"
     for field in ("freeze_hash", "data_sha256", "config_sha256", "parameters_sha256"):
-        invalid = dict(payload)
+        invalid = dict(revision)
         invalid[field] = "g" * 64
-        assert economic_freeze_safety_receipt(invalid)["status"] == "REJECTED"
+        assert economic_freeze_safety_receipt(
+            invalid, previous_freeze=base
+        )["status"] == "REJECTED"
 
 
 def test_physical_forward_requires_strictly_post_freeze_timestamp():
@@ -291,3 +332,26 @@ def test_physical_forward_requires_strictly_post_freeze_timestamp():
     )
     assert [row["ts_ms"] for row in pre] == [999, 1000]
     assert [row["ts_ms"] for row in post] == [1001, 2000]
+
+
+def test_partition_reports_all_rows_and_retains_invalid_timestamp_rows():
+    partition = partition_pre_post_freeze(
+        [
+            {"ts_ms": 999},
+            {"ts_ms": 1000},
+            {"ts_ms": 1001},
+            {"ts_ms": None},
+            {"ts_ms": 1000.9},
+            {},
+        ],
+        {"frozen_at_ms": 1000},
+    )
+    assert partition["status"] == "UNMEASURABLE_INVALID_ROWS"
+    assert partition["input_count"] == 6
+    assert partition["partitioned_count"] == 3
+    assert len(partition["unknown"]) == 3
+    assert partition["input_count"] == partition["partitioned_count"] + len(partition["unknown"])
+    with pytest.raises(ValueError, match="1 invalid row"):
+        split_pre_post_freeze(
+            [{"ts_ms": 1001}, {"ts_ms": None}], {"frozen_at_ms": 1000}
+        )

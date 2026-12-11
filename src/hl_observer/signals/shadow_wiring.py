@@ -13,27 +13,96 @@ so a single failure degrades gracefully (field = None) and never breaks the engi
 
 from __future__ import annotations
 
-from hl_observer.signals.whale_fill_signal import WhaleFillConfig, build_whale_fill_signal
-from hl_observer.signals.opportunity_ranker import OpportunityInput, RankerConfig, power_score
-from hl_observer.risk.regime_guard import regime_allows_paper
-from hl_observer.risk.adaptive_sizing import compute_size_pct
+import math
+import numbers
+
 from hl_observer.edge.bias_model import bias_from_closes
+from hl_observer.risk.adaptive_sizing import compute_size_pct
+from hl_observer.risk.regime_guard import regime_allows_paper
+from hl_observer.signals.opportunity_ranker import OpportunityInput, RankerConfig, power_score
+from hl_observer.signals.whale_fill_signal import WhaleFillConfig, build_whale_fill_signal
 
 
-def classify_vol_regime(*, adverse_move_bps: float = 0.0, price_deviation_bps: float = 0.0,
+def _finite_proxy(value: object) -> tuple[float | None, str]:
+    if value is None:
+        return None, "MISSING"
+    if isinstance(value, bool):
+        return None, "INVALID"
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None, "INVALID"
+    if not math.isfinite(number):
+        return None, "INVALID"
+    return abs(number), "VALID"
+
+
+def _finite_threshold(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _is_finite_numeric(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _assess_vol_regime(
+    *,
+    adverse_move_bps: object,
+    price_deviation_bps: object,
+    high_bps: object,
+    panic_bps: object,
+) -> tuple[str, str, dict[str, str]]:
+    adverse, adverse_state = _finite_proxy(adverse_move_bps)
+    deviation, deviation_state = _finite_proxy(price_deviation_bps)
+    states = {"adverse_move_bps": adverse_state, "price_deviation_bps": deviation_state}
+    high = _finite_threshold(high_bps)
+    panic = _finite_threshold(panic_bps)
+    if high is None or panic is None or high <= 0 or panic <= high:
+        return "unknown", "INVALID_CONFIG", states
+
+    valid = [value for value in (adverse, deviation) if value is not None]
+    if not valid:
+        state = "INVALID" if "INVALID" in states.values() else "UNAVAILABLE"
+        return "unknown", state, states
+
+    measurement_state = "COMPLETE" if len(valid) == 2 else "PARTIAL"
+    peak = max(valid)  # invalid values were removed before max; result is order invariant.
+    if peak >= panic:
+        return "panic", measurement_state, states
+    if peak >= high:
+        return "high", measurement_state, states
+    if measurement_state != "COMPLETE":
+        return "unknown", measurement_state, states
+    if peak <= high / 3.0:
+        return "low", measurement_state, states
+    return "normal", measurement_state, states
+
+
+def classify_vol_regime(*, adverse_move_bps: float | None = None, price_deviation_bps: float | None = None,
                         high_bps: float = 30.0, panic_bps: float = 60.0) -> str:
-    """Honest, conservative regime label from a volatility/adverse-move proxy.
+    """Classifie uniquement les seuils établis par des mesures valides.
 
-    LOW/NORMAL = calm, HIGH = elevated, PANIC = extreme (regime_allows_paper -> False).
+    Un proxy extrême suffit à signaler HIGH/PANIC. Un proxy unique et calme ne suffit
+    pas à affirmer LOW/NORMAL : la fonction retourne alors UNKNOWN.
     """
-    vol = max(abs(float(adverse_move_bps or 0.0)), abs(float(price_deviation_bps or 0.0)))
-    if vol >= panic_bps:
-        return "panic"
-    if vol >= high_bps:
-        return "high"
-    if vol <= high_bps / 3.0:
-        return "low"
-    return "normal"
+    regime, _, _ = _assess_vol_regime(
+        adverse_move_bps=adverse_move_bps,
+        price_deviation_bps=price_deviation_bps,
+        high_bps=high_bps,
+        panic_bps=panic_bps,
+    )
+    return regime
 
 
 def compute_shadow_signals(
@@ -47,13 +116,13 @@ def compute_shadow_signals(
     leader_notional_usdc: float,
     net_edge_bps: float,
     liquidity_score: float,
-    directional_bias_bps: float = 0.0,
+    directional_bias_bps: float | None = None,
     leader_winrate: float | None = None,
-    consecutive_losses: int = 0,
-    consecutive_wins: int = 0,
+    consecutive_losses: int | None = None,
+    consecutive_wins: int | None = None,
     confidence: float = 1.0,
-    adverse_move_bps: float = 0.0,
-    price_deviation_bps: float = 0.0,
+    adverse_move_bps: float | None = None,
+    price_deviation_bps: float | None = None,
     closes_fast_tf: list[float] | None = None,
     closes_slow_tf: list[float] | None = None,
 ) -> dict:
@@ -78,16 +147,24 @@ def compute_shadow_signals(
 
     # --- vol regime guard (CloddsBot A2) ---
     try:
-        regime = classify_vol_regime(adverse_move_bps=adverse_move_bps,
-                                     price_deviation_bps=price_deviation_bps)
+        regime, regime_state, regime_measurements = _assess_vol_regime(
+            adverse_move_bps=adverse_move_bps,
+            price_deviation_bps=price_deviation_bps,
+            high_bps=30.0,
+            panic_bps=60.0,
+        )
         out["shadow_regime"] = regime
-        out["shadow_regime_allows"] = bool(regime_allows_paper(regime))
+        out["shadow_regime_measurement_state"] = regime_state
+        out["shadow_regime_measurements"] = regime_measurements
+        out["shadow_regime_allows"] = regime != "unknown" and bool(regime_allows_paper(regime))
     except Exception:
         out["shadow_regime"] = "unknown"
-        out["shadow_regime_allows"] = True
+        out["shadow_regime_measurement_state"] = "INVALID"
+        out["shadow_regime_measurements"] = {"adverse_move_bps": "INVALID", "price_deviation_bps": "INVALID"}
+        out["shadow_regime_allows"] = False
 
     # --- multi-TF directional bias (mlmodelpoly A3 / bias_model) ---
-    bias_bps = float(directional_bias_bps)
+    bias_bps = None
     try:
         if closes_fast_tf and closes_slow_tf:
             br = bias_from_closes(direction_side=side, closes_fast_tf=list(closes_fast_tf),
@@ -96,6 +173,14 @@ def compute_shadow_signals(
             out["shadow_bias_bps"] = bias_bps
             out["shadow_bias_aligned"] = bool(br.aligned)
             out["shadow_bias_combined"] = str(br.combined)
+        elif directional_bias_bps is not None:
+            bias_value = float(directional_bias_bps)
+            if not math.isfinite(bias_value):
+                raise ValueError("directional bias is not finite")
+            bias_bps = bias_value
+            out["shadow_bias_bps"] = bias_bps
+            out["shadow_bias_aligned"] = None
+            out["shadow_bias_combined"] = "EXTERNAL_MEASURED"
         else:
             out["shadow_bias_bps"] = None      # candles unavailable in this scope -> degraded
             out["shadow_bias_aligned"] = None
@@ -106,44 +191,110 @@ def compute_shadow_signals(
         out["shadow_bias_combined"] = None
 
     # --- opportunity ranker power score (mlmodelpoly/Harrier) ---
-    try:
-        ps = power_score(OpportunityInput(
-            coin=coin, side=side, net_edge_bps=float(net_edge_bps), signal_age_ms=int(age_ms),
-            consensus_wallets=int(consensus_wallets), liquidity_score=float(liquidity_score),
-            directional_bias_bps=float(bias_bps), leader_winrate=leader_winrate,
-        ), RankerConfig())
-        out["shadow_power_score"] = float(ps)          # 0 => failed a hard floor (drop)
-    except Exception:
+    if bias_bps is None:
         out["shadow_power_score"] = None
+        out["shadow_power_score_status"] = "FEATURES_UNAVAILABLE"
+    else:
+        try:
+            ps = power_score(OpportunityInput(
+                coin=coin, side=side, net_edge_bps=float(net_edge_bps), signal_age_ms=int(age_ms),
+                consensus_wallets=int(consensus_wallets), liquidity_score=float(liquidity_score),
+                directional_bias_bps=float(bias_bps), leader_winrate=leader_winrate,
+            ), RankerConfig())
+            out["shadow_power_score"] = float(ps)          # 0 => failed a hard floor (drop)
+            out["shadow_power_score_status"] = "MEASURED"
+        except Exception:
+            out["shadow_power_score"] = None
+            out["shadow_power_score_status"] = "INVALID"
 
     # --- streak-adaptive sizing (MrFadiAi A3) ---
-    try:
-        sd = compute_size_pct(consecutive_losses=int(consecutive_losses),
-                              consecutive_wins=int(consecutive_wins),
-                              confidence=float(confidence))
-        out["shadow_size_pct"] = float(sd.size_pct)
-        out["shadow_size_multiplier"] = float(sd.multiplier)
-    except Exception:
+    if consecutive_losses is None and consecutive_wins is None:
         out["shadow_size_pct"] = None
         out["shadow_size_multiplier"] = None
+        out["shadow_size_measurement_state"] = "UNAVAILABLE"
+    elif consecutive_losses is None or consecutive_wins is None:
+        out["shadow_size_pct"] = None
+        out["shadow_size_multiplier"] = None
+        out["shadow_size_measurement_state"] = "PARTIAL"
+    else:
+        try:
+            sd = compute_size_pct(
+                consecutive_losses=consecutive_losses,
+                consecutive_wins=consecutive_wins,
+                confidence=confidence,
+            )
+            out["shadow_size_pct"] = float(sd.size_pct)
+            out["shadow_size_multiplier"] = float(sd.multiplier)
+            # The caller has supplied values; this function has no provenance or
+            # as-of timestamp with which to certify them as pre-decision history.
+            out["shadow_size_measurement_state"] = "INPUTS_PRESENT_UNVERIFIED"
+        except (TypeError, ValueError, OverflowError):
+            out["shadow_size_pct"] = None
+            out["shadow_size_multiplier"] = None
+            out["shadow_size_measurement_state"] = "INVALID"
 
     # --- local model P(profit) (V13 #147/#148) — SHADOW, never decides alone ---
     try:
         from hl_observer.ml.features import canonical_features
-        from hl_observer.ml.inference import model_accepts, predict_p_profit
-        _feats = canonical_features(
-            net_edge_bps=net_edge_bps, signal_age_ms=age_ms, consensus_wallets=consensus_wallets,
-            liquidity_score=liquidity_score, bias_bps=bias_bps,
-            whale_strength=float(out.get("shadow_whale_strength") or 0.0),
-            leader_score=leader_score, adverse_move_bps=adverse_move_bps,
-            price_deviation_bps=price_deviation_bps,
+        from hl_observer.ml.inference import (
+            CONFIG_INVALID,
+            MODEL_FEATURES_UNAVAILABLE,
+            MODEL_INVALID,
+            MODEL_UNAVAILABLE,
+            model_accepts,
+            predict_p_profit,
         )
-        _p = predict_p_profit(_feats)
-        out["shadow_model_p_profit"] = None if _p is None else round(_p, 6)
-        out["shadow_model_accept"] = model_accepts(_p)
+
+        model_inputs = {
+            "net_edge_bps": net_edge_bps,
+            "signal_age_ms": age_ms,
+            "consensus_wallets": consensus_wallets,
+            "liquidity_score": liquidity_score,
+            "bias_bps": bias_bps,
+            "whale_strength": out.get("shadow_whale_strength"),
+            "leader_score": leader_score,
+            "adverse_move_bps": adverse_move_bps,
+            "price_deviation_bps": price_deviation_bps,
+        }
+        missing_features = [name for name, value in model_inputs.items() if value is None]
+        invalid_features = [
+            name for name, value in model_inputs.items()
+            if value is not None and not _is_finite_numeric(value)
+        ]
+        if missing_features:
+            out["shadow_model_p_profit"] = None
+            out["shadow_model_accept"] = MODEL_FEATURES_UNAVAILABLE
+            out["shadow_model_status"] = MODEL_FEATURES_UNAVAILABLE
+            out["shadow_model_missing_features"] = missing_features
+        elif invalid_features:
+            out["shadow_model_p_profit"] = None
+            out["shadow_model_accept"] = MODEL_INVALID
+            out["shadow_model_status"] = MODEL_INVALID
+            out["shadow_model_invalid_features"] = invalid_features
+        else:
+            _feats = canonical_features(**{name: float(value) for name, value in model_inputs.items()})
+            _p = predict_p_profit(_feats)
+            decision = model_accepts(_p)
+            if decision == MODEL_INVALID:
+                out["shadow_model_p_profit"] = None
+                out["shadow_model_accept"] = MODEL_INVALID
+                out["shadow_model_status"] = MODEL_INVALID
+            elif decision == CONFIG_INVALID:
+                out["shadow_model_p_profit"] = None if _p is None else round(_p, 6)
+                out["shadow_model_accept"] = CONFIG_INVALID
+                out["shadow_model_status"] = CONFIG_INVALID
+            elif decision is None:
+                out["shadow_model_p_profit"] = None
+                out["shadow_model_accept"] = MODEL_UNAVAILABLE
+                out["shadow_model_status"] = MODEL_UNAVAILABLE
+            else:
+                out["shadow_model_p_profit"] = round(_p, 6) if _p is not None else None
+                out["shadow_model_accept"] = decision
+                out["shadow_model_status"] = "ACCEPT" if decision else "BELOW_THRESHOLD"
     except Exception:
         out["shadow_model_p_profit"] = None
-        out["shadow_model_accept"] = None
+        out["shadow_model_accept"] = "MODEL_INVALID"
+        out["shadow_model_status"] = "MODEL_INVALID"
 
     # --- V26 L1 — vetos funding/tendance d'edge (repo 32) : vue SHADOW read-only ---
     # L'écriture de l'historique d'edge vit dans le scorer (apply_v26_entry_vetos) ;

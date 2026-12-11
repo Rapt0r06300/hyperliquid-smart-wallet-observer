@@ -102,7 +102,8 @@ def _en_ce_moment(etat: Mapping[str, Any], action: Mapping[str, Any]) -> str:
         return ("Je prépare un corpus neuf à partir du coffre (plusieurs heures, tranche par tranche ; ce qui est fait est "
                 "gardé si la fenêtre se ferme).")
     if action["action"] == "BANC_DES_HYPOTHESES":
-        return "DISABLED_BY_SCOPE : ce banc général est archivé ; le labo poursuit uniquement la recherche Copy-Vault."
+        return ("Je cherche ailleurs : passage du banc des hypothèses (l'IA choisit les stratégies à mesurer ; chaque résultat "
+                "est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md et .csv).")
     return f"J'attends : {action.get('pourquoi')}."
 
 
@@ -182,13 +183,67 @@ def mesures_hors_moteur(racine: Path) -> list[str]:
                    f"{retenues} case{'s' if retenues > 1 else ''} à rejuger sur des jours Copy-Vault neufs (rien n'est prouvé)")
         lignes.append(f"- Combinaison des circonstances d'un signal de leader : {verdict}, "
                       f"le {_jour_ecrit({'ecrit_a': resultat.get('mesure_le')})}.")
+    # 9/12/2026 : le banc des hypothèses est RALLUMÉ par Florent (« oui si ça peut nous permettre d'avoir
+    # potentiellement un pnl positif ! ») : sa ligne revient sur la page.
+    banc = _resume_du_banc(Path(racine))
+    if banc:
+        lignes.append(banc)
     return lignes
 
 
+#: 4/12/2026 : le banc des hypotheses (``tools/banc_des_hypotheses.py``) cherche quand le moteur a fini ; sa grammaire
+#: (1 440 hypotheses, puis 2 520 avec les familles lentes au funding compte).
+try:
+    from hl_observer.research.banc_hypotheses import toutes_les_hypotheses as _toutes
+
+    HYPOTHESES_DU_BANC = len(_toutes())
+except Exception:  # noqa: BLE001 - la page du labo s'ecrit meme si le module manque
+    HYPOTHESES_DU_BANC = 2520
+
+
 def _resume_du_banc(racine: Path) -> str | None:
-    """Compatibilité historique : les registres hors scope ne sont plus lus par le bilan officiel."""
-    del racine
-    return None
+    """Une ligne : combien d'hypotheses le banc a mesurees, gelees, prometteuses en avant, la meilleure en confirmation
+    (dite « pas une preuve ») et ou tout est note. Rien tant que le banc n'a rien mesure."""
+    chemin = racine / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
+    try:
+        brutes = chemin.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    lignes = []
+    for brut in brutes:
+        try:
+            lignes.append(json.loads(brut))
+        except ValueError:
+            continue
+    mesures = {str(x.get("ident")) + ("@externe" if x.get("donnees") == "externe" else ""): x
+               for x in lignes if x.get("type") == "MESURE"}
+    externes = sum(1 for m in mesures.values() if m.get("donnees") == "externe")
+    if not mesures:
+        return None
+    gelees = {str(x.get("ident")) for x in lignes if x.get("type") == "GEL"}
+    avant = {str(x.get("ident")): (x.get("jugement") or {}).get("verdict") for x in lignes if x.get("type") == "EN_AVANT"}
+    prometteuses = sum(1 for v in avant.values() if v == "PROMETTEUSE_EN_AVANT")
+
+    def net(m: Mapping[str, Any], periode: str) -> float | None:
+        valeur = (((m.get("bilan") or {}).get(periode) or {}).get("net_moyen_pb"))
+        return float(valeur) if isinstance(valeur, (int, float)) else None
+
+    def fr(x: float) -> str:
+        return f"{x:+.2f}".rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
+
+    # La plus SOLIDE = le meilleur « plus mauvais des deux » : une hypothese positive sur une seule periode n'est pas
+    # « la meilleure » (4/12/2026 : la n° 1 faisait +39 pb en confirmation et −15 en decouverte).
+    notees = [m for m in mesures.values() if net(m, "decouverte") is not None and net(m, "confirmation") is not None]
+    texte = (f"- Banc des hypothèses (le labo cherche ailleurs quand le moteur a fini) : {len(mesures)} mesurées sur "
+             f"{HYPOTHESES_DU_BANC:,}".replace(",", " ")
+             + (f" (dont {externes} sur l'historique externe de dix mois)" if externes else "")
+             + f" ; {len(gelees)} gelée{'s' if len(gelees) > 1 else ''} ; "
+             f"{prometteuses} prometteuse{'s' if prometteuses > 1 else ''} en avant")
+    if notees:
+        m = max(notees, key=lambda x: min(net(x, "decouverte") or 0.0, net(x, "confirmation") or 0.0))
+        texte += (f" ; la plus solide sur les deux périodes : « {m.get('en_clair')} » découverte {fr(net(m, 'decouverte') or 0.0)} "
+                  f"pb, confirmation {fr(net(m, 'confirmation') or 0.0)} pb par trade (pas une preuve)")
+    return texte + ". Tout est noté dans docs/labo/REGISTRE_DES_STRATEGIES.md (et .csv pour Excel)."
 
 
 def ce_que_le_cerveau_a_appris(racine: Path) -> list[str]:
@@ -201,6 +256,18 @@ def ce_que_le_cerveau_a_appris(racine: Path) -> list[str]:
         return labo_cerveau_textes.lignes_pour_le_bilan(memoire) if isinstance(memoire, dict) else []
     except Exception:  # noqa: BLE001 - le bilan doit s'ecrire meme si la memoire du cerveau est abimee
         return []
+
+
+def _corpus_d_avant_la_regle(corpus: Any) -> bool:
+    """Vrai si la premiere tranche du corpus n'a pas ete construite avec la regle de position d'aujourd'hui (10/12/2026).
+    Illisible ou absent : faux (l'ecran ne devine pas et ne plante pas)."""
+    from hl_observer.backtesting.copy_vault_coffre_vers_labo import REGLE_POSITION_AVANT
+    try:
+        tranche = min(d for d in Path(str(corpus)).iterdir() if d.is_dir())
+        manifeste = json.loads((tranche / "MANIFESTE.json").read_text(encoding="utf-8").splitlines()[0])
+    except (OSError, ValueError, TypeError, IndexError):
+        return False
+    return isinstance(manifeste, dict) and manifeste.get("regle_position_avant") != REGLE_POSITION_AVANT
 
 
 def bilan_en_clair(etat: Mapping[str, Any], action: Mapping[str, Any], *, heure: str, contexte: Mapping[str, Any],
@@ -222,6 +289,9 @@ def bilan_en_clair(etat: Mapping[str, Any], action: Mapping[str, Any], *, heure:
                       + ("aucun lot fait." if not lots else "1 lot fait." if lots == 1 else f"{lots} lots faits."))
         lignes.append("  " + meilleure_strategie.phrase({"essais": int(expl.get("essais") or 0), "comptes": int(expl.get("comptes") or 0),
                                                          "positifs": int(expl.get("positifs") or 0), "meilleur": expl.get("meilleur")}))
+        if _corpus_d_avant_la_regle(expl.get("corpus")):
+            lignes.append("  ⚠ Corpus construit avant la correction du 10/12 (le labo lisait la position du leader juste APRÈS son "
+                          "ordre : 13 % de faux renforcements) : ces chiffres sont à refaire sur le corpus neuf.")
         verdict = _verdict_lisible(expl)
         if verdict:
             lignes.append(f"  {verdict}")

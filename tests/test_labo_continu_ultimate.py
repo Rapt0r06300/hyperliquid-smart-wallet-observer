@@ -41,25 +41,26 @@ def test_frais_defaut_taker_45_maker_15():
 
 
 def test_exit_approximate_ne_promeut_pas():
-    ep_mid = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+    ep_mid = {"coin": "BTC", "ts_ms": 0, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1,
               "asks": ((100.1, 1.0),), "fwd_mid": {1000: 100.5}}
     o = MEP.evaluer_episode(ep_mid, sens=1, horizon_ms=1000)
     assert o["approximate"] is True and o["promotable"] is False   # exit dérivé de fwd_mid = APPROXIMATE
-    ep_book = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1,
+    ep_book = {"coin": "BTC", "ts_ms": 0, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1,
                "asks": ((100.1, 1.0),), "fwd_bid": {1000: 100.4}, "fwd_ask": {1000: 100.6}}
     o2 = MEP.evaluer_episode(ep_book, sens=1, horizon_ms=1000)
     assert o2["approximate"] is False and o2["promotable"] is True  # vrai carnet futur = promouvable
 
 
 def test_pas_de_double_comptage_slippage_vwap():
-    ep = {"coin": "BTC", "ts_ms": 0, "bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5},
+    ep = {"coin": "BTC", "ts_ms": 0, "latence_ms": 0.0, "bid": 99.9, "ask": 100.1, "fwd_mid": {1000: 100.5},
           "asks": [[100.1, 0.5], [100.2, 5.0]]}          # profondeur -> VWAP d'entrée
     o = MEP.evaluer_episode(ep, sens=1, horizon_ms=1000, notional_usd=100.0)
     assert o["slippage_source"] == "DANS_PRIX_VWAP" and o["slippage_bps"] == 0.0   # déjà dans entry_px, pas 2×
 
 
 def test_courbe_capacite():
-    corpus = [{"coin": "BTC", "ts_ms": i, "bid": 100 - 0.05, "ask": 100 + 0.05, "fwd_mid": {1000: 100.2}} for i in range(20)]
+    corpus = [{"coin": "BTC", "ts_ms": i, "latence_ms": 0.0, "bid": 100 - 0.05, "ask": 100 + 0.05,
+               "fwd_mid": {1000: 100.2}} for i in range(20)]
     courbe = MEP.courbe_capacite(corpus, sens=1, horizon_ms=1000)
     assert [p["notional_usd"] for p in courbe] == list(MEP.NOTIONALS_CAPACITE)
     assert all("net_median_bps" in p for p in courbe)
@@ -71,7 +72,7 @@ def test_plateau_concentration_capacite_calcules():
     corpus = []
     for coin, base in (("BTC", 100.0), ("ETH", 50.0)):
         for i in range(30):
-            corpus.append({"coin": coin, "ts_ms": i, "bid": base - 0.02, "ask": base + 0.02,
+            corpus.append({"coin": coin, "ts_ms": i, "latence_ms": 0.0, "bid": base - 0.02, "ask": base + 0.02,
                            "asks": ((base + 0.02, 5.0),),
                            "fwd_bid": {250: base * 1.0008, 1000: base * 1.0018, 5000: base * 1.0028},
                            "fwd_ask": {250: base * 1.0012, 1000: base * 1.0022, 5000: base * 1.0032}})

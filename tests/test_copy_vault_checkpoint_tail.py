@@ -59,7 +59,7 @@ def test_incoherent_legacy_gap_state_rolls_to_archived_forward_only_epoch(
     now = [2_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
 
@@ -208,7 +208,7 @@ def test_close_et_contradiction_ne_programment_jamais_une_entree(tmp_path: Path)
     now = [900_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     input_path = tmp_path / INPUT_RELPATH
@@ -244,14 +244,282 @@ def _append(path: Path, payload: dict, *, newline: bool = True) -> None:
             handle.write(b"\n")
 
 
-def _book(now_ms: int) -> dict:
+def _create_empty_fill_tape(root: Path) -> None:
+    path = root / INPUT_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+
+def _book(now_ms: int, *, coin: str = "BTC") -> dict:
     return {
+        "coin": coin,
         "time": now_ms,
         "levels": [
             [{"px": "59999", "sz": "2"}, {"px": "59998", "sz": "3"}],
             [{"px": "60001", "sz": "2.5"}, {"px": "60002", "sz": "4"}],
         ],
     }
+
+
+def _lane_book(now_ms: int, *, coin: str = "BTC", event: str = "lane") -> dict:
+    return {
+        "coin": coin,
+        "received_at_ms": now_ms,
+        "exchange_ts_ms": now_ms - 1,
+        "bid": 59_999.0,
+        "ask": 60_001.0,
+        "capacity_usd": 100_000.0,
+        "connection_id": f"connection-{event}",
+        "l2_gap_epoch": 1,
+        "bids5": [[59_999.0, 2.0]],
+        "asks5": [[60_001.0, 2.0]],
+    }
+
+
+def test_un_ruban_vraiment_vide_est_lu_mais_un_ruban_illisible_ne_l_est_pas(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_000_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    empty = engine.poll_once()
+    assert empty["counters"]["complete_lines"] == 0
+    assert empty["coverage_receipt_status"] == "PROVEN"
+    assert empty["counters"]["input_read_errors"] == 0
+
+    path = engine.input_path
+    original_open = Path.open
+
+    def denied_open(candidate, *args, **kwargs):
+        if candidate == path:
+            raise PermissionError(13, "access denied")
+        return original_open(candidate, *args, **kwargs)
+
+    old_offset = engine.state["input_offset"]
+    monkeypatch.setattr(Path, "open", denied_open)
+    unreadable = engine.poll_once()
+    assert unreadable["coverage_receipt_status"] == "UNMEASURABLE"
+    assert unreadable["coverage_receipt_reason"] == "INPUT_NOT_FULLY_READ:READ_ERROR"
+    assert unreadable["counters"]["input_read_errors"] == 1
+    assert engine.state["input_offset"] == old_offset
+    assert engine.state["last_input_read_error"]["cause"] == "PermissionError"
+
+    monkeypatch.setattr(Path, "open", original_open)
+    now[0] += 1_000
+    _append(path, _fill(now[0], event="read-recovers"))
+    recovered = engine.poll_once()
+    assert recovered["lines"] == 1
+    assert recovered["counters"]["input_read_errors"] == 1
+    assert engine.state["input_offset"] == path.stat().st_size
+    assert recovered["coverage_receipt_status"] == "UNMEASURABLE"
+
+
+def test_recu_attend_les_cibles_par_etape_et_ne_ferme_qu_apres_rapprochement(
+    tmp_path: Path,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_100_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    assert engine.poll_once()["replay_evidence_complete"] is True
+    target = {
+        "coin": "BTC", "metaorder_id": "planned-reference", "stage": "REFERENCE",
+        "checkpoint_id": "planned-reference:REFERENCE", "target_wall_ms": now[0] + 1_000,
+        "attempts": 0,
+    }
+    assert engine._enqueue_checkpoints([target]) is True
+    waiting = engine.poll_once()
+    assert waiting["pending"] == 1
+    assert waiting["coverage_receipt_status"] == "UNMEASURABLE"
+    assert waiting["coverage_receipt_reason"] == "CHECKPOINTS_PENDING"
+
+    now[0] += 1_000
+    closed = engine.poll_once()
+    assert closed["pending"] == 0
+    assert closed["captured"] == 1
+    assert closed["replay_evidence_complete"] is True
+    assert closed["coverage_receipt"]["stage_accounting_complete"] is True
+
+
+@pytest.mark.parametrize("delay_ms,accepted", [(MAX_TARGET_LAG_MS, True), (MAX_TARGET_LAG_MS + 1, False)])
+def test_fill_tardif_est_un_trou_de_couverture_au_dela_de_la_limite(
+    tmp_path: Path, delay_ms: int, accepted: bool,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_200_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    signal_ms = now[0]
+    _append(engine.input_path, _fill(signal_ms, event=f"stale-{delay_ms}"))
+    now[0] += delay_ms
+    result = engine.poll_once()
+    assert (result["counters"]["stale_rejected"] == 0) is accepted
+    assert result["counters"]["valid_live_fills"] == int(accepted)
+    assert result["counters"]["input_read_errors"] == 0
+    assert result["gap_journal_status"] == "PROVEN"
+    if accepted:
+        assert result["counters"]["metaorders_started"] == 1
+    else:
+        assert result["collector_gap_count"] == 1
+        assert result["coverage_receipt_reason"] == "GAPS_PRESENT"
+
+
+def test_fill_hors_ordre_n_est_pas_compte_valide_et_declenche_un_trou(tmp_path: Path) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_300_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    first = _fill(now[0], event="ordered-first", start_position=0.0)
+    second = _fill(now[0] + 1, event="ordered-late", start_position=0.01)
+    second["ts_ms"] = first["ts_ms"] - 1
+    second["received_at_ms"] += 1
+    _append(engine.input_path, first)
+    _append(engine.input_path, second)
+    now[0] += 2
+
+    result = engine.poll_once()
+    assert result["counters"]["complete_lines"] == 2
+    assert result["counters"]["valid_live_fills"] == 1
+    assert result["counters"]["out_of_order_rejected"] == 1
+    assert result["collector_gap_count"] == 1
+    assert result["gap_journal_status"] == "PROVEN"
+
+
+def test_reponse_l2_d_un_autre_marche_ou_sans_identite_est_refusee() -> None:
+    wrong_market = _book(9_400_000, coin="ETH")
+    assert checkpoint_module._parse_book(
+        wrong_market, received_at_ms=9_400_001, expected_coin="BTC",
+    ) is None
+    missing_identity = _book(9_400_000)
+    missing_identity.pop("coin")
+    assert checkpoint_module._parse_book(
+        missing_identity, received_at_ms=9_400_001, expected_coin="BTC",
+    ) is None
+    matching = checkpoint_module._parse_book(
+        _book(9_400_000, coin="kPEPE"),
+        received_at_ms=9_400_001,
+        expected_coin="kPEPE",
+    )
+    assert matching is not None and matching["coin"] == "kPEPE"
+
+
+def test_capture_ne_relabellise_pas_un_carnet_eth_comme_btc(tmp_path: Path) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_440_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda _coin: _book(now[0], coin="ETH"),
+        clock_ms=lambda: now[0],
+    )
+    _append(engine.input_path, _fill(now[0], event="wrong-market-response"))
+
+    result = engine.poll_once()
+    assert result["counters"]["fetch_retries"] == 1
+    assert result["captured"] == 0
+    assert result["pending"] == 2
+    assert not (tmp_path / OUTPUT_RELPATH).exists()
+
+
+@pytest.mark.parametrize("post_signal_burst", [False, True])
+def test_rafale_de_carnets_futurs_nevincit_pas_la_reference_presignal(
+    tmp_path: Path, post_signal_burst: bool,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    lane_path = tmp_path / checkpoint_module.LANE_RELPATH
+    lane_path.parent.mkdir(parents=True, exist_ok=True)
+    lane_path.write_bytes(b"")
+    signal_ms = 9_450_100
+    now = [signal_ms + 100]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    engine.poll_once()  # establish the forward-only lane offset before appending test observations
+    for offset in range(90, 100):
+        _append(lane_path, _lane_book(signal_ms - 100 + offset, event=f"pre-{offset}"))
+    if post_signal_burst:
+        for offset in range(1, 9):
+            _append(lane_path, _lane_book(signal_ms + offset, event=f"post-{offset}"))
+    _append(engine.input_path, _fill(signal_ms, event=f"presignal-{post_signal_burst}"))
+
+    result = engine.poll_once()
+    rows = [json.loads(line) for line in (tmp_path / OUTPUT_RELPATH).read_text().splitlines()]
+    reference = next(row for row in rows if row["checkpoint_stage"] == "REFERENCE")
+    assert result["counters"]["reference_bound_presignal"] == 1
+    assert reference["reference_binding"]["observed_received_at_ms"] == signal_ms - 1
+    assert reference["reference_binding"]["observed_received_at_ms"] < signal_ms
+
+
+@pytest.mark.parametrize("pending_item", [None, {"stage": "UNKNOWN"}])
+def test_file_pending_corrompue_est_quarantainee_sans_planter(
+    tmp_path: Path, pending_item: object,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    now = [9_500_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    valid = {
+        "coin": "BTC", "metaorder_id": "healthy", "stage": "REFERENCE",
+        "checkpoint_id": "healthy:REFERENCE", "target_wall_ms": now[0] + 1_000,
+        "attempts": 0,
+    }
+    assert engine._enqueue_checkpoints([valid]) is True
+    engine.state["pending"].append(pending_item)
+
+    result = engine.poll_once()
+    assert result["pending"] == 1
+    assert result["counters"]["invalid_rejected"] == 1
+    assert result["coverage_receipt_status"] == "UNMEASURABLE"
+    assert result["coverage_receipt"]["gap_count"] == 1
+
+
+@pytest.mark.parametrize("capacity,expected_started", [(0, 0), (1, 0), (2, 1)])
+def test_capacity_is_reserved_before_emitting_reference(
+    tmp_path: Path, monkeypatch, capacity: int, expected_started: int,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    monkeypatch.setattr(checkpoint_module, "MAX_PENDING", capacity)
+    now = [9_600_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    engine._schedule_fill(_fill(now[0], event=f"capacity-{capacity}"), now_ms=now[0])
+    assert engine.state["counters"]["metaorders_started"] == expected_started
+    rows = (tmp_path / OUTPUT_RELPATH).read_text(encoding="utf-8").splitlines() \
+        if (tmp_path / OUTPUT_RELPATH).exists() else []
+    if capacity < 2:
+        assert rows == []
+        assert engine.state["counters"]["pending_overflow_rejected"] == 2
+    else:
+        assert engine.state["counters"]["pending_overflow_rejected"] == 0
+
+
+def test_une_place_suffit_si_la_reference_presignal_est_deja_liee(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    _create_empty_fill_tape(tmp_path)
+    lane_path = tmp_path / checkpoint_module.LANE_RELPATH
+    lane_path.parent.mkdir(parents=True, exist_ok=True)
+    lane_path.write_bytes(b"")
+    monkeypatch.setattr(checkpoint_module, "MAX_PENDING", 1)
+    now = [9_650_000]
+    engine = CopyVaultCheckpointTail(
+        tmp_path, fetch_book=lambda coin: _book(now[0], coin=coin), clock_ms=lambda: now[0],
+    )
+    engine.poll_once()
+    _append(lane_path, _lane_book(now[0] - 1, event="capacity-reference"))
+    _append(engine.input_path, _fill(now[0], event="one-slot-presignal"))
+
+    result = engine.poll_once()
+    rows = [json.loads(line) for line in (tmp_path / OUTPUT_RELPATH).read_text().splitlines()]
+    assert result["counters"]["metaorders_started"] == 1
+    assert result["counters"]["pending_overflow_rejected"] == 0
+    assert result["pending"] == 1
+    assert [row["checkpoint_stage"] for row in rows] == ["REFERENCE"]
 
 
 @pytest.mark.parametrize(
@@ -264,7 +532,7 @@ def _book(now_ms: int) -> dict:
     ],
 )
 def test_checkpoint_parser_refuse_les_niveaux_l2_invalides(bids, asks) -> None:
-    raw = {"time": 2_000, "levels": [bids, asks]}
+    raw = {"coin": "BTC", "time": 2_000, "levels": [bids, asks]}
 
     assert checkpoint_module._parse_book(raw, received_at_ms=2_010) is None
 
@@ -272,6 +540,7 @@ def test_checkpoint_parser_refuse_les_niveaux_l2_invalides(bids, asks) -> None:
 @pytest.mark.parametrize("invalid_time", [True, 2_000.0, "2000", 0, -1])
 def test_checkpoint_parser_rejette_les_timestamps_l2_ambigus(invalid_time) -> None:
     raw = {
+        "coin": "BTC",
         "time": invalid_time,
         "levels": [
             [["99", "1"]],
@@ -288,7 +557,7 @@ def test_first_start_baselines_existing_fills_without_replaying_history(tmp_path
     now = [2_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
 
@@ -308,7 +577,7 @@ def test_checkpoint_accepte_le_marqueur_is_snapshot_snake_case(tmp_path: Path) -
     now = [2_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     fill = _fill(now[0], event="snake-case")
@@ -326,7 +595,7 @@ def test_checkpoint_rejette_les_marqueurs_snapshot_contradictoires(tmp_path: Pat
     now = [2_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     fill = _fill(now[0], event="conflicting-snapshot-markers")
@@ -386,7 +655,7 @@ def test_checkpoint_rejette_direction_et_timestamps_non_stricts(
     now = [2_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     fill = _fill(now[0], event=f"invalid-{field}")
@@ -426,7 +695,7 @@ def test_forward_fill_captures_reference_entry_and_real_exit_without_lookahead(
     now = [1_000_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     _append(tmp_path / INPUT_RELPATH, _fill(now[0]))
@@ -485,7 +754,7 @@ def test_partial_duplicate_stale_and_continuation_fills_cannot_fabricate_checkpo
     now = [2_000_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     input_path = tmp_path / INPUT_RELPATH
@@ -518,7 +787,7 @@ def test_troisieme_fill_live_planifie_des_checkpoints_de_continuation(tmp_path: 
     now = [2_500_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     input_path = tmp_path / INPUT_RELPATH
@@ -556,7 +825,7 @@ def test_live_tail_et_replay_partagent_identite_immuable(tmp_path: Path) -> None
     fill = _fill(now[0], event="identity")
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     _append(tmp_path / INPUT_RELPATH, fill)
@@ -583,7 +852,7 @@ def test_open_explicite_redemarre_un_metaordre_meme_dans_la_fenetre(tmp_path: Pa
     now = [4_000_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     input_path = tmp_path / INPUT_RELPATH
@@ -611,14 +880,14 @@ def test_checkpoints_simultanes_du_meme_coin_partagent_une_observation_l2(
 
     def fetch(coin: str) -> dict:
         fetches.append(coin)
-        return _book(now[0])
+        return _book(now[0], coin=coin)
 
     engine = CopyVaultCheckpointTail(
         tmp_path,
         fetch_book=fetch,
         clock_ms=lambda: now[0],
     )
-    engine.state["pending"] = [
+    pending = [
         {
             "coin": "BTC",
             "metaorder_id": f"meta-{index}",
@@ -629,6 +898,7 @@ def test_checkpoints_simultanes_du_meme_coin_partagent_une_observation_l2(
         }
         for index in range(2)
     ]
+    assert engine._enqueue_checkpoints(pending) is True
 
     result = engine.poll_once()
 
@@ -649,7 +919,7 @@ def test_checkpoint_conserve_et_rejoue_le_symbole_native_case_sensitive(tmp_path
 
     def fetch(coin: str) -> dict:
         fetched.append(coin)
-        return _book(now[0])
+        return _book(now[0], coin=coin)
 
     engine = CopyVaultCheckpointTail(
         tmp_path, fetch_book=fetch, clock_ms=lambda: now[0]
@@ -746,7 +1016,7 @@ def test_file_replacement_is_recovered_and_SEGMENTS_the_clean_epoch(tmp_path: Pa
     now = [6_000_000]
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     input_path = tmp_path / INPUT_RELPATH
@@ -764,7 +1034,7 @@ def test_file_replacement_is_recovered_and_SEGMENTS_the_clean_epoch(tmp_path: Pa
     assert result["counters"]["reconnect_backfill_blocked"] == 1
     assert result["collector_gap_count"] == 1
     assert result["coverage_receipt_status"] == "UNMEASURABLE"
-    assert result["coverage_receipt_reason"] == "GAPS_PRESENT"
+    assert result["coverage_receipt_reason"] == "INPUT_NOT_FULLY_READ:ROTATED"
     assert result["gap_journal_status"] == "PROVEN"
     assert result["gap_journal_reason"] == "OK"
     assert result["replay_evidence_complete"] is False
@@ -797,9 +1067,10 @@ def test_pending_overflow_retains_existing_work_and_fails_closed(
 ) -> None:
     now = [7_000_000]
     monkeypatch.setattr(checkpoint_module, "MAX_PENDING", 2)
+    _create_empty_fill_tape(tmp_path)
     engine = CopyVaultCheckpointTail(
         tmp_path,
-        fetch_book=lambda _coin: _book(now[0]),
+        fetch_book=lambda _coin: _book(now[0], coin=_coin),
         clock_ms=lambda: now[0],
     )
     existing = {
@@ -807,7 +1078,7 @@ def test_pending_overflow_retains_existing_work_and_fails_closed(
         "checkpoint_id": "existing:ENTRY", "target_wall_ms": now[0] + 1_000,
         "attempts": 0,
     }
-    engine.state["pending"] = [existing]
+    assert engine._enqueue_checkpoints([existing]) is True
 
     engine._schedule_fill(_fill(now[0], event="overflow"), now_ms=now[0])
 
@@ -827,7 +1098,8 @@ def test_un_arret_SANS_checkpoint_en_attente_est_declare(tmp_path: Path) -> None
     from hl_observer.collection import copy_vault_gap_windows as GAPS
 
     now = [5_000_000]
-    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0]),
+    _create_empty_fill_tape(tmp_path)
+    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0], coin=_coin),
                                      clock_ms=lambda: now[0])
     engine.poll_once()
     assert engine.state["counters"]["writer_outages"] == 0 and not engine.state.get("gap_windows")
@@ -849,7 +1121,8 @@ def test_un_arret_SANS_checkpoint_en_attente_est_declare(tmp_path: Path) -> None
 
 def test_une_cadence_normale_ne_declare_aucun_arret(tmp_path: Path) -> None:
     now = [5_000_000]
-    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0]),
+    _create_empty_fill_tape(tmp_path)
+    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0], coin=_coin),
                                      clock_ms=lambda: now[0])
     for _ in range(40):
         engine.poll_once()
@@ -859,7 +1132,8 @@ def test_une_cadence_normale_ne_declare_aucun_arret(tmp_path: Path) -> None:
 
 def test_un_arret_compte_dans_les_trous_du_collecteur(tmp_path: Path) -> None:
     now = [5_000_000]
-    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0]),
+    _create_empty_fill_tape(tmp_path)
+    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0], coin=_coin),
                                      clock_ms=lambda: now[0])
     assert engine.poll_once()["replay_evidence_complete"] is True
     now[0] += 10 * 60_000
@@ -872,7 +1146,8 @@ def test_au_chargement_le_journal_d_une_coupure_est_ramene_a_un_intervalle(tmp_p
     from hl_observer.collection import copy_vault_gap_windows as GAPS
 
     now = [5_000_000]
-    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0]),
+    _create_empty_fill_tape(tmp_path)
+    engine = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0], coin=_coin),
                                      clock_ms=lambda: now[0])
     engine.poll_once()
     etat = json.loads((tmp_path / STATE_RELPATH).read_text(encoding="utf-8"))
@@ -884,7 +1159,7 @@ def test_au_chargement_le_journal_d_une_coupure_est_ramene_a_un_intervalle(tmp_p
     (tmp_path / STATE_RELPATH).write_text(json.dumps(etat), encoding="utf-8")
 
     now[0] += 1_000
-    repris = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0]),
+    repris = CopyVaultCheckpointTail(tmp_path, fetch_book=lambda _coin: _book(now[0], coin=_coin),
                                      clock_ms=lambda: now[0])
     assert len(repris.state["gap_windows"]) == 1
     assert repris.state["gap_windows"][0]["n"] == 302

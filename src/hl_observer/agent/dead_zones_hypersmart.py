@@ -22,16 +22,24 @@ ZONES = [
     creer_zone_morte(
         id="COPY_TRADING_NO_EDGE",
         hypothese="Copier les fills des whales rapporte, si on filtre/regle assez bien.",
-        verdict="Le copy-trading n'a AUCUN edge, a AUCUN horizon.",
-        mesure="edge net median apres un fill de leader, hors echantillon",
+        verdict=(
+            "Repère historique négatif rapporté à coûts nuls; définition partiellement non "
+            "réconciliée. Ce n'est pas le PnL paper actuel ni une conclusion universelle."
+        ),
+        mesure=(
+            "rapport OOS du 2026-07-11 : 24 133 signaux (9–10 juillet), 16 462 marks à la "
+            "seconde sur 8 actifs, split temporel train/test; score publié à coûts nuls. "
+            "L'archive ne précise pas l'agrégateur ni l'horizon exacts du score −7,97 bps."
+        ),
         valeur=-7.97, unite="bps",
         echantillon=24133,
         entree_mesuree="fill_public_leader",
         date="2026-07-11",
         lecon=(
-            "Un score de wallet n'est pas un edge en bps. Un consensus n'est pas une preuve de "
-            "rentabilite. MEME A COUT ZERO l'esperance reste negative : aucun reglage de seuil, "
-            "de SL/TP, de filtre ou de hedge ne peut sauver un signal qui ne predit rien."
+            "Le rapport historique documente un résultat négatif sur les signaux et configurations "
+            "qu'il a étudiés, y compris un calcul publié à coûts nuls. Il ne prouve pas le PnL "
+            "actuel, tous les horizons, ni toutes les politiques Copy-Vault; toute nouvelle "
+            "politique exige une preuve causale propre et ses coûts complets."
         ),
         condition_de_reouverture=(
             "un mecanisme STRUCTURELLEMENT different (ex. acces au flux d'ordres AVANT execution, "
@@ -98,10 +106,15 @@ ZONES = [
             "que le gradient boosting n'a pas trouve."
         ),
         verdict=(
-            "Plus de CAPACITE ne cree pas d'INFORMATION. Le signal sous-jacent a un edge mesure "
-            "NEGATIF hors echantillon, meme a cout ZERO."
+            "Le rapport historique est négatif pour le signal public étudié; il ne démontre pas "
+            "que tout modèle ou toute politique serait négatif. Référence partiellement "
+            "réconciliée, pas PnL paper actuel."
         ),
-        mesure="edge net du signal, hors echantillon, a cout zero (la borne haute absolue)",
+        mesure=(
+            "même référence OOS publiée le 2026-07-11 : 24 133 signaux, 16 462 marks à la "
+            "seconde sur 8 actifs, split temporel train/test et score à coûts nuls; l'archive "
+            "ne précise pas l'agrégateur ni l'horizon exacts du score −7,97 bps"
+        ),
         valeur=-7.97, unite="bps",
         echantillon=24133,
         # 🔴 CE CHAMP EST LE CORRECTIF DE MA FAUTE DU 2026-07-13.

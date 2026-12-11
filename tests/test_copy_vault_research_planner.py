@@ -32,6 +32,160 @@ def _ligne(plan, hypothese):
     return next(h for h in plan["hypotheses"] if h["hypothesis"] == hypothese)
 
 
+def _recu_replication_contexte(*, capital, statut, run, hypothesis, net, intervalle,
+                               protocole=None, fingerprint=None):
+    record = {
+        "run_id": run,
+        "config": {"capital_usd": capital},
+        "summary": {"net_usd_per_day": net, "interval_95": intervalle, "distinct_days": 40},
+        "verdicts": [{"hypothesis": hypothesis, "status": statut, "reason": run}],
+    }
+    if protocole is not None:
+        record["protocol_id"] = protocole
+    if fingerprint is not None:
+        record["dataset_fingerprint"] = fingerprint
+    return record
+
+
+@pytest.mark.parametrize("ordre_inverse", [False, True])
+def test_alias_historique_350_ne_supersede_pas_le_recu_net_actuel_100(ordre_inverse):
+    courant = _recu_replication_contexte(
+        capital=100.0, statut="PROMISING", run="current-100", hypothesis="copy_vault_slow_replication_paper",
+        net=0.10, intervalle=[0.05, 0.15],
+    )
+    historique = _recu_replication_contexte(
+        capital=350.0, statut="REJECTED", run="imported-350", hypothesis="copy_vault_slow_replication_350usd",
+        net=-2.0, intervalle=[-3.0, -1.0],
+    )
+
+    plan = P.build_plan([historique, courant] if ordre_inverse else [courant, historique])
+    ligne_courante = _ligne(plan, "copy_vault_slow_replication_paper")
+    ligne_historique = next(h for h in plan["hypotheses"] if h["role_contexte"] == "HISTORICAL")
+
+    assert ligne_courante["run_id"] == "current-100"
+    assert ligne_courante["status"] == "PROMISING" and ligne_courante["usd_par_jour"] == pytest.approx(0.10)
+    assert ligne_historique["run_id"] == "imported-350" and ligne_historique["status"] == "REJECTED"
+    assert ligne_historique["contexte_recu"]["capital_usd"] == 350.0
+    assert "ne supersède pas le contexte courant" in ligne_historique["action"]
+    assert plan["prochaine_action"] == "copy_vault_slow_replication_paper"
+
+
+def test_rejet_historique_sans_recu_100_ne_devient_pas_un_rejet_du_contexte_courant():
+    historique = _recu_replication_contexte(
+        capital=350.0, statut="REJECTED", run="only-350", hypothesis="copy_vault_slow_replication_350usd",
+        net=-2.0, intervalle=[-3.0, -1.0],
+    )
+
+    plan = P.build_plan([historique])
+    courant = _ligne(plan, "copy_vault_slow_replication_paper")
+    ligne_historique = next(h for h in plan["hypotheses"] if h["role_contexte"] == "HISTORICAL")
+
+    assert courant["status"] == "UNMEASURABLE" and courant["run_id"] is None
+    assert courant["reason"] == "NO_RECEIPT_AT_PLAN_CAPITAL"
+    assert "aucun reçu de réplication au capital du plan (100 USD)" in courant["action"]
+    assert ligne_historique["status"] == "REJECTED" and ligne_historique["run_id"] == "only-350"
+    assert plan["prochaine_action"] is None
+
+
+def test_rejet_dans_le_meme_contexte_supersede_bien_le_recu_prometteur():
+    courant = _recu_replication_contexte(
+        capital=100.0, statut="PROMISING", run="current-promising", hypothesis="copy_vault_slow_replication_paper",
+        net=0.10, intervalle=[0.05, 0.15],
+    )
+    rejet = _recu_replication_contexte(
+        capital=100.0, statut="REJECTED", run="current-rejected", hypothesis="copy_vault_slow_replication_350usd",
+        net=-0.10, intervalle=[-0.15, -0.05],
+    )
+
+    plan = P.build_plan([courant, rejet])
+    ligne = _ligne(plan, "copy_vault_slow_replication_paper")
+
+    assert len(plan["hypotheses"]) == 1
+    assert ligne["run_id"] == "current-rejected" and ligne["status"] == "REJECTED"
+    assert ligne["essais_enregistres"] == 2
+    assert plan["prochaine_action"] is None
+
+
+def test_protocoles_ou_fingerprints_distincts_ne_se_supersedent_pas():
+    premier = _recu_replication_contexte(
+        capital=100.0, statut="PROMISING", run="protocol-a", hypothesis="copy_vault_slow_replication_paper",
+        net=0.10, intervalle=[0.05, 0.15], protocole="replication-v1", fingerprint="a" * 64,
+    )
+    second = _recu_replication_contexte(
+        capital=100.0, statut="REJECTED", run="protocol-b", hypothesis="copy_vault_slow_replication_paper",
+        net=-0.10, intervalle=[-0.15, -0.05], protocole="replication-v2", fingerprint="b" * 64,
+    )
+
+    plan = P.build_plan([premier, second])
+    lignes = {h["run_id"]: h for h in plan["hypotheses"]}
+
+    assert set(lignes) == {"protocol-a", "protocol-b"}
+    assert lignes["protocol-a"]["status"] == "PROMISING"
+    assert lignes["protocol-b"]["status"] == "REJECTED"
+    assert lignes["protocol-a"]["contexte_recu"]["dataset_fingerprint"] == "a" * 64
+    assert lignes["protocol-b"]["contexte_recu"]["protocole"] == "replication-v2"
+    assert lignes["protocol-a"]["hypothesis"] != lignes["protocol-b"]["hypothesis"]
+
+
+def test_exces_brut_leader_ne_devient_jamais_un_pnl_paper_ni_une_priorite_economique():
+    exces_brut = {
+        "run_id": "signal-brut-25bps",
+        "evidence_tier": "T",
+        "config": {"period_days": [1], "min_dates": 12},
+        "primary": {
+            "exces_tete_bps_jour": 25.0,
+            "exces_tete_intervalle_bps_jour": [20.0, 30.0],
+            "niveau_intervalle": 0.95,
+            "dates": 30,
+            # Même si un producteur amont ajoute un montant, ce n'est pas une mesure de réplication.
+            "usd_par_jour": 9.99,
+            "capital_usd_de_la_mesure": 100.0,
+        },
+        "verdicts": [{"hypothesis": "copy_vault_leader_skill_persistence", "status": "MORE_DATA"}],
+    }
+    net_paper = _ouvertures("MORE_DATA", 10.0, [5.0, 15.0], 30, 0.10)
+
+    plan = P.build_plan([exces_brut, net_paper])
+    brut = _ligne(plan, "copy_vault_leader_skill_persistence")
+    net = _ligne(plan, "copy_vault_aggressive_open_drift")
+
+    assert brut["effet"] == 25.0 and brut["unite"] == "bps_par_jour"
+    assert brut["nature_mesure"] == "EXCES_BRUT_LEADER_NON_EXECUTABLE"
+    assert brut["usd_par_jour"] is None and brut["usd_par_jour_mesure"] is None
+    assert brut["capital_usd_de_la_mesure"] is None and brut["priorite"] == 0.0
+    assert "aucun USD/jour n'est dérivé" in brut["note"]
+    assert net["usd_par_jour"] == pytest.approx(0.10) and net["priorite"] > 0.0
+    assert plan["prochaine_action"] == "copy_vault_aggressive_open_drift"
+    assert plan["hypotheses"].index(net) < plan["hypotheses"].index(brut)
+
+    rendu = P.render_plan(plan)
+    assert "EXCES_BRUT_LEADER_NON_EXECUTABLE" in brut["nature_mesure"]
+    assert "non comparable au PnL net d'un portefeuille" in rendu
+
+
+def test_modele_de_selection_leader_garde_son_exces_brut_hors_des_montants_paper():
+    record = {
+        "run_id": "modele-signal-brut",
+        "config": {"period_days": [1], "min_dates": 12},
+        "leader_model": {"summary": {
+            "exces_tete_bps_jour": 40.0,
+            "exces_tete_intervalle_bps_jour": [30.0, 50.0],
+            "niveau_intervalle": 0.95,
+            "dates": 24,
+            "usd_par_jour": 4.0,
+            "capital_usd_de_la_mesure": 100.0,
+        }},
+        "verdicts": [{"hypothesis": "copy_vault_leader_selection_model", "status": "MORE_DATA"}],
+    }
+
+    ligne = P.build_plan([record])["hypotheses"][0]
+
+    assert ligne["effet"] == 40.0
+    assert ligne["nature_mesure"] == "EXCES_BRUT_LEADER_NON_EXECUTABLE"
+    assert ligne["usd_par_jour"] is None and ligne["usd_par_jour_mesure"] is None
+    assert ligne["capital_usd_de_la_mesure"] is None and ligne["priorite"] == 0.0
+
+
 def test_un_effet_net_et_precis_passe_devant_un_effet_flou_et_un_rejet_ne_recoit_plus_rien():
     registre = [
         _replication("MORE_DATA", 0.80, [-3.0, 4.6], 10),                    # gros effet apparent, très flou
@@ -165,8 +319,8 @@ def test_l_outil_ecrit_le_plan_depuis_le_registre_verifie(tmp_path):
     assert etude.run_plan(tmp_path)["status"] == "REGISTRE_NON_VERIFIE"
 
 
-def test_lecture_en_quatre_cas_et_on_n_attend_pas_des_annees():
-    """Cas réel du 2026-11-11 : 602 jours mesurés, effet -2 bps/jour, il faudrait 10 946 jours pour trancher."""
+def test_lecture_en_quatre_cas_ne_convertit_pas_un_bootstrap_asymetrique_en_eta_normal():
+    """Cas historique : l'IC bootstrap asymétrique reste visible sans ETA normal non justifié."""
     persistance = {"run_id": "p", "config": {"period_days": [7], "min_dates": 12},
                    "primary": {"exces_tete_bps_jour": -2.06, "exces_tete_intervalle_bps_jour": [-17.21, 11.56],
                                "niveau_intervalle": 0.9982, "dates": 86},
@@ -183,19 +337,37 @@ def test_lecture_en_quatre_cas_et_on_n_attend_pas_des_annees():
         "copy_vault_slow_replication_paper": "SIGNAL_PROMETTEUR",
         "copy_vault_aggressive_open_drift": "DONNEES_INSUFFISANTES",
         "hypothese_sans_extracteur": "DONNEES_INSUFFISANTES",                 # rien d'inventé
-        "copy_vault_leader_skill_persistence": "ABSENCE_D_AVANTAGE_DEMONTRE",
+        "copy_vault_leader_skill_persistence": "DONNEES_INSUFFISANTES",
         "copy_vault_naive_mirror_taker": "ABSENCE_D_AVANTAGE_DEMONTRE",
     }
     sans_fin = _ligne(plan, "copy_vault_leader_skill_persistence")
-    assert sans_fin["jours_pour_trancher"] > 5_000 and sans_fin["action"].startswith("ne pas attendre")
-    # ordre : priorité, puis ce qui peut encore apprendre le plus vite ; l'absence d'avantage ferme la marche
+    assert sans_fin["jours_pour_trancher"] is None
+    assert sans_fin["status"] == "UNMEASURABLE"
+    assert sans_fin["raison_indisponibilite_statistique"] == "BOOTSTRAP_ASYMETRIQUE_SANS_DISTRIBUTION"
+    assert "ne pas convertir cet intervalle en score normal ni en ETA" in sans_fin["action"]
+    # l'ETA normal ancien n'est plus calculé pour ces IC bootstrap asymétriques ; égalité de priorité
+    # résolue par les jours restants connus, sans fabriquer une durée statistique.
     ordre = [h["hypothesis"] for h in plan["hypotheses"]]
     assert ordre[0] == "copy_vault_slow_replication_paper"
-    assert ordre.index("copy_vault_aggressive_open_drift") < ordre.index("copy_vault_leader_skill_persistence")
-    assert set(ordre[-2:]) == {"copy_vault_leader_skill_persistence", "copy_vault_naive_mirror_taker"}
+    assert _ligne(plan, "copy_vault_aggressive_open_drift")["priorite"] == 0.0
+    assert sans_fin["priorite"] == 0.0
+    assert ordre[-1] == "copy_vault_naive_mirror_taker"
     fragile = P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)])["hypotheses"][0]
     assert fragile["lecture"] == "SIGNAL_FRAGILE"                             # net et précis, mais pas encore 30 jours
     assert "signal fragile" in P.render_plan(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)]))
+
+
+def test_recu_bootstrap_avec_intervalle_contradictoire_est_visible_mais_non_classe() -> None:
+    plan = P.build_plan([_ouvertures("MORE_DATA", 12.0, [-18.0, -6.0], 30, 0.4)])
+    ligne = _ligne(plan, "copy_vault_aggressive_open_drift")
+
+    assert ligne["estimateur_effet"] == "moyenne_des_moyennes_journalieres_par_decision"
+    assert ligne["methode_intervalle"] == "bootstrap_percentile_circulaire_par_blocs_jours"
+    assert ligne["unite"] == "bps_par_decision" and ligne["fenetre_jours"] == 30
+    assert ligne["status"] == "UNMEASURABLE"
+    assert ligne["effet"] == 12.0 and ligne["intervalle"] == [-18.0, -6.0]
+    assert ligne["raison_indisponibilite_statistique"] == "EFFET_HORS_INTERVALLE_BOOTSTRAP"
+    assert ligne["priorite"] == 0.0 and plan["prochaine_action"] is None
 
 
 def test_la_selection_de_leaders_est_lue_par_le_planificateur():
@@ -299,6 +471,110 @@ def test_effet_trop_petit_pour_un_eta_representable_ne_fait_pas_planter_le_plani
     assert ligne["jours_restants"] is None
     assert ligne["priorite"] == 0.0
     assert "ETA statistique inconnu" in ligne["action"]
+
+
+def test_lecture_refuse_un_intervalle_normal_incompatible_avec_l_effet() -> None:
+    mesure = P._lecture({
+        "effet": 12.0,
+        "intervalle": [-18.0, -6.0],
+        "niveau": 0.95,
+        "unite": "bps_par_decision",
+        "jours": 30,
+        "fenetre_jours": 30,
+        "estimateur_effet": "moyenne_journaliere",
+        "methode_intervalle": "normal_wald",
+    })
+
+    assert mesure["donnees_invalides"] is True
+    assert mesure["p_positif"] is None
+    assert mesure["p_positif_sceptique"] is None
+    assert mesure["raison_indisponibilite"] == "EFFET_ET_INTERVALLE_INCOHERENTS"
+
+
+def test_bootstrap_asymetrique_reste_visible_sans_score_normal_invente() -> None:
+    mesure = P._lecture({
+        "effet": 2.0,
+        "intervalle": [0.5, 3.8],
+        "niveau": 0.95,
+        "unite": "bps_par_decision",
+        "jours": 30,
+        "fenetre_jours": 30,
+        "estimateur_effet": "moyenne_journaliere",
+        "methode_intervalle": "bootstrap_percentile",
+    })
+
+    assert mesure["donnees_invalides"] is False
+    assert mesure["score_normal_disponible"] is False
+    assert mesure["p_positif"] is None
+    assert mesure["jours_pour_trancher"] is None
+    assert mesure["raison_indisponibilite"] == "BOOTSTRAP_ASYMETRIQUE_SANS_DISTRIBUTION"
+
+
+def test_intervalle_normal_coherent_conserve_le_score_exploratoire() -> None:
+    mesure = P._lecture({
+        "effet": 2.0,
+        "intervalle": [1.0, 3.0],
+        "niveau": 0.95,
+        "unite": "bps_par_decision",
+        "jours": 30,
+        "fenetre_jours": 30,
+        "estimateur_effet": "moyenne_journaliere",
+        "methode_intervalle": "normal_wald",
+    })
+
+    assert mesure["donnees_invalides"] is False
+    assert mesure["score_normal_disponible"] is True
+    assert mesure["p_positif"] == pytest.approx(0.99999, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [
+        {"estimateur_effet": None},
+        {"methode_intervalle": None},
+        {"unite": "unite_inconnue"},
+        {"fenetre_jours": 29},
+    ],
+)
+def test_score_refuse_si_estimateur_unite_ou_fenetre_ne_sont_pas_associes(modification) -> None:
+    preuve = {
+        "effet": 2.0,
+        "intervalle": [1.0, 3.0],
+        "niveau": 0.95,
+        "unite": "bps_par_decision",
+        "jours": 30,
+        "fenetre_jours": 30,
+        "estimateur_effet": "moyenne_journaliere",
+        "methode_intervalle": "normal_wald",
+    }
+    preuve.update(modification)
+
+    mesure = P._lecture(preuve)
+
+    assert mesure["donnees_invalides"] is True
+    assert mesure["p_positif"] is None
+    assert mesure["raison_indisponibilite"] == "ASSOCIATION_EFFET_INTERVALLE_INCOMPLETE"
+
+
+def test_prochaine_action_ecarte_une_piste_terminalement_non_informative() -> None:
+    terminale = _ouvertures("MORE_DATA", 0.02, [-0.08, 0.12], 30, 10.0)
+    relancable = _replication("MORE_DATA", 0.10, [0.05, 0.15], 10)
+
+    plan = P.build_plan([terminale, relancable])
+    ligne_terminale = _ligne(plan, "copy_vault_aggressive_open_drift")
+
+    assert ligne_terminale["action"].startswith("ne pas attendre")
+    assert ligne_terminale["priorite"] > 0.0  # score conservé à titre diagnostique
+    assert ligne_terminale["eligible_prochaine_action"] is False
+    assert plan["prochaine_action"] == "copy_vault_slow_replication_paper"
+
+
+def test_prochaine_action_n_est_pas_assignee_a_une_piste_qu_il_faut_abandonner() -> None:
+    plan = P.build_plan([_ouvertures("MORE_DATA", 0.02, [-0.08, 0.12], 30, 10.0)])
+
+    assert plan["hypotheses"][0]["priorite"] > 0.0
+    assert plan["hypotheses"][0]["eligible_prochaine_action"] is False
+    assert plan["prochaine_action"] is None
 
 
 @pytest.mark.parametrize("statut_historique", ["PROMISING", "PROVEN"])

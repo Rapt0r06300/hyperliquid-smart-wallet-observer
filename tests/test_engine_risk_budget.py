@@ -14,6 +14,8 @@ Simulation paper uniquement. Aucun ordre réel.
 """
 from __future__ import annotations
 
+from itertools import count
+
 import pytest
 
 from hl_observer.risk.engine_risk_budget import (
@@ -25,10 +27,12 @@ from hl_observer.strategies.strategy_mode import GRINDER, SNIPER, UNKNOWN_LEGACY
 from hl_observer.ui.fusion_persistent_adapter import _portfolio_open_refusal
 
 CAPITAL = 1000.0        # soft = 4 % = 40 $ ; hard = 15 % = 150 $
+_EVENT_IDS = count()
 
 
 def _close(mode: str, net: float) -> dict:
-    return {"paper_action_type": "CLOSE", "strategy_mode": mode,
+    return {"delta_key": f"test-risk-budget:{next(_EVENT_IDS)}",
+            "paper_action_type": "CLOSE", "strategy_mode": mode,
             "coin": "BTC", "leader_side": "LONG",
             "estimated_net_pnl_usdc": net, "gross_pnl_usdc": net, "fee_cost_usdc": 0.0}
 
@@ -90,8 +94,11 @@ def test_an_invalid_threshold_falls_back_to_the_default_not_to_infinity(monkeypa
 def test_an_incoherent_config_cannot_make_hard_softer_than_soft(monkeypatch):
     monkeypatch.setenv("HYPERSMART_ENGINE_SOFT_LOSS_PCT", "10")
     monkeypatch.setenv("HYPERSMART_ENGINE_HARD_LOSS_PCT", "2")     # incohérent
-    b = evaluer_budgets([], equity_usdt=CAPITAL)
-    assert b[SNIPER].seuil_hard_usdc >= b[SNIPER].seuil_soft_usdc
+    ledger = [_close(SNIPER, -20.0)]
+    b = evaluer_budgets(ledger, equity_usdt=CAPITAL_PAPER)
+    assert b[SNIPER].seuil_soft_usdc == 2.0
+    assert b[SNIPER].seuil_hard_usdc == 2.0
+    assert b[SNIPER].refus == "SNIPER_HARD_LOSS_BUDGET_EXCEEDED"
 
 
 def test_an_unreadable_capital_does_not_disable_the_guard():
@@ -150,3 +157,49 @@ def test_garbage_never_crashes_the_budget():
     for bad in (None, [], [None], [{}]):
         rep = rapport_budgets(bad, equity_usdt=CAPITAL)  # type: ignore[arg-type]
         assert rep["moteurs_coupes"] == []
+
+
+@pytest.mark.parametrize("invalid", ["inf", "-inf", "nan", "101", "-1", "0", "bad"])
+def test_invalid_or_unbounded_threshold_configuration_blocks_new_exposure(monkeypatch, invalid):
+    monkeypatch.setenv("HYPERSMART_ENGINE_SOFT_LOSS_PCT", invalid)
+    budget = evaluer_budgets([], equity_usdt=CAPITAL_PAPER)[SNIPER]
+    assert budget.refus == "ENGINE_RISK_BUDGET_CONFIG_UNMEASURABLE"
+    assert budget.seuil_soft_usdc is None
+    assert budget.seuil_hard_usdc is None
+
+
+@pytest.mark.parametrize("capital", [float("nan"), float("inf"), 0.0, -100.0, True, None])
+def test_invalid_capital_makes_budget_unmeasurable_and_blocks_opening(capital):
+    budget = evaluer_budgets([], equity_usdt=capital)[SNIPER]
+    assert budget.refus == "ENGINE_RISK_BUDGET_CAPITAL_UNMEASURABLE"
+    assert budget.seuil_soft_usdc is None
+    assert budget.seuil_hard_usdc is None
+
+
+def test_inverted_soft_hard_pair_never_raises_the_hard_loss_limit(monkeypatch):
+    monkeypatch.setenv("HYPERSMART_ENGINE_SOFT_LOSS_PCT", "25")
+    monkeypatch.setenv("HYPERSMART_ENGINE_HARD_LOSS_PCT", "15")
+    budget = evaluer_budgets([_close(SNIPER, -20.0)], equity_usdt=CAPITAL_PAPER)[SNIPER]
+    assert budget.seuil_soft_usdc == 15.0
+    assert budget.seuil_hard_usdc == 15.0
+    assert budget.refus == "SNIPER_HARD_LOSS_BUDGET_EXCEEDED"
+
+
+def test_missing_realized_pnl_blocks_new_open_but_keeps_budget_unknown():
+    incomplete = _close(SNIPER, -20.0)
+    incomplete["estimated_net_pnl_usdc"] = None
+    budget = evaluer_budgets([incomplete], equity_usdt=CAPITAL_PAPER)[SNIPER]
+    assert budget.refus == "ENGINE_RISK_BUDGET_PNL_UNMEASURABLE"
+    assert budget.pnl_realise_usdc is None
+    assert _portfolio_open_refusal(
+        _State([incomplete]), new_notional_usdt=10.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
+    ) == "ENGINE_RISK_BUDGET_PNL_UNMEASURABLE"
+
+
+def test_real_open_gate_counts_a_realized_partial_reduction():
+    reduction = _close(SNIPER, -20.0)
+    reduction.update({"paper_action_type": "REDUCE", "delta_key": "risk-reduce-1",
+                      "matched_position_key": "position-1", "reduced_qty": 0.5})
+    assert _portfolio_open_refusal(
+        _State([reduction]), new_notional_usdt=10.0, coin="BTC", side="LONG", strategy_mode=SNIPER,
+    ) == "SNIPER_HARD_LOSS_BUDGET_EXCEEDED"

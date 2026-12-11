@@ -12,7 +12,10 @@ from hl_observer.market_truth.executable_replay import (
 )
 from hl_observer.market_truth.pipeline import MarketTruthPipeline
 from hl_observer.market_truth.truth_chain import TruthChain
-from hl_observer.market_truth.validation import evaluate_research_candidate
+from hl_observer.market_truth.validation import (
+    _valid_forward_evidence_row,
+    evaluate_research_candidate,
+)
 from hl_observer.simulation.paper_event import PaperEventType
 
 
@@ -335,6 +338,12 @@ def test_truth_chain_open_add_reduce_close_and_reconcile(tmp_path) -> None:
         for event in opened.paper_events
     )
 
+    # The paper ledger now requires a current portfolio mark before increasing
+    # exposure; supply the contemporaneous read-only book before the add.
+    chain.mark_from_events(
+        [_book(event_id="pre-add-mark", at_ms=2_000, bid=101, ask=102)],
+        observable_at_ms=2_000,
+    )
     added = chain.execute(
         ReplayIntent(
             signal_id="add",
@@ -417,14 +426,15 @@ def test_research_verdict_requires_oos_then_forward_paper() -> None:
         forward_trades=[1.0, -0.2],
         min_forward_trades=10,
     )
-    assert waiting.verdict == "FORWARD_PAPER"
+    assert waiting.verdict == "UNMEASURABLE"
+    assert waiting.reason == "FORWARD_PROOF_BINDING_MISSING"
 
     accepted = evaluate_research_candidate(
         backtest_trades=backtest,
         forward_trades=[value for _ in range(6) for value in (1.0, -0.2)],
         min_forward_trades=10,
     )
-    assert accepted.verdict == "PEPITE"
+    assert accepted.verdict == "UNMEASURABLE"
     assert accepted.as_dict()["profit_guaranteed"] is False
 
     killed = evaluate_research_candidate(
@@ -438,3 +448,247 @@ def test_research_verdict_requires_oos_then_forward_paper() -> None:
         ],
     )
     assert killed.verdict == "KILL"
+
+
+def _bound_market_truth_fixture():
+    day_ms = 86_400_000
+    config_sha = "a" * 64
+    backtest_dataset_sha = "b" * 64
+    forward_dataset_sha = "c" * 64
+    backtest = []
+    events = []
+    dataset_rows = []
+    train_ids = []
+    oos_ids = []
+    values = [1.5, -0.8] * 14 + [1.5, -0.8, 1.5, -0.8] * 20
+    for index, value in enumerate(values):
+        trade_id = f"backtest-{index}"
+        signal_id = f"signal-{trade_id}"
+        event_id = f"event-{trade_id}"
+        timestamp = (
+            1_000 + index
+            if index < 28
+            else ((index - 28) // 4 + 1) * day_ms + 1_000 + index
+        )
+        backtest.append(
+            {
+                "trade_id": trade_id,
+                "signal_id": signal_id,
+                "decision_ts_ms": timestamp,
+                "net_pnl_usdc": value,
+                "regime": "up" if index % 4 in {0, 1} else "down",
+                "candidate_config_sha256": config_sha,
+                "dataset_sha256": backtest_dataset_sha,
+                "causal_event_ids": [event_id],
+            }
+        )
+        events.append(
+            {
+                "event_id": event_id,
+                "trade_id": trade_id,
+                "decision_ts_ms": timestamp,
+                "data_ts_ms": timestamp - 1,
+            }
+        )
+        dataset_rows.append({"published_at_ms": timestamp})
+        (train_ids if index < 28 else oos_ids).append(trade_id)
+
+    split_plan = {
+        "train_trade_ids": train_ids,
+        "oos_trade_ids": oos_ids,
+        "freeze_ts_ms": day_ms - 1,
+        "complete_oos_day_starts_ms": [day * day_ms for day in range(1, 21)],
+        "oos_control_identity": "NO_TRADE_CONTROL",
+        "oos_control_daily_net_pnl_usd": [0.1] * 20,
+        "oos_trial_count": 432,
+    }
+    backtest_validation = {
+        "dataset_rows": dataset_rows,
+        "evaluation_cutoff_ms": 21 * day_ms,
+        "split_plan": split_plan,
+    }
+
+    forward = []
+    evidence = []
+    evidence_bindings = {}
+    for index in range(20):
+        trade_id = f"forward-{index}"
+        signal_id = f"signal-{trade_id}"
+        source_event_id = f"book-{trade_id}"
+        paper_event_id = f"paper-{trade_id}"
+        timestamp = (21 + index) * day_ms + 1_000
+        fill = {
+            "signal_id": signal_id,
+            "source_event_id": source_event_id,
+            "status": "FILLED",
+            "feed_quality_score": 95.0,
+        }
+        material = f"{signal_id}|{source_event_id}|{paper_event_id}|APPLIED"
+        chain_id = "truth:" + sha256(material.encode("utf-8")).hexdigest()
+        forward.append(
+            {
+                "trade_id": trade_id,
+                "signal_id": signal_id,
+                "decision_ts_ms": timestamp,
+                "net_pnl_usdc": 1.0 if index % 2 == 0 else -0.2,
+                "candidate_config_sha256": config_sha,
+                "dataset_sha256": forward_dataset_sha,
+            }
+        )
+        evidence_row = {
+                "chain_id": chain_id,
+                "signal_id": signal_id,
+                "signal_observable_at_ms": timestamp,
+                "source_event_id": source_event_id,
+                "feed_quality_score": 95.0,
+                "fill": fill,
+                "paper_event_ids": [paper_event_id],
+                "reconciliation": {"ok": True},
+                "outcome": "APPLIED",
+                "paper_only": True,
+                "real_execution": False,
+                "schema_version": "alina.market_truth.evidence.v2",
+            }
+        evidence_row["receipt_sha256"] = sha256(
+            json.dumps(
+                evidence_row,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        evidence.append(evidence_row)
+        evidence_bindings[trade_id] = chain_id
+
+    binding = {
+        "schema_version": "alina.market_truth.forward_binding.v1",
+        "candidate_config_sha256": config_sha,
+        "backtest_config_sha256": config_sha,
+        "forward_config_sha256": config_sha,
+        "backtest_dataset_sha256": backtest_dataset_sha,
+        "forward_dataset_sha256": forward_dataset_sha,
+        "freeze_ts_ms": day_ms - 1,
+        "forward_started_at_ms": 21 * day_ms,
+        "backtest_trade_ids": [row["trade_id"] for row in backtest],
+        "forward_trade_ids": [row["trade_id"] for row in forward],
+        "forward_evidence_chain_ids": evidence_bindings,
+    }
+    return backtest, forward, events, evidence, backtest_validation, binding
+
+
+def test_market_truth_accepts_only_identity_bound_post_freeze_paper_forward():
+    backtest, forward, events, evidence, validation, binding = _bound_market_truth_fixture()
+    verdict = evaluate_research_candidate(
+        backtest_trades=backtest,
+        forward_trades=forward,
+        evidence=evidence,
+        causal_events=events,
+        backtest_validation=validation,
+        forward_binding=binding,
+    )
+    assert verdict.verdict == "PEPITE"
+    assert verdict.forward["identity_binding_status"] == "VALID"
+    assert verdict.paper_only is True and verdict.real_execution is False
+
+
+def test_market_truth_rejects_overlapping_backtest_and_forward_trade_ids():
+    backtest, forward, events, evidence, validation, binding = _bound_market_truth_fixture()
+    bad_binding = {**binding, "forward_trade_ids": [backtest[0]["trade_id"], *binding["forward_trade_ids"][1:]]}
+    verdict = evaluate_research_candidate(
+        backtest_trades=backtest,
+        forward_trades=forward,
+        evidence=evidence,
+        causal_events=events,
+        backtest_validation=validation,
+        forward_binding=bad_binding,
+    )
+    assert verdict.verdict == "KILL"
+    assert verdict.reason == "FORWARD_VALIDATION_BINDING_INVALID"
+
+
+def test_market_truth_rejects_forward_before_freeze_or_changed_config():
+    backtest, forward, events, evidence, validation, binding = _bound_market_truth_fixture()
+    for bad_binding in (
+        {**binding, "forward_started_at_ms": binding["freeze_ts_ms"]},
+        {**binding, "forward_config_sha256": "d" * 64},
+    ):
+        verdict = evaluate_research_candidate(
+            backtest_trades=backtest,
+            forward_trades=forward,
+            evidence=evidence,
+            causal_events=events,
+            backtest_validation=validation,
+            forward_binding=bad_binding,
+        )
+        assert verdict.verdict == "KILL"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_quality", "expected_reconciliation"),
+    [
+        (lambda row: row["reconciliation"].update(ok="false"), 1, 1),
+        (lambda row: row["fill"].update(status="UNKNOWN_FILL"), 1, 0),
+        (lambda row: row.pop("reconciliation"), 1, 1),
+    ],
+)
+def test_market_truth_rejects_untrusted_reconciliation_and_unknown_fill_status(
+    mutation, expected_quality, expected_reconciliation
+):
+    backtest, forward, events, evidence, validation, binding = _bound_market_truth_fixture()
+    mutation(evidence[0])
+    verdict = evaluate_research_candidate(
+        backtest_trades=backtest,
+        forward_trades=forward,
+        evidence=evidence,
+        causal_events=events,
+        backtest_validation=validation,
+        forward_binding=binding,
+    )
+    assert verdict.verdict == "KILL"
+    assert verdict.quality_violations >= expected_quality
+    assert verdict.reconciliation_violations >= expected_reconciliation
+
+
+def test_truth_chain_receipt_digest_detects_mutated_reconciliation():
+    chain = TruthChain()
+    result = chain.execute(
+        ReplayIntent(
+            signal_id="receipt-digest",
+            coin="BTC",
+            position_side="LONG",
+            action="OPEN",
+            signal_observable_at_ms=1_000,
+            requested_notional_usdc=20.0,
+            latency_ms=0,
+        ),
+        [_book(event_id="receipt-book", at_ms=1_000)],
+    )
+    receipt = result.evidence.as_dict()
+    assert receipt["schema_version"] == "alina.market_truth.evidence.v2"
+    assert receipt["receipt_sha256"] == sha256(
+        json.dumps(
+            {key: value for key, value in receipt.items() if key != "receipt_sha256"},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert result.applied is True
+    assert _valid_forward_evidence_row(receipt, lambda _row: True)
+
+    tampered = {**receipt, "reconciliation": {"ok": "false"}}
+    backtest, forward, events, _evidence, validation, binding = _bound_market_truth_fixture()
+    binding["forward_evidence_chain_ids"][forward[0]["trade_id"]] = tampered["chain_id"]
+    verdict = evaluate_research_candidate(
+        backtest_trades=backtest,
+        forward_trades=forward,
+        evidence=[tampered, *_evidence[1:]],
+        causal_events=events,
+        backtest_validation=validation,
+        forward_binding=binding,
+    )
+    assert verdict.verdict == "KILL"
+    assert verdict.quality_violations > 0
+    assert verdict.reconciliation_violations > 0

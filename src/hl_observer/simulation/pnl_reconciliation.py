@@ -1,18 +1,25 @@
 from __future__ import annotations
 
+import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-import math
 from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
 class PnlReconciliation:
     ok: bool
-    expected_equity_usdc: float
-    actual_equity_usdc: float
-    diff_usdc: float
+    expected_equity_usdc: float | None
+    actual_equity_usdc: float | None
+    diff_usdc: float | None
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    tolerance_usdc: float | None = None
+    starting_balance_usdc: float | None = None
+    realized_pnl_usdc: float | None = None
+    unrealized_pnl_usdc: float | None = None
+    fees_paid_usdc: float | None = None
+    funding_net_usdc: float | None = None
 
 
 def reconcile_pnl(
@@ -34,16 +41,26 @@ def reconcile_pnl(
         actual_equity_usdc,
         tolerance_usdc,
     )
+    if any(isinstance(value, bool) or not isinstance(value, numbers.Real) for value in values):
+        return PnlReconciliation(False, None, None, None, ("PNL_COMPONENT_TYPE_INVALID",))
     try:
         parsed = tuple(float(value) for value in values)
     except (TypeError, ValueError, OverflowError):
-        parsed = ()
-    if len(parsed) != len(values) or any(not math.isfinite(value) for value in parsed) or parsed[-1] < 0.0:
-        return PnlReconciliation(False, 0.0, 0.0, 0.0, ("PNL_EVIDENCE_NONFINITE",))
+        return PnlReconciliation(False, None, None, None, ("PNL_EVIDENCE_NONFINITE",))
+    if any(not math.isfinite(value) for value in parsed):
+        return PnlReconciliation(False, None, None, None, ("PNL_EVIDENCE_NONFINITE",))
 
     starting, realized, unrealized, fees, funding, actual, tolerance = parsed
+    if tolerance < 0.0:
+        return PnlReconciliation(False, None, None, None, ("PNL_TOLERANCE_INVALID",))
+    if fees < 0.0:
+        return PnlReconciliation(False, None, None, None, ("PNL_FEE_NEGATIVE",))
+    if starting < 0.0 or actual < 0.0:
+        return PnlReconciliation(False, None, None, None, ("PNL_EQUITY_NEGATIVE",))
     expected = starting + realized + unrealized - fees + funding
     diff = actual - expected
+    if not math.isfinite(expected) or not math.isfinite(diff):
+        return PnlReconciliation(False, None, None, None, ("PNL_EQUATION_OVERFLOW",))
     warnings: list[str] = []
     if abs(diff) > tolerance:
         warnings.append("PNL_RECONCILIATION_MISMATCH")
@@ -53,6 +70,12 @@ def reconcile_pnl(
         actual_equity_usdc=round(actual, 10),
         diff_usdc=round(diff, 10),
         warnings=tuple(warnings),
+        tolerance_usdc=tolerance,
+        starting_balance_usdc=starting,
+        realized_pnl_usdc=realized,
+        unrealized_pnl_usdc=unrealized,
+        fees_paid_usdc=fees,
+        funding_net_usdc=funding,
     )
 
 
@@ -82,9 +105,86 @@ def _pnl_finite(value: Any) -> bool:
         return False
 
 
+def _reconciliation_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def pnl_reconciliation_safety_receipt(result: PnlReconciliation) -> dict[str, Any]:
-    valid = isinstance(result, PnlReconciliation) and all(_pnl_finite(getattr(result, field)) for field in ("expected_equity_usdc", "actual_equity_usdc", "diff_usdc"))
-    return _pnl_base("PROVEN" if valid else "REJECTED", verdict="PNL_RECONCILIATION_SAFE" if valid else "PNL_RECONCILIATION_UNSAFE", fail_closed=not valid)
+    field_names = (
+        "expected_equity_usdc",
+        "actual_equity_usdc",
+        "diff_usdc",
+        "tolerance_usdc",
+        "starting_balance_usdc",
+        "realized_pnl_usdc",
+        "unrealized_pnl_usdc",
+        "fees_paid_usdc",
+        "funding_net_usdc",
+    )
+    components = (
+        {name: getattr(result, name) for name in field_names}
+        if isinstance(result, PnlReconciliation)
+        else {}
+    )
+    numeric = all(_reconciliation_number(components.get(name)) for name in field_names)
+    warnings = result.warnings if isinstance(result, PnlReconciliation) else ()
+    internally_consistent = False
+    if numeric:
+        expected = (
+            float(result.starting_balance_usdc)
+            + float(result.realized_pnl_usdc)
+            + float(result.unrealized_pnl_usdc)
+            - float(result.fees_paid_usdc)
+            + float(result.funding_net_usdc)
+        )
+        computed_diff = float(result.actual_equity_usdc) - float(result.expected_equity_usdc)
+        internally_consistent = (
+            math.isfinite(expected)
+            and math.isfinite(computed_diff)
+            and math.isclose(
+                float(result.expected_equity_usdc), expected, rel_tol=0.0, abs_tol=1e-10
+            )
+            and math.isclose(float(result.diff_usdc), computed_diff, rel_tol=0.0, abs_tol=1e-10)
+        )
+    valid = (
+        isinstance(result, PnlReconciliation)
+        and result.ok is True
+        and isinstance(warnings, tuple)
+        and not warnings
+        and numeric
+        and internally_consistent
+        and float(result.tolerance_usdc) >= 0.0
+        and float(result.starting_balance_usdc) >= 0.0
+        and float(result.actual_equity_usdc) >= 0.0
+        and float(result.fees_paid_usdc) >= 0.0
+        and abs(float(result.diff_usdc)) <= float(result.tolerance_usdc) + 1e-10
+    )
+    return _pnl_base(
+        "PROVEN" if valid else "REJECTED",
+        verdict="PNL_RECONCILIATION_SAFE" if valid else "PNL_RECONCILIATION_UNSAFE",
+        components_usdc=(
+            {
+                "starting_balance": result.starting_balance_usdc,
+                "realized_pnl": result.realized_pnl_usdc,
+                "unrealized_pnl": result.unrealized_pnl_usdc,
+                "fees_paid": result.fees_paid_usdc,
+                "funding_net": result.funding_net_usdc,
+                "actual_equity": result.actual_equity_usdc,
+            }
+            if isinstance(result, PnlReconciliation)
+            else None
+        ),
+        expected_equity_usdc=(result.expected_equity_usdc if isinstance(result, PnlReconciliation) else None),
+        diff_usdc=(result.diff_usdc if isinstance(result, PnlReconciliation) else None),
+        tolerance_usdc=(result.tolerance_usdc if isinstance(result, PnlReconciliation) else None),
+        warnings=list(warnings),
+        fail_closed=not valid,
+    )
 
 
 def pnl_required_field_receipt(row: Mapping[str, Any], *, field: str) -> dict[str, Any]:

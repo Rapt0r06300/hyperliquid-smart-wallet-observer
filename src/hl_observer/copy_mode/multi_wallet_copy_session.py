@@ -44,26 +44,42 @@ def run_multi_wallet_copy_session(
     cfg = config or MultiWalletSessionConfig()
     paper_connector = connector or PaperSimConnector()
     books = books or {}
-    grouped: dict[tuple[str, str], list[MirrorCandidate]] = defaultdict(list)
+    # One invocation is one decision window (observed_at_ms). Resolve all
+    # eligible directions for a coin together before considering a candidate.
+    grouped: dict[str, list[MirrorCandidate]] = defaultdict(list)
     rejected: list[dict[str, object]] = []
     for candidate in candidates:
         if candidate.reason_codes:
             rejected.append({"candidate_id": candidate.candidate_id, "reason_codes": list(candidate.reason_codes)})
             continue
-        grouped[(candidate.coin, candidate.side)].append(candidate)
+        grouped[candidate.coin].append(candidate)
 
     accepted: list[MirrorPaperExecutionResult] = []
-    for (_coin, _side), rows in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0])):
+    for _coin, rows in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0])):
         if len(accepted) >= cfg.max_positions_per_run:
             for candidate in rows:
                 rejected.append({"candidate_id": candidate.candidate_id, "reason_codes": ["MAX_POSITIONS_PER_RUN"]})
             continue
-        conflict = resolve_copy_conflicts(rows, min_same_side_leaders=cfg.min_same_side_leaders)
+        eligible_rows = [candidate for candidate in rows if candidate.is_entry and candidate.side in {"LONG", "SHORT"}]
+        ineligible_rows = [candidate for candidate in rows if not candidate.is_entry or candidate.side not in {"LONG", "SHORT"}]
+        for candidate in ineligible_rows:
+            rejected.append(
+                {
+                    "candidate_id": candidate.candidate_id,
+                    "reason_codes": ["NO_VALID_MIRROR_CANDIDATE"],
+                }
+            )
+        conflict = resolve_copy_conflicts(
+            eligible_rows,
+            min_same_side_leaders=cfg.min_same_side_leaders,
+        )
         if not conflict.accepted:
-            for candidate in rows:
+            for candidate in eligible_rows:
                 rejected.append({"candidate_id": candidate.candidate_id, "reason_codes": list(conflict.reason_codes)})
             continue
-        leader = max(rows, key=lambda item: (item.wallet_score, item.copyability_score, item.confidence))
+        # The resolver's admissible set is the only set from which a single
+        # executable representative may be chosen.
+        leader = max(eligible_rows, key=lambda item: (item.wallet_score, item.copyability_score, item.confidence))
         mid = float(mids.get(leader.coin, leader.leader_price) or leader.leader_price)
         book = books.get(leader.coin, {})
         result = execute_mirror_candidate_paper(

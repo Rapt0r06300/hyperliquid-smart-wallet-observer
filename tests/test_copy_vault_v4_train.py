@@ -83,6 +83,19 @@ def test_causal_live_observation_does_not_bypass_invalid_canonical_clock() -> No
     ) is False
 
 
+def test_assessment_reports_realized_drawdown_from_exit_settlements() -> None:
+    trades = [_economic_trade(index, value) for index, value in enumerate((-4.0, -4.0, 9.0))]
+    for row, timestamp in zip(trades, (1_000, 2_000, 3_000), strict=True):
+        row["entry_ts_ms"] = timestamp - 100
+        row["exit_ts_ms"] = timestamp
+
+    result = assess_train_variant(trades, [], trial_count=1)
+
+    assert result["realized_drawdown"]["status"] == "MEASURABLE"
+    assert result["realized_drawdown"]["max_realized_drawdown_usd"] == 8.0
+    assert result["realized_drawdown"]["open_position_liquidation_included"] is False
+
+
 def test_replay_attend_deux_fills_et_utilise_le_notional_fixe() -> None:
     entries = [
         _live_fill("first", 1_000, action="OPEN"),

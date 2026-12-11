@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 import time
@@ -131,8 +132,13 @@ def resumer(appels: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         valeurs = [float(a[cle]) for a in appels if a.get(cle) is not None]
         return statistics.fmean(valeurs) if valeurs else None
 
-    return {"appels": len(appels), "valides": sum(int(a["valides"]) for a in appels) / demandees,
-            "distinctes": sum(int(a["distinctes"]) for a in appels) / demandees,
+    valides = sum(int(a["valides"]) for a in appels) / demandees
+    distinctes = sum(int(a["distinctes"]) for a in appels) / demandees
+    return {"appels": len(appels),
+            "appels_mesurables": sum(1 for a in appels if a.get("reponse_forme_valide") is True),
+            "valides": min(1.0, max(0.0, valides)),
+            "distinctes": min(1.0, max(0.0, distinctes)),
+            "hors_quota": sum(max(0, int(a.get("rendues") or 0) - int(a["demandees"])) for a in appels),
             "meilleur_groupe": moyenne("meilleur_groupe"), "hors_muets": moyenne("hors_muets"), "variete": moyenne("variete"),
             "chemin": moyenne("chemin"), "duree_s": moyenne("duree_s"), "muets": sum(1 for a in appels if not int(a["valides"]))}
 
@@ -169,6 +175,21 @@ def _schema(base: Mapping[str, Any], style: str) -> dict[str, Any]:
     return schema
 
 
+def _propositions_reponse(
+    reponse: Any,
+    noms: Sequence[str],
+    domaines: Mapping[str, Sequence[Any]],
+    cerveau: Any,
+) -> tuple[list[dict[str, Any]], int, int, bool]:
+    """Validate the outer response before counting or scoring its proposals."""
+    if not isinstance(reponse, Mapping) or not isinstance(reponse.get("propositions"), list):
+        return [], 0, 0, False
+    valides, refusees = cerveau.propositions_valides(reponse, noms, domaines)
+    if not isinstance(valides, list) or isinstance(refusees, bool) or not isinstance(refusees, int):
+        return [], 0, len(reponse["propositions"]), False
+    return valides, refusees, len(reponse["propositions"]), True
+
+
 #: Une facon n'est adoptee que si sa note depasse celle en service d'au moins cette marge (trois appels, c'est peu).
 MARGE_D_ADOPTION = 0.02
 
@@ -177,16 +198,175 @@ def _cle(facon: Mapping[str, Any]) -> tuple[Any, float, bool]:
     return facon.get("style"), float(facon.get("temperature") or 0.0), bool(facon.get("reflexion"))
 
 
+def _unite_finie(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and 0.0 <= number <= 1.0 else None
+
+
+def _note_reproductible(resultat: Mapping[str, Any]) -> float | None:
+    """Accept only a bounded score that can be recomputed from a measured receipt."""
+    resume = resultat.get("resume")
+    if not isinstance(resume, Mapping):
+        return None
+    appels, mesurables, muets = resume.get("appels"), resume.get("appels_mesurables"), resume.get("muets")
+    if (
+        not isinstance(appels, int) or isinstance(appels, bool) or appels <= 0
+        or not isinstance(mesurables, int) or isinstance(mesurables, bool) or not 1 <= mesurables <= appels
+        or not isinstance(muets, int) or isinstance(muets, bool) or not 0 <= muets <= appels
+    ):
+        return None
+    for field in ("valides", "distinctes"):
+        if _unite_finie(resume.get(field)) is None:
+            return None
+    for field in ("meilleur_groupe", "hors_muets", "variete"):
+        value = resume.get(field)
+        if value is not None and _unite_finie(value) is None:
+            return None
+    chemin = resume.get("chemin")
+    if chemin is not None:
+        if isinstance(chemin, bool):
+            return None
+        try:
+            if not math.isfinite(float(chemin)):
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
+    note = _unite_finie(resultat.get("note"))
+    if note is None:
+        return None
+    try:
+        recomputed = note_d_ensemble(resume)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return None
+    if not math.isfinite(recomputed) or not math.isclose(note, recomputed, rel_tol=0.0, abs_tol=1e-9):
+        return None
+    return note
+
+
+def _cle_valide(facon: Any) -> tuple[str, float, bool] | None:
+    if not isinstance(facon, Mapping) or not isinstance(facon.get("style"), str):
+        return None
+    styles_connus = {str(v.get("style")) for v in VARIANTES} | set(CONSIGNES)
+    if facon["style"] not in styles_connus:
+        return None
+    temperature = facon.get("temperature")
+    if isinstance(temperature, bool):
+        return None
+    try:
+        temperature = float(temperature)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(temperature) or not 0.0 <= temperature <= 1.5 or not isinstance(facon.get("reflexion"), bool):
+        return None
+    return facon["style"], temperature, facon["reflexion"]
+
+
+def _evaluer_file_labo(
+    cerveau: Any,
+    propositions: Sequence[Mapping[str, Any]],
+    *,
+    lecons: Mapping[str, Mapping[str, Any]],
+    essais: Sequence[Mapping[str, Any]],
+    passe: Sequence[tuple[Sequence[Mapping[str, Any]], float]],
+    domaines: Mapping[str, Sequence[Any]],
+    tirage: Any,
+    taille: int,
+    resultats_des_sources: Mapping[str, Mapping[str, Any]],
+    exclus_du_jugement: set[int],
+    graine: int,
+    voisins_geles: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Measure domain-valid ideas through the same lesson guard and lot composer."""
+    gardees, rejetees_garde = cerveau.filtrer_selon_les_lecons(propositions, lecons)
+    plan = cerveau.composer_le_lot(
+        essais=essais,
+        passe=passe,
+        domaines=domaines,
+        tirage=tirage,
+        taille=taille,
+        resultats_des_sources=resultats_des_sources,
+        exclus_du_jugement=exclus_du_jugement,
+        propositions_ia=gardees,
+        graine=graine,
+        voisins_geles=voisins_geles,
+    )
+    parts = plan.get("parts") if isinstance(plan, Mapping) else None
+    ia = plan.get("ia") if isinstance(plan, Mapping) else None
+    if not isinstance(parts, Mapping) or not isinstance(ia, Mapping):
+        raise ValueError("le compositeur n'a pas rendu les comptes du lot")
+    budget = parts.get("ia")
+    retenues = ia.get("retenues")
+    if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in (budget, retenues)):
+        raise ValueError("budget ou retenues IA invalides dans le reçu du lot")
+    if not isinstance(rejetees_garde, int) or isinstance(rejetees_garde, bool) or not 0 <= rejetees_garde <= len(propositions):
+        raise ValueError("compte de rejets du garde invalide")
+    proposition_budgetee = min(len(gardees), budget)
+    if retenues > proposition_budgetee:
+        raise ValueError("le compositeur déclare plus de propositions retenues que le budget")
+    return {
+        "propositions_conformes_domaine": len(propositions),
+        "gardees_par_le_garde": len(gardees),
+        "rejetees_par_le_garde": rejetees_garde,
+        "budget_ia_du_lot": budget,
+        "propositions_jouables_au_budget": proposition_budgetee,
+        "retenues_dans_le_lot": retenues,
+        "part_jouable": (retenues / proposition_budgetee if proposition_budgetee else None),
+        "part_du_lot": (retenues / taille if taille > 0 else None),
+    }
+
+
+def _interpreter_classement(resultats: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    mesurats = [r for r in resultats if _note_reproductible(r) is not None]
+    if not mesurats:
+        return {"statut": "UNMEASURABLE", "raison": "aucun score reproductible"}
+    if len(mesurats) < 2:
+        return {"statut": "INSUFFICIENT_COMPARISON", "raison": "moins de deux variantes mesurables"}
+    notes = [_note_reproductible(r) for r in mesurats]
+    assert all(note is not None for note in notes)
+    if max(notes) - min(notes) <= 1e-12:
+        return {"statut": "NO_DISCRIMINATING_SCORE", "raison": "toutes les variantes mesurables ont la même note"}
+    meilleure = max(mesurats, key=lambda r: float(r["note"]))
+    return {"statut": "RANKED", "variante": meilleure["variante"], "note": meilleure["note"]}
+
+
 def facon_a_adopter(resultats: Sequence[Mapping[str, Any]], en_service: Mapping[str, Any], *,
                     marge: float = MARGE_D_ADOPTION) -> dict[str, Any] | None:
     """La facon de questionner a mettre en service, ou ``None`` s'il n'y a pas de raison mesuree de changer : celle en
     service doit avoir ete mesuree dans le meme banc, et la meilleure doit la battre d'au moins ``marge``."""
-    notes = {_cle(r["variante"]): float(r["note"]) for r in resultats}
-    actuelle = notes.get(_cle(en_service))
+    cle_service = _cle_valide(en_service)
+    if cle_service is None or isinstance(marge, bool):
+        return None
+    try:
+        marge = float(marge)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(marge) or marge < 0.0:
+        return None
+    notes: dict[tuple[str, float, bool], float] = {}
+    for resultat in resultats:
+        if not isinstance(resultat, Mapping):
+            continue
+        cle = _cle_valide(resultat.get("variante"))
+        note = _note_reproductible(resultat)
+        if cle is None or note is None:
+            continue
+        if cle in notes and not math.isclose(notes[cle], note, rel_tol=0.0, abs_tol=1e-9):
+            return None
+        notes[cle] = note
+    actuelle = notes.get(cle_service)
     if actuelle is None:
         return None
-    meilleure = max(resultats, key=lambda r: float(r["note"]))
-    if _cle(meilleure["variante"]) == _cle(en_service) or float(meilleure["note"]) < actuelle + marge:
+    mesurats = [r for r in resultats if isinstance(r, Mapping)
+                and _cle_valide(r.get("variante")) is not None and _note_reproductible(r) is not None]
+    if not mesurats:
+        return None
+    meilleure = max(mesurats, key=lambda r: float(r["note"]))
+    if _cle_valide(meilleure["variante"]) == cle_service or float(meilleure["note"]) < actuelle + marge:
         return None
     variante = meilleure["variante"]
     return {"style": variante["style"], "temperature": float(variante["temperature"]), "reflexion": bool(variante["reflexion"])}
@@ -227,9 +407,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mesurer", action="store_true", required=True)
     ap.add_argument("--root", type=Path, default=RACINE)
     ap.add_argument("--combien", type=int, default=16)
+    ap.add_argument("--taille-lot", type=int, default=64,
+                    help="budget d'essais du lot utilise pour mesurer les propositions réellement jouables")
     ap.add_argument("--adopter", action="store_true",
                     help="mettre en service la meilleure façon si elle bat nettement celle en service (docs/labo/REGLAGE_DE_L_IA.json)")
     a = ap.parse_args(argv)
+    if a.combien <= 0 or a.taille_lot <= 0:
+        ap.error("--combien et --taille-lot doivent être positifs")
     import labo_cerveau as cerveau
     import labo_ia_locale as ia
 
@@ -237,14 +421,28 @@ def main(argv: list[str] | None = None) -> int:
 
     etat = json.loads((a.root / "runtime" / "labo_autonome" / "ETAT.json").read_text(encoding="utf-8"))
     espace = Path(etat["exploration"]["espace"])
-    domaines, _tirage = cerveau.moteur_du_labo()
+    domaines, tirage = cerveau.moteur_du_labo()
     campagne = cerveau.juge.campagne_de(espace, a.root)
     essais = cerveau.lire_la_campagne(campagne / "TRIALS.jsonl")
     lecons, nets = cerveau._lecons(essais, domaines)
     noms = cerveau.noms_pour_l_ia(lecons, domaines)
+    if not noms:
+        sortie = a.root / SORTIE / f"BANC_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        sortie.parent.mkdir(parents=True, exist_ok=True)
+        sortie.write_text(json.dumps({
+            "mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "statut": "NOT_APPLICABLE_NO_TESTABLE_AXES",
+            "modele": None,
+            "essais_du_corpus": len(essais),
+            "reglages": [],
+            "resultats": [],
+        }, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"Banc non applicable : aucun réglage testable. Aucun appel IA. Détail : {sortie}")
+        return 3
     meilleurs = cerveau.meilleurs_essais(essais, noms, domaines)
     utiles = cerveau.domaines_utiles(domaines)
-    profil = apprenant.profil_des_reglages([(essais, 1.0), *cerveau.campagnes_du_passe(a.root, campagne, domaines)], utiles,
+    passe = cerveau.campagnes_du_passe(a.root, campagne, domaines)
+    profil = apprenant.profil_des_reglages([(essais, 1.0), *passe], utiles,
                                            strates=cerveau.strates(domaines))
     print(f"Banc : {len(essais)} essais du corpus, réglages soumis : {noms}, à effet net : {nets or 'aucun'}", flush=True)
     assez, raison = ia.place_suffisante()
@@ -254,6 +452,14 @@ def main(argv: list[str] | None = None) -> int:
     en_service = cerveau.reglage_de_l_ia(a.root)
     variantes = variantes_a_mesurer(en_service)
     resultats: list[dict[str, Any]] = []
+    memoire = cerveau._lire_json(a.root / cerveau.MEMOIRE) or {}
+    resultats_des_sources = memoire.get("sources") if isinstance(memoire, Mapping) else {}
+    if not isinstance(resultats_des_sources, Mapping):
+        resultats_des_sources = {}
+    exclus_du_jugement = set(cerveau.juge.indices_choisis(espace))
+    registre = cerveau.lire_le_registre(espace)
+    graine_lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
+    voisins_geles = cerveau.voisins_des_gels(cerveau.reglages_geles(a.root), domaines)
     with ia.serveur_a_la_demande() as joignable:
         if not joignable:
             print("IA injoignable : banc impossible.")
@@ -262,40 +468,95 @@ def main(argv: list[str] | None = None) -> int:
         contexte = ia.contexte_pour(modele)
         for variante in variantes:
             appels = []
+            valides_du_lot: list[dict[str, Any]] = []
             for graine in GRAINES:
                 debut = time.time()
-                reponse = ia.demander(cerveau.textes.consigne_pour_l_ia(lecons, noms, domaines, [], combien=a.combien,
-                                                                         meilleurs=meilleurs, style=variante["style"]),
-                                      cerveau.textes.schema_des_propositions(noms, domaines, combien=a.combien, style=variante["style"]),
-                                      reflexion=variante["reflexion"], temperature=variante["temperature"], graine=graine,
-                                      delai_s=420.0, garder_s=180, modele=modele, contexte=contexte)
-                valides, _refusees = cerveau.propositions_valides(reponse, noms, domaines)
-                rendues = len((reponse or {}).get("propositions") or []) if isinstance(reponse, dict) else 0
-                appels.append({"graine": graine, "demandees": a.combien, "rendues": rendues, "valides": len(valides), "distinctes": len(valides),
+                erreur_appel = None
+                try:
+                    reponse = ia.demander(cerveau.textes.consigne_pour_l_ia(lecons, noms, domaines, [], combien=a.combien,
+                                                                             meilleurs=meilleurs, style=variante["style"]),
+                                          cerveau.textes.schema_des_propositions(noms, domaines, combien=a.combien, style=variante["style"]),
+                                          reflexion=variante["reflexion"], temperature=variante["temperature"], graine=graine,
+                                          delai_s=420.0, garder_s=180, modele=modele, contexte=contexte)
+                except Exception as exc:
+                    reponse = None
+                    erreur_appel = f"{type(exc).__name__}: {exc}"
+                valides, refusees, rendues, forme_valide = _propositions_reponse(reponse, noms, domaines, cerveau)
+                valides_du_lot.extend(valides)
+                idee = reponse.get("idee") if isinstance(reponse, Mapping) else ""
+                appels.append({"graine": graine, "demandees": a.combien, "rendues": rendues,
+                               "valides": len(valides), "distinctes": len(valides), "refusees_domaine": refusees,
+                               "reponse_forme_valide": forme_valide,
+                               "erreur_forme": (None if forme_valide else type(reponse).__name__),
+                               "erreur_appel": erreur_appel,
                                "meilleur_groupe": part_dans_le_meilleur_groupe(valides, lecons),
                                "hors_muets": part_hors_des_groupes_muets(valides, lecons), "variete": variete(valides, lecons, domaines),
                                "chemin": chemin_vers_le_meilleur(valides, profil, utiles), "duree_s": round(time.time() - debut, 1),
-                               "idee": str((reponse or {}).get("idee") or "")[:160] if isinstance(reponse, dict) else ""})
+                               "idee": str(idee or "")[:160]})
                 print(f"   {variante['nom'][:44]:<44} graine {graine} : {len(valides):>2} valides sur {a.combien}, "
                       f"{appels[-1]['duree_s']:.0f} s", flush=True)
             resume = resumer(appels)
-            resultats.append({"variante": variante, "appels": appels, "resume": resume, "note": note_d_ensemble(resume)})
-    resultats.sort(key=lambda r: -r["note"])
+            note = note_d_ensemble(resume) if resume["appels_mesurables"] else None
+            selection: dict[str, Any] | None = None
+            selection_error: str | None = None
+            if resume["appels_mesurables"]:
+                uniques, _ = cerveau.propositions_valides({"propositions": valides_du_lot}, noms, domaines)
+                try:
+                    selection = _evaluer_file_labo(
+                        cerveau, uniques, lecons=lecons, essais=essais, passe=passe, domaines=domaines,
+                        tirage=tirage, taille=a.taille_lot, resultats_des_sources=resultats_des_sources,
+                        exclus_du_jugement=exclus_du_jugement, graine=graine_lot,
+                        voisins_geles=voisins_geles,
+                    )
+                except Exception as exc:
+                    selection_error = f"{type(exc).__name__}: {exc}"
+            resultats.append({"variante": variante, "appels": appels, "resume": resume, "note": note,
+                              "selection": selection, "selection_erreur": selection_error})
+    if not any(r["resume"]["appels_mesurables"] for r in resultats):
+        sortie = a.root / SORTIE / f"BANC_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        sortie.parent.mkdir(parents=True, exist_ok=True)
+        sortie.write_text(json.dumps({
+            "mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "statut": "UNMEASURABLE_NO_VALID_RESPONSES",
+            "classement": _interpreter_classement(resultats),
+            "modele": modele,
+            "contexte": contexte,
+            "essais_du_corpus": len(essais),
+            "reglages": noms,
+            "resultats": resultats,
+        }, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"Banc non mesurable : aucun appel n'a fourni une réponse de forme valide. Aucun classement adopté. Détail : {sortie}")
+        return 3
+    resultats.sort(key=lambda r: (r["note"] is None, -(r["note"] or 0.0)))
 
     def pc(valeur: float | None) -> str:
         return "  n/a" if valeur is None else f"{100 * valeur:4.0f}%"
 
-    print("\nfaçon de questionner                           |  note | valides | distinctes | meilleur groupe | hors muets | variété | chemin | temps")
+    print("\nfaçon de questionner                           | note | valides | gardées | retenues/budget | garde rejet | jouable | temps")
     for r in resultats:
         s = r["resume"]
-        print(f"{r['variante']['nom'][:46]:<46} | {r['note']:.3f} | {pc(s.get('valides'))}   | {pc(s.get('distinctes'))}      | {pc(s.get('meilleur_groupe'))}"
-              f"           | {pc(s.get('hors_muets'))}      | {pc(s.get('variete'))}   | {pc(s.get('chemin'))}  | {s.get('duree_s') or 0:4.0f} s")
+        selection = r.get("selection") or {}
+        note_texte = "n/a" if r["note"] is None else f"{r['note']:.3f}"
+        retenues = selection.get("retenues_dans_le_lot")
+        budget = selection.get("budget_ia_du_lot")
+        retenues_texte = "n/a" if retenues is None else f"{retenues}/{budget}"
+        print(f"{r['variante']['nom'][:46]:<46} | {note_texte:>4} | {pc(s.get('valides'))} | "
+              f"{selection.get('gardees_par_le_garde', 'n/a'):>6} | {retenues_texte:>14} | "
+              f"{selection.get('rejetees_par_le_garde', 'n/a'):>11} | {pc(selection.get('part_jouable')):>7} | {s.get('duree_s') or 0:4.0f} s")
     sortie = a.root / SORTIE / f"BANC_{time.strftime('%Y%m%d_%H%M%S')}.json"
     sortie.parent.mkdir(parents=True, exist_ok=True)
-    sortie.write_text(json.dumps({"mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "modele": modele, "contexte": contexte,
+    sortie.write_text(json.dumps({"mesure_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "statut": "MEASURED",
+                                  "classement": _interpreter_classement(resultats),
+                                  "modele": modele, "contexte": contexte, "taille_lot": a.taille_lot,
                                   "essais_du_corpus": len(essais), "reglages": noms, "reglages_nets": nets,
                                   "resultats": resultats}, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"\nMeilleure façon : {resultats[0]['variante']['nom']} (note {resultats[0]['note']:.3f}). Détail : {sortie}")
+    classement = _interpreter_classement(resultats)
+    if classement["statut"] == "RANKED":
+        meilleure = classement["variante"]
+        resume_classement = f"meilleure mesure : {meilleure.get('nom', meilleure.get('style'))} (note {classement['note']:.3f})"
+    else:
+        resume_classement = f"pas de meilleure variante déclarable ({classement['raison']})"
+    print(f"\nClassement : {resume_classement}. Détail : {sortie}")
     choix = facon_a_adopter(resultats, en_service)
     if choix is None:
         print(f"Aucune façon ne bat nettement celle en service (marge {MARGE_D_ADOPTION}) : rien ne change.")

@@ -1,3 +1,7 @@
+from hl_observer.simulation.economic_campaign_provenance import (
+    canonical_parameters_sha256,
+    freeze_payload_sha256,
+)
 from hl_observer.simulation.economic_freeze_registry import (
     SCHEMA,
     economic_freeze_safety_receipt,
@@ -24,17 +28,21 @@ from hl_observer.simulation.economic_freeze_registry import (
 
 
 def _freeze():
-    return {
+    payload = {
         "schema_version": SCHEMA,
-        "family": "COPY_VAULT",
-        "freeze_hash": "f" * 64,
-        "data_sha256": "d" * 64,
-        "config_sha256": "c" * 64,
-        "parameters_sha256": "e" * 64,
+        "campaign_id": "hvr-fixture",
+        "family": "copy_vault",
         "frozen_at_ms": 100,
+        "selected_before_final_evaluation": True,
+        "parameters": {"seed": 1},
+        "parameters_sha256": canonical_parameters_sha256({"seed": 1}),
+        "dataset_provenance": {},
         "paper_only": True,
         "real_execution": False,
+        "path": "fixture.json",
     }
+    payload["freeze_payload_sha256"] = freeze_payload_sha256(payload)
+    return payload
 
 
 def test_hvr_0821_economic_freeze_baseline_is_safe():

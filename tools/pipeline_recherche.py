@@ -12,18 +12,21 @@ GARDER que ce qui survit aux coûts et au holdout. 0 réseau, 0 ordre, PAPER-ONL
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import statistics
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "tools"))
 sys.path.insert(0, str(RACINE / "src"))
 
-import registre_recherche as REG          # noqa: E402
-import validation_recherche as V18        # noqa: E402
+import registre_recherche as REG  # noqa: E402
+import validation_recherche as V18  # noqa: E402
+
 from hl_observer.research_parallel import validation as VAL  # noqa: E402
 
 HORIZONS_MS = (100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000, 30000, 60000,
@@ -565,9 +568,9 @@ def phase_holdout_forward(rundir: Path, corpus_hold: list[dict], corpus_fwd: lis
         stress_survit = (statistics.median([x - stress_extra for x in nets_h]) > 0) if nets_h else None
         # AF-P0 : plateau de PARAMÈTRES (prédicat famille), stabilité horizons SÉPARÉE, concentration = MÊME
         # signal filtré, capacité exigeant du L2 réel — tous sur le flux PROMOUVABLE uniquement.
+        import familles_continue as FAM
         import metriques_pepites as MP
         import moteur_execution_prod as MEP
-        import familles_continue as FAM
         fam = c["family"]
         seuil0 = (c.get("params") or {}).get("seuil")
         a_pred = FAM.FEATURE_REQUISE.get(fam) is not None
@@ -688,6 +691,31 @@ def reconcilier_et_juger(rundir: Path, *, holdout: list[dict], pbo, notional_usd
 
 
 # ─────────────── corpus (fixtures déterministes ; en prod : construit depuis les archives) ───────────────
+def _empreinte_corpus_servi(corpus: list[dict], *, contexte: dict) -> str:
+    """Hash the exact, ordered sample and its source/scope identity without buffering it twice."""
+    digest = hashlib.sha256()
+
+    def update(value: object) -> None:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+
+    digest.update(b"ALINA_COPY_VAULT_SERVED_CORPUS_V1\0")
+    update(contexte)
+    update({"n_rows": len(corpus)})
+    for row in corpus:
+        if not isinstance(row, dict):
+            raise ValueError("CORPUS_IDENTITY_ROW_INVALID")
+        update(row)
+    return digest.hexdigest()
+
+
 def corpus_fixtures(*, n_par_coin: int = 60, coins=("BTC", "ETH"), regimes=("calme", "vol"),
                     seed: int = 7) -> list[dict]:
     """Corpus d'épisodes déterministe pour prouver le pipeline. Les prix forward DIFFÈRENT par horizon
@@ -719,9 +747,12 @@ def corpus_fixtures(*, n_par_coin: int = 60, coins=("BTC", "ETH"), regimes=("cal
                 # profondeur L2 réelle (pour la capacité) : quelques niveaux de part et d'autre
                 asks = [[ask + k * spread, 3000.0] for k in range(5)]
                 bids = [[bid - k * spread, 3000.0] for k in range(5)]
+                # 10/12/2026 : le moteur d'exécution refuse une latence ABSENTE (« pas zéro ») ; ce corpus SYNTHÉTIQUE
+                # (jamais compté comme réel, FX-3) la DÉCLARE : 0 ms, car son entrée EST le carnet de l'événement et sa
+                # sortie le carnet à l'horizon (une latence > 0 exigerait un carnet à t+latence, absent de ce schéma).
                 eps.append({"coin": coin, "regime": reg, "ts_ms": float(horodatage),
                             "bid": bid, "ask": ask, "bid_sz": 5000.0, "ask_sz": 5000.0,
-                            "queue_devant_sz": 200.0, "vol_traversant_sz": 800.0,
+                            "queue_devant_sz": 200.0, "vol_traversant_sz": 800.0, "latence_ms": 0.0,
                             "fees_bps": 1.5, "slippage_bps": 0.8, "impact_bps": 0.2, "latence_bps": 0.3,
                             "fwd_mid": fwd, "fwd_bid": fwd_b, "fwd_ask": fwd_a, "bids": bids, "asks": asks})
     return eps
@@ -883,9 +914,10 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
     no-gate) → LIGNÉE des PnL → CSVs d'utilisation. Une source cataloguée ne compte que si elle est CONSOMMÉE."""
     import catalogue_archives_recherche as CAT
     import corpus_recherche as COR
-    import logs_recherche as LOGS
     import lineage_recherche as LIN
+    import logs_recherche as LOGS
     rundir = Path(rundir)
+    (rundir / "resultats").mkdir(parents=True, exist_ok=True)
     if stop_event is not None and stop_event.is_set():       # arrêt coopératif AVANT le catalogage (PT-8)
         (rundir / "resultats").mkdir(parents=True, exist_ok=True)
         resume = {"interrompu": True, "phase": "AVANT_CATALOGUE", "n_fast_screen": 0, "n_survivants": 0, "n_pass": 0}
@@ -893,6 +925,7 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
         return resume
     kw = {} if dossiers is None else {"dossiers": dossiers}
     ingestion = {"mode": "FULL"}
+    corpus_identity_context: dict = {"mode": "FULL"}
     if new_events is None and affected_windows is None:
         # comportement HISTORIQUE (18h) : catalogue complet à chaque appel
         cat = CAT.cataloguer_complet(
@@ -910,11 +943,40 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
             stop_event=stop_event,
         )
         corpus = cons["episodes"]
+        corpus_identity_context = {
+            "mode": "FULL",
+            "source_entries": [
+                {
+                    key: source.get(key)
+                    for key in ("chemin", "sha256", "octets", "statut")
+                    if source.get(key) is not None
+                }
+                for source in sources
+            ],
+        }
     else:
         # INCRÉMENTAL (continu, PT-2) : corpus historique IMMUABLE (cache au niveau RUN) + segments neufs +
         # fenêtre active ; le cycle 2 NE recatalogue PAS et NE rejoue PAS tout l'historique.
         import corpus_incremental as INC
         hd = Path(hist_dir) if hist_dir else rundir
+        active_coins: set[str] = set()
+        if isinstance(affected_windows, Mapping):
+            raw_coins = affected_windows.get("coins", [])
+            if isinstance(raw_coins, (list, tuple, set)):
+                active_coins.update(
+                    item.strip() for item in raw_coins
+                    if isinstance(item, str) and item.strip()
+                )
+        input_events = (
+            [new_events]
+            if isinstance(new_events, dict)
+            else list(new_events or [])
+        )
+        for event in input_events:
+            if isinstance(event, Mapping):
+                coin = event.get("coin") if event.get("coin") is not None else event.get("symbol")
+                if isinstance(coin, str) and coin.strip():
+                    active_coins.add(coin.strip())
         hist = INC.preparer_historique(
             root,
             hd,
@@ -922,8 +984,59 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
             construire=COR.construire,
             progress_callback=progress_callback,
             stop_event=stop_event,
+            coins_to_serve=active_coins,
         )
-        new_segs = INC.segments_incrementaux(new_events or [])
+        segment_diagnostics: dict = {}
+        new_segs = INC.segments_incrementaux(input_events, diagnostics=segment_diagnostics)
+        unverifiable = [
+            segment
+            for segment in new_segs
+            if segment.get("timestamp_basis") == "TS_ONLY_UNVERIFIED"
+        ]
+        if unverifiable:
+            segment_diagnostics["exclusions"].extend(
+                {"reason": "RECEIPT_TIMESTAMP_UNVERIFIED"} for _ in unverifiable
+            )
+            segment_diagnostics["n_excluded"] += len(unverifiable)
+            segment_diagnostics["n_valid_unique"] -= len(unverifiable)
+            new_segs = [
+                segment
+                for segment in new_segs
+                if segment.get("timestamp_basis") != "TS_ONLY_UNVERIFIED"
+            ]
+        replay_scope = hist.get("replay_scope", {})
+        if hist.get("bootstrap_complete") is not True or replay_scope.get("complete") is not True:
+            reason = replay_scope.get("reason", "BOOTSTRAP_NOT_COMPLETE")
+            ingestion = {
+                "mode": "INCREMENTAL",
+                "from_cache": hist.get("from_cache") is True,
+                "bootstrap_complete": hist.get("bootstrap_complete") is True,
+                "bootstrap_progress_pct": hist.get("bootstrap_progress_pct"),
+                "n_sources_parsees_ce_cycle": hist.get("n_sources_parsees_ce_cycle"),
+                "n_sources_deferred": hist.get("n_sources_deferred"),
+                "replay_scope": replay_scope,
+                "admission": "BLOCKED_INCOMPLETE_CORPUS",
+                "reason": reason,
+            }
+            (rundir / "resultats" / "cycle_ingestion.json").write_text(
+                json.dumps(ingestion, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+            resume = {
+                "status": "MORE_DATA",
+                "economic_verdict": "MORE_DATA",
+                "pnl_admission": "BLOCKED_INCOMPLETE_CORPUS",
+                "memory_admission": "BLOCKED_INCOMPLETE_CORPUS",
+                "reason": reason,
+                "n_pass": 0,
+                "n_variantes": 0,
+                "n_sources_deferred": hist.get("n_sources_deferred"),
+                "bootstrap_progress_pct": hist.get("bootstrap_progress_pct"),
+                "no_trials_written": True,
+            }
+            (rundir / "resultats" / "pipeline_resume.json").write_text(
+                json.dumps(resume, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+            return resume
         fen = INC.fenetre_active(
             hist["corpus"],
             new_segs,
@@ -931,7 +1044,7 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
             progress_callback=progress_callback,
             stop_event=stop_event,
         )
-        corpus = fen["working"] or hist["corpus"]
+        corpus = fen["working"]
         cat = {"sources": [], "accounting": hist["manifest"].get("accounting", {})}
         cons = {"episodes": corpus, "comptes": {"utilises": len(corpus)}}
         # AF-P1 : les épisodes LIVE MÛRIS (FWD_BOOK, promouvables) s'ajoutent au corpus de travail
@@ -943,15 +1056,46 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
                      "n_hist_total": fen["n_hist_total"], "n_hist_rejoues": fen["n_hist_rejoues"],
                      "n_new_segments": fen["n_new_segments"], "n_episodes_muris": len(prets),
                      "coins_actifs": fen["coins"],
+                      "replay_scope": replay_scope,
+                      "segment_diagnostics": segment_diagnostics,
                      "bootstrap_complete": hist.get("bootstrap_complete"),
                      "bootstrap_progress_pct": hist.get("bootstrap_progress_pct"),
                      "n_sources_deferred": hist.get("n_sources_deferred")}
         sources = cat["sources"]
+        corpus_identity_context = {
+            "mode": "INCREMENTAL",
+            "index_sha256": replay_scope.get("index_sha256"),
+            "n_index_episodes": replay_scope.get("n_index_episodes"),
+            "requested_coins": replay_scope.get("requested_coins"),
+            "replay_scope_kind": replay_scope.get("kind"),
+            "n_new_segments": len(new_segs),
+            "n_matured_episodes": len(prets) if prets else 0,
+        }
+    if not corpus and ingestion.get("mode") == "INCREMENTAL":
+        ingestion.update({"admission": "BLOCKED_EMPTY_CORPUS", "reason": "NO_REAL_EPISODES_IN_SCOPE"})
+        (rundir / "resultats" / "cycle_ingestion.json").write_text(
+            json.dumps(ingestion, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        resume = {
+            "status": "MORE_DATA",
+            "economic_verdict": "MORE_DATA",
+            "pnl_admission": "BLOCKED_EMPTY_CORPUS",
+            "memory_admission": "BLOCKED_EMPTY_CORPUS",
+            "reason": "NO_REAL_EPISODES_IN_SCOPE",
+            "n_pass": 0,
+            "n_variantes": 0,
+            "no_trials_written": True,
+        }
+        (rundir / "resultats" / "pipeline_resume.json").write_text(
+            json.dumps(resume, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        return resume
     if not corpus:                                         # honnête : pas d'épisode marché exploitable
         corpus = corpus_fixtures()
         cons["comptes"]["fallback"] = "SYNTHETIC (aucun épisode BBO exploitable dans les archives)"
+    source_hash = _empreinte_corpus_servi(corpus, contexte=corpus_identity_context)
     resume = executer_pipeline_complet(root, rundir, corpus, code_sha=code_sha,
-                                       source_hash=(sources[0]["sha256"] if sources and sources[0].get("sha256") else "corpus"),
+                                       source_hash=source_hash,
                                        variantes=variantes, stop_event=stop_event, predicat=predicat, securise=securise,
                                        portefeuille_global_dir=portefeuille_global_dir)
     if stop_event is not None and stop_event.is_set():
@@ -992,6 +1136,7 @@ def executer_pipeline_donnees_completes(root: Path, rundir: Path, *, code_sha: s
                                  "ledger": "trials_results.jsonl", "pnl": f.get("trial_id"),
                                  "rapport": "RAPPORT-RECHERCHE.md"})
     resume.update({"accounting": cat["accounting"], "corpus_comptes": cons["comptes"], "ingestion": ingestion,
+                   "corpus_identity_sha256": source_hash,
                    "log_analyse": {"n_gaps": log_res["n_gaps"], "gate_vs_nogate": log_res["gate_vs_nogate"]}})
     (rundir / "resultats" / "cycle_ingestion.json").write_text(json.dumps(ingestion, ensure_ascii=False, indent=1), encoding="utf-8")
     (rundir / "resultats" / "pipeline_resume.json").write_text(json.dumps(resume, ensure_ascii=False, indent=1), encoding="utf-8")

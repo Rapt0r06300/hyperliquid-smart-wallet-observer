@@ -197,7 +197,8 @@ def test_cache_window_and_bad_values():
 def test_copy_decision_new_fields_neutral_by_default():
     from hl_observer.signals.copy_decision import CopyInputs, evaluate_copy_candidate
 
-    base = dict(signal_age_ms=1000, net_edge_bps=50.0, min_edge_bps=15.0)
+    base = dict(signal_age_ms=1000, net_edge_bps=50.0, min_edge_bps=15.0,
+                liquidity_score=0.8, spread_bps=2.0)
     d = evaluate_copy_candidate(CopyInputs(**base))
     assert d.accepted is True
     assert "funding_sane" in d.checks_passed and "edge_trend" in d.checks_passed
@@ -206,7 +207,8 @@ def test_copy_decision_new_fields_neutral_by_default():
 def test_copy_decision_blocks_on_funding_and_trend():
     from hl_observer.signals.copy_decision import CopyInputs, evaluate_copy_candidate
 
-    base = dict(signal_age_ms=1000, net_edge_bps=50.0, min_edge_bps=15.0)
+    base = dict(signal_age_ms=1000, net_edge_bps=50.0, min_edge_bps=15.0,
+                liquidity_score=0.8, spread_bps=2.0)
     d1 = evaluate_copy_candidate(CopyInputs(**base, funding_spike=True))
     assert d1.accepted is False and d1.reason_code == "FUNDING_SPIKE"
     d2 = evaluate_copy_candidate(CopyInputs(**base, funding_warmup=True))

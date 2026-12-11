@@ -48,7 +48,11 @@ def test_plan_bound_to_both_indexes():
 
 def test_replay_needs_valid_canonical_plan():
     failure = CERT.split('if not "!RC_PLAN!"=="0" (', 1)[1].split(") else (", 1)[0]
-    assert 'set "RC=34"' in failure
+    assert "[INCOMPLET]" in failure
+    # 9/12/2026 : depuis 5edd984e, le statut 34 est posé juste APRÈS le bloc du plan (même effet), avant l'annonce finale.
+    apres = CERT.split('RESULT plan-tranches "conduire_labo_par_tranches.py" "!RC_PLAN!"', 1)[1]
+    statut = 'if "%RC%"=="0" if not "%RC_PLAN%"=="0" set "RC=34"'
+    assert statut in apres and apres.index(statut) < apres.index('if "%RC%"=="0" (')
     assert 'plan=!RC_PLAN!' in CERT
     assert "verifier_plan_coffre(plan, RACINE)" in PLANNER
     assert "_tranches_du_plan(plan, verifier_coffre=workspace)" in LAB

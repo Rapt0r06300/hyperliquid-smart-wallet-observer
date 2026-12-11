@@ -33,7 +33,10 @@ def _coffre(root: Path) -> None:
 def test_le_bilan_dit_ce_qui_est_au_coffre_compresse_et_a_faire(tmp_path: Path) -> None:
     _coffre(tmp_path)
     lignes: list[str] = []
-    resume = B.bilan(tmp_path, codes={"scellement": "0", "zstd": "0", "catalogue": "0"}, dire=lignes.append)
+    resume = B.bilan(tmp_path, codes={
+        "rattrapage": "0", "preuves": "0", "scellement": "0", "zstd": "0",
+        "derives": "0", "catalogue": "0",
+    }, dire=lignes.append)
     texte = "\n".join(lignes)
     assert resume["fragments"] == 3 and resume["zstd"] == 1 and resume["gzip"] == 2
     assert "3 fragments" in texte and "1 en zstd" in texte and "2 encore en gzip" in texte
@@ -54,7 +57,39 @@ def test_un_passage_incomplet_le_dit_et_ne_pretend_pas_avoir_fini(tmp_path: Path
 def test_un_coffre_absent_ne_fait_pas_planter_le_bilan(tmp_path: Path) -> None:
     lignes: list[str] = []
     resume = B.bilan(tmp_path, codes={}, dire=lignes.append)
-    assert resume["fragments"] == 0 and any("coffre introuvable" in x for x in lignes)
+    assert resume["fragments"] == 0 and any("index du coffre absent" in x for x in lignes)
+    assert resume["complet"] is False and resume["index_valide"] is False
+
+
+def test_aucun_code_et_index_invalide_ne_peuvent_conclure_un_passage(tmp_path: Path) -> None:
+    _coffre(tmp_path)
+    lignes: list[str] = []
+    resume = B.bilan(tmp_path, codes={}, dire=lignes.append)
+    assert resume["complet"] is False
+    assert set(resume["etapes_absentes"]) == set(B.OBLIGATOIRES)
+    index = tmp_path / B.INDEX
+    index.write_text(json.dumps({"shards": [{"famille": "bbo"}]}), encoding="utf-8")
+    resume = B.bilan(tmp_path, codes={key: "0" for key in B.OBLIGATOIRES}, dire=lignes.append)
+    assert resume["index_valide"] is False and resume["complet"] is False
+
+
+def test_echec_des_preuves_bloque_le_verdict_meme_si_le_scellement_est_ok(tmp_path: Path) -> None:
+    _coffre(tmp_path)
+    codes = {key: "0" for key in B.OBLIGATOIRES}
+    codes["preuves"] = "9"
+    resume = B.bilan(tmp_path, codes=codes, dire=lambda _line: None)
+    assert resume["complet"] is False
+    assert resume["etapes_en_echec"] == ["preuves"]
+
+
+def test_etape_optionnelle_desactivee_est_affichee_sans_etre_confondue_avec_un_echec(tmp_path: Path) -> None:
+    _coffre(tmp_path)
+    codes = {key: "0" for key in B.OBLIGATOIRES}
+    codes["externes"] = "non_applicable"
+    lignes: list[str] = []
+    resume = B.bilan(tmp_path, codes=codes, dire=lignes.append)
+    assert resume["complet"] is True
+    assert any("externes : non_applicable" in line for line in lignes)
 
 
 def test_le_certificateur_affiche_le_bilan_puis_attend_avant_de_se_fermer() -> None:

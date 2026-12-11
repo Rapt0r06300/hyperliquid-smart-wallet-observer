@@ -90,15 +90,14 @@ def _complets(essai: Mapping[str, Any], domaines: Mapping[str, Sequence[Any]]) -
     return reglages, _nombre(essai.get(NOTE))
 
 
-def _a_echelle_egale(lus: Sequence[tuple[Mapping[str, Any], float | None]], strates: Sequence[str]) -> list[float | None]:
-    """Les notes ramenees a une meme TAILLE DE MISE. ``strates`` nomme les reglages qui ne changent que la mise reelle
-    (« mise ajustee a la volatilite » : de 0,5 a 1,5 fois la mise reglee). Dans chaque strate, les notes sont
-    multipliees pour que leur mediane rejoigne celle de tous les essais : un trade n'y vaut ni plus ni moins, seule sa
-    taille differe. Une strate de moins de cinq notes, ou de signe oppose, est laissee telle quelle (ou decalee)."""
+def _ajuster_facteurs_echelle_egale(
+    lus: Sequence[tuple[Mapping[str, Any], float | None]], strates: Sequence[str],
+) -> dict[tuple[Any, ...], tuple[float, float]]:
+    """Ajuste les facteurs uniquement sur ``lus``; ils peuvent ensuite être gelés pour noter un bloc futur."""
     brutes = [note for _reglages, note in lus]
     notes = [note for note in brutes if note is not None]
     if not strates or not notes:
-        return brutes
+        return {}
     cles = [tuple(reglages.get(nom) for nom in strates) for reglages, _note in lus]
     par_strate: dict[tuple[Any, ...], list[float]] = {}
     for cle, note in zip(cles, brutes, strict=True):
@@ -110,11 +109,52 @@ def _a_echelle_egale(lus: Sequence[tuple[Mapping[str, Any], float | None]], stra
         mediane = statistics.median(valeurs)
         if len(valeurs) < ESSAIS_MIN_PAR_GROUPE or mediane == globale:
             facteur[cle] = (1.0, 0.0)
-        elif mediane * globale > 0.0:
+        elif (mediane > 0.0 and globale > 0.0) or (mediane < 0.0 and globale < 0.0):
             facteur[cle] = (globale / mediane, 0.0)
         else:
             facteur[cle] = (1.0, globale - mediane)
-    return [None if note is None else note * facteur[cle][0] + facteur[cle][1] for cle, note in zip(cles, brutes, strict=True)]
+    return facteur
+
+
+def _appliquer_facteurs_echelle_egale(
+    lus: Sequence[tuple[Mapping[str, Any], float | None]], strates: Sequence[str],
+    facteurs: Mapping[tuple[Any, ...], tuple[float, float]],
+) -> list[float | None]:
+    cles = [tuple(reglages.get(nom) for nom in strates) for reglages, _note in lus]
+    sortie: list[float | None] = []
+    for cle, (_reglages, note) in zip(cles, lus, strict=True):
+        if note is None:
+            sortie.append(None)
+            continue
+        multiplicateur, decalage = facteurs.get(cle, (1.0, 0.0))
+        valeur = note * multiplicateur + decalage
+        sortie.append(float(valeur) if math.isfinite(valeur) else None)
+    return sortie
+
+
+def ajuster_echelle_egale(
+    essais: Sequence[Mapping[str, Any]], strates: Sequence[str],
+) -> dict[tuple[Any, ...], tuple[float, float]]:
+    """Ajuste la normalisation à mise égale sur un corpus donné, sans consulter d'autres essais."""
+    lus = [(essai.get("parameters") if isinstance(essai.get("parameters"), Mapping) else {},
+            _nombre(essai.get(NOTE))) for essai in essais]
+    return _ajuster_facteurs_echelle_egale(lus, strates)
+
+
+def appliquer_echelle_egale(
+    essais: Sequence[Mapping[str, Any]], strates: Sequence[str],
+    facteurs: Mapping[tuple[Any, ...], tuple[float, float]],
+) -> list[float | None]:
+    """Applique des facteurs gelés à un autre corpus; strate inconnue = note brute, jamais inférée du futur."""
+    lus = [(essai.get("parameters") if isinstance(essai.get("parameters"), Mapping) else {},
+            _nombre(essai.get(NOTE))) for essai in essais]
+    return _appliquer_facteurs_echelle_egale(lus, strates, facteurs)
+
+
+def _a_echelle_egale(lus: Sequence[tuple[Mapping[str, Any], float | None]], strates: Sequence[str]) -> list[float | None]:
+    """Notes à mise égale avec des facteurs estimés sur le même corpus (compatibilité historique)."""
+    facteurs = _ajuster_facteurs_echelle_egale(lus, strates)
+    return _appliquer_facteurs_echelle_egale(lus, strates, facteurs)
 
 
 def notes_a_echelle_egale(essais: Sequence[Mapping[str, Any]], strates: Sequence[str]) -> list[float | None]:

@@ -185,7 +185,9 @@ def test_une_tache_qui_finit_tot_REND_son_budget_aux_suivantes(tmp_path, monkeyp
 
     monkeypatch.setattr(RC, "executer", executer_instantane)
     code = RC.main(["--root", str(tmp_path), "--budget-s", "36000"])
-    assert code == 0
+    # 9/12/2026 : depuis 5edd984e, un coffre vide (COFFRE_VIDE) remonte 4 au Certificateur
+    # (test_le_code_remonte_le_rattrapage_incomplet_au_certificateur) ; ce test-ci juge le budget, qui doit couler quand même.
+    assert code == 4
 
     series = [c[c.index("--intervalles") + 1] for c in lancees if "--intervalles" in c]
     assert "--seulement-funding" in {x for c in lancees for x in c}, "le funding doit etre servi"
@@ -571,9 +573,13 @@ def test_le_code_remonte_le_rattrapage_incomplet_au_certificateur():
 
 def test_certificateur_planifie_les_donnees_scellees_meme_si_rattrapage_partiel():
     texte = (Path(__file__).resolve().parents[1] / "Certificateur Coffre Fort.cmd").read_text(encoding="utf-8")
-    gate = 'if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0" ('
+    # 10/12/2026 : la porte du plan peut exiger d'autres étapes du coffre (Codex y a ajouté les dérivés du labo) ;
+    # ce test juge seulement qu'elle ne dépend PAS du rattrapage, remonté après le plan.
+    gate = 'if "%RC%"=="0" if "%RC_SCELLAGE%"=="0" if "%RC_CAT%"=="0"'
     plan = texte.index("=== ETAPE 5/5 : PLAN DU PROCHAIN REJEU DU LABO ===")
     gate_start = texte.index(gate)
+    ligne = texte[gate_start:texte.index("\n", gate_start)]
+    assert ligne.rstrip().endswith("(") and "RC_RATT" not in ligne, ligne
     remontage = texte.index('if "%RC%"=="0" if not "%RC_RATT%"=="0" set "RC=%RC_RATT%"')
     assert gate_start < plan < remontage
     assert 'if not "%RC_RATT%"=="0" echo [INCOMPLET] Plan sur les donnees deja scellees' in texte[gate_start:plan]

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 from hl_observer.backtesting import copy_vault_labo_identite as identite
@@ -129,13 +130,135 @@ def test_une_campagne_garde_la_selection_de_ses_premiers_essais(tmp_path: Path) 
     assert json.loads((campagne / identite.SELECTION).read_text(encoding="utf-8"))["selection"] == trois_mille
 
 
-def test_une_campagne_encore_vide_peut_changer_de_selection(tmp_path: Path) -> None:
+def test_une_campagne_vide_et_sans_reservation_active_peut_changer_de_selection(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Tant qu'aucune tentative n'est ecrite, il n'y a aucune experience avec laquelle se melanger."""
     campagne = tmp_path / "campagne"
     assert identite.selection_en_conflit(campagne, {"min_notionnel_leader_usd": 3000.0, "max_leaders": None}) is None
     dix_mille = {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
+    monkeypatch.setattr(identite, "_processus_actif", lambda _pid: False)
     assert identite.selection_en_conflit(campagne, dix_mille) is None
     assert json.loads((campagne / identite.SELECTION).read_text(encoding="utf-8"))["selection"] == dix_mille
+
+
+def test_une_selection_reservee_par_un_processus_actif_ne_peut_pas_changer(tmp_path: Path) -> None:
+    campagne = tmp_path / "campagne"
+    trois_mille = {"min_notionnel_leader_usd": 3000.0, "max_leaders": None}
+    assert identite.selection_en_conflit(campagne, trois_mille) is None
+
+    motif = identite.selection_en_conflit(
+        campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "SELECTION_EN_COURS" in motif
+    assert json.loads((campagne / identite.SELECTION).read_text(encoding="utf-8"))["selection"] == trois_mille
+
+
+def test_sonde_de_processus_actif_est_non_destructive() -> None:
+    assert identite._processus_actif(os.getpid()) is True
+
+
+def test_selection_absente_avec_des_tentatives_refuse_de_creer_une_nouvelle_population(tmp_path: Path) -> None:
+    campagne = tmp_path / "campagne"
+    campagne.mkdir()
+    (campagne / "TRIALS.jsonl").write_text('{"sequence_index": 1}\n', encoding="utf-8")
+
+    motif = identite.selection_en_conflit(
+        campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "SELECTION_ABSENTE_OU_ILLISIBLE" in motif
+    assert not (campagne / identite.SELECTION).exists()
+
+
+def test_selection_illisible_avec_tentatives_refuse_sans_ecraser_la_preuve(
+    tmp_path: Path, monkeypatch
+) -> None:
+    campagne = tmp_path / "campagne"
+    campagne.mkdir()
+    selection = campagne / identite.SELECTION
+    selection.write_text("{illisible", encoding="utf-8")
+    (campagne / "ATTEMPTS.jsonl").write_text('{"sequence_index": 1}\n', encoding="utf-8")
+    read_text = Path.read_text
+
+    def lecture(*args, **kwargs):
+        if args[0] == selection:
+            raise PermissionError("selection inaccessible")
+        return read_text(*args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", lecture)
+    motif = identite.selection_en_conflit(
+        campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "SELECTION_ABSENTE_OU_ILLISIBLE" in motif
+    assert selection.read_bytes() == b"{illisible"
+
+
+def test_echec_de_sauvegarde_de_selection_est_un_refus(tmp_path: Path, monkeypatch) -> None:
+    campagne = tmp_path / "campagne"
+    selection = campagne / identite.SELECTION
+    remplacer = identite.os.replace
+
+    def ecriture(source, destination):
+        if Path(destination) == selection:
+            raise PermissionError("ecriture interdite")
+        return remplacer(source, destination)
+
+    monkeypatch.setattr(identite.os, "replace", ecriture)
+    motif = identite.selection_en_conflit(
+        campagne, {"min_notionnel_leader_usd": 3000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "SELECTION_ECRITURE_REFUSEE" in motif
+    assert not selection.exists()
+
+
+def test_impossibilite_de_verifier_les_journaux_est_un_refus(tmp_path: Path, monkeypatch) -> None:
+    campagne = tmp_path / "campagne"
+    selection = campagne / identite.SELECTION
+    selection.parent.mkdir()
+    selection.write_text(
+        json.dumps({"schema": identite.SCHEMA_SELECTION, "selection": {
+            "min_notionnel_leader_usd": 3000.0, "max_leaders": None
+        }}),
+        encoding="utf-8",
+    )
+    journal = campagne / "TRIALS.jsonl"
+    journal.write_text("", encoding="utf-8")
+    stat = Path.stat
+
+    def statut(*args, **kwargs):
+        if args[0] == journal:
+            raise PermissionError("journal inaccessible")
+        return stat(*args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", statut)
+    motif = identite.selection_en_conflit(
+        campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "TENTATIVES_ILLISIBLES" in motif
+
+
+def test_verrou_occupe_refuse_la_selection(tmp_path: Path, monkeypatch) -> None:
+    class VerrouOccupe:
+        def __init__(self, _path):
+            pass
+
+        def __enter__(self):
+            raise identite.WriterBusy("writer busy")
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(identite, "SingleWriterFileLock", VerrouOccupe)
+    motif = identite.selection_en_conflit(
+        tmp_path / "campagne", {"min_notionnel_leader_usd": 3000.0, "max_leaders": None}
+    )
+
+    assert motif is not None and "SELECTION_VERROU_OCCUPE" in motif
 
 
 def test_la_phase_2_refuse_de_ranger_une_autre_selection_dans_la_meme_campagne(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -160,3 +283,35 @@ def test_la_phase_2_refuse_de_ranger_une_autre_selection_dans_la_meme_campagne(t
     affiche = capsys.readouterr().out
     assert code == 2 and lances == ["A", "A"], "le moteur n'est pas lance : il continuerait la sequence sur d'autres signaux"
     assert "[REFUS]" in affiche and "3000" in affiche and "10000" in affiche
+
+
+def test_la_phase_2_refuse_si_les_essais_perdent_leur_selection(tmp_path: Path, capsys, monkeypatch) -> None:
+    corpus = _corpus(tmp_path)
+    _index(tmp_path, '{"shards": [1]}')
+    lances: list[str] = []
+
+    def faux_moteur(espace, _corpus, **options):
+        lances.append(Path(espace).name)
+        journal = options["journal_des_essais"]
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        journal.write_text('{"sequence_index": 1}\n', encoding="utf-8")
+        return {"status": "MORE_DATA", "candidates_tested": 1}
+
+    monkeypatch.setattr(outil, "phase_2", faux_moteur)
+    base = [str(tmp_path), "--phase", "2", "--sortie", str(corpus)]
+    assert outil.main([*base, "--espace", str(tmp_path / "A"), "--min-notionnel", "3000"]) == 0
+    capsys.readouterr()
+
+    digest = json.loads(
+        (tmp_path / "A" / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8")
+    )["selection_digest"]
+    selection_file = (
+        tmp_path / "runtime" / "codex_research" / "copy_vault_continuous_lab"
+        / digest / identite.SELECTION
+    )
+    selection_file.unlink()
+    code = outil.main([*base, "--espace", str(tmp_path / "A"), "--min-notionnel", "10000"])
+    affiche = capsys.readouterr().out
+
+    assert code == 2 and lances == ["A"]
+    assert "SELECTION_ABSENTE_OU_ILLISIBLE" in affiche and not selection_file.exists()

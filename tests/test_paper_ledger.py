@@ -44,11 +44,15 @@ def test_paper_ledger_open_mark_close_reconciles():
 
 def test_paper_ledger_ne_fusionne_pas_les_positions_case_sensitive():
     ledger = PaperLedger(starting_balance_usdc=500.0)
-    for coin in ("kPEPE", "KPEPE"):
-        ledger.open_position(
-            coin=coin, side="LONG", notional_usdc=100.0, fill_price=1.0,
-            timestamp_ms=1, fee_bps=0.0,
-        )
+    ledger.open_position(
+        coin="kPEPE", side="LONG", notional_usdc=100.0, fill_price=1.0,
+        timestamp_ms=1, fee_bps=0.0,
+    )
+    ledger.mark_to_market({"kPEPE": 1.0}, timestamp_ms=1)
+    ledger.open_position(
+        coin="KPEPE", side="LONG", notional_usdc=100.0, fill_price=1.0,
+        timestamp_ms=1, fee_bps=0.0,
+    )
 
     assert set(ledger.positions) == {"kPEPE:LONG", "KPEPE:LONG"}
     assert {position.coin for position in ledger.positions.values()} == {"kPEPE", "KPEPE"}
@@ -127,6 +131,7 @@ def test_paper_ledger_refuses_simultaneous_positions_above_account_equity():
         coin="BTC", side="LONG", notional_usdc=60.0, fill_price=100.0,
         timestamp_ms=1, fee_bps=0.0,
     )
+    ledger.mark_to_market({"BTC": 100.0}, timestamp_ms=2)
     second = ledger.open_position(
         coin="ETH", side="LONG", notional_usdc=50.0, fill_price=100.0,
         timestamp_ms=2, fee_bps=0.0,
@@ -146,6 +151,7 @@ def test_paper_ledger_refuses_new_risk_above_marked_equity_after_unrealized_loss
         timestamp_ms=1, fee_bps=0.0,
     )
     ledger.mark_to_market({"BTC": 80.0}, timestamp_ms=2)
+    ledger.mark_to_market({"BTC": 80.0}, timestamp_ms=3)
 
     rejected = ledger.open_position(
         coin="ETH", side="LONG", notional_usdc=50.0, fill_price=100.0,
@@ -156,6 +162,46 @@ def test_paper_ledger_refuses_new_risk_above_marked_equity_after_unrealized_loss
     assert rejected.reason == "CAPITAL_AVAILABLE_EXCEEDED"
     assert ledger.capital_snapshot().gross_exposure_usd == 50.0
     assert ledger.equity_usdc == 90.0
+
+
+def test_missing_current_mark_cannot_authorize_new_exposure_from_entry_price():
+    ledger = PaperLedger(starting_balance_usdc=100.0)
+    ledger.open_position(
+        coin="BTC", side="LONG", notional_usdc=50.0, quantity=0.5,
+        fill_price=100.0, timestamp_ms=1, fee_bps=0.0,
+    )
+    ledger.mark_to_market({"BTC": 80.0}, timestamp_ms=2)
+    ledger.mark_to_market({}, timestamp_ms=3)
+
+    rejected = ledger.open_position(
+        coin="ETH", side="LONG", notional_usdc=10.0, fill_price=10.0,
+        timestamp_ms=3, fee_bps=0.0,
+    )
+
+    assert ledger.equity_usdc == 90.0
+    assert rejected.event_type == PaperEventType.NO_TRADE
+    assert rejected.reason == "CURRENT_MARK_REQUIRED_BEFORE_OPEN"
+    assert set(ledger.positions) == {"BTC:LONG"}
+
+
+def test_partial_close_keeps_indicative_mark_separate_from_executable_fill():
+    ledger = PaperLedger(starting_balance_usdc=100.0)
+    ledger.open_position(
+        coin="BTC", side="LONG", notional_usdc=50.0, quantity=0.5,
+        fill_price=100.0, timestamp_ms=1, fee_bps=0.0,
+    )
+    ledger.mark_to_market({"BTC": 100.0}, timestamp_ms=2)
+
+    reduced = ledger.reduce_or_close(
+        coin="BTC", side="LONG", quantity=0.25, fill_price=90.0,
+        indicative_mark_price=95.0, timestamp_ms=3, fee_bps=0.0,
+    )
+
+    position = ledger.positions["BTC:LONG"]
+    assert reduced.event_type == PaperEventType.POSITION_REDUCED
+    assert reduced.price == 90.0
+    assert position.last_mark_price == 95.0
+    assert position.last_mark_timestamp_ms == 3
 
 
 def test_missing_current_mark_is_diagnostic_only_and_blocks_strict_pnl():

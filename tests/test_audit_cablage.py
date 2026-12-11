@@ -797,3 +797,52 @@ def test_le_vrai_lanceur_certificateur_est_reconnu_et_branche_le_recensement():
     assert "hl_observer.datasets.recensement_donnees" in verdict.outilles
     assert "hl_observer.datasets.recensement_donnees" not in verdict.testes_non_branches
     assert "hl_observer.datasets.recensement_donnees" not in verdict.orphelins
+
+
+def test_le_scanner_ne_compte_pas_les_commandes_python_dans_rem_echo_ou_labels():
+    from hl_observer.audit.cablage import outils_demarres_par_les_lanceurs
+
+    lanceur = """@echo off
+REM python tools\\commentaire.py
+  rem python tools\\commentaire_indente.py
+:: python tools\\label.py
+echo python tools\\affichage.py
+@echo Python \"%~dp0tools\\echo_quoted.py\"
+"""
+
+    assert outils_demarres_par_les_lanceurs({"NEGATIF.cmd": lanceur}) == []
+
+
+def test_le_scanner_ignore_echo_mais_garde_une_commande_apres_separateur():
+    from hl_observer.audit.cablage import outils_demarres_par_les_lanceurs
+
+    lanceur = ('echo lancement du certificateur & python ^\n'
+               '  tools\\sceller_coffre_local.py --root . --label "A&B"\n')
+
+    assert outils_demarres_par_les_lanceurs({"POSITIF.cmd": lanceur}) == ["tools/sceller_coffre_local.py"]
+
+
+def test_le_diagnostic_et_le_cliquet_partagent_le_meme_inventaire_de_lanceurs(tmp_path, monkeypatch):
+    import importlib
+    import sys
+
+    from hl_observer.audit.cablage import collecter_lanceurs_cablage
+
+    paths = (
+        "run.cmd",
+        "tools/run.ps1",
+        "outils de test/research.cmd",
+        ".github/workflows/check.yml",
+    )
+    for rel in paths:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("python tools\\check.py\n", encoding="utf-8")
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    diff_cablage = importlib.import_module("diff_cablage")
+    monkeypatch.setattr(diff_cablage, "RACINE", tmp_path)
+
+    result = diff_cablage._lanceurs()
+
+    assert set(result) == set(collecter_lanceurs_cablage(tmp_path)) == set(paths)

@@ -29,11 +29,23 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+def canonical_json_sha256(value: Any) -> str:
+    """Hash JSON with the one canonical encoding used by freeze contracts."""
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def canonical_parameters_sha256(parameters: Mapping[str, Any]) -> str:
+    """Return a type-sensitive, Unicode-stable parameter digest."""
+    if not isinstance(parameters, Mapping):
+        raise TypeError("parameters must be a mapping")
+    return canonical_json_sha256(dict(parameters))
+
+
 def freeze_payload_sha256(payload: Mapping[str, Any]) -> str:
     """Hash every immutable freeze field, excluding only the hash itself."""
     material = dict(payload)
     material.pop("freeze_payload_sha256", None)
-    return hashlib.sha256(_canonical_json(material).encode("utf-8")).hexdigest()
+    return canonical_json_sha256(material)
 
 
 def verified_freeze_payload(payload: object, family: str | None = None) -> bool:
@@ -46,9 +58,10 @@ def verified_freeze_payload(payload: object, family: str | None = None) -> bool:
     try:
         expected_family = canonical_family(family) if family is not None else None
         actual_family = canonical_family(payload.get("family"))
-        parameters_digest = hashlib.sha256(_canonical_json(dict(parameters)).encode("utf-8")).hexdigest()
+        parameters_digest = canonical_parameters_sha256(parameters)
         return bool(
             payload.get("schema_version") == "hypersmart.economic_parameter_freeze.v1"
+            and "revision" not in payload
             and (expected_family is None or actual_family == expected_family)
             and payload.get("selected_before_final_evaluation") is True
             and isinstance(parameters, Mapping)
@@ -72,6 +85,13 @@ def _exact_non_negative_int(value: Any) -> int | None:
     return value
 
 
+def _same_protocol_value(actual: Any, expected: Any) -> bool:
+    try:
+        return _canonical_json(actual) == _canonical_json(expected)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _sha256(path: Path, *, full_limit_bytes: int = 128 * 1024 * 1024) -> tuple[str, str]:
     """Hash a complete small file or both edges of a large append-only tape."""
     size = path.stat().st_size
@@ -88,6 +108,17 @@ def _sha256(path: Path, *, full_limit_bytes: int = 128 * 1024 * 1024) -> tuple[s
         digest.update(handle.read(edge))
     digest.update(str(size).encode("ascii"))
     return digest.hexdigest(), "EDGE_SHA256_WITH_SIZE"
+
+
+def _provenance_path(root: Path, value: str | Path) -> tuple[Path, str, str]:
+    candidate = Path(value)
+    absolute = candidate if candidate.is_absolute() else root / candidate
+    resolved = absolute.resolve()
+    try:
+        display = resolved.relative_to(root).as_posix()
+    except ValueError:
+        display = str(resolved).replace("\\", "/")
+    return resolved, display, display.casefold()
 
 
 def _write_immutable_json(target: Path, payload: Mapping[str, Any]) -> None:
@@ -122,26 +153,36 @@ def _write_immutable_json(target: Path, payload: Mapping[str, Any]) -> None:
             temporary.unlink()
 
 
-def dataset_provenance(root: str | Path, paths: Iterable[str | Path]) -> dict[str, Any]:
+def dataset_provenance(
+    root: str | Path,
+    paths: Iterable[str | Path],
+    *,
+    optional_paths: Iterable[str | Path] = (),
+) -> dict[str, Any]:
     """Describe exact local inputs without pretending a partial hash is full."""
     project_root = Path(root).resolve()
+    requested_paths = list(paths)
+    optional_keys = {_provenance_path(project_root, value)[2] for value in optional_paths}
+    path_keys = {_provenance_path(project_root, value)[2] for value in requested_paths}
+    if not optional_keys.issubset(path_keys):
+        raise ValueError("optional_paths must also appear in paths")
     files: list[dict[str, Any]] = []
-    for value in paths:
-        path = Path(value)
-        if not path.is_absolute():
-            path = project_root / path
+    for value in requested_paths:
+        path, display, path_key = _provenance_path(project_root, value)
+        required = path_key not in optional_keys
         if not path.is_file():
-            files.append({"path": str(value).replace("\\", "/"), "exists": False})
+            files.append({
+                "path": display,
+                "exists": False,
+                "required": required,
+            })
             continue
         digest, method = _sha256(path)
-        try:
-            display = path.relative_to(project_root).as_posix()
-        except ValueError:
-            display = str(path)
         stat = path.stat()
         files.append({
             "path": display,
             "exists": True,
+            "required": required,
             "size_bytes": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
             "fingerprint": digest,
@@ -207,10 +248,20 @@ def audit_frozen_dataset_provenance(
         if not isinstance(expected_exists, bool):
             reports.append({"path": display_path, "status": "INVALID_FROZEN_EXISTENCE"})
             continue
+        required = item.get("required", True)
+        if not isinstance(required, bool):
+            reports.append({"path": display_path, "status": "INVALID_FROZEN_REQUIREMENT"})
+            continue
         if not resolved.exists():
             reports.append({
                 "path": display_path,
-                "status": "MATCHED_ABSENT" if not expected_exists else "FROZEN_INPUT_MISSING",
+                "status": (
+                    "OPTIONAL_INPUT_ABSENT"
+                    if not expected_exists and not required
+                    else "REQUIRED_INPUT_ABSENT_AT_FREEZE"
+                    if not expected_exists
+                    else "FROZEN_INPUT_MISSING"
+                ),
             })
             continue
         if not resolved.is_file():
@@ -266,8 +317,11 @@ def audit_frozen_dataset_provenance(
             ),
         })
 
-    accepted = {"MATCHED_FULL_SHA256", "MATCHED_ABSENT"}
-    reproduction_allowed = bool(reports) and all(
+    accepted = {"MATCHED_FULL_SHA256", "OPTIONAL_INPUT_ABSENT"}
+    verified_full_input_count = sum(
+        item.get("status") == "MATCHED_FULL_SHA256" for item in reports
+    )
+    reproduction_allowed = verified_full_input_count > 0 and all(
         item.get("status") in accepted for item in reports
     )
     has_partial = any(
@@ -280,10 +334,15 @@ def audit_frozen_dataset_provenance(
             if reproduction_allowed
             else "UNMEASURABLE_PARTIAL_FINGERPRINT"
             if has_partial
+            else "UNMEASURABLE_NO_VERIFIED_INPUTS"
+            if not verified_full_input_count and all(
+                item.get("status") == "OPTIONAL_INPUT_ABSENT" for item in reports
+            )
             else "FROZEN_INPUTS_MISMATCH"
         ),
         "reproduction_allowed": reproduction_allowed,
         "file_count": len(reports),
+        "verified_full_input_count": verified_full_input_count,
         "files": reports,
     }
 
@@ -309,9 +368,7 @@ def freeze_parameters(
         raise ValueError(
             "frozen_at_ms must be an exact non-negative integer greater than zero"
         )
-    parameter_hash = hashlib.sha256(
-        _canonical_json(dict(parameters)).encode("utf-8")
-    ).hexdigest()
+    parameter_hash = canonical_parameters_sha256(parameters)
     identifier = campaign_id or f"{timestamp}-{parameter_hash[:12]}"
     if not isinstance(identifier, str) or not _SAFE_IDENTIFIER_RE.fullmatch(identifier):
         raise ValueError("campaign_id must be a safe filename identifier")
@@ -364,9 +421,7 @@ def freeze_or_reuse_parameters(
     """Reuse the oldest physical freeze for identical parameters."""
     project_root = Path(root).resolve()
     normalized = canonical_family(family)
-    parameter_hash = hashlib.sha256(
-        _canonical_json(dict(parameters)).encode("utf-8")
-    ).hexdigest()
+    parameter_hash = canonical_parameters_sha256(parameters)
     directory = project_root / REPORT_DIR / "freezes" / normalized
     if directory.is_dir():
         reusable: list[dict[str, Any]] = []
@@ -396,6 +451,8 @@ def find_oldest_parameter_freeze(
     required_parameters: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """Return the oldest immutable freeze matching a protocol signature."""
+    if not isinstance(required_parameters, Mapping):
+        return None
     project_root = Path(root).resolve()
     normalized = canonical_family(family)
     directory = project_root / REPORT_DIR / "freezes" / normalized
@@ -417,7 +474,8 @@ def find_oldest_parameter_freeze(
             payload.get("family") == normalized
             and payload.get("selected_before_final_evaluation") is True
             and all(
-                parameters.get(key) == value
+                key in parameters
+                and _same_protocol_value(parameters[key], value)
                 for key, value in required_parameters.items()
             )
         ):

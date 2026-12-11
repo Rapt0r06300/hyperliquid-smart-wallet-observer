@@ -192,9 +192,13 @@ def test_un_DEBORDEMENT_publie_une_fenetre_qui_porte_tout_le_lot(tmp_path):
 
     horloge = {"t": 2_000_000}
     tail = _ecrivain(tmp_path, lambda: horloge["t"])
-    tail.state["pending"] = [{"checkpoint_id": f"x{i}"} for i in range(T.MAX_PENDING)]
-    lot = [{"checkpoint_id": "a", "target_wall_ms": 1_900_000},
-           {"checkpoint_id": "b", "target_wall_ms": 1_950_000}]
+    tail.state["pending"] = [
+        {"coin": "BTC", "metaorder_id": f"x{i}", "stage": "ENTRY",
+         "checkpoint_id": f"x{i}:ENTRY", "target_wall_ms": 2_100_000, "attempts": 0}
+        for i in range(T.MAX_PENDING)
+    ]
+    lot = [{"stage": "ENTRY", "checkpoint_id": "a", "target_wall_ms": 1_900_000},
+           {"stage": "ENTRY", "checkpoint_id": "b", "target_wall_ms": 1_950_000}]
     assert tail._enqueue_checkpoints(lot) is False
     fenetres = tail.state["gap_windows"]
     assert len(fenetres) == 1 and fenetres[0]["n"] == 2, (

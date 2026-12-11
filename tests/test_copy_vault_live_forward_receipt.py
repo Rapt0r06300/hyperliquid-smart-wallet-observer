@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from hl_observer.backtesting import copy_vault_live_forward_receipt as live_receipt
 from hl_observer.backtesting import copy_vault_local_lab as local_lab
 from hl_observer.backtesting.copy_vault_champion_deploye import (
     CHEMIN_CHAMPION_DEPLOYE,
@@ -17,12 +17,12 @@ from hl_observer.backtesting.copy_vault_live_forward_receipt import (
     emit_direct_live_paper_receipt,
     verify_direct_live_paper_receipt,
 )
+from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote
 from hl_observer.paper_trading.fusion_paper_engine_adapter import (
     FusionPaperEngineSummary,
     run_copy_votes_and_emit_forward_receipt,
 )
-from hl_observer.paper_trading.paper_engine import PaperDecisionResult, PaperEngine
-from hl_observer.copy_wallet.copy_conflict_resolver import LeaderVote
+from hl_observer.paper_trading.paper_engine import PaperDecisionResult
 
 
 def _sha(label: str) -> str:
@@ -472,7 +472,11 @@ def test_fusion_runtime_does_not_certify_an_unbound_summary(
         load_active_forward_candidate_binding,
         write_active_forward_candidate_binding,
     )
-    from hl_observer.strategies.fusion_runtime import FusionRuntimeInput, PriceEvent, run_fusion_strategy_runtime
+    from hl_observer.strategies.fusion_runtime import (
+        FusionRuntimeInput,
+        PriceEvent,
+        run_fusion_strategy_runtime,
+    )
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     frozen_at_ms = now_ms - 60_000
@@ -571,3 +575,267 @@ def test_frozen_candidate_never_dispatches_generic_paper_engine(
         assert result.forward_observation_receipt is None
         assert "COPY_VAULT_FROZEN_V21_ENGINE_UNAVAILABLE" in result.no_trade_reasons
     assert close_calls == [({"coin": "BTC"},), ({"coin": "BTC"},)]
+
+
+def _emit_small_receipt(
+    root: Path,
+    *,
+    now_ms: int,
+    observed_at_ms: list[int],
+    observation_event_ids: list[str] | None = None,
+    frozen_at_ms: int = 90,
+    candidate_id: str = "cand-roadmap",
+    ttl_ms: int = 1_000,
+) -> dict[str, object]:
+    params = {"min_consensus_wallets": 2}
+    params_sha = local_lab.parameter_hash(params)
+    digests = {
+        "parameters_sha256": params_sha,
+        "engine_source_sha256": _sha("roadmap-engine"),
+        "campaign_config_sha256": _sha("roadmap-config"),
+        "selection_digest": _sha("roadmap-selection"),
+        "source_asset_inventory_sha256": _sha("roadmap-inventory"),
+        "source_catalog_sha256": _sha("roadmap-catalog"),
+    }
+    attribution = {"candidate_id": candidate_id, **digests}
+    return emit_direct_live_paper_receipt(
+        root,
+        candidate_id=candidate_id,
+        **digests,
+        frozen_at_ms=frozen_at_ms,
+        paper_summary=_fake_paper_summary(attribution=attribution),
+        observation_timestamps_ms=observed_at_ms,
+        observation_event_ids=observation_event_ids,
+        ttl_ms=ttl_ms,
+        now_ms=now_ms,
+    )
+
+
+def test_roadmap_d511_rejects_receipt_from_different_freeze(tmp_path: Path) -> None:
+    receipt = _emit_small_receipt(
+        tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90
+    )
+    params = {"min_consensus_wallets": 2}
+    payload = _proven_candidate_payload(
+        candidate_id="cand-roadmap",
+        params=params,
+        params_sha=local_lab.parameter_hash(params),
+        engine_sha=_sha("roadmap-engine"),
+        config_sha=_sha("roadmap-config"),
+        selection_digest=_sha("roadmap-selection"),
+        inventory_sha=_sha("roadmap-inventory"),
+        catalog_sha=_sha("roadmap-catalog"),
+        receipt=receipt,
+    )
+    payload["selected_candidate"]["freeze"]["frozen_at_ms"] = 120
+    assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=105) is False
+
+
+def test_roadmap_d512_reemission_cannot_extend_observation_freshness(
+    tmp_path: Path,
+) -> None:
+    first = _emit_small_receipt(
+        tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+    )
+    repeated = _emit_small_receipt(
+        tmp_path, now_ms=120, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+    )
+    ledger_path = tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH)
+    assert first["expires_at_ms"] == 115
+    assert repeated == first
+    assert len(ledger_path.read_text(encoding="utf-8").splitlines()) == 1
+    payload = _proven_candidate_payload(
+        candidate_id="cand-roadmap",
+        params={"min_consensus_wallets": 2},
+        params_sha=local_lab.parameter_hash({"min_consensus_wallets": 2}),
+        engine_sha=_sha("roadmap-engine"),
+        config_sha=_sha("roadmap-config"),
+        selection_digest=_sha("roadmap-selection"),
+        inventory_sha=_sha("roadmap-inventory"),
+        catalog_sha=_sha("roadmap-catalog"),
+        receipt=repeated,
+    )
+    assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=121) is False
+
+
+def test_roadmap_d512_legacy_v2_observation_cannot_be_reissued_as_fresh_v3(
+    tmp_path: Path,
+) -> None:
+    original = _emit_small_receipt(
+        tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+    )
+    legacy = dict(original)
+    legacy["schema_version"] = "hypersmart.copy_vault_live_forward_receipt.v2"
+    legacy["expires_at_ms"] = 120
+    legacy.pop("observation_timestamps_sha256")
+    legacy.pop("observation_events_sha256")
+    legacy.pop("observation_event_count")
+    legacy.pop("observation_instant_count")
+    legacy.pop("ttl_ms")
+    legacy.pop("receipt_sha256")
+    legacy["receipt_sha256"] = live_receipt._canonical_sha256(legacy)
+    entry_body = {
+        "schema_version": live_receipt.LIVE_FORWARD_LEDGER_ENTRY_SCHEMA,
+        "previous_entry_sha256": "0" * 64,
+        "recorded_at_ms": 105,
+        "receipt": legacy,
+    }
+    entry = {
+        **entry_body,
+        "entry_sha256": live_receipt._canonical_sha256(entry_body),
+    }
+    ledger_path = tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH)
+    ledger_path.write_text(
+        json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+
+    repeated = _emit_small_receipt(
+        tmp_path, now_ms=120, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+    )
+    assert repeated == legacy
+    assert len(ledger_path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_roadmap_d513_observation_set_is_bound_and_duplicate_times_fail_closed(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="LIVE_FORWARD_OBSERVATIONS_DUPLICATED"):
+        _emit_small_receipt(
+            tmp_path, now_ms=105, observed_at_ms=[100, 100], frozen_at_ms=90
+        )
+    first = _emit_small_receipt(
+        tmp_path, now_ms=106, observed_at_ms=[100, 102, 104], frozen_at_ms=90
+    )
+    second = _emit_small_receipt(
+        tmp_path, now_ms=106, observed_at_ms=[100, 103, 104], frozen_at_ms=90
+    )
+    assert first["observation_count"] == second["observation_count"] == 3
+    assert first["observation_event_count"] == second["observation_event_count"] == 3
+    assert first["observation_instant_count"] == second["observation_instant_count"] == 3
+    assert first["first_observed_at_ms"] == second["first_observed_at_ms"] == 100
+    assert first["last_observed_at_ms"] == second["last_observed_at_ms"] == 104
+    assert first["receipt_sha256"] != second["receipt_sha256"]
+
+    same_instant = _emit_small_receipt(
+        tmp_path,
+        now_ms=106,
+        observed_at_ms=[100, 100],
+        observation_event_ids=["native-event-1", "native-event-2"],
+        frozen_at_ms=90,
+    )
+    assert same_instant["observation_event_count"] == 2
+    assert same_instant["observation_instant_count"] == 1
+    with pytest.raises(ValueError, match="LIVE_FORWARD_OBSERVATION_EVENT_IDS_DUPLICATED"):
+        _emit_small_receipt(
+            tmp_path,
+            now_ms=106,
+            observed_at_ms=[100, 100],
+            observation_event_ids=["same-event", "same-event"],
+            frozen_at_ms=90,
+        )
+
+
+def test_roadmap_d514_d515_decision_totals_and_boolean_types_are_strict() -> None:
+    from types import SimpleNamespace
+
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        _paper_summary_evidence_digest,
+    )
+
+    def summary(decision_accepted: object, accepted_count: object) -> SimpleNamespace:
+        row = {"accepted": decision_accepted, "evidence_hash": "evidence-1"}
+        return SimpleNamespace(
+            paper_only=True,
+            real_execution=False,
+            decisions=(object(),),
+            as_dict=lambda: {"decisions": [row], "accepted_count": accepted_count},
+        )
+
+    with pytest.raises(ValueError, match="LIVE_FORWARD_PAPER_ACCEPTED_COUNT_MISMATCH"):
+        _paper_summary_evidence_digest(summary(False, 7))
+    with pytest.raises(ValueError, match="LIVE_FORWARD_PAPER_DECISION_ACCEPTANCE_INVALID"):
+        _paper_summary_evidence_digest(summary("false", 0))
+    assert _paper_summary_evidence_digest(summary(False, 0))[1:] == (1, 0)
+    assert _paper_summary_evidence_digest(summary(True, 1))[1:] == (1, 1)
+
+
+def test_runtime_receipt_counts_decision_events_separately_from_instants(
+    tmp_path: Path,
+) -> None:
+    from hl_observer.backtesting.copy_vault_live_forward_receipt import (
+        maybe_emit_direct_live_paper_receipt_for_runtime,
+    )
+
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    frozen_at_ms = now_ms - 60_000
+    params = {"min_consensus_wallets": 2}
+    digests = {
+        "parameters_sha256": local_lab.parameter_hash(params),
+        "engine_source_sha256": _sha("runtime-engine"),
+        "campaign_config_sha256": _sha("runtime-config"),
+        "selection_digest": _sha("runtime-selection"),
+        "source_asset_inventory_sha256": _sha("runtime-inventory"),
+        "source_catalog_sha256": _sha("runtime-catalog"),
+    }
+    binding = {"candidate_id": "cand-runtime-events", **digests}
+    summary = _fake_paper_summary(attribution=binding)
+    receipt = maybe_emit_direct_live_paper_receipt_for_runtime(
+        tmp_path,
+        paper_summary=summary,
+        observed_at_ms=now_ms - 2_000,
+        binding={**binding, "frozen_at_ms": frozen_at_ms},
+        now_ms=now_ms,
+    )
+    assert receipt is not None
+    assert receipt["observation_event_count"] == 1
+    assert receipt["observation_instant_count"] == 1
+
+
+def test_roadmap_d516_recovers_only_unterminated_invalid_tail_and_preserves_it(
+    tmp_path: Path,
+) -> None:
+    first = _emit_small_receipt(
+        tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90
+    )
+    ledger_path = tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH)
+    partial = b'{"schema_version":"interrupted'
+    with ledger_path.open("ab") as stream:
+        stream.write(partial)
+
+    payload = _proven_candidate_payload(
+        candidate_id="cand-roadmap",
+        params={"min_consensus_wallets": 2},
+        params_sha=local_lab.parameter_hash({"min_consensus_wallets": 2}),
+        engine_sha=_sha("roadmap-engine"),
+        config_sha=_sha("roadmap-config"),
+        selection_digest=_sha("roadmap-selection"),
+        inventory_sha=_sha("roadmap-inventory"),
+        catalog_sha=_sha("roadmap-catalog"),
+        receipt=first,
+    )
+    assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=105)
+    artifacts = list(ledger_path.parent.glob(f"{ledger_path.name}.recovery-*.partial"))
+    proofs = list(ledger_path.parent.glob(f"{ledger_path.name}.recovery-*.json"))
+    assert len(artifacts) == len(proofs) == 1
+    assert artifacts[0].read_bytes() == partial
+
+    _emit_small_receipt(
+        tmp_path, now_ms=106, observed_at_ms=[101], frozen_at_ms=90
+    )
+    assert len(live_receipt._load_verified_ledger_entries_unlocked(ledger_path)) == 2
+    assert artifacts[0].read_bytes() == partial
+
+
+def test_roadmap_d516_does_not_rewrite_complete_invalid_tail(tmp_path: Path) -> None:
+    _emit_small_receipt(tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90)
+    ledger_path = tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH)
+    doubtful_complete_row = b'{"entry_sha256":"invalid"}'
+    with ledger_path.open("ab") as stream:
+        stream.write(doubtful_complete_row)
+    before = ledger_path.read_bytes()
+
+    with pytest.raises(ValueError):
+        live_receipt._recover_incomplete_trailing_entry_unlocked(ledger_path)
+    assert ledger_path.read_bytes() == before
+    assert not list(ledger_path.parent.glob(f"{ledger_path.name}.recovery-*.partial"))

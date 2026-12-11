@@ -15,6 +15,7 @@ Module PUR. Un score n'est pas un ordre ; le noyau garde l'autorité (frais, VPI
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -45,19 +46,27 @@ def markout_net_de_copie_bps(markout_brut_bps: float | None,
 
 def markout_fill_bps(side: str, mid_at_fill: float, mid_forward: float) -> float | None:
     """Markout forward d'UN fill, sur le MID. None si prix invalide."""
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           for value in (mid_at_fill, mid_forward)):
+        return None
     try:
         m0 = float(mid_at_fill)
-        if m0 <= 0:
+        m1 = float(mid_forward)
+        if not math.isfinite(m0) or not math.isfinite(m1) or m0 <= 0 or m1 <= 0:
             return None
-        r = (float(mid_forward) - m0) / m0 * 10_000.0
-    except (TypeError, ValueError):
+        r = (m1 - m0) / m0 * 10_000.0
+    except (TypeError, ValueError, OverflowError):
         return None
-    s = str(side or "").upper()
+    if not math.isfinite(r) or not isinstance(side, str):
+        return None
+    s = side.upper()
     if s in ("BUY", "LONG", "B"):
-        return r
-    if s in ("SELL", "SHORT", "S", "A"):
-        return -r
-    return None
+        result = r
+    elif s in ("SELL", "SHORT", "S", "A"):
+        result = -r
+    else:
+        return None
+    return result if math.isfinite(result) else None
 
 
 def markout_leader_bps(fills: Iterable[dict], *, cle_forward: str = "mid_forward") -> tuple[float | None, int]:
@@ -71,7 +80,10 @@ def markout_leader_bps(fills: Iterable[dict], *, cle_forward: str = "mid_forward
             ms.append(m)
     if not ms:
         return None, 0
-    return sum(ms) / len(ms), len(ms)
+    mean = math.fsum(value / len(ms) for value in ms)
+    if not math.isfinite(mean):
+        return None, 0
+    return mean, len(ms)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,10 +99,24 @@ def juger_leader(adresse: str, fills: Iterable[dict], *, min_events: int = MIN_E
                  min_markout_bps: float = MIN_MARKOUT_BPS, cle_forward: str = "mid_forward") -> VerdictLeader:
     """C12 : un leader est GARDÉ seulement s'il a assez d'events ET un markout forward > seuil.
     Deny-by-default : historique trop court -> non gardé (on ne devine pas)."""
+    if (
+        isinstance(min_events, bool)
+        or not isinstance(min_events, int)
+        or min_events <= 0
+        or isinstance(min_markout_bps, bool)
+        or not isinstance(min_markout_bps, (int, float))
+    ):
+        return VerdictLeader(str(adresse), 0, None, False, "SEUIL_INVALIDE")
+    try:
+        seuil = float(min_markout_bps)
+    except (TypeError, ValueError, OverflowError):
+        return VerdictLeader(str(adresse), 0, None, False, "SEUIL_INVALIDE")
+    if not math.isfinite(seuil):
+        return VerdictLeader(str(adresse), 0, None, False, "SEUIL_INVALIDE")
     moy, n = markout_leader_bps(fills, cle_forward=cle_forward)
-    if n < int(min_events) or moy is None:
+    if n < min_events or moy is None:
         return VerdictLeader(str(adresse), n, moy, False, "TROP_PEU_D_EVENEMENTS")
-    if moy <= float(min_markout_bps):
+    if moy <= seuil:
         return VerdictLeader(str(adresse), n, round(moy, 4), False, "LEADER_CONTRARIEN_OU_NEUTRE")
     return VerdictLeader(str(adresse), n, round(moy, 4), True, "LEADER_PREDIT")
 

@@ -16,17 +16,60 @@ de la DISPONIBILITÉ des données (carnet reçu au plus tard au signal), jamais 
 from __future__ import annotations
 
 import bisect
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 #: âge maximal du dernier carnet connu au moment du signal (même borne que le contrôle historique)
 MAX_BOOK_AGE_MS = 30_000
 DAY_MS = 86_400_000
+AVAILABILITY_CLOCK_SCHEMA = "hypersmart.copy_vault_availability_clock.v1"
 #: Un jour ne sert de base à la découpe que s'il porte au moins ce nombre de signaux évaluables.
 #: Mesuré le 2026-11-11 : une quinzaine de signaux isolés, étalés sur des jours d'octobre, suffisaient
 #: à franchir le minimum de jours ; TRAIN ne contenait alors que ces signaux isolés et tous les
 #: jours denses tombaient en VALIDATION / OOS (recherche de nouveau quasi vide, très lente).
 MIN_SIGNALS_PER_DAY = 10
+
+
+class AvailabilityClocks(dict[str, Sequence[int]]):
+    """Compact clock map carrying the loader's explicit availability-time contract."""
+
+    def __init__(self, values=None, *, basis: str = "") -> None:
+        if basis != "RECEIVED_OR_OBSERVED_AT_MS":
+            raise ValueError("AVAILABILITY_CLOCK_UNVERIFIED")
+        super().__init__(values or {})
+        self.availability_clock_attestation = {
+            "schema_version": AVAILABILITY_CLOCK_SCHEMA,
+            "verified": True,
+            "basis": basis,
+        }
+
+
+def _signal_identity(
+    row: Mapping[str, Any],
+) -> tuple[tuple[str, str, str], str] | None:
+    """Return a stable signal key and payload fingerprint.
+
+    Prefer the producer's native metaorder/event identity. If none exists, exact
+    canonical content is only a conservative duplicate detector; it cannot prove
+    two non-identical rows are different economic events.
+    """
+    try:
+        payload = json.dumps(
+            dict(row), ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError):
+        return None
+    fingerprint = hashlib.sha256(payload).hexdigest()
+    for field in ("metaorder_id", "signal_id", "native_event_id", "event_id", "trade_id"):
+        value = row.get(field)
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, (str, int)) and str(value).strip():
+            return ("native", field, str(value)), fingerprint
+    return ("content_sha256", "canonical_row", fingerprint), fingerprint
 
 
 def evaluable_signals(
@@ -59,19 +102,65 @@ def evaluable_signals(
         raise ValueError(
             "FOURNIR_BOOKS_OU_HORLOGES: exactement l'un des deux, jamais les deux ni aucun"
         )
+    availability_clock_missing_rows = 0
     if horloges is None:
         construites: dict[str, list[int]] = {}
         for coin, rows in (books or {}).items():
-            stamps = [int(row["ts_ms"]) for row in rows]
+            stamps = []
+            for row in rows:
+                available_at = row.get("availability_ts_ms")
+                if available_at is None:
+                    available_at = row.get("received_at_ms", row.get("observed_at_ms"))
+                if (isinstance(available_at, bool)
+                        or not isinstance(available_at, int)
+                        or available_at <= 0):
+                    availability_clock_missing_rows += 1
+                    continue
+                stamps.append(available_at)
             if any(stamps[i] > stamps[i + 1] for i in range(len(stamps) - 1)):
                 stamps.sort()
             construites[str(coin)] = stamps
         horloges = construites
+    else:
+        attestation = getattr(horloges, "availability_clock_attestation", None)
+        if (
+            not isinstance(attestation, Mapping)
+            or attestation.get("schema_version") != AVAILABILITY_CLOCK_SCHEMA
+            or attestation.get("verified") is not True
+            or attestation.get("basis") != "RECEIVED_OR_OBSERVED_AT_MS"
+        ):
+            raise ValueError("AVAILABILITY_CLOCK_UNVERIFIED")
+    raw_count = len(metaorders)
+    identities: dict[tuple[str, str, str], tuple[Mapping[str, Any], str]] = {}
+    conflicted: set[tuple[str, str, str]] = set()
+    duplicate_rows = 0
+    identity_unavailable = 0
+    for row in metaorders:
+        if not isinstance(row, Mapping):
+            identity_unavailable += 1
+            continue
+        identity = _signal_identity(row)
+        if identity is None:
+            identity_unavailable += 1
+            continue
+        key, fingerprint = identity
+        previous = identities.get(key)
+        if previous is None:
+            identities[key] = (row, fingerprint)
+        elif previous[1] == fingerprint:
+            duplicate_rows += 1
+        else:
+            conflicted.add(key)
+    unique_rows = [
+        row for key, (row, _fingerprint) in identities.items()
+        if key not in conflicted
+    ]
+
     timestamps: list[int] = []
     par_action: dict[str, int] = {}
     par_jour: dict[int, int] = {}
     aligned_adds = 0
-    for row in metaorders:
+    for row in unique_rows:
         stamps = horloges.get(str(row.get("coin")))
         if not stamps:
             continue
@@ -90,7 +179,13 @@ def evaluable_signals(
         "timestamps": [ts for ts in timestamps if ts // DAY_MS in denses],
         "aligned_adds": aligned_adds,
         "summary": {
-            "signals": len(metaorders),
+            "signals": raw_count,
+            "availability_clock_missing_rows": availability_clock_missing_rows,
+            "unique_signal_count": len(unique_rows),
+            "duplicate_signal_rows": duplicate_rows,
+            "identity_conflict_count": len(conflicted),
+            "identity_unavailable_rows": identity_unavailable,
+            "identity_basis": "NATIVE_ID_OR_EXACT_CANONICAL_CONTENT_SHA256",
             "evaluable_signals": len(timestamps),
             "evaluable_by_action": dict(sorted(par_action.items())),
             "evaluable_utc_days": len(denses),
@@ -103,4 +198,7 @@ def evaluable_signals(
     }
 
 
-__all__ = ["MAX_BOOK_AGE_MS", "MIN_SIGNALS_PER_DAY", "evaluable_signals"]
+__all__ = [
+    "MAX_BOOK_AGE_MS", "MIN_SIGNALS_PER_DAY", "AVAILABILITY_CLOCK_SCHEMA",
+    "AvailabilityClocks", "evaluable_signals",
+]

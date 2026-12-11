@@ -14,8 +14,9 @@ import json
 import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
@@ -82,9 +83,9 @@ def parser_ctx_complet(payload: Any) -> dict[str, dict]:
             continue
         if not nom or oracle <= 0:
             continue
-        def _f(k):
+        def _f(k, context=c):
             try:
-                return float(c[k])
+                return float(context[k])
             except (KeyError, TypeError, ValueError):
                 return None
         imp = c.get("impactPxs") or []
@@ -99,11 +100,17 @@ def parser_ctx_complet(payload: Any) -> dict[str, dict]:
     return out
 
 
-def une_passe(root: Path, *, poster: Callable[..., Any] = _post_info, now: float | None = None) -> int:
+def une_passe(root: Path, *, poster: Callable[..., Any] = _post_info, now: float | None = None,
+              clock_ms: Callable[[], int] | None = None) -> int:
     """Un snapshot ctx -> archive 1 ligne par coin. Rend le nb de coins archivés (0 si réseau KO)."""
     t = now if now is not None else time.time()
+    requete_ms = int(t * 1000)
     try:
-        ctxs = parser_ctx_complet(poster({"type": "metaAndAssetCtxs"}))
+        payload = poster({"type": "metaAndAssetCtxs"})
+        recu_ms = clock_ms() if clock_ms is not None else int(time.time() * 1000)
+        if type(recu_ms) is not int or recu_ms < requete_ms:
+            return 0
+        ctxs = parser_ctx_complet(payload)
     except Exception:
         return 0
     if not ctxs:
@@ -112,10 +119,11 @@ def une_passe(root: Path, *, poster: Callable[..., Any] = _post_info, now: float
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a", encoding="utf-8") as f:
         for coin, d in ctxs.items():
-            f.write(json.dumps({"ts_ms": int(t * 1000), "coin": coin, **d,
+            f.write(json.dumps({"ts_ms": requete_ms, "received_at_ms": recu_ms, "coin": coin, **d,
                                 "source": "metaAndAssetCtxs", "read_only": True, "real_execution": False},
                                ensure_ascii=False) + "\n")
-    (root / HEARTBEAT).write_text(json.dumps({"ts_ms": int(t * 1000), "coins": len(ctxs)}), encoding="utf-8")
+    (root / HEARTBEAT).write_text(json.dumps({"ts_ms": requete_ms, "received_at_ms": recu_ms,
+                                              "coins": len(ctxs)}), encoding="utf-8")
     return len(ctxs)
 
 
@@ -128,18 +136,18 @@ def main(argv=None) -> int:
     root = Path(a.root)
     if a.une_passe:
         n = une_passe(root)
-        print("[asset_ctx] 1 passe : %d coins archivés" % n, flush=True)
+        print(f"[asset_ctx] 1 passe : {n} coins archivés", flush=True)
         return 0
-    print("[asset_ctx] démarrage boucle poll=%.0fs (read-only)" % a.poll_s, flush=True)
+    print(f"[asset_ctx] démarrage boucle poll={a.poll_s:.0f}s (read-only)", flush=True)
     attente_s = a.poll_s
     while True:
         try:
             n = une_passe(root)
-            print("[asset_ctx] %d coins archivés" % n, flush=True)
+            print(f"[asset_ctx] {n} coins archivés", flush=True)
             attente_s = a.poll_s
         except Exception as e:  # noqa: BLE001 (une boucle collecteur ne meurt jamais sur une passe)
             attente_s = attente_apres_echec(e, attente_s, a.poll_s)
-            print("[asset_ctx] passe KO: %s — prochaine dans %.0f s" % (e, attente_s), flush=True)
+            print(f"[asset_ctx] passe KO: {e} — prochaine dans {attente_s:.0f} s", flush=True)
         time.sleep(attente_s)
 
 

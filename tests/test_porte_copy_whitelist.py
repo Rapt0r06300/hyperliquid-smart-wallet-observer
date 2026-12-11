@@ -15,11 +15,33 @@ from pathlib import Path
 from hl_observer.signals.porte_copy_whitelist import (
     AGE_MAX_WHITELIST_H, CHEMIN_CERTIFICATION_VNEXT, CHEMIN_WHITELIST,
     MOTIF_ABSENTE, MOTIF_HORS_LISTE, MOTIF_ILLISIBLE, MOTIF_PERIMEE,
-    MOTIF_SANS_ADRESSE, MOTIF_VIDE, signal_copy_autorise,
+    MOTIF_SANS_ADRESSE, MOTIF_VIDE, CHEMIN_PLAN_LABO, signal_copy_autorise,
 )
 from hl_observer.simulation import vnext_promotion_protocol as protocol
 
 A1, A2 = "0xAAA1", "0xbbb2"
+
+_EVALUATED_AT_MS = 1_600
+
+
+def _coverage_windows(dataset_sha256: str) -> dict[str, dict[str, object]]:
+    bounds = {
+        "validation": (1_100, 1_200),
+        "oos": (1_200, 1_300),
+        "forward": (1_300, 1_400),
+        "placebo": (1_400, 1_500),
+    }
+    return {
+        name: protocol.build_window_coverage_receipt(
+            {"start_ms": start_ms, "end_ms": end_ms},
+            observed_start_ms=start_ms,
+            observed_through_ms=end_ms + 10,
+            execution_buffer_ms=10,
+            dataset_sha256=dataset_sha256,
+        )
+        for name, (start_ms, end_ms) in bounds.items()
+    }
+
 
 _REQUIRED_PROOFS = (
     "costs_complete",
@@ -54,12 +76,8 @@ def _ecrire_certification_vnext(root: Path):
         "paper_read_only": True,
         "real_execution": False,
         "frozen_at_ms": 1_000,
-        "temporal_windows": {
-            "validation": {"start_ms": 1_100, "end_ms": 1_200},
-            "oos": {"start_ms": 1_200, "end_ms": 1_300},
-            "forward": {"start_ms": 1_300, "end_ms": 1_400},
-            "placebo": {"start_ms": 1_400, "end_ms": 1_500},
-        },
+        "evaluated_at_ms": _EVALUATED_AT_MS,
+        "temporal_windows": _coverage_windows(str(manifest["dataset_sha256"])),
         **{field: True for field in _REQUIRED_PROOFS},
     }
     p = root / CHEMIN_CERTIFICATION_VNEXT
@@ -203,3 +221,94 @@ def test_construire_fills_forward_joint_bruts_et_marks_sans_jamais_inventer(tmp_
     assert n == 1, "0xAA a fill+forward ; 0xBB (aucun mark) est ignore, jamais invente"
     row = _j.loads((d / "leader_fills_forward.jsonl").read_text(encoding="utf-8"))
     assert row["adresse"].startswith("0xa17e4f") and row["mid_at_fill"] == 110.0 and row["mid_forward"] == 1900.0
+
+
+# ------------------------------------------------ integrity hardening D450-D452
+
+def test_whitelist_future_timestamp_is_denied(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}], genere_ts=1_001.0)
+    assert signal_copy_autorise([A1], root=tmp_path, now=1_000.0) == (False, MOTIF_PERIMEE)
+
+
+def test_whitelist_non_finite_timestamp_is_illisible(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}], genere_ts=float("nan"))
+    assert signal_copy_autorise([A1], root=tmp_path, now=1_000.0) == (False, MOTIF_ILLISIBLE)
+
+
+def test_whitelist_non_finite_decision_time_is_illisible(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}], genere_ts=1_000.0)
+    assert signal_copy_autorise([A1], root=tmp_path, now=float("nan")) == (False, MOTIF_ILLISIBLE)
+
+
+def test_whitelist_non_object_json_shape_is_illisible(tmp_path):
+    _ecrire(tmp_path, None, brut="[]")
+    assert signal_copy_autorise([A1], root=tmp_path) == (False, MOTIF_ILLISIBLE)
+
+
+def test_whitelist_non_list_guard_shape_is_illisible(tmp_path):
+    _ecrire(tmp_path, {"adresse": A1})
+    assert signal_copy_autorise([A1], root=tmp_path) == (False, MOTIF_ILLISIBLE)
+
+
+def test_conflicting_wallet_classes_are_rejected_independent_of_row_order(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}])
+    plan_path = tmp_path / CHEMIN_PLAN_LABO
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    hft = {"unit": A1, "archetype": "HFT", "addresses": []}
+    other = {"unit": A1, "archetype": "DISCRETIONARY", "addresses": []}
+
+    for leaders in ([hft, other], [other, hft]):
+        plan_path.write_text(json.dumps({"leaders": leaders}), encoding="utf-8")
+        assert signal_copy_autorise([A1], root=tmp_path) == (
+            False,
+            "COPY_LEADER_CLASSIFICATION_CONTRADICTOIRE",
+        )
+
+
+def test_whitelist_string_decision_time_is_illisible(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}], genere_ts=1_000.0)
+    assert signal_copy_autorise([A1], root=tmp_path, now="1000") == (False, MOTIF_ILLISIBLE)
+
+
+def test_whitelist_infinite_timestamp_is_illisible(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}], genere_ts=float("inf"))
+    assert signal_copy_autorise([A1], root=tmp_path, now=1_000.0) == (False, MOTIF_ILLISIBLE)
+
+
+def test_whitelist_accepts_exact_ttl_boundary(tmp_path):
+    decision_time = 100_000.0
+    _ecrire(
+        tmp_path,
+        [{"adresse": A1}],
+        genere_ts=decision_time - AGE_MAX_WHITELIST_H * 3600.0,
+    )
+    assert signal_copy_autorise([A1], root=tmp_path, now=decision_time) == (True, None)
+
+
+def test_whitelist_null_guard_is_illisible(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}, None])
+    assert signal_copy_autorise([A1], root=tmp_path) == (False, MOTIF_ILLISIBLE)
+
+
+def test_equivalent_duplicate_wallet_classes_do_not_create_conflict(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A1}])
+    plan_path = tmp_path / CHEMIN_PLAN_LABO
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    leader = {"unit": A1, "archetype": "SWING", "addresses": []}
+    plan_path.write_text(json.dumps({"leaders": [leader, dict(leader)]}), encoding="utf-8")
+    assert signal_copy_autorise([A1], root=tmp_path) == (True, None)
+
+
+def test_conflicting_operator_alias_is_rejected(tmp_path):
+    _ecrire(tmp_path, [{"adresse": A2}])
+    plan_path = tmp_path / CHEMIN_PLAN_LABO
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    leaders = [
+        {"unit": "0xoperator1", "archetype": "SWING", "addresses": [A2]},
+        {"unit": "0xoperator2", "archetype": "SWING", "addresses": [A2]},
+    ]
+    plan_path.write_text(json.dumps({"leaders": leaders}), encoding="utf-8")
+    assert signal_copy_autorise([A2], root=tmp_path) == (
+        False,
+        "COPY_LEADER_CLASSIFICATION_CONTRADICTOIRE",
+    )

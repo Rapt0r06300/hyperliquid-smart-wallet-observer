@@ -261,6 +261,10 @@ def apply_sltp_exits(
                 "exit_method": "SLTP_" + decision.reason,
                 "reason": "SLTP_" + decision.reason + "_LOCAL_REPLAY_NOT_AN_ORDER",
                 "estimated_net_pnl_usdc": round(net, 6) if net is not None else None,
+                # Cash delta excludes the entry fee because it was debited when the
+                # simulated position opened. `round_trip_net_pnl_usdc` remains the
+                # per-position result and includes that allocated entry fee.
+                "paper_cash_delta_usdc": round(net, 6) if net is not None else None,
                 "known_cost_net_pnl_usdc": (
                     round(known_cost_net, 6) if known_cost_net is not None else None
                 ),

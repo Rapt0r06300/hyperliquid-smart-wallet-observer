@@ -369,6 +369,8 @@ def build_copy_campaign(
                 "spread_cost_usd": economic_value("spread_cost_usd"),
                 "slippage_cost_usd": economic_value("slippage_cost_usd"),
                 "latency_cost_usd": economic_value("latency_cost_usd"),
+                "funding_pnl_usd": economic_value("funding_pnl_usd"),
+                "net_after_carry_usd": economic_value("net_after_carry_usd"),
                 "net_pnl_usd": economic_value("net_pnl_usd"),
                 "roi_pct": economic_value("roi_pct"),
                 "max_drawdown_usd": economic_value("max_drawdown_usd"),
@@ -393,6 +395,7 @@ def build_copy_campaign(
                     "walk_forward_bounds": (report.get("params") or {}).get(
                         "walk_forward_bounds"
                     ),
+                    "proof_window": report.get("proof_window"),
                     "book_meta": report.get("book_meta"),
                     "canonical_input_audit": report.get("canonical_input_audit"),
                     "metaorder_audit": metaorder_audit,

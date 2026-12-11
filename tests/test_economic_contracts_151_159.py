@@ -97,15 +97,20 @@ def test_158_long_short_edge_keeps_funding_and_costs_separate() -> None:
         "slippage_bps": 0.5, "latency_bps": 0.5, "funding_bps": 0.2,
     }
     train = [
-        {**base, "direction": "LONG", "episode_id": "tl", "signal_ts_ms": 100},
-        {**base, "direction": "SHORT", "episode_id": "ts", "signal_ts_ms": 101},
+        {**base, "direction": "LONG", "episode_id": "tl", "signal_ts_ms": 100,
+         "outcome_available_at_ms": 120, "coin": "BTC", "regime": "normal", "signal_pair_id": "train-1"},
+        {**base, "direction": "SHORT", "episode_id": "ts", "signal_ts_ms": 101,
+         "outcome_available_at_ms": 121, "coin": "BTC", "regime": "normal", "signal_pair_id": "train-1"},
     ]
     oos = [
-        {**base, "direction": "LONG", "episode_id": "ol", "signal_ts_ms": 200},
-        {**base, "direction": "SHORT", "episode_id": "os", "signal_ts_ms": 201},
+        {**base, "direction": "LONG", "episode_id": "ol", "signal_ts_ms": 200,
+         "outcome_available_at_ms": 220, "coin": "BTC", "regime": "normal", "signal_pair_id": "oos-1"},
+        {**base, "direction": "SHORT", "episode_id": "os", "signal_ts_ms": 201,
+         "outcome_available_at_ms": 221, "coin": "BTC", "regime": "normal", "signal_pair_id": "oos-1"},
     ]
     receipt = long_short_edge_receipt(train, oos, cutoff_ms=150, min_oos_trades_per_side=1)
-    assert receipt["verdict"] == "PROVEN"
+    assert receipt["verdict"] == "PROMISING"
+    assert receipt["proof_class"] == "PAIRED_COSTED_DIAGNOSTIC_ONLY"
     assert receipt["both_directions_costed"] is True
 
 

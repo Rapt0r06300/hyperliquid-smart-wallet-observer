@@ -103,3 +103,54 @@ def test_cap_scales_with_capital_scenario(monkeypatch: pytest.MonkeyPatch) -> No
     # Plafond mis à l'échelle = 10 ; pertes -12 chacune (notional x2) -> stop après le 1er.
     assert len(trades) == 1
     assert audit["DAILY_LOSS_CAP_REJECTED"] == 3
+
+
+@pytest.mark.parametrize(
+    "invalid_cap",
+    ["5x", float("nan"), float("inf"), float("-inf"), True, 0.0, -1.0],
+)
+def test_invalid_daily_loss_cap_is_rejected(
+    invalid_cap: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _losing_execute)
+    with pytest.raises(ValueError, match="COPY_V21_DAILY_LOSS_CAP_INVALID"):
+        V21._settle(
+            _candidates(2), {"BTC": []}, segment="train",
+            params=_params(daily_loss_cap_usd=invalid_cap),
+        )
+
+
+def test_daily_loss_cap_above_starting_equity_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _losing_execute)
+    with pytest.raises(ValueError, match="COPY_V21_DAILY_LOSS_CAP_OUTSIDE_EQUITY"):
+        V21._settle(
+            _candidates(2), {"BTC": []}, segment="train",
+            params=_params(daily_loss_cap_usd=V21.PAPER_EQUITY_USD + 1.0),
+        )
+
+
+def test_scaled_daily_loss_cap_above_scenario_equity_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _losing_execute)
+    with pytest.raises(ValueError, match="COPY_V21_DAILY_LOSS_CAP_OUTSIDE_EQUITY"):
+        V21._settle(
+            _candidates(2), {"BTC": []}, segment="capacity_700",
+            params=_params(daily_loss_cap_usd=V21.PAPER_EQUITY_USD + 1.0),
+            capital_scenario_usd=2 * V21.PAPER_EQUITY_USD,
+        )
+
+
+def test_numeric_string_daily_loss_cap_is_validated_and_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _losing_execute)
+    params = _params(daily_loss_cap_usd=None)
+    params["daily_loss_cap_usd"] = "5"
+    trades, _placebos, audit = V21._settle(
+        _candidates(4), {"BTC": []}, segment="train", params=params,
+    )
+    assert len(trades) == 1
+    assert audit["DAILY_LOSS_CAP_REJECTED"] == 3

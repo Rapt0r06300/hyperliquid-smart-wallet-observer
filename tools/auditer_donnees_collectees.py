@@ -61,6 +61,9 @@ INVENTAIRE: list[tuple[str, list[str], str]] = [
     # 9/12/2026 (#364) : carte des liquidations, versée par l'enregistreur dans son ruban
     ("grappe_liquidation", ["grappes_liquidation.jsonl"],
      "grappes de prix de liquidation des comptes suivis (borgne par construction) ; usage labo à valider"),
+    # 10/12/2026 : collecte unique autorisée par Florent
+    ("issue_hip4", ["issues_hip4_reglees.jsonl"],
+     "issues des marchés HIP-4 réglés (les perdantes comprises) ; recherche hors Copy-Vault"),
     ("position_rattrapee", ["rattrapage_positions.jsonl"],
      "positions rattrapées depuis les fills (double preuve) : fenêtres sans photo ; jamais causales"),
     ("allmids", ["hl_allmids_tape.jsonl"], "prix de référence de tous les coins : edge forward de copie"),

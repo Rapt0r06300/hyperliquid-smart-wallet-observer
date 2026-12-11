@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from hl_observer.ml.ledger_extract import _read_snapshot_events, rows_outcomes_from_events
 from hl_observer.ml.train_cli import run as train_cli_run
 from hl_observer.paper_trading.sl_tp import HOLD, STOP_LOSS, SLTPConfig, evaluate_sl_tp
@@ -155,6 +157,93 @@ def test_adaptive_paper_sizing_blocks_when_recent_exit_pnl_is_unmeasurable():
     assert sizing.final_margin_usdt == 0.0
     assert sizing.reason == "ADAPTIVE_SIZE_BLOCKED_UNMEASURABLE_EXIT_PNL"
     assert sizing.session_pnl_usdt is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_fixed_and_adaptive_sizing_both_require_measurable_exit_proof(enabled: bool):
+    recent_events = [{
+        "status": "LOCAL_REPLAY",
+        "bot_replay_action": "PAPER_CLOSE_REPLAYED",
+        "estimated_net_pnl_usdc": None,
+        "pnl_strict": False,
+    }]
+
+    sizing = adaptive_paper_margin(
+        requested_margin_usdt=50.0,
+        equity_usdt=100.0,
+        recent_events=recent_events,
+        edge_remaining_bps=100.0,
+        liquidity_score=1.0,
+        consensus_wallets=4,
+        enabled=enabled,
+    )
+
+    assert sizing.final_margin_usdt == 0.0
+    assert sizing.reason == "ADAPTIVE_SIZE_BLOCKED_UNMEASURABLE_EXIT_PNL"
+
+
+def test_fixed_sizing_accepts_measured_zero_or_empty_exit_history():
+    for recent_events in (
+        [],
+        [{
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_CLOSE_REPLAYED",
+            "estimated_net_pnl_usdc": 0.0,
+            "pnl_strict": True,
+        }],
+    ):
+        sizing = adaptive_paper_margin(
+            requested_margin_usdt=20.0,
+            equity_usdt=100.0,
+            recent_events=recent_events,
+            edge_remaining_bps=50.0,
+            liquidity_score=0.5,
+            consensus_wallets=1,
+            enabled=False,
+        )
+        assert sizing.final_margin_usdt == 20.0
+        assert sizing.reason == "ADAPTIVE_SIZING_DISABLED"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize(
+    ("requested", "expected_final", "expected_reason"),
+    [
+        (4.99, 0.0, "BELOW_MINIMUM"),
+        (5.0, 5.0, None),
+        (5.01, 5.0, None),
+    ],
+)
+def test_sizing_floor_applies_to_final_request_without_inflating_it(
+    enabled: bool, requested: float, expected_final: float, expected_reason: str | None
+):
+    recent_events = [
+        {
+            "status": "LOCAL_REPLAY",
+            "bot_replay_action": "PAPER_CLOSE_REPLAYED",
+            "estimated_net_pnl_usdc": 0.1,
+            "pnl_strict": True,
+        }
+        for _ in range(12)
+    ]
+
+    sizing = adaptive_paper_margin(
+        requested_margin_usdt=requested,
+        equity_usdt=100.0,
+        recent_events=recent_events,
+        edge_remaining_bps=120.0,
+        liquidity_score=1.0,
+        consensus_wallets=4,
+        min_margin_usdt=5.0,
+        max_margin_usdt=5.0,
+        enabled=enabled,
+    )
+
+    assert sizing.final_margin_usdt == expected_final
+    if expected_reason == "BELOW_MINIMUM":
+        assert "BELOW_MINIMUM" in sizing.reason
+    else:
+        assert sizing.final_margin_usdt <= requested
 
 
 def test_sltp_stop_loss_waits_for_min_hold_unless_catastrophic(monkeypatch):

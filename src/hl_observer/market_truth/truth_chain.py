@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from hl_observer.market_truth.executable_replay import (
     ExecutableFill,
@@ -42,6 +43,15 @@ class EvidenceRecord:
         row["fill"] = dict(self.fill)
         row["reconciliation"] = dict(self.reconciliation)
         row["paper_event_ids"] = list(self.paper_event_ids)
+        row["schema_version"] = "alina.market_truth.evidence.v2"
+        material = json.dumps(
+            row,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        row["receipt_sha256"] = sha256(material.encode("utf-8")).hexdigest()
         return row
 
 
@@ -155,7 +165,7 @@ class TruthChain:
                 fill_price=fill.fill_price,
                 timestamp_ms=fill.executed_at_ms,
                 fee_bps=fill.costs.fee_bps,
-                reason="causal_%s" % action.lower(),
+                reason=f"causal_{action.lower()}",
                 refs=self._refs(effective_intent, fill),
             )
         if fill.book_mid is not None:
@@ -223,10 +233,7 @@ class TruthChain:
         action = str(intent.action).upper()
         if action not in {"REDUCE", "CLOSE"}:
             return intent, None
-        key = "%s:%s" % (
-            str(intent.coin).upper(),
-            str(intent.position_side).upper(),
-        )
+        key = f"{str(intent.coin).upper()}:{str(intent.position_side).upper()}"
         position = self.ledger.positions.get(key)
         if position is None:
             return intent, "NO_MATCHING_PAPER_POSITION_FOR_CLOSE"

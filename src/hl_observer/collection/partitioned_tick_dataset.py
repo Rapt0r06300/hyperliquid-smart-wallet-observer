@@ -2,27 +2,37 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from hl_observer.collection.tick_dataset import TickDatasetWriter, TickEnvelope
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_NATIVE_L2_SOURCES = frozenset(
+    {"bybit_public_ws", "okx_public_ws", "gate_public_ws", "bitget_public_ws"}
+)
+_PREDECESSOR_FIELDS = {
+    "okx_public_ws": "prev_sequence",
+    "bitget_public_ws": "prev_sequence",
+    "gate_public_ws": "first_update_id",
+}
 
 
 def _component(value: object) -> str:
-    raw = str(value or "").strip()
+    raw_value = str(value or "")
+    raw = raw_value.strip()
     if not raw:
         return "unknown"
     clean = _SAFE.sub("_", raw).strip("._") or "unknown"
-    if clean == raw:
+    if clean == raw_value:
         return clean
     # Lossy sanitisation must never alias two real exchange identifiers onto the
     # same on-disk partition (for example multiple Unicode Bitget symbols -> USDT).
-    suffix = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    suffix = hashlib.sha256(raw_value.encode("utf-8")).hexdigest()[:12]
     return f"{clean}-{suffix}"
 
 
@@ -46,11 +56,13 @@ class PartitionedTickDatasetWriter:
         self.flush_every = max(1, int(flush_every))
         self.manifest_interval_s = max(0.0, float(manifest_interval_s))
         self._writers: dict[tuple[str, str, str], TickDatasetWriter] = {}
+        self._path_owners: dict[str, tuple[str, str, str]] = {}
         self._last_connection: dict[tuple[str, str, str], str | None] = {}
         # Track exchange-authenticated L2 predecessor evidence per partition.
         # A genuine subsequent full snapshot can seal the damaged interval,
         # allowing later clean frames to be recovered as a separate shard.
         self._last_l2_sequence: dict[tuple[str, str, str], int] = {}
+        self._last_l2_fingerprint: dict[tuple[str, str, str], str] = {}
         self._l2_gap_pending: set[tuple[str, str, str]] = set()
         # Only a genuine exchange snapshot anchors a recoverable L2 prefix.
         self._l2_snapshot_seen: set[tuple[str, str, str]] = set()
@@ -74,6 +86,15 @@ class PartitionedTickDatasetWriter:
             / _component(channel)
             / _component(instrument)
         )
+        # Windows paths are case-insensitive, while logical venue identifiers
+        # need not be. Refuse aliases instead of letting separate writers share
+        # and corrupt the same current file.
+        path_identity = str(directory.resolve(strict=False)).casefold()
+        path_owner = self._path_owners.get(path_identity)
+        if path_owner is not None and path_owner != key:
+            raise ValueError(
+                f"partition path collision: {path_owner!r} and {key!r}"
+            )
         writer = TickDatasetWriter(
             directory,
             stream_name="ticks",
@@ -81,8 +102,60 @@ class PartitionedTickDatasetWriter:
             flush_every=self.flush_every,
             manifest_interval_s=self.manifest_interval_s,
         )
+        self._path_owners[path_identity] = key
         self._writers[key] = writer
         return writer
+
+    @staticmethod
+    def _event_kind(envelope: TickEnvelope) -> str:
+        value = getattr(envelope.event_kind, "value", envelope.event_kind)
+        return value.strip().upper() if isinstance(value, str) else ""
+
+    @staticmethod
+    def _l2_fingerprint(envelope: TickEnvelope) -> str:
+        payload = json.dumps(
+            envelope.raw_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _mark_l2_desync(
+        envelope: TickEnvelope,
+        *,
+        reason: str,
+        expected_sequence: int | None,
+    ) -> None:
+        summary = envelope.parsed_summary
+        summary = dict(summary) if isinstance(summary, Mapping) else {}
+        envelope.parsed_summary = {
+            **summary,
+            "quality": "DESYNC",
+            "sequence_gap_detected": True,
+            "expected_prev_sequence": expected_sequence,
+            "desync_reason": reason,
+            "sequence_conflict": reason == "CONFLICTING_DUPLICATE_SEQUENCE",
+        }
+
+    @staticmethod
+    def _valid_native_snapshot(envelope: TickEnvelope) -> bool:
+        summary = envelope.parsed_summary
+        return (
+            PartitionedTickDatasetWriter._event_kind(envelope) == "SNAPSHOT"
+            and type(envelope.sequence) is int
+            and envelope.sequence >= 0
+            and isinstance(envelope.raw_payload, Mapping)
+            and bool(envelope.raw_payload)
+            and isinstance(summary, Mapping)
+            and summary.get("depth_curve_replay_ready") is True
+            and type(summary.get("bid_levels")) is int
+            and summary["bid_levels"] > 0
+            and type(summary.get("ask_levels")) is int
+            and summary["ask_levels"] > 0
+        )
 
     def append(self, envelope: TickEnvelope) -> int:
         # Route single events through the same reconnect-epoch barriers as
@@ -115,6 +188,7 @@ class PartitionedTickDatasetWriter:
         output: list[dict[str, Any] | None] | None = (
             [None] * len(batch) if retain_records else None
         )
+        persisted_count = 0
         for key, rows in grouped.items():
             # A reconnect defines a new causal epoch. Never let one immutable
             # shard span two websocket connection_ids.
@@ -143,12 +217,29 @@ class PartitionedTickDatasetWriter:
                     else None
                 )
                 previous = self._last_connection.get(key)
-                if key in self._last_connection and connection != previous:
+                native_l2_partition = (
+                    key[1] == "l2Book" and key[0] in _NATIVE_L2_SOURCES
+                )
+                connection_changed = key in self._last_connection and connection != previous
+                if connection_changed:
                     writer.rotate()
                     self._last_l2_sequence.pop(key, None)
-                    self._l2_gap_pending.discard(key)
+                    self._last_l2_fingerprint.pop(key, None)
                     self._l2_snapshot_seen.discard(key)
+                    if native_l2_partition:
+                        self._l2_gap_pending.add(key)
                 self._last_connection[key] = connection
+                if native_l2_partition and key not in self._l2_snapshot_seen:
+                    # A process restart or new connection has no in-memory
+                    # proof that the persisted stream ends on a valid base.
+                    self._l2_gap_pending.add(key)
+
+                checkpoint = (
+                    self._last_l2_sequence.get(key),
+                    self._last_l2_fingerprint.get(key),
+                    key in self._l2_gap_pending,
+                    key in self._l2_snapshot_seen,
+                )
 
                 # Seal a snapshot-anchored clean prefix BEFORE the first
                 # provably broken delta, then isolate damaged frames until
@@ -160,84 +251,166 @@ class PartitionedTickDatasetWriter:
                     writer: PartitionedTickDatasetWriter = writer,
                     output: list[dict[str, object]] | None = output,
                 ) -> None:
+                    nonlocal persisted_count
                     if not buffered:
                         return
+                    expected_count = len(buffered)
                     segment = (envelope for _index, envelope in buffered)
                     if output is None:
-                        persisted_count = writer.append_batch(segment)
-                        if persisted_count != len(buffered):
+                        persisted = writer.append_batch(segment)
+                        if persisted != expected_count:
                             raise RuntimeError(
                                 "partition writer failed to persist the full segment"
                             )
                     else:
                         persisted = writer.append_batch_records(segment)
+                        if len(persisted) != expected_count:
+                            raise RuntimeError(
+                                "partition writer failed to persist the full segment"
+                            )
                         for (index, _envelope), record in zip(
                             buffered, persisted, strict=True
                         ):
                             output[index] = record
+                    persisted_count += expected_count
                     buffered.clear()
 
-                for indexed in chunk:
-                    envelope = indexed[1]
-                    source = str(envelope.source_id)
-                    native_l2 = (
-                        envelope.channel == "l2Book"
-                        and source in {
-                            "bybit_public_ws", "okx_public_ws",
-                            "gate_public_ws", "bitget_public_ws",
-                        }
-                    )
-                    if native_l2:
-                        summary = envelope.parsed_summary
-                        summary = summary if isinstance(summary, dict) else {}
-                        is_snapshot = str(envelope.event_kind).upper().endswith("SNAPSHOT")
-                        if is_snapshot:
-                            if key in self._l2_gap_pending:
-                                flush_segment()
-                                writer.rotate()
-                            self._l2_gap_pending.discard(key)
-                            self._last_l2_sequence.pop(key, None)
-                            self._l2_snapshot_seen.add(key)
-                        else:
-                            before = self._last_l2_sequence.get(key)
+                try:
+                    for indexed in chunk:
+                        envelope = indexed[1]
+                        if native_l2_partition:
+                            summary = envelope.parsed_summary
+                            summary = dict(summary) if isinstance(summary, Mapping) else {}
                             seq = envelope.sequence
-                            prev = summary.get("prev_sequence")
-                            first = summary.get("first_update_id")
-                            if before is not None and (
-                                (type(prev) is int and prev not in {-1, before})
-                                or (type(first) is int and first > before + 1)
-                                or (type(seq) is int and seq < before)
-                            ):
-                                if (
-                                    key not in self._l2_gap_pending
-                                    and key in self._l2_snapshot_seen
-                                ):
-                                    flush_segment()
-                                    writer.rotate()
-                                # The breaking delta starts a non-replayable
-                                # segment: its missing predecessor is not
-                                # visible to a fresh shard-local scan, so
-                                # persist the independently observed DESYNC.
-                                envelope.parsed_summary = {
-                                    **summary,
-                                    "quality": "DESYNC",
-                                    "sequence_gap_detected": True,
-                                    "expected_prev_sequence": before,
-                                }
-                                self._l2_gap_pending.add(key)
-                                self._l2_snapshot_seen.discard(key)
-                        seq = envelope.sequence
-                        if type(seq) is int:
                             before = self._last_l2_sequence.get(key)
-                            if before is None or seq > before:
-                                self._last_l2_sequence[key] = seq
-                    buffered.append(indexed)
-                flush_segment()
+                            is_snapshot = self._event_kind(envelope) == "SNAPSHOT"
+
+                            if is_snapshot:
+                                if not self._valid_native_snapshot(envelope):
+                                    self._mark_l2_desync(
+                                        envelope,
+                                        reason="INVALID_OR_UNPROVEN_SNAPSHOT",
+                                        expected_sequence=before,
+                                    )
+                                    self._l2_gap_pending.add(key)
+                                    self._l2_snapshot_seen.discard(key)
+                                else:
+                                    fingerprint = self._l2_fingerprint(envelope)
+                                    if (
+                                        before is not None
+                                        and key not in self._l2_gap_pending
+                                        and seq == before
+                                    ):
+                                        if self._last_l2_fingerprint.get(key) == fingerprint:
+                                            continue
+                                        self._mark_l2_desync(
+                                            envelope,
+                                            reason="CONFLICTING_DUPLICATE_SEQUENCE",
+                                            expected_sequence=before,
+                                        )
+                                        self._l2_gap_pending.add(key)
+                                        self._l2_snapshot_seen.discard(key)
+                                    elif (
+                                        before is not None
+                                        and key not in self._l2_gap_pending
+                                        and seq < before
+                                    ):
+                                        self._mark_l2_desync(
+                                            envelope,
+                                            reason="SEQUENCE_REGRESSION",
+                                            expected_sequence=before,
+                                        )
+                                        self._l2_gap_pending.add(key)
+                                        self._l2_snapshot_seen.discard(key)
+                                    else:
+                                        if key in self._l2_gap_pending:
+                                            flush_segment()
+                                            writer.rotate()
+                                        self._l2_gap_pending.discard(key)
+                                        self._last_l2_sequence[key] = seq
+                                        self._last_l2_fingerprint[key] = fingerprint
+                                        self._l2_snapshot_seen.add(key)
+                            else:
+                                fingerprint = self._l2_fingerprint(envelope)
+                                predecessor_field = _PREDECESSOR_FIELDS.get(key[0])
+                                predecessor = (
+                                    summary.get(predecessor_field)
+                                    if predecessor_field
+                                    else None
+                                )
+                                malformed = type(seq) is not int or seq < 0
+                                if predecessor_field is not None:
+                                    malformed = malformed or type(predecessor) is not int
+                                reason = (
+                                    "INVALID_SEQUENCE_OR_PREDECESSOR" if malformed else ""
+                                )
+
+                                if not reason and before is not None and type(seq) is int:
+                                    if seq == before:
+                                        if self._last_l2_fingerprint.get(key) == fingerprint:
+                                            continue
+                                        reason = "CONFLICTING_DUPLICATE_SEQUENCE"
+                                    elif seq < before:
+                                        reason = "SEQUENCE_REGRESSION"
+                                    elif (
+                                        predecessor_field == "prev_sequence"
+                                        and predecessor != before
+                                    ):
+                                        reason = "PREDECESSOR_MISMATCH"
+                                    elif predecessor_field == "first_update_id" and (
+                                        predecessor > before + 1 or seq < before + 1
+                                    ):
+                                        reason = "UPDATE_RANGE_GAP"
+
+                                if key in self._l2_gap_pending or key not in self._l2_snapshot_seen:
+                                    reason = reason or "SNAPSHOT_REQUIRED_AFTER_GAP"
+
+                                if reason:
+                                    if (
+                                        key not in self._l2_gap_pending
+                                        and key in self._l2_snapshot_seen
+                                    ):
+                                        flush_segment()
+                                        writer.rotate()
+                                    self._mark_l2_desync(
+                                        envelope,
+                                        reason=reason,
+                                        expected_sequence=before,
+                                    )
+                                    self._l2_gap_pending.add(key)
+                                    self._l2_snapshot_seen.discard(key)
+                                    self._last_l2_sequence.pop(key, None)
+                                    self._last_l2_fingerprint.pop(key, None)
+                                else:
+                                    self._last_l2_sequence[key] = seq
+                                    self._last_l2_fingerprint[key] = fingerprint
+                        buffered.append(indexed)
+                    flush_segment()
+                except Exception:
+                    sequence, fingerprint, was_pending, had_snapshot = checkpoint
+                    if sequence is None:
+                        self._last_l2_sequence.pop(key, None)
+                    else:
+                        self._last_l2_sequence[key] = sequence
+                    if fingerprint is None:
+                        self._last_l2_fingerprint.pop(key, None)
+                    else:
+                        self._last_l2_fingerprint[key] = fingerprint
+                    if was_pending:
+                        self._l2_gap_pending.add(key)
+                    else:
+                        self._l2_gap_pending.discard(key)
+                    if native_l2_partition:
+                        # A failed durable write leaves the byte frontier
+                        # uncertain. Require a proven snapshot before resuming.
+                        self._l2_gap_pending.add(key)
+                        self._l2_snapshot_seen.discard(key)
+                    elif had_snapshot:
+                        self._l2_snapshot_seen.add(key)
+                    raise
 
         if output is None:
-            return len(batch)
-        if any(record is None for record in output):
-            raise RuntimeError("partitioned writer failed to persist the full batch")
+            return persisted_count
         return [record for record in output if record is not None]
 
     def rotate_all(self) -> list[Path]:
@@ -268,7 +441,8 @@ class PartitionedTickDatasetWriter:
         if include_partitions:
             for key, writer in sorted(self._writers.items()):
                 row = writer.stats()
-                partitions["|".join(key)] = row
+                identity = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
+                partitions[identity] = row
             records_written = sum(
                 int(row["records_written"]) for row in partitions.values()
             )

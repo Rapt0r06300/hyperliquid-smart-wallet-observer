@@ -66,6 +66,29 @@ def test_un_message_qui_n_est_pas_un_etat_est_refuse(brut):
     assert etat_du_compte(brut) is None
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"clearinghouseState": {"marginSummary": {"accountValue": "100"}}},
+        {"clearinghouseState": {"assetPositions": None}},
+        {"clearinghouseState": {"assetPositions": ""}},
+        {"assetPositions": None},
+        {"marginSummary": {"accountValue": "100"}},
+    ],
+)
+def test_positions_absentes_ou_null_ne_prouvent_pas_un_portefeuille_vide(message):
+    assert etat_du_compte(message) is None
+    assert construire_portefeuille(message, user=USER, recv_ms=1, dex="") is None
+
+
+def test_etat_imbrique_vide_explicitement_reste_un_portefeuille_vide_valide():
+    message = {"clearinghouseState": _etat([]), "dex": "", "user": USER}
+    snapshot = construire_portefeuille(message, user=USER, recv_ms=1)
+    assert snapshot is not None
+    assert snapshot["positions"] == []
+    assert snapshot["n_positions"] == 0
+
+
 # ------------------------------------------------------------------ l'instantane
 def test_les_deux_sources_donnent_le_meme_portefeuille():
     """WS imbrique et REST a plat decrivent le MEME compte : ils doivent coincider."""

@@ -230,3 +230,30 @@ def test_un_plantage_hors_des_fichiers_laisse_son_erreur_dans_le_journal(tmp_pat
         P.lancer(["--racine", str(tmp_path), "--now-ms", str(NOW)])
     journal = (tmp_path / P.JOURNAL_ERREURS).read_text(encoding="utf-8")
     assert "RuntimeError" in journal and "recensement cassé" in journal
+
+
+def test_lecture_partielle_du_shard_ne_remplit_pas_le_cache_et_est_reessayable(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    lignes = [_ligne(i) for i in range(3)]
+    _session(tmp_path, lignes)
+    _coffre(tmp_path, lignes)
+    coffre = P.Coffre(tmp_path)
+    shard = coffre.index["shards"][0]
+    original = P.ouvrir_lecture
+
+    @contextmanager
+    def lecture_interrompue(*_args, **_kwargs):
+        def partial_lines():
+            yield json.dumps(lignes[0]) + "\n"
+            raise OSError("read interrupted")
+        yield partial_lines()
+
+    monkeypatch.setattr(P, "ouvrir_lecture", lecture_interrompue)
+    with pytest.raises(OSError, match="read interrupted"):
+        coffre.empreintes(shard, "asset_ctx")
+    assert shard["shard"] not in coffre._cache
+
+    monkeypatch.setattr(P, "ouvrir_lecture", original)
+    assert len(coffre.empreintes(shard, "asset_ctx")) == len(lignes)
+    assert shard["shard"] in coffre._cache

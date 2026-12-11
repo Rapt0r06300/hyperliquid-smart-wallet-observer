@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,47 @@ _SEVERITE_ADVERSE = {"ADVERSE_P95": 1.0, "ADVERSE_P99": 1.9}
 # à la fois (a) l'unique source de vérité de `cout_adverse_bps` et (b) intégré à la CLÉ DE CACHE — ainsi
 # tout changement de ce modèle de latence PÉRIME le cache au lieu de resservir un résultat obsolète.
 _LATENCE_STRESS = {"delai_sec": 1.0, "coeff_bps_per_sec": 0.20, "cap_bps": 15.0}
+_CACHE_SCHEMA_VERSION = "lab-alpha-cache-v3"
+
+
+def _json_canonique(value: Any) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                          allow_nan=False)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("identite de cache non canonique") from exc
+
+
+@lru_cache(maxsize=1)
+def _empreinte_code_recherche() -> str:
+    """Bind cached decisions to the code that can change their economic meaning."""
+    package = Path(__file__).resolve().parents[1]
+    relative_paths = (
+        Path(__file__).resolve(),
+        package / "contrat_paper.py",
+        package / "strategies" / "active_scope.py",
+        package / "mega_cablage" / "pipeline.py",
+        package / "mega_cablage" / "copy_stage.py",
+        package / "mega_cablage" / "event_admission.py",
+        package / "mega_cablage" / "netting_routing_stage.py",
+        package / "mega_cablage" / "risk_stage.py",
+        package / "mega_cablage" / "fill_ledger_stage.py",
+        package / "mega_cablage" / "replay_driver.py",
+        package / "simulation" / "orderbook_execution_simulator.py",
+        package / "simulation" / "paper_ledger.py",
+        package / "simulation" / "fee_model.py",
+        package / "ops" / "lab_metriques.py",
+    )
+    digest = hashlib.sha256(_CACHE_SCHEMA_VERSION.encode("ascii"))
+    for path in relative_paths:
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise RuntimeError(f"DEPENDANCE_CACHE_INLISIBLE:{path.name}") from exc
+        digest.update(path.name.encode("utf-8"))
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
 
 
 def empreinte_espace_defaut(espace: dict[str, list] | None = None) -> str:
@@ -45,7 +87,7 @@ def empreinte_espace_defaut(espace: dict[str, list] | None = None) -> str:
     versionné de `search_space` (l'espace adaptatif est un espace d'EXÉCUTION : notional/fee/fill/seuil),
     ce qui câble ce module jusqu'ici orphelin et donne une identité inter-modules stable."""
     espace = _espace_copy_vault(ESPACE_DEFAUT if espace is None else espace)
-    jetons = ["%s=%s" % (k, ",".join(sorted(str(x) for x in espace[k]))) for k in sorted(espace)]
+    jetons = [f"{k}={','.join(sorted(str(x) for x in espace[k]))}" for k in sorted(espace)]
     return _espace_versionne.hash_espace({"execution": jetons})
 
 
@@ -127,34 +169,118 @@ def cout_adverse_bps(config: dict[str, Any], *, niveau: str, spread_bps: float |
 
 
 def _hash_donnees(evenements: list[dict[str, Any]]) -> str:
-    # AUD-093 : digest ROBUSTE — couvre les champs ÉCONOMIQUES (prix, taille, carnet), pas seulement
-    # (coin, ts, signe), et parcourt TOUS les événements (plus une fenêtre de 64). Une donnée
-    # économiquement différente (prix/size/carnet modifié) PÉRIME donc le cache. N'affecte QUE la
-    # sensibilité du cache — jamais la sémantique de recherche.
-    h = hashlib.sha256()
-    h.update(str(len(evenements)).encode())
-    for ev in evenements:
-        carnet = json.dumps(ev.get("book"), sort_keys=True, default=str, ensure_ascii=False)
-        h.update(("%s|%s|%s|%s|%s|%s|%s|" % (
-            ev.get("coin"), ev.get("ts_ms"), ev.get("signe"),
-            ev.get("px"), ev.get("mid"), ev.get("sz"), carnet)).encode())
-    return h.hexdigest()[:16]
+    """Hash every normalized replay input, including vault and availability provenance.
+
+    List order is significant to the replay. Unsupported/non-finite values are rejected rather than
+    collapsed into a printable representation that could collide with another causal input.
+    """
+    payload = _json_canonique(evenements)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _cle_cache(config: dict[str, Any], data_hash: str,
-               latence: dict[str, Any] | None = None) -> str:
-    # AUD-093 : la LATENCE (modèle de stress figé, paramètre de coût pertinent) entre dans la clé — un
-    # changement du modèle de latence périme le cache au lieu de resservir un résultat obsolète.
+               latence: dict[str, Any] | None = None, *,
+               leader_equity_defaut: Any = None,
+               fractions: tuple[float, ...] = (0.6, 0.2, 0.2),
+               min_episodes: int = 30,
+               include_final_holdout: bool = True) -> str:
+    """Key by all data, execution code, and evaluation choices that affect a verdict."""
     lat = _LATENCE_STRESS if latence is None else latence
-    payload = (json.dumps(_config_copy_vault(config), sort_keys=True) + "|" + data_hash + "|"
-               + json.dumps(lat, sort_keys=True))
-    return hashlib.sha256(payload.encode()).hexdigest()[:24]
+    evaluation = {
+        "cache_schema": _CACHE_SCHEMA_VERSION,
+        "engine_sha256": _empreinte_code_recherche(),
+        "config": _config_copy_vault(config),
+        "data_sha256": data_hash,
+        "latency_stress": lat,
+        "leader_equity_default": leader_equity_defaut,
+        "fractions": list(fractions),
+        "min_episodes": min_episodes,
+        "include_final_holdout": include_final_holdout,
+    }
+    return hashlib.sha256(_json_canonique(evaluation).encode("utf-8")).hexdigest()
+
+
+def _nombre_fini(value: Any) -> bool:
+    return (type(value) in (int, float)) and math.isfinite(float(value))
+
+
+def _pire_resultat_stress(gauche: dict[str, Any], droite: dict[str, Any]) -> dict[str, Any]:
+    """Choose the worse measurable stress result; never compare a status string to a number."""
+    gauche_net = gauche.get("net")
+    droite_net = droite.get("net")
+    if not (_nombre_fini(gauche_net) and _nombre_fini(droite_net)):
+        return {
+            "net": M.UNMEASURABLE,
+            "reconcilie": gauche.get("reconcilie") is True and droite.get("reconcilie") is True,
+            "economic_evidence_complete": False,
+        }
+    return gauche if float(gauche_net) <= float(droite_net) else droite
+
+
+def _capacite_historique(segments: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Report observed full-fill size only; historical holdout is never live-forward proof."""
+    per_segment: dict[str, float] = {}
+    snapshot_ids: dict[str, set[str]] = {}
+    for label in ("OOS", "FORWARD"):
+        candidates: list[tuple[float, str]] = []
+        for row in segments.get(label, {}).get("execution_evidence", []):
+            if not isinstance(row, dict) or row.get("execute") is not True or row.get("replay_safe") is not True:
+                continue
+            requested = row.get("requested_notional")
+            filled = row.get("filled_notional")
+            ratio = row.get("fill_ratio")
+            snapshot_id = row.get("snapshot_id")
+            if not (_nombre_fini(requested) and _nombre_fini(filled) and _nombre_fini(ratio)):
+                continue
+            requested_f, filled_f, ratio_f = float(requested), float(filled), float(ratio)
+            if (requested_f <= 0 or filled_f <= 0 or ratio_f < 0.999999
+                    or filled_f + 1e-8 < requested_f or not isinstance(snapshot_id, str) or not snapshot_id):
+                continue
+            candidates.append((requested_f, snapshot_id))
+        if candidates:
+            per_segment[label] = max(value for value, _ in candidates)
+            snapshot_ids[label] = {identity for _, identity in candidates}
+    enough_segments = set(per_segment) == {"OOS", "FORWARD"}
+    independent_snapshots = (enough_segments
+                             and not (snapshot_ids["OOS"] & snapshot_ids["FORWARD"]))
+    historical_value = min(per_segment.values()) if enough_segments and independent_snapshots else M.UNMEASURABLE
+    return {
+        "capacity_usd": historical_value,
+        "status": "HISTORICAL_ONLY" if historical_value != M.UNMEASURABLE else M.UNMEASURABLE,
+        "segment_max_full_fill_usd": per_segment,
+        "independent_snapshots": independent_snapshots,
+        "forward_causal_verified": False,
+        "reason": "NO_VERIFIED_LIVE_FORWARD_RECEIPT",
+    }
+
+
+def _episodes_portefeuille_clos(trace: list[dict[str, Any]], equity_depart: float) -> tuple[list[float], bool]:
+    """Count one return per flat-to-flat portfolio cycle; equity marks are not episodes."""
+    nets: list[float] = []
+    previous_equity = equity_depart
+    episode_start: float | None = None
+    for tick in trace:
+        if not isinstance(tick, dict):
+            return nets, False
+        exposure = tick.get("exposition_brute")
+        pnl = tick.get("pnl")
+        equity = pnl.get("equity") if isinstance(pnl, dict) else None
+        if (not _nombre_fini(exposure) or float(exposure) < 0
+                or not _nombre_fini(equity)):
+            return nets, False
+        exposure_f, equity_f = float(exposure), float(equity)
+        if episode_start is None and exposure_f > 1e-9:
+            episode_start = previous_equity
+        elif episode_start is not None and exposure_f <= 1e-9:
+            nets.append(round(equity_f - episode_start, 8))
+            episode_start = None
+        previous_equity = equity_f
+    return nets, episode_start is None
 
 
 def _rejouer_riche(evenements: list[dict[str, Any]], *, config: dict[str, Any],
                    leader_equity_defaut: Any) -> dict[str, Any]:
-    """Rejoue un segment via MegaCablage et extrait un résultat riche (net, courbe equity, nets par tick, notional,
-    contributions par coin, fills/missed, réconciliation)."""
+    """Replay through MegaCablage; count only closed portfolio episodes and preserve fill evidence."""
     depart = PAPER_EQUITY_USD
     active_config = _config_copy_vault(config)
     pipe = MegaCablage(
@@ -167,25 +293,33 @@ def _rejouer_riche(evenements: list[dict[str, Any]], *, config: dict[str, Any],
     if evenements:
         pipe.traiter_replay(list(evenements), leader_equity_par_vault=_EquityMap({}, leader_equity_defaut))
     courbe = [depart] + [t["pnl"]["equity"] for t in pipe.trace]
-    nets = [courbe[i + 1] - courbe[i] for i in range(len(courbe) - 1)]
-    fills = [f for t in pipe.trace for f in t["fills"] if f.get("execute")]
-    missed = sum(1 for t in pipe.trace for f in t["fills"] if f.get("raison") in ("MISSED_FILL", "MORE_DATA"))
+    nets, episodes_closed = _episodes_portefeuille_clos(pipe.trace, depart)
+    fills = [f for t in pipe.trace for f in t.get("fills", []) if f.get("execute")]
+    execution_evidence = [f["execution_evidence"] for t in pipe.trace for f in t.get("fills", [])
+                          if isinstance(f.get("execution_evidence"), dict)]
+    missed = sum(1 for t in pipe.trace for f in t.get("fills", [])
+                 if f.get("raison") in ("MISSED_FILL", "MORE_DATA"))
     notional = sum(float(f.get("filled_notional") or 0.0) for f in fills)
     contrib: dict[str, float] = {}
     for f in fills:
         coin = str(f.get("cle", "")).split("/")[-1]
         contrib[coin] = contrib.get(coin, 0.0) + float(f.get("filled_notional") or 0.0)
     pnl = pipe.executeur.pnl()
-    economic_ok = bool(pnl.get("economic_pnl_eligible"))
+    ledger_positions = getattr(getattr(pipe.executeur, "ledger", None), "positions", {})
+    ends_flat = not ledger_positions and episodes_closed
+    economic_ok = pnl.get("economic_pnl_eligible") is True and ends_flat
     return {"net": round(pnl["equity"] - depart, 8) if economic_ok else M.UNMEASURABLE,
             "roi": round((pnl["equity"] - depart) / depart, 8) if economic_ok else M.UNMEASURABLE,
             "equity": pnl["equity"], "reconcilie": bool(pnl["reconcilie"]),
             "economic_evidence_complete": economic_ok,
+            "closed_episode_evidence_complete": episodes_closed,
+            "open_portfolio_episode": not episodes_closed,
             "economic_status": pnl.get("economic_status"),
             "unmeasured_execution_costs": pnl.get("unmeasured_execution_costs", []),
             "fees": pnl["fees"], "fills": len(fills), "missed": missed,
             "courbe_equity": courbe if economic_ok else [depart], "nets": nets if economic_ok else [],
             "notional_traite": notional, "contributions": contrib,
+            "execution_evidence": execution_evidence,
             # Backward-compatible diagnostic field. This must stay exactly zero
             # because the paused family is disabled at pipeline construction.
             "cross_venue": 0}
@@ -200,7 +334,7 @@ def _rejouer_adverse(evenements: list[dict[str, Any]], *, config: dict[str, Any]
     durcissement = 0.15 if niveau == "ADVERSE_P99" else 0.08
     cfg = {**config,
            "fee_bps": round(float(config["fee_bps"]) + comp["surcout_bps"], 6),
-           "min_fill_ratio": min(0.98, float(config["min_fill_ratio"]) + durcissement)}
+           "min_fill_ratio": min(1.0, float(config["min_fill_ratio"]) + durcissement)}
     r = _rejouer_riche(evenements, config=cfg, leader_equity_defaut=leader_equity_defaut)
     r["cout_adverse"] = comp
     return r
@@ -208,7 +342,7 @@ def _rejouer_adverse(evenements: list[dict[str, Any]], *, config: dict[str, Any]
 
 def evaluer_config(evenements: list[dict[str, Any]], config: dict[str, Any], *,
                    leader_equity_defaut: Any = None, fractions: tuple[float, ...] = (0.6, 0.2, 0.2),
-                   min_episodes: int = 30) -> dict[str, Any]:
+                   min_episodes: int = 30, include_final_holdout: bool = True) -> dict[str, Any]:
     """Évalue un candidat : IS/OOS/FORWARD + ADVERSE_P95/P99 RÉELS appliqués séparément sur OOS ET FORWARD
     (item 12) + PLACEBO (signes inversés → l'edge doit disparaître). Retourne {config, segments, metriques,
     verdict, placebo_net}."""
@@ -216,43 +350,67 @@ def evaluer_config(evenements: list[dict[str, Any]], config: dict[str, Any], *,
     segs_ev = separer_par_episodes(evenements, fractions=fractions)
     segments: dict[str, dict[str, Any]] = {}
     riche_is = None
-    for lab in ("IS", "OOS", "FORWARD"):
+    labels_selection = ("IS", "OOS", "FORWARD") if include_final_holdout else ("IS", "OOS")
+    for lab in labels_selection:
         r = _rejouer_riche(segs_ev[lab], config=config, leader_equity_defaut=leader_equity_defaut)
         segments[lab] = r
         if lab == "IS":
             riche_is = r
+    if not include_final_holdout:
+        segments["FORWARD"] = {
+            "net": M.UNMEASURABLE, "roi": M.UNMEASURABLE, "reconcilie": False,
+            "economic_evidence_complete": False, "closed_episode_evidence_complete": False,
+            "economic_status": M.UNMEASURABLE, "fees": M.UNMEASURABLE, "fills": 0,
+            "missed": 0, "courbe_equity": [PAPER_EQUITY_USD], "nets": [],
+            "notional_traite": 0.0, "contributions": {}, "execution_evidence": [],
+            "cross_venue": 0,
+        }
     # item 12 : le stress adverse s'applique SÉPARÉMENT sur OOS ET FORWARD (pas seulement IS). Le net
     # ADVERSE retenu = le PIRE des deux (min) : un edge doit survivre au stress hors-échantillon ET forward.
     for niveau in ("ADVERSE_P95", "ADVERSE_P99"):
         a_oos = _rejouer_adverse(segs_ev["OOS"], config=config, niveau=niveau,
                                  leader_equity_defaut=leader_equity_defaut)
-        a_fwd = _rejouer_adverse(segs_ev["FORWARD"], config=config, niveau=niveau,
-                                 leader_equity_defaut=leader_equity_defaut)
-        pire = a_oos if a_oos["net"] <= a_fwd["net"] else a_fwd
+        a_fwd = (_rejouer_adverse(segs_ev["FORWARD"], config=config, niveau=niveau,
+                                  leader_equity_defaut=leader_equity_defaut)
+                 if include_final_holdout else {
+                     "net": M.UNMEASURABLE, "reconcilie": False,
+                     "economic_evidence_complete": False,
+                 })
+        pire = _pire_resultat_stress(a_oos, a_fwd)
         segments[niveau] = {**pire, "net_oos": a_oos["net"], "net_forward": a_fwd["net"],
-                            "cout_adverse": a_oos.get("cout_adverse")}
-        segments["%s_OOS" % niveau] = a_oos
-        segments["%s_FORWARD" % niveau] = a_fwd
+                            "economic_evidence_complete": (
+                                a_oos.get("economic_evidence_complete") is True
+                                and a_fwd.get("economic_evidence_complete") is True
+                            ), "cout_adverse": a_oos.get("cout_adverse")}
+        segments[f"{niveau}_OOS"] = a_oos
+        segments[f"{niveau}_FORWARD"] = a_fwd
     # placebo : signes inversés -> l'edge réel doit disparaître.
     placebo_evs = [{**ev, "signe": -(ev.get("signe") or 0)} for ev in segs_ev["IS"]]
     placebo = _rejouer_riche(placebo_evs, config=config, leader_equity_defaut=leader_equity_defaut)
-    capacite = (round(riche_is["notional_traite"], 4)
-                if riche_is["fills"] > 0 and riche_is["economic_evidence_complete"] else M.UNMEASURABLE)
+    capacity_evidence = _capacite_historique(segments)
+    # Current FORWARD is a historical holdout. Its observed depth is diagnostic only and cannot
+    # satisfy the live-paper capacity/forward proof required for promotion.
+    capacite = M.UNMEASURABLE
     metriques = M.metriques_candidat(
-        segments={k: {"net": v["net"], "roi": v.get("roi")} for k, v in segments.items()},
+        segments={k: {field: v.get(field) for field in ("net", "roi", "net_oos", "net_forward")}
+                  for k, v in segments.items()},
         nets_episodes=riche_is["nets"], courbe_equity=riche_is["courbe_equity"],
         notional_traite=riche_is["notional_traite"], equity_finale=riche_is["equity"],
         fees=riche_is["fees"], contributions_coin=riche_is["contributions"],
         capacite=capacite, reconcilie=all(segments[s]["reconcilie"] for s in ("IS", "OOS", "FORWARD")),
         placebo_net=placebo["net"], economic_evidence_complete=all(
-            segments[s]["economic_evidence_complete"] for s in ("IS", "OOS", "FORWARD")))
+            segments[s]["economic_evidence_complete"] for s in ("IS", "OOS", "FORWARD")),
+        forward_evidence_verified=False, capacity_evidence_verified=False,
+        closed_episode_evidence_complete=riche_is["closed_episode_evidence_complete"])
     verdict = M.verdict_promotion(metriques, min_episodes=min_episodes)
     return {"config": config,
             "segments": {k: {"net": v["net"], "roi": v.get("roi"), "fills": v.get("fills"),
                              "missed": v.get("missed"), "net_oos": v.get("net_oos"),
                              "net_forward": v.get("net_forward")} for k, v in segments.items()},
             "metriques": metriques, "verdict": verdict, "placebo_net": placebo["net"],
-            "cross_venue": riche_is["cross_venue"]}
+            "cross_venue": riche_is["cross_venue"],
+            "forward_evidence_type": "HISTORICAL_HOLDOUT",
+            "capacity_evidence": capacity_evidence}
 
 
 def _grille(espace: dict[str, list]) -> list[dict[str, Any]]:
@@ -266,7 +424,8 @@ def _grille(espace: dict[str, list]) -> list[dict[str, Any]]:
 
 def rechercher(evenements: list[dict[str, Any]], *, espace: dict[str, list] | None = None,
                leader_equity_defaut: Any = None, budget: int = 64, checkpoint_path: str | Path | None = None,
-               min_episodes: int = 30, source: str = "REEL", on_eval: Any = None) -> dict[str, Any]:
+               min_episodes: int = 30, fractions: tuple[float, ...] = (0.6, 0.2, 0.2),
+               source: str = "REEL", on_eval: Any = None) -> dict[str, Any]:
     """Recherche large→fine avec cache/reprise. Élimine tôt les configs à net IS ≤ 0, approfondit les gagnantes.
     budget = nombre max d'évaluations. Retourne {evalues, caches, candidats(triés par net OOS+FORWARD), meilleur,
     verdict_global, source}. Aucun résultat fabriqué : source non-REELLE → verdict_global NON_ECONOMIQUE."""
@@ -286,14 +445,17 @@ def rechercher(evenements: list[dict[str, Any]], *, espace: dict[str, list] | No
 
     def _evaluer(cfg: dict[str, Any]) -> dict[str, Any]:
         nonlocal evalues, caches
-        cle = _cle_cache(cfg, data_hash)
+        cle = _cle_cache(cfg, data_hash, leader_equity_defaut=leader_equity_defaut,
+                         fractions=fractions, min_episodes=min_episodes,
+                         include_final_holdout=False)
         if cle in cache:
             caches += 1
             return cache[cle]
         if evalues >= budget:
             return {"config": cfg, "verdict": "BUDGET_EPUISE", "segments": {}, "metriques": {}, "placebo_net": 0.0}
         res = evaluer_config(evenements, cfg, leader_equity_defaut=leader_equity_defaut,
-                             min_episodes=min_episodes)
+                             min_episodes=min_episodes, fractions=fractions,
+                             include_final_holdout=False)
         evalues += 1
         cache[cle] = res
         if checkpoint_path:
@@ -333,13 +495,23 @@ def rechercher(evenements: list[dict[str, Any]], *, espace: dict[str, list] | No
                 break
             _pousser(_evaluer(voisin))
 
-    def _score(res: dict[str, Any]) -> float:
-        m = res.get("metriques", {})
-        oos = m.get("oos_net") if isinstance(m.get("oos_net"), (int, float)) else -1e9
-        fwd = m.get("forward_net") if isinstance(m.get("forward_net"), (int, float)) else -1e9
-        return float(oos) + float(fwd)
-
-    candidats.sort(key=_score, reverse=True)
+    candidats.sort(key=_score_selection, reverse=True)
+    selected_for_holdout = candidats[0] if candidats and _score_selection(candidats[0]) > 0 else None
+    if selected_for_holdout is not None:
+        final_segments = separer_par_episodes(evenements, fractions=fractions)
+        final_holdout = _rejouer_riche(
+            final_segments["FORWARD"], config=selected_for_holdout["config"],
+            leader_equity_defaut=leader_equity_defaut,
+        )
+        selected_for_holdout["historical_holdout"] = {
+            "type": "HISTORICAL_HOLDOUT",
+            "evaluated_after_selection": True,
+            "used_for_selection": False,
+            "net": final_holdout["net"],
+            "roi": final_holdout["roi"],
+            "fills": final_holdout["fills"],
+            "economic_evidence_complete": final_holdout["economic_evidence_complete"],
+        }
     promus = [c for c in candidats if c.get("verdict") == "PROMU"]
     meilleur = promus[0] if promus else (candidats[0] if candidats else None)
     if str(source).upper().startswith("SYNTH"):
@@ -358,3 +530,10 @@ def rechercher(evenements: list[dict[str, Any]], *, espace: dict[str, list] | No
 
 
 __all__ = ["ESPACE_DEFAUT", "evaluer_config", "rechercher", "cout_adverse_bps", "empreinte_espace_defaut"]
+
+
+def _score_selection(res: dict[str, Any]) -> float:
+    """Rank on OOS only; never let the final historical holdout select its own winner."""
+    metrics = res.get("metriques", {})
+    oos = metrics.get("oos_net") if isinstance(metrics, dict) else None
+    return float(oos) if _nombre_fini(oos) else -math.inf

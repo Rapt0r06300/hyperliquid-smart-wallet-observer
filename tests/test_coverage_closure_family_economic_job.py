@@ -94,6 +94,13 @@ def _campaign_workspace(tmp_path, *, suite="copy-vault-full", campaign=None, cov
     return workspace, campaign_path
 
 
+def _certification(row, *, no_reuse=True):
+    """10/12/2026 : la recertification porte sur TOUT l'espace de travail (certify_workspace, Codex) ; une famille n'est
+    certifiée que si l'audit global prouve qu'aucun trade n'est réutilisé d'une famille à l'autre."""
+    return lambda *_args, **_kwargs: {"families": {"copy_vault": dict(row)},
+                                      "cross_family_trade_reuse_audit": {"no_reuse": no_reuse}}
+
+
 def test_record_family_memory_fail_closed_branches(monkeypatch, tmp_path) -> None:
     with pytest.raises(RuntimeError, match="unsupported"):
         family.record_family_economic_memory(lab_root=tmp_path, workspace=tmp_path, suite="bad", project_sha=SHA)
@@ -107,24 +114,31 @@ def test_record_family_memory_fail_closed_branches(monkeypatch, tmp_path) -> Non
         family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA)
 
     workspace, _ = _campaign_workspace(tmp_path, campaign={"objective_status": "ATTEINT"})
-    monkeypatch.setattr(family, "certify_campaign", lambda *args: {"certified": False, "reasons": ["OOS"]})
+    monkeypatch.setattr(family, "certify_workspace", _certification({"certified": False, "reasons": ["OOS"]}))
     with pytest.raises(RuntimeError, match="ATTEINT campaign failed"):
         family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA)
 
     workspace, _ = _campaign_workspace(tmp_path, campaign={"objective_status": "MORE_DATA"})
-    monkeypatch.setattr(family, "certify_campaign", lambda *args: {"certified": False, "reasons": []})
+    monkeypatch.setattr(family, "certify_workspace", _certification({"certified": False, "reasons": []}))
+    assert family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA) is None
+
+    # Certifiée seule mais audit global de réutilisation des trades incomplet : refusée, rien n'est inscrit.
+    monkeypatch.setattr(family, "certify_workspace",
+                        _certification({"certified": True, "eligible_net_pnl_usd": 5.1}, no_reuse=False))
+    monkeypatch.setattr(family, "record_certified_proof",
+                        lambda *_a, **_k: pytest.fail("aucune preuve ne doit être inscrite sans audit global"))
     assert family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA) is None
 
     # Spec canonique : le repère +5 USD n'est pas une porte ; ce qui reste refusé, c'est une
     # campagne dite « certifiée » sans net réconcilié strictement positif.
     for sans_preuve in (0.0, -1.0, None):
-        monkeypatch.setattr(family, "certify_campaign",
-                            lambda *args, net=sans_preuve: {"certified": True, "eligible_net_pnl_usd": net})
+        monkeypatch.setattr(family, "certify_workspace",
+                            _certification({"certified": True, "eligible_net_pnl_usd": sans_preuve}))
         with pytest.raises(RuntimeError, match="strictly positive"):
             family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA)
 
     workspace, _ = _campaign_workspace(tmp_path, coverage={"families": {}})
-    monkeypatch.setattr(family, "certify_campaign", lambda *args: {"certified": True, "eligible_net_pnl_usd": 5.1})
+    monkeypatch.setattr(family, "certify_workspace", _certification({"certified": True, "eligible_net_pnl_usd": 5.1}))
     with pytest.raises(RuntimeError, match="coverage missing"):
         family.record_family_economic_memory(lab_root=tmp_path, workspace=workspace, suite="copy-vault-full", project_sha=SHA)
 
@@ -135,7 +149,7 @@ def test_record_family_memory_fail_closed_branches(monkeypatch, tmp_path) -> Non
 
 def test_record_family_memory_success_records_canonical_proof(monkeypatch, tmp_path) -> None:
     workspace, _ = _campaign_workspace(tmp_path)
-    monkeypatch.setattr(family, "certify_campaign", lambda *args: {"certified": True, "eligible_net_pnl_usd": 5.25})
+    monkeypatch.setattr(family, "certify_workspace", _certification({"certified": True, "eligible_net_pnl_usd": 5.25}))
     calls = []
     monkeypatch.setattr(family, "record_certified_proof", lambda root, **kwargs: calls.append((root, kwargs)) or {"saved": True})
     result = family.record_family_economic_memory(

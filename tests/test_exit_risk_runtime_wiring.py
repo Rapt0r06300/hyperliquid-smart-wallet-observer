@@ -2,6 +2,7 @@
 
 import hl_observer.strategies.fusion_runtime  # noqa: F401 - init strategies avant copy_mode (circular pre-existant)
 from hl_observer.exits.exit_policy_runtime import evaluate_exit_from_env
+from hl_observer.risk import risk_gate_runtime as risk_runtime
 from hl_observer.risk.risk_gate import RiskGateState
 from hl_observer.risk.risk_gate_runtime import (
     compose_risk_fn,
@@ -24,8 +25,17 @@ def test_exit_policy_on_triggers_stop_loss():
 
 
 # ---- A5 : risk gate runtime ----
-def test_risk_gate_off_is_allow():
-    assert risk_gate_check(env={}) == (True, ())
+def test_risk_gate_off_is_explicit_allow():
+    assert risk_gate_check(env={"HYPERSMART_RISK_GATE_ENABLED": "0"}) == (True, ())
+
+
+def test_risk_gate_default_matches_central_config_and_blocks_missing_state(monkeypatch):
+    monkeypatch.delenv("HYPERSMART_RISK_GATE_ENABLED", raising=False)
+    monkeypatch.setattr(risk_runtime, "_STATE_CONFIGURED", False)
+    assert risk_runtime.risk_gate_enabled() is True
+    ok, reasons = risk_gate_check()
+    assert ok is False
+    assert reasons == ("RISK_STATE_UNAVAILABLE",)
 
 
 def test_risk_gate_on_blocks_on_drawdown():

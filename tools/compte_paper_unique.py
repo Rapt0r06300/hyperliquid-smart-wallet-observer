@@ -9,7 +9,8 @@ Repartition gelee le 29/11 (ecrite une seule fois ; la changer = nouveau gel dat
   30 % portage couvert      -- HYPE, ZEC, BTC ; funding encaisse, deux jambes aux prix reels
   20 % surprise de volume   -- bougies 4 h ; non prouvee hors echantillon (+3,9 % en 9 mois)
   10 % reserve              -- non investie
-Une piste sans mesure posterieure a son gel compte pour zero ET est signalee : jamais un chiffre suppose.
+Une piste sans mesure posterieure a son gel ne vaut jamais zero : le total et les tests statistiques restent inconnus ;
+seul le sous-total des pistes mesurables est affiche, avec le capital réellement couvert.
 
 NOUVEAU GEL (V2), 30/11/2026, decide par Florent (choix « 50 HLP + 40 portage ») : Hyperliquid refuse tout ordre de moins de
 10 $ ; a 100 USDC, le portage de la V1 (5 USDC par jambe) et la piste volume 4 h (0,41 USDC par position) n'etaient PAS
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -149,17 +151,43 @@ def rendements_des_pistes(root: Path, coins_portage: list[str] | tuple[str, ...]
     return pistes
 
 
+def _nombre_fini(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        return False
+
+
 def calculer(repartition: dict[str, float], pistes: dict[str, dict], capital: float) -> dict:
-    lignes, total, non_mesurees = {}, 0.0, []
+    lignes, total_partiel, capital_couvert, non_mesurees = {}, 0.0, 0.0, []
     for nom, part in repartition.items():
-        r = (pistes.get(nom) or {}).get("rendement_pct")
-        gain = 0.0 if r is None else capital * part * float(r) / 100.0
+        r_brut = (pistes.get(nom) or {}).get("rendement_pct")
+        r = None
+        if _nombre_fini(r_brut):
+            r = float(r_brut)
+        gain = None if r is None else capital * part * r / 100.0
         if r is None:
             non_mesurees.append(nom)
-        lignes[nom] = {"part": part, "capital_usdc": round(capital * part, 2), "rendement_pct": r, "gain_usdc": round(gain, 4)}
-        total += gain
-    return {"capital_usdc": capital, "pnl_usdc": round(total, 4), "pnl_pct": round(total / capital * 100, 4),
-            "pistes": lignes, "pistes_non_mesurees": non_mesurees}
+        else:
+            total_partiel += gain
+            capital_couvert += capital * part
+        lignes[nom] = {"part": part, "capital_usdc": round(capital * part, 2), "rendement_pct": r,
+                       "gain_usdc": None if gain is None else round(gain, 4)}
+    complet = not non_mesurees
+    return {
+        "capital_usdc": capital,
+        "pnl_usdc": round(total_partiel, 4) if complet else None,
+        "pnl_pct": round(total_partiel / capital * 100, 4) if complet and capital > 0 else None,
+        "pnl_partiel_usdc": round(total_partiel, 4),
+        "capital_couvert_usdc": round(capital_couvert, 2),
+        "capital_couvert_pct": round(capital_couvert / capital * 100, 4) if capital > 0 else None,
+        "pnl_total_disponible": complet,
+        "etat": "MESURE" if complet else "PARTIEL",
+        "pistes": lignes,
+        "pistes_non_mesurees": non_mesurees,
+    }
 
 
 def ecarts(historique: list[dict], etat: dict, t: float, horizons: tuple[int, ...] = HORIZONS_JOURS) -> dict[str, dict | None]:
@@ -167,14 +195,21 @@ def ecarts(historique: list[dict], etat: dict, t: float, horizons: tuple[int, ..
     ``None`` tant que le journal ne remonte pas assez loin : jamais une variation supposee."""
     sortie: dict[str, dict | None] = {}
     for h in horizons:
-        anciens = [x for x in historique if x.get("ts") is not None and x["ts"] <= t - h * 86_400]
+        anciens = [x for x in historique if x.get("ts") is not None and x["ts"] <= t - h * 86_400
+                   and _nombre_fini(x.get("pnl_usdc")) and not x.get("non_mesurees")]
         if not anciens:
             sortie[f"{h} j"] = None
             continue
         ref = anciens[-1]
+        if etat.get("pnl_usdc") is None:
+            sortie[f"{h} j"] = {"pnl_usdc": None, "par_piste_usdc": None, "etat": "UNMEASURABLE"}
+            continue
         par_piste = None
         if isinstance(ref.get("gains"), dict):
-            par_piste = {nom: round(l["gain_usdc"] - float(ref["gains"].get(nom, 0.0)), 4) for nom, l in etat["pistes"].items()}
+            if all(l.get("gain_usdc") is not None and ref["gains"].get(nom) is not None
+                   for nom, l in etat["pistes"].items()):
+                par_piste = {nom: round(l["gain_usdc"] - float(ref["gains"][nom]), 4)
+                             for nom, l in etat["pistes"].items()}
         sortie[f"{h} j"] = {"pnl_usdc": round(etat["pnl_usdc"] - float(ref["pnl_usdc"]), 4), "par_piste_usdc": par_piste}
     return sortie
 
@@ -183,8 +218,10 @@ def alertes(etat: dict, regles: dict) -> list[str]:
     """Regles d'arret ecrites a l'avance. Une alerte est un constat a montrer, jamais une action automatique."""
     sortie = []
     trente = (etat.get("variations") or {}).get("30 j")
-    if trente is not None and trente["pnl_usdc"] <= float(regles["arret_total_si_le_pnl_de_30_jours_descend_a_usdc"]):
-        sortie.append("ARRET TOTAL : %.2f USDC sur 30 jours" % trente["pnl_usdc"])
+    pnl_30 = trente.get("pnl_usdc") if isinstance(trente, dict) else None
+    if _nombre_fini(pnl_30) \
+            and pnl_30 <= float(regles["arret_total_si_le_pnl_de_30_jours_descend_a_usdc"]):
+        sortie.append("ARRET TOTAL : %.2f USDC sur 30 jours" % pnl_30)
     seuil = float(regles["arret_d_une_piste_si_son_rendement_depuis_le_gel_descend_a_pct"])
     for nom, l in etat["pistes"].items():
         if l.get("rendement_pct") is not None and float(l["rendement_pct"]) <= seuil:
@@ -250,10 +287,18 @@ def revue_hebdomadaire(root: Path, etat: dict, t: float, *, ecrire: bool) -> dic
 def survie(root: Path, etat: dict, historique: list[dict], t: float, *, ecrire: bool) -> dict:
     """Regles du 30/11 (``regles_de_survie``) appliquees au compte : des CONSTATS, jamais une action ni un changement de
     repartition. Ce qui ne se mesure pas encore le dit, sans chiffre suppose."""
+    if not _nombre_fini(etat.get("pnl_usdc")):
+        return {
+            "etat": "UNMEASURABLE",
+            "motif": "pnl_total_incomplet",
+            "tests_sequentiels": {},
+            "alertes": ["PNL total non mesuré : la couverture du portefeuille est incomplète."],
+        }
     rs = RS.ecrire_une_fois(root / REGLES_SURVIE, t) if ecrire else {**RS.REGLES_SURVIE, "calendrier_a_risque": RS.CALENDRIER_A_RISQUE}
     capital = float(etat["capital_usdc"])
     courant = {"ts": t, "pnl_usdc": etat["pnl_usdc"], "gains": {n: l["gain_usdc"] for n, l in etat["pistes"].items()}}
-    series = RS.series_journalieres([*historique, courant])
+    historique_complet = [x for x in historique if _nombre_fini(x.get("pnl_usdc")) and not x.get("non_mesurees")]
+    series = RS.series_journalieres([*historique_complet, courant])
     seqs = {n: RS.sequence_de_confiance(v, rs["niveau_sequentiel"], rs["jours_de_reglage"], rs["jours_minimum"])
             for n, v in series.items() if n != "reserve"}
     ages = {"hlp": age_de_la_jambe_hlp(root, t), "portage_couvert": _age_h(root / PC.SUIVI, t),
@@ -334,8 +379,10 @@ def mettre_a_jour(root: Path, *, ecrire: bool = True, now: float | None = None) 
                 historique.append(json.loads(ligne))
             except ValueError:
                 continue
-    anciens = [h for h in historique if h.get("ts") is not None and h["ts"] <= t - 30 * 86_400]
-    etat["pnl_30_jours_usdc"] = round(etat["pnl_usdc"] - anciens[-1]["pnl_usdc"], 4) if anciens else None
+    anciens = [h for h in historique if h.get("ts") is not None and h["ts"] <= t - 30 * 86_400
+               and _nombre_fini(h.get("pnl_usdc")) and not h.get("non_mesurees")]
+    etat["pnl_30_jours_usdc"] = (round(etat["pnl_usdc"] - float(anciens[-1]["pnl_usdc"]), 4)
+                                 if _nombre_fini(etat.get("pnl_usdc")) and anciens else None)
     etat["variations"] = ecarts(historique, etat, t)                      # hier, 7 jours, 30 jours ; total et par piste
     regles_path = root / REGLES
     if not regles_path.is_file() and ecrire:
@@ -349,7 +396,9 @@ def mettre_a_jour(root: Path, *, ecrire: bool = True, now: float | None = None) 
     if ecrire:
         (root / ETAT).write_text(json.dumps(etat, ensure_ascii=False, indent=1), encoding="utf-8")
         with (root / JOURNAL).open("a", encoding="utf-8") as h:
-            h.write(json.dumps({"ts": t, "pnl_usdc": etat["pnl_usdc"], "non_mesurees": etat["pistes_non_mesurees"],
+            h.write(json.dumps({"ts": t, "pnl_usdc": etat["pnl_usdc"], "pnl_partiel_usdc": etat["pnl_partiel_usdc"],
+                                "capital_couvert_usdc": etat["capital_couvert_usdc"],
+                                "non_mesurees": etat["pistes_non_mesurees"],
                                 "gains": {nom: l["gain_usdc"] for nom, l in etat["pistes"].items()}}) + "\n")
     return etat
 
@@ -357,10 +406,20 @@ def mettre_a_jour(root: Path, *, ecrire: bool = True, now: float | None = None) 
 def ligne_du_jour(etat: dict) -> str:
     """Une ligne lisible : le compte, puis hier, 7 jours, 30 jours (« Survie » 24)."""
     def f(x):
-        return "pas encore mesurable" if x is None else "%+.2f USDC" % x["pnl_usdc"]
+        if x is None:
+            return "pas encore mesurable"
+        if not _nombre_fini(x.get("pnl_usdc")):
+            return "non mesuré (couverture incomplète)"
+        return "%+.2f USDC" % x["pnl_usdc"]
     v = etat.get("variations") or {}
-    texte = "Compte PAPER : %+.2f USDC sur %.0f | hier %s | 7 jours %s | 30 jours %s" % (
-        etat["pnl_usdc"], etat["capital_usdc"], f(v.get("1 j")), f(v.get("7 j")), f(v.get("30 j")))
+    if _nombre_fini(etat.get("pnl_usdc")):
+        texte = "Compte PAPER : %+.2f USDC sur %.0f | hier %s | 7 jours %s | 30 jours %s" % (
+            etat["pnl_usdc"], etat["capital_usdc"], f(v.get("1 j")), f(v.get("7 j")), f(v.get("30 j")))
+    else:
+        texte = ("Compte PAPER : PNL total NON MESURÉ | sous-total connu %+.2f USDC | capital couvert %.2f/%.2f USDC | "
+                 "hier %s | 7 jours %s | 30 jours %s" % (
+                     etat["pnl_partiel_usdc"], etat["capital_couvert_usdc"], etat["capital_usdc"],
+                     f(v.get("1 j")), f(v.get("7 j")), f(v.get("30 j"))))
     if etat.get("pistes_non_mesurees"):
         texte += " | pas encore mesurees : " + ", ".join(etat["pistes_non_mesurees"])
     seq = ((etat.get("survie") or {}).get("tests_sequentiels") or {}).get("total")

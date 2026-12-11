@@ -754,13 +754,24 @@ def _essais_plannifies(choix, essais):
         return None
     attendus = set(indices)
     par_indice = {}
+    signatures = {}
     for essai in essais:
         indice = essai.get("sequence_index")
         if type(indice) is not int or indice not in attendus:
             continue
         if indice in par_indice:
-            return None
+            try:
+                signature = json.dumps(essai, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError):
+                return None
+            if signature != signatures[indice]:
+                return None
+            continue
         par_indice[indice] = essai
+        try:
+            signatures[indice] = json.dumps(essai, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError):
+            return None
     if par_indice.keys() != attendus:
         return None
     return [(ligne, par_indice[ligne["indice"]]) for ligne in choix]

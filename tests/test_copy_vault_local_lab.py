@@ -313,7 +313,8 @@ def test_local_campaign_resume_preserves_reserved_attempt_without_reusing_candid
         for timestamp in signal_times
     ]
     books = {
-        "BTC": [{"ts_ms": timestamp - 1_000} for timestamp in signal_times]
+        # 10/12/2026 : un carnet compte à son heure de RÉCEPTION (contrat d'alignement du 10/12, 17:52)
+        "BTC": [{"ts_ms": timestamp - 1_000, "received_at_ms": timestamp - 1_000} for timestamp in signal_times]
     }
 
     class Pipeline:
@@ -1255,7 +1256,7 @@ def test_campagne_e2e_materialisee_separe_snapshot_historique_du_flux_live(
         Path(first["checkpoint_path"]).read_text(encoding="utf-8")
     )
     second = local_lab.run_local_campaign(workspace, **campaign_args)
-    assert first["status"] == second["status"] == "SEARCH_RUNNING"
+    assert first["status"] == second["status"] == "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE"
     assert first["historical_fill_rows"] == second["historical_fill_rows"] == 1
     assert first["live_fill_rows"] == second["live_fill_rows"] == 8
     assert first["causal_live_fill_rows"] == second["causal_live_fill_rows"] == 8
@@ -1265,6 +1266,9 @@ def test_campagne_e2e_materialisee_separe_snapshot_historique_du_flux_live(
     assert first["campaign_config_sha256"] == second["campaign_config_sha256"]
     checkpoint = json.loads(Path(second["checkpoint_path"]).read_text(encoding="utf-8"))
     assert checkpoint["campaign_config_sha256"] == first["campaign_config_sha256"]
+    assert checkpoint["status"] == "BOUNDED_TRAIN_SEARCH_BATCH_COMPLETE"
+    assert checkpoint["comparison_contract"] is None
+    assert checkpoint["comparison_contract_sha256"] is None
     assert (
         checkpoint["campaign_config"]["temporal_windows"]
         == first_checkpoint["campaign_config"]["temporal_windows"]
@@ -1617,7 +1621,8 @@ def test_local_campaign_explains_insufficient_signal_days_before_search(
         {"signal_ts_ms": timestamp, "action": "ADD", "coin": "BTC"}
         for timestamp in signal_times
     ]
-    books = {"BTC": [{"ts_ms": timestamp - 1_000} for timestamp in signal_times]}
+    # 10/12/2026 : un carnet compte à son heure de RÉCEPTION (contrat d'alignement du 10/12, 17:52)
+    books = {"BTC": [{"ts_ms": timestamp - 1_000, "received_at_ms": timestamp - 1_000} for timestamp in signal_times]}
 
     class Pipeline:
         @staticmethod
@@ -1735,7 +1740,7 @@ def test_local_campaign_identifies_absent_live_forward_fills(tmp_path: Path, mon
     (workspace / "SAFE_INPUT_MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
     signal_ms = 10 * 86_400_000 + 10_000
     metaorders = [{"signal_ts_ms": signal_ms, "action": "ADD", "coin": "BTC"}]
-    books = {"BTC": [{"ts_ms": signal_ms - 31_000}]}
+    books = {"BTC": [{"ts_ms": signal_ms - 31_000, "received_at_ms": signal_ms - 31_000}]}
 
     class Pipeline:
         @staticmethod
@@ -3134,7 +3139,8 @@ def test_sans_baseline_mesurable_chaque_nouveau_plus_haut_train_est_gele_contre_
     (workspace / "SAFE_INPUT_MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
     signal_times = [(10 + day) * 86_400_000 + 60_000 for day in range(10)]
     metaorders = [{"signal_ts_ms": ts, "action": "ADD", "coin": "BTC"} for ts in signal_times]
-    books = {"BTC": [{"ts_ms": ts - 1_000} for ts in signal_times]}
+    # 10/12/2026 : un carnet compte à son heure de RÉCEPTION (contrat d'alignement du 10/12, 17:52)
+    books = {"BTC": [{"ts_ms": ts - 1_000, "received_at_ms": ts - 1_000} for ts in signal_times]}
 
     class Pipeline:
         @staticmethod

@@ -21,6 +21,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 if str(RACINE / "src") not in sys.path:
     sys.path.insert(0, str(RACINE / "src"))
@@ -124,8 +126,67 @@ def test_un_chemin_HORS_du_coffre_est_refuse(tmp_path):
 def test_la_troncature_est_DITE_jamais_silencieuse(tmp_path):
     e = _ecrire_shard(tmp_path, "s5", [_funding("BTC", T0 + i) for i in range(50)])
     tr = T.charger(tmp_path, [e], famille="funding_history", max_lignes=10)
-    assert tr["n"] == 10 and tr["tronque"] is True, (
+    assert tr["n"] == 0 and tr["lignes_partielles_rejetees"] == 10 and tr["tronque"] is True, (
         "mesurer sur un echantillon tronque sans le savoir, c'est mesurer n'importe quoi")
+
+
+def test_un_plafond_exact_ne_se_declare_pas_tronque_et_un_point_de_plus_oui(tmp_path):
+    exact = _ecrire_shard(tmp_path, "exact", [_funding("BTC", T0 + i) for i in range(10)])
+    plus = _ecrire_shard(tmp_path, "plus", [_funding("BTC", T0 + 100 + i) for i in range(11)])
+
+    a = T.charger(tmp_path, [exact], famille="funding_history", max_lignes=10)
+    b = T.charger(tmp_path, [plus], famille="funding_history", max_lignes=10)
+
+    assert a["tronque"] is False and a["complete"] is True
+    assert b["tronque"] is True and b["complete"] is False
+    assert b["n"] == 0 and b["lignes_partielles_rejetees"] == 10
+
+
+@pytest.mark.parametrize("ligne_invalide,motif", [("{bad", "JSON_INVALIDE"), ("null", "LIGNE_NON_OBJET"),
+                                                   ("[]", "LIGNE_NON_OBJET"), ("{\"ts_ms\": 1}", "COIN_NON_ATTRIBUABLE")])
+def test_une_ligne_de_shard_illisible_invalide_la_tranche_entierement(tmp_path, ligne_invalide, motif):
+    entree = _ecrire_shard(tmp_path, "invalide", [_funding("BTC", T0), _funding("BTC", T0 + 1)])
+    chemin = tmp_path / entree["shard"]
+    with gzip.open(chemin, "wt", encoding="utf-8") as fh:
+        fh.write(json.dumps(_funding("BTC", T0)) + "\n")
+        fh.write(ligne_invalide + "\n")
+        fh.write(json.dumps(_funding("BTC", T0 + 1)) + "\n")
+    entree["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+
+    tranche = T.charger(tmp_path, [entree], famille="funding_history")
+
+    assert tranche["lignes"] == [] and tranche["complete"] is False
+    assert any(rejet["motif"] == motif for rejet in tranche["shards_refuses"])
+    assert tranche["lignes_rejetees"][0]["n"] == 1
+
+
+def test_un_gzip_interrompu_ne_publie_pas_son_prefixe_valide(tmp_path):
+    entree = _ecrire_shard(tmp_path, "interrompu", [_funding("BTC", T0 + i) for i in range(3)])
+    chemin = tmp_path / entree["shard"]
+    chemin.write_bytes(chemin.read_bytes()[:-8])
+    entree["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    compteurs: dict = {}
+
+    with pytest.raises(T.TrancheInvalide):
+        list(T.flux(tmp_path, [entree], famille="funding_history", compteurs=compteurs))
+    tranche = T.charger(tmp_path, [entree], famille="funding_history")
+
+    assert tranche["lignes"] == [] and tranche["complete"] is False
+    assert any(r["motif"] == "LECTURE_INTERROMPUE" for r in tranche["shards_refuses"])
+
+
+def test_un_shard_valide_n_est_pas_publie_si_un_autre_shard_est_incomplet(tmp_path):
+    valide = _ecrire_shard(tmp_path, "valide", [_funding("BTC", T0)])
+    interrompu = _ecrire_shard(tmp_path, "interrompu-2", [_funding("BTC", T0 + i) for i in range(3)])
+    chemin = tmp_path / interrompu["shard"]
+    chemin.write_bytes(chemin.read_bytes()[:-8])
+    interrompu["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+
+    tranche = T.charger(tmp_path, [valide, interrompu], famille="funding_history")
+
+    assert tranche["lignes"] == [] and tranche["complete"] is False
+    assert tranche["lignes_partielles_rejetees"] == 1
+    assert {r["motif"] for r in tranche["shards_refuses"]} == {"LECTURE_INTERROMPUE"}
 
 
 def test_un_shard_absent_du_disque_est_un_refus_motive(tmp_path):
@@ -177,9 +238,10 @@ def test_contexte_as_of_ne_regarde_JAMAIS_apres_le_dernier_evenement(tmp_path):
         _funding("BTC", T0 - JOUR, taux=0.1), _funding("BTC", T0 + 10 * JOUR, taux=0.9),
     ])
     out = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}],
-                           famille="funding_history")
+                           famille="funding_history", age_max_ms=JOUR)
     assert out["raison"] == "OK"
-    assert out["couverture"] == {"evenements": 1, "avec_contexte": 1, "sans_contexte": 0}
+    assert out["couverture"] == {"evenements": 1, "avec_contexte": 1, "sans_contexte": 0,
+                                 "eligible": 1, "trop_ancien": 0}
     assert out["resultats"][0]["contexte"]["funding"] == 0.1
     assert out["fenetre_ms"][1] == T0, "la fenetre ne doit pas depasser le dernier evenement"
 
@@ -188,10 +250,39 @@ def test_contexte_as_of_publie_ce_qu_il_n_a_pas_pu_lire(tmp_path):
     e = _ecrire_shard(tmp_path, "s8", [_funding("BTC", T0 - 1)])
     e["sha256"] = "f" * 64
     out = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}],
-                           famille="funding_history")
+                           famille="funding_history", age_max_ms=JOUR)
     assert out["couverture"]["sans_contexte"] == 1
     assert out["tranche"]["shards_refuses"][0]["motif"] == "SHA_DIVERGENT", (
         "une etude doit pouvoir dire sur quoi elle a mesure, ET ce qu'elle n'a pas pu lire")
+    assert out["raison"] == "TRANCHE_INCOMPLETE" and out["resultats"] == []
+
+
+def test_un_contexte_vu_mais_trop_ancien_n_est_pas_eligible(tmp_path):
+    e = _ecrire_shard(tmp_path, "vieux", [_funding("BTC", T0 - JOUR)])
+    out = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}],
+                           famille="funding_history", marge_avant_ms=2 * JOUR, age_max_ms=60_000)
+
+    assert out["couverture"]["avec_contexte"] == 1 and out["couverture"]["eligible"] == 0
+    assert out["couverture"]["trop_ancien"] == 1 and out["raison"] == "CONTEXTE_TROP_ANCIEN"
+
+
+def test_un_contexte_sans_seuil_de_fraicheur_ne_peut_pas_etre_eligible(tmp_path):
+    e = _ecrire_shard(tmp_path, "frais-inconnu", [_funding("BTC", T0 - 1)])
+    out = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}],
+                           famille="funding_history", marge_avant_ms=60_000)
+
+    assert out["couverture"]["avec_contexte"] == 1 and out["couverture"]["eligible"] == 0
+    assert out["raison"] == "FRAICHEUR_NON_CONFIGUREE"
+
+
+def test_un_shard_sans_bornes_interdit_de_publier_le_contexte_partiel(tmp_path):
+    e = _ecrire_shard(tmp_path, "sans-bornes", [_funding("BTC", T0 - 1)])
+    e.pop("ts_min_ms")
+
+    out = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}],
+                           famille="funding_history", age_max_ms=60_000)
+
+    assert out["resultats"] == [] and out["raison"] == "SHARDS_SANS_BORNES"
 
 
 def test_aucun_evenement_horodate_ne_declenche_aucune_lecture(tmp_path):
@@ -402,9 +493,10 @@ def test_une_ligne_NON_DATABLE_est_comptee_jamais_jetee_en_silence(tmp_path):
     lignes = [_funding("BTC", T0), {"coin": "BTC", "funding": 0.01}, _funding("BTC", T0 + 1_000)]
     entree = _ecrire_shard(tmp_path, "mixte", lignes, famille="funding_history")
     tranche = T.charger(tmp_path, [entree], famille="funding_history")
-    assert tranche["n"] == 2
+    assert tranche["n"] == 0 and tranche["complete"] is False
     assert tranche["lignes_sans_horloge"] == 1, (
         "une ligne sans horloge ne doit JAMAIS etre confondue avec une ligne hors fenetre")
+    assert tranche["shards_refuses"][0]["motif"] == "HORLOGE_NON_ATTRIBUABLE"
 
 
 def test_le_repli_d_horloge_est_AUTORISE_par_famille_et_par_elle_seule():
@@ -435,7 +527,8 @@ def test_un_SHA_DIVERGENT_refuse_le_shard_ENTIER_dans_le_flux(tmp_path):
     entree = _ecrire_shard(tmp_path, "altere", lignes, famille="funding_history")
     entree = {**entree, "sha256": "f" * 64}
     compteurs: dict = {}
-    assert list(T.flux(tmp_path, [entree], famille="funding_history", compteurs=compteurs)) == []
+    with pytest.raises(T.TrancheInvalide):
+        list(T.flux(tmp_path, [entree], famille="funding_history", compteurs=compteurs))
     assert compteurs["shards_refuses"] == [{"shard": entree["shard"], "motif": "SHA_DIVERGENT"}]
 
 

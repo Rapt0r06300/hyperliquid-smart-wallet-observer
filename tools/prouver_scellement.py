@@ -89,15 +89,12 @@ class Coffre:
         cle = shard["shard"]
         if cle not in self._cache:
             ens: set[bytes] = set()
-            try:
-                with ouvrir_lecture(self.root / cle, "rt", encoding="utf-8") as g:
-                    for ligne in g:
-                        try:
-                            ens.add(_emp(C.identite(json.loads(ligne), famille)))
-                        except (ValueError, TypeError):
-                            continue
-            except OSError:
-                pass
+            with ouvrir_lecture(self.root / cle, "rt", encoding="utf-8") as g:
+                for ligne in g:
+                    try:
+                        ens.add(_emp(C.identite(json.loads(ligne), famille)))
+                    except (ValueError, TypeError):
+                        continue
             if len(self._cache) > 64:                       # mémoire bornée : on garde les shards récents
                 self._cache.pop(next(iter(self._cache)))
             self._cache[cle] = ens

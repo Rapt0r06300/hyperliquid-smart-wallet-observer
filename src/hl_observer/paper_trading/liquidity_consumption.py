@@ -59,7 +59,7 @@ class LiquidityConsumptionLedger:
     def __init__(self) -> None:
         self._lock = RLock()
         self._consumed: dict[tuple[str, str, str, str, float], float] = {}
-        self._outcomes: dict[str, ConsumptionOutcome[object]] = {}
+        self._outcomes: dict[str, tuple[str | None, ConsumptionOutcome[object]]] = {}
 
     def execute_once(
         self,
@@ -68,6 +68,7 @@ class LiquidityConsumptionLedger:
         truth: ExecutionTruth,
         execution_side: str,
         execute: Callable[[ExecutionTruth | None], T],
+        contract_id: str | None = None,
     ) -> ConsumptionOutcome[T]:
         """Execute atomically on residual depth and reserve actual level fills."""
 
@@ -75,9 +76,14 @@ class LiquidityConsumptionLedger:
         normalized_plan = str(plan_id or "").strip()
         if not normalized_plan:
             raise ValueError("plan_id is required")
+        if contract_id is not None and (not isinstance(contract_id, str) or not contract_id.strip()):
+            raise ValueError("contract_id must be a non-empty string or None")
         with self._lock:
-            previous = self._outcomes.get(normalized_plan)
-            if previous is not None:
+            previous_record = self._outcomes.get(normalized_plan)
+            if previous_record is not None:
+                previous_contract_id, previous = previous_record
+                if previous_contract_id != contract_id:
+                    raise RuntimeError("execution contract changed for existing plan_id")
                 reservation = LiquidityReservation(
                     plan_id=previous.reservation.plan_id,
                     venue=previous.reservation.venue,
@@ -114,7 +120,7 @@ class LiquidityConsumptionLedger:
                 result=result,
                 reservation=reservation,
             )
-            self._outcomes[normalized_plan] = outcome
+            self._outcomes[normalized_plan] = (contract_id, outcome)
             return outcome
 
     def consumed_quantity(

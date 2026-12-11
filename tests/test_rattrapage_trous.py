@@ -8,6 +8,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[1]
 for _c in (RACINE / "src", RACINE / "tools"):
     if str(_c) not in sys.path:
@@ -57,8 +59,69 @@ def test_le_funding_rebouche_ne_garde_que_la_fenetre_du_trou(tmp_path: Path) -> 
     lignes = [json.loads(x) for x in (tmp_path / R.SORTIE_FUNDING).read_text(encoding="utf-8").splitlines()]
     assert [x["ts_ms"] for x in lignes] == [(BASE_H + 3) * H + 7, (BASE_H + 4) * H + 7]
     assert all(x["rattrapage_trou"] and x["recv_ms"] == NOW for x in lignes)
-    assert R.reboucher_funding(t, tmp_path, tirer=lambda *_: ([], False, None), now_ms=NOW) == ("SOURCE_VIDE", 0)
+    assert R.reboucher_funding(t, tmp_path, tirer=lambda *_: ([], False, None), now_ms=NOW) == ("PARTIEL_SOURCE", 0)
     assert R.reboucher_funding(t, tmp_path, tirer=lambda *_: ([], False, "LIMITE_DEBIT"), now_ms=NOW) == ("ECHEC", 0)
+
+
+def test_funding_ne_solde_pas_une_fenetre_si_un_pas_sur_trois_manque(tmp_path: Path) -> None:
+    pas = H
+    t = {"famille": "funding_history", "coin": "BTC", "intervalle": "1h",
+         "debut_ms": 10 * pas, "fin_ms": 13 * pas - 1}
+    appels = []
+
+    def partiel(coin, a, b):
+        appels.append((coin, a, b))
+        return [{"coin": coin, "ts_ms": 10 * pas + 7, "funding": 0.0001}], False, None
+
+    assert R.reboucher_funding(t, tmp_path, tirer=partiel, now_ms=NOW) == ("PARTIEL_SOURCE", 0)
+    assert appels == [("BTC", 10 * pas, 13 * pas - 1)]
+    assert "PAS_ATTENDUS_ABSENTS=2" in t["_diagnostic_rattrapage"]
+    assert not (tmp_path / R.SORTIE_FUNDING).exists(), "aucun sous-ensemble ne doit être publié comme complet"
+
+    def complet(coin, a, b):
+        return ([{"coin": coin, "ts_ms": h * pas + 7, "funding": 0.0001}
+                 for h in range(10, 13)], False, None)
+
+    assert R.reboucher_funding(t, tmp_path / "complete", tirer=complet, now_ms=NOW) == ("COMBLE", 3)
+
+
+def test_candles_coupe_le_prefixe_hors_retention_et_garde_la_frontiere(tmp_path: Path) -> None:
+    pas = H
+    now = 6000 * pas + 123
+    plus_ancien = 1000 * pas
+    demandes = []
+
+    def tirer(coin, intervalle, a, b, *, now_ms):
+        demandes.append((coin, intervalle, a, b))
+        return ([{"coin": coin, "interval": intervalle, "t_ms": ts, "c": "1"}
+                 for ts in (plus_ancien, plus_ancien + pas)], False, None)
+
+    t = {"famille": "candle", "coin": "BTC", "intervalle": "1h",
+         "debut_ms": plus_ancien - pas, "fin_ms": plus_ancien + 2 * pas - 1}
+    assert R.reboucher_bougies(t, tmp_path, tirer=tirer, now_ms=now) == ("HORS_PORTEE_PARTIELLE", 2)
+    assert demandes == [("BTC", "1h", plus_ancien, plus_ancien + pas)]
+    assert t["_diagnostic_rattrapage"] == "PREFIXE_HORS_PORTEE=1"
+    lignes = [json.loads(x) for x in (tmp_path / R.SORTIES_BOUGIES["1h"]).read_text(encoding="utf-8").splitlines()]
+    assert [x["t_ms"] for x in lignes] == [plus_ancien, plus_ancien + pas]
+
+    for fonction, dossier in ((R.reboucher_bougies, tmp_path / "exact"),
+                              (R.reboucher_bougies_comptant, tmp_path / "spot")):
+        demande = []
+
+        def exact(coin, intervalle, a, b, *, now_ms, demande=demande):
+            demande.append((a, b))
+            return ([{"coin": coin, "interval": intervalle, "t_ms": ts, "c": "1"}
+                     for ts in (plus_ancien, plus_ancien + pas)], False, None)
+
+        exacte = {"famille": "candle_comptant" if fonction is R.reboucher_bougies_comptant else "candle",
+                  "coin": "BTC", "intervalle": "1h", "debut_ms": plus_ancien,
+                  "fin_ms": plus_ancien + 2 * pas - 1}
+        if fonction is R.reboucher_bougies_comptant:
+            resultat = fonction(exacte, dossier, tirer=exact, paires={"BTC": "BTC/USDC"}, now_ms=now)
+        else:
+            resultat = fonction(exacte, dossier, tirer=exact, now_ms=now)
+        assert resultat == ("COMBLE", 2)
+        assert demande == [(plus_ancien, plus_ancien + pas)]
 
 
 def test_une_bougie_trop_ancienne_pour_l_api_est_dite_hors_portee(tmp_path: Path) -> None:
@@ -615,10 +678,104 @@ def test_les_lignes_ecrites_directement_en_texte_sont_les_memes_octets_que_json_
         def origine(root, marche, jeu, *, debut, fin, symboles, colonnes):
             return CH.charger(root, marche, jeu, debut=debut, fin=fin, symboles=symboles, colonnes=colonnes)
 
-        assert RT2.reboucher_contextes(t, racine, now_ms=0, charger=None if lecteur is None else origine)[0] == "COMBLE"
+        assert RT2.reboucher_contextes(t, racine, now_ms=0, charger=None if lecteur is None else origine)[0] == "PARTIEL_OI"
         sorties[nom] = (racine / RT2.SORTIE_CONTEXTES).read_bytes()
     assert sorties["rapide"] == sorties["avant"] and len(sorties["avant"]) > 10_000
     _vider_les_gardes(RT2)
+
+
+def test_rattrapage_trades_jours_partiels_reprend_sans_redupliquer(tmp_path, monkeypatch):
+    import cryptohftdata_compacteur as CH
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    jours = _tiroir_externe(tmp_path, jour_ms)
+    _vider_les_gardes(RT2)
+    monkeypatch.setattr(RT2, "_espace_libre", lambda _root: (RT2.RESERVE_DISQUE_OCTETS + 1) * 2)
+    t = {"cle": "trades|BTC|3j", "famille": "trades_marche", "coin": "BTC",
+         "debut_ms": jour_ms, "fin_ms": jour_ms + 3 * 86_400_000 - 1}
+    def maintenant():
+        return 1_800_000_000
+
+    premier = RT2.executer(tmp_path, [t], budget_s=60, journal=lambda *_: None, maintenant=maintenant)
+    assert premier.get("trades_marche", {}).get("PARTIEL_ARCHIVE") == 1, premier
+    etat = RT2.charger_etat(tmp_path)["taches"][t["cle"]]
+    assert etat["statut"] == "PARTIEL_ARCHIVE" and len(etat["source_signatures"]) == 2
+    sortie = tmp_path / RT2.SORTIE_TRADES
+    avant = sortie.read_text(encoding="utf-8").splitlines()
+    ids_avant = [json.loads(ligne)["tid"] for ligne in avant]
+    assert len(avant) > 0 and len(ids_avant) == len(set(ids_avant))
+
+    jour3 = jours[2]
+    chemin = CH.chemin_compacte(tmp_path, "hyperliquid_futures", "trades", jour3)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    ts = jour_ms + 2 * 86_400_000 + 1_000
+    table = pa.table({"received_time": [ts], "event_time": [ts], "symbol": ["BTC"],
+                      "trade_id": [30_001], "price": ["101.25"], "quantity": ["0.75"],
+                      "trade_time": [ts], "is_buyer_maker": [False]})
+    pq.write_table(table, chemin)
+    _vider_les_gardes(RT2)
+
+    second = RT2.executer(tmp_path, [t], budget_s=60, journal=lambda *_: None, maintenant=maintenant)
+    assert second["trades_marche"]["COMBLE"] == 1
+    apres = sortie.read_text(encoding="utf-8").splitlines()
+    ids_apres = [json.loads(ligne)["tid"] for ligne in apres]
+    assert len(apres) == len(avant) + 1
+    assert ids_apres[:-1] == ids_avant and ids_apres[-1] == 30_001
+    assert len(ids_apres) == len(set(ids_apres)), "les deux jours déjà déposés ne sont jamais rejoués"
+
+
+@pytest.mark.parametrize("decalage_ms", [0, -1, 1])
+def test_rattrapage_contextes_expose_couverture_oi_et_ne_joint_pas_le_futur(tmp_path, monkeypatch, decalage_ms):
+    import cryptohftdata_compacteur as CH
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    jour, _, _ = _tiroir_externe(tmp_path, jour_ms)
+    chemin = CH.chemin_compacte(tmp_path, "hyperliquid_futures", "open_interest", jour)
+    if decalage_ms:
+        table = pq.read_table(chemin)
+        colonnes = table.to_pydict()
+        colonnes["timestamp"] = (CH.en_millisecondes(colonnes["timestamp"]) + decalage_ms).tolist()
+        pq.write_table(pa.table(colonnes), chemin)
+    _vider_les_gardes(RT2)
+    t = {"cle": f"ctx|BTC|{decalage_ms}", "famille": "asset_ctx", "coin": "BTC",
+         "debut_ms": jour_ms, "fin_ms": jour_ms + 300_000}
+
+    statut, nombre = RT2.reboucher_contextes(t, tmp_path, now_ms=0)
+    assert nombre > 0
+    lignes = [json.loads(ligne) for ligne in (tmp_path / RT2.SORTIE_CONTEXTES).read_text(encoding="utf-8").splitlines()]
+    if decalage_ms == 0:
+        assert any(ligne["oi"] is not None for ligne in lignes)
+        assert all(ligne["oi_ts_ms"] == ligne["ts_ms"] for ligne in lignes if ligne["oi"] is not None)
+        assert statut == "PARTIEL_OI", "les valeurs nulles restent visibles dans la couverture du champ"
+        assert "OI_TS_EXACT_ABSENT=" in t["_diagnostic_rattrapage"]
+    else:
+        assert statut == "PARTIEL_OI"
+        assert all(ligne["oi"] is None and ligne["oi_ts_ms"] is None for ligne in lignes)
+        assert "OI_TS_EXACT_ABSENT=" in t["_diagnostic_rattrapage"]
+
+
+def test_rattrapage_contextes_oi_absent_reste_partiel_et_conserve_les_marques(tmp_path):
+    import cryptohftdata_compacteur as CH
+    import rattrapage_trous as RT2
+
+    jour_ms = 1_796_000_000_000 - 1_796_000_000_000 % 86_400_000
+    jour, _, _ = _tiroir_externe(tmp_path, jour_ms)
+    CH.chemin_compacte(tmp_path, "hyperliquid_futures", "open_interest", jour).unlink()
+    _vider_les_gardes(RT2)
+    t = {"cle": "ctx|BTC|oi-absent", "famille": "asset_ctx", "coin": "BTC",
+         "debut_ms": jour_ms, "fin_ms": jour_ms + 300_000}
+
+    statut, nombre = RT2.reboucher_contextes(t, tmp_path, now_ms=0)
+    assert statut == "PARTIEL_OI" and nombre > 0
+    lignes = [json.loads(ligne) for ligne in (tmp_path / RT2.SORTIE_CONTEXTES).read_text(encoding="utf-8").splitlines()]
+    assert all(ligne["oi"] is None and ligne["oi_ts_ms"] is None for ligne in lignes)
+    assert "OI_TS_EXACT_ABSENT=" in t["_diagnostic_rattrapage"]
 
 
 def test_sans_budget_le_jour_precedent_est_libere_avant_de_lire_le_suivant(tmp_path, monkeypatch):

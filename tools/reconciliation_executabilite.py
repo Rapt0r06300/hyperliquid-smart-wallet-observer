@@ -29,6 +29,7 @@ import argparse
 import contextlib
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -43,31 +44,66 @@ OCTETS_FILLS = 4 * 1024 * 1024
 OCTETS_CARNETS = 32 * 1024 * 1024
 
 
-def queue_jsonl(chemin: Path, octets: int) -> list[dict]:
-    """Les derniers objets JSON complets du ruban. Ligne tronquée et ligne abîmée : ignorées."""
+@dataclass(frozen=True)
+class QueueJsonlRead:
+    rows: list[dict]
+    file_size_bytes: int | None
+    start_offset_bytes: int
+    end_offset_bytes: int
+    requested_bytes: int
+    prefix_truncated: bool
+    newline_terminated: bool
+    invalid_rows: int
+    status: str
+
+
+def queue_jsonl_diagnostic(chemin: Path, octets: int) -> QueueJsonlRead:
+    """Read a bounded JSONL tail and report exact offsets and partial-line handling."""
+    requested = max(1, int(octets))
     try:
         taille = chemin.stat().st_size
-        depart = max(0, taille - max(1, int(octets)))
+        depart = max(0, taille - requested)
         with chemin.open("rb") as flux:
+            preceding = b""
+            if depart > 0:
+                flux.seek(depart - 1)
+                preceding = flux.read(1)
             flux.seek(depart)
             brut = flux.read()
     except OSError:
-        return []
+        return QueueJsonlRead([], None, 0, 0, requested, False, False, 0, "READ_ERROR")
+    prefix_truncated = depart > 0 and preceding != b"\n"
+    newline_terminated = not brut or brut.endswith(b"\n")
     lignes = brut.decode("utf-8", errors="replace").splitlines()
-    if depart > 0 and lignes:
-        lignes = lignes[1:]                       # la première ligne lue est coupée en deux
+    if prefix_truncated and lignes:
+        lignes = lignes[1:]
+    incomplete_tail = bool(brut) and not newline_terminated
+    if incomplete_tail and lignes:
+        lignes = lignes[:-1]
     objets = []
+    invalid_rows = 0
     for ligne in lignes:
         texte = ligne.strip()
-        if not texte.startswith("{"):
+        if not texte:
             continue
         try:
             objet = json.loads(texte)
-        except ValueError:
+        except (ValueError, UnicodeError):
+            invalid_rows += 1
             continue
         if isinstance(objet, dict):
             objets.append(objet)
-    return objets
+        else:
+            invalid_rows += 1
+    return QueueJsonlRead(
+        objets, taille, depart, taille, requested, prefix_truncated,
+        newline_terminated, invalid_rows + int(incomplete_tail), "OK",
+    )
+
+
+def queue_jsonl(chemin: Path, octets: int) -> list[dict]:
+    """Compatibility wrapper returning only complete JSON objects."""
+    return queue_jsonl_diagnostic(chemin, octets).rows
 
 
 def carnets_par_coin(lignes: list[dict]) -> dict[str, list[dict]]:
@@ -129,8 +165,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from hl_observer.collection import reconciliation_carnets as R
 
-    groupes = carnets_par_coin(queue_jsonl(root / CARNETS, args.octets_carnets))
-    fills_bruts = queue_jsonl(root / FILLS, args.octets_fills)
+    carnet_read = queue_jsonl_diagnostic(root / CARNETS, args.octets_carnets)
+    fill_read = queue_jsonl_diagnostic(root / FILLS, args.octets_fills)
+    groupes = carnets_par_coin(carnet_read.rows)
+    fills_bruts = fill_read.rows
     if not groupes or not fills_bruts:
         print("[reconciliation] rubans vides ou absents : rien a reconcilier "
               f"({len(fills_bruts)} fills, {len(groupes)} coins avec carnets).")
@@ -144,6 +182,26 @@ def main(argv: list[str] | None = None) -> int:
     jauge = R.reconcilier(fills_bruts, groupes, horizon_ms=horizon,
                           ignorer_hors_couverture=not args.sans_fenetre_par_coin)
     jauge["coins_avec_carnets"] = len(groupes)
+    jauge["read_diagnostics"] = {
+        "fills": {
+            "status": fill_read.status, "file_size_bytes": fill_read.file_size_bytes,
+            "start_offset_bytes": fill_read.start_offset_bytes,
+            "end_offset_bytes": fill_read.end_offset_bytes,
+            "requested_bytes": fill_read.requested_bytes,
+            "prefix_truncated": fill_read.prefix_truncated,
+            "newline_terminated": fill_read.newline_terminated,
+            "invalid_rows": fill_read.invalid_rows, "objects_read": len(fill_read.rows),
+        },
+        "books": {
+            "status": carnet_read.status, "file_size_bytes": carnet_read.file_size_bytes,
+            "start_offset_bytes": carnet_read.start_offset_bytes,
+            "end_offset_bytes": carnet_read.end_offset_bytes,
+            "requested_bytes": carnet_read.requested_bytes,
+            "prefix_truncated": carnet_read.prefix_truncated,
+            "newline_terminated": carnet_read.newline_terminated,
+            "invalid_rows": carnet_read.invalid_rows, "objects_read": len(carnet_read.rows),
+        },
+    }
     fenetre = fenetre_observable(groupes, delai_ms=jauge["delai_ms"], horizon_ms=jauge["horizon_ms"],
                                  lag_max_ms=jauge["lag_max_ms"])
     if fenetre is None:
@@ -164,6 +222,14 @@ def main(argv: list[str] | None = None) -> int:
           f"| {hors_fenetre} fills NON JUGEABLES (hors couverture de leur coin)")
     print(f"  horizon teste : {jauge['horizon_ms'] // 1000} s | delai {jauge['delai_ms'] // 1000} s "
           f"| lag max {jauge['lag_max_ms'] // 1000} s")
+    if jauge.get("par_horizon_ms"):
+        print("  résultats indépendants par horizon :")
+        for horizon_key, result in jauge["par_horizon_ms"].items():
+            print(f"    {int(horizon_key) // 1000:>5} s : {result['complets']}/{result['fills_evalues']} complets "
+                  f"({result['part_complete']:.0%})")
+    print(f"  rubans : {fill_read.status}, {len(fill_read.rows)} fills lus, offsets "
+          f"{fill_read.start_offset_bytes}–{fill_read.end_offset_bytes}; carnets "
+          f"{carnet_read.status}, {len(carnet_read.rows)} lignes lues")
     print()
     print(f"  {R.resume_lisible(jauge)}")
     if jauge["par_motif"]:

@@ -94,17 +94,95 @@ def _kurt(x):
 
 
 def pbo_cscv(perf: dict, *, s: int = 8) -> dict:
-    """PBO par CSCV. `perf` = {variante: [net par bucket temporel]} (mêmes buckets alignés). On coupe le
-    temps en s blocs, pour chaque combinaison de s/2 blocs en IS : la meilleure variante IS a-t-elle un
-    rang OOS < médiane ? PBO = fraction de logits <= 0. Élevé => sélection sur-ajustée."""
-    variantes = [v for v, arr in perf.items() if arr]
+    """PBO CSCV sans troncature silencieuse ni départage des ex æquo par nom.
+
+    `perf` accepte soit `{variant: [net par bucket déjà aligné]}`, soit `{variant: {bucket_id: net}}`.
+    Pour les formes datées, toutes les variantes doivent couvrir exactement les mêmes identifiants de buckets;
+    une absence n'est jamais transformée en rendement nul. Les séries vides/incomplètes restent comptées dans
+    le nombre d'essais et invalident le calcul plutôt que de rétrécir le portefeuille de variantes a posteriori.
+    """
+    if not isinstance(perf, Mapping) or not perf:
+        return {"pbo": None, "motif": "aucune variante", "n_variantes_declares": 0,
+                "n_variantes_mesurees": 0, "variantes_exclues": {}}
+    names = list(perf)
+    exclusions: dict[str, str] = {}
+    keyed_flags = [isinstance(perf[name], Mapping) for name in names]
+    if any(keyed_flags) and not all(keyed_flags):
+        return {"pbo": None, "motif": "formats de buckets mélangés", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": 0, "variantes_exclues": {str(name): "BUCKET_FORMAT_MISMATCH" for name in names}}
+
+    bucket_ids = None
+    if all(keyed_flags):
+        keys_by_name = {}
+        for name in names:
+            rows = perf[name]
+            if not rows or any(not isinstance(key, str) or not key for key in rows):
+                exclusions[str(name)] = "INVALID_OR_EMPTY_BUCKET_KEYS"
+                continue
+            keys_by_name[name] = set(rows)
+        key_sets = list(keys_by_name.values())
+        if exclusions or not key_sets or any(keys != key_sets[0] for keys in key_sets[1:]):
+            for name in names:
+                if str(name) not in exclusions:
+                    exclusions[str(name)] = "DATE_KEY_SET_MISMATCH"
+            return {"pbo": None, "motif": "dates de buckets non communes",
+                    "n_variantes_declares": len(names), "n_variantes_mesurees": len(keys_by_name),
+                    "variantes_exclues": exclusions}
+        bucket_ids = sorted(key_sets[0])
+        series = {name: [perf[name][bucket] for bucket in bucket_ids] for name in names}
+        alignment = "EXACT_DATE_KEYS"
+    else:
+        series = {}
+        for name in names:
+            values = perf[name]
+            if not isinstance(values, (list, tuple)) or not values:
+                exclusions[str(name)] = "NO_MEASURABLE_OBSERVATIONS"
+            else:
+                series[name] = list(values)
+        if exclusions:
+            return {"pbo": None, "motif": "variantes sans observation mesurable",
+                    "n_variantes_declares": len(names), "n_variantes_mesurees": len(series),
+                    "variantes_exclues": exclusions, "alignment": "POSITIONAL_COMPAT"}
+        lengths = {len(values) for values in series.values()}
+        if len(lengths) != 1:
+            target = max(lengths) if lengths else 0
+            for name, values in series.items():
+                if len(values) != target:
+                    exclusions[str(name)] = "BUCKET_COUNT_MISMATCH"
+            return {"pbo": None, "motif": "couverture de buckets incomplète",
+                    "n_variantes_declares": len(names), "n_variantes_mesurees": len(series),
+                    "variantes_exclues": exclusions, "alignment": "POSITIONAL_COMPAT"}
+        bucket_ids = list(range(next(iter(lengths), 0)))
+        alignment = "POSITIONAL_COMPAT"
+
+    for name, values in series.items():
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))
+               for value in values):
+            exclusions[str(name)] = "INVALID_OR_UNKNOWN_RETURN"
+    if exclusions:
+        return {"pbo": None, "motif": "rendements inconnus ou invalides", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(series), "variantes_exclues": exclusions,
+                "alignment": alignment}
+    variantes = list(series)
+    m = len(bucket_ids)
     if len(variantes) < 2:
-        return {"pbo": None, "motif": "moins de 2 variantes"}
-    m = min(len(perf[v]) for v in variantes)
+        return {"pbo": None, "motif": "moins de 2 variantes", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(variantes), "variantes_exclues": exclusions,
+                "alignment": alignment, "bucket_ids": bucket_ids}
+    if all(series[variantes[0]] == series[name] for name in variantes[1:]):
+        return {"pbo": None, "motif": "variantes indistinguables", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(variantes), "variantes_exclues": exclusions,
+                "alignment": alignment, "bucket_ids": bucket_ids}
+    if type(s) is not int or s < 2:
+        return {"pbo": None, "motif": "nombre de blocs invalide", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(variantes), "variantes_exclues": exclusions,
+                "alignment": alignment, "bucket_ids": bucket_ids}
     if m < s:
-        s = max(2, m - (m % 2)) or 2
+        s = max(2, m - (m % 2))
     if s < 2:
-        return {"pbo": None, "motif": "trop peu de buckets"}
+        return {"pbo": None, "motif": "trop peu de buckets", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(variantes), "variantes_exclues": exclusions,
+                "alignment": alignment, "bucket_ids": bucket_ids}
     blocs = [list(range(i * m // s, (i + 1) * m // s)) for i in range(s)]
     logits = []
     for combo in combinations(range(s), s // 2):
@@ -112,17 +190,30 @@ def pbo_cscv(perf: dict, *, s: int = 8) -> dict:
         idx_oos = [i for b in range(s) if b not in combo for i in blocs[b]]
         if not idx_is or not idx_oos:
             continue
-        perf_is = {v: sum(perf[v][i] for i in idx_is) for v in variantes}
-        best = max(perf_is, key=perf_is.get)
-        oos_scores = sorted(((sum(perf[v][i] for i in idx_oos)), v) for v in variantes)
-        rang = [v for _sc, v in oos_scores].index(best) + 1
-        w = rang / (len(variantes) + 1.0)
-        w = min(max(w, 1e-6), 1 - 1e-6)
-        logits.append(math.log(w / (1 - w)))
+        perf_is = {name: sum(series[name][i] for i in idx_is) for name in variantes}
+        best_score = max(perf_is.values())
+        best_names = [name for name in variantes if perf_is[name] == best_score]
+        oos = {name: sum(series[name][i] for i in idx_oos) for name in variantes}
+        unique_scores = sorted(set(oos.values()))
+        rank_by_score = {
+            score: (sum(index + 1 for index, value in enumerate(sorted(oos.values())) if value == score)
+                    / sum(value == score for value in oos.values()))
+            for score in unique_scores
+        }
+        tied_logits = []
+        for name in best_names:
+            w = rank_by_score[oos[name]] / (len(variantes) + 1.0)
+            w = min(max(w, 1e-6), 1 - 1e-6)
+            tied_logits.append(math.log(w / (1 - w)))
+        logits.append(statistics.fmean(tied_logits))
     if not logits:
-        return {"pbo": None, "motif": "aucune coupe"}
-    pbo = sum(1 for l in logits if l <= 0) / len(logits)
-    return {"pbo": round(pbo, 4), "n_coupes": len(logits), "sur_ajuste": pbo > 0.5}
+        return {"pbo": None, "motif": "aucune coupe", "n_variantes_declares": len(names),
+                "n_variantes_mesurees": len(variantes), "variantes_exclues": exclusions,
+                "alignment": alignment, "bucket_ids": bucket_ids}
+    pbo = sum(1 for value in logits if value <= 0) / len(logits)
+    return {"pbo": round(pbo, 4), "n_coupes": len(logits), "sur_ajuste": pbo > 0.5,
+            "n_variantes_declares": len(names), "n_variantes_mesurees": len(variantes),
+            "variantes_exclues": exclusions, "alignment": alignment, "bucket_ids": bucket_ids}
 
 
 def dedup_episodes(episodes: list[dict], *, fenetre_ms: float = 60_000.0) -> list[dict]:

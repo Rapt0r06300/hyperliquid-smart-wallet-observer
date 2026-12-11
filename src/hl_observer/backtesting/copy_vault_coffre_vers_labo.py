@@ -164,6 +164,7 @@ def carnets_du_coffre(
     fenetre_ms: int = MAX_BOOK_AGE_MS,
     instants_par_coin: Mapping[str, Sequence[int]] | None = None,
     par_ancre: int = 1,
+    lire_flux: Any = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Lit les carnets du COFFRE en flux, et ne garde que ceux a portee d'un signal.
 
@@ -235,7 +236,7 @@ def carnets_du_coffre(
         exploitables_vues = 0
         abandonnee = False
         compteurs_flux: dict[str, Any] = {}
-        for ligne in coffre_tranches.flux(
+        for ligne in (lire_flux or coffre_tranches.flux)(
             racine, shards, famille=famille, coins=list(coins),
             debut_ms=debut_ms - fenetre_ms, fin_ms=fin_ms + apres_ms,
             verifier_sha=True, compteurs=compteurs_flux,
@@ -544,21 +545,30 @@ def positions_du_coffre(
     }
 
 
+#: La regle qu'applique `position_avant` aujourd'hui. Chaque tranche preparee la porte dans son manifeste : la
+#: phase 1 ne reprend jamais une tranche construite avec une autre regle (10/12/2026, passe STRICT).
+REGLE_POSITION_AVANT = "PASSE_STRICT_20261210"
+
+
 def position_avant(
     series: Mapping[tuple[str, str], Sequence[tuple[int, float]]],
     *, vault: str, coin: str, instant_ms: int,
     age_max_ms: int = MAX_AGE_POSITION_MS,
 ) -> float | None:
-    """La derniere position observee AU PLUS TARD a `instant_ms`, ou `None` si on ne sait pas.
+    """La derniere position observee STRICTEMENT AVANT `instant_ms`, ou `None` si on ne sait pas.
 
     Causal par construction : on ne regarde jamais apres le fill, sans quoi on lirait l'avenir
     pour decider s'il faut copier. Et `None` veut dire « inconnu » -- jamais zero, qui
     affirmerait que le leader n'avait pas de position.
+
+    10/12/2026 : passe STRICT (`bisect_left`). Une observation a la MEME milliseconde que le fill
+    n'est pas connue avant lui : les positions derivees des fills y portent la valeur APRES le
+    fill, et la lire classait 13 % des ouvertures en faux renforcements (ADD).
     """
     serie = series.get((str(vault), str(coin)))
     if not serie:
         return None
-    rang = bisect.bisect_right([instant for instant, _ in serie], int(instant_ms)) - 1
+    rang = bisect.bisect_left([instant for instant, _ in serie], int(instant_ms)) - 1
     if rang < 0:
         return None
     instant, szi = serie[rang]

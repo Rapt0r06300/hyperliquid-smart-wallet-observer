@@ -5,13 +5,49 @@ n'est pas la découpe : c'est la recombinaison. Ces tests verrouillent les refus
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
+import hashlib
+
 from hl_observer.backtesting import agregation_tranches as AG
 
 JOUR = 86_400_000
+BASE = int(datetime(2026, 11, 13, tzinfo=UTC).timestamp() * 1000)
+
+
+def _tranche_jour(index):
+    debut = BASE + index * JOUR
+    return debut, debut + JOUR - 1
+
+
+def _tranche_heure(index):
+    debut = BASE + index * 3_600_000
+    return debut, debut + 3_600_000 - 1
 
 
 def _r(**kw):
+    kw.setdefault("candidates_tested", 0)
     return dict(kw)
+
+
+def _combine(rapports, *, tranches, **kwargs):
+    recus = []
+    identities = {}
+    for index, rapport in enumerate(rapports):
+        tranche = rapport.get("tranche") if isinstance(rapport, dict) else None
+        if tranche is None and index < len(tranches):
+            tranche = tranches[index]
+        if tranche is None:
+            recus.append(rapport)
+            continue
+        tranche = tuple(tranche)
+        identity = hashlib.sha256(f"fixture:{tranche}".encode()).hexdigest()
+        identities[tranche] = identity
+        prepared, reason = AG.preparer_rapport(
+            rapport, tranche, tranche_data_identity=identity
+        )
+        recus.append(prepared if prepared is not None else {**rapport, "tranche": list(tranche)})
+    kwargs.setdefault("identites_tranches", identities)
+    return AG.combiner(recus, tranches=tranches, **kwargs)
 
 
 # ───────────────────────── 1. le verdict optimiste ─────────────────────────
@@ -79,11 +115,14 @@ def test_un_denominateur_NUL_ne_donne_pas_un_taux_de_zero():
 def test_un_denominateur_MANQUANT_dans_une_tranche_rend_le_taux_non_mesurable():
     t = AG.ratio_global([_r(a=1, b=4), _r(a=1)], numerateur="a", denominateur="b")
     assert t["taux"] is None and t["raison"] == "DENOMINATEUR_INCOMPLET"
+    assert t["tranches_avec_paire"] == 1 and t["tranches_sans_paire"] == 1
 
 
 def test_un_numerateur_manquant_laisse_le_taux_mais_le_declare_incomplet():
     t = AG.ratio_global([_r(a=1, b=4), _r(b=6)], numerateur="a", denominateur="b")
-    assert t["taux"] == 0.1 and t["mesurable"] is False and t["raison"] == "NUMERATEUR_INCOMPLET"
+    assert t["taux"] is None and t["mesurable"] is False and t["raison"] == "NUMERATEUR_INCOMPLET"
+    assert t["numerateur"] == 1 and t["denominateur"] == 4
+    assert t["tranches_avec_paire"] == 1 and t["numerateurs_absents"] == 1
 
 
 # ───────────────────────── 3. le trou qui devient un zéro ─────────────────────────
@@ -108,6 +147,32 @@ def test_un_booleen_n_est_pas_un_nombre():
 def test_un_NaN_ou_un_infini_ne_contamine_pas_le_total():
     s = AG.sommer([_r(n=float("nan")), _r(n=float("inf")), _r(n=4)], "n")
     assert s["total"] == 4 and s["tranches_sans_la_cle"] == 2
+
+
+def test_sommer_refuse_chaine_numerique_et_debordement():
+    chaine = AG.sommer([_r(n="4")], "n")
+    assert chaine["total"] == 0 and chaine["complet"] is False
+    assert chaine["tranches_sans_la_cle"] == 1
+
+    debordement = AG.sommer([_r(n=1e308), _r(n=1e308)], "n")
+    assert debordement["total"] is None
+    assert debordement["complet"] is False
+    assert debordement["raison"] == "SOMME_NON_REPRESENTABLE"
+
+
+def test_ratio_global_debordement_et_taux_non_representable_refusent():
+    somme = AG.ratio_global(
+        [_r(n=1e308, d=1), _r(n=1e308, d=1)],
+        numerateur="n", denominateur="d",
+    )
+    assert somme["taux"] is None and somme["mesurable"] is False
+    assert somme["raison"] == "SOMME_NON_REPRESENTABLE"
+
+    taux = AG.ratio_global(
+        [_r(n=1.0, d=1e-320)], numerateur="n", denominateur="d"
+    )
+    assert taux["taux"] is None and taux["mesurable"] is False
+    assert taux["raison"] == "TAUX_NON_REPRESENTABLE"
 
 
 def test_un_TROU_entre_deux_tranches_est_nomme():
@@ -158,17 +223,25 @@ def test_une_tranche_sans_jours_declares_est_comptee_a_part():
     assert j["distincts"] == 1 and j["tranches_sans_jours_declares"] == 2
 
 
+
+def test_une_liste_utc_vide_est_zero_mesure_pas_couverture_absente():
+    j = AG.unir_les_jours([_r(signal_coverage={"utc_days": []})])
+    assert j["distincts"] == 0
+    assert j["tranches_sans_jours_declares"] == 0
+    assert j["tranches_sans_signaux"] == 1
+
+
 # ───────────────────────── l'agrégat complet ─────────────────────────
 
 def test_un_agregat_continu_et_complet_est_exploitable():
-    tranches = [(1, JOUR), (JOUR + 1, 2 * JOUR)]
+    tranches = [_tranche_jour(0), _tranche_jour(1)]
     rapports = [
         _r(status="MORE_DATA", net_pnl_usd=1.5, executables=10, signaux=100,
            signal_coverage={"utc_days": ["2026-11-13"]}),
         _r(status="MORE_DATA", net_pnl_usd=-0.5, executables=20, signaux=300,
            signal_coverage={"utc_days": ["2026-11-14"]}),
     ]
-    a = AG.combiner(rapports, tranches=tranches,
+    a = _combine(rapports, tranches=tranches,
                     additifs=("net_pnl_usd",), ratios=(("executables", "signaux"),))
     assert a["exploitable"] is True and "raison_non_exploitable" not in a
     assert a["verdict"]["status"] == "MORE_DATA"
@@ -180,29 +253,29 @@ def test_un_agregat_continu_et_complet_est_exploitable():
 
 def test_une_tranche_SANS_rapport_rend_l_agregat_non_exploitable():
     """Une tranche non évaluée n'a pas une contribution nulle : elle est inconnue."""
-    a = AG.combiner([_r(status="MORE_DATA")], tranches=[(1, JOUR), (JOUR + 1, 2 * JOUR)])
+    a = _combine([_r(status="MORE_DATA")], tranches=[_tranche_jour(0), _tranche_jour(1)])
     assert a["exploitable"] is False and a["raison_non_exploitable"] == "TRANCHE_SANS_RAPPORT"
     assert a["tranches_sans_rapport"] == 1
 
 
 def test_un_TROU_rend_l_agregat_non_exploitable_meme_si_tout_est_vert():
-    a = AG.combiner(
+    a = _combine(
         [_r(status="PROVEN"), _r(status="PROVEN")],
-        tranches=[(1, JOUR), (2 * JOUR, 3 * JOUR)],
+        tranches=[_tranche_jour(0), _tranche_jour(2)],
     )
     assert a["exploitable"] is False and a["raison_non_exploitable"] == "TROU"
     assert a["verdict"]["status"] == "PROVEN", "le verdict reste lisible, c'est l'agrégat qui ne l'est pas"
 
 
 def test_un_agregat_vide_le_dit_au_lieu_de_rendre_des_zeros():
-    a = AG.combiner([], tranches=[], additifs=("net_pnl_usd",))
+    a = _combine([], tranches=[], additifs=("net_pnl_usd",))
     assert a["exploitable"] is False and a["raison_non_exploitable"] == "AUCUNE_TRANCHE"
     assert a["totaux"]["net_pnl_usd"]["complet"] is False
 
 
 def test_l_agregat_porte_toujours_son_PERIMETRE():
     """Un PnL sommé sans son étendue n'est comparable à rien."""
-    a = AG.combiner([_r(status="MORE_DATA")], tranches=[(1, JOUR)], additifs=("net_pnl_usd",))
+    a = _combine([_r(status="MORE_DATA")], tranches=[_tranche_jour(0)], additifs=("net_pnl_usd",))
     assert a["tranches_demandees"] == 1 and a["couverture"]["etendue_ms"] == JOUR
     assert a["schema"] == AG.SCHEMA
 def test_un_total_est_declare_INCOMPLET_des_qu_une_tranche_n_a_pas_rendu_de_rapport():
@@ -211,9 +284,9 @@ def test_un_total_est_declare_INCOMPLET_des_qu_une_tranche_n_a_pas_rendu_de_rapp
     Défaut trouvé le 18/11 dans ce module même, par le test de la conduite : une tranche levant
     `MemoryError` laissait un total « complet » alors qu'un sixième du corpus manquait.
     """
-    a = AG.combiner(
+    a = _combine(
         [_r(status="MORE_DATA", net_pnl_usd=5.0, n=10, d=100)],
-        tranches=[(1, JOUR), (JOUR + 1, 2 * JOUR)],
+        tranches=[_tranche_jour(0), _tranche_jour(1)],
         additifs=("net_pnl_usd",), ratios=(("n", "d"),),
     )
     total = a["totaux"]["net_pnl_usd"]
@@ -221,14 +294,15 @@ def test_un_total_est_declare_INCOMPLET_des_qu_une_tranche_n_a_pas_rendu_de_rapp
     assert total["complet"] is False and total["raison"] == "TRANCHE_SANS_RAPPORT"
     assert total["tranches_sans_rapport"] == 1
     taux = a["taux"]["n/d"]
-    assert taux["taux"] == 0.1 and taux["mesurable"] is False
+    assert taux["taux"] is None and taux["mesurable"] is False
+    assert taux["numerateur"] == 10 and taux["denominateur"] == 100
     assert taux["raison"] == "TRANCHE_SANS_RAPPORT"
 
 
 def test_sans_tranche_manquante_les_mesures_ne_sont_PAS_touchees():
-    a = AG.combiner(
+    a = _combine(
         [_r(status="MORE_DATA", net_pnl_usd=5.0, n=10, d=100)],
-        tranches=[(1, JOUR)], additifs=("net_pnl_usd",), ratios=(("n", "d"),),
+        tranches=[_tranche_jour(0)], additifs=("net_pnl_usd",), ratios=(("n", "d"),),
     )
     assert a["totaux"]["net_pnl_usd"]["complet"] is True
     assert a["taux"]["n/d"]["mesurable"] is True
@@ -247,7 +321,7 @@ def _six_jours(nombre):
 
 def test_un_agregat_de_TROIS_journees_n_est_pas_exploitable_avec_un_seuil_de_six():
     rapports = _six_jours(3)
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(3)],
+    a = _combine(rapports, tranches=[_tranche_jour(i) for i in range(3)],
                     jours_minimum=6)
     assert a["exploitable"] is False
     assert a["raison_non_exploitable"] == "JOURNEES_INSUFFISANTES"
@@ -257,7 +331,7 @@ def test_un_agregat_de_TROIS_journees_n_est_pas_exploitable_avec_un_seuil_de_six
 
 def test_SIX_journees_distinctes_franchissent_le_seuil():
     rapports = _six_jours(6)
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
+    a = _combine(rapports, tranches=[_tranche_jour(i) for i in range(6)],
                     jours_minimum=6)
     assert a["exploitable"] is True and a["assez_de_jours"] is True
     assert "raison_non_exploitable" not in a
@@ -268,21 +342,25 @@ def test_des_tranches_qui_REPETENT_le_meme_jour_ne_franchissent_pas_le_seuil():
     rapports = [
         _r(status="MORE_DATA", signal_coverage={"utc_days": ["2026-11-13"]}) for _ in range(6)
     ]
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
+    a = _combine(rapports, tranches=[_tranche_heure(i) for i in range(6)],
                     jours_minimum=6)
     assert a["jours"]["distincts"] == 1 and a["exploitable"] is False
     assert a["raison_non_exploitable"] == "JOURNEES_INSUFFISANTES"
 
 
 def test_SANS_seuil_le_comportement_est_INCHANGE():
-    a = AG.combiner(_six_jours(1), tranches=[(1, JOUR)])
+    a = _combine(_six_jours(1), tranches=[_tranche_jour(0)])
     assert a["exploitable"] is True and a["jours_minimum"] is None
     assert a["assez_de_jours"] is True, "aucun seuil demandé : rien à refuser"
 
 
 def test_un_TROU_prime_sur_le_manque_de_journees_dans_la_raison():
     """Deux défauts à la fois : la raison nomme celui qui empêche de lire le total."""
-    a = AG.combiner(_six_jours(2), tranches=[(1, JOUR), (3 * JOUR, 4 * JOUR)], jours_minimum=6)
+    rapports = [
+        _r(status="MORE_DATA", signal_coverage={"utc_days": ["2026-11-13"]}),
+        _r(status="MORE_DATA", signal_coverage={"utc_days": ["2026-11-15"]}),
+    ]
+    a = _combine(rapports, tranches=[_tranche_jour(0), _tranche_jour(2)], jours_minimum=6)
     assert a["exploitable"] is False and a["raison_non_exploitable"] == "TROU"
     assert a["assez_de_jours"] is False, "les deux défauts restent lisibles séparément"
 # ───────── la preuve par juxtaposition : des morceaux non concluants ne concluent pas ─────────
@@ -294,13 +372,14 @@ def test_un_seul_rapport_PARTIEL_rend_la_preuve_IMPOSSIBLE():
            signal_coverage={"utc_days": [f"2026-11-{13 + i:02d}"]})
         for i in range(6)
     ]
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
+    a = _combine(rapports, tranches=[_tranche_jour(i) for i in range(6)],
                     jours_minimum=6)
     assert a["rapports_partiels"] == 6
     assert a["preuve_possible"] is False
     assert a["raison_preuve_impossible"] == "RAPPORTS_PARTIELS"
     # mais les mesures restent publiées : ce sont des mesures, et elles valent
-    assert a["exploitable"] is True and a["verdict"]["status"] == "PROMISING"
+    assert a["exploitable"] is False and a["verdict"]["status"] == "PROMISING"
+    assert a["raison_non_exploitable"] == "RAPPORTS_PARTIELS"
     assert a["essais_totaux"] == 72
 
 
@@ -310,7 +389,7 @@ def test_des_rapports_NON_partiels_laissent_la_preuve_possible():
            signal_coverage={"utc_days": [f"2026-11-{13 + i:02d}"]})
         for i in range(6)
     ]
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
+    a = _combine(rapports, tranches=[_tranche_jour(i) for i in range(6)],
                     jours_minimum=6)
     assert a["rapports_partiels"] == 0 and a["preuve_possible"] is True
     assert "raison_preuve_impossible" not in a
@@ -323,7 +402,7 @@ def test_UN_rapport_partiel_sur_six_suffit_a_refuser_la_preuve():
            signal_coverage={"utc_days": [f"2026-11-{13 + i:02d}"]})
         for i in range(6)
     ]
-    a = AG.combiner(rapports, tranches=[(1 + i * JOUR, (i + 1) * JOUR) for i in range(6)],
+    a = _combine(rapports, tranches=[_tranche_jour(i) for i in range(6)],
                     jours_minimum=6)
     assert a["rapports_partiels"] == 1 and a["preuve_possible"] is False
 
@@ -331,13 +410,124 @@ def test_UN_rapport_partiel_sur_six_suffit_a_refuser_la_preuve():
 def test_les_ESSAIS_sont_totalises_pour_juger_la_multiplicite():
     """Le labo corrige la multiplicité par tranche ; l'ensemble doit pouvoir être jugé aussi."""
     rapports = [_r(status="MORE_DATA", candidates_tested=n) for n in (5, 0, 17)]
-    a = AG.combiner(rapports, tranches=[(1, JOUR), (JOUR + 1, 2 * JOUR), (2 * JOUR + 1, 3 * JOUR)])
+    a = _combine(rapports, tranches=[(1, JOUR), (JOUR + 1, 2 * JOUR), (2 * JOUR + 1, 3 * JOUR)])
     assert a["essais_totaux"] == 22
 
 
 def test_un_candidates_tested_ABSENT_ne_compte_pas_pour_zero():
-    a = AG.combiner([_r(status="MORE_DATA", candidates_tested=4), _r(status="MORE_DATA")],
-                    tranches=[(1, JOUR), (JOUR + 1, 2 * JOUR)])
-    assert a["essais_totaux"] == 4, "le total reste lisible"
+    a = _combine([_r(status="MORE_DATA", candidates_tested=4), _r(status="MORE_DATA")],
+                    tranches=[_tranche_jour(0), _tranche_jour(1)])
+    assert a["essais_totaux"] == 4, "le total observé reste lisible"
     assert a["rapports_partiels"] == 0, "aucun rapport ne s'est déclaré partiel"
+    assert a["preuve_possible"] is False
 
+
+
+def test_438_recu_attendu_absent_ne_peut_pas_rendre_la_preuve_possible():
+    first = _tranche_jour(0)
+    second = _tranche_jour(1)
+    report = _r(
+        status="PROVEN", candidates_tested=0,
+        signal_coverage={"utc_days": ["2026-11-13"]},
+    )
+    result = _combine([report], tranches=[first, second])
+    assert result["preuve_possible"] is False
+    assert "TRANCHE_SANS_RAPPORT" in result["raisons_preuve_impossible"]
+    assert result["tranches_manquantes"] == [list(second)]
+
+
+def test_438_toutes_les_tranches_avec_mesures_sans_couverture_restent_non_prouvables():
+    tranches = [_tranche_jour(0), _tranche_jour(1)]
+    reports = [
+        _r(status="MORE_DATA", candidates_tested=1, net_pnl_usd=0.0),
+        _r(status="MORE_DATA", candidates_tested=1, net_pnl_usd=0.0),
+    ]
+    result = _combine(reports, tranches=tranches, additifs=("net_pnl_usd",))
+    assert result["correspondance_plan_rapports_exacte"] is True
+    assert result["preuve_possible"] is False
+    assert "COUVERTURE_JOURNEES_INCOMPLETE" in result["raisons_preuve_impossible"]
+
+
+def test_439_objet_vide_est_rejete_mais_zero_essais_atteste_est_recu_valide():
+    tranche = _tranche_jour(0)
+    empty = {"tranche": list(tranche)}
+    identity = hashlib.sha256(f"fixture:{tranche}".encode()).hexdigest()
+    result = AG.combiner([empty], tranches=[tranche])
+    assert result["rapports_invalides"] == 1
+    assert result["preuve_possible"] is False
+    prepared, error = AG.preparer_rapport(
+        _r(status="MORE_DATA", candidates_tested=0,
+           signal_coverage={"utc_days": ["2026-11-13"]}),
+        tranche, tranche_data_identity=identity,
+    )
+    assert error is None and prepared is not None
+    assert AG.valider_rapport(prepared, tranche, identite_donnees_attendue=identity) is None
+
+
+def test_440_rapports_en_trop_doublons_et_tranches_etrangeres_ferment_la_porte():
+    first, second = _tranche_jour(0), _tranche_jour(1)
+    outsider = _tranche_jour(3)
+    def receipt(tranche):
+        identity = hashlib.sha256(f"fixture:{tranche}".encode()).hexdigest()
+        prepared, error = AG.preparer_rapport(
+            _r(status="PROVEN", candidates_tested=1,
+               signal_coverage={"utc_days": [datetime.fromtimestamp(tranche[0] / 1000, UTC).date().isoformat()]}),
+            tranche, tranche_data_identity=identity,
+        )
+        assert error is None and prepared is not None
+        return prepared
+    receipts = [receipt(first), receipt(second), receipt(first), receipt(outsider)]
+    result = AG.combiner(receipts, tranches=[first, second])
+    assert result["rapports_dupliques"] == 1
+    assert result["rapports_hors_plan"] == 1
+    assert result["correspondance_plan_rapports_exacte"] is False
+    assert result["exploitable"] is False
+
+
+def test_441_dates_utc_invalides_ou_hors_tranche_sont_refusees():
+    tranche = _tranche_jour(0)
+    identity = hashlib.sha256(f"fixture:{tranche}".encode()).hexdigest()
+    for day in ("2026-02-31", "hier", "2026-11-14"):
+        report = _r(
+            status="PROVEN", candidates_tested=1,
+            signal_coverage={"utc_days": [day]},
+        )
+        prepared, reason = AG.preparer_rapport(
+            report, tranche, tranche_data_identity=identity,
+        )
+        assert prepared is None and reason == "JOURNEES_UTC_INVALIDES"
+
+
+def test_443_alignement_superieur_aux_entrees_ou_booleen_interdit_l_exploitation():
+    tranche = _tranche_jour(0)
+    for aligned in (2, True, -1):
+        result = _combine(
+            [_r(status="MORE_DATA", candidates_tested=1, entries=1,
+                temporally_aligned_add_signals=aligned,
+                signal_coverage={"utc_days": ["2026-11-13"]})],
+            tranches=[tranche],
+            ratios=(("temporally_aligned_add_signals", "entries"),),
+        )
+        assert result["exploitable"] is False
+        expected_reason = (
+            "RAPPORT_INVALIDE" if type(aligned) is bool
+            else "COMPTEURS_ALIGNEMENT_INVALIDES"
+        )
+        assert expected_reason in result["raisons_preuve_impossible"]
+
+
+def test_440_identite_de_donnees_differente_du_plan_est_refusee():
+    tranche = _tranche_jour(0)
+    identity = hashlib.sha256(f"fixture:{tranche}".encode()).hexdigest()
+    receipt, error = AG.preparer_rapport(
+        _r(status="PROVEN", candidates_tested=1,
+           signal_coverage={"utc_days": ["2026-11-13"]}),
+        tranche, tranche_data_identity=identity,
+    )
+    assert error is None and receipt is not None
+    result = AG.combiner(
+        [receipt], tranches=[tranche],
+        identites_tranches={tranche: "0" * 64},
+    )
+    assert result["rapports_invalides"] == 1
+    assert result["exploitable"] is False

@@ -9,6 +9,28 @@ from hl_observer.signals.porte_copy_whitelist import (
 )
 from hl_observer.simulation import vnext_promotion_protocol as protocol
 
+_EVALUATED_AT_MS = 1_600
+
+
+def _coverage_windows(dataset_sha256: str) -> dict[str, dict[str, object]]:
+    bounds = {
+        "validation": (1_100, 1_200),
+        "oos": (1_200, 1_300),
+        "forward": (1_300, 1_400),
+        "placebo": (1_400, 1_500),
+    }
+    return {
+        name: protocol.build_window_coverage_receipt(
+            {"start_ms": start_ms, "end_ms": end_ms},
+            observed_start_ms=start_ms,
+            observed_through_ms=end_ms + 10,
+            execution_buffer_ms=10,
+            dataset_sha256=dataset_sha256,
+        )
+        for name, (start_ms, end_ms) in bounds.items()
+    }
+
+
 _REQUIRED_PROOFS = (
     "costs_complete",
     "liquidability_complete",
@@ -51,12 +73,8 @@ def _preuve_vnext(*, family: str = "copy_vault") -> dict[str, object]:
         "paper_read_only": True,
         "real_execution": False,
         "frozen_at_ms": 1_000,
-        "temporal_windows": {
-            "validation": {"start_ms": 1_100, "end_ms": 1_200},
-            "oos": {"start_ms": 1_200, "end_ms": 1_300},
-            "forward": {"start_ms": 1_300, "end_ms": 1_400},
-            "placebo": {"start_ms": 1_400, "end_ms": 1_500},
-        },
+        "evaluated_at_ms": _EVALUATED_AT_MS,
+        "temporal_windows": _coverage_windows(str(manifest["dataset_sha256"])),
         **{field: True for field in _REQUIRED_PROOFS},
     }
 

@@ -235,6 +235,7 @@ def test_une_consigne_tronquee_ou_une_reponse_coupee_ne_sont_jamais_prises_pour_
     assert ia.demander([{"role": "user", "content": "?"}], SCHEMA, rapport=rapport,
                        ouvrir=_ouvrir_avec_compteurs('{"duree": 1}', prompt_eval_count=900, eval_count=40,
                                                      done_reason="stop")) == {"duree": 1}
+    assert isinstance(rapport.pop("duree_s"), float), "9/12/2026 : chaque appel dit combien de temps il a pris"
     assert rapport == {"jetons_consigne": 900, "jetons_reponse": 40, "fin": "stop", "consigne_tronquee": False,
                        "reponse_coupee": False, "modele_demande": ia.MODELE,
                        "modele_recu": ia.MODELE, "contrat_valide": True}
@@ -260,3 +261,25 @@ def test_echec_du_lancement_ollama_est_un_mode_sans_ia(executable: Path) -> None
     with ia.serveur_a_la_demande(**options) as joignable:
         assert joignable is False
     assert faux.arretes == [], "aucun processus n'a été retourné, rien ne doit être arrêté par nom"
+
+
+def test_un_appel_en_panne_dit_sa_duree_et_sa_panne() -> None:
+    """9/12/2026 : un passage du banc a attendu l'IA plus de 30 min sans qu'aucune trace ne dise quel appel traînait ni
+    pourquoi. Chaque appel, même en panne (délai dépassé), dit sa durée et sa panne."""
+    def ouvrir(_requete, timeout):
+        raise TimeoutError("délai")
+
+    rapport: dict = {}
+    assert ia.demander([{"role": "user", "content": "?"}], SCHEMA, ouvrir=ouvrir, rapport=rapport) is None
+    assert isinstance(rapport["duree_s"], float) and rapport["panne"] == "TimeoutError" and rapport["contrat_valide"] is False
+
+
+def test_la_reponse_est_bornee_par_ce_qui_reste_du_contexte() -> None:
+    """9/12/2026 : sans plafond de sortie, une réflexion qui tourne en rond ne s'arrête qu'au délai (900 s par appel,
+    un passage du banc a attendu plus de 30 min) — et la réponse, coupée, est de toute façon refusée. Le plafond est ce
+    qui reste du contexte une fois la consigne posée (estimée large : 1 jeton pour 4 caractères au plus)."""
+    vus: list = []
+    consigne = "x" * 4000
+    ia.demander([{"role": "user", "content": consigne}], SCHEMA, ouvrir=_ouvrir_qui_rend('{"duree": 1}', vus), contexte=8192)
+    plafond = vus[0][1]["options"]["num_predict"]
+    assert 0 < plafond <= 8192 - 4000 // 4 and plafond >= 256

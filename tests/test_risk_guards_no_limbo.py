@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from hl_observer.audit.cablage import auditer_les_modules
+from hl_observer.audit.cablage import auditer_les_modules, collecter_lanceurs_cablage
 from hl_observer.risk.tombstones import (
     BRANCHES,
     PAQUETS_JUGES,
@@ -186,9 +186,7 @@ def verdict():
     # Les workflows GitHub sont eux aussi des lanceurs : plusieurs gardes ``python -m``
     # n'existent volontairement qu'en CI. Les omettre les classait comme modules morts alors
     # qu'ils sont executes a chaque push.
-    lanceurs = _sources(("*.cmd", "*.ps1", "*.sh", "tools/**/*.ps1", "tools/**/*.cmd",
-                         "outils de test/**/*.cmd", "outils de test/**/*.ps1",
-                         ".github/workflows/**/*.yml", ".github/workflows/**/*.yaml"))
+    lanceurs = collecter_lanceurs_cablage(RACINE)
     # #597 : et SANS les outils, il declare morte TOUTE la recherche (`scenario_search` compris).
     outils = _sources(("tools/**/*.py",))
     v = auditer_les_modules(fichiers, lanceurs=lanceurs, outils=outils)

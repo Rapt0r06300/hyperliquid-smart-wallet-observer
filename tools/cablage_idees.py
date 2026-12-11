@@ -19,6 +19,7 @@ Points de câblage :
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -115,45 +116,91 @@ def controler_verite(rundir, *, par_candidat=None, verdicts=None) -> dict:
       1. le ledger du portefeuille strict est-il lisible (IDEA-36) ?
       2. la chaîne événement→PnL→dashboard se recoupe-t-elle par candidat (IDEA-11) ?
       3. un verdict de promotion s'appuie-t-il sur des données SYNTHÉTIQUES (IDEA-80) ?
-    Rend `promotion_autorisee` : False dès qu'un des trois échoue, avec la raison."""
-    res = {"ledger": None, "truth": None, "synthetique": [], "promotion_autorisee": True,
-           "raisons": []}
-    rundir = Path(rundir)
+    Rend `promotion_autorisee` uniquement si les contrôles requis ont été exécutés et réussis. Produit un
+    reçu lié au chemin du run et à l'ensemble des résultats contrôlés ; `verdicts=None` est incomplet."""
+    rundir = Path(rundir).resolve()
+    res = {
+        "run_id": rundir.name,
+        "run_path": str(rundir),
+        "ledger": None,
+        "truth": None,
+        "synthetique": [],
+        "verdicts_checked": [],
+        "checks": {"ledger_scan": False, "candidate_truth": None, "synthetic_guard": False},
+        "promotion_autorisee": False,
+        "raisons": [],
+    }
     try:
         import pnl_verite as PV
         led = PV.scanner_ledger(rundir / "global_portfolio" / "ledger.jsonl")
-        res["ledger"] = {k: led[k] for k in ("statut", "n_erreurs", "promotion_autorisee")}
-        if not led["promotion_autorisee"]:
-            res["promotion_autorisee"] = False
+        if not isinstance(led, dict) or not isinstance(led.get("promotion_autorisee"), bool):
+            raise ValueError("LEDGER_SCAN_INCOMPLETE")
+        res["checks"]["ledger_scan"] = True
+        res["ledger"] = {"statut": led.get("statut"), "n_erreurs": int(led.get("n_erreurs", 0)),
+                          "promotion_autorisee": led["promotion_autorisee"]}
+        if not led["promotion_autorisee"] or res["ledger"]["n_erreurs"]:
             res["raisons"].append("LEDGER_CORROMPU")
             journaliser_incident(rundir, "LEDGER_MISMATCH",
-                                 detail="%d ligne(s) invalide(s)" % led["n_erreurs"])
-    except Exception:  # noqa: BLE001
-        pass
-    if par_candidat:
+                                 detail="%d ligne(s) invalide(s)" % res["ledger"]["n_erreurs"])
+    except Exception as exc:  # noqa: BLE001
+        res["raisons"].append("LEDGER_SCAN_UNAVAILABLE:%s" % type(exc).__name__)
+    if par_candidat is not None:
         try:
             import ledger_verite as LV
             t = LV.TruthReconciler().verifier_tous(par_candidat)
+            if not isinstance(t, dict) or not isinstance(t.get("promotion_globale_autorisee"), bool):
+                raise ValueError("CANDIDATE_TRUTH_INCOMPLETE")
+            res["checks"]["candidate_truth"] = True
             res["truth"] = {"n_quarantaine": t["n_quarantaine"], "quarantaine": t["quarantaine"]}
             if not t["promotion_globale_autorisee"]:
-                res["promotion_autorisee"] = False
                 res["raisons"].append("PNL_UNTRUSTED")
                 journaliser_incident(rundir, "PNL_UNTRUSTED",
                                      detail="candidats en quarantaine: %s" % ",".join(t["quarantaine"][:5]))
-        except Exception:  # noqa: BLE001
-            pass
-    try:
-        import garde_fous_recherche as GF
-        for v in (verdicts or []):
-            r = GF.verrou_synthetique(v)
-            if r["violation"]:
-                res["synthetique"].append({"trial_id": v.get("trial_id"),
-                                           "verdict_corrige": r["verdict_corrige"]})
-        if res["synthetique"]:
-            res["promotion_autorisee"] = False
-            res["raisons"].append("PROMOTION_SUR_DONNEE_SYNTHETIQUE")
-    except Exception:  # noqa: BLE001
-        pass
+        except Exception as exc:  # noqa: BLE001
+            res["checks"]["candidate_truth"] = False
+            res["raisons"].append("CANDIDATE_TRUTH_UNAVAILABLE:%s" % type(exc).__name__)
+    if verdicts is None:
+        res["raisons"].append("PROMOTION_VERDICTS_MISSING")
+    elif not isinstance(verdicts, (list, tuple)):
+        res["raisons"].append("PROMOTION_VERDICTS_INVALID")
+    else:
+        res["verdicts_checked"] = [
+            {key: v.get(key) for key in ("trial_id", "candidate_id", "campaign", "verdict", "data_origin")
+             if key in v}
+            for v in verdicts if isinstance(v, dict)
+        ]
+        if len(res["verdicts_checked"]) != len(verdicts):
+            res["raisons"].append("PROMOTION_VERDICT_ROW_INVALID")
+        else:
+            try:
+                import garde_fous_recherche as GF
+                for v in verdicts:
+                    r = GF.verrou_synthetique(v)
+                    if not isinstance(r, dict) or not isinstance(r.get("violation"), bool):
+                        raise ValueError("SYNTHETIC_GUARD_INCOMPLETE")
+                    if r["violation"]:
+                        res["synthetique"].append({"trial_id": v.get("trial_id"),
+                                                   "verdict_corrige": r.get("verdict_corrige")})
+                res["checks"]["synthetic_guard"] = True
+                if res["synthetique"]:
+                    res["raisons"].append("PROMOTION_SUR_DONNEE_SYNTHETIQUE")
+            except Exception as exc:  # noqa: BLE001
+                res["raisons"].append("SYNTHETIC_GUARD_UNAVAILABLE:%s" % type(exc).__name__)
+
+    res["promotion_autorisee"] = (
+        res["checks"]["ledger_scan"] is True
+        and res["checks"]["synthetic_guard"] is True
+        and (res["checks"]["candidate_truth"] is not False)
+        and not res["raisons"]
+    )
+    payload = json.dumps(res, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+    res["receipt"] = {
+        "schema": "alina.truth-check.v1",
+        "status": "PROVEN" if res["promotion_autorisee"] else "BLOCKED",
+        "run_id": rundir.name,
+        "run_path": str(rundir),
+        "evidence_sha256": hashlib.sha256(payload).hexdigest(),
+    }
     return res
 
 

@@ -25,6 +25,7 @@ from hl_observer.risk.gates import RiskContext
 from hl_observer.risk.risk_engine import RiskEngine
 from hl_observer.signals.leader_delta import LeaderDelta
 from hl_observer.simulation.paper_ledger import PaperLedger
+from hl_observer.simulation.paper_event import PaperEventType
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +82,9 @@ class PaperTrade:
     fill_ratio: float = 0.0
     cost_status: str = "NOT_APPLICABLE"
     execution_snapshot_id: str | None = None
+    requested_action: str | None = None
+    execution_status: str | None = None
+    remaining_quantity: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +125,10 @@ class PaperEngine:
         self.cash_usdt = float(self.config.starting_cash_usdt)
         self.realized_pnl_usdt = 0.0
         self._positions: dict[str, PaperPosition] = {}
-        self._high_water_equity = self.cash_usdt
         self.ledger = ledger or PaperLedger(starting_balance_usdc=self.cash_usdt)
+        self._high_water_equity = float(
+            self.ledger.high_water_equity_usdc or self.cash_usdt
+        )
         self.liquidity_ledger = liquidity_ledger or LiquidityConsumptionLedger()
 
     @property
@@ -144,37 +150,158 @@ class PaperEngine:
         rejected instead of silently changing economic history.
         """
 
-        existing = self._positions.get(position.position_id)
-        if existing is not None:
-            if existing != position:
-                raise ValueError("paper position restore identity conflict")
-            return
+        if not isinstance(position, PaperPosition):
+            raise ValueError("RESTORE_POSITION_SCHEMA_INVALID")
         if (
             not _finite_positive_or_false(position.quantity)
             or not _finite_positive_or_false(position.entry_price)
             or not _finite_positive_or_false(position.notional_usdt)
             or position.side not in {"LONG", "SHORT"}
+            or not str(position.position_id).strip()
+            or not str(position.coin).strip()
+            or not str(position.leader_wallet).strip()
+            or not str(position.source_delta_id).strip()
         ):
-            raise ValueError("invalid paper position restore payload")
-        self._positions[position.position_id] = position
-        self.ledger.open_position(
-            coin=position.coin,
-            side=position.side,
-            notional_usdc=position.notional_usdt,
-            quantity=position.quantity,
-            fill_price=position.entry_price,
-            timestamp_ms=position.opened_at_ms,
-            fee_bps=0.0,
-            leverage_effective=max(1.0, position.leverage_effective),
-            leg_notional_usd=position.leg_notional_usdt or (position.notional_usdt,),
-            leg_direction=((1 if position.side == "LONG" else -1),),
-            position_id=position.position_id,
-            refs={
-                "restore": "RECORDED_PAPER_POSITION",
-                "no_new_fill": True,
-                **dict(refs or {}),
-            },
+            raise ValueError("RESTORE_POSITION_PAYLOAD_INVALID")
+        try:
+            opened_at_ms = _require_timestamp_ms(position.opened_at_ms)
+            quantity = float(position.quantity)
+            entry_price = float(position.entry_price)
+            declared_notional = float(position.notional_usdt)
+            declared_leverage = float(position.leverage_effective)
+            configured_leverage = float(self.config.leverage)
+            declared_margin = float(position.margin_locked_usdt)
+            derived_notional = quantity * entry_price
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("RESTORE_POSITION_NUMERIC_INVALID") from exc
+        if not all(
+            math.isfinite(value)
+            for value in (
+                quantity,
+                entry_price,
+                declared_notional,
+                declared_leverage,
+                configured_leverage,
+                declared_margin,
+                derived_notional,
+            )
+        ):
+            raise ValueError("RESTORE_POSITION_NUMERIC_INVALID")
+        if not _close_enough(derived_notional, declared_notional):
+            raise ValueError("FILL_NOTIONAL_MISMATCH")
+        if configured_leverage < 1.0 or declared_leverage < 1.0:
+            raise ValueError("RESTORE_LEVERAGE_INVALID")
+        if not _close_enough(declared_leverage, configured_leverage):
+            raise ValueError("RESTORE_LEVERAGE_SESSION_MISMATCH")
+        expected_margin = derived_notional / configured_leverage
+        if declared_margin < 0.0:
+            raise ValueError("RESTORE_MARGIN_INVALID")
+        if declared_margin > 0.0 and not _close_enough(
+            declared_margin, expected_margin
+        ):
+            raise ValueError("RESTORE_MARGIN_MISMATCH")
+        try:
+            declared_legs = tuple(float(value) for value in position.leg_notional_usdt)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("RESTORE_LEG_NOTIONAL_INVALID") from exc
+        if declared_legs:
+            if (
+                len(declared_legs) != 1
+                or not all(_finite_positive_or_false(value) for value in declared_legs)
+                or not _close_enough(math.fsum(declared_legs), derived_notional)
+            ):
+                raise ValueError("RESTORE_LEG_NOTIONAL_MISMATCH")
+        else:
+            declared_legs = (derived_notional,)
+
+        normalized = replace(
+            position,
+            opened_at_ms=opened_at_ms,
+            quantity=quantity,
+            entry_price=entry_price,
+            notional_usdt=derived_notional,
+            margin_locked_usdt=expected_margin,
+            leverage_effective=configured_leverage,
+            leg_notional_usdt=declared_legs,
         )
+        max_position_margin = float(self.config.max_position_usdt)
+        max_open_positions = int(self.config.max_open_positions)
+        if (
+            not math.isfinite(max_position_margin)
+            or max_position_margin < 0.0
+            or expected_margin > max_position_margin + 1e-8
+        ):
+            raise ValueError("RESTORE_POSITION_MARGIN_CAP")
+        if max_open_positions <= 0:
+            raise ValueError("RESTORE_OPEN_POSITION_COUNT_CAP")
+        ledger_total_margin = 0.0
+        for ledger_row in self.ledger.positions.values():
+            try:
+                ledger_leverage = float(ledger_row.leverage_effective)
+                ledger_notional = float(ledger_row.notional_usdc)
+                ledger_margin = ledger_notional / ledger_leverage
+            except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+                raise ValueError("RESTORE_LEDGER_CAPITAL_STATE_INVALID") from exc
+            if (
+                not math.isfinite(ledger_margin)
+                or not _close_enough(ledger_leverage, configured_leverage)
+                or ledger_margin > max_position_margin + 1e-8
+            ):
+                raise ValueError("RESTORE_LEDGER_SESSION_CAP_MISMATCH")
+            ledger_total_margin += ledger_margin
+        ledger_position_exists = normalized.position_id in self.ledger.positions
+        portfolio_margin = ledger_total_margin + (
+            0.0 if ledger_position_exists else expected_margin
+        )
+        portfolio_count = len(self.ledger.positions) + (
+            0 if ledger_position_exists else 1
+        )
+        if portfolio_count > max_open_positions:
+            raise ValueError("RESTORE_OPEN_POSITION_COUNT_CAP")
+        if portfolio_margin > self._margin_cap_usdt() + 1e-8:
+            raise ValueError("RESTORE_TOTAL_MARGIN_CAP")
+        existing_engine = self._positions.get(normalized.position_id)
+        if existing_engine is not None and existing_engine != normalized:
+            raise ValueError("paper position restore identity conflict")
+        ledger_position = self.ledger.positions.get(normalized.position_id)
+        if ledger_position is not None:
+            if not _ledger_position_matches(normalized, ledger_position):
+                raise ValueError("RESTORE_LEDGER_POSITION_CONFLICT")
+            if existing_engine is not None:
+                return
+        else:
+            if existing_engine is not None:
+                raise ValueError("RESTORE_LEDGER_POSITION_MISSING")
+            event = self.ledger.open_position(
+                coin=normalized.coin,
+                side=normalized.side,
+                notional_usdc=normalized.notional_usdt,
+                quantity=normalized.quantity,
+                fill_price=normalized.entry_price,
+                timestamp_ms=normalized.opened_at_ms,
+                fee_bps=0.0,
+                leverage_effective=normalized.leverage_effective,
+                leg_notional_usd=normalized.leg_notional_usdt,
+                leg_direction=((1 if normalized.side == "LONG" else -1),),
+                position_id=normalized.position_id,
+                is_restore=True,
+                refs={
+                    **dict(refs or {}),
+                    "restore": "RECORDED_PAPER_POSITION",
+                    "no_new_fill": True,
+                },
+            )
+            if event.event_type not in {
+                PaperEventType.POSITION_OPENED,
+                PaperEventType.POSITION_INCREASED,
+            }:
+                raise ValueError(event.reason or "RESTORE_LEDGER_REJECTED")
+            ledger_position = self.ledger.positions.get(normalized.position_id)
+            if ledger_position is None or not _ledger_position_matches(
+                normalized, ledger_position
+            ):
+                raise ValueError("RESTORE_LEDGER_STATE_MISMATCH")
+        self._positions[normalized.position_id] = normalized
 
     def apply_delta(
         self,
@@ -388,6 +515,62 @@ class PaperEngine:
                 decision_context=context,
             )
 
+        if self.ledger.positions:
+            try:
+                self.mark_to_market(
+                    _clean_marks_for_ledger(marks or {delta.coin: market_price}),
+                    timestamp_ms=observed_at_ms,
+                )
+            except ValueError as exc:
+                reason = str(exc) or "CURRENT_MARK_INVALID"
+                refusal_context = {
+                    **context,
+                    "entry_valuation_refusal": reason,
+                }
+                refused_trade = self._no_trade(
+                    delta,
+                    [reason],
+                    timestamp_ms=observed_at_ms,
+                    decision_context=refusal_context,
+                )
+                return self._result(
+                    False,
+                    risk_decision,
+                    refused_trade,
+                    None,
+                    marks or {delta.coin: market_price},
+                    [reason],
+                    timestamp_ms=observed_at_ms,
+                    decision_context=refusal_context,
+                    update_mark=False,
+                )
+            if not self.ledger.current_mark_evidence_complete:
+                reason = "CURRENT_MARK_REQUIRED_BEFORE_OPEN"
+                refusal_context = {
+                    **context,
+                    "entry_valuation_refusal": reason,
+                    "missing_mark_position_ids": list(
+                        self.ledger.last_missing_mark_position_ids
+                    ),
+                }
+                refused_trade = self._no_trade(
+                    delta,
+                    [reason],
+                    timestamp_ms=observed_at_ms,
+                    decision_context=refusal_context,
+                )
+                return self._result(
+                    False,
+                    risk_decision,
+                    refused_trade,
+                    None,
+                    marks or {delta.coin: market_price},
+                    [reason],
+                    timestamp_ms=observed_at_ms,
+                    decision_context=refusal_context,
+                    update_mark=False,
+                )
+
         # margin (capital deployed) is capped; the position controls margin*leverage of notional.
         # margin_scale (<=1.0) permet un sizing proportionnel (consensus whale)
         # sans jamais dépasser le cap de position ni l'exposition restante.
@@ -533,8 +716,7 @@ class PaperEngine:
                 leg_notional_usdt=(economic_filled_notional,),
             )
             trade_action = "OPEN"
-        self._positions[position_id] = position
-        self.ledger.open_position(
+        ledger_event = self.ledger.open_position(
             coin=delta.coin,
             side=side,
             notional_usdc=economic_filled_notional,
@@ -553,6 +735,41 @@ class PaperEngine:
                 decision_context=context,
             ),
         )
+        if ledger_event.event_type not in {
+            PaperEventType.POSITION_OPENED,
+            PaperEventType.POSITION_INCREASED,
+        }:
+            ledger_reasons = [
+                ledger_event.reason or "PAPER_LEDGER_ENTRY_REJECTED"
+            ]
+            refusal_context = {
+                **context,
+                "ledger_entry_event_id": ledger_event.event_id,
+                "ledger_entry_refusal": ledger_reasons[0],
+            }
+            refused_trade = self._no_trade(
+                delta,
+                ledger_reasons,
+                timestamp_ms=observed_at_ms,
+                decision_context=refusal_context,
+            )
+            return self._result(
+                False,
+                risk_decision,
+                refused_trade,
+                existing,
+                marks or {delta.coin: market_price},
+                ledger_reasons,
+                timestamp_ms=observed_at_ms,
+                decision_context=refusal_context,
+                update_mark=False,
+            )
+        ledger_position = self.ledger.positions.get(position_id)
+        if ledger_position is None or not _ledger_position_matches(
+            position, ledger_position
+        ):
+            raise RuntimeError("PAPER_ENGINE_LEDGER_ENTRY_STATE_MISMATCH")
+        self._positions[position_id] = position
         trade = PaperTrade(
             trade_id=_id("papertrade", position_id, trade_action, observed_at_ms),
             action=trade_action,
@@ -591,19 +808,16 @@ class PaperEngine:
     ) -> tuple[float, float, float]:
         timestamp_ms = _require_timestamp_ms(timestamp_ms)
         clean_marks = _clean_marks_for_ledger(marks)
-        unrealized = sum(
-            _position_unrealized(
-                position,
-                clean_marks.get(position.coin, position.entry_price),
-            )
-            for position in self._positions.values()
-        )
-        equity = self.cash_usdt + self.realized_pnl_usdt + unrealized
-        self._high_water_equity = max(self._high_water_equity, equity)
-        drawdown = max(0.0, self._high_water_equity - equity)
-        self.ledger.mark_to_market(
+        event = self.ledger.mark_to_market(
             clean_marks, timestamp_ms=timestamp_ms, liquidatable_marks=liquidatable_marks
         )
+        if event.event_type != PaperEventType.EQUITY_UPDATED:
+            raise ValueError(event.reason or "PAPER_MARK_REJECTED")
+        snapshot = self.ledger.snapshot()
+        equity = float(snapshot["equity_usdc"])
+        unrealized = float(snapshot["unrealized_pnl_usdc"])
+        drawdown = float(snapshot["drawdown_usdc"])
+        self._high_water_equity = max(self._high_water_equity, equity)
         return round(equity, 8), round(unrealized, 8), round(drawdown, 8)
 
     def mark_to_market_depuis_bbo(
@@ -655,7 +869,73 @@ class PaperEngine:
                 decision_context=decision_context,
             )
 
-        close_fraction = 1.0 if delta.action in {LifecycleAction.CLOSE_LONG, LifecycleAction.CLOSE_SHORT} else _reduce_fraction(position, delta)
+        if observed_at_ms < position.opened_at_ms:
+            reason = "EXIT_BEFORE_POSITION_OPEN"
+            no_trade = self._no_trade(
+                delta,
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+            )
+            return self._result(
+                False,
+                risk_decision,
+                no_trade,
+                position,
+                marks or {delta.coin: market_price},
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+                update_mark=False,
+            )
+
+        is_explicit_close = delta.action in {
+            LifecycleAction.CLOSE_LONG,
+            LifecycleAction.CLOSE_SHORT,
+        }
+        close_fraction = 1.0 if is_explicit_close else _reduce_fraction(position, delta)
+        if close_fraction is None:
+            reason = "REDUCE_DELTA_CONTRADICTORY"
+            no_trade = self._no_trade(
+                delta,
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+            )
+            return self._result(
+                False,
+                risk_decision,
+                no_trade,
+                position,
+                marks or {delta.coin: market_price},
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+                update_mark=False,
+            )
+
+        ledger_position = self.ledger.positions.get(position.position_id)
+        if ledger_position is None or not _ledger_position_matches(
+            position, ledger_position
+        ):
+            reason = "PAPER_ENGINE_LEDGER_POSITION_MISMATCH"
+            no_trade = self._no_trade(
+                delta,
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+            )
+            return self._result(
+                False,
+                risk_decision,
+                no_trade,
+                position,
+                marks or {delta.coin: market_price},
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+                update_mark=False,
+            )
         requested_close_quantity = position.quantity * close_fraction
         exit_side = "SELL" if position.side == "LONG" else "BUY"
         try:
@@ -808,25 +1088,8 @@ class PaperEngine:
         # creates unexplained negative PnL spikes. Keep costs in the trade
         # evidence, but let the all-in fill prices drive accounting.
         realized = gross
-        self.realized_pnl_usdt += realized
         remaining_quantity = position.quantity - close_quantity
-        if remaining_quantity <= 1e-12:
-            del self._positions[position.position_id]
-        else:
-            self._positions[position.position_id] = replace(
-                position,
-                quantity=remaining_quantity,
-                notional_usdt=remaining_quantity * position.entry_price,
-                margin_locked_usdt=(
-                    remaining_quantity
-                    * position.entry_price
-                    / max(1.0, position.leverage_effective)
-                ),
-                leg_notional_usdt=(
-                    remaining_quantity * position.entry_price,
-                ),
-            )
-        self.ledger.reduce_or_close(
+        ledger_event = self.ledger.reduce_or_close(
             coin=position.coin,
             side=position.side,
             quantity=close_quantity,
@@ -834,6 +1097,12 @@ class PaperEngine:
             timestamp_ms=observed_at_ms,
             fee_bps=0.0,
             position_id=position.position_id,
+            indicative_mark_price=(
+                float(marks[position.coin])
+                if marks is not None
+                and _finite_positive_or_false(marks.get(position.coin))
+                else float(market_price)
+            ),
             reason="leader_exit" if remaining_quantity <= 1e-12 else "leader_reduce",
             refs=_ledger_refs(
                 delta,
@@ -842,9 +1111,61 @@ class PaperEngine:
                 decision_context=decision_context,
             ),
         )
+        if ledger_event.event_type not in {
+            PaperEventType.POSITION_REDUCED,
+            PaperEventType.POSITION_CLOSED,
+        }:
+            reason = ledger_event.reason or "PAPER_LEDGER_EXIT_REJECTED"
+            no_trade = self._no_trade(
+                delta,
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+            )
+            return self._result(
+                False,
+                risk_decision,
+                no_trade,
+                position,
+                marks or {delta.coin: market_price},
+                [reason],
+                timestamp_ms=observed_at_ms,
+                decision_context=decision_context,
+                update_mark=False,
+            )
+        self.realized_pnl_usdt += realized
+        if remaining_quantity <= 1e-12:
+            del self._positions[position.position_id]
+            remaining_quantity = 0.0
+        else:
+            self._positions[position.position_id] = replace(
+                position,
+                quantity=remaining_quantity,
+                notional_usdt=remaining_quantity * position.entry_price,
+                margin_locked_usdt=(
+                    remaining_quantity
+                    * position.entry_price
+                    / position.leverage_effective
+                ),
+                leg_notional_usdt=(
+                    remaining_quantity * position.entry_price,
+                ),
+            )
+        requested_action = "CLOSE" if is_explicit_close else "REDUCE"
+        executed_action = "CLOSE" if remaining_quantity == 0.0 else "REDUCE"
+        execution_status = (
+            "FILLED"
+            if close_quantity + 1e-12 >= requested_close_quantity
+            else "PARTIAL"
+        )
+        exit_reasons = (
+            ("PARTIAL_CLOSE_REMAINS_OPEN",)
+            if is_explicit_close and remaining_quantity > 0.0
+            else ()
+        )
         trade = PaperTrade(
             trade_id=_id("papertrade", position.position_id, "EXIT", observed_at_ms),
-            action="CLOSE" if close_fraction >= 0.999 else "REDUCE",
+            action=executed_action,
             coin=position.coin,
             side=position.side,
             quantity=close_quantity,
@@ -859,6 +1180,10 @@ class PaperEngine:
             fill_ratio=exit_exec.fill_ratio,
             cost_status=exit_exec.cost_status,
             execution_snapshot_id=exit_exec.execution_snapshot_id,
+            requested_action=requested_action,
+            execution_status=execution_status,
+            remaining_quantity=remaining_quantity,
+            reason_codes=exit_reasons,
         )
         return self._result(
             True,
@@ -866,9 +1191,10 @@ class PaperEngine:
             trade,
             self._positions.get(position.position_id),
             marks or {delta.coin: market_price},
-            (),
+            exit_reasons,
             timestamp_ms=observed_at_ms,
             decision_context=decision_context,
+            update_mark=False,
         )
 
     def _find_entry_position(self, delta: LeaderDelta, side: str) -> PaperPosition | None:
@@ -984,11 +1310,18 @@ class PaperEngine:
         *,
         timestamp_ms: int,
         decision_context: dict[str, object] | None = None,
+        update_mark: bool = True,
     ) -> PaperDecisionResult:
         timestamp_ms = _require_timestamp_ms(timestamp_ms)
-        equity, unrealized, drawdown = self.mark_to_market(
-            marks, timestamp_ms=timestamp_ms
-        )
+        if update_mark:
+            # A no-position diagnostic may outlive the last input quote. Do not
+            # fabricate a valuation timestamp when there is no exposure to mark.
+            if self.ledger.positions:
+                self.mark_to_market(marks, timestamp_ms=timestamp_ms)
+        ledger_snapshot = self.ledger.snapshot()
+        equity = float(ledger_snapshot["equity_usdc"])
+        unrealized = float(ledger_snapshot["unrealized_pnl_usdc"])
+        drawdown = float(ledger_snapshot["drawdown_usdc"])
         payload = (
             accepted,
             getattr(risk_decision.decision, "value", str(risk_decision.decision)),
@@ -1011,7 +1344,7 @@ class PaperEngine:
             drawdown_usdt=drawdown,
             reason_codes=tuple(dict.fromkeys(reasons)),
             evidence_hash=_id("pevidence", *payload),
-            ledger_snapshot=self.ledger.snapshot(),
+            ledger_snapshot=ledger_snapshot,
             decision_context=dict(decision_context or {}),
         )
 
@@ -1218,12 +1551,65 @@ def _optional_round(value: float | None) -> float | None:
     return round(float(value), 8)
 
 
-def _reduce_fraction(position: PaperPosition, delta: LeaderDelta) -> float:
+def _close_enough(left: float, right: float) -> bool:
+    return math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-8)
+
+
+def _ledger_position_matches(position: PaperPosition, ledger_position: object) -> bool:
+    try:
+        ledger_legs = tuple(
+            float(value)
+            for value in (
+                getattr(ledger_position, "leg_notional_usd")
+                or (getattr(ledger_position, "notional_usdc"),)
+            )
+        )
+        ledger_directions = tuple(
+            int(value)
+            for value in (
+                getattr(ledger_position, "leg_direction")
+                or ((1 if position.side == "LONG" else -1),)
+            )
+        )
+        return (
+            str(getattr(ledger_position, "position_id")) == position.position_id
+            and str(getattr(ledger_position, "coin")) == position.coin
+            and str(getattr(ledger_position, "side")).upper() == position.side
+            and _close_enough(float(getattr(ledger_position, "quantity")), position.quantity)
+            and _close_enough(
+                float(getattr(ledger_position, "average_entry_price")),
+                position.entry_price,
+            )
+            and int(getattr(ledger_position, "opened_at_ms")) == position.opened_at_ms
+            and _close_enough(
+                float(getattr(ledger_position, "leverage_effective")),
+                position.leverage_effective,
+            )
+            and len(ledger_legs) == len(position.leg_notional_usdt)
+            and all(
+                _close_enough(actual, expected)
+                for actual, expected in zip(
+                    ledger_legs, position.leg_notional_usdt, strict=True
+                )
+            )
+            and ledger_directions == ((1 if position.side == "LONG" else -1),)
+        )
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return False
+
+
+def _reduce_fraction(position: PaperPosition, delta: LeaderDelta) -> float | None:
+    if not math.isfinite(delta.previous_size) or not math.isfinite(delta.current_size):
+        return None
+    expected_sign = 1.0 if position.side == "LONG" else -1.0
+    if delta.previous_size * expected_sign <= 0.0 or delta.current_size * expected_sign <= 0.0:
+        return None
     previous_abs = abs(delta.previous_size)
     current_abs = abs(delta.current_size)
-    if previous_abs <= 0 or current_abs >= previous_abs:
-        return 1.0
-    return max(0.0, min(1.0, (previous_abs - current_abs) / previous_abs))
+    if previous_abs <= 0.0 or current_abs <= 0.0 or current_abs >= previous_abs:
+        return None
+    fraction = (previous_abs - current_abs) / previous_abs
+    return fraction if 0.0 < fraction < 1.0 else None
 
 
 def _id(prefix: str, *parts: object) -> str:

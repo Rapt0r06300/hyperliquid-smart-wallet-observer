@@ -11,17 +11,27 @@ order, no fabricated data. Missing required inputs -> INSUFFICIENT_DATA (never g
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from hl_observer.signals.lifecycle_gate import lifecycle_no_trade_code
 from hl_observer.signals.no_trade_taxonomy import NoTradeReason, reason
 
 
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 @dataclass(frozen=True, slots=True)
 class CopyInputs:
-    # Keep legacy pure-evaluator defaults for callers that intentionally exercise
-    # later gates. Production routes pass explicit observed evidence (including
-    # None when unavailable), so this does not make the runtime evidence gate lax.
+    # Optional evidence is preserved as optional in the contract; the decision gate
+    # blocks when market quality has not actually been measured.
     source_usable: bool | None = True
     lifecycle_action: str | None = None      # PositionAction value, optional
     has_known_position: bool = True
@@ -91,13 +101,27 @@ def evaluate_copy_candidate(inp: CopyInputs) -> CopyDecision:
         return block("SIGNAL_TOO_OLD")
     passed.append("freshness")
 
-    # 6) liquidity
-    if inp.liquidity_score is not None and inp.liquidity_score < inp.min_liquidity_score:
+    # 6) liquidity: an absent or malformed score is not a successful check.
+    liquidity = _finite_number(inp.liquidity_score)
+    if liquidity is None:
+        missing = "liquidity_score" if inp.liquidity_score is None else "valid_liquidity_score"
+        return block("INSUFFICIENT_DATA", missing_data=(missing,))
+    min_liquidity = _finite_number(inp.min_liquidity_score)
+    if min_liquidity is None or not 0.0 <= min_liquidity <= 1.0 or not 0.0 <= liquidity <= 1.0:
+        return block("INSUFFICIENT_DATA", missing_data=("liquidity_score_in_[0,1]",))
+    if liquidity < min_liquidity:
         return block("LIQUIDITY_TOO_LOW")
     passed.append("liquidity")
 
-    # 7) spread
-    if inp.spread_bps is not None and inp.spread_bps > inp.max_spread_bps:
+    # 7) spread: never call an unobserved quote acceptable.
+    spread = _finite_number(inp.spread_bps)
+    if spread is None:
+        missing = "spread_bps" if inp.spread_bps is None else "valid_spread_bps"
+        return block("INSUFFICIENT_DATA", missing_data=(missing,))
+    max_spread = _finite_number(inp.max_spread_bps)
+    if max_spread is None or max_spread < 0.0 or spread < 0.0:
+        return block("INSUFFICIENT_DATA", missing_data=("nonnegative_finite_spread_bps",))
+    if spread > max_spread:
         return block("SPREAD_TOO_WIDE")
     passed.append("spread")
 

@@ -88,25 +88,95 @@ except ImportError:            # pragma: no cover - le labo doit etre importable
     JOURS_MINIMUM = 6
 
 
-def densite_par_pas(ruban: Path, *, pas_ms: int = PAS_MS) -> dict[int, int]:
-    """Combien de fills dans chaque pas de temps, lu EN FLUX (32 s pour 7,12 Go).
-
-    On mesure avant de découper, parce que le corpus est inégal : supposer une densité uniforme
-    ferait une tranche de 7 Go le 13/11 et une de 1,5 Go le 18/11.
-    """
-    compte: dict[int, int] = {}
+def _signature_fichier(chemin: Path) -> tuple[int, int, int] | None:
     try:
-        flux = ruban.open("rb")
+        info = Path(chemin).stat()
     except OSError:
-        return compte
+        return None
+    return int(info.st_size), int(info.st_mtime_ns), int(info.st_ctime_ns)
+
+
+def mesurer_ruban(ruban: Path, *, pas_ms: int = PAS_MS) -> dict[str, Any]:
+    """Mesure en un seul passage densité, jours UTC et empreintes exactes par seau.
+
+    Le hachage inclut les octets de chaque ligne admissible, dans l'ordre lu. Une modification
+    ligne pour ligne à cardinalité constante invalide donc le reçu de tranche. Les stats avant/après
+    détectent une source qui change pendant la mesure; on refuse alors de lancer une preuve.
+    """
+    if type(pas_ms) is not int or pas_ms <= 0:
+        raise ValueError("PAS_MS_DOIT_ETRE_POSITIF")
+    chemin = Path(ruban)
+    avant = _signature_fichier(chemin)
+    compte: dict[int, int] = {}
+    empreintes: dict[int, Any] = {}
+    jours: set[str] = set()
+    timestamps_utc_illisibles = 0
+    try:
+        flux = chemin.open("rb")
+    except OSError as exc:
+        return {
+            "densite": {}, "empreintes_par_seau": {}, "jours_utc": [],
+            "timestamps_utc_illisibles": 0, "stable": False,
+            "raison": f"RUBAN_ILLISIBLE:{type(exc).__name__}",
+            "signature_fichier": avant,
+        }
     with flux:
         for ligne in flux:
             trouve = _TS.search(ligne)
             if trouve is None:
                 continue
-            seau = int(trouve.group(1)) // pas_ms * pas_ms
+            timestamp = int(trouve.group(1))
+            seau = timestamp // pas_ms * pas_ms
             compte[seau] = compte.get(seau, 0) + 1
-    return compte
+            digest = empreintes.setdefault(seau, hashlib.sha256())
+            digest.update(len(ligne).to_bytes(8, "big"))
+            digest.update(ligne)
+            try:
+                jours.add(datetime.fromtimestamp(timestamp / 1000, UTC).date().isoformat())
+            except (OverflowError, OSError, ValueError):
+                timestamps_utc_illisibles += 1
+    apres = _signature_fichier(chemin)
+    return {
+        "densite": compte,
+        "empreintes_par_seau": {seau: digest.hexdigest() for seau, digest in empreintes.items()},
+        "jours_utc": sorted(jours),
+        "timestamps_utc_illisibles": timestamps_utc_illisibles,
+        "stable": avant is not None and avant == apres,
+        "raison": None if avant is not None and avant == apres else "RUBAN_MODIFIE_PENDANT_MESURE",
+        "signature_fichier": avant,
+    }
+
+
+def densite_par_pas(ruban: Path, *, pas_ms: int = PAS_MS) -> dict[int, int]:
+    """Compatibilité : densité horaire mesurée en flux."""
+    return mesurer_ruban(ruban, pas_ms=pas_ms)["densite"]
+
+
+def identites_exactes_par_tranche(
+    tranches: Sequence[tuple[int, int]],
+    *,
+    densite: Mapping[int, int],
+    empreintes_par_seau: Mapping[int, str],
+    corpus: str,
+) -> dict[tuple[int, int], str]:
+    """Lie chaque fenêtre au manifeste SAFE et aux octets réels de ses lignes fills."""
+    resultat: dict[tuple[int, int], str] = {}
+    for tranche in tranches:
+        debut, fin = tranche
+        seaux = [
+            [int(seau), int(densite[seau]), str(empreintes_par_seau.get(seau, ""))]
+            for seau in sorted(densite)
+            if debut <= seau <= fin
+        ]
+        if not seaux or any(not item[2] for item in seaux) or corpus == CORPUS_INCONNU:
+            resultat[(debut, fin)] = ""
+            continue
+        contenu = json.dumps(
+            {"corpus": corpus, "tranche": [debut, fin], "seaux": seaux},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("ascii")
+        resultat[(debut, fin)] = hashlib.sha256(contenu).hexdigest()
+    return resultat
 
 
 #: Les familles du coffre qui portent des fills de leaders. Ce sont elles qui dimensionnent les
@@ -262,7 +332,13 @@ def digest_du_corpus(workspace: Path) -> str:
         digest = manifeste["selection_digest"]
     except (OSError, ValueError, TypeError, KeyError):
         return CORPUS_INCONNU
-    return digest if isinstance(digest, str) and digest else CORPUS_INCONNU
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdefABCDEF" for char in digest)
+    ):
+        return CORPUS_INCONNU
+    return digest.lower()
 
 
 def empreinte_du_decoupage(
@@ -282,42 +358,27 @@ def empreinte_du_decoupage(
     return hashlib.sha256(graine.encode("utf-8")).hexdigest()[:16]
 
 
-def identite_de_tranche(tranche: tuple[int, int], lignes: int) -> str:
-    """Ce qui identifie une tranche SEULE : ses bornes et le nombre de fills qu'elles contiennent.
-
-    POURQUOI PAS LE DECOUPAGE ENTIER. Mesure du 18/11/2026 : un corpus de six heures donne six
-    tranches, et trois heures de plus en donnent neuf dont les SIX PREMIERES sont identiques a la
-    borne pres -- le decoupage parcourt les seaux dans l'ordre et accumule, donc une collecte
-    chronologique n'ajoute des tranches qu'a la fin. Identifier par le decoupage entier faisait
-    jeter six tranches deja calculees a chaque nouvelle collecte.
-
-    CE QUE CE CONTROLE VAUT, dit franchement. Il attrape tout ce qui change la QUANTITE de donnees
-    d'une fenetre : ajout, retrait, re-materialisation partielle. Il n'attraperait pas un
-    remplacement ligne pour ligne a nombre constant dans la meme fenetre -- ce qui n'arrive pas dans
-    un coffre append-only certifie, mais qui n'est pas impossible en principe. Le digest du corpus
-    reste PUBLIE dans chaque ligne du journal, pour qu'une reprise traversant deux corpus se voie.
-    """
-    graine = f"{int(tranche[0])}-{int(tranche[1])}-{int(lignes)}"
-    return hashlib.sha256(graine.encode("utf-8")).hexdigest()[:16]
 
 
-def lire_le_journal(chemin: Path, identites: Mapping[tuple[int, int], str]) -> dict[str, Any]:
-    """Les rapports deja obtenus pour les tranches dont l'identite correspond.
-
-    `identites` donne, pour chaque tranche demandee, l'identite attendue. Une ligne du journal n'est
-    reprise que si sa tranche est demandee ET que son identite correspond : une fenetre dont la
-    quantite de donnees a change est donc recalculee, et les autres sont reprises.
-
-    Une ligne illisible est COMPTEE et sautee : une interruption peut tronquer la derniere ligne, et
-    la deviner serait inventer un rapport.
-    """
+def lire_le_journal(
+    chemin: Path,
+    identites: Mapping[tuple[int, int], str],
+    *,
+    corpus_attendu: str | None = None,
+    champs_mesures: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Reprend uniquement un reçu valide, unique et lié à la génération actuelle."""
     deja: dict[tuple[int, int], Mapping[str, Any]] = {}
-    illisibles = 0
-    perimees = 0
+    deja_vues: set[tuple[int, int]] = set()
+    doublons: set[tuple[int, int]] = set()
+    illisibles = perimees = recus_invalides = 0
     try:
         flux = chemin.open("r", encoding="utf-8")
     except OSError:
-        return {"rapports": deja, "lignes_illisibles": 0, "autre_decoupage": 0, "journal": False}
+        return {
+            "rapports": deja, "lignes_illisibles": 0, "autre_decoupage": 0,
+            "recus_invalides": 0, "doublons": 0, "journal": False,
+        }
     with flux:
         for ligne in flux:
             ligne = ligne.strip()
@@ -325,24 +386,57 @@ def lire_le_journal(chemin: Path, identites: Mapping[tuple[int, int], str]) -> d
                 continue
             try:
                 enregistre = json.loads(ligne)
-                bornes = enregistre["tranche"]
-                cle = (int(bornes[0]), int(bornes[1]))
+                if not isinstance(enregistre, Mapping):
+                    raise TypeError("ENREGISTREMENT_NON_OBJET")
+                bornes_brutes = enregistre["tranche"]
+                if (
+                    not isinstance(bornes_brutes, list)
+                    or len(bornes_brutes) != 2
+                    or any(type(v) is not int for v in bornes_brutes)
+                ):
+                    raise TypeError("BORNES_INVALIDES")
+                cle = (bornes_brutes[0], bornes_brutes[1])
                 rapport = enregistre["rapport"]
-                signature = str(enregistre["empreinte"])
+                signature = enregistre["empreinte"]
+                corpus_ligne = enregistre.get("corpus")
             except (ValueError, TypeError, KeyError, IndexError):
                 illisibles += 1
                 continue
             attendue = identites.get(cle)
-            if attendue is None or signature != attendue:
+            if (
+                attendue is None
+                or not isinstance(signature, str)
+                or signature != attendue
+                or (corpus_attendu is not None and corpus_ligne != corpus_attendu)
+            ):
                 perimees += 1
                 continue
             if not isinstance(rapport, Mapping):
                 illisibles += 1
                 continue
+            erreur = AG.valider_rapport(
+                rapport, cle, identite_donnees_attendue=attendue,
+                champs_mesures=champs_mesures,
+            )
+            if erreur is not None:
+                recus_invalides += 1
+                continue
+            if cle in doublons:
+                continue
+            if cle in deja_vues:
+                doublons.add(cle)
+                deja.pop(cle, None)
+                recus_invalides += 1
+                continue
+            deja_vues.add(cle)
             deja[cle] = rapport
     return {
-        "rapports": deja, "lignes_illisibles": illisibles,
-        "autre_decoupage": perimees, "journal": True,
+        "rapports": deja,
+        "lignes_illisibles": illisibles,
+        "autre_decoupage": perimees,
+        "recus_invalides": recus_invalides,
+        "doublons": len(doublons),
+        "journal": True,
     }
 
 
@@ -393,58 +487,98 @@ def conduire(
     jours_minimum: int | None = None,
     journal_reprise: Path | None = None,
     lignes_par_tranche: Callable[[tuple[int, int]], int] | None = None,
+    plan_complet: Sequence[tuple[int, int]] | None = None,
+    identites_donnees_par_tranche: Mapping[tuple[int, int], str] | None = None,
+    verifier_source: Callable[[], bool] | None = None,
     gouverneur: Callable[..., Mapping[str, Any]] = RAM.decision,
     respirer: Callable[[], Mapping[str, Any]] = RAM.attendre_que_ca_respire,
 ) -> dict[str, Any]:
-    """Appelle `lancer` une fois par tranche, puis combine. Un échec ne devient jamais un zéro.
+    """Exécute un sous-ensemble, mais calcule toujours la preuve sur le plan intégral.
 
-    `lancer` est injecté pour que la conduite soit testable sans corpus. Si une tranche lève, elle
-    est consignée avec son type d'erreur et ne produit PAS de rapport : l'agrégat sera donc déclaré
-    non exploitable, ce qui est le résultat juste.
+    Les rapports bruts sont validés puis liés aux bornes et à l'identité de données attendue
+    avant agrégation ou écriture de journal. Une source qui change pendant la conduite invalide
+    toute la passe courante; aucun résultat mélangé n'est rendu exploitable.
     """
     dire = journal or (lambda _m: None)
+    a_traiter = tuple((int(a), int(b)) for a, b in tranches)
+    plan = tuple((int(a), int(b)) for a, b in (plan_complet if plan_complet is not None else tranches))
+    if len(set(a_traiter)) != len(a_traiter) or not set(a_traiter).issubset(set(plan)):
+        raise ValueError("SOUS_ENSEMBLE_INCOMPATIBLE_AVEC_LE_PLAN")
     rapports: list[Mapping[str, Any]] = []
     incidents: list[dict[str, Any]] = []
     memoires: list[dict[str, Any]] = []
-    # Une identite PAR TRANCHE : une collecte qui ajoute des donnees a la fin ne doit pas faire
-    # jeter les tranches deja calculees. Sans compteur de lignes, on retombe sur le decoupage
-    # entier -- plus prudent, mais sans reprise au-dela d'une nouvelle collecte.
     corpus = digest_du_corpus(Path(workspace))
-    empreinte_globale = empreinte_du_decoupage(list(tranches), corpus=corpus)
-    identites = {
-        (int(debut), int(fin)): (
-            identite_de_tranche((debut, fin), lignes_par_tranche((debut, fin)))
-            if lignes_par_tranche is not None
-            else empreinte_globale
+    empreinte_globale = empreinte_du_decoupage(list(plan), corpus=corpus)
+    identites_donnees: dict[tuple[int, int], str] = {}
+    identites: dict[tuple[int, int], str] = {}
+    lignes_mesurees: dict[tuple[int, int], int] = {}
+    for tranche in plan:
+        lignes = (
+            int(lignes_par_tranche(tranche))
+            if lignes_par_tranche is not None else 0
         )
-        for debut, fin in tranches
-    }
+        lignes_mesurees[tranche] = lignes
+        source_identity = (
+            identites_donnees_par_tranche.get(tranche, "")
+            if identites_donnees_par_tranche is not None
+            else ""
+        )
+        identites_donnees[tranche] = source_identity
+        identites[tranche] = source_identity
     reprise = (
-        lire_le_journal(journal_reprise, identites)
+        lire_le_journal(
+            journal_reprise, identites, corpus_attendu=corpus,
+            champs_mesures=tuple(dict.fromkeys(
+                (*additifs, *(champ for ratio in ratios for champ in ratio))
+            )),
+        )
         if journal_reprise is not None
-        else {"rapports": {}, "lignes_illisibles": 0, "autre_decoupage": 0, "journal": False}
+        else {
+            "rapports": {}, "lignes_illisibles": 0, "autre_decoupage": 0,
+            "recus_invalides": 0, "doublons": 0, "journal": False,
+        }
     )
     if reprise["rapports"]:
-        dire(f"  reprise : {len(reprise['rapports'])} tranche(s) deja faite(s) pour ce decoupage")
+        dire(f"  reprise : {len(reprise['rapports'])} tranche(s) déjà vérifiée(s) pour ce corpus")
     if reprise["autre_decoupage"]:
-        dire(f"  {reprise['autre_decoupage']} tranche(s) du journal PERIMEE(S) : leurs donnees ont"
-             " change, elles seront refaites")
+        dire(f"  {reprise['autre_decoupage']} ligne(s) périmée(s) : corpus ou identité différents")
+    if reprise["recus_invalides"]:
+        dire(f"  {reprise['recus_invalides']} reçu(s) invalide(s) ignoré(s)")
+    if reprise["doublons"]:
+        dire(f"  {reprise['doublons']} tranche(s) dupliquée(s) dans le journal; aucune reprise")
     if reprise["lignes_illisibles"]:
-        dire(f"  {reprise['lignes_illisibles']} ligne(s) illisible(s) sautee(s), jamais devinee(s)")
+        dire(f"  {reprise['lignes_illisibles']} ligne(s) illisible(s) ignorée(s), jamais devinée(s)")
+
     reprises = 0
-    for index, tranche in enumerate(tranches, start=1):
-        cle = (int(tranche[0]), int(tranche[1]))
+    source_invalide = False
+    for index, tranche in enumerate(a_traiter, start=1):
+        cle = tranche
+        if verifier_source is not None and not verifier_source():
+            incidents.append({
+                "tranche": list(tranche), "index": index,
+                "erreur": "SOURCE_MODIFIEE_PENDANT_CONDUITE",
+                "message": "Le ruban ou le manifeste SAFE diffère de la génération mesurée.",
+            })
+            source_invalide = True
+            rapports.clear()
+            break
         if cle in reprise["rapports"]:
-            rapports.append({**reprise["rapports"][cle], "tranche": list(tranche),
-                             "repris_du_journal": True})
+            rapports.append(reprise["rapports"][cle])
             reprises += 1
-            dire(f"[{index}/{len(tranches)}] déjà fait — repris du journal")
+            dire(f"[{index}/{len(a_traiter)}] déjà fait — reçu et identité revérifiés")
             continue
-        dire(f"[{index}/{len(tranches)}] {_jour(tranche[0])} → {_jour(tranche[1])}")
+        dire(f"[{index}/{len(a_traiter)}] {_jour(tranche[0])} → {_jour(tranche[1])}")
+        if not identites_donnees.get(cle):
+            incidents.append({
+                "tranche": list(tranche), "index": index,
+                "erreur": "IDENTITE_DONNEES_ABSENTE",
+                "message": "Manifeste SAFE ou empreinte exacte de la tranche indisponible.",
+            })
+            continue
         besoin = int(estimation(tranche)) if estimation is not None else None
         avis = gouverneur(besoin_octets=besoin)
         if avis.get("action") == RAM.PAUSER:
-            dire(f"      RAM critique — je souffle avant de lancer : {avis.get('raison')}")
+            dire(f"      RAM critique — pause avant lancement : {avis.get('raison')}")
             souffle = respirer()
             avis = gouverneur(besoin_octets=besoin)
             if avis.get("action") == RAM.PAUSER:
@@ -455,25 +589,18 @@ def conduire(
                     "apres_attente_s": round(float(souffle.get("attendu_s", 0.0)), 1)
                     if isinstance(souffle, Mapping) else None,
                 })
-                dire("      NON EVALUEE : la memoire est restee critique "
-                     "(ce n'est pas un zero — l'agregat le dira)")
+                dire("      NON ÉVALUÉE : mémoire toujours critique (jamais un zéro)")
                 continue
         rss_avant = _rss()
         depart = time.time()
         try:
-            rapport = lancer(workspace, tranche)
-        except Exception as exc:                      # noqa: BLE001 — consigné, jamais avalé
+            rapport_brut = lancer(workspace, tranche)
+        except Exception as exc:  # noqa: BLE001 — consigné, jamais avalé
             incidents.append({
                 "tranche": list(tranche), "index": index,
                 "erreur": type(exc).__name__, "message": str(exc)[:300],
             })
-            dire(f"      ÉCHEC {type(exc).__name__} — cette tranche n'aura pas de rapport")
-            continue
-        if not isinstance(rapport, Mapping):
-            incidents.append({
-                "tranche": list(tranche), "index": index,
-                "erreur": "RAPPORT_NON_LISIBLE", "message": type(rapport).__name__,
-            })
+            dire(f"      ÉCHEC {type(exc).__name__} — aucun reçu pour cette tranche")
             continue
         consomme = _rss() - rss_avant
         memoires.append({
@@ -482,31 +609,77 @@ def conduire(
             "besoin_estime_octets": besoin,
             "niveau_avant": avis.get("niveau"),
         })
-        rapports.append({**rapport, "tranche": list(tranche)})
+        if verifier_source is not None and not verifier_source():
+            incidents.append({
+                "tranche": list(tranche), "index": index,
+                "erreur": "SOURCE_MODIFIEE_PENDANT_CONDUITE",
+                "message": "La génération a changé pendant le calcul; tous les reçus de la passe sont invalidés.",
+            })
+            source_invalide = True
+            rapports.clear()
+            break
+        if not isinstance(rapport_brut, Mapping):
+            incidents.append({
+                "tranche": list(tranche), "index": index,
+                "erreur": "RAPPORT_NON_LISIBLE", "message": type(rapport_brut).__name__,
+            })
+            continue
+        rapport, erreur_recu = AG.preparer_rapport(
+            rapport_brut, tranche,
+            tranche_data_identity=identites_donnees[cle],
+            champs_mesures=tuple(dict.fromkeys(
+                (*additifs, *(champ for ratio in ratios for champ in ratio))
+            )),
+        )
+        if erreur_recu is not None or rapport is None:
+            incidents.append({
+                "tranche": list(tranche), "index": index,
+                "erreur": "RAPPORT_NON_CONFORME",
+                "message": erreur_recu or "RAPPORT_INVALIDE",
+            })
+            dire(f"      RAPPORT REFUSÉ : {erreur_recu or 'RAPPORT_INVALIDE'}")
+            continue
+        rapports.append(rapport)
         if journal_reprise is not None:
             try:
                 _noter_au_journal(
-                    journal_reprise, identites[cle], tranche, rapport, corpus=corpus)
+                    journal_reprise, identites[cle], tranche, rapport, corpus=corpus
+                )
             except OSError as exc:
-                # Ne pas perdre la tranche pour autant : on la garde en memoire et on le DIT.
                 incidents.append({
                     "tranche": list(tranche), "index": index,
                     "erreur": "JOURNAL_NON_ECRIT", "message": str(exc)[:200],
                 })
-                dire("      (journal de reprise non ecrit : cette tranche sera refaite)")
+                dire("      (reçu non persisté; cette tranche sera recalculée)")
         dire(f"      {rapport.get('status', '?')} en {time.time() - depart:.0f} s"
              + (f" · {consomme / 1e9:+.2f} Go" if consomme else ""))
-    agregat = AG.combiner(rapports, tranches=tranches, additifs=additifs, ratios=ratios,
-                          jours_minimum=jours_minimum)
+
+    if source_invalide:
+        rapports.clear()
+    elif verifier_source is not None and not verifier_source():
+        incidents.append({
+            "tranche": [], "index": len(a_traiter) + 1,
+            "erreur": "SOURCE_MODIFIEE_AVANT_AGREGATION",
+            "message": "La source ne correspond plus à la génération mesurée.",
+        })
+        rapports.clear()
+    agregat = AG.combiner(
+        rapports, tranches=plan, additifs=additifs, ratios=ratios,
+        jours_minimum=jours_minimum, identites_tranches=identites_donnees,
+    )
     return {
         "schema": SCHEMA,
-        "tranches": [list(t) for t in tranches],
+        "tranches": [list(t) for t in plan],
+        "tranches_tentees": [list(t) for t in a_traiter],
         "incidents": incidents,
         "memoire_par_tranche": memoires,
         "tranches_reprises": reprises,
         "empreinte_du_decoupage": empreinte_globale,
         "identites_par_tranche": len(identites),
-        "digest_du_corpus": digest_du_corpus(Path(workspace)),
+        "lignes_par_tranche": {
+            f"{bornes[0]}:{bornes[1]}": lignes for bornes, lignes in lignes_mesurees.items()
+        },
+        "digest_du_corpus": corpus,
         "agregat": agregat,
         "rapports": rapports,
         "paper_read_only": True,
@@ -519,32 +692,27 @@ JOUR_MS = 86_400_000
 
 
 def journees_utc(densite: Mapping[int, int], *, pas_ms: int) -> list[str]:
-    """Les journees UTC distinctes ou le corpus porte au moins un fill.
-
-    `pas_ms` est OBLIGATOIRE et borne a une journee, parce que ce compte se lit sur les CLEFS
-    des seaux de densite : des seaux plus larges qu'une journee ne peuvent pas resoudre les
-    journees, et repondre quand meme rendrait un nombre PLUS PETIT que la verite.
-
-    DEFAUT MESURE LE 22/11/2026. L'ancienne version ne prenait pas `pas_ms`. Avec
-    `--pas-heures 384` il n'existe qu'UN seau, et le conducteur annoncait
-    `journees UTC du corpus : 1 (2026-11-11 -> 2026-11-11)` pour **16 jours continus**. Ce
-    nombre part au labo (`jours_du_corpus`) et commande sa porte des SIX journees : la porte
-    se fermait donc sur une mesure fausse, et le verdict `MORE_DATA` accusait les donnees.
-    Le meme soir, trois sources disaient trois choses -- conducteur 1, labo 8, index du
-    coffre **214** journees de fills. Une grandeur qui change avec le pas d'echantillonnage
-    n'est pas une mesure.
-
-    On refuse donc au lieu de sous-compter : un refus se voit, un sous-compte se croit.
-    """
-    if int(pas_ms) > JOUR_MS:
+    """Compte les jours depuis les seaux seulement si ceux-ci ne traversent pas minuit."""
+    if type(pas_ms) is not int or pas_ms <= 0:
+        raise ValueError("PAS_MS_DOIT_ETRE_POSITIF")
+    if pas_ms > JOUR_MS:
         raise ValueError(
-            f"PAS_PLUS_LARGE_QU_UNE_JOURNEE: {int(pas_ms)} ms ne peut pas resoudre des "
-            f"journees UTC ; mesurer la densite a {JOUR_MS} ms au plus pour les compter"
+            f"PAS_PLUS_LARGE_QU_UNE_JOURNEE: {pas_ms} ms ne peut pas résoudre les jours UTC"
         )
-    jours = {
-        datetime.fromtimestamp(seau / 1000, UTC).strftime("%Y-%m-%d")
-        for seau, lignes in densite.items() if int(lignes) > 0
-    }
+    if JOUR_MS % pas_ms:
+        raise ValueError(
+            f"PAS_TRAVERSE_MINUIT: {pas_ms} ms ne permet pas de déduire les jours depuis les seaux"
+        )
+    jours: set[str] = set()
+    for seau, lignes in densite.items():
+        if type(seau) is not int or type(lignes) is not int or lignes < 0:
+            raise ValueError("DENSITE_INVALIDE")
+        if lignes <= 0:
+            continue
+        try:
+            jours.add(datetime.fromtimestamp(seau / 1000, UTC).date().isoformat())
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError("SEAU_HORS_CALENDRIER_UTC") from exc
     return sorted(jours)
 
 
@@ -569,20 +737,15 @@ def etendue_lisible(etendue_ms: int, *, pas_ms: int) -> str:
 
 
 def journees_du_corpus(ruban: Path, densite: Mapping[int, int], *, pas_ms: int) -> list[str]:
-    """Les journees UTC du corpus, mesurees au pas d UNE JOURNEE quel que soit `pas_ms`.
-
-    Extraite de `main` le 22/11/2026 parce qu une injection l a prouve : le cablage n etait
-    couvert par AUCUN test. Remplacer la seconde lecture par un comptage sur les seaux
-    grossiers laissait la suite VERTE, alors que c est precisement le defaut corrige --
-    16 jours de corpus annonces comme 1. Une correction non gardee se defait.
-
-    Quand le pas demande est plus fin qu une journee, la densite deja lue suffit et on ne
-    relit rien. Sinon on relit le ruban a la journee : 13 s mesurees, le prix d un vrai
-    nombre.
-    """
-    if int(pas_ms) > JOUR_MS:
-        return journees_utc(densite_par_pas(ruban, pas_ms=JOUR_MS), pas_ms=JOUR_MS)
-    return journees_utc(densite, pas_ms=int(pas_ms))
+    """Retourne les dates réellement présentes; rescane pour les pas grossiers ou non divisibles."""
+    if pas_ms > JOUR_MS or JOUR_MS % pas_ms:
+        mesure = mesurer_ruban(ruban, pas_ms=pas_ms)
+        if not mesure["stable"]:
+            raise ValueError(mesure["raison"] or "RUBAN_MODIFIE_PENDANT_MESURE")
+        if mesure["timestamps_utc_illisibles"]:
+            raise ValueError("TIMESTAMP_HORS_CALENDRIER_UTC")
+        return list(mesure["jours_utc"])
+    return journees_utc(densite, pas_ms=pas_ms)
 
 
 def _lanceur_reel(max_trials: int, campaign_root: Path | None, repository_root: Path,
@@ -789,8 +952,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     ruban = workspace / RUBAN_FILLS
     print(f"  mesure de la densité de {ruban.name}…", flush=True)
     depart = time.time()
-    densite = densite_par_pas(ruban, pas_ms=pas)
+    mesure = mesurer_ruban(ruban, pas_ms=pas)
+    densite = mesure["densite"]
     total = sum(densite.values())
+    if not mesure["stable"]:
+        print(f"  MESURE REFUSÉE : {mesure['raison']}")
+        return 2
+    if mesure["timestamps_utc_illisibles"]:
+        print(f"  MESURE REFUSÉE : {mesure['timestamps_utc_illisibles']} timestamp(s) hors calendrier UTC")
+        return 2
     if not densite:
         print(f"  AUCUN FILL LISIBLE dans {ruban} — rien à conduire, et ce n'est pas un zéro.")
         return 2
@@ -812,22 +982,46 @@ def main(argv: Sequence[str] | None = None) -> int:
         lignes = sum(n for seau, n in densite.items() if tranche[0] <= seau <= tranche[1])
         return int(lignes * OCTETS_PAR_FILL * FACTEUR_CARNETS)
 
-    # Les journees se comptent au pas d UNE JOURNEE, quel que soit `--pas-heures` : avec
-    # un pas de 384 h il n existe qu un seau, et le compte tombait a 1 pour 16 jours de
-    # corpus (mesure du 22/11/2026). Une seconde lecture du ruban coute 13 s mesurees --
-    # le prix d un nombre vrai, et on ne la paye que si le pas est plus large qu un jour.
-    jours = journees_du_corpus(ruban, densite, pas_ms=pas)
-    print(f"  journees UTC du corpus : {len(jours)} ({jours[0]} -> {jours[-1]})")
+    jours = list(mesure["jours_utc"])
+    if not jours:
+        print("  MESURE REFUSÉE : aucune journée UTC valide dans le ruban.")
+        return 2
+    print(f"  journées UTC réellement observées : {len(jours)} ({jours[0]} -> {jours[-1]})")
     toutes = list(tranches)
-    if args.max_tranches and args.max_tranches < len(toutes):
-        tranches = toutes[: args.max_tranches]
-        print(f"  CONDUITE PARTIELLE : {len(tranches)} tranche(s) sur {len(toutes)}."
-              " L'agregat restera NON exploitable, et c'est voulu.")
+    tranches_executees = (
+        toutes[: args.max_tranches]
+        if args.max_tranches and args.max_tranches < len(toutes)
+        else toutes
+    )
+    conduite_partielle = len(tranches_executees) < len(toutes)
+    corpus = digest_du_corpus(workspace)
+    if corpus == CORPUS_INCONNU:
+        print("  PREUVE REFUSÉE : manifeste SAFE absent ou illisible; source non liée.")
+        return 2
+    identites_donnees = identites_exactes_par_tranche(
+        toutes, densite=densite,
+        empreintes_par_seau=mesure["empreintes_par_seau"], corpus=corpus,
+    )
+    if any(not identites_donnees.get(tranche) for tranche in toutes):
+        print("  PREUVE REFUSÉE : empreinte de contenu manquante pour au moins une tranche.")
+        return 2
+    if conduite_partielle:
+        print(f"  DIAGNOSTIC PARTIEL : {len(tranches_executees)} tranche(s) sur {len(toutes)}; "
+              "cela ne peut pas produire un succès global.")
+    signature_source = mesure["signature_fichier"]
+    def verifier_source() -> bool:
+        return (
+            _signature_fichier(ruban) == signature_source
+            and digest_du_corpus(workspace) == corpus
+        )
     def lignes_de(tranche: tuple[int, int]) -> int:
         return sum(n for seau, n in densite.items() if tranche[0] <= seau <= tranche[1])
 
     resultat = conduire(
-        workspace, tranches, estimation=estimer, jours_minimum=JOURS_MINIMUM,
+        workspace, tranches_executees, plan_complet=toutes,
+        identites_donnees_par_tranche=identites_donnees,
+        verifier_source=verifier_source,
+        estimation=estimer, jours_minimum=JOURS_MINIMUM,
         lignes_par_tranche=lignes_de,
         journal_reprise=Path(args.journal) if args.journal else None,
         lancer=_lanceur_reel(args.max_trials, workspace.parent / "campagne-tranches", RACINE,
@@ -836,14 +1030,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         ratios=(("temporally_aligned_add_signals", "entries"),),
         journal=lambda message: print(message, flush=True),
     )
-    resultat["conduite_partielle"] = len(tranches) < len(toutes)
+    resultat["conduite_partielle"] = conduite_partielle
     resultat["tranches_du_decoupage_complet"] = len(toutes)
     agregat = resultat["agregat"]
     print(f"\n  VERDICT GLOBAL : {agregat['verdict']['status']} "
           f"(exploitable={agregat['exploitable']})")
     if resultat["conduite_partielle"]:
-        print(f"  conduite PARTIELLE : {len(tranches)} sur {len(toutes)} tranches —"
-              " non exploitable par construction, pas par defaut")
+        print(f"  conduite PARTIELLE : {len(tranches_executees)} sur {len(toutes)} tranches —"
+              " résultat diagnostique, jamais une preuve globale")
     if not agregat["exploitable"]:
         print(f"  non exploitable : {agregat.get('raison_non_exploitable')}")
     print(f"  jours UTC distincts (union) : {agregat['jours']['distincts']}"
@@ -865,6 +1059,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         with open(destination, "w", encoding="utf-8", newline="") as flux:
             json.dump(resultat, flux, ensure_ascii=False, indent=2, default=str)
         print(f"\n  rapport : {destination}")
+    if resultat["conduite_partielle"]:
+        return 3
     return 0 if agregat["exploitable"] else 1
 
 

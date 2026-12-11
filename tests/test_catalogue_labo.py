@@ -51,7 +51,7 @@ def test_chaque_famille_a_son_tiroir_son_origine_et_son_lecteur(tmp_path):
 def test_le_tiroir_externe_est_inscrit_sans_toucher_aux_autres(tmp_path, capsys):
     c = _coffre(tmp_path)
     avant = json.loads((c / "COFFRE_INDEX.json").read_text(encoding="utf-8"))
-    assert L.main(["--root", str(tmp_path)]) == 0
+    assert L.main(["--root", str(tmp_path)]) == 2, "un catalogue sans preuve DERIVES ne doit pas autoriser le labo"
     apres = json.loads((c / "COFFRE_INDEX.json").read_text(encoding="utf-8"))
     for t in ("SAFE_CLOUD", "LOCAL", "MARKET_TICKS_STORE"):
         assert apres["tiers"][t] == avant["tiers"][t]
@@ -61,6 +61,7 @@ def test_le_tiroir_externe_est_inscrit_sans_toucher_aux_autres(tmp_path, capsys)
     assert [e["famille"] for e in L.ou_est(tmp_path, "cryptohftdata")] == ["cryptohftdata/hyperliquid_futures/trades"]
     assert json.loads((c / "CATALOGUE_LABO.json").read_text(encoding="utf-8"))["schema"] == L.SCHEMA
     assert "CATALOGUE DU LABO" in capsys.readouterr().out
+    assert json.loads((c / "CATALOGUE_LABO.json").read_text(encoding="utf-8"))["admission_labo_derives"] == "BLOQUEE"
     assert not list(c.glob("*.tmp"))
 
 

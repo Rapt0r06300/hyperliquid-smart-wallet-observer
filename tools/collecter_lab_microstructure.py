@@ -92,8 +92,11 @@ def parser_bbo(msg: dict) -> dict | None:
 
 # ─────────────── écriture dense (séquence, gap, checksum, wall+mono) ───────────────
 def ecrire_micro(root: Path, flux: str, lignes: list[dict], *, seqs: dict | None = None) -> int:
-    """Append research_lab/data/micro_<flux>.jsonl : ts_ex + wall + mono, séquence par coin, GAP détecté
-    (séquence non consécutive), checksum. Archive si trop gros. Rend le nb écrit. Best-effort."""
+    """Append research_lab/data/micro_<flux>.jsonl avec ordre local séparé par flux et coin.
+
+    ``seq`` prouve uniquement l'ordre des écritures de ce flux dans ce processus; sans séquence
+    native fournie par la source, il ne prouve aucune continuité des événements exchange.
+    """
     if not lignes:
         return 0
     seqs = seqs if seqs is not None else {}
@@ -106,16 +109,20 @@ def ecrire_micro(root: Path, flux: str, lignes: list[dict], *, seqs: dict | None
         with p.open("a", encoding="utf-8") as f:
             for l in lignes:
                 coin = l.get("coin", "?")
-                seq = seqs.get(coin, 0) + 1
-                seqs[coin] = seq
+                cle_flux = f"_seq_{flux}_{coin}"
+                seq = seqs.get(cle_flux, 0) + 1
+                seqs[cle_flux] = seq
                 gap = None
                 if l.get("ts_ex") is not None:
-                    prev = seqs.get("_last_ts_%s" % coin)
+                    cle_dernier_ts = f"_last_ts_{flux}_{coin}"
+                    prev = seqs.get(cle_dernier_ts)
                     if prev is not None and l["ts_ex"] < prev:
-                        gap = "TS_RECUL"                 # horodatage exchange en recul = anomalie
+                        gap = "TS_RECUL"                 # anomalie d'horloge, pas preuve de perte
                         seqs["_gaps"] = seqs.get("_gaps", 0) + 1
-                    seqs["_last_ts_%s" % coin] = l["ts_ex"]
+                    seqs[cle_dernier_ts] = l["ts_ex"]
                 corps = {**l, "ts_wall_ms": now_ms, "ts_mono_ns": mono, "seq": seq, "gap": gap,
+                         "seq_scope": flux, "source_seq": l.get("source_seq"),
+                         "sequence_guarantee": "LOCAL_WRITE_ORDER_ONLY",
                          "schema_version": 2, "source": "hl_ws_public", "read_only": True, "real_execution": False}
                 corps["checksum"] = hashlib.sha256(
                     json.dumps(corps, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]

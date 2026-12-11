@@ -7,7 +7,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/hl_observer/backtesting/copy_vault_live_forward_receipt.py"
+_BACKTESTING = Path(__file__).resolve().parents[1] / "src/hl_observer/backtesting"
+SOURCE = _BACKTESTING / "copy_vault_live_forward_receipt.py"
+# 10/12/2026 : briques et liaison du candidat sorties dans deux modules voisins (taille du fichier) ;
+# mêmes définitions, lues dans les trois fichiers.
+SOURCES = (
+    _BACKTESTING / "copy_vault_forward_primitives.py",
+    _BACKTESTING / "copy_vault_forward_binding.py",
+    SOURCE,
+)
 
 
 def _functions():
@@ -15,9 +23,9 @@ def _functions():
         "_HEX_CHARS", "_REQUIRED_DIGEST_FIELDS", "_is_strict_int", "_is_sha256_hex",
         "_canonical_sha256", "_runtime_candidate_matches", "_paper_summary_evidence_digest",
     }
-    source = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    corps = [node for chemin in SOURCES for node in ast.parse(chemin.read_text(encoding="utf-8")).body]
     nodes = [
-        node for node in source.body if (
+        node for node in corps if (
             isinstance(node, ast.FunctionDef) and node.name in select
         ) or (
             isinstance(node, ast.Assign)

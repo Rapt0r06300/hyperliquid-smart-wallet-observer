@@ -414,7 +414,16 @@ def run_event_study(fills: pd.DataFrame, units: Mapping[str, str], panels: Mappi
                     half_spread_bps: Mapping[str, float], config: EventStudyConfig | None = None) -> dict[str, Any]:
     """Étude complète. ``panels`` : ``{nom: (panel de prix, durée d'une bougie en ms)}`` ; le PREMIER est primaire."""
     config = config or EventStudyConfig()
-    evenements = build_events(fills, units, config)
+    return etudier_evenements(build_events(fills, units, config), int(len(fills)), panels, half_spread_bps, config)
+
+
+def etudier_evenements(evenements: pd.DataFrame, n_fills: int, panels: Mapping[str, tuple[Any, int]],
+                       half_spread_bps: Mapping[str, float], config: EventStudyConfig | None = None) -> dict[str, Any]:
+    """L'étude à partir des décisions déjà construites (``build_events``) et du nombre de fills lus.
+
+    10/12/2026 : 66 M de fills ne tiennent plus en un bloc ; ``tools/etude_copiabilite.evenements_par_vault``
+    construit les MÊMES décisions vault par vault et appelle ceci. Corps inchangé de ``run_event_study``."""
+    config = config or EventStudyConfig()
     # toutes les cellules, plus la règle de sélection jugée sur chaque prix et chaque population
     cellules_totales = (len(config.segments) * len(config.horizons_h) + 1) * max(1, len(panels)) * len(PERIODES)
     niveau = 1.0 - (1.0 - config.confidence) / cellules_totales
@@ -449,7 +458,7 @@ def run_event_study(fills: pd.DataFrame, units: Mapping[str, str], panels: Mappi
     return {
         "schema_version": SCHEMA_VERSION, "mechanism": "copy_vault_aggressive_open_event_study_v1",
         "config": config.as_dict(),
-        "inputs": {"fills": int(len(fills)), "decisions": int(len(evenements)),
+        "inputs": {"fills": int(n_fills), "decisions": int(len(evenements)),
                    "decisions_par_segment": {s: int((evenements["segment"] == s).sum()) for s in config.segments},
                    "decisions_observees_en_direct": int(evenements["post"].sum()) if len(evenements) else 0,
                    "prix": list(panels), "coins_avec_ecart": len(half_spread_bps), "rejets_primaire": rejets_totaux},
@@ -476,5 +485,5 @@ def run_event_study(fills: pd.DataFrame, units: Mapping[str, str], panels: Mappi
 
 __all__ = ["DAY_MS", "EventStudyConfig", "H_AGGRESSIVE_OPEN", "H_SELECTED_LEADERS",
            "MAX_DELAI_OBSERVATION_DIRECTE_MS", "PERIODES", "SCHEMA_VERSION", "SEGMENTS", "assembler_fills",
-           "verdict_selection", "walk_forward_selection", "build_events", "event_returns", "intervalle_blocs", "run_event_study", "serie_par_jour",
+           "verdict_selection", "walk_forward_selection", "build_events", "etudier_evenements", "event_returns", "intervalle_blocs", "run_event_study", "serie_par_jour",
            "simulate_capital", "summarize_events", "verdict_ouvertures"]

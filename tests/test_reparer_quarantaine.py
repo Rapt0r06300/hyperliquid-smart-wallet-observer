@@ -287,3 +287,19 @@ def test_une_amelioration_du_scelleur_sans_rapport_ne_fait_pas_tout_relire(tmp_p
     monkeypatch.setattr(RQ, "candidats", lambda *a, **k: (vus.append(1), vrai(*a, **k))[1])
     assert RQ.main(["--racine", str(tmp_path), "--now-ms", str(NOW)]) == 0
     assert vus == [1], "l'horloge qui date une ligne a changé : la quarantaine est relue"
+
+
+def test_la_relecture_de_la_quarantaine_dit_ou_elle_en_est_au_moins_chaque_minute(tmp_path, monkeypatch, capsys):
+    """10/12/2026 — « Aucun écran ne doit bug » : la relecture de la quarantaine a duré 47 min SANS UNE LIGNE, l'écran du
+    Certificateur semblait figé. Elle dit désormais où elle en est, au plus toutes les 60 s (horloge simulée ici)."""
+    for k in range(3):
+        _quarantaine(tmp_path, f"lot{k}", [{"record": _trade(100 * k + i, NOW - 60_000 * (i + 1)), "raison": "x"}
+                                           for i in range(5)])
+    horloge = iter(range(0, 10_000, 31))                 # chaque appel avance de 31 s
+    monkeypatch.setattr(RQ.time, "monotonic", lambda: float(next(horloge)))
+    par, bilan = RQ.candidats(tmp_path, None, NOW)
+    sortie = capsys.readouterr().out
+    lignes = [x for x in sortie.splitlines() if "quarantaine relue" in x]
+    assert bilan["lues"] == 15 and len(lignes) >= 3, sortie
+    assert "ligne(s)" in lignes[-1] and "acceptée(s)" in lignes[-1] and lignes[-1].endswith("fichier(s) 3/3")
+    assert "fichier(s) 1/3" in lignes[0], "le compte des fichiers avance"
