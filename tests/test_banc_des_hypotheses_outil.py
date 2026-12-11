@@ -319,3 +319,66 @@ def test_auto_passe_a_nos_collectes_quand_la_zone_est_mesuree_sur_l_externe() ->
     assert O.donnees_auto(True, toutes[:-1], zone=B.dans_la_zone_ouverte) == "externe"
     assert O.donnees_auto(True, toutes, zone=None) == "externe", "sans zone, il reste le reste de la grammaire"
     assert O.donnees_auto(False, [], zone=B.dans_la_zone_ouverte) == "alina"
+
+# ====================================================================================== 11/12/2026 : gel exploratoire
+def _bilan_positif(*, prix=B.METHODE_PRIX, conf=0.02, hm=(-1.0, 2.0)) -> dict:
+    def etape(net, h, t, g):
+        return {"trades": t, "grappes": g, "net_moyen_pb": net, "hors_marche_moyen_pb": h, "trades_par_jour": 1.0}
+    return {"decouverte": etape(0.03, hm[0], 40, 12), "confirmation": etape(conf, hm[1], 25, 6), "verdict": "RIEN",
+            "methode_bornes": B.METHODE_BORNES, "methode_prix": prix}
+
+
+def test_les_mesures_passees_positives_aux_deux_etapes_sont_gelees_a_l_essai_une_seule_fois() -> None:
+    h1, h2, h3, h4 = (B.Hypothese("frais_reduits", "prime", s, 5, "contrer", 4320, "aucun") for s in (10.0, 25.0, 50.0, 100.0))
+    jours = {"frais_reduits": {"decouverte": ["2026-04-08", "2026-08-26"], "confirmation": ["2026-08-27", "2026-11-28"]}}
+    autres = {"frais_reduits": {"decouverte": ["2026-05-01", "2026-09-01"], "confirmation": ["2026-09-02", "2026-12-05"]}}
+    lignes = [{"type": "PASSAGE", "n": 1, "jours": jours}]
+    for h, b in ((h1, _bilan_positif()), (h2, _bilan_positif(prix=None)), (h3, _bilan_positif(conf=-0.5)),
+                 (h4, _bilan_positif())):
+        lignes += [{"type": "CHOIX", "passage": 1, "ident": h.ident, "hypothese": h.en_dict()},
+                   {"type": "MESURE", "ident": h.ident, "hypothese": h.en_dict(), "bilan": b, "donnees": "externe"}]
+    lignes += [{"type": "GEL_EXPLORATOIRE", "ident": h4.ident}, {"type": "PASSAGE", "n": 2, "jours": autres},
+               {"type": "CHOIX", "passage": 2, "ident": h1.ident, "hypothese": h1.en_dict()}]
+    gels = O.gels_exploratoires_manquants(lignes)
+    assert [g["ident"] for g in gels] == [h1.ident], "méthodes actuelles, net > 0 aux deux étapes, jamais deux fois"
+    g = gels[0]
+    assert g["type"] == "GEL_EXPLORATOIRE" and g["statut"] == "NON_PROUVE" and g["porte_par_le_marche"] is True
+    assert g["gel_jour"] == "2026-11-28", "le jour du gel est celui du passage qui l'a MESURÉE, pas d'un choix plus tard"
+    assert g["hypothese"] == h1.en_dict() and g["donnees"] == "externe" and g["bilan"]["verdict"] == "RIEN"
+
+
+def test_un_passage_gele_a_l_essai_une_mesure_positive_que_la_correction_refuse(tmp_path: Path, monkeypatch) -> None:
+    h = _marche_qui_continue(tmp_path)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    vrai_bilan = B.bilan
+
+    def bilan_refuse(*a, **k):                     # positive aux deux étapes, mais refusée par la correction
+        return {**vrai_bilan(*a, **k), "verdict": "RIEN"}
+
+    monkeypatch.setattr(O.B, "bilan", bilan_refuse)
+    dit: list[str] = []
+    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=dit.append) == 0
+    lignes = O.lire_le_registre(tmp_path)
+    assert not any(x["type"] == "GEL" for x in lignes)
+    gel = [x for x in lignes if x["type"] == "GEL_EXPLORATOIRE"]
+    assert len(gel) == 1 and gel[0]["ident"] == h.ident and gel[0]["statut"] == "NON_PROUVE"
+    passage = next(x for x in lignes if x["type"] == "PASSAGE")
+    assert gel[0]["gel_jour"] == passage["jours"]["crypto"]["confirmation"][1]
+    assert any("GEL À L'ESSAI" in t and "pas une preuve" in t for t in dit)
+
+
+def test_les_gels_a_l_essai_sont_juges_en_avant_a_part_et_corriges_pour_leur_nombre(tmp_path: Path) -> None:
+    h = _marche_qui_continue(tmp_path)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    autre = B.Hypothese("crypto", "mouvement", 50.0, 5, "suivre", 60, "aucun")
+    for x in (h, autre):
+        O.ajouter(tmp_path, {"type": "GEL_EXPLORATOIRE", "ident": x.ident, "hypothese": x.en_dict(),
+                             "gel_jour": B.jour_de(JOUR0 + 10 * 1440), "statut": "NON_PROUVE"})
+    cache, frais = O.charger_le_cache(tmp_path), O.frais_des_marches(tmp_path)
+    assert O.juger_les_gelees(tmp_path, O.lire_le_registre(tmp_path), cache, frais, lambda _t: None) == 2
+    lignes = O.lire_le_registre(tmp_path)
+    assert not any(x["type"] == "EN_AVANT" for x in lignes), "jamais compté comme le jugement d'un gel strict"
+    juges = {x["ident"]: x["jugement"] for x in lignes if x["type"] == "EN_AVANT_EXPLORATOIRE"}
+    assert set(juges) == {h.ident, autre.ident} and {j["en_competition"] for j in juges.values()} == {2}
+    assert juges[h.ident]["trades"] > 0
+    assert O.juger_les_gelees(tmp_path, lignes, cache, frais, lambda _t: None) == 0, "une fois par jour"

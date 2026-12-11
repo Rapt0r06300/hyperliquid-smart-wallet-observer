@@ -705,20 +705,63 @@ def _vivant(pid: Any) -> bool:
 # ``tools/coffre_derives.py``) — « Toutes les données du dépôt doivent passer par le certificateur » (Florent).
 
 
+#: 11/12/2026 : un gel À L'ESSAI (``B.retenue_exploratoire``) a ses propres lignes, jamais confondues avec un gel strict
+#: (``GEL`` / ``EN_AVANT`` sont lus ailleurs comme des gels prouvables : registre des stratégies, bilan du labo).
+GEL_A_L_ESSAI, EN_AVANT_A_L_ESSAI = "GEL_EXPLORATOIRE", "EN_AVANT_EXPLORATOIRE"
+REGLE_DU_GEL_A_L_ESSAI = ("net moyen > 0 en découverte ET en confirmation (assez de trades et de jours), méthodes actuelles ; "
+                          "écrite le 11/12/2026 avant tout regard sur les jours d'après le gel")
+
+
+def gel_a_l_essai(ident: str, hypothese: Mapping[str, Any] | None, gel_jour: str, bilan: Mapping[str, Any],
+                  donnees: Any) -> dict[str, Any]:
+    return {"type": GEL_A_L_ESSAI, "ident": ident, "hypothese": dict(hypothese or {}), "gel_jour": gel_jour,
+            "bilan": dict(bilan), "donnees": donnees, "statut": "NON_PROUVE",
+            "porte_par_le_marche": B.porte_par_le_marche(bilan), "regle": REGLE_DU_GEL_A_L_ESSAI}
+
+
+def gels_exploratoires_manquants(lignes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Les mesures déjà faites qui passent la règle du gel à l'essai et ne sont pas encore gelées. Le jour du gel est la
+    fin de la confirmation du passage qui les a MESURÉES (le dernier choix écrit avant la mesure). Rien n'est mesuré."""
+    passages = {x.get("n"): x for x in lignes if x.get("type") == "PASSAGE"}
+    deja = {str(x.get("ident")) for x in lignes if x.get("type") in ("GEL", GEL_A_L_ESSAI)}
+    passage_du_choix: dict[str, Any] = {}
+    sortie: list[dict[str, Any]] = []
+    for x in lignes:
+        if x.get("type") == "CHOIX":
+            passage_du_choix[str(x.get("ident"))] = x.get("passage")
+        elif x.get("type") == "MESURE":
+            ident, bilan = str(x.get("ident")), x.get("bilan") or {}
+            if ident in deja or not B.retenue_exploratoire(bilan):
+                continue
+            univers = (x.get("hypothese") or {}).get("univers")
+            jours = ((passages.get(passage_du_choix.get(ident)) or {}).get("jours") or {}).get(univers) or {}
+            if not jours.get("confirmation"):
+                continue
+            sortie.append(gel_a_l_essai(ident, x.get("hypothese"), str(jours["confirmation"][-1]), bilan, x.get("donnees")))
+            deja.add(ident)
+    return sortie
+
+
 def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: Mapping[str, np.ndarray],
                      frais: Callable[[str], float], dire: Callable[[str], None]) -> int:
-    gelees = {str(x["ident"]): x for x in lignes if x.get("type") == "GEL"}
     aujourd_hui = time.strftime("%Y-%m-%d")
-    deja = {str(x["ident"]) for x in lignes if x.get("type") == "EN_AVANT" and str(x.get("a", ""))[:10] == aujourd_hui}
-    a_juger = [B.Hypothese.depuis(g["hypothese"]) for i, g in gelees.items() if i not in deja]
-    a_juger = [h for h in a_juger if h is not None]
+    a_juger: list[tuple[B.Hypothese, str, str, int]] = []
+    for type_gel, type_avant in (("GEL", "EN_AVANT"), (GEL_A_L_ESSAI, EN_AVANT_A_L_ESSAI)):
+        gelees = {str(x["ident"]): x for x in lignes if x.get("type") == type_gel and x.get("hypothese")}
+        deja = {str(x["ident"]) for x in lignes if x.get("type") == type_avant and str(x.get("a", ""))[:10] == aujourd_hui}
+        en_competition = 1 if type_gel == "GEL" else len(gelees)
+        for i, g in gelees.items():
+            h = B.Hypothese.depuis(g["hypothese"])
+            if i not in deja and h is not None:
+                a_juger.append((h, str(g["gel_jour"]), type_avant, en_competition))
     if not a_juger:
         return 0
-    trades = trades_par_hypothese(a_juger, cache, frais, funding=funding_du_coffre(racine))
-    for h in a_juger:
-        j = B.juger_en_avant(trades[h.ident], gel_jour=str(gelees[h.ident]["gel_jour"]), duree_min=h.duree_min)
-        ajouter(racine, {"type": "EN_AVANT", "ident": h.ident, "jugement": j})
-        dire(f"En avant — {h.en_clair()} → {j['verdict']} ({j['trades']} trades après le gel, net {_fr(j['net_moyen_pb'])} pb).")
+    trades = trades_par_hypothese([x[0] for x in a_juger], cache, frais, funding=funding_du_coffre(racine))
+    for h, gel_jour, type_avant, en_competition in a_juger:
+        j = B.juger_en_avant(trades[h.ident], gel_jour=gel_jour, duree_min=h.duree_min, en_competition=en_competition)
+        ajouter(racine, {"type": type_avant, "ident": h.ident, "jugement": j})
+        dire(f"En avant{' (à l essai, non prouvée)' if type_avant == EN_AVANT_A_L_ESSAI else ''} — {h.en_clair()} → "
+             f"{j['verdict']} ({j['trades']} trades après le gel, net {_fr(j['net_moyen_pb'])} pb).")
     return len(a_juger)
 
 
@@ -746,6 +789,14 @@ def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S,
             return ATTENTE_DU_CERTIFICATEUR
         cache, frais = charger_le_cache(racine), frais_des_marches(racine)
         lignes = lire_le_registre(racine)
+        rattrapes = gels_exploratoires_manquants(lignes)
+        for g in rattrapes:
+            ajouter(racine, g)
+        if rattrapes:
+            dire(f"{len(rattrapes)} mesure(s) déjà faite(s) positive(s) en découverte ET en confirmation : gelée(s) À L'ESSAI "
+                 f"(dont {sum(1 for g in rattrapes if g['porte_par_le_marche'])} portée(s) par le marché). Ce n'est pas "
+                 "une preuve : seul le jugement en avant compte.")
+            lignes = lire_le_registre(racine)
         rejugees = juger_les_gelees(racine, lignes, cache, frais, dire)
         toutes_les_mesures = list(mesures_du_registre(lignes).values())
         if donnees == "auto":
@@ -842,6 +893,12 @@ def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S,
                                      "bilan": b, "donnees": donnees})
                     dire(f">>> GELÉE : « {h.en_clair()} » sera jugée seule sur les jours après le {confirmation[-1]}. "
                          "Ce n'est pas encore une preuve.")
+                elif B.retenue_exploratoire(b):
+                    essai = gel_a_l_essai(h.ident, h.en_dict(), confirmation[-1], b, donnees)
+                    ajouter(racine, essai)
+                    dire(f">>> GEL À L'ESSAI : « {h.en_clair()} » est positive en découverte et en confirmation"
+                         + (" (portée par le marché)" if essai["porte_par_le_marche"] else "")
+                         + f" ; jugée sur les jours après le {confirmation[-1]}. Ce n'est pas une preuve.")
                 d, cf = b["decouverte"], b["confirmation"]
                 dire(f"Hypothèse n° {n_avant} ({SOURCES_EN_CLAIR.get(c['source'], c['source'])}"
                      f"{', historique externe' if donnees == 'externe' else ''}) : {h.en_clair()}\n"
@@ -880,7 +937,8 @@ def main(argv: list[str] | None = None) -> int:
         lignes = lire_le_registre(RACINE)
         mesures = mesures_du_registre(lignes)
         print(f"{essais_distincts(mesures.values())} hypothèses mesurées sur {len(B.toutes_les_hypotheses())} ; "
-              f"{sum(1 for x in lignes if x.get('type') == 'GEL')} gelée(s) ; registre : {DOSSIER / REGISTRE}")
+              f"{sum(1 for x in lignes if x.get('type') == 'GEL')} gelée(s), "
+              f"{sum(1 for x in lignes if x.get('type') == GEL_A_L_ESSAI)} à l'essai (non prouvées) ; registre : {DOSSIER / REGISTRE}")
         return 0
     return passage(RACINE, combien=args.combien, budget_s=args.budget_s, ia=not args.sans_ia,
                    dire=lambda t: print(t, flush=True), maj_magasin=not args.sans_mise_a_jour,

@@ -481,12 +481,38 @@ def bilan(trades: Sequence[Trade], *, jours_decouverte: Sequence[str], jours_con
             "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX, "methode_marche": METHODE_MARCHE}
 
 
+#: 11/12/2026 — GEL EXPLORATOIRE. Florent : « on retient quand même toute amélioration du PNL, même quelques centièmes ».
+#: La découverte est corrigée pour TOUTES les mesures du banc (1 880 au 11/12) : plus on cherche, moins rien ne passe
+#: (0 gel strict). Une hypothèse au NET POSITIF en découverte ET en confirmation, mesurée avec les méthodes actuelles, est
+#: donc gelée « à l'essai » : ce n'est PAS une preuve, seul le jugement en avant (corrigé pour tous les gels en
+#: compétition) peut en faire une. Règle écrite AVANT tout regard sur les jours d'après le gel. Le verdict reste au net
+#: brut ; le hors-marché ne retient ni ne refuse : il étiquette (« porté par le marché »).
+def retenue_exploratoire(bilan_: Mapping[str, Any]) -> bool:
+    """Net moyen > 0 aux deux étapes, assez de trades et de jours, méthodes actuelles, et pas déjà gelée pour de bon."""
+    d, c = bilan_.get("decouverte") or {}, bilan_.get("confirmation") or {}
+    return bool(bilan_.get("verdict") != "RETENUE_POUR_L_AVANT"
+                and bilan_.get("methode_bornes") == METHODE_BORNES and bilan_.get("methode_prix") == METHODE_PRIX
+                and int(d.get("trades") or 0) >= 30 and int(d.get("grappes") or 0) >= 10
+                and int(c.get("trades") or 0) >= 20 and int(c.get("grappes") or 0) >= 5
+                and (d.get("net_moyen_pb") or 0.0) > 0 and (c.get("net_moyen_pb") or 0.0) > 0)
+
+
+def porte_par_le_marche(bilan_: Mapping[str, Any]) -> bool | None:
+    """Vrai si, marché retiré, une des deux étapes n'est plus positive ; None si le marché n'est pas mesurable."""
+    hors = [(bilan_.get(p) or {}).get("hors_marche_moyen_pb") for p in ("decouverte", "confirmation")]
+    if any(h is None for h in hors):
+        return None
+    return any(float(h) <= 0 for h in hors)
+
+
 def juger_en_avant(trades: Sequence[Trade], *, gel_jour: str, jours_min: int = 14, trades_min: int = 30,
-                   jours_max: int = 60, duree_min: int = 0) -> dict[str, Any]:
-    """Le seul juge qui prouve : les trades des jours APRÈS le gel, jamais regardés quand l'hypothèse a été retenue."""
+                   jours_max: int = 60, duree_min: int = 0, en_competition: int = 1) -> dict[str, Any]:
+    """Le seul juge qui prouve : les trades des jours APRÈS le gel, jamais regardés quand l'hypothèse a été retenue.
+    ``en_competition`` (11/12/2026) : nombre de gels jugés ensemble ; la borne est corrigée pour eux (1 : inchangée)."""
     apres = [t for t in trades if jour_de(t.minute) > gel_jour]
     jours = len({jour_de(t.minute) for t in apres})
-    r = _resume(apres, statistics.NormalDist().inv_cdf(0.95), jours, duree_min=duree_min)
+    en_competition = max(1, int(en_competition))
+    r = _resume(apres, statistics.NormalDist().inv_cdf(1.0 - 0.05 / en_competition), jours, duree_min=duree_min)
     if r["trades"] < trades_min or jours < jours_min:
         verdict = "TROP_TOT"
     elif (r["borne_basse_pb"] or -1.0) > 0 and (r["net_moyen_pb"] or -1.0) > 0:
@@ -497,7 +523,8 @@ def juger_en_avant(trades: Sequence[Trade], *, gel_jour: str, jours_min: int = 1
         verdict = "NON_PROUVEE_EN_AVANT"
     else:
         verdict = "EN_COURS"
-    return {**r, "verdict": verdict, "gel_jour": gel_jour, "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX}
+    return {**r, "verdict": verdict, "gel_jour": gel_jour, "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX,
+            "en_competition": en_competition}
 
 
 def dollars_par_jour(net_pb: float | None, *, trades_par_jour: float | None, duree_min: int, mise: float = 100.0) -> float | None:

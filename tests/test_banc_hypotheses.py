@@ -432,3 +432,46 @@ def test_la_zone_ouverte_est_celle_que_la_loi_du_banc_laisse_ouverte() -> None:
     assert len(zone) == sum(1 for h in toutes if h.univers == "frais_reduits" and h.duree_min >= 1440) > 0
     assert all(h.duree_min in (1440, 4320) for h in zone)
     assert "frais réduits" in B.NOM_DE_LA_ZONE_OUVERTE and "banc_minute_le_cout_decide" in B.NOM_DE_LA_ZONE_OUVERTE
+
+
+# ====================================================================================== 11/12/2026 : gel exploratoire
+def _bilan_ex(dec=0.03, conf=0.02, *, hm=(1.0, 1.0), methodes=True, td=40, gd=12, tc=25, gc=6, verdict="RIEN") -> dict:
+    def etape(net, h, t, g):
+        return {"trades": t, "grappes": g, "net_moyen_pb": net,
+                **({} if h is None else {"hors_marche_moyen_pb": h})}
+    return {"decouverte": etape(dec, None if hm is None else hm[0], td, gd),
+            "confirmation": etape(conf, None if hm is None else hm[1], tc, gc), "verdict": verdict,
+            "methode_bornes": B.METHODE_BORNES if methodes else None, "methode_prix": B.METHODE_PRIX if methodes else None}
+
+
+def test_le_gel_exploratoire_retient_tout_net_positif_aux_deux_etapes_meme_de_quelques_centiemes() -> None:
+    """Florent, 11/12/2026 : « on retient quand même toute amélioration du PNL, même quelques centièmes »."""
+    assert B.retenue_exploratoire(_bilan_ex()) is True
+    for refus in (_bilan_ex(dec=0.0), _bilan_ex(conf=-0.01), _bilan_ex(dec=None), _bilan_ex(methodes=False),
+                  _bilan_ex(td=29), _bilan_ex(gd=9), _bilan_ex(tc=19), _bilan_ex(gc=4),
+                  _bilan_ex(verdict="RETENUE_POUR_L_AVANT")):
+        assert B.retenue_exploratoire(refus) is False, refus
+    ancien = _bilan_ex()
+    ancien["methode_prix"] = None                    # mesurée avant la correction des fractionnements : jamais retenue
+    assert B.retenue_exploratoire(ancien) is False
+
+
+def test_le_gel_exploratoire_dit_quand_le_gain_n_est_que_le_marche() -> None:
+    """Le verdict reste au net brut ; le hors-marché EXPLIQUE (étiquette), il ne retient ni ne refuse."""
+    assert B.porte_par_le_marche(_bilan_ex(hm=(1.0, 1.0))) is False
+    assert B.porte_par_le_marche(_bilan_ex(hm=(1.0, -0.5))) is True
+    assert B.porte_par_le_marche(_bilan_ex(hm=(-2.0, 3.0))) is True
+    assert B.porte_par_le_marche(_bilan_ex(hm=None)) is None
+    assert B.retenue_exploratoire(_bilan_ex(hm=(-2.0, -3.0))) is True
+
+
+def test_le_juge_en_avant_se_corrige_pour_les_gels_en_competition() -> None:
+    """Beaucoup de gels exploratoires jugés en avant : sans correction, 5 % passeraient par hasard."""
+    gel = B.jour_de(1_000_000)
+    trades = [B.Trade("A", 1_000_000 + (1 + i) * 1440, 1, 10.0 if i % 2 else -4.0) for i in range(40)]
+    seul = B.juger_en_avant(trades, gel_jour=gel)
+    assert seul == B.juger_en_avant(trades, gel_jour=gel, en_competition=1), "un gel seul : jugement inchangé"
+    assert seul["verdict"] == "PROMETTEUSE_EN_AVANT" and seul["en_competition"] == 1
+    foule = B.juger_en_avant(trades, gel_jour=gel, en_competition=200)
+    assert foule["borne_basse_pb"] < 0 < seul["borne_basse_pb"] and foule["verdict"] == "EN_COURS"
+    assert foule["en_competition"] == 200 and foule["net_moyen_pb"] == seul["net_moyen_pb"]

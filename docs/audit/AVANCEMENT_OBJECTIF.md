@@ -3239,3 +3239,12 @@ Décision déléguée par Florent (« Je te laisse choisir, mais il faudrait voi
 - **Reçus :** la modification de `active_scope.py`, CLAUDE.md et AGENTS.md a périmé 22 reçus ; rejoués par `tools/revalider_receipts.py` (sauvegardes `runtime/roadmap/backups/receipts_20261211T143847.jsonl` et `…T144054.jsonl`), **22 rafraîchis, 0 échec**.
 - **Tests :** 123 fichiers (périmètre, juges, pilote, documents) : **1 716 verts, 0 rouge**.
 - **Prend effet** au prochain double-clic de `LANCER_LAB_QUANT_COPY_VAULT.cmd` (le pilote ne tourne pas).
+
+## 11/12/2026 16:04 — Banc : gel À L'ESSAI de toute hypothèse au net positif aux deux étapes (#391), règle écrite AVANT tout regard en avant
+
+Demande de Florent : « on retient quand même toute amélioration du PNL, même quelques centièmes ». Le banc corrige la découverte pour **toutes** ses mesures (1 880) : plus il cherche, moins rien ne passe (**0 gel strict**). D'où un second niveau, qui n'est **pas une preuve** :
+
+- **Règle (écrite et commitée avant de regarder un seul jour d'après le gel) :** net moyen > 0 en découverte ET en confirmation, au moins 30 trades / 10 jours en découverte et 20 / 5 en confirmation, méthodes actuelles (`grappes_par_jour_newey_west_v2` + `fractionnements_exclus_v1`) → ligne `GEL_EXPLORATOIRE`, statut `NON_PROUVE`. Le verdict reste au net brut (règle du 9/12) ; le hors-marché ne retient ni ne refuse, il **étiquette** : « porté par le marché ».
+- **Jugement en avant :** lignes `EN_AVANT_EXPLORATOIRE`, à part des gels stricts (`GEL` / `EN_AVANT`, lus ailleurs comme prouvables). La borne est **corrigée pour le nombre de gels à l'essai en compétition** (sinon 5 % passeraient par hasard). Pour un gel strict seul, le juge reste identique au bit près.
+- **Mesures déjà faites :** rattrapées au début du prochain passage, une seule fois. Le jour du gel est la fin de la confirmation du passage qui les a mesurées. **Compte d'avance : 94**, toutes sur les contrats d'actions à frais réduits, « contrer » sur 1 à 3 jours. **72 sur 94 sont portées par le marché** (hors-marché ≤ 0 à une étape) : rappel de la loi du 10/12 (« contrer 3 j » = baisse du marché). 22 restent positives hors marché aux deux étapes.
+- **Code :** `retenue_exploratoire`, `porte_par_le_marche`, `juger_en_avant(..., en_competition=)` (`src/hl_observer/research/banc_hypotheses.py`) ; `gels_exploratoires_manquants`, `gel_a_l_essai`, `juger_les_gelees` (`tools/banc_des_hypotheses.py`). 6 tests neufs vus rouges puis verts ; 11 fichiers de tests du banc et de ses lecteurs : 190 verts.
