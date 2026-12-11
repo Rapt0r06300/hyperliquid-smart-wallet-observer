@@ -286,3 +286,18 @@ def test_l_ia_apprend_des_gels_a_l_essai_par_leur_jugement_en_avant_jamais_par_l
     texte = _texte([_mesure(a, "suite", -1.0, -2.0, 80)], 4, en_avant=v)
     assert "à l'essai" in texte and "réfutée en avant" in texte and "-2.5" in texte
     assert str(CONFIRMATION_SECRETE) not in texte and "GEL_EXPLORATOIRE" not in texte
+
+
+def test_la_consigne_explique_le_mouvement_propre() -> None:
+    texte = _texte([], 4)
+    assert "declencheur relatif" in texte and "MOINS celui de son univers" in texte
+
+
+def test_chaque_candidate_dit_son_appui_et_l_appui_s_explique_une_fois() -> None:
+    """11/12/2026 : « réglage le moins vu » répété sur 40 lignes coûtait ~500 caractères d'un contexte borné ; même
+    information, expliquée une fois en tête de la liste."""
+    hs = _hypotheses(3)
+    candidats = [{"hypothese": h, "origine": "au hasard"} for h in hs]
+    texte = _texte([], 2, candidats=candidats, prevision={h.ident: {"net_pb": -1.0, "appui": 7} for h in hs})
+    assert texte.count("appui 7 mesures") == 3
+    assert texte.count("réglage le moins vu") == 1

@@ -45,7 +45,17 @@ DECLENCHEURS: dict[str, tuple[float, ...]] = {
     # aux contrats à frais réduits, dont le funding RÉEL heure par heure est au coffre depuis le 13/10/2025.
     "funding": (20.0, 50.0, 100.0),             # funding prévu, en % par an (|taux horaire| × 24 × 365 × 100)
     "prime": (10.0, 25.0, 50.0),                # écart prix du contrat / prix de référence (oracle), en pb
+    # 11/12/2026 — Florent : « trouver le maximum d'hypothèses ». Le MOUVEMENT RELATIF : ce qu'un marché a fait sur la
+    # fenêtre, MOINS ce qu'a fait l'index à poids égaux de son univers (``IndexDeMarche``) ; la seule famille neuve qui a
+    # 10 mois de données (l'historique externe n'a que des barres et le funding). Le marché lui-même est dans l'index
+    # (poids 1/N : effet négligeable sur des dizaines de marchés, et il ne peut que rapprocher de zéro).
+    # Nom court « relatif » : la consigne de l'IA liste 40 candidates par leur ident, et sa taille est bornée.
+    "relatif": (10.0, 25.0, 50.0),     # pb : mouvement du marché - mouvement de son univers sur la fenêtre
 }
+#: Les déclencheurs d'avant le 11/12/2026 : leur produit, mélangé par ``GRAINE_DE_LA_SUITE``, est l'ordre fixé d'avance.
+#: Un ajout vient APRÈS, mélangé par sa propre graine : l'ordre d'avant ne bouge jamais.
+DECLENCHEURS_AVANT_LE_11_12 = ("mouvement", "desequilibre", "pic_volume", "grosse_transaction", "funding", "prime")
+GRAINE_DES_AJOUTS = 20261211
 FENETRES = (5, 30)
 SENS = ("suivre", "contrer")
 DUREES = (15, 60, 240, 1440, 4320)
@@ -119,7 +129,9 @@ class Hypothese:
                  "grosse_transaction": f"une transaction {s:g} fois plus grosse que la normale du jour d'avant passe dans "
                                        f"les {L} dernières minutes",
                  "funding": f"le funding prévu dépasse {s:g} % par an (dans un sens ou dans l'autre)",
-                 "prime": f"le prix du contrat s'écarte d'au moins {s:g} pb du prix de référence"}[self.declencheur]
+                 "prime": f"le prix du contrat s'écarte d'au moins {s:g} pb du prix de référence",
+                 "relatif": f"le prix a bougé d'au moins {s:g} pb de plus que le marché de son univers en {L} min"
+                 }[self.declencheur]
         sens = "dans le sens du signal" if self.sens == "suivre" else "contre le signal"
         filtre = {"aucun": "", "ecart_serre": f" ; seulement si l'écart acheteur-vendeur vaut au plus {ECART_SERRE_PB:g} pb",
                   "tendance_du_jour_avec": " ; seulement si le prix va dans le même sens sur 24 h",
@@ -140,16 +152,25 @@ def cle_effective(ident: str) -> str:
     return "|".join(champs)
 
 
-def _produit_de_la_grammaire() -> list[Hypothese]:
-    """Tous les réglages, dans l'ordre d'avant le 10/12 : c'est lui que la graine de la suite mélange."""
-    produit = (Hypothese(u, d, s, L, sens, H, f) for u in UNIVERS for d, seuils in DECLENCHEURS.items() for s in seuils
+def _produit(declencheurs: Sequence[str]) -> list[Hypothese]:
+    produit = (Hypothese(u, d, s, L, sens, H, f) for u in UNIVERS for d in declencheurs for s in DECLENCHEURS[d]
                for L in FENETRES for sens in SENS for H in DUREES for f in FILTRES)
     return [h for h in produit if Hypothese.depuis(h.en_dict()) is not None]
 
 
+def _produit_de_la_grammaire() -> list[Hypothese]:
+    """Tous les réglages, dans l'ordre d'avant le 10/12 : c'est lui que la graine de la suite mélange."""
+    return _produit(DECLENCHEURS_AVANT_LE_11_12)
+
+
+def _produit_des_ajouts() -> list[Hypothese]:
+    """Les réglages ajoutés depuis le 11/12/2026, dans leur ordre ; ``GRAINE_DES_AJOUTS`` les mélange."""
+    return _produit([d for d in DECLENCHEURS if d not in DECLENCHEURS_AVANT_LE_11_12])
+
+
 def toutes_les_hypotheses() -> list[Hypothese]:
     """La grammaire, chaque essai réel UNE fois (10/12/2026 : sans les 600 jumelles « prime / funding » à 30 min)."""
-    return [h for h in _produit_de_la_grammaire() if cle_effective(h.ident) == h.ident]
+    return [h for h in _produit_de_la_grammaire() + _produit_des_ajouts() if cle_effective(h.ident) == h.ident]
 
 
 def concerne(h: Hypothese, coin: str) -> bool:
@@ -262,6 +283,19 @@ class IndexDeMarche:
             self._cumul = np.cumsum(moyenne)
         return float(self._cumul[a - self.debut] - self._cumul[de - self.debut]) * 1e4
 
+    def rendements_pb(self, de: np.ndarray, a: np.ndarray) -> np.ndarray:
+        """``rendement_pb`` pour des tableaux de minutes ; NaN (inconnu, jamais zéro) hors de l'index."""
+        de, a = np.asarray(de, dtype=np.int64), np.asarray(a, dtype=np.int64)
+        sortie = np.full(de.shape, np.nan)
+        if self.debut is None:
+            return sortie
+        if self._cumul is None:
+            moyenne = np.divide(self.somme, self.nombre, out=np.zeros_like(self.somme), where=self.nombre > 0)
+            self._cumul = np.cumsum(moyenne)
+        ok = (de >= self.debut) & (a < self.debut + self.somme.size) & (a >= de)
+        sortie[ok] = (self._cumul[a[ok] - self.debut] - self._cumul[de[ok] - self.debut]) * 1e4
+        return sortie
+
 
 def avec_le_marche(trades: Sequence[Trade], index: IndexDeMarche) -> list[Trade]:
     """Les mêmes trades, chacun avec la part du marché pendant sa tenue (dans son sens)."""
@@ -301,8 +335,11 @@ def _cumul_des_fractionnements(coin: str, mid: np.ndarray, valide: np.ndarray) -
     return np.cumsum(saut)
 
 
-def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
-    """Les trades qu'aurait faits l'hypothèse sur ce marché, une position à la fois, aux vrais prix d'en face."""
+def trades_de(h: Hypothese, s: Serie, *, frais_pb: float, index: IndexDeMarche | None = None) -> list[Trade]:
+    """Les trades qu'aurait faits l'hypothèse sur ce marché, une position à la fois, aux vrais prix d'en face.
+    ``index`` : l'index COMPLET de l'univers (tous ses marchés), requis par « mouvement propre »."""
+    if h.declencheur == "relatif" and index is None:
+        return []
     n = s.bid.size
     if n <= JOUR_MIN + 2:
         return []
@@ -323,6 +360,10 @@ def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
     with np.errstate(invalid="ignore", divide="ignore"):
         if h.declencheur == "mouvement":
             cond, direction = np.abs(ret) >= h.seuil, np.sign(ret)
+        elif h.declencheur == "relatif":
+            # minutes (i - L, i] : rien d'après la décision ; inconnu (NaN) = pas de signal
+            propre = ret - index.rendements_pb(s.debut + i - L, s.debut + i)
+            cond, direction = np.nan_to_num(np.abs(propre)) >= h.seuil, np.sign(np.nan_to_num(propre))
         elif h.declencheur == "desequilibre":
             imb = np.where(vol > 0, (A - V) / np.where(vol > 0, vol, 1.0), 0.0)
             cond, direction = (np.abs(imb) >= h.seuil) & (vol >= base_vol) & (vol > 0), np.sign(imb)
@@ -634,6 +675,9 @@ def choisir(*, combien: int, deja: Iterable[str], propositions_ia: Iterable[Mapp
     # l'ordre relatif des autres ne bouge donc pas (``test_l_ordre_fixe_d_avance_n_a_pas_bouge``).
     suite = _produit_de_la_grammaire()
     random.Random(GRAINE_DE_LA_SUITE).shuffle(suite)
+    ajouts = _produit_des_ajouts()                 # 11/12/2026 : APRÈS, mélangés par leur graine
+    random.Random(GRAINE_DES_AJOUTS).shuffle(ajouts)
+    suite += ajouts
     for h in suite:
         if len(sortie) >= combien:
             break

@@ -432,3 +432,33 @@ def test_un_passage_declare_la_campagne_avant_de_mesurer_et_note_la_fin_de_la_co
     passage = next(x for x in lignes if x["type"] == "PASSAGE")
     assert mesure["fin_confirmation"] == passage["jours"]["crypto"]["confirmation"][1]
     assert "moyenne_grappes_pb" in mesure["bilan"]["decouverte"]
+
+
+# ====================================================================================== 11/12/2026 : mouvement propre
+def _serie_plate(coin: str, saut: bool) -> B.Serie:
+    n = 3000
+    minutes = np.arange(n, dtype=np.int64) + 1_000_000
+    mid = np.full(n, 100.0)
+    if saut:
+        mid[2000:] = 100.6
+    un = np.ones(n)
+    return B.Serie.depuis(coin, minutes, mid - 0.01, mid + 0.01, minutes, un * 1000, un * 1000, un * 10)
+
+
+def test_le_mouvement_propre_se_mesure_contre_l_index_complet_de_l_univers() -> None:
+    """Le marché qui saute seul passe EN PREMIER : un index bâti au fil du passage ne contiendrait que lui (mouvement
+    propre nul) ; l'index doit être complet (premier passage) avant de mesurer (second passage)."""
+    h = B.Hypothese("crypto", "relatif", 50.0, 5, "contrer", 60, "aucun")
+    passages = []
+
+    def fournir():
+        passages.append(1)
+        return iter([_serie_plate("AAA", True)] + [_serie_plate(f"B{k}", False) for k in range(9)])
+
+    t = O.trades_par_hypothese([h], {}, lambda c: 4.5, fournir=fournir)[h.ident]
+    assert [(x.coin, x.minute - 1_000_000, x.sens) for x in t] == [("AAA", 2000, -1)]
+    assert len(passages) == 2, "deux lectures seulement quand un mouvement propre est au lot"
+    autre = B.Hypothese("crypto", "mouvement", 50.0, 5, "contrer", 60, "aucun")
+    passages.clear()
+    O.trades_par_hypothese([autre], {}, lambda c: 4.5, fournir=fournir)
+    assert len(passages) == 1, "sans mouvement propre, une seule lecture comme avant"

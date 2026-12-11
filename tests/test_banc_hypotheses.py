@@ -34,9 +34,10 @@ def _h(**kw) -> B.Hypothese:
 
 def test_la_grammaire_compte_ses_hypotheses_uniques_qui_se_relisent() -> None:
     toutes = B.toutes_les_hypotheses()
-    assert len(toutes) == 3000 and len({h.ident for h in toutes}) == 3000, (
+    assert len(toutes) == 3600 and len({h.ident for h in toutes}) == 3600, (
         "1 440 d'origine + 1 080 lentes (4/12/2026) + 1 080 lentes sur les frais réduits (9/12/2026), moins les 600 "
-        "jumelles « prime / funding » à 30 min (10/12/2026 : même essai que leur version à 5 min)")
+        "jumelles « prime / funding » à 30 min (10/12/2026 : même essai que leur version à 5 min), plus les 600 du "
+        "« mouvement propre » (11/12/2026)")
     h = toutes[777]
     assert B.Hypothese.depuis(h.en_dict()) == h
     assert B.Hypothese.depuis({**h.en_dict(), "seuil": 999}) is None, "hors grammaire : refusée"
@@ -171,7 +172,8 @@ def test_la_grammaire_s_etend_aux_tenues_d_un_a_trois_jours_et_au_funding_sur_le
     funding_history) ; la règle du 4/12 « tenues longues et funding : cryptos seulement » est levée. C'est la zone où le
     coût pèse le moins face au mouvement (frais réduits, tenue longue), jamais regardée par le banc."""
     toutes = B.toutes_les_hypotheses()
-    assert len(toutes) == 3000 and len({h.ident for h in toutes}) == 3000      # 3 600 moins 600 jumelles (10/12/2026)
+    avant = [h for h in toutes if h.declencheur in B.DECLENCHEURS_AVANT_LE_11_12]
+    assert len(avant) == 3000 and len({h.ident for h in avant}) == 3000        # 3 600 moins 600 jumelles (10/12/2026)
     assert B.Hypothese.depuis(_h(duree_min=1440).en_dict()) is not None
     assert B.Hypothese.depuis(_h(univers="frais_reduits", duree_min=1440).en_dict()) is not None
     assert B.Hypothese.depuis(_h(univers="frais_reduits", declencheur="funding", seuil=50.0, duree_min=4320).en_dict()) is not None
@@ -374,7 +376,7 @@ def test_la_fenetre_est_inerte_pour_la_prime_et_le_funding() -> None:
 
 def test_la_grammaire_ne_contient_plus_deux_fois_le_meme_essai() -> None:
     toutes = B.toutes_les_hypotheses()
-    assert len(toutes) == 3000 and len({B.cle_effective(h.ident) for h in toutes}) == 3000
+    assert len(toutes) == 3600 and len({B.cle_effective(h.ident) for h in toutes}) == 3600   # + mouvement propre (11/12)
     assert all(h.fenetre_min == B.FENETRES[0] for h in toutes if h.declencheur in B.DECLENCHEURS_CRYPTO)
     jumelle = _h(declencheur="prime", seuil=10.0, fenetre_min=30, duree_min=4320)
     assert B.Hypothese.depuis(jumelle.en_dict()) == jumelle, "les mesures déjà faites à 30 min se relisent toujours"
@@ -389,7 +391,7 @@ def test_le_choix_ne_reprend_jamais_la_jumelle_d_un_essai_deja_mesure() -> None:
                       meilleures=[deja_30], graine=3)
     cles = [B.cle_effective(c["hypothese"].ident) for c in choix]
     assert B.cle_effective(jumelle_5.ident) not in cles
-    assert len(cles) == len(set(cles)) == 3000 - 1, "toute la grammaire, moins l'essai déjà fait, chacun une fois"
+    assert len(cles) == len(set(cles)) == 3600 - 1, "toute la grammaire, moins l'essai déjà fait, chacun une fois"
 
 
 def test_l_ordre_fixe_d_avance_n_a_pas_bouge() -> None:
@@ -401,7 +403,10 @@ def test_l_ordre_fixe_d_avance_n_a_pas_bouge() -> None:
     random.Random(B.GRAINE_DE_LA_SUITE).shuffle(avant)
     attendu = [h.ident for h in avant if B.cle_effective(h.ident) == h.ident]
     suite = [c["hypothese"].ident for c in B.choisir(combien=5000, deja=set(), propositions_ia=[], meilleures=[], graine=1)]
-    assert suite == attendu
+    assert suite[:len(attendu)] == attendu, "11/12/2026 : les ajouts viennent APRÈS, l'ordre d'avant ne bouge pas"
+    ajouts = B._produit_des_ajouts()
+    random.Random(B.GRAINE_DES_AJOUTS).shuffle(ajouts)
+    assert suite[len(attendu):] == [h.ident for h in ajouts] and len(ajouts) == 600
 
 
 def test_ce_que_le_banc_a_appris_ne_compte_ni_la_fenetre_inerte_ni_les_jumelles() -> None:
@@ -514,3 +519,55 @@ def test_le_tri_ne_confirme_que_les_k_meilleures_decouvertes_corrigees_pour_k_se
     assert seule["choisies"][0]["verdict"] == "RETENUE_TRI_K", "K=1 : 2,0 > 1,645"
     negative = B.tri_des_k_meilleures([_mesure_k("x", t_dec=8.0, conf_moy=3.0, net_conf=-0.1)], k=1)
     assert negative["choisies"][0]["verdict"] == "ECHOUE_TRI_K", "le net par trade doit aussi être positif"
+
+
+# ====================================================================================== 11/12/2026 : mouvement propre
+def test_l_index_rend_les_mouvements_du_marche_par_lot_comme_un_a_un() -> None:
+    idx = B.IndexDeMarche()
+    rng = np.random.default_rng(5)
+    for c in ("A", "B", "C"):
+        idx.ajouter(_serie(400, prix=100 * np.exp(np.cumsum(rng.normal(0, 1e-3, 400))), coin=c))
+    de = np.array([1_000_001, 1_000_010, 1_000_100, 999_000])
+    a = de + np.array([5, 30, 0, 5])
+    lot = idx.rendements_pb(de, a)
+    for k in range(3):
+        assert abs(lot[k] - idx.rendement_pb(int(de[k]), int(a[k]))) < 1e-9
+    assert np.isnan(lot[3]), "hors de l'index : inconnu, jamais zéro"
+
+
+def _univers_qui_saute(seul: bool, *, minute_des_autres: int = 2000) -> tuple[B.Serie, B.IndexDeMarche]:
+    n = 3000
+    a = np.full(n, 100.0)
+    a[2000:] = 100.6                                           # +60 pb à la minute 2000
+    autres = np.full(n, 100.0)
+    if not seul:
+        autres[minute_des_autres:] = 100.6
+    idx = B.IndexDeMarche()
+    s = _serie(prix=a, coin="AAA")
+    idx.ajouter(s)
+    for k in range(9):
+        idx.ajouter(_serie(prix=autres, coin=f"B{k}"))
+    return s, idx
+
+
+def test_le_mouvement_propre_se_mesure_contre_le_marche_de_l_univers() -> None:
+    h = _h(declencheur="relatif", seuil=50.0, fenetre_min=5, sens="contrer", duree_min=60)
+    s, idx = _univers_qui_saute(seul=True)                     # propre ≈ 60 × 9/10 = 54 pb ≥ 50
+    t = B.trades_de(h, s, frais_pb=4.5, index=idx)
+    assert [(x.minute - 1_000_000, x.sens) for x in t][:1] == [(2000, -1)]
+    s2, idx2 = _univers_qui_saute(seul=False)                  # tout le marché saute : rien de propre
+    assert B.trades_de(h, s2, frais_pb=4.5, index=idx2) == []
+    assert B.trades_de(_h(declencheur="mouvement", seuil=50.0, sens="contrer", duree_min=60), s2, frais_pb=4.5)
+    assert B.trades_de(h, s, frais_pb=4.5) == [], "sans index du marché : pas mesurable"
+
+
+def test_le_mouvement_propre_ne_lit_pas_le_marche_d_apres_la_decision() -> None:
+    h = _h(declencheur="relatif", seuil=50.0, fenetre_min=5, sens="contrer", duree_min=60)
+    s, idx = _univers_qui_saute(seul=False, minute_des_autres=2003)   # le marché saute 3 min APRÈS la décision
+    t = B.trades_de(h, s, frais_pb=4.5, index=idx)
+    assert t and t[0].minute - 1_000_000 == 2000
+
+
+def test_le_mouvement_propre_se_dit_en_clair() -> None:
+    texte = _h(declencheur="relatif", seuil=25.0, fenetre_min=30).en_clair()
+    assert "25 pb" in texte and "marché" in texte and "30 min" in texte

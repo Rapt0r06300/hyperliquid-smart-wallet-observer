@@ -332,14 +332,29 @@ def trades_par_hypothese(hypotheses: Sequence[B.Hypothese], cache: Mapping[str, 
     source de séries (l'historique externe) que le cache de nos collectes.
 
     9/12/2026 : dans le même passage, l'index de marché de chaque univers (``B.IndexDeMarche``) ; chaque trade reçoit
-    ensuite la part du marché pendant sa tenue (pour apprendre ; le verdict reste au net brut)."""
+    ensuite la part du marché pendant sa tenue (pour apprendre ; le verdict reste au net brut).
+
+    11/12/2026 : « mouvement propre » lit l'index COMPLET de l'univers au moment de la décision ; s'il est au lot, un
+    premier passage bâtit l'index, un second mesure (deux lectures, une série en mémoire à la fois ; sinon une seule)."""
+    def lire() -> Iterable[B.Serie]:
+        return fournir() if fournir is not None else series(cache, funding=funding)
+
+    def univers_de(coin: str) -> str:
+        return "frais_reduits" if ":" in coin else "crypto"
+
     sortie: dict[str, list[B.Trade]] = {h.ident: [] for h in hypotheses}
     index = {u: B.IndexDeMarche() for u in B.UNIVERS}
-    for serie in (fournir() if fournir is not None else series(cache, funding=funding)):
-        index["frais_reduits" if ":" in serie.coin else "crypto"].ajouter(serie)
+    deux_passages = any(h.declencheur == "relatif" for h in hypotheses)
+    if deux_passages:
+        for serie in lire():
+            index[univers_de(serie.coin)].ajouter(serie)
+    for serie in lire():
+        if not deux_passages:
+            index[univers_de(serie.coin)].ajouter(serie)
         for h in hypotheses:
             if B.concerne(h, serie.coin):
-                sortie[h.ident].extend(B.trades_de(h, serie, frais_pb=frais(serie.coin)))
+                sortie[h.ident].extend(B.trades_de(h, serie, frais_pb=frais(serie.coin),
+                                                   index=index[univers_de(serie.coin)] if deux_passages else None))
     univers = {h.ident: h.univers for h in hypotheses}
     return {ident: B.avec_le_marche(trades, index[univers[ident]]) for ident, trades in sortie.items()}
 
@@ -495,12 +510,13 @@ def consigne_pour_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int, *, en
     hyps = [c["hypothese"] for c in candidats]
     prevision = prevoir(mesures, hyps) if prevision is None else prevision
     lignes_candidats = [f"{k}. {c['hypothese'].ident} — {c['origine']} — prévision {_g(prevision.get(c['hypothese'].ident, {}).get('net_pb'))} pb "
-                        f"(réglage le moins vu : {prevision.get(c['hypothese'].ident, {}).get('appui', 0)} mesures)"
+                        f"(appui {prevision.get(c['hypothese'].ident, {}).get('appui', 0)} mesures)"
                         for k, c in enumerate(candidats, 1)]
     texte = "\n".join([
         "GRAMMAIRE (une hypothèse = une valeur de chaque ligne ; notation : univers|declencheur|seuil|fenetre_min|sens|"
         "duree_min|filtre ; les tenues de 1440 et 4320 min comptent le funding réel heure par heure, sur les cryptos comme "
-        "sur les contrats à frais réduits depuis le 9/12/2026) :", grammaire, "",
+        "sur les contrats à frais réduits depuis le 9/12/2026) :", grammaire,
+        "« relatif » (neuf, 11/12/2026) = mouvement du marché MOINS celui de son univers sur la fenêtre.", "",
         f"DÉJÀ MESURÉES : {essais_distincts(mesures)} sur {len(B.toutes_les_hypotheses())}. Les frais et l'écart acheteur-vendeur sont "
         "payés à l'entrée et à la sortie : il faut battre environ 10 pb sur les cryptos.",
         "Lis la BORNE BASSE (le pire plausible), pas la moyenne : une belle moyenne sur peu de trades est le plus souvent "
@@ -516,7 +532,8 @@ def consigne_pour_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int, *, en
             for a in appris]
           or ["(pas encore assez de mesures)"]), "",
         *_sections_communes(mesures, en_avant), "",
-        "CANDIDATES (toutes valides et jamais mesurées ; la prévision est grossière, tirée de la découverte) :",
+        "CANDIDATES (toutes valides et jamais mesurées ; la prévision est grossière, tirée de la découverte ; « appui » = "
+        "mesures du réglage le moins vu) :",
         *(lignes_candidats or ["(aucune)"]), "",
         f"Choisis les {combien} candidates les plus prometteuses par leur NUMÉRO, de la meilleure à la moins bonne. Pour "
         "chacune, un « pourquoi » d'une phrase qui cite le chiffre qui le justifie (borne basse, trades, prévision, loi). "

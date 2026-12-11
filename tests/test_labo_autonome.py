@@ -1023,8 +1023,9 @@ def test_la_page_du_labo_resume_le_banc_des_hypotheses_et_dit_ou_tout_est_note(t
     registre.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lignes) + "\n", encoding="utf-8")
     ligne = next(x for x in pilote.mesures_hors_moteur(tmp_path) if x.startswith("- Banc des hypothèses"))
     # 10/12/2026 : 3 000 essais DISTINCTS (600 des 3 600 de la grammaire étaient des jumelles : « prime » et « funding »
-    # n'utilisent pas la fenêtre, leurs versions 5 et 30 min sont le même essai — `cle_effective`)
-    assert "2 mesurées sur 3 000" in ligne and "1 gelée" in ligne and "0 prometteuse" in ligne
+    # n'utilisent pas la fenêtre, leurs versions 5 et 30 min sont le même essai — `cle_effective`) ; 3 600 depuis le 11/12/2026
+    # (+ 600 du déclencheur « relatif »)
+    assert "2 mesurées sur 3 600" in ligne and "1 gelée" in ligne and "0 prometteuse" in ligne
     assert "« stratégie 2 »" in ligne and "+2,25 pb" in ligne and "pas une preuve" in ligne
     assert "docs/labo/REGISTRE_DES_STRATEGIES.md" in ligne
 
