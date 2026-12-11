@@ -67,31 +67,51 @@ def _marche_qui_continue(tmp_path: Path, jours: int = 30) -> B.Hypothese:
     return B.Hypothese("crypto", "mouvement", 50.0, 5, "suivre", 15, "aucun")
 
 
-def test_le_point_d_entree_du_banc_est_bloque_sans_lire_ni_ecrire(tmp_path: Path) -> None:
-    _marche_qui_continue(tmp_path)
+def test_un_passage_ecrit_ses_choix_avant_de_mesurer_gele_ce_qui_passe_et_ne_remesure_jamais(tmp_path: Path) -> None:
+    h = _marche_qui_continue(tmp_path)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)          # ce que dépose le Certificateur (étape 3ter)
+    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=lambda _t: None) == 0
+    lignes = O.lire_le_registre(tmp_path)
+    types = [x["type"] for x in lignes]
+    assert types.index("CHOIX") < types.index("MESURE"), "le choix est écrit avant la mesure"
+    mesure = next(x for x in lignes if x["type"] == "MESURE")
+    assert mesure["ident"] == h.ident and mesure["bilan"]["verdict"] == "RETENUE_POUR_L_AVANT"
+    assert mesure["bilan"]["decouverte"]["net_moyen_pb"] > 50 and mesure["dollars_par_jour_100"]["confirmation"] > 0
+    assert any(x["type"] == "GEL" and x["ident"] == h.ident for x in lignes)
+    O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=lambda _t: None)
+    assert sum(1 for x in O.lire_le_registre(tmp_path) if x["type"] == "MESURE") == 1, "jamais mesurée deux fois"
+    assert any(x["type"] == "EN_AVANT" for x in O.lire_le_registre(tmp_path)), "la gelée est rejugée en avant"
+    texte = (tmp_path / "docs" / "labo" / "REGISTRE_DES_STRATEGIES.md").read_text(encoding="utf-8")
+    assert h.en_clair() in texte
+
+
+def test_les_propositions_de_l_ia_sont_mesurees_avec_leur_raison_et_la_suite_complete_le_lot(tmp_path: Path) -> None:
+    _marche_qui_continue(tmp_path, jours=12)
     O.construire_le_cache(tmp_path, dire=lambda _t: None)
-    dits: list[str] = []
-    assert O.passage(tmp_path, ia=False, maj_magasin=False, dire=dits.append) == 3
-    assert len(dits) == 1 and "DISABLED_BY_SCOPE" in dits[0]
-    assert not (tmp_path / O.DOSSIER / O.REGISTRE).exists()
-    assert not (tmp_path / O.DOSSIER / O.VERROU).exists()
+    voulue = B.Hypothese("crypto", "pic_volume", 5.0, 30, "contrer", 60, "ecart_serre")
+    recu = []
+
+    def demander(messages, schema):
+        recu.append(messages[-1]["content"])
+        return {"propositions": [{**voulue.en_dict(), "pourquoi": "les pics de volume s'essoufflent"},
+                                 {"univers": "crypto", "declencheur": "mouvement", "seuil": 33, "fenetre_min": 5,
+                                  "sens": "suivre", "duree_min": 15, "filtre": "aucun", "pourquoi": "seuil hors grammaire"}]}
+
+    assert O.passage(tmp_path, combien=4, ia=True, demander=demander, maj_magasin=False, dire=lambda _t: None) == 0
+    assert "GRAMMAIRE" in recu[0] and "Ne promets aucun gain" in recu[0]
+    mesures = [x for x in O.lire_le_registre(tmp_path) if x["type"] == "MESURE"]
+    assert len(mesures) == 4 and mesures[0]["ident"] == voulue.ident and mesures[0]["source"] == "ia"
+    assert mesures[0]["pourquoi"] == "les pics de volume s'essoufflent"
+    assert {m["source"] for m in mesures[1:]} <= {"voisin", "suite"}
+    assert [m["n"] for m in mesures] == [1, 2, 3, 4], "chaque mesure porte son rang : la correction en tient compte"
+    assert mesures[3]["bilan"]["hypotheses_mesurees"] == 4
 
 
-def test_le_banc_bloque_les_propositions_ia_hors_scope_sans_appeler_le_modele(tmp_path: Path) -> None:
-    demandees: list[object] = []
-    dits: list[str] = []
-    assert O.passage(tmp_path, ia=True, demander=lambda *args: demandees.append(args), dire=dits.append) == 3
-    assert demandees == []
-    assert len(dits) == 1 and "DISABLED_BY_SCOPE" in dits[0]
-    assert not list(tmp_path.rglob("REGISTRE.jsonl"))
-
-
-def test_le_scope_est_refuse_avant_meme_de_lire_un_verrou_existant(tmp_path: Path) -> None:
+def test_un_second_passage_simultane_est_refuse(tmp_path: Path) -> None:
     verrou = tmp_path / O.DOSSIER / O.VERROU
     verrou.parent.mkdir(parents=True)
     verrou.write_text(json.dumps({"pid": os.getppid()}), encoding="utf-8")
-    assert O.passage(tmp_path, ia=False, maj_magasin=False, dire=lambda _t: None) == 3
-    assert verrou.exists(), "le garde ne touche pas au verrou/historique déjà présent"
+    assert O.passage(tmp_path, ia=False, maj_magasin=False, dire=lambda _t: None) == 2
 
 
 def test_les_jours_se_decoupent_par_univers_la_ou_il_y_a_cotations_et_flux(tmp_path: Path) -> None:
@@ -148,19 +168,154 @@ def test_le_cache_emporte_le_funding_et_la_prime_et_une_tenue_d_un_jour_se_mesur
 
 
 def test_le_banc_ne_fait_que_lire_le_coffre(tmp_path: Path) -> None:
-    """Le banc général est hors scope et ne doit pas inspecter le cache certificateur."""
+    """4/12/2026 : « Toutes les données du dépôt doivent passer par le certificateur ». Sans les barres déposées par le
+    Certificateur, le banc ne fabrique rien lui-même : il le dit et s'arrête (code 4)."""
     _marche_qui_continue(tmp_path, jours=8)
     dits = []
-    assert O.passage(tmp_path, ia=False, dire=dits.append) == 3
-    assert len(dits) == 1 and "DISABLED_BY_SCOPE" in dits[0]
-    assert not (tmp_path / O.DOSSIER_DU_CACHE / O.CACHE).exists()
+    assert O.passage(tmp_path, ia=False, dire=dits.append) == O.ATTENTE_DU_CERTIFICATEUR
+    assert not (tmp_path / O.DOSSIER_DU_CACHE / O.CACHE).exists() and any("Certificateur" in d for d in dits)
+    assert str(O.DOSSIER_DU_CACHE).replace("\\", "/").startswith("runtime/coffre_certifie/derives")
 
 
-def test_la_cli_refuse_etat_et_passage_avant_toute_lecture(monkeypatch, capsys) -> None:
-    def lecture_interdite(*_args, **_kwargs):
-        raise AssertionError("le registre hors scope ne doit pas être lu")
+def test_la_cli_dit_l_etat_du_registre_et_ne_refuse_plus_le_banc(tmp_path: Path, monkeypatch, capsys) -> None:
+    """9/12/2026, Florent : « Pour le banc des hypothèses oui si ça peut nous permettre d'avoir potentiellement un pnl
+    positif ! ». Le banc coupé le 6/12 (DISABLED_BY_SCOPE) est rallumé : la ligne de commande répond de nouveau."""
+    registre = tmp_path / O.DOSSIER / O.REGISTRE
+    registre.parent.mkdir(parents=True)
+    registre.write_text(json.dumps({"type": "MESURE", "ident": "h1", "n": 1, "bilan": {"verdict": "RIEN"}}), encoding="utf-8")
+    monkeypatch.setattr(O, "RACINE", tmp_path)
+    assert O.main(["--etat"]) == 0
+    sortie = capsys.readouterr()
+    assert "DISABLED_BY_SCOPE" not in sortie.out + sortie.err
+    assert f"1 hypothèses mesurées sur {len(B.toutes_les_hypotheses())}" in sortie.out and "0 gelée" in sortie.out
 
-    monkeypatch.setattr(O, "lire_le_registre", lecture_interdite)
-    for args in (("--etat",), ("--passage",)):
-        assert O.main(list(args)) == 3
-        assert "DISABLED_BY_SCOPE" in capsys.readouterr().err
+def test_le_banc_passe_la_duree_de_tenue_aux_bornes_de_la_mesure_et_du_jugement_en_avant(tmp_path: Path, monkeypatch) -> None:
+    """9/12/2026 : les bornes tiennent compte du chevauchement des tenues ; l'outil doit leur donner la durée."""
+    h = _marche_qui_continue(tmp_path)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    vus: list[tuple[str, object]] = []
+    vrai_bilan, vrai_juge = B.bilan, B.juger_en_avant
+
+    def bilan(*a, **k):
+        vus.append(("bilan", k.get("duree_min")))
+        return vrai_bilan(*a, **k)
+
+    def juge(*a, **k):
+        vus.append(("avant", k.get("duree_min")))
+        return vrai_juge(*a, **k)
+
+    monkeypatch.setattr(B, "bilan", bilan)
+    monkeypatch.setattr(B, "juger_en_avant", juge)
+    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=lambda _t: None) == 0
+    O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=lambda _t: None)
+    assert ("bilan", h.duree_min) in vus and ("avant", h.duree_min) in vus
+
+def _cache_d_un_contrat_sans_etat(coin: str = "xyz:AAA", jours: int = 4) -> dict:
+    n = jours * 1440
+    minutes = np.arange(n, dtype=np.int64) + 1_000_020
+    prix = 100.0 + np.sin(np.arange(n) / 500.0)
+    return {"coins": np.array([coin]), "q_code": np.zeros(n, dtype=np.int32), "q_minute": minutes, "q_bid": prix - 0.01,
+            "q_ask": prix + 0.01, "f_code": np.zeros(n, dtype=np.int32), "f_minute": minutes, "f_achat": np.full(n, 1000.0),
+            "f_vente": np.full(n, 300.0), "f_gros": np.full(n, 10.0)}
+
+
+def test_le_funding_reel_heure_par_heure_complete_un_contrat_sans_etat_minute_par_minute() -> None:
+    """9/12/2026 : nos collectes n'ont pas l'état minute par minute (funding prévu) des contrats xyz: ; sans funding, une
+    tenue longue n'est pas comptée, donc une hypothèse gelée sur ces marchés ne pourrait jamais être jugée EN AVANT. Le
+    funding RÉEL de chaque heure (famille funding_history du coffre) la complète ; il ne remplace jamais l'état mesuré."""
+    cache = _cache_d_un_contrat_sans_etat()
+    heures = np.arange(1_000_020, 1_000_020 + 4 * 1440, 60, dtype=np.int64)
+    funding = {"xyz:AAA": (heures, np.full(heures.size, 1e-5), np.full(heures.size, 2.0))}
+    sans = next(iter(O.series(cache)))
+    avec = next(iter(O.series(cache, funding=funding)))
+    assert sans.funding is None and int(np.isfinite(avec.funding).sum()) == heures.size
+    h = B.Hypothese("frais_reduits", "desequilibre", 0.3, 5, "suivre", 1440, "aucun")
+    frais = lambda _coin: 0.9  # noqa: E731
+    assert O.trades_par_hypothese([h], cache, frais)[h.ident] == [], "funding inconnu : la tenue longue n'est pas comptée"
+    comptes = O.trades_par_hypothese([h], cache, frais, funding=funding)[h.ident]
+    assert comptes, "avec le funding réel, la tenue longue est mesurée"
+
+def test_le_banc_lit_le_funding_du_coffre_sans_jamais_fabriquer_le_fichier_derive(tmp_path: Path) -> None:
+    """9/12/2026 (défaut de branchement) : le banc appelait ``magasin_externe.funding_horaire``, qui RÉÉCRIT le fichier
+    dérivé quand il est périmé : le labo fabriquait une donnée dérivée sans le Certificateur. Il lit seulement."""
+    import magasin_externe as mx
+
+    shard = tmp_path / "runtime" / "coffre_certifie" / "funding_history" / "f.jsonl"
+    shard.parent.mkdir(parents=True)
+    shard.write_text(json.dumps({"coin": "xyz:AAA", "ts_ms": 3_600_000 * 500_000, "funding": 1e-5, "premium": 2e-4}) + chr(10),
+                     encoding="utf-8")
+    (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [
+        {"famille": "funding_history", "shard": "runtime/coffre_certifie/funding_history/f.jsonl", "sha256": "abc"}]}), encoding="utf-8")
+    assert O.funding_du_coffre(tmp_path) == {} and not (tmp_path / mx.FUNDING).exists(), "rien de déposé : rien de fabriqué"
+    mx.funding_horaire(tmp_path)                       # ce que fait le Certificateur (étape des données dérivées)
+    lu = O.funding_du_coffre(tmp_path)
+    assert list(lu) == ["xyz:AAA"] and float(lu["xyz:AAA"][1][0]) == 1e-5
+
+
+def test_un_passage_qui_a_ecrit_ses_choix_mesure_toujours_son_premier_lot(tmp_path: Path) -> None:
+    """9/12/2026, passage n° 101 : l'IA (réflexion sans plafond) avait mangé tout le budget de temps, et le passage a écrit
+    12 choix sans en mesurer AUCUN — le travail de l'IA perdu, des choix sans mesure. Un passage qui a écrit ses choix
+    mesure au moins son premier lot (ses premiers choix) ; le budget ne coupe que les lots suivants."""
+    _marche_qui_continue(tmp_path, jours=12)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    assert O.passage(tmp_path, combien=8, budget_s=0.0, ia=False, maj_magasin=False, dire=lambda _t: None) == 0
+    lignes = O.lire_le_registre(tmp_path)
+    choix = [x["ident"] for x in lignes if x["type"] == "CHOIX"]
+    mesures = [x["ident"] for x in lignes if x["type"] == "MESURE"]
+    assert len(choix) == 8 and mesures == choix[:4], "le premier lot est mesuré, les suivants attendent le budget"
+
+
+def test_les_trades_d_un_passage_portent_la_part_du_marche_de_leur_univers() -> None:
+    """9/12/2026 : l'index de marché se construit dans le MÊME passage sur les marchés (une seule lecture des séries)."""
+    cache = _cache_d_un_contrat_sans_etat()
+    heures = np.arange(1_000_020, 1_000_020 + 4 * 1440, 60, dtype=np.int64)
+    funding = {"xyz:AAA": (heures, np.full(heures.size, 1e-5), np.full(heures.size, 2.0))}
+    h = B.Hypothese("frais_reduits", "desequilibre", 0.3, 5, "suivre", 1440, "aucun")
+    comptes = O.trades_par_hypothese([h], cache, lambda _coin: 0.9, funding=funding)[h.ident]
+    assert comptes and all(t.marche_pb is not None for t in comptes)
+    seul = comptes[0]                                  # un seul marché dans l'univers : le marché, c'est lui
+    serie = next(iter(O.series(cache, funding=funding)))
+    i, j = seul.entree_min - serie.debut, seul.sortie_min - serie.debut
+    mid = (serie.bid + serie.ask) / 2
+    assert abs(seul.marche_pb - seul.sens * float(np.log(mid[j] / mid[i])) * 1e4) < 1e-6
+
+
+def test_un_passage_limite_a_une_zone_ne_choisit_que_dans_la_zone_et_le_dit(tmp_path: Path) -> None:
+    """11/12/2026 : ``--zone-ouverte`` ne mesure que ce que les lois laissent ouvert. Hors de la zone, une hypothèse est
+    écartée comme un univers sans assez de jours : l'ordre fixé d'avance ne bouge pas, rien n'est rangé autrement."""
+    _marche_qui_continue(tmp_path, jours=12)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    dits: list[str] = []
+    assert O.passage(tmp_path, combien=8, ia=False, maj_magasin=False, dire=dits.append,
+                     zone=lambda h: h.duree_min >= B.DUREE_LENTE_MIN, nom_de_zone="tenues longues") == 0
+    lignes = O.lire_le_registre(tmp_path)
+    choix = [B.Hypothese.depuis(x["hypothese"]) for x in lignes if x["type"] == "CHOIX"]
+    assert choix and all(h.duree_min >= B.DUREE_LENTE_MIN for h in choix)
+    assert next(x for x in lignes if x["type"] == "PASSAGE")["zone"] == "tenues longues"
+    assert any("tenues longues" in t for t in dits)
+
+
+def test_zone_d_abord_revient_a_toute_la_grammaire_quand_la_zone_n_a_plus_rien(tmp_path: Path) -> None:
+    """11/12/2026 : « d'abord » = la zone tant qu'il y reste une hypothèse mesurable, puis toute la grammaire (le pilote ne
+    doit pas se mettre au repos parce qu'une zone est finie). Ici le marché synthétique n'a que des cryptos : la zone des
+    frais réduits n'a rien de mesurable, le passage choisit donc dans toute la grammaire, et le dit."""
+    _marche_qui_continue(tmp_path, jours=12)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    dits: list[str] = []
+    assert O.passage(tmp_path, combien=8, ia=False, maj_magasin=False, dire=dits.append, zone=B.dans_la_zone_ouverte,
+                     nom_de_zone="zone vide", zone_d_abord=True) == 0
+    lignes = O.lire_le_registre(tmp_path)
+    assert len([x for x in lignes if x["type"] == "CHOIX"]) == 8
+    assert "zone" not in next(x for x in lignes if x["type"] == "PASSAGE")
+    assert any("zone vide" in t and "toute la grammaire" in t for t in dits)
+
+
+def test_auto_passe_a_nos_collectes_quand_la_zone_est_mesuree_sur_l_externe() -> None:
+    """11/12/2026 : le pilote demande la zone seule. « auto » doit regarder la ZONE : sinon l'externe, à qui il reste des
+    hypothèses réfutées hors zone, serait choisi pour toujours et le banc ne lirait jamais nos nouveaux jours."""
+    zone = [h for h in B.toutes_les_hypotheses() if B.dans_la_zone_ouverte(h)]
+    toutes = [{"ident": h.ident, "donnees": "externe"} for h in zone]
+    assert O.donnees_auto(True, toutes, zone=B.dans_la_zone_ouverte) == "alina"
+    assert O.donnees_auto(True, toutes[:-1], zone=B.dans_la_zone_ouverte) == "externe"
+    assert O.donnees_auto(True, toutes, zone=None) == "externe", "sans zone, il reste le reste de la grammaire"
+    assert O.donnees_auto(False, [], zone=B.dans_la_zone_ouverte) == "alina"

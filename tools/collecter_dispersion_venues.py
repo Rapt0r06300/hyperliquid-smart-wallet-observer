@@ -42,8 +42,14 @@ sys.path.insert(0, str(RACINE / "src"))
 URL_HL = "https://api.hyperliquid.xyz/info"
 URL_BINANCE = "https://fapi.binance.com/fapi/v1/premiumIndex"
 
-#: 🔴 Binance publie un funding par 8 h. HL paie par heure. Facteur 8, une seule fois, ici.
+#: 🔴 Binance publie un funding PAR PÉRIODE. HL paie par heure. La période par défaut est 8 h...
 HEURES_PAR_PERIODE_BINANCE = 8.0
+#: ... mais PAS pour toutes les pièces (11/12/2026) : beaucoup paient toutes les 4 h, quelques-unes toutes les heures.
+#: Diviser toujours par 8 rendait leur funding deux (ou huit) fois trop bas : 1 731 jours-pièces sur 2 114 du coffre
+#: étaient à 4 h. ``fundingInfo`` (public) liste les pièces dont la période a été changée ; les autres gardent 8 h.
+URL_BINANCE_PERIODES = "https://fapi.binance.com/fapi/v1/fundingInfo"
+RELIRE_LES_PERIODES_S = 3_600.0
+_PERIODES: dict = {"lu_a": None, "valeurs": None}
 
 SORTIE = Path("runtime") / "data" / "dispersion_venues.jsonl"
 # 21/07 — LE BLOCAGE DE L'ARBITRAGE : on ne surveillait que 10 MAJORS, c'est-a-dire
@@ -101,8 +107,40 @@ def funding_hyperliquid() -> dict[str, float]:
     return {c: d["f"] for c, d in donnees_hyperliquid().items()}
 
 
+def periodes_binance() -> dict[str, float] | None:
+    """{symbole: heures} des pièces Binance dont la période n'est pas 8 h, relu au plus une fois par heure. ``None`` si
+    on ne l'a jamais su (appel en panne dès le départ) : alors le taux horaire est inconnu."""
+    maintenant = time.monotonic()
+    if _PERIODES["valeurs"] is not None and _PERIODES["lu_a"] is not None \
+            and maintenant - _PERIODES["lu_a"] < RELIRE_LES_PERIODES_S:
+        return _PERIODES["valeurs"]
+    try:
+        data = _get(URL_BINANCE_PERIODES)
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return _PERIODES["valeurs"]                # la dernière liste connue, sinon None
+    if not isinstance(data, list):
+        return _PERIODES["valeurs"]
+    valeurs: dict[str, float] = {}
+    for row in data:
+        try:
+            heures = float(row.get("fundingIntervalHours"))
+            sym = str(row.get("symbol") or "")
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if sym and heures == heures and heures > 0:
+            valeurs[sym] = heures
+    _PERIODES.update(lu_a=maintenant, valeurs=valeurs)
+    return valeurs
+
+
 def donnees_binance() -> dict[str, dict]:
-    """{coin: {"f": bps/h, "px": markPrice}}. ⚠️ funding Binance = PAR 8 H -> /8."""
+    """{coin: {"f": bps/h, "px": markPrice, "periode_h", "taux_periode"}}. ⚠️ funding Binance = PAR PÉRIODE (8 h par
+    défaut, 4 h ou 1 h pour beaucoup de pièces) -> divisé par SA période."""
+    periodes = periodes_binance()
+    if periodes is None:                           # période inconnue : rien plutôt qu'un taux faux, et on dit pourquoi
+        print("[venues] périodes de funding Binance illisibles (fundingInfo) : rien écrit plutôt qu'un taux "
+              "horaire faux", flush=True)
+        return {}
     data = _get(URL_BINANCE)
     if not isinstance(data, list):
         return {}
@@ -118,8 +156,9 @@ def donnees_binance() -> dict[str, dict]:
             continue
         if f8 != f8:
             continue
-        out[sym[:-4].upper()] = {"f": (f8 / HEURES_PAR_PERIODE_BINANCE) * 1e4,
-                                 "px": px if px > 0 else None}
+        heures = periodes.get(sym, HEURES_PAR_PERIODE_BINANCE)
+        out[sym[:-4].upper()] = {"f": (f8 / heures) * 1e4, "px": px if px > 0 else None,
+                                 "periode_h": heures, "taux_periode": f8}
     return out
 
 
@@ -172,6 +211,9 @@ def une_passe(root: Path, coins: list[str]) -> tuple[int, int]:
                  "dispersion_bps_h": round(abs(float(a) - float(b)), 6),
                  "venue_haute": "BINANCE" if b > a else "HL",
                  "read_only": True, "real_execution": False}
+        if db.get("periode_h") is not None:            # 11/12/2026 : le taux brut et sa période, pour recalculer
+            ligne["bin_periode_h"] = db["periode_h"]
+            ligne["bin_taux_periode"] = db.get("taux_periode")
         # dislocation de PRIX du meme perp (les deux mids etaient deja dans les reponses)
         if da.get("px") and db.get("px"):
             ecart = (float(da["px"]) - float(db["px"])) / float(db["px"]) * 1e4

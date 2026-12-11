@@ -126,3 +126,21 @@ def test_explain_decision_commands(tmp_path):
     assert "simulation_only" in latest.output
     assert no_trade.exit_code == 0
     assert "EDGE_REMAINING_TOO_LOW" in no_trade.output
+
+
+def test_les_portes_ne_balaient_pas_runtime_pour_un_resultat_que_personne_ne_lit(tmp_path, monkeypatch):
+    """11/12/2026 : run_quality_gates appelait scan_runtime_hygiene (parcours de data/, logs/, runtime/data : ~5 M de
+    fichiers) puis jetait le résultat : aucune porte ne le lit. Cache disque froid = plus de 9 min, et le test ci-dessus
+    rougissait sans qu'aucun code ait changé. Le contrôle d'hygiène reste à runtime-check."""
+    import hl_observer.release.quality_gates as Q
+    import hl_observer.runtime.hygiene as H
+
+    def interdit(*_args, **_kwargs):
+        raise AssertionError("balayage de runtime/ dont aucune porte ne lit le résultat")
+
+    monkeypatch.setattr(H, "scan_runtime_hygiene", interdit)
+    monkeypatch.setattr(Q, "scan_runtime_hygiene", interdit, raising=False)
+    log_dir = tmp_path / "logs a envoyer"
+    _write_complete_logs(log_dir)
+    report = Q.run_quality_gates(Path("."), log_dir=log_dir)
+    assert {"GATE_SECURITY", "GATE_RUNTIME_WRITES", "GATE_NO_REAL_EXECUTION"} <= {gate.name for gate in report.gates}

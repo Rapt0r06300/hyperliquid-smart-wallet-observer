@@ -1,11 +1,15 @@
-"""Banc général d'hypothèses, conservé pour l'historique et la reproductibilité.
+"""BANC DES HYPOTHÈSES — l'outil (4/12/2026). PAPER, lecture seule : aucun ordre, aucune clé, rien d'activé.
 
 DEMANDE DE FLORENT, le 4/12/2026 : « quand je lance le labo il ne doit jamais s'arrêter, toujours s'auto améliorer avec
-l'aide de l'IA de re tester des stratégies, apprendre, comprendre (...) Et tout doit être noté ». Ce banc n'appartient
-pas à la famille économique Copy-Vault : ses registres restent archivés, mais ses points d'entrée refusent tout nouveau
-passage sous le périmètre actuel.
+l'aide de l'IA de re tester des stratégies, apprendre, comprendre (...) Et tout doit être noté ». Le pilote du labo lance
+un PASSAGE du banc quand le moteur Copy-Vault n'a plus rien à chercher (au lieu d'« attendre des jours neufs »).
 
-ANCIEN COMPORTEMENT (archivé, non lancé par le labo actuel) :
+COUPÉ le 6/12/2026 (règle « Copy-Vault seul », DISABLED_BY_SCOPE), RALLUMÉ le 9/12/2026 par Florent : « Pour le banc
+des hypothèses oui si ça peut nous permettre d'avoir potentiellement un pnl positif ! ». Seul le banc revient : les
+juges HLP et portage restent coupés. Les gardes sont inchangées (choix écrit avant la mesure, jamais deux mesures,
+correction pour le nombre d'hypothèses, gel puis jugement EN AVANT sur les jours d'après).
+
+UN PASSAGE :
   1. met à jour le magasin de barres depuis le coffre (borné ; sauté pendant que le Certificateur travaille) et le cache
      compact du banc (cotations Hyperliquid + flux d'ordres, à la minute) ;
   2. rejuge EN AVANT chaque hypothèse gelée (les jours d'après son gel : la seule preuve) ;
@@ -16,8 +20,10 @@ ANCIEN COMPORTEMENT (archivé, non lancé par le labo actuel) :
   5. réécrit le registre lisible de TOUTES les stratégies (``docs/labo/REGISTRE_DES_STRATEGIES.md`` et ``.csv``).
 Tout est ajouté à ``runtime/research_lab/banc_hypotheses/REGISTRE.jsonl`` (rien n'est jamais réécrit ni effacé).
 
-Les options historiques `--passage` et `--etat` sont gardées pour compatibilité de commande, mais répondent
-`DISABLED_BY_SCOPE` (code 3) avant toute lecture de données ou écriture de rapport.
+    python tools/banc_des_hypotheses.py --passage [--combien 12] [--budget-s 900] [--sans-ia]
+    python tools/banc_des_hypotheses.py --etat
+Codes : 0 fait ; 2 un autre passage tourne ; 4 plus rien à mesurer ni à rejuger aujourd'hui ; 5 les barres ne sont
+pas encore dans le coffre (le Certificateur les y dépose, étape 3ter).
 """
 from __future__ import annotations
 
@@ -136,6 +142,24 @@ def lire_le_registre(racine: Path) -> list[dict[str, Any]]:
     return lignes
 
 
+def essais_distincts(mesures: Iterable[Mapping[str, Any]]) -> int:
+    """10/12/2026 : le nombre d'ESSAIS RÉELS mesurés (deux jumelles « prime / funding » ne comptent qu'une fois)."""
+    return len({B.cle_effective(str(m["ident"])) + ("@externe" if m.get("donnees") == "externe" else "") for m in mesures})
+
+
+def donnees_auto(externe_pret: bool, mesures: Iterable[Mapping[str, Any]],
+                 zone: Callable[[B.Hypothese], bool] | None = None) -> str:
+    """« auto » : l'historique externe tant qu'il est prêt et qu'il lui reste des hypothèses, sinon nos collectes.
+    11/12/2026 : pour un passage limité à une zone, « il reste » se lit DANS la zone (sinon l'externe, à qui il reste des
+    hypothèses réfutées hors zone, serait choisi pour toujours et nos nouveaux jours ne seraient jamais lus)."""
+    externes = [m for m in mesures if m.get("donnees") == "externe"]
+    if zone is None:
+        return "externe" if externe_pret and essais_distincts(externes) < len(B.toutes_les_hypotheses()) else "alina"
+    faites = {B.cle_effective(str(m["ident"])) for m in externes}
+    reste = any(B.cle_effective(h.ident) not in faites for h in B.toutes_les_hypotheses() if zone(h))
+    return "externe" if externe_pret and reste else "alina"
+
+
 def cle_de_mesure(x: Mapping[str, Any]) -> str:
     """4/12/2026 : une même hypothèse peut être mesurée une fois sur NOS collectes et une fois sur l'historique EXTERNE."""
     return str(x["ident"]) + ("@externe" if x.get("donnees") == "externe" else "")
@@ -143,6 +167,11 @@ def cle_de_mesure(x: Mapping[str, Any]) -> str:
 
 def mesures_du_registre(lignes: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     return {cle_de_mesure(x): dict(x) for x in lignes if x.get("type") == "MESURE"}
+
+
+def mesures_pour_la_correction(mesures: Sequence[Mapping[str, Any]], lignes: Iterable[Mapping[str, Any]]) -> int:
+    """10/12/2026 : la correction de la découverte compte AUSSI les pistes libres mesurées (``tools/piste_libre.py``)."""
+    return len(mesures) + sum(1 for x in lignes if x.get("type") == "LIBRE_MESURE")
 
 
 # ====================================================================================== les données
@@ -219,7 +248,24 @@ def charger_le_cache(racine: Path) -> dict[str, np.ndarray]:
         return {k: z[k] for k in z.files}
 
 
-def series(cache: Mapping[str, np.ndarray], *, coins: Iterable[str] | None = None) -> Iterable[B.Serie]:
+def funding_du_coffre(racine: Path) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """9/12/2026 : le funding RÉEL de chaque heure (et la prime), tel que le Certificateur l'a déposé
+    (``magasin_externe.FUNDING``). LECTURE SEULE : avant, le banc appelait ``magasin_externe.funding_horaire``, qui
+    réécrit le fichier dérivé quand il est périmé (le labo fabriquait une donnée sans le Certificateur). Absent : rien
+    n'est fabriqué, une tenue longue sans funding connu n'est simplement pas comptée."""
+    import magasin_externe
+
+    try:
+        with np.load(racine / magasin_externe.FUNDING, allow_pickle=False) as z:
+            return {str(c): (z[f"h_{i}"], z[f"t_{i}"], z[f"p_{i}"]) for i, c in enumerate(z["coins"].tolist())}
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
+def series(cache: Mapping[str, np.ndarray], *, coins: Iterable[str] | None = None,
+           funding: Mapping[str, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None) -> Iterable[B.Serie]:
+    """9/12/2026 : un marché sans état minute par minute (les contrats xyz: dans nos collectes) prend le funding RÉEL de
+    chaque heure (``funding``) ; l'état mesuré, quand il existe, n'est jamais remplacé."""
     noms = cache["coins"].tolist()
     if "q_code" not in cache:
         return
@@ -239,6 +285,9 @@ def series(cache: Mapping[str, np.ndarray], *, coins: Iterable[str] | None = Non
         aa, ab = np.searchsorted(a_code, code), np.searchsorted(a_code, code, side="right")
         etat = ({"a_minutes": cache["a_minute"][aa:ab], "funding": cache["a_funding"][aa:ab], "prime": cache["a_prime"][aa:ab]}
                 if ab > aa else {})
+        if not etat and funding is not None and coin in funding:
+            heures, taux, prime = funding[coin]
+            etat = {"a_minutes": heures, "funding": taux, "prime": prime}
         yield B.Serie.depuis(coin, cache["q_minute"][qa:qb], cache["q_bid"][qa:qb], cache["q_ask"][qa:qb], *flux, **etat)
 
 
@@ -276,15 +325,23 @@ def jours_du_cache(cache: Mapping[str, np.ndarray], univers: str) -> tuple[list[
 
 def trades_par_hypothese(hypotheses: Sequence[B.Hypothese], cache: Mapping[str, np.ndarray],
                          frais: Callable[[str], float], *,
-                         fournir: Callable[[], Iterable[B.Serie]] | None = None) -> dict[str, list[B.Trade]]:
+                         fournir: Callable[[], Iterable[B.Serie]] | None = None,
+                         funding: Mapping[str, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
+                         ) -> dict[str, list[B.Trade]]:
     """Marché par marché (une seule série en mémoire à la fois), toutes les hypothèses du lot. ``fournir`` : une autre
-    source de séries (l'historique externe) que le cache de nos collectes."""
+    source de séries (l'historique externe) que le cache de nos collectes.
+
+    9/12/2026 : dans le même passage, l'index de marché de chaque univers (``B.IndexDeMarche``) ; chaque trade reçoit
+    ensuite la part du marché pendant sa tenue (pour apprendre ; le verdict reste au net brut)."""
     sortie: dict[str, list[B.Trade]] = {h.ident: [] for h in hypotheses}
-    for serie in (fournir() if fournir is not None else series(cache)):
+    index = {u: B.IndexDeMarche() for u in B.UNIVERS}
+    for serie in (fournir() if fournir is not None else series(cache, funding=funding)):
+        index["frais_reduits" if ":" in serie.coin else "crypto"].ajouter(serie)
         for h in hypotheses:
             if B.concerne(h, serie.coin):
                 sortie[h.ident].extend(B.trades_de(h, serie, frais_pb=frais(serie.coin)))
-    return sortie
+    univers = {h.ident: h.univers for h in hypotheses}
+    return {ident: B.avec_le_marche(trades, index[univers[ident]]) for ident, trades in sortie.items()}
 
 
 # ====================================================================================== l'IA
@@ -331,7 +388,8 @@ def candidats_pour_l_ia(mesures: Sequence[Mapping[str, Any]], *, deja: Iterable[
     """Une liste courte de candidates VALIDES (dans la grammaire), JAMAIS mesurées, dans un univers qui a assez de
     jours : d'abord les voisines des plus solides (borne basse de découverte), puis quelques-unes au hasard (explorer)."""
     grammaire = {h.ident: h for h in B.toutes_les_hypotheses()}
-    permis, vues, sortie = set(univers_permis), set(deja), []
+    # 10/12/2026 : comparé sur l'ESSAI RÉEL : la jumelle « prime / funding » d'un essai fait n'est jamais proposée.
+    permis, vues, sortie = set(univers_permis), {B.cle_effective(x) for x in deja}, []
 
     def prendre(h: B.Hypothese, origine: str) -> None:
         if h.ident in grammaire and h.ident not in vues and h.univers in permis and len(sortie) < n:
@@ -419,8 +477,10 @@ def consigne_pour_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int, *, en
                        prevision: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, str]]:
     def ligne(m: Mapping[str, Any]) -> str:
         d = _decouverte(m)
-        return (f"- {m['ident']} : borne basse {_g(d.get('borne_basse_pb'))} pb, moyenne {_g(d.get('net_moyen_pb'))} pb, "
-                f"{d.get('trades')} trades")
+        marche = (f", dont marché {_g(d['marche_moyen_pb'])} pb, hors marché {_g(d.get('hors_marche_moyen_pb'))} pb"
+                  if d.get("marche_moyen_pb") is not None else "")
+        return (f"- {m['ident']} : borne basse {_g(d.get('borne_basse_pb'))} pb, moyenne {_g(d.get('net_moyen_pb'))} pb"
+                f"{marche}, {d.get('trades')} trades")
 
     classees = sorted((m for m in mesures if _decouverte(m).get("borne_basse_pb") is not None),
                       key=lambda m: -float(_decouverte(m)["borne_basse_pb"]))
@@ -436,16 +496,21 @@ def consigne_pour_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int, *, en
                         for k, c in enumerate(candidats, 1)]
     texte = "\n".join([
         "GRAMMAIRE (une hypothèse = une valeur de chaque ligne ; notation : univers|declencheur|seuil|fenetre_min|sens|"
-        "duree_min|filtre ; funding, prime et les tenues de 1440 et 4320 min sont réservés aux cryptos, le funding y est "
-        "compté heure par heure) :", grammaire, "",
-        f"DÉJÀ MESURÉES : {len(mesures)} sur {len(B.toutes_les_hypotheses())}. Les frais et l'écart acheteur-vendeur sont "
+        "duree_min|filtre ; les tenues de 1440 et 4320 min comptent le funding réel heure par heure, sur les cryptos comme "
+        "sur les contrats à frais réduits depuis le 9/12/2026) :", grammaire, "",
+        f"DÉJÀ MESURÉES : {essais_distincts(mesures)} sur {len(B.toutes_les_hypotheses())}. Les frais et l'écart acheteur-vendeur sont "
         "payés à l'entrée et à la sortie : il faut battre environ 10 pb sur les cryptos.",
         "Lis la BORNE BASSE (le pire plausible), pas la moyenne : une belle moyenne sur peu de trades est le plus souvent "
         "de la chance, et la chance ne se reproduit pas.",
+        "« dont marché » = ce que le marché entier de l'univers a fait pendant les tenues, dans le sens des trades. Un net "
+        "qui vient surtout du marché est un pari sur la tendance : mesuré le 9/12/2026, ces paris s'inversent d'une "
+        "période à l'autre. Préfère ce qui gagne HORS marché.",
         "LES PLUS SOLIDES EN DÉCOUVERTE (par borne basse) :", *([ligne(m) for m in classees[:12]] or ["(aucune)"]),
         "LES PIRES :", *([ligne(m) for m in classees[-5:]] or ["(aucune)"]),
         "CE QUI PERD LE MOINS, réglage par réglage (net médian en découverte) :",
-        *([f"- {a['reglage']} = {a['valeur']} : {a['net_median_pb']} pb ({a['hypotheses']} hypothèses)" for a in appris]
+        *([f"- {a['reglage']} = {a['valeur']} : {a['net_median_pb']} pb ({a['hypotheses']} hypothèses"
+            + (f" ; hors marché médian {_g(a['hors_marche_median_pb'])} pb" if "hors_marche_median_pb" in a else "") + ")"
+            for a in appris]
           or ["(pas encore assez de mesures)"]), "",
         *_sections_communes(mesures, en_avant), "",
         "CANDIDATES (toutes valides et jamais mesurées ; la prévision est grossière, tirée de la découverte) :",
@@ -551,6 +616,7 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
     prevision = prevoir(mesures, [c["hypothese"] for c in candidats])
     consigne = consigne_pour_l_ia(mesures, combien, en_avant=en_avant, candidats=candidats, prevision=prevision)
     jetons: list[int] = []
+    appels: list[dict[str, Any]] = []      # 9/12/2026 : durée, fin et panne de chaque appel (la note du passage les garde)
     modele = "essai"
 
     def poser(messages: list[dict[str, str]], *, graine: int, temperature: float) -> dict[str, Any] | None:
@@ -563,7 +629,19 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
                         contexte=ia.contexte_pour(modele), graine=graine, rapport=rapport, delai_s=900.0)
         if isinstance(rapport.get("jetons_consigne"), int):
             jetons.append(rapport["jetons_consigne"])
+        appels.append({**rapport, "rendu": r is not None})
         return r
+
+    def resume_des_appels() -> str:
+        if not appels:
+            return ""
+        durees = [float(a.get("duree_s") or 0.0) for a in appels]
+        coupees = sum(1 for a in appels if a.get("reponse_coupee"))
+        sans = [a for a in appels if not a["rendu"]]
+        pannes = sorted({str(a.get("panne") or a.get("fin") or "contrat") for a in sans})
+        return (f" ; {len(appels)} appels en {sum(durees):.0f} s (le plus long {max(durees):.0f} s"
+                + (f", {coupees} coupé(s)" if coupees else "")
+                + (f", {len(sans)} sans réponse ({', '.join(pannes)})" if sans else "") + ")")
 
     def executer() -> tuple[list[dict[str, Any]], str]:
         reponses = [poser(consigne, graine=1000 * len(mesures) + k, temperature=0.6) for k in range(AVIS)]
@@ -576,7 +654,7 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
         avis = [_numeros(r, n) for r in reponses]
         valides = [a for a, _ in avis if a]
         if not valides:
-            return [], f"IA consultée ({modele}) : réponses inutilisables"
+            return [], f"IA consultée ({modele}) : réponses inutilisables{resume_des_appels()}"
         raisons: dict[int, str] = {}
         for _a, rs in avis:
             for k, txt in rs.items():
@@ -590,12 +668,14 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
             finales, relecture = votees, "relecture impossible, vote gardé"
         else:
             finales = [k for k in votees if k in set(gardees)]
-            relecture = f"relecture : {len(votees) - len(finales)} retirée(s)"
+            hors = [k for k in gardees if k not in set(votees)]     # 11/12/2026 : rien gardé ≠ réponse hors de la liste
+            relecture = (f"relecture : {len(votees) - len(finales)} retirée(s)"
+                         + (f", {len(hors)} numéro(s) hors de la liste votée" if hors else ""))
         propositions = [{**candidats[k - 1]["hypothese"].en_dict(), "pourquoi": raisons_relues.get(k) or raisons.get(k, "")}
                         for k in finales]
         taille = f", consigne {max(jetons)} jetons" if jetons else ""
         return propositions, (f"IA consultée ({modele}, {VERSION_IA}) : {len(finales)} choix sur {n} candidates — "
-                              f"{AVIS} avis, vote, {relecture}{taille}")
+                              f"{AVIS} avis, vote, {relecture}{taille}{resume_des_appels()}")
 
     if demander is not None:
         return executer()
@@ -634,21 +714,23 @@ def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: M
     a_juger = [h for h in a_juger if h is not None]
     if not a_juger:
         return 0
-    trades = trades_par_hypothese(a_juger, cache, frais)
+    trades = trades_par_hypothese(a_juger, cache, frais, funding=funding_du_coffre(racine))
     for h in a_juger:
-        j = B.juger_en_avant(trades[h.ident], gel_jour=str(gelees[h.ident]["gel_jour"]))
+        j = B.juger_en_avant(trades[h.ident], gel_jour=str(gelees[h.ident]["gel_jour"]), duree_min=h.duree_min)
         ajouter(racine, {"type": "EN_AVANT", "ident": h.ident, "jugement": j})
         dire(f"En avant — {h.en_clair()} → {j['verdict']} ({j['trades']} trades après le gel, net {_fr(j['net_moyen_pb'])} pb).")
     return len(a_juger)
 
 
-def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
+def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
             imposees: Sequence[B.Hypothese] = (), dire: Callable[[str], None] = print,
             demander: Callable[..., dict[str, Any] | None] | None = None, maj_magasin: bool = True,
-            donnees: str = "auto") -> int:
+            donnees: str = "auto", zone: Callable[[B.Hypothese], bool] | None = None, nom_de_zone: str = "",
+            zone_d_abord: bool = False) -> int:
     """``donnees`` (4/12/2026) : « externe » = chercher sur l'historique Hyperliquid externe (dix mois), « alina » = sur
     nos collectes, « auto » = l'externe tant qu'il est prêt et qu'il lui reste des hypothèses, sinon nos collectes. Le
-    jugement EN AVANT se fait toujours sur nos collectes."""
+    jugement EN AVANT se fait toujours sur nos collectes. ``zone`` (11/12/2026) : ne choisir que les hypothèses qu'elle
+    accepte (``--zone-ouverte`` : celles que les lois laissent ouvertes) ; les autres sont écartées comme déjà prises."""
     debut = time.monotonic()
     verrou = racine / DOSSIER / VERROU
     with contextlib.suppress(OSError, ValueError):
@@ -669,16 +751,15 @@ def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float
         if donnees == "auto":
             import banc_externe
 
-            faites = sum(1 for m in toutes_les_mesures if m.get("donnees") == "externe")
-            donnees = ("externe" if banc_externe.externe_pret(racine) and faites < len(B.toutes_les_hypotheses())
-                       else "alina")
+            donnees = donnees_auto(banc_externe.externe_pret(racine), toutes_les_mesures,
+                                   zone=None if zone_d_abord else zone)
         fournir = None
+        funding_de_nos_collectes = funding_du_coffre(racine) if donnees != "externe" else None
         if donnees == "externe":
             import banc_externe
-            import magasin_externe
 
             demi = banc_externe.demi_ecarts(cache)
-            funding = magasin_externe.funding_horaire(racine)
+            funding = funding_du_coffre(racine)
             jours = {u: banc_externe.jours_externes(racine, u, PART_DECOUVERTE) for u in B.UNIVERS}
             dire(f"Données : historique externe Hyperliquid ({banc_externe.resume_des_demi_ecarts(demi)}, funding horaire réel "
                  f"de {len(funding)} marchés) ; la preuve viendra de nos jours d'après le gel.")
@@ -689,6 +770,16 @@ def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float
             jours = {u: jours_du_cache(cache, u) for u in B.UNIVERS}
         assez = {u for u, (dec, conf) in jours.items() if len(dec) >= 5 and len(conf) >= 3}
         mesures = [m for m in toutes_les_mesures if (m.get("donnees") or "alina") == donnees]
+        # 11/12/2026 : hors de la zone, une hypothèse compte comme déjà prise (même voie qu'un univers sans assez de jours).
+        hors_zone = set() if zone is None else {h.ident for h in B.toutes_les_hypotheses() if not zone(h)}
+        if zone is not None and zone_d_abord:      # « d'abord » : la zone tant qu'il y reste de quoi mesurer
+            faits = {B.cle_effective(m["ident"]) for m in mesures}
+            if not any(zone(h) and h.univers in assez and B.cle_effective(h.ident) == h.ident and h.ident not in faits
+                       for h in B.toutes_les_hypotheses()):
+                dire(f"Zone : {nom_de_zone or 'restreinte'} sans hypothèse mesurable restante : toute la grammaire.")
+                zone, hors_zone = None, set()
+        if zone is not None:
+            dire(f"Zone : {nom_de_zone or 'restreinte'} ; le reste de la grammaire n'est pas choisi dans ce passage.")
         if not assez:
             dire("Trop peu de jours dans le magasin (" + ", ".join(f"{u} : {len(d)} + {len(c)}" for u, (d, c) in jours.items())
                  + ") : rien à mesurer.")
@@ -696,47 +787,51 @@ def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float
         propositions, note = ([], "IA non consultée (désactivée)")
         if ia and not imposees:
             # 4/12/2026 : l'IA CHOISIT parmi des candidates valides et jamais mesurées (voir la section « l'IA »).
-            candidats = candidats_pour_l_ia(mesures, deja={m["ident"] for m in mesures}, univers_permis=assez,
+            candidats = candidats_pour_l_ia(mesures, deja={m["ident"] for m in mesures} | hors_zone, univers_permis=assez,
                                             graine=len(mesures))
             propositions, note = propositions_de_l_ia(mesures, combien, demander=demander, racine=racine,
                                                       en_avant=verdicts_en_avant_etablis(lignes), candidats=candidats)
         dire(note + ".")
         if imposees:
             choix = [{"hypothese": h, "source": "imposee", "pourquoi": "demandée à la main"} for h in imposees
-                     if h.ident not in {m["ident"] for m in mesures}]
+                     if B.cle_effective(h.ident) not in {B.cle_effective(m["ident"]) for m in mesures}]
         else:
             meilleures = [B.Hypothese.depuis(m["hypothese"]) for m in sorted(
                 (m for m in mesures if m["bilan"]["decouverte"].get("borne_basse_pb") is not None),
                 key=lambda m: -float(m["bilan"]["decouverte"]["borne_basse_pb"]))[:3]]
             parts, note_parts = parts_meritees(mesures)
             dire(note_parts + ".")
-            choix = B.choisir(combien=combien, deja={m["ident"] for m in mesures}, propositions_ia=propositions,
+            choix = B.choisir(combien=combien, deja={m["ident"] for m in mesures} | hors_zone, propositions_ia=propositions,
                               meilleures=[h for h in meilleures if h is not None], graine=len(mesures), univers_permis=assez,
                               parts=parts)
         if not choix:
             dire("Ces hypothèses sont déjà mesurées (une seule mesure par hypothèse)." if imposees else
+                 f"Toute la zone « {nom_de_zone or 'restreinte'} » est mesurée." if zone is not None else
                  "Toute la grammaire est mesurée : le banc ne fait plus que rejuger en avant les hypothèses gelées.")
             return 0 if rejugees else 4
         passage_n = 1 + sum(1 for x in lignes if x.get("type") == "PASSAGE")
         ajouter(racine, {"type": "PASSAGE", "n": passage_n, "note_ia": note, "donnees": donnees, "jours": {
-            u: {"decouverte": [d[0], d[-1]], "confirmation": [c[0], c[-1]]} for u, (d, c) in jours.items() if u in assez}})
+            u: {"decouverte": [d[0], d[-1]], "confirmation": [c[0], c[-1]]} for u, (d, c) in jours.items() if u in assez},
+            **({"zone": nom_de_zone or "restreinte"} if zone is not None else {})})
         for c in choix:                    # écrits AVANT toute mesure : on sait d'où vient chaque essai
             ajouter(racine, {"type": "CHOIX", "passage": passage_n, "ident": c["hypothese"].ident,
                              "hypothese": c["hypothese"].en_dict(), "source": c["source"], "pourquoi": c["pourquoi"],
                              **({"ia_version": VERSION_IA} if c["source"] == "ia" else {})})
-        n_avant = len(toutes_les_mesures)          # la correction compte TOUTES les mesures, quelles que soient les données
+        n_avant = mesures_pour_la_correction(toutes_les_mesures, lignes)   # TOUTES les mesures, pistes libres comprises
         for k in range(0, len(choix), 4):
-            if time.monotonic() - debut > budget_s:
+            # 9/12/2026 (passage n° 101 : 12 choix écrits, AUCUN mesuré) : le premier lot est toujours mesuré.
+            if k and time.monotonic() - debut > budget_s:
                 dire("Budget de temps du passage atteint : la suite au prochain passage.")
                 break
             lot = choix[k:k + 4]
-            trades = trades_par_hypothese([c["hypothese"] for c in lot], cache, frais, fournir=fournir)
+            trades = trades_par_hypothese([c["hypothese"] for c in lot], cache, frais, fournir=fournir,
+                                          funding=funding_de_nos_collectes)
             for c in lot:
                 h = c["hypothese"]
                 decouverte, confirmation = jours[h.univers]
                 n_avant += 1
                 b = B.bilan(trades[h.ident], jours_decouverte=decouverte, jours_confirmation=confirmation,
-                            hypotheses_mesurees=n_avant)
+                            hypotheses_mesurees=n_avant, duree_min=h.duree_min)
                 dollars = {p: B.dollars_par_jour(b[p]["net_moyen_pb"], trades_par_jour=b[p]["trades_par_jour"], duree_min=h.duree_min)
                            for p in ("decouverte", "confirmation")}
                 ajouter(racine, {"type": "MESURE", "n": n_avant, "ident": h.ident, "hypothese": h.en_dict(), "en_clair": h.en_clair(),
@@ -750,7 +845,9 @@ def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float
                 d, cf = b["decouverte"], b["confirmation"]
                 dire(f"Hypothèse n° {n_avant} ({SOURCES_EN_CLAIR.get(c['source'], c['source'])}"
                      f"{', historique externe' if donnees == 'externe' else ''}) : {h.en_clair()}\n"
-                     f"    découverte {_fr(d['net_moyen_pb'])} pb par trade ({d['trades']} trades, du {decouverte[0]} au "
+                     f"    découverte {_fr(d['net_moyen_pb'])} pb par trade"
+                     + (f" (dont marché {_fr(d['marche_moyen_pb'])} pb)" if d.get("marche_moyen_pb") is not None else "")
+                     + f" ({d['trades']} trades, du {decouverte[0]} au "
                      f"{decouverte[-1]}), confirmation {_fr(cf['net_moyen_pb'])} pb par trade ({cf['trades']} trades) "
                      f"→ {VERDICTS_EN_CLAIR.get(b['verdict'], b['verdict'])}")
         return 0
@@ -761,16 +858,6 @@ def _passage_historique(racine: Path, *, combien: int = COMBIEN, budget_s: float
             import registre_des_strategies
 
             registre_des_strategies.ecrire(racine)
-
-
-def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S, ia: bool = True,
-            imposees: Sequence[B.Hypothese] = (), dire: Callable[[str], None] = print,
-            demander: Callable[..., dict[str, Any] | None] | None = None, maj_magasin: bool = True,
-            donnees: str = "auto") -> int:
-    """Point d'entrée gardé : les campagnes générales ne sont pas Copy-Vault."""
-    del racine, combien, budget_s, ia, imposees, demander, maj_magasin, donnees
-    dire("DISABLED_BY_SCOPE: banc général hors Copy-Vault ; historique conservé, aucune nouvelle mesure.")
-    return 3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -785,9 +872,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--budget-s", type=float, default=BUDGET_S)
     p.add_argument("--sans-ia", action="store_true")
     p.add_argument("--sans-mise-a-jour", action="store_true", help="ne pas lire le coffre (le cache du magasin suffit)")
-    p.parse_args(argv)
-    print("DISABLED_BY_SCOPE: banc général hors Copy-Vault ; historique conservé.", file=sys.stderr)
-    return 3
+    p.add_argument("--zone-ouverte", action="store_true", help="ne choisir que ce que les lois laissent ouvert (11/12/2026)")
+    p.add_argument("--zone-ouverte-d-abord", action="store_true",
+                   help="la zone ouverte tant qu'il y reste de quoi mesurer, puis toute la grammaire (le pilote)")
+    args = p.parse_args(argv)
+    if args.etat:
+        lignes = lire_le_registre(RACINE)
+        mesures = mesures_du_registre(lignes)
+        print(f"{essais_distincts(mesures.values())} hypothèses mesurées sur {len(B.toutes_les_hypotheses())} ; "
+              f"{sum(1 for x in lignes if x.get('type') == 'GEL')} gelée(s) ; registre : {DOSSIER / REGISTRE}")
+        return 0
+    return passage(RACINE, combien=args.combien, budget_s=args.budget_s, ia=not args.sans_ia,
+                   dire=lambda t: print(t, flush=True), maj_magasin=not args.sans_mise_a_jour,
+                   zone=B.dans_la_zone_ouverte if args.zone_ouverte or args.zone_ouverte_d_abord else None,
+                   nom_de_zone=B.NOM_DE_LA_ZONE_OUVERTE if args.zone_ouverte or args.zone_ouverte_d_abord else "",
+                   zone_d_abord=args.zone_ouverte_d_abord and not args.zone_ouverte)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ import random
 import statistics
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -41,16 +41,25 @@ DECLENCHEURS: dict[str, tuple[float, ...]] = {
     "pic_volume": (3.0, 5.0, 10.0),             # volume de la fenêtre / volume normal du jour d'avant
     "grosse_transaction": (5.0, 10.0, 20.0),    # plus grosse transaction de la fenêtre / normale du jour d'avant
     # 4/12/2026 — familles LENTES (Florent : « fais tout le nécessaire ») : là où le labo a trouvé son seul positif, le
-    # funding. Mesurés seulement sur les cryptos (le coffre n'a le funding minute par minute que pour elles, depuis le 7/11).
+    # funding. Mesurés d'abord sur les cryptos seulement (funding minute par minute, depuis le 7/11) ; 9/12/2026 : étendus
+    # aux contrats à frais réduits, dont le funding RÉEL heure par heure est au coffre depuis le 13/10/2025.
     "funding": (20.0, 50.0, 100.0),             # funding prévu, en % par an (|taux horaire| × 24 × 365 × 100)
     "prime": (10.0, 25.0, 50.0),                # écart prix du contrat / prix de référence (oracle), en pb
 }
 FENETRES = (5, 30)
 SENS = ("suivre", "contrer")
 DUREES = (15, 60, 240, 1440, 4320)
-#: Déclencheurs et tenues qui exigent le funding mesuré : cryptos seulement.
+#: Déclencheurs qui lisent le funding ou la prime mesurés (sur les deux univers depuis le 9/12/2026).
 DECLENCHEURS_CRYPTO = frozenset({"funding", "prime"})
 DUREE_LENTE_MIN = 1440
+#: 11/12/2026 — LA ZONE QUE LES LOIS LAISSENT OUVERTE. La loi ``banc_minute_le_cout_decide`` réfute la grammaire du banc
+#: sauf, dit sa condition pour rouvrir, les tenues d'un à trois jours sur les frais réduits. ``--zone-ouverte`` n'y mesure
+#: que cela (hors de la zone, une hypothèse est écartée comme un univers sans assez de jours ; l'ordre fixé ne bouge pas).
+NOM_DE_LA_ZONE_OUVERTE = "frais réduits, tenues d'un à trois jours (loi banc_minute_le_cout_decide)"
+
+
+def dans_la_zone_ouverte(h: Hypothese) -> bool:
+    return h.univers == "frais_reduits" and h.duree_min >= DUREE_LENTE_MIN
 #: Le taux appliqué à une heure est le dernier funding prévu connu avant elle, s'il a au plus 2 heures.
 FRAICHEUR_FUNDING_MIN = 120
 FILTRES = ("aucun", "ecart_serre", "tendance_du_jour_avec", "tendance_du_jour_contre", "volume_eleve")
@@ -58,6 +67,14 @@ JOUR_MIN = 1440
 ECART_SERRE_PB = 3.0
 FRAICHEUR_MIN = 2                 # une cotation de référence a au plus 2 minutes
 SORTIE_TOLEREE_MIN = 5            # sortie : la première cotation dans les 5 minutes qui suivent l'heure prévue
+#: 9/12/2026 — FRACTIONNEMENTS D'ACTIONS. Un contrat d'action (préfixe « bourse: », ex. xyz:SNDK) est redénominé lors d'un
+#: fractionnement : SNDK 8 pour 1 (19-20/11, 755 -> 92, sur xyz: et io:), KIOXIA 3 pour 1 (28/9). Le détenteur ne perd ni ne
+#: gagne rien, mais le banc lisait -87 % ou +700 % (rejoué : trades à -8 905, +6 818, -8 928, +8 909, +8 935 pb). Un saut de
+#: plus de 40 % d'une cotation valide à la suivante sur un tel contrat n'est pas un prix de marché : tout trade dont la
+#: DÉCISION (ses références remontent jusqu'à un jour) ou la TENUE le contient n'est pas mesurable, donc pas compté. On
+#: n'invente pas de prix ajusté. Une crypto ne se fractionne pas : son krach reste une vraie perte.
+SAUT_DE_FRACTIONNEMENT = 0.40
+METHODE_PRIX = "fractionnements_exclus_v1"
 #: L'ordre « systématique » de la grammaire, fixé une fois pour toutes (il ne dépend d'aucun résultat).
 GRAINE_DE_LA_SUITE = 20261204
 RISQUE_FAMILLE = 0.05
@@ -89,8 +106,7 @@ class Hypothese:
         except (KeyError, TypeError, ValueError):
             return None
         ok = (h.univers in UNIVERS and h.declencheur in DECLENCHEURS and h.seuil in DECLENCHEURS[h.declencheur]
-              and h.fenetre_min in FENETRES and h.sens in SENS and h.duree_min in DUREES and h.filtre in FILTRES
-              and (h.univers == "crypto" or (h.declencheur not in DECLENCHEURS_CRYPTO and h.duree_min < DUREE_LENTE_MIN)))
+              and h.fenetre_min in FENETRES and h.sens in SENS and h.duree_min in DUREES and h.filtre in FILTRES)
         return h if ok else None
 
     def en_clair(self) -> str:
@@ -114,10 +130,26 @@ class Hypothese:
         return f"{quoi} : quand {quand}, entrer {sens} à la minute suivante (prix d'en face), sortir {duree} après{funding}{filtre}."
 
 
-def toutes_les_hypotheses() -> list[Hypothese]:
+def cle_effective(ident: str) -> str:
+    """10/12/2026 — L'ESSAI RÉEL derrière un ident : « prime » et « funding » ne lisent pas la fenêtre (``trades_de``),
+    leurs deux fenêtres sont donc le MÊME essai (mesuré au registre : 16 paires aux trades identiques). Garde :
+    ``test_la_fenetre_est_inerte_pour_la_prime_et_le_funding``."""
+    champs = str(ident).split("|")
+    if len(champs) == 7 and champs[1] in DECLENCHEURS_CRYPTO:
+        champs[3] = str(FENETRES[0])
+    return "|".join(champs)
+
+
+def _produit_de_la_grammaire() -> list[Hypothese]:
+    """Tous les réglages, dans l'ordre d'avant le 10/12 : c'est lui que la graine de la suite mélange."""
     produit = (Hypothese(u, d, s, L, sens, H, f) for u in UNIVERS for d, seuils in DECLENCHEURS.items() for s in seuils
                for L in FENETRES for sens in SENS for H in DUREES for f in FILTRES)
     return [h for h in produit if Hypothese.depuis(h.en_dict()) is not None]
+
+
+def toutes_les_hypotheses() -> list[Hypothese]:
+    """La grammaire, chaque essai réel UNE fois (10/12/2026 : sans les 600 jumelles « prime / funding » à 30 min)."""
+    return [h for h in _produit_de_la_grammaire() if cle_effective(h.ident) == h.ident]
 
 
 def concerne(h: Hypothese, coin: str) -> bool:
@@ -173,6 +205,72 @@ class Trade:
     minute: int          # minute de la DÉCISION (fin de minute) ; l'entrée est à la fin de la minute suivante
     sens: int            # +1 achat, −1 vente
     net_pb: float
+    entree_min: int | None = None     # 9/12/2026 : minutes d'entrée et de sortie (fins de minute)
+    sortie_min: int | None = None
+    marche_pb: float | None = None    # part du marché pendant la tenue, dans le sens du trade (None : inconnue)
+
+
+#: 9/12/2026 — HORS MARCHÉ. Mesuré : sur les cryptos, les tenues longues mesuraient surtout la tendance du marché
+#: (« suivre, 3 jours » +166 pb en découverte puis −38 en confirmation ; corrélation de rang découverte/confirmation 0,12).
+#: L'index d'un univers est la moyenne À POIDS ÉGAUX des rendements logarithmiques de ses marchés, minute par minute (le
+#: mouvement d'un trou compte à la minute où la cotation revient) ; un saut de fractionnement d'un contrat d'action n'y
+#: entre pas. Le VERDICT reste au net brut : le hors-marché sert à apprendre et à expliquer, jamais à retenir.
+METHODE_MARCHE = "poids_egaux_log_v1"
+
+
+class IndexDeMarche:
+    """Rendement cumulé à poids égaux des marchés ajoutés ; ``rendement_pb(de, a)`` = mouvement sur les minutes (de, a]."""
+
+    def __init__(self) -> None:
+        self.debut: int | None = None
+        self.somme = np.zeros(0)
+        self.nombre = np.zeros(0, dtype=np.int64)
+        self._cumul: np.ndarray | None = None
+
+    def ajouter(self, s: Serie) -> None:
+        mid = (s.bid + s.ask) / 2.0
+        idx = np.flatnonzero(~np.isnan(mid))
+        if idx.size < 2:
+            return
+        r = np.log(mid[idx[1:]] / mid[idx[:-1]])
+        minutes = s.debut + idx[1:]
+        if ":" in s.coin:
+            garde = np.abs(r) <= math.log(1.0 + SAUT_DE_FRACTIONNEMENT)
+            r, minutes = r[garde], minutes[garde]
+        if not minutes.size:
+            return
+        self._etendre(int(minutes[0]), int(minutes[-1]))
+        self.somme[minutes - self.debut] += r
+        self.nombre[minutes - self.debut] += 1
+        self._cumul = None
+
+    def _etendre(self, de: int, a: int) -> None:
+        if self.debut is None:
+            self.debut, self.somme, self.nombre = de, np.zeros(a - de + 1), np.zeros(a - de + 1, dtype=np.int64)
+            return
+        avant, apres = max(0, self.debut - de), max(0, a - (self.debut + self.somme.size - 1))
+        if avant or apres:
+            self.somme = np.concatenate([np.zeros(avant), self.somme, np.zeros(apres)])
+            self.nombre = np.concatenate([np.zeros(avant, dtype=np.int64), self.nombre, np.zeros(apres, dtype=np.int64)])
+            self.debut -= avant
+
+    def rendement_pb(self, de: int, a: int) -> float | None:
+        if self.debut is None or de < self.debut or a >= self.debut + self.somme.size or a < de:
+            return None
+        if self._cumul is None:
+            moyenne = np.divide(self.somme, self.nombre, out=np.zeros_like(self.somme), where=self.nombre > 0)
+            self._cumul = np.cumsum(moyenne)
+        return float(self._cumul[a - self.debut] - self._cumul[de - self.debut]) * 1e4
+
+
+def avec_le_marche(trades: Sequence[Trade], index: IndexDeMarche) -> list[Trade]:
+    """Les mêmes trades, chacun avec la part du marché pendant sa tenue (dans son sens)."""
+    sortie = []
+    for t in trades:
+        m = (index.rendement_pb(t.entree_min, t.sortie_min)
+             if t.entree_min is not None and t.sortie_min is not None else None)
+        sortie.append(replace(t, marche_pb=None if m is None else t.sens * m))
+    return sortie
 
 
 def _somme_glissante(cumul: np.ndarray, i: np.ndarray, debut_excl: np.ndarray) -> np.ndarray:
@@ -191,6 +289,18 @@ def _reference(valide: np.ndarray, valeur: np.ndarray, j: np.ndarray) -> np.ndar
     return sortie
 
 
+def _cumul_des_fractionnements(coin: str, mid: np.ndarray, valide: np.ndarray) -> np.ndarray | None:
+    """``cumul[j]`` = nombre de sauts de fractionnement aux minutes <= j (contrats d'actions seulement, sinon ``None``)."""
+    if ":" not in coin:
+        return None
+    idx = np.flatnonzero(valide)
+    saut = np.zeros(mid.size, dtype=np.int64)
+    if idx.size >= 2:
+        r = mid[idx[1:]] / mid[idx[:-1]]
+        saut[idx[1:][(r > 1.0 + SAUT_DE_FRACTIONNEMENT) | (r < 1.0 / (1.0 + SAUT_DE_FRACTIONNEMENT))]] = 1
+    return np.cumsum(saut)
+
+
 def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
     """Les trades qu'aurait faits l'hypothèse sur ce marché, une position à la fois, aux vrais prix d'en face."""
     n = s.bid.size
@@ -199,6 +309,7 @@ def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
     L, H = h.fenetre_min, h.duree_min
     valide = ~np.isnan(s.bid)
     mid = (s.bid + s.ask) / 2.0
+    fractionnements = _cumul_des_fractionnements(s.coin, mid, valide)
     i = np.arange(JOUR_MIN, n - 1)
     i = i[valide[i]]
     if not i.size:
@@ -263,6 +374,9 @@ def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
         if x >= n or x > e + H + SORTIE_TOLEREE_MIN:
             k += 1
             continue
+        if fractionnements is not None and fractionnements[x] - fractionnements[max(t - JOUR_MIN, 0)] > 0:
+            k += 1                           # un fractionnement dans la décision ou la tenue : pas mesurable
+            continue
         if sens > 0:
             net = (s.bid[x] / s.ask[e] - 1.0) * 1e4 - 2.0 * frais_pb
         else:
@@ -273,7 +387,7 @@ def trades_de(h: Hypothese, s: Serie, *, frais_pb: float) -> list[Trade]:
                 k += 1
                 continue
             net -= sens * paye               # funding positif : l'acheteur paie, le vendeur reçoit
-        sortie.append(Trade(s.coin, s.debut + t, sens, float(net)))
+        sortie.append(Trade(s.coin, s.debut + t, sens, float(net), s.debut + e, s.debut + x))
         libre_a, k = x, k + 1
     return sortie
 
@@ -295,28 +409,63 @@ def _funding_paye(s: Serie, connu: np.ndarray | None, e: int, x: int) -> float |
 
 
 # ====================================================================================== la statistique
-def _resume(trades: Sequence[Trade], z: float, nb_jours: int) -> dict[str, Any]:
-    grappes: dict[tuple[str, str], list[float]] = {}
+#: 9/12/2026 — bornes justes. Avant : une grappe = (marché, jour), supposées indépendantes ; or les cryptos bougent
+#: ENSEMBLE un même jour et une tenue de 1 à 3 jours chevauche les jours suivants : la borne était trop étroite (un faux
+#: gagnant pouvait passer, en découverte, en confirmation comme EN AVANT). Désormais une grappe = un JOUR (tous marchés),
+#: et la variance tient compte du chevauchement (Newey-West, retard = jours couverts par une tenue), jamais plus étroite
+#: que sans lui. Chaque bilan dit sa méthode ; les mesures d'avant (sans ce champ) restent telles qu'elles ont été faites.
+METHODE_BORNES = "grappes_par_jour_newey_west_v2"
+
+
+def _retard(duree_min: int) -> int:
+    """Nombre de jours suivants qu'une tenue chevauche : 0 sous un jour, 1 pour un jour, 3 pour trois jours."""
+    return -(-int(duree_min) // JOUR_MIN) if int(duree_min) >= JOUR_MIN else 0
+
+
+def _variance_longue(x: Sequence[float], retard: int) -> float:
+    """Variance de long terme (Newey-West, poids de Bartlett) d'une suite de jours, jamais sous la variance simple."""
+    m = statistics.fmean(x)
+    d = [v - m for v in x]
+    s = sum(v * v for v in d)
+    for lag in range(1, retard + 1):
+        s += 2.0 * (1.0 - lag / (retard + 1)) * sum(d[t] * d[t - lag] for t in range(lag, len(d)))
+    return max(s / (len(x) - 1), statistics.variance(x))
+
+
+def _resume(trades: Sequence[Trade], z: float, nb_jours: int, *, duree_min: int = 0) -> dict[str, Any]:
+    grappes: dict[str, list[float]] = {}
     for t in trades:
-        grappes.setdefault((t.coin, jour_de(t.minute)), []).append(t.net_pb)
-    moyennes = [statistics.fmean(v) for v in grappes.values()]
+        grappes.setdefault(jour_de(t.minute), []).append(t.net_pb)
+    moyennes = [statistics.fmean(grappes[j]) for j in sorted(grappes)]
+    retard = _retard(duree_min)
     sortie: dict[str, Any] = {"trades": len(trades), "grappes": len(moyennes), "jours": nb_jours,
                               "net_moyen_pb": round(statistics.fmean(t.net_pb for t in trades), 3) if trades else None,
                               "borne_basse_pb": None,
-                              "trades_par_jour": round(len(trades) / nb_jours, 3) if nb_jours else None}
+                              "trades_par_jour": round(len(trades) / nb_jours, 3) if nb_jours else None,
+                              "retard_newey_west": retard}
     if len(moyennes) >= 3:
         m = statistics.fmean(moyennes)
-        sortie["borne_basse_pb"] = round(m - z * statistics.stdev(moyennes) / math.sqrt(len(moyennes)), 3)
+        sortie["borne_basse_pb"] = round(m - z * math.sqrt(_variance_longue(moyennes, retard) / len(moyennes)), 3)
+    if trades and all(t.marche_pb is not None for t in trades):       # 9/12/2026 : pour apprendre, jamais pour retenir
+        hors: dict[str, list[float]] = {}
+        for t in trades:
+            hors.setdefault(jour_de(t.minute), []).append(t.net_pb - t.marche_pb)
+        mh = [statistics.fmean(hors[j]) for j in sorted(hors)]
+        sortie["marche_moyen_pb"] = round(statistics.fmean(t.marche_pb for t in trades), 3)
+        sortie["hors_marche_moyen_pb"] = round(statistics.fmean(t.net_pb - t.marche_pb for t in trades), 3)
+        sortie["hors_marche_borne_basse_pb"] = (round(statistics.fmean(mh) - z * math.sqrt(_variance_longue(mh, retard) / len(mh)), 3)
+                                                if len(mh) >= 3 else None)
     return sortie
 
 
 def bilan(trades: Sequence[Trade], *, jours_decouverte: Sequence[str], jours_confirmation: Sequence[str],
-          hypotheses_mesurees: int) -> dict[str, Any]:
+          hypotheses_mesurees: int, duree_min: int = 0) -> dict[str, Any]:
     """Découverte (corrigée pour toutes les hypothèses déjà mesurées) puis confirmation sur d'autres jours."""
     jd, jc = set(jours_decouverte), set(jours_confirmation)
     z_dec = statistics.NormalDist().inv_cdf(1.0 - RISQUE_FAMILLE / max(1, int(hypotheses_mesurees)))
-    dec = _resume([t for t in trades if jour_de(t.minute) in jd], z_dec, len(jd))
-    conf = _resume([t for t in trades if jour_de(t.minute) in jc], statistics.NormalDist().inv_cdf(0.95), len(jc))
+    dec = _resume([t for t in trades if jour_de(t.minute) in jd], z_dec, len(jd), duree_min=duree_min)
+    conf = _resume([t for t in trades if jour_de(t.minute) in jc], statistics.NormalDist().inv_cdf(0.95), len(jc),
+                   duree_min=duree_min)
     if dec["trades"] < 30 or dec["grappes"] < 10:
         verdict = "TROP_PEU"
     elif (dec["borne_basse_pb"] or -1.0) <= 0 or (dec["net_moyen_pb"] or -1.0) <= 0:
@@ -328,15 +477,16 @@ def bilan(trades: Sequence[Trade], *, jours_decouverte: Sequence[str], jours_con
     else:
         verdict = "RETENUE_POUR_L_AVANT"
     return {"decouverte": dec, "confirmation": conf, "verdict": verdict, "niveau_decouverte": round(1 - RISQUE_FAMILLE /
-            max(1, int(hypotheses_mesurees)), 8), "hypotheses_mesurees": int(hypotheses_mesurees)}
+            max(1, int(hypotheses_mesurees)), 8), "hypotheses_mesurees": int(hypotheses_mesurees),
+            "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX, "methode_marche": METHODE_MARCHE}
 
 
 def juger_en_avant(trades: Sequence[Trade], *, gel_jour: str, jours_min: int = 14, trades_min: int = 30,
-                   jours_max: int = 60) -> dict[str, Any]:
+                   jours_max: int = 60, duree_min: int = 0) -> dict[str, Any]:
     """Le seul juge qui prouve : les trades des jours APRÈS le gel, jamais regardés quand l'hypothèse a été retenue."""
     apres = [t for t in trades if jour_de(t.minute) > gel_jour]
     jours = len({jour_de(t.minute) for t in apres})
-    r = _resume(apres, statistics.NormalDist().inv_cdf(0.95), jours)
+    r = _resume(apres, statistics.NormalDist().inv_cdf(0.95), jours, duree_min=duree_min)
     if r["trades"] < trades_min or jours < jours_min:
         verdict = "TROP_TOT"
     elif (r["borne_basse_pb"] or -1.0) > 0 and (r["net_moyen_pb"] or -1.0) > 0:
@@ -347,7 +497,7 @@ def juger_en_avant(trades: Sequence[Trade], *, gel_jour: str, jours_min: int = 1
         verdict = "NON_PROUVEE_EN_AVANT"
     else:
         verdict = "EN_COURS"
-    return {**r, "verdict": verdict, "gel_jour": gel_jour}
+    return {**r, "verdict": verdict, "gel_jour": gel_jour, "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX}
 
 
 def dollars_par_jour(net_pb: float | None, *, trades_par_jour: float | None, duree_min: int, mise: float = 100.0) -> float | None:
@@ -386,15 +536,17 @@ def choisir(*, combien: int, deja: Iterable[str], propositions_ia: Iterable[Mapp
     parts = {"ia": 0.5, "voisin": 0.25, **(parts or {})}
     quota_ia, quota_voisin = (max(1, round(combien * float(parts[s]))) for s in ("ia", "voisin"))
     permis = set(univers_permis)
-    pris, sortie = {h.ident for h in toutes_les_hypotheses() if h.univers not in permis} | set(deja), []
+    # 10/12/2026 : tout se compare sur l'ESSAI RÉEL (``cle_effective``) : la jumelle d'un essai fait n'est jamais reprise.
+    pris = {cle_effective(h.ident) for h in toutes_les_hypotheses() if h.univers not in permis} | {cle_effective(x) for x in deja}
+    sortie: list[dict[str, Any]] = []
 
     def prendre(h: Hypothese, source: str, pourquoi: str) -> None:
-        pris.add(h.ident)
+        pris.add(cle_effective(h.ident))
         sortie.append({"hypothese": h, "source": source, "pourquoi": pourquoi})
 
     for p in propositions_ia:
         h = Hypothese.depuis(p)
-        if h is not None and h.ident not in pris and len(sortie) < min(quota_ia, combien):
+        if h is not None and cle_effective(h.ident) not in pris and len(sortie) < min(quota_ia, combien):
             prendre(h, "ia", str(p.get("pourquoi") or "")[:300])
     hasard = random.Random(graine)
     quota = len(sortie) + quota_voisin
@@ -404,14 +556,16 @@ def choisir(*, combien: int, deja: Iterable[str], propositions_ia: Iterable[Mapp
         for h in proches:
             if len(sortie) >= min(quota, combien):
                 break
-            if h.ident not in pris:
+            if cle_effective(h.ident) not in pris:
                 prendre(h, "voisin", f"voisin de {m.ident}")
-    suite = toutes_les_hypotheses()
+    # L'ordre fixé d'avance : la graine mélange la grammaire COMPLÈTE d'avant le 10/12, puis les jumelles sont sautées ;
+    # l'ordre relatif des autres ne bouge donc pas (``test_l_ordre_fixe_d_avance_n_a_pas_bouge``).
+    suite = _produit_de_la_grammaire()
     random.Random(GRAINE_DE_LA_SUITE).shuffle(suite)
     for h in suite:
         if len(sortie) >= combien:
             break
-        if h.ident not in pris:
+        if cle_effective(h.ident) == h.ident and h.ident not in pris:
             prendre(h, "suite", "ordre systématique fixé d'avance")
     return sortie
 
@@ -420,11 +574,32 @@ def ce_que_le_banc_a_appris(mesures: Sequence[Mapping[str, Any]]) -> list[dict[s
     """Pour chaque réglage, le net médian par trade en DÉCOUVERTE des hypothèses qui l'ont (les seules données que le
     choix de la suite a le droit de voir). Un réglage vu moins de 5 fois n'est pas dit."""
     groupes: dict[tuple[str, str], list[float]] = {}
+    hors: dict[tuple[str, str], list[float]] = {}          # 9/12/2026 : net hors marché, quand il est connu
+    vus: set[str] = set()
     for m in mesures:
-        h, net = m.get("hypothese") or {}, ((m.get("bilan") or {}).get("decouverte") or {}).get("net_moyen_pb")
+        h, d = m.get("hypothese") or {}, (m.get("bilan") or {}).get("decouverte") or {}
+        net = d.get("net_moyen_pb")
         if net is None:
             continue
-        for cle in ("univers", "declencheur", "fenetre_min", "sens", "duree_min", "filtre"):
+        # 10/12/2026 : un essai réel compte une fois (jumelles « prime / funding ») ; et la fenêtre de ces déclencheurs,
+        # qu'ils ne lisent pas, ne pèse pas dans « fenêtre 5 / 30 min ».
+        essai = cle_effective(str(m.get("ident") or "")) + ("@externe" if m.get("donnees") == "externe" else "")
+        if m.get("ident") and essai in vus:
+            continue
+        vus.add(essai)
+        reglages = ("univers", "declencheur", "fenetre_min", "sens", "duree_min", "filtre")
+        if h.get("declencheur") in DECLENCHEURS_CRYPTO:
+            reglages = tuple(r for r in reglages if r != "fenetre_min")
+        for cle in reglages:
             groupes.setdefault((cle, str(h.get(cle))), []).append(float(net))
-    return sorted(({"reglage": cle, "valeur": valeur, "hypotheses": len(v), "net_median_pb": round(statistics.median(v), 2)}
-                   for (cle, valeur), v in groupes.items() if len(v) >= 5), key=lambda x: (x["reglage"], -x["net_median_pb"]))
+            if d.get("hors_marche_moyen_pb") is not None:
+                hors.setdefault((cle, str(h.get(cle))), []).append(float(d["hors_marche_moyen_pb"]))
+    sortie = []
+    for (cle, valeur), v in groupes.items():
+        if len(v) < 5:
+            continue
+        ligne: dict[str, Any] = {"reglage": cle, "valeur": valeur, "hypotheses": len(v), "net_median_pb": round(statistics.median(v), 2)}
+        if len(hors.get((cle, valeur), ())) >= 5:
+            ligne["hors_marche_median_pb"] = round(statistics.median(hors[(cle, valeur)]), 2)
+        sortie.append(ligne)
+    return sorted(sortie, key=lambda x: (x["reglage"], -x["net_median_pb"]))

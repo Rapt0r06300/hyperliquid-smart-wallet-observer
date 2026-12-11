@@ -6,7 +6,7 @@
 > Les verdicts de mesure sont historiques; l'autorité `active_scope` décide de l'exécution.
 > Carry et les autres familles désactivées restent `DISABLED_BY_SCOPE` ici.
 
-## 🔴 Réfuté par la mesure (29)
+## 🔴 Réfuté par la mesure (32)
 
 ### Lead-lag cross-venue Binance→HL en TAKER scalp : aucun edge (le choc ne précède pas HL) — `cross_venue_leadlag_taker_no_edge`
 
@@ -211,7 +211,28 @@
 - **pour rouvrir** : une prévision du funding nourrie d'une information NOUVELLE (carnet, positions ouvertes, funding prévu par la bourse), nouveau pré-enregistrement, jours jamais vus
 - **où vérifier** : `tools/portage_optimal.py (runtime/reports/copy_vault_quant_lab/facteurs_marche/portage_optimal/PORTAGE_OPTIMAL_RESULTAT.json)`
 
-## 🟠 Réel mais insuffisant en l'état (11)
+### Suivre l'élan (20 ou 60 jours, comparé entre marchés) ou la tendance (20 jours, marché par marché) des contrats xyz: à frais réduits, à l'horizon quotidien — `elan_et_tendance_quotidiens_frais_reduits`
+
+- **le chiffre** : pré-enregistré le 9/12/2026 à 18:03:03 avant tout regard (empreinte 9241fe56…), un seul regard ; 125 contrats xyz:, bougies 1 j closes du coffre, 13/10/2025 → 7/12/2026 ; décision à la clôture, tenu le lendemain, inverse de la volatilité, funding heure par heure et 2,7 pb l'aller-retour comptés. Net par jour : élan 20 j **+3,7 pb en découverte (borne 99 % −9,5) puis −0,1 en confirmation** ; élan 60 j +0,6 puis **−8,6** ; tendance 20 j +2,5 puis **−1,6**. 0 cellule sur 3
+- **mesuré le** : 2026-12-09
+- **pour rouvrir** : au moins 250 jours NEUFS (après le 7/12/2026) et un nouveau pré-enregistrement ; ou un historique plus long des sous-jacents passé par le Certificateur
+- **où vérifier** : `tools/strategies_lentes_frais_reduits.py (runtime/reports/copy_vault_quant_lab/strategies_lentes_frais_reduits/STRATEGIES_LENTES_RESULTAT.json)`
+
+### Réagir à la minute à un signal de marché (mouvement, déséquilibre des agresseurs, pic de volume, grosse transaction, prime, funding) en prenant le prix d'en face, tenue de 15 min à 3 jours — `banc_minute_le_cout_decide`
+
+- **le chiffre** : banc des hypothèses, 1 186 mesures (4-9/12/2026, choix écrit avant chaque mesure, découverte puis confirmation sur d'autres jours) : **0 gelée**. Médiane du net en confirmation **−16 pb par trade sur les cryptos, −5,6 sur les frais réduits : à peu près le coût** (frais + écart) — le signal brut est nul. **La découverte ne prédit pas la confirmation : corrélation −0,02 (603 cryptos) et −0,07 (572 frais réduits)** ; les « voisines des meilleures » font +133 pb en découverte puis −20 en confirmation. Le choix de l'IA ne bat pas la suite systématique (−18,0 contre −16,3 pb sur les cryptos, −4,3 contre −5,9 sur les frais réduits). Seule piste qui revient : contrer sur 4 h les frais réduits (+5 à +11 pb en confirmation, mais négatif en découverte)
+- **mesuré le** : 2026-12-09
+- **pour rouvrir** : les tenues d'1 à 3 jours sur les frais réduits (ouvertes au banc le 9/12/2026, funding réel compté) ou une exécution passive qui ne paie pas l'écart ; la preuve ne vient que des jours APRÈS un gel
+- **où vérifier** : `tools/banc_des_hypotheses.py --etat (runtime/research_lab/banc_hypotheses/REGISTRE.jsonl)`
+
+### Vendre le contrat Hyperliquid et acheter le même sur Binance, sur TOUTES les pièces communes aux deux places à parts égales (ou les plus gros écarts chaque semaine), pour encaisser l'écart de funding — `funding_entre_places_hl_binance`
+
+- **le chiffre** : trois mesures concordantes. (1) 30/11/2026, deux ans d'archive officielle Binance : « les 5 plus gros écarts chaque semaine » +10,2 pb/semaine mais t 2,81 < 3 et 2026 −6,1 pb/semaine → close ; « tous les coins communs » −15,2 pb/semaine. (2) Piste libre n° 1234, déclarée le 11/12/2026 AVANT mesure, mesurée UNE fois sur nos relevés (famille venue_dispersion, 2 114 jours-pièces, 163 pièces, 10/11 → 7/12/2026, prix compté, 22 pb l'aller-retour sur 30 jours) : **découverte −0,5 pb par pièce et par jour, confirmation −1,7 : RIEN** ; écart moyen −0,35 pb/jour, médiane 0. (3) L'article (Lau) : +14,7 %/an en 2024, +4,6 % en 2025. NE COUVRE PAS la variante FIXE sur 10 grandes cryptos (30/11 : critère historique atteint, +6,7 pb/semaine, t 5,4, mais 2026 +2,1, t 0,87 ; suivi en avant à 0 heure, périmètre). Piège : le collecteur divisait toujours le taux Binance par 8, or 1 731 jours-pièces sur 2 114 sont à 4 h (collecteur réparé le 11/12 ; les 10 grandes sont à 8 h, non touchées)
+- **mesuré le** : 2026-12-11
+- **pour rouvrir** : des jours jamais regardés (collecteurs rallumés) où l'écart moyen redevient positif sur l'ensemble des pièces ; nouveau pré-enregistrement
+- **où vérifier** : `tools/piste_funding_entre_places.py + tools/piste_libre.py (runtime/research_lab/banc_hypotheses/pistes_libres/funding_entre_places.trades.jsonl) ; RESULTAT_PORTAGE_ENTRE_PLACES_LONG (PORTAGE_ENTRE_PLACES_LONG.json)`
+
+## 🟠 Réel mais insuffisant en l'état (12)
 
 ### Le coût all-in d'un aller-retour d'arbitrage vaut 16 bps, pas 8 — `arb_dislocation_cout_all_in`
 
@@ -289,6 +310,13 @@
 - **mesuré le** : 2026-12-03
 - **pour rouvrir** : un suivi en avant d'au moins 90 jours neufs, fractionnements corrigés, dont la borne basse du net par jour est au-dessus de zéro pour la MOYENNE des douze cases (aucune case choisie après coup) ; et un net qui vienne du funding, pas d'un pari de secteur
 - **où vérifier** : `tools/funding_transversal.py (runtime/reports/copy_vault_quant_lab/facteurs_marche/funding_transversal/FUNDING_TRANSVERSAL_RESULTAT.json)`
+
+### Retour à la moyenne QUOTIDIEN sur les contrats xyz: à frais réduits (acheter les perdants de la veille, vendre les gagnants, neutre en dollars) — `retour_a_la_moyenne_quotidien_frais_reduits`
+
+- **le chiffre** : même épreuve pré-enregistrée (9/12/2026, 18:03:03, un seul regard). Retour à 1 jour : **+6,3 pb par jour net en découverte (16/12/2025 → 30/06/2026, 197 j, ~25 marchés ; borne 99 % −6,2) puis +12,7 pb en confirmation (1/07 → 7/12/2026, 160 j, ~66 marchés ; borne 95 % −0,4 ; +10,7 à coût doublé)**. Brut 8 à 15 pb, rotation 2 pb, funding ~0. Positif DEUX fois mais NON RETENU : l'écart-type quotidien (97 à 134 pb) noie l'effet. Retour à 5 jours : +1,1 puis +6,4 pb, bornes −11 et −8. Pas une stratégie : à 100 USD, ~22 positions par côté sont sous le minimum de 10 USD par ordre
+- **mesuré le** : 2026-12-09
+- **pour rouvrir** : un suivi en avant de la règle gelée telle quelle (retour à 1 jour, décision à la clôture) sur des jours NEUFS : il en faut de l'ordre de 400 pour qu'un effet de 12 pb par jour sorte du bruit ; jamais un nouveau réglage choisi sur ces 357 jours
+- **où vérifier** : `tools/strategies_lentes_frais_reduits.py (runtime/reports/copy_vault_quant_lab/strategies_lentes_frais_reduits/STRATEGIES_LENTES_RESULTAT.json)`
 
 ## 🟢 Mesure positive historique — sans autorisation d'exécution (1)
 

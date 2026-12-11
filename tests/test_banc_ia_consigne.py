@@ -168,6 +168,25 @@ def test_trois_avis_puis_un_vote_puis_la_relecture_critique_qui_peut_retirer(tmp
     assert "vote" in note and "relecture" in note
 
 
+def test_la_note_distingue_tout_retirer_et_repondre_hors_de_la_liste_votee() -> None:
+    """11/12/2026 : sur l'historique externe, la relecture a « retiré » les 12 choix votés à 3 passages sur 4. Deux causes
+    possibles, que la note ne distinguait pas : l'IA ne garde rien (un jugement), ou elle rend des numéros qui ne sont pas
+    dans la liste votée (par exemple les rangs 1 à 12 au lieu des numéros des candidates). La note le dit désormais."""
+    candidats = O.candidats_pour_l_ia([], deja=set(), univers_permis={"crypto"}, n=8, graine=2)
+
+    def repondre(relecture):
+        def demander(messages, _schema):
+            if "RELECTURE" in messages[-1]["content"]:
+                return relecture
+            return {"choix": [{"candidat": k, "pourquoi": "avis"} for k in (2, 5)]}
+        return O.propositions_de_l_ia([], 2, demander=demander, candidats=candidats)
+
+    rien, note_rien = repondre({"choix": []})
+    assert rien == [] and "2 retirée(s)" in note_rien and "hors de la liste" not in note_rien
+    hors, note_hors = repondre({"choix": [{"candidat": 1, "pourquoi": "rang 1"}, {"candidat": 3, "pourquoi": "rang 2"}]})
+    assert hors == [] and "2 numéro(s) hors de la liste votée" in note_hors
+
+
 def test_le_vote_compte_les_rangs_et_departage_par_la_prevision() -> None:
     assert O.voter([[1, 2, 3], [2, 1, 3], [2, 3, 1]], combien=2) == [2, 1]
     assert O.voter([[1], [2]], combien=2, prevision={1: -5.0, 2: 3.0}) == [2, 1], "égalité : la meilleure prévision"
@@ -190,3 +209,64 @@ def test_la_prevision_vient_de_la_decouverte_et_dit_sur_combien_de_mesures_elle_
 
 def test_chaque_choix_de_l_ia_porte_sa_version_pour_etre_juge_contre_le_hasard() -> None:
     assert O.VERSION_IA.startswith("v3") and "candidates" in O.VERSION_IA
+
+def test_le_passage_garde_la_duree_et_la_fin_de_chaque_appel_a_l_ia(monkeypatch) -> None:
+    """9/12/2026 : un passage a attendu l'IA plus de 30 min sans trace. La note du passage (écrite au registre) dit
+    combien d'appels, leur durée totale, le plus long, et ceux coupés ou sans réponse."""
+    import contextlib
+
+    import labo_ia_locale as ia
+
+    candidats = O.candidats_pour_l_ia([], deja=set(), univers_permis={"crypto"}, n=8, graine=2)
+    durees = iter([30.0, 45.0, 900.0, 12.0])
+
+    def demander(messages, _schema, **k):
+        rapport = k["rapport"]
+        rapport["duree_s"] = next(durees)
+        if rapport["duree_s"] == 900.0:
+            rapport["panne"] = "TimeoutError"
+            return None
+        rapport.update(jetons_consigne=5000, jetons_reponse=800, fin="stop")
+        if "RELECTURE" in messages[-1]["content"]:
+            return {"choix": [{"candidat": 2, "pourquoi": "garde"}]}
+        return {"choix": [{"candidat": 2, "pourquoi": "a"}, {"candidat": 5, "pourquoi": "b"}]}
+
+    monkeypatch.setattr(ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(ia, "serveur_a_la_demande", lambda: contextlib.nullcontext(True))
+    monkeypatch.setattr(ia, "meilleur_modele", lambda: "qwen3:14b")
+    monkeypatch.setattr(ia, "demander", demander)
+    _propositions, note = O.propositions_de_l_ia([], 3, candidats=candidats)
+    assert "4 appels en 987 s" in note and "le plus long 900 s" in note and "1 sans réponse (TimeoutError)" in note
+
+
+def test_l_ia_voit_la_part_du_marche_a_cote_du_net_de_decouverte() -> None:
+    """9/12/2026 : les tenues longues sur les cryptos mesuraient surtout la tendance du marché. L'IA voit le net hors
+    marché de la DÉCOUVERTE ; jamais rien de la confirmation."""
+    hs = _hypotheses(6)
+    mesures = []
+    for k, h in enumerate(hs):
+        m = _mesure(h, "suite", 9.0 + k, 1.0, 300)
+        m["bilan"]["decouverte"].update(marche_moyen_pb=8.0 + k, hors_marche_moyen_pb=1.0)
+        mesures.append(m)
+    texte = _texte(mesures, 4)
+    assert "dont marché 8 pb, hors marché 1 pb" in texte
+    assert "hors marché médian 1 pb" in texte, "ce que le banc a appris dit aussi le hors-marché"
+    assert str(CONFIRMATION_SECRETE) not in texte
+    appris = B.ce_que_le_banc_a_appris(mesures)
+    assert all(a["hors_marche_median_pb"] == 1.0 for a in appris)
+
+
+def test_l_ia_ne_recoit_jamais_la_jumelle_d_un_essai_deja_mesure() -> None:
+    """10/12/2026 : « prime » et « funding » ignorent la fenêtre ; la version 30 min d'un essai fait à 5 min (ou
+    l'inverse, au registre d'avant) est le MÊME essai : ni candidate, ni comptée deux fois dans « déjà mesurées »."""
+    fait_30 = B.Hypothese("crypto", "prime", 10.0, 30, "suivre", 4320, "aucun")
+    jumelle_5 = B.Hypothese("crypto", "prime", 10.0, 5, "suivre", 4320, "aucun")
+    fait_5 = B.Hypothese("crypto", "prime", 10.0, 5, "contrer", 4320, "aucun")
+    mesures = [_mesure(fait_30, "suite", 9.0, 5.0, 300), _mesure(fait_5, "suite", 1.0, -3.0, 300),
+               _mesure(B.Hypothese("crypto", "prime", 10.0, 30, "contrer", 4320, "aucun"), "suite", 1.0, -3.0, 300)]
+    deja = {m["ident"] for m in mesures}
+    candidats = O.candidats_pour_l_ia(mesures, deja=deja, univers_permis={"crypto"}, n=3000, graine=3)
+    cles = [B.cle_effective(c["hypothese"].ident) for c in candidats]
+    assert B.cle_effective(jumelle_5.ident) not in cles and len(cles) == len(set(cles))
+    assert len(candidats) == sum(1 for h in B.toutes_les_hypotheses() if h.univers == "crypto") - 2
+    assert O.essais_distincts(mesures) == 2

@@ -73,7 +73,8 @@ def test_un_corpus_neuf_est_prepare_quand_le_coffre_a_fini_et_porte_deux_jours_d
     pendant = pilote.prochaine_action(_etat(_expl()), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
     assert pendant["action"] == "EXPLORER", "le coffre se remplit encore : ses derniers jours ne sont pas complets"
     ferme = pilote.prochaine_action(_etat(_expl(ouverte=False)), _contexte(jours_neufs=2.4, coffre_en_remplissage=True))
-    assert ferme["action"] == "ATTENDRE" and "Copy-Vault" in ferme["pourquoi"]
+    # 4/12/2026 : au lieu d'attendre, le pilote cherche ailleurs (banc des hypotheses) et dit pourquoi
+    assert ferme["action"] == "BANC_DES_HYPOTHESES" and "coffre" in ferme["pourquoi"]
 
 
 def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_deja_scelle() -> None:
@@ -87,8 +88,7 @@ def test_le_pilote_n_attend_pas_le_certificateur_quand_ce_que_le_corpus_lit_est_
     assert pilote.prochaine_action(ferme, pret)["action"] == "PREPARER_CORPUS"
     assert pilote.prochaine_action(_etat(_expl()), pret)["action"] == "PREPARER_CORPUS", "des jours neufs passent avant un lot de plus"
     pas_pret = _contexte(jours_neufs=2.4, coffre_en_remplissage=True, coffre_utile_stable=False)
-    attente = pilote.prochaine_action(ferme, pas_pret)
-    assert attente["action"] == "ATTENDRE" and "coffre utile se remplit" in attente["pourquoi"]
+    assert pilote.prochaine_action(ferme, pas_pret)["action"] == "BANC_DES_HYPOTHESES", "il cherche ailleurs en attendant"
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True, coffre_utile_stable=True))[
         "action"] == "PREPARER_CORPUS"
 
@@ -121,7 +121,7 @@ def test_le_coffre_utile_est_stable_apres_trente_minutes_sans_scellement() -> No
 def test_sans_aucun_corpus_le_pilote_en_prepare_un_des_que_le_coffre_est_au_repos() -> None:
     assert pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None))["action"] == "PREPARER_CORPUS"
     attente = pilote.prochaine_action(_etat(None), _contexte(jours_neufs=None, coffre_en_remplissage=True))
-    assert attente["action"] == "ATTENDRE" and "coffre utile se remplit" in attente["pourquoi"]
+    assert attente["action"] == "BANC_DES_HYPOTHESES" and "coffre" in attente["pourquoi"]
 
 
 def test_une_preparation_commencee_est_reprise_avant_toute_exploration() -> None:
@@ -137,27 +137,48 @@ def test_le_pilote_attend_la_memoire_au_lieu_de_lancer_un_calcul_qui_generait_le
     assert juges["action"] == "JUGER_EN_AVANT", "les juges sont legers : ils n'attendent pas la memoire"
 
 
-def test_quand_tout_est_explore_le_pilote_attend_des_jours_copy_vault_certifies() -> None:
-    """Le banc général hors scope ne remplace pas l'attente de données Copy-Vault."""
+def test_quand_tout_est_explore_le_pilote_cherche_ailleurs_au_lieu_d_attendre() -> None:
+    """Florent, le 4/12/2026 : « quand je lance le labo il ne doit jamais s'arrêter ». Le moteur a fermé son corpus :
+    le pilote lance le banc des hypothèses, sauf si la mémoire manque ou si le banc n'a plus rien de neuf (repos)."""
     ferme = _etat(_expl(4, ouverte=False))
     action = pilote.prochaine_action(ferme, _contexte())
-    assert action["action"] == "ATTENDRE" and "jours certifiés neufs" in action["pourquoi"]
+    assert action["action"] == "BANC_DES_HYPOTHESES" and "jours neufs" in action["pourquoi"]
     court = pilote.prochaine_action(ferme, _contexte(memoire_libre_go=2.0, memoire_requise_banc_go=4.0))
-    assert court["action"] == "ATTENDRE" and "jours certifiés neufs" in court["pourquoi"]
+    assert court["action"] == "ATTENDRE" and "4,0 Go" in court["pourquoi"] and "2,0 Go" in court["pourquoi"]
     repos = pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 5_000.0}, _contexte(maintenant=1_000.0))
-    assert repos["action"] == "ATTENDRE" and "jours certifiés neufs" in repos["pourquoi"]
-    assert pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 500.0}, _contexte(maintenant=1_000.0))["action"] == "ATTENDRE"
+    assert repos["action"] == "ATTENDRE" and "rien de neuf" in repos["pourquoi"]
+    assert pilote.prochaine_action({**ferme, "banc_repos_jusqu_a": 500.0}, _contexte(maintenant=1_000.0))["action"] == \
+        "BANC_DES_HYPOTHESES", "le repos fini, il recherche"
 
 
-def test_le_pilote_ne_lance_plus_le_banc_hors_scope_et_en_preserve_l_historique(tmp_path: Path) -> None:
+def test_un_passage_du_banc_est_lance_et_le_pilote_retient_son_poids_ou_se_repose(tmp_path: Path) -> None:
     outils = _Outils(tmp_path)
     conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
-    etat = {"banc": {"passages": 7, "poids_go": 1.7, "note_historique": "gardée"}}
-    resultat = conducteur._banc(etat)
-    assert resultat["code"] == 3 and resultat["statut"] == "DISABLED_BY_SCOPE"
-    assert outils.appels == []
-    assert etat["banc"] == {"passages": 7, "poids_go": 1.7, "note_historique": "gardée",
-                             "statut": "DISABLED_BY_SCOPE", "historique_conserve": True}
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    assert conducteur.un_tour()["action"] == "BANC_DES_HYPOTHESES"
+    assert outils.appels[-1][0] == "banc_des_hypotheses.py" and "--passage" in outils.appels[-1][1] and outils.appels[-1][2]
+    etat = conducteur.lire_l_etat()
+    assert etat["banc"] == {"passages": 1, "poids_go": 1.7} and "banc_repos_jusqu_a" not in etat
+    rien = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 4})
+    conducteur = _pilote(tmp_path, rien, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.un_tour()
+    assert conducteur.lire_l_etat()["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_DU_BANC_S
+
+
+def test_le_pilote_mesure_d_abord_la_zone_que_les_lois_laissent_ouverte(tmp_path: Path) -> None:
+    """11/12/2026 : la loi du banc ne laisse ouvertes que les tenues d'un à trois jours sur les frais réduits, et 586 de
+    ces 600 hypothèses n'étaient pas mesurées. 11/12/2026, Florent : « pour le réglage je te laisse décider » : la zone
+    SEULE. Zone mesurée = code 4 = repos ; repasser sur la grammaire réfutée ne ferait que relever la barre de Bonferroni
+    de toutes les pistes futures."""
+    outils = _Outils(tmp_path)
+    conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    assert conducteur.un_tour()["action"] == "BANC_DES_HYPOTHESES"
+    assert "--zone-ouverte" in outils.appels[-1][1]
+    assert "--zone-ouverte-d-abord" not in outils.appels[-1][1]
 
 
 def test_le_pilote_ne_prepare_pas_de_corpus_quand_le_disque_est_presque_plein() -> None:
@@ -986,24 +1007,41 @@ def test_le_bilan_dit_la_combinaison_copy_vault_et_ignore_la_cotation_continue_h
     assert len(lignes) == 1, "la cotation continue non-Copy-Vault reste archivée et n'est pas lue"
 
 
-def test_la_page_du_labo_ne_lit_pas_le_registre_historique_du_banc_hors_scope(tmp_path: Path, monkeypatch) -> None:
+def test_la_page_du_labo_resume_le_banc_des_hypotheses_et_dit_ou_tout_est_note(tmp_path: Path) -> None:
     registre = tmp_path / "runtime" / "research_lab" / "banc_hypotheses" / "REGISTRE.jsonl"
     registre.parent.mkdir(parents=True)
-    lignes = [{"type": "MESURE", "ident": "carry", "donnees": "externe", "bilan": {"confirmation": {"net_moyen_pb": 99}}}]
+    mesure = lambda n, net: {"type": "MESURE", "n": n, "ident": f"h{n}", "en_clair": f"stratégie {n}",  # noqa: E731
+                             "bilan": {"decouverte": {"net_moyen_pb": -3.0}, "confirmation": {"net_moyen_pb": net, "trades": 40}}}
+    lignes = [mesure(1, -8.5), mesure(2, 2.25), {"type": "GEL", "ident": "h2"},
+              {"type": "EN_AVANT", "ident": "h2", "jugement": {"verdict": "TROP_TOT"}}]
     registre.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lignes) + "\n", encoding="utf-8")
-    avant = registre.read_bytes()
-    lectures: list[Path] = []
-    lire_json = pilote._lire_json
-
-    def suivre_lecture(chemin: Path):
-        lectures.append(Path(chemin))
-        return lire_json(chemin)
-
-    monkeypatch.setattr(pilote, "_lire_json", suivre_lecture)
-    assert pilote.mesures_hors_moteur(tmp_path) == []
-    assert registre not in lectures and registre.read_bytes() == avant
+    ligne = next(x for x in pilote.mesures_hors_moteur(tmp_path) if x.startswith("- Banc des hypothèses"))
+    # 10/12/2026 : 3 000 essais DISTINCTS (600 des 3 600 de la grammaire étaient des jumelles : « prime » et « funding »
+    # n'utilisent pas la fenêtre, leurs versions 5 et 30 min sont le même essai — `cle_effective`)
+    assert "2 mesurées sur 3 000" in ligne and "1 gelée" in ligne and "0 prometteuse" in ligne
+    assert "« stratégie 2 »" in ligne and "+2,25 pb" in ligne and "pas une preuve" in ligne
+    assert "docs/labo/REGISTRE_DES_STRATEGIES.md" in ligne
 
 
-def test_le_labo_ne_reessaie_pas_une_recherche_hors_scope(tmp_path: Path) -> None:
+def test_le_pilote_reessaie_vite_quand_les_barres_du_banc_ne_sont_pas_encore_dans_le_coffre(tmp_path: Path) -> None:
+    """4/12/2026 : le banc ne fait que lire le coffre ; tant que le Certificateur n'y a pas déposé ses barres (code 5),
+    le pilote réessaie 30 minutes plus tard — ce n'est ni un échec ni « plus rien à faire »."""
+    outils = _Outils(tmp_path, codes={"banc_des_hypotheses.py": 5})
+    conducteur = _pilote(tmp_path, outils, _contexte(maintenant=1_000.0))
+    conducteur.horloge = lambda: 1_000.0
+    conducteur.ecrire_l_etat(_etat(_expl(4, ouverte=False)))
+    conducteur.un_tour()
+    etat = conducteur.lire_l_etat()
+    assert etat["banc_repos_jusqu_a"] == 1_000.0 + pilote.REPOS_APRES_ECHEC_DU_BANC_S and not etat["banc"].get("echecs")
+    attente = pilote.prochaine_action(etat, _contexte(maintenant=1_100.0))
+    assert attente["action"] == "ATTENDRE" and "Certificateur dépose ses barres" in attente["pourquoi"]
+
+
+def test_le_banc_rallume_par_florent_cherche_ailleurs_quand_le_corpus_copy_vault_est_explore(tmp_path: Path) -> None:
+    """9/12/2026, Florent : « Pour le banc des hypothèses oui si ça peut nous permettre d'avoir potentiellement un pnl
+    positif ! ». Le banc reprend quand le moteur Copy-Vault n'a plus rien à chercher ; les juges HLP et portage restent
+    coupés (pas demandés)."""
     action = pilote.prochaine_action(_etat(_expl(4, ouverte=False)), _contexte(coffre_en_remplissage=True))
-    assert action["action"] == "ATTENDRE" and "jours certifiés neufs" in action["pourquoi"]
+    assert action["action"] == "BANC_DES_HYPOTHESES"
+    texte = pilote._en_ce_moment({}, action)
+    assert "DISABLED_BY_SCOPE" not in texte and "banc des hypothèses" in texte and "REGISTRE_DES_STRATEGIES" in texte

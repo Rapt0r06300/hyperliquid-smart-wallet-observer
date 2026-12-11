@@ -225,7 +225,9 @@ def apprendre_du_lot(expl: Mapping[str, Any], *, code: int, stats: Mapping[str, 
 
 
 def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
-    """Choisit une action du labo Copy-Vault ; les recherches hors famille restent désactivées par contrat."""
+    """LA decision du tour : ATTENDRE, JUGER_EN_AVANT, PREPARER_CORPUS, EXPLORER ou BANC_DES_HYPOTHESES (4/12/2026 :
+    chercher ailleurs plutot qu'attendre), avec sa raison en clair. Coupé le 6/12 (« Copy-Vault seul »), le banc est RALLUMÉ
+    le 9/12/2026 par Florent (« oui si ça peut nous permettre d'avoir potentiellement un pnl positif ! »)."""
     def attendre(pourquoi: str) -> dict[str, Any]:
         return {"action": "ATTENDRE", "pourquoi": pourquoi}
 
@@ -269,9 +271,23 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
         return patiente
     if a_preparer and plein is not None:
         return plein
+    def chercher_ailleurs(pourquoi: str) -> dict[str, Any]:
+        repos = etat.get("banc_repos_jusqu_a")
+        if isinstance(repos, (int, float)) and isinstance(maintenant, (int, float)) and maintenant < repos:
+            a = time.strftime('%H:%M', time.localtime(repos))
+            if etat.get("banc_attend_le_certificateur"):
+                return attendre(f"{pourquoi} ; le banc des hypothèses attend que le Certificateur dépose ses barres dans le "
+                                f"coffre (étape 3ter) : il réessaie à {a}")
+            return attendre(f"{pourquoi} ; le banc des hypothèses n'a rien de neuf avant {a}")
+        requise = contexte.get("memoire_requise_banc_go")
+        if libre is not None and requise is not None and libre < requise:
+            return attendre(f"{pourquoi} ; pour chercher ailleurs il faut {_fr(requise)} Go libres, il y en a {_fr(libre)} Go : "
+                            "j'attends qu'elle revienne")
+        return {"action": "BANC_DES_HYPOTHESES", "pourquoi": f"{pourquoi} : en attendant, je cherche ailleurs (banc des hypothèses)"}
+
     if a_preparer:
-        return attendre("le coffre utile se remplit encore ; je reprends la préparation Copy-Vault quand ses données sont stables")
-    return attendre("ce corpus Copy-Vault est exploré ; j'attends des jours certifiés neufs pour préparer le prochain corpus")
+        return chercher_ailleurs("le coffre se remplit encore : je prépare le corpus neuf dès qu'il a fini")
+    return chercher_ailleurs("tout ce corpus est exploré, j'attends des jours neufs dans le coffre")
 
 
 def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | None:
@@ -565,11 +581,27 @@ class Pilote:
                 "verdict_R": neuf.get("verdict_R"), "ouverte": neuf["ouverte"], "raison": neuf.get("raison")}
 
     def _banc(self, etat: dict[str, Any]) -> dict[str, Any]:
+        """Un passage du banc des hypotheses (affiche dans la fenetre du labo) ; le pilote retient son poids reel et se
+        repose quand le banc n'a plus rien de neuf (code 4) ou qu'il a echoue."""
+        # 11/12/2026 : la zone que les lois laissent ouverte, SEULE (réglage laissé à Claude par Florent) : zone mesurée =
+        # code 4 = repos ; la grammaire réfutée ne ferait que relever la barre de Bonferroni des pistes futures.
+        resultat = self.lancer(self._python("banc_des_hypotheses.py", "--passage", "--zone-ouverte"), lourd=True)
         banc = dict(etat.get("banc") or {})
-        banc.update(statut="DISABLED_BY_SCOPE", historique_conserve=True)
+        if resultat["code"] == 0:
+            banc["passages"] = int(banc.get("passages") or 0) + 1
+            if resultat.get("pic_go"):
+                banc["poids_go"] = round(max(float(resultat["pic_go"]), 0.5), 2)
+            etat.pop("banc_repos_jusqu_a", None)
+        else:
+            # 4 : plus rien de neuf (repos long) ; 2 : un autre passage tourne, 5 : les barres ne sont pas encore dans le
+            # coffre, le Certificateur les y déposera (4/12/2026) — repos court, ce ne sont pas des échecs.
+            repos = REPOS_DU_BANC_S if resultat["code"] == 4 else REPOS_APRES_ECHEC_DU_BANC_S
+            if resultat["code"] not in (2, 4, 5):
+                banc["echecs"] = int(banc.get("echecs") or 0) + 1
+            etat["banc_repos_jusqu_a"] = self.horloge() + repos
+        etat["banc_attend_le_certificateur"] = resultat["code"] == 5
         etat["banc"] = banc
-        return {"code": 3, "statut": "DISABLED_BY_SCOPE",
-                "message": "Le banc général n'est pas Copy-Vault ; son registre historique est conservé sans nouvelle lecture."}
+        return dict(resultat)
 
     def _juger_en_avant(self, etat: dict[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
         # Les résultats HLP et portage historiques restent sur disque, mais ces familles sont désactivées

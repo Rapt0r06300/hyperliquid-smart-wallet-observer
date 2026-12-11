@@ -5,6 +5,7 @@ from pathlib import Path
 
 from hl_observer.dashboard_truth.dashboard_truth_audit import run_dashboard_truth_audit
 from hl_observer.data_sources.acquisition_engine import DataQualityGate, FetchRequest, FetchResult
+from hl_observer.realtime.realtime_health import check_realtime_health
 from hl_observer.realtime.recovery_engine import (
     RealtimeRecoveryEngine,
     ReconnectPolicy,
@@ -12,17 +13,17 @@ from hl_observer.realtime.recovery_engine import (
     StreamEventType,
     WatchStreamEvent,
 )
-from hl_observer.realtime.realtime_health import check_realtime_health
 from hl_observer.release.prompt_coverage import evaluate_prompt_coverage, verify_non_deletion
-from hl_observer.runtime.hygiene import scan_runtime_hygiene
 from hl_observer.runtime.write_diagnostics import (
     RUNTIME_WRITE_BLOCKED,
     RUNTIME_WRITE_WARN,
     check_runtime_write_readiness,
 )
 from hl_observer.security.safety_audit import run_safety_audit
-from hl_observer.simulation.decision_replay_analyzer import analyze_decision_logs_summary, default_logs_to_send_dir
-
+from hl_observer.simulation.decision_replay_analyzer import (
+    analyze_decision_logs_summary,
+    default_logs_to_send_dir,
+)
 
 GATE_OK = "OK"
 GATE_WARN = "WARN"
@@ -54,7 +55,8 @@ def run_quality_gates(root: Path = Path("."), *, log_dir: Path | None = None) ->
     root = root.resolve()
     log_dir = log_dir or default_logs_to_send_dir(root)
     safety = run_safety_audit(root)
-    runtime = scan_runtime_hygiene(_load_settings_for_runtime(), root=root)
+    # 11/12/2026 : plus de scan_runtime_hygiene ici : il parcourait ~5 M de fichiers (plus de 9 min à cache froid) et
+    # aucune porte ne lisait son résultat. Le contrôle d'hygiène reste à la commande runtime-check.
     coverage = evaluate_prompt_coverage(root)
     coverage_ok, coverage_missing = verify_non_deletion(coverage.rows)
     dashboard = run_dashboard_truth_audit(log_dir)

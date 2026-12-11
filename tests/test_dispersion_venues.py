@@ -50,6 +50,49 @@ def test_le_funding_BINANCE_est_divise_par_8(monkeypatch):
     assert round(f["BTC"], 6) == 1.0, "8 bps par 8 h = 1 bps/h, pas 8"
 
 
+def _binance(monkeypatch, *, primes, periodes):
+    """premiumIndex -> ``primes`` ; fundingInfo -> ``periodes`` (une exception = appel en panne)."""
+    def get(url, **_k):
+        if "fundingInfo" in url:
+            if isinstance(periodes, Exception):
+                raise periodes
+            return periodes
+        return primes
+    monkeypatch.setattr(COLL, "_get", get)
+    monkeypatch.setattr(COLL, "_PERIODES", {"lu_a": None, "valeurs": None})
+
+
+def test_un_contrat_BINANCE_a_4_HEURES_n_est_pas_divise_par_8(monkeypatch):
+    """11/12/2026 : le collecteur divisait TOUJOURS par 8, or beaucoup de contrats Binance paient toutes les 4 h (ou
+    toutes les heures) : 1 731 jours-pièces sur 2 114 du coffre étaient à 4 h, leur funding stocké deux fois trop bas.
+    La période vient de ``fundingInfo`` (public) ; une pièce absente de la liste garde les 8 h par défaut."""
+    _binance(monkeypatch, primes=[{"symbol": "0GUSDT", "lastFundingRate": "0.00005"},
+                                  {"symbol": "BTCUSDT", "lastFundingRate": "0.0001"}],
+             periodes=[{"symbol": "0GUSDT", "fundingIntervalHours": 4}])
+    d = COLL.donnees_binance()
+    assert round(d["0G"]["f"], 6) == 0.125, "0,5 pb par 4 h = 0,125 pb/h, pas 0,0625"
+    assert d["0G"]["periode_h"] == 4 and d["0G"]["taux_periode"] == 0.00005
+    assert round(d["BTC"]["f"], 6) == 0.125 and d["BTC"]["periode_h"] == 8
+
+
+def test_sans_les_periodes_BINANCE_on_n_ecrit_RIEN(monkeypatch, capsys):
+    """Période inconnue = taux horaire inconnu : une venue muette plutôt qu'un chiffre faux, et l'écran dit POURQUOI
+    (sinon « venue muette » cache une panne de ``fundingInfo`` derrière un silence ordinaire)."""
+    _binance(monkeypatch, primes=[{"symbol": "BTCUSDT", "lastFundingRate": "0.0001"}],
+             periodes=COLL.urllib.error.URLError("panne"))
+    assert COLL.donnees_binance() == {}
+    assert "fundingInfo" in capsys.readouterr().out
+
+
+def test_la_ligne_garde_le_taux_brut_et_la_periode_binance(tmp_path, monkeypatch):
+    monkeypatch.setattr(COLL, "donnees_hyperliquid", lambda: {"BTC": {"f": 0.125, "px": None}})
+    monkeypatch.setattr(COLL, "donnees_binance",
+                        lambda: {"BTC": {"f": 0.25, "px": None, "periode_h": 4, "taux_periode": 0.0001}})
+    COLL.une_passe(tmp_path, ["BTC"])
+    ligne = json.loads((tmp_path / COLL.SORTIE).read_text(encoding="utf-8").splitlines()[0])
+    assert ligne["bin_bps_h"] == 0.25 and ligne["bin_periode_h"] == 4 and ligne["bin_taux_periode"] == 0.0001
+
+
 def test_le_funding_HL_reste_horaire(monkeypatch):
     """HL publie deja un taux HORAIRE : surtout ne pas le diviser."""
     charge = [{"universe": [{"name": "BTC"}]}, [{"funding": "0.0000125"}]]
