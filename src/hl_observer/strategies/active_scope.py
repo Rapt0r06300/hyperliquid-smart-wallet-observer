@@ -82,6 +82,19 @@ def strategy_can_materialize(family: str) -> bool:
     )
 
 
+#: 11/12/2026 - decision deleguee par Florent ("Je te laisse choisir, mais il faudrait voir comment essayer de faire
+#: en sorte de gagner de l'argent. Peut-etre que copie volt ne suffit pas") : les JUGES EN AVANT PAPER du portage
+#: (carry) et de HLP repassent, les deux seules pistes mesurees positives. Ils jugent leurs suivis ECRITS D'AVANCE et
+#: rien d'autre : aucune intention d'ordre, aucun PnL du moteur, aucune ligne au tableau des scores. Le perimetre
+#: canonique (``active_strategy_families``) reste exactement copy_vault.
+FORWARD_PAPER_JUDGES: frozenset[str] = frozenset({"carry", "hlp"})
+
+
+def forward_paper_judge_allowed(family: str) -> bool:
+    """Vrai si un juge EN AVANT, PAPER, peut lire et juger le suivi ecrit d'avance de cette famille."""
+    return canonical_strategy_family(family) in FORWARD_PAPER_JUDGES or strategy_can_materialize(family)
+
+
 def require_active_strategy(family: str) -> str:
     """Return the canonical active family or fail closed at a simulation boundary."""
     canonical = canonical_strategy_family(family)

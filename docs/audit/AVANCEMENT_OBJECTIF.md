@@ -3222,3 +3222,20 @@ Une série bornée de passages (8 au plus, arrêt si la mémoire libre passe sou
   - **Sans latence : identique à HEAD** (5 × ~2 095 épisodes aléatoires comparés). 12 tests, 3 mutations tuées, 173 tests de la recherche verts.
   - **Pas encore branché** : `pipeline_recherche.py` porte des changements non commités d'un autre auteur, et **aucune latence n'est mesurée** (aucun ordre n'est jamais envoyé). Il faut une latence **déclarée** par décision, jamais inventée.
 - **#356, vitesse du Certificateur :** un autre agent travaille en ce moment sur le scellement (`scellement_parallele.py` 11:42, `prouver_scellement.py`, `bilan_certificateur.py`, non commités) : je ne le double pas. Le Certificateur n'a pas tourné depuis le 9/12 : aucune mesure neuve possible sans un passage.
+
+## 11/12/2026 15:44 — Juges EN AVANT PAPER du portage et de HLP rallumés (#390)
+
+Décision déléguée par Florent (« Je te laisse choisir, mais il faudrait voir comment essayer de faire en sorte de gagner de l'argent. Peut-être que copie volt ne suffit pas ») : je rallume les **seules pistes mesurées positives**, en PAPER, comme **juges en avant** ; le moteur et le tableau des scores restent **Copy-Vault seul**.
+
+- **Comment :** liste fermée `FORWARD_PAPER_JUDGES = {"carry", "hlp"}` et `forward_paper_judge_allowed()` dans `src/hl_observer/strategies/active_scope.py`. `strategy_can_materialize`, `active_strategy_families()` (= `copy_vault`) et le registre publié ne changent pas.
+- **Ce qui repasse :** `goal2_hlp.py` segments `papier` et `prospectif` (les segments d'étude `exploration`/`validation` restent refusés), `portage_suivi_en_avant.py`, `portage_regle_gelee_en_avant.py --juger`, `portage_marge_portefeuille_en_avant.py --juger`. Le pilote (`tools/labo_autonome.py`) les relance à chaque passage « JUGER_EN_AVANT ».
+- **Ce qui reste fermé :** compte papier unique, gels d'études du portage, portage entre places, étude élargie (`tests/test_inactive_scope_entrypoints.py`).
+- **Défaut trouvé au passage :** `portage_regle_gelee_en_avant.py --juger` plantait (FileNotFoundError) quand ses entrées manquaient ; le refus de périmètre le cachait. Il refuse maintenant en clair (code 2).
+- **Appel réel des 5 juges (lecture seule, cache) :**
+  - HLP papier : dépôt de 100 USD le 22/11 → **100,1432 USD** à la dernière marque (05/12 17:51 UTC, la lecture `--lire` était coupée depuis le 6/12). +0,14 USD en 13,1 jours, **non prouvé**.
+  - HLP prospectif : 0 période close (minimum 6, première comptée le 17/12) → MORE_DATA.
+  - Portage, lots du 1/12 : 9,9 jours sur 28 → TROP_COURT. Nets provisoires : DRV +0,45 %, NVDA +0,03 / +0,08 %, HYPE +0,02 / +0,05 %, PURR +0,19 % du capital. **Rien n'est jugé avant 28 jours.**
+  - Règle gelée (depuis le 3/12) et marge de portefeuille (depuis le 7/12) : en attente de leurs 28 jours ; premier jugement possible ~31/12 et ~4/1. Aucun verdict écrit.
+- **Reçus :** la modification de `active_scope.py`, CLAUDE.md et AGENTS.md a périmé 22 reçus ; rejoués par `tools/revalider_receipts.py` (sauvegardes `runtime/roadmap/backups/receipts_20261211T143847.jsonl` et `…T144054.jsonl`), **22 rafraîchis, 0 échec**.
+- **Tests :** 123 fichiers (périmètre, juges, pilote, documents) : **1 716 verts, 0 rouge**.
+- **Prend effet** au prochain double-clic de `LANCER_LAB_QUANT_COPY_VAULT.cmd` (le pilote ne tourne pas).

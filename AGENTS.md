@@ -38,7 +38,7 @@ Pour Work/GitHub : cloud et GitHub-hosted uniquement. Aucun self-hosted runner, 
 
 Famille active unique : **Copy-Vault**.
 
-Lead-Lag, Cross-Venue Dislocation, arbitrage, Carry/Funding Carry, shadow/research-only et toute famille économique non attribuée : **DISABLED_BY_SCOPE**. Ce verrou couvre simulation UI/moteur principal, labo, replays/backtests, OOS/forward, preuve PnL, certification et scoreboard. Conserver leur code et leurs preuves historiques sans les exécuter ni les promouvoir; aucune variable d'environnement ne peut élargir le scope.
+Lead-Lag, Cross-Venue Dislocation, arbitrage, Carry/Funding Carry, shadow/research-only et toute famille économique non attribuée : **DISABLED_BY_SCOPE**. Ce verrou couvre simulation UI/moteur principal, labo, replays/backtests, OOS/forward, preuve PnL, certification et scoreboard. Conserver leur code et leurs preuves historiques sans les exécuter ni les promouvoir; aucune variable d'environnement ne peut élargir le scope. Exception 11/12 : `FORWARD_PAPER_JUDGES`.
 
 Capital paper : **100 USD**, source unique `PAPER_EQUITY_USD` (`src/hl_observer/contrat_paper.py`) — jamais recopiée. **Aucun objectif chiffré actif** : maximiser le PnL net causal reproductible, sans cible fixe ni plafond, sous contraintes de risque, coûts, drawdown, exposition, liquidité et capacité. Le repère **+5 USD net/jour** n'est qu'un affichage, jamais une gate ; les mentions de **200 USD de capital paper** et de 350 USD sont historiques et inactives. États honnêtes : `PROVEN`, `PROMISING`, `MORE_DATA`, `UNMEASURABLE`, `REJECTED`. Aucun résultat forcé.
 

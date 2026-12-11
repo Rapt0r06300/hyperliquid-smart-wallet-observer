@@ -608,12 +608,17 @@ class Pilote:
         return dict(resultat)
 
     def _juger_en_avant(self, etat: dict[str, Any], contexte: Mapping[str, Any]) -> dict[str, Any]:
-        # Les résultats HLP et portage historiques restent sur disque, mais ces familles sont désactivées
-        # dans le scope officiel et ne doivent plus être exécutées par une nouvelle campagne du labo.
-        juges_hors_scope = (
-            "hlp_papier", "hlp_prospectif", "portage_lots", "portage_regle_gelee", "portage_marge_portefeuille",
-        )
-        juges: list[tuple[str, list[str]]] = []
+        # 11/12/2026 : les juges EN AVANT PAPER du portage et de HLP repassent (coupes le 6/12, « Copy-Vault seul ») :
+        # decision deleguee par Florent (« peut-etre que copie volt ne suffit pas »). Ils jugent leurs suivis ecrits
+        # d'avance, rien d'autre ; le moteur et le tableau des scores restent Copy-Vault seul (active_scope).
+        juges: list[tuple[str, list[str]]] = [
+            ("hlp_papier", self._python("goal2_hlp.py", "--lire", "--segment", "papier")),
+            ("hlp_prospectif", self._python("goal2_hlp.py", "--segment", "prospectif", "--sans-registre")),
+            ("portage_lots", self._python("portage_suivi_en_avant.py", "--root", self.racine)),
+            ("portage_regle_gelee", self._python("portage_regle_gelee_en_avant.py", "--juger", "--root", self.racine)),
+            ("portage_marge_portefeuille", self._python("portage_marge_portefeuille_en_avant.py", "--juger", "--root",
+                                                       self.racine)),
+        ]
         expl = etat.get("exploration")
         dossier: Path | None = None
         verdict = self._verdict_des_leaders()
@@ -640,17 +645,6 @@ class Pilote:
         else:
             self.dire(f"   Juges des gros ordres 8 h : pas encore jugés ({signaux['pourquoi']}).")
         rendus = etat.setdefault("juges", {})
-        for nom in juges_hors_scope:
-            precedent = rendus.get(nom)
-            rendu = {
-                "code": None,
-                "statut": "DISABLED_BY_SCOPE",
-                "derniere_ligne": "DISABLED_BY_SCOPE — historique conservé, exclu des preuves Copy-Vault.",
-            }
-            if isinstance(precedent, Mapping):
-                rendu["resultat_historique_conserve"] = True
-            rendus[nom] = rendu
-            self.dire(f"   {NOMS_DES_JUGES.get(nom, nom)} : DISABLED_BY_SCOPE (aucune donnée économique lue).")
         for nom, commande in juges:
             sortie = self.dossier / "juges" / f"{nom}.txt"
             passe = self.lancer(commande, lourd=False, sortie=sortie)

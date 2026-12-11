@@ -24,7 +24,7 @@ import numpy as np
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))
-from hl_observer.strategies.active_scope import strategy_can_materialize
+from hl_observer.strategies.active_scope import forward_paper_judge_allowed, strategy_can_materialize
 
 import goal2_commun as G
 import goal2_depot_vaults as D
@@ -157,7 +157,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--segment", default="exploration", choices=("exploration", "validation", "prospectif", "papier"))
     p.add_argument("--sans-registre", action="store_true")
     args = p.parse_args(argv)
-    if not strategy_can_materialize("hlp"):
+    # 11/12/2026 : les segments EN AVANT (papier, prospectif) sont des juges PAPER (decision deleguee par Florent) ;
+    # les segments d'etude (exploration, validation) restent fermes. Voir active_scope.FORWARD_PAPER_JUDGES.
+    en_avant = args.segment in ("papier", "prospectif")
+    if not (forward_paper_judge_allowed("hlp") if en_avant else strategy_can_materialize("hlp")):
         print("DISABLED_BY_SCOPE: HLP ne peut pas produire de PnL ou de suivi PAPER dans le scope courant.", file=sys.stderr)
         return 3
     if args.segment == "validation" and args.sans_registre:

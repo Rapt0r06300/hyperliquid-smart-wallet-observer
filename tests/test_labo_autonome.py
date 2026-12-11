@@ -393,7 +393,9 @@ def test_un_tour_d_exploration_lance_le_moteur_puis_le_juge_et_garde_ce_qu_il_a_
     assert "Meilleure stratégie : -0,30 $ par jour" in bilan and "candidat de test" in bilan
 
 
-def test_les_juges_en_avant_ne_lancent_que_copy_vault_et_signalent_le_scope(tmp_path: Path) -> None:
+def test_les_juges_en_avant_lancent_copy_vault_portage_et_hlp(tmp_path: Path) -> None:
+    """11/12/2026 : les juges EN AVANT PAPER du portage et de HLP repassent (decision deleguee par Florent : « peut-etre
+    que copie volt ne suffit pas ») ; coupes le 6/12 (« Copy-Vault seul »). Le moteur reste Copy-Vault seul."""
     outils = _Outils(tmp_path)
     conducteur = _pilote(tmp_path, outils, _contexte())
     _plan_candidat(tmp_path, "2026-12-10")          # 4/12 (n 308) : les juges 8 h lisent leurs signaux, prepares d'abord
@@ -403,14 +405,18 @@ def test_les_juges_en_avant_ne_lancent_que_copy_vault_et_signalent_le_scope(tmp_
     assert noms[0] == "labo_deux_phases.py", "les signaux des juges 8 h sont prepares avant que les juges passent"
     noms = [n for n in noms if n != "labo_deux_phases.py"]
     assert {"talent_des_leaders.py", "derive_longue_apres_signal.py", "gros_ordres_tenus_8_heures.py"} <= set(noms)
-    assert not {"goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py",
-                "portage_marge_portefeuille_en_avant.py"} & set(noms)
+    assert {"goal2_hlp.py", "portage_suivi_en_avant.py", "portage_regle_gelee_en_avant.py",
+            "portage_marge_portefeuille_en_avant.py"} <= set(noms)
+    commandes = {tuple(a[1][6:]) for a in outils.appels if a[0] in ("goal2_hlp.py", "portage_regle_gelee_en_avant.py",
+                                                                     "portage_marge_portefeuille_en_avant.py")}
+    racine = str(tmp_path.resolve())
+    assert commandes == {("--lire", "--segment", "papier"), ("--segment", "prospectif", "--sans-registre"),
+                         ("--juger", "--root", racine)}, "juges EN AVANT seulement : aucun segment d'etude, aucun gel"
     assert not any(a[2] for a in outils.appels if a[0] != "labo_deux_phases.py"), "aucun juge n'est une etape lourde"
     etat = conducteur.lire_l_etat()
     assert etat["jugements_en_avant_le"] == AUJOURD_HUI
     for nom in ("hlp_papier", "hlp_prospectif", "portage_lots", "portage_regle_gelee", "portage_marge_portefeuille"):
-        assert etat["juges"][nom]["statut"] == "DISABLED_BY_SCOPE"
-        assert "historique conservé" in etat["juges"][nom]["derniere_ligne"]
+        assert etat["juges"][nom]["statut"] == "EXECUTED", nom
 
 
 def test_la_preparation_d_un_corpus_neuf_enchaine_dossier_plan_et_tranches_puis_ouvre_son_exploration(tmp_path: Path) -> None:

@@ -33,7 +33,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
         sys.path.insert(0, str(_chemin))
 
 import etude_portage_elargi as E  # noqa: E402
-from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
+from hl_observer.strategies.active_scope import forward_paper_judge_allowed  # noqa: E402
 
 SCHEMA = "hypersmart.portage_regle_gelee_en_avant.v1"
 PRE = E.SORTIE / "PORTAGE_ELARGI_EN_AVANT_PREENREGISTREMENT.json"
@@ -118,7 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache-seulement", action="store_true", help="n'extrait rien : juge sur les jours deja en cache")
     ap.add_argument("--memoire-min-go", type=float, default=3.0, help="refuse de demarrer sous ce seuil de memoire libre")
     a = ap.parse_args(argv)
-    if not strategy_can_materialize("carry"):
+    # 11/12/2026 : juge EN AVANT, PAPER (decision deleguee par Florent) ; voir active_scope.FORWARD_PAPER_JUDGES.
+    if not forward_paper_judge_allowed("carry"):
         print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
         return 3
     root = Path(a.root)
@@ -144,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
         vu = json.loads(deja.read_text(encoding="utf-8"))
         print(f"[DEJA JUGE] {vu.get('verdict')} sur {vu.get('jours')} jours ({vu.get('du')} -> {vu.get('au')}) : le premier jugement ne se refait pas.")
         return 0
+    # 11/12/2026 : sans ses entrees, le juge REFUSE en clair (avant : FileNotFoundError, cache par le refus de perimetre).
+    absentes = [str(c) for c in (root / E.SORTIE / "PAIRES_CANDIDATES.json", root / E.ECARTS) if not c.is_file()]
+    if absentes:
+        print(f"[REFUS] entrees du gel absentes : {', '.join(absentes)} ; rien n'est juge.", flush=True)
+        return 2
     paires = json.loads((root / E.SORTIE / "PAIRES_CANDIDATES.json").read_text(encoding="utf-8"))
     ecarts = json.loads((root / E.ECARTS).read_text(encoding="utf-8"))
     pc, pp, fp = E.panneaux(root, paires, cache_seulement=a.cache_seulement)

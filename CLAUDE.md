@@ -47,6 +47,8 @@ Famille économique active unique : **Copy-Vault**.
 
 `Lead-Lag / Cross-Venue / arbitrage / Carry / Funding Carry / shadow / research-only = DISABLED_BY_SCOPE` pour simulation, labo, replay/backtest, OOS/forward, preuve PnL, certification et scoreboard. Préserver leur code et leurs preuves sans les exécuter. Aucune variable d'environnement ne peut élargir le scope.
 
+**Exception du 11/12/2026** (décision déléguée par Florent : « Je te laisse choisir […] Peut-être que copie volt ne suffit pas ») : les **juges EN AVANT PAPER** du portage (Carry) et de HLP repassent, liste fermée `FORWARD_PAPER_JUDGES` de `src/hl_observer/strategies/active_scope.py`. Ils jugent leurs suivis écrits d'avance (`goal2_hlp.py` papier/prospectif, `portage_suivi_en_avant.py`, `portage_regle_gelee_en_avant.py`, `portage_marge_portefeuille_en_avant.py`), rien d'autre : ni moteur, ni intention d'ordre, ni PnL officiel, ni scoreboard. Le périmètre canonique reste `copy_vault` seul.
+
 Capital paper opérationnel : **100 USD**. Il vient d'**une seule source**,
 `PAPER_EQUITY_USD` dans `src/hl_observer/contrat_paper.py` : ne jamais recopier
 la valeur dans du code ni dans un test (un nombre recopié devient faux au

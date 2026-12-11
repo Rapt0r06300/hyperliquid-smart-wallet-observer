@@ -26,7 +26,7 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
 
 import etude_portage_elargi as E  # noqa: E402
 import portage_marge_portefeuille as M  # noqa: E402
-from hl_observer.strategies.active_scope import strategy_can_materialize  # noqa: E402
+from hl_observer.strategies.active_scope import forward_paper_judge_allowed  # noqa: E402
 
 PRE = M.SORTIE / "MARGE_PORTEFEUILLE_EN_AVANT_PREENREGISTREMENT.json"
 VERDICT = M.SORTIE / "MARGE_PORTEFEUILLE_VERDICT_EN_AVANT.json"
@@ -113,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--cache-seulement", action="store_true", help="n'extrait rien : juge sur les jours déjà en cache")
     a = ap.parse_args(argv)
-    if not strategy_can_materialize("carry"):
+    # 11/12/2026 : juge EN AVANT, PAPER (decision deleguee par Florent) ; voir active_scope.FORWARD_PAPER_JUDGES.
+    if not forward_paper_judge_allowed("carry"):
         print("DISABLED_BY_SCOPE: carry", file=sys.stderr)
         return 3
     root = Path(a.root)
