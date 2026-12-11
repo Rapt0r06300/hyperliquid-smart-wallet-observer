@@ -3205,3 +3205,20 @@ Une série bornée de passages (8 au plus, arrêt si la mémoire libre passe sou
   Ces tests exigent un comportement précis : les réécrire pourrait cacher une régression. **À trancher par l'agent qui les a écrits, ou par Florent.**
 - **Sous charge seulement :** `test_portable_official_cmds.py` bloqué plus de 300 s à 4,5 Go libres ; seul, il passe en **19,5 s**.
 - **À savoir :** 82 fichiers étaient déjà indexés par un autre (`catalog/campaigns`, 5 914 + / 33 575 −) ; mon commit ne prend que mes chemins nommés.
+
+### 11/12/2026 15:10 — chantiers ouverts (Florent : « fini 1,2,3 », point 3)
+
+- **Commit local** `b60c23c092e6` (19 fichiers à moi, nommés un par un ; non poussé : POUSSER-GITHUB reste à Florent). Un verrou git périmé du 10/12 21:35 (0 octet, aucun git vivant sauf fsmonitor) a été **mis de côté** (`.git/index.lock.perime-20261210-213504`), pas supprimé. `revalider_receipts --lister` : 0 périmé, 0 en échec.
+- **#371, revue du chemin du labo — le pilote `labo_autonome.py` relu en entier, 2 défauts corrigés (TDD, vu rouge puis vert, mutation tuée) :**
+  1. **Boucle sans fin possible.** Sans `--contrat-lanceur`, `labo_deux_phases` rend **3 pour TOUT arrêt** de la phase 1, et le pilote lit 3 comme « pause mémoire » (aucun échec compté, relance sans délai). Depuis l'arrêt `SOURCE_COFFRE_INCOMPLETE` (ajout non commité d'un autre agent), une tranche refusée au coffre aurait fait relancer la préparation sans fin. Le pilote demande maintenant les codes distincts : **34 = échec** (trois, puis 6 h de patience, dit à l'écran), 33 = reprise mémoire. Un test vérifie que les codes restent ceux de `labo_deux_phases`. Vrai outil appelé avec ces arguments : refus propre sur un plan absent, rien lu au coffre.
+  2. **Suivi quotidien qui ne part pas :** avant, l'erreur était avalée en silence ; désormais elle est dite à l'écran, et la recherche continue.
+  - Vu, sans défaut : l'arrêt après 5 erreurs de suite (voulu et testé ; 0 erreur au journal), le verrou, le banc. Le diff non commité de l'autre agent (`labo_deux_phases`, `labo_cerveau`) a été relu en lecture seule. Le moteur et les juges sont **en cours de modification par l'autre agent** (14:20, 14:46) : je n'y touche pas.
+- **#362, écrans :** la reconstitution AlinaSync **n'est pas muette** (phases, téléchargements avec temps restant, progression par 500 / 10 000 morceaux, releases 1..520/520). Reste le gardien `launcher_lifecycle` : **décision de Florent**.
+- **#387, épisodes alignés sur la latence — FAIT** (`tools/corpus_recherche.py`, option `latence_ms`) :
+  - l'entrée est le premier carnet **observé** à t_signal + latence déclarée (jamais avant, jamais au-delà du dernier tick) ;
+  - la sortie part de l'entrée ; le régime est lu au signal ;
+  - un même carnet d'entrée ne fait qu'un épisode ;
+  - le moteur mesure ces épisodes (`latence_ms = 0` sur un carnet déjà aligné ; `latence_bps = 0`, sans double compte).
+  - **Sans latence : identique à HEAD** (5 × ~2 095 épisodes aléatoires comparés). 12 tests, 3 mutations tuées, 173 tests de la recherche verts.
+  - **Pas encore branché** : `pipeline_recherche.py` porte des changements non commités d'un autre auteur, et **aucune latence n'est mesurée** (aucun ordre n'est jamais envoyé). Il faut une latence **déclarée** par décision, jamais inventée.
+- **#356, vitesse du Certificateur :** un autre agent travaille en ce moment sur le scellement (`scellement_parallele.py` 11:42, `prouver_scellement.py`, `bilan_certificateur.py`, non commités) : je ne le double pas. Le Certificateur n'a pas tourné depuis le 9/12 : aucune mesure neuve possible sans un passage.

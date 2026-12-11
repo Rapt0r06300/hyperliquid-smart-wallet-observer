@@ -1045,3 +1045,63 @@ def test_le_banc_rallume_par_florent_cherche_ailleurs_quand_le_corpus_copy_vault
     assert action["action"] == "BANC_DES_HYPOTHESES"
     texte = pilote._en_ce_moment({}, action)
     assert "DISABLED_BY_SCOPE" not in texte and "banc des hypothèses" in texte and "REGISTRE_DES_STRATEGIES" in texte
+
+
+def test_un_suivi_quotidien_qui_ne_part_pas_est_dit_a_l_ecran(monkeypatch, capsys) -> None:
+    """11/12/2026 (revue du chemin du labo) : un lancement du suivi quotidien qui casse ne doit pas arreter la recherche,
+    mais il ne doit pas non plus disparaitre en silence : sinon le compte papier ne serait plus suivi sans que personne le voie."""
+    import types
+
+    faux = types.ModuleType("suivi_quotidien_labo")
+
+    def lancer_si_du(_racine):
+        raise OSError("disque plein")
+
+    faux.lancer_si_du = lancer_si_du
+    monkeypatch.setitem(sys.modules, "suivi_quotidien_labo", faux)
+    assert pilote.lancer_le_suivi_quotidien(Path(".")) is False, "une panne du suivi n'arrete jamais la recherche"
+    dit = capsys.readouterr()
+    assert "suivi quotidien" in (dit.out + dit.err) and "disque plein" in (dit.out + dit.err)
+
+
+def test_une_source_du_coffre_refusee_compte_comme_un_echec_et_non_comme_une_pause_memoire(tmp_path: Path) -> None:
+    """11/12/2026 (revue du chemin du labo) : sans ``--contrat-lanceur``, la phase 1 rend 3 pour TOUT arret, et le pilote
+    lit 3 comme « memoire : reprise au tour suivant », sans attente ni echec compte. Depuis que la phase 1 s'arrete aussi
+    sur une source du coffre refusee (SOURCE_COFFRE_INCOMPLETE), le pilote l'aurait relancee sans fin. Il demande donc les
+    codes distincts : « non mesurable » compte comme un echec (trois, puis six heures de patience), la memoire reste une
+    simple reprise."""
+    def code_de_la_phase_1(commande: list[str], motif: str) -> int:      # le contrat de labo_deux_phases, imite
+        contrat = "--contrat-lanceur" in commande
+        if motif == "RAM_INSUFFISANTE":
+            return 33 if contrat else 3
+        return 34 if contrat else 3
+
+    for motif, echecs in (("SOURCE_COFFRE_INCOMPLETE", 1), ("RAM_INSUFFISANTE", 0)):
+        racine = tmp_path / motif
+        outils = _Outils(racine)
+
+        def lancer(commande, *, lourd=False, sortie=None, outils=outils, motif=motif):
+            resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+            if "--phase" in commande and commande[commande.index("--phase") + 1] == "1":
+                resultat["code"] = code_de_la_phase_1([str(c) for c in commande], motif)
+            return resultat
+
+        conducteur = pilote.Pilote(racine, lancer=lancer, observer=lambda _e: _contexte(), lire_les_essais=lambda _e: None,
+                                   lire_le_jugement=lambda _e: None, dire=lambda _t: None, heure=lambda: "15:30",
+                                   candidats=lambda _r: [])
+        dossier = racine / "runtime" / "labo_deux_phases_x"
+        dossier.mkdir(parents=True)
+        (dossier / "plan_tranches.json").write_text(json.dumps({"tranches": [[0, 1]], "couverture": {"premier_ms": 0,
+                                                                                                      "dernier_ms": 1}}),
+                                                   encoding="utf-8")
+        conducteur.ecrire_l_etat(_etat(_expl(1), preparation={"dossier": str(dossier), "depuis_utc": "", "echecs": 0}))
+        assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+        etat = conducteur.lire_l_etat()
+        assert etat["preparation"]["echecs"] == echecs, motif
+
+
+def test_les_codes_de_la_phase_1_lus_par_le_pilote_sont_ceux_de_son_contrat() -> None:
+    import labo_deux_phases
+
+    assert (pilote.PHASE_1_REPRISE_MEMOIRE, pilote.PHASE_1_NON_MESURABLE) == (labo_deux_phases.LAB_RETRY_RAM,
+                                                                             labo_deux_phases.LAB_NON_MESURABLE)

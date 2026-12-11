@@ -10,6 +10,7 @@ moteur exact ; les autres types sont normalisés et rendus disponibles avec leur
 from __future__ import annotations
 
 from bisect import bisect_left
+import math
 import sys
 import time
 from pathlib import Path
@@ -109,9 +110,11 @@ def construire(
     max_par_source: int | None = 200_000,
     progress_callback=None,
     stop_event=None,
+    latence_ms: float | None = None,
 ) -> dict:
     """Lit les sources (chemins + format + sha), normalise, DÉDUPLIQUE selon la source, agrège par coin, et
-    construit les épisodes BBO avec prix forward causaux. Rend {episodes, comptes, par_source, lineage_seeds}."""
+    construit les épisodes BBO avec prix forward causaux. Rend {episodes, comptes, par_source, lineage_seeds}.
+    ``latence_ms`` : latence DÉCLARÉE (jamais inventée) ; voir ``_episodes_depuis_bbo``. ``None`` : inchangé."""
     root = Path(root)
     vus = set()
     bbo_par_coin: dict[str, list] = {}
@@ -195,6 +198,7 @@ def construire(
         )
     episodes = _episodes_depuis_bbo(
         bbo_par_coin,
+        latence_ms=latence_ms,
         progress_callback=progress_callback,
         stop_event=stop_event,
     )
@@ -202,7 +206,29 @@ def construire(
     return {"episodes": episodes, "comptes": comptes, "par_source": par_source, "lineage_seeds": lineage_seeds}
 
 
-def _episodes_depuis_bbo(bbo_par_coin: dict, *, progress_callback=None, stop_event=None) -> list[dict]:
+def _latence_declaree(latence_ms) -> float | None:
+    """La latence DÉCLARÉE, validée : ``None`` (aucune), ou un nombre fini >= 0. Sinon ValueError : jamais de repli."""
+    if latence_ms is None:
+        return None
+    if isinstance(latence_ms, bool) or not isinstance(latence_ms, (int, float)):
+        raise ValueError(f"latence_ms invalide : {latence_ms!r} (nombre de millisecondes attendu)")
+    if not math.isfinite(latence_ms) or latence_ms < 0:
+        raise ValueError(f"latence_ms invalide : {latence_ms!r} (fini et >= 0 attendu)")
+    return float(latence_ms)
+
+
+def _episodes_depuis_bbo(bbo_par_coin: dict, *, latence_ms: float | None = None, progress_callback=None,
+                         stop_event=None) -> list[dict]:
+    """Un épisode par tick BBO (le SIGNAL), avec prix forward causaux.
+
+    11/12/2026 (n° 387) — ``latence_ms`` DÉCLARÉE (jamais inventée) : le carnet d'ENTRÉE est le premier carnet OBSERVÉ à
+    t_signal + latence ou après (jamais avant, jamais inventé au-delà du dernier tick) ; les horizons partent de cette
+    entrée ; le régime est lu AU SIGNAL (données <= t_signal). L'épisode déclare alors ``latence_ms = 0`` : son carnet est
+    déjà celui de l'arrivée de l'ordre, et le moteur d'exécution peut le mesurer ; ``latence_bps = 0`` car la latence est
+    payée par le vrai mouvement du carnet. Deux signaux qui tombent sur le même carnet d'entrée font le même trade : un
+    seul épisode (pas de pseudo-réplication). Sans latence déclarée : comportement inchangé (le moteur dit
+    LATENCY_UNKNOWN)."""
+    latence = _latence_declaree(latence_ms)
     eps = []
     total_ticks = sum(len(ticks) for ticks in bbo_par_coin.values())
     faits = 0
@@ -213,34 +239,44 @@ def _episodes_depuis_bbo(bbo_par_coin: dict, *, progress_callback=None, stop_eve
         ticks.sort(key=lambda x: x[0])
         mids = [(ts, (b + a) / 2.0, b, a, prov, bs, az) for ts, b, a, prov, bs, az in ticks]
         timestamps = [ligne[0] for ligne in mids]
-        for i, (ts, mid, bid, ask, prov, bid_sz, ask_sz) in enumerate(mids):
+        derniere_entree = -1
+        for i, (ts, mid, bid, ask, prov, _bid_sz, _ask_sz) in enumerate(mids):
             if stop_event is not None and stop_event.is_set():
                 break
             faits += 1
+            k = i if latence is None else bisect_left(timestamps, ts + latence, lo=i)
+            if k >= len(mids) or (latence is not None and k == derniere_entree):
+                continue
+            ts_e, mid_e, bid_e, ask_e, prov_e, bid_sz_e, ask_sz_e = mids[k]
             fwd, fwd_b, fwd_a = {}, {}, {}
             for h in HORIZONS_MS:
-                j = bisect_left(timestamps, ts + h, lo=i)
+                j = bisect_left(timestamps, ts_e + h, lo=k)
                 if j < len(mids):
                     fwd[h] = mids[j][1]
                     fwd_b[h] = mids[j][2]                     # vrai BID futur du tick ultérieur (FWD_BOOK causal)
                     fwd_a[h] = mids[j][3]                     # vrai ASK futur -> exit exécutable, PROMOUVABLE
-            if not fwd or mid <= 0:
+            if not fwd or mid <= 0 or mid_e <= 0:
                 continue
-            spread = (ask - bid) / mid
+            derniere_entree = k
+            spread = (ask - bid) / mid                        # au SIGNAL : connu à t_signal
             # 8/12/2026 (« aucune donnée inventée ») : avant, bid_sz/ask_sz = 3000, file 200 et flux 600 INVENTÉS ; le
             # moteur d'exécution (durci le 6/12) refuse une profondeur complétée par hypothèse, donc TOUTE entrée
             # preneuse était non mesurable. Désormais : la profondeur est le meilleur niveau OBSERVÉ avec sa vraie
             # taille ; sans taille, pas de profondeur (non mesurable, dit) ; file et flux inconnus = None (le modèle
             # « faiseur » prudent ne remplit alors rien).
-            episode = {"coin": coin, "regime": ("vol" if spread > 0.0006 else "calme"), "ts_ms": ts,
-                       "bid": bid, "ask": ask, "bid_sz": bid_sz, "ask_sz": ask_sz,
+            episode = {"coin": coin, "regime": ("vol" if spread > 0.0006 else "calme"), "ts_ms": ts_e,
+                       "bid": bid_e, "ask": ask_e, "bid_sz": bid_sz_e, "ask_sz": ask_sz_e,
                        "queue_devant_sz": None, "vol_traversant_sz": None,
-                       "fees_bps": 1.5, "slippage_bps": 0.8, "impact_bps": 0.2, "latence_bps": 0.3,
-                       "fwd_mid": fwd, "fwd_bid": fwd_b, "fwd_ask": fwd_a, "provenance": prov}
-            if ask_sz:
-                episode["asks"] = [[ask, ask_sz]]
-            if bid_sz:
-                episode["bids"] = [[bid, bid_sz]]
+                       "fees_bps": 1.5, "slippage_bps": 0.8, "impact_bps": 0.2,
+                       "latence_bps": 0.3 if latence is None else 0.0,
+                       "fwd_mid": fwd, "fwd_bid": fwd_b, "fwd_ask": fwd_a, "provenance": prov_e}
+            if latence is not None:
+                episode.update(latence_ms=0.0, carnet_aligne_sur_latence=True, latence_declaree_ms=latence,
+                               ts_signal_ms=ts, retard_observe_ms=ts_e - ts, provenance_signal=prov)
+            if ask_sz_e:
+                episode["asks"] = [[ask_e, ask_sz_e]]
+            if bid_sz_e:
+                episode["bids"] = [[bid_e, bid_sz_e]]
             eps.append(episode)
             maintenant = time.monotonic()
             if maintenant - dernier_affichage >= 0.5:

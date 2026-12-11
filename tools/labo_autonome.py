@@ -96,6 +96,10 @@ ATTENTE_APRES_ERREUR_S = 300.0
 #: Apres trois echecs de suite, la preparation d'un corpus n'est retentee qu'apres ce delai : sinon le pilote ouvrirait
 #: un dossier neuf a chaque tour tant que la cause dure.
 DELAI_APRES_ABANDON_S = 6 * 3_600.0
+#: 11/12/2026 (revue du chemin du labo) : codes de la phase 1 sous ``--contrat-lanceur`` (``labo_deux_phases.LAB_RETRY_RAM``
+#: et ``LAB_NON_MESURABLE``). Sans ce drapeau elle rend 3 pour TOUT arret : une source du coffre refusee
+#: (SOURCE_COFFRE_INCOMPLETE) passait pour une pause memoire et la preparation repartait sans fin, sans echec compte.
+PHASE_1_REPRISE_MEMOIRE, PHASE_1_NON_MESURABLE = 33, 34
 ERREURS_MAX = 5
 #: Un corpus pese environ 1 Go pour dix jours et rien n'est jamais efface : en dessous, le pilote n'en ecrit pas.
 DISQUE_MIN_GO = 20.0
@@ -736,8 +740,10 @@ class Pilote:
             if passe["code"] != 0 or not plan.exists():
                 return echec("plan des tranches", passe["code"] or 2)
         tranches = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "1", "--plan", plan, "--sortie", dossier / "phase1",
-                                            "--journal", dossier / "phase1.log"), lourd=True)
-        if tranches["code"] == 3:                    # la preparation s'est arretee d'elle-meme faute de memoire : pas un echec
+                                            "--journal", dossier / "phase1.log", "--contrat-lanceur"), lourd=True)
+        # La preparation s'est arretee d'elle-meme faute de memoire : pas un echec. Tout autre arret (PHASE_1_NON_MESURABLE :
+        # source du coffre refusee, plan illisible) en est un : trois, puis le pilote patiente.
+        if tranches["code"] in (3, PHASE_1_REPRISE_MEMOIRE):
             return {**tranches, "etape": "tranches (mémoire : reprise au prochain tour)"}
         if tranches["code"] != 0:
             return {**echec("tranches", tranches["code"]), "duree_s": tranches["duree_s"]}
@@ -828,7 +834,10 @@ def lancer_le_suivi_quotidien(racine: Path) -> bool:
         import suivi_quotidien_labo
 
         return bool(suivi_quotidien_labo.lancer_si_du(Path(racine)))
-    except Exception:  # noqa: BLE001 - le suivi quotidien est un service rendu, jamais une raison d'arreter la recherche
+    except Exception as erreur:  # noqa: BLE001 - le suivi quotidien est un service rendu, jamais une raison d'arreter la recherche
+        # 11/12/2026 : dit a l'ecran, sinon le compte papier cesserait d'etre suivi sans que personne le voie.
+        print(f"[{time.strftime('%H:%M:%S')}] Le suivi quotidien n'a pas pu partir ({type(erreur).__name__}: {erreur}) : "
+              "la recherche continue, il sera retente au prochain tour.", flush=True)
         return False
 
 
