@@ -382,3 +382,53 @@ def test_les_gels_a_l_essai_sont_juges_en_avant_a_part_et_corriges_pour_leur_nom
     assert set(juges) == {h.ident, autre.ident} and {j["en_competition"] for j in juges.values()} == {2}
     assert juges[h.ident]["trades"] > 0
     assert O.juger_les_gelees(tmp_path, lignes, cache, frais, lambda _t: None) == 0, "une fois par jour"
+
+# ====================================================================================== 11/12/2026 : tri des K meilleures
+def _mesure_tri(h: B.Hypothese, *, t_dec: float, conf_moy: float, fin: str = "2026-11-28") -> dict:
+    def etape(moy, se, t, g):
+        return {"trades": t, "grappes": g, "net_moyen_pb": moy, "moyenne_grappes_pb": moy, "erreur_type_pb": se}
+    return {"type": "MESURE", "ident": h.ident, "hypothese": h.en_dict(), "fin_confirmation": fin, "donnees": "externe",
+            "bilan": {"decouverte": etape(t_dec, 1.0, 60, 20), "confirmation": etape(conf_moy, 1.0, 40, 10), "verdict": "RIEN",
+                      "methode_bornes": B.METHODE_BORNES, "methode_prix": B.METHODE_PRIX}}
+
+
+def test_une_campagne_de_tri_est_declaree_avant_ses_mesures_puis_close_une_seule_fois() -> None:
+    hs = [B.Hypothese("frais_reduits", "prime", s, 5, "contrer", 4320, f) for s in (10.0, 25.0) for f in ("aucun", "ecart_serre")]
+    assert O.tri_k_a_faire([], taille=3, k=1) == [
+        {"type": "PROTOCOLE_TRI_K", "campagne": 1, "taille": 3, "k": 1, "risque": B.RISQUE_FAMILLE, "regle": O.REGLE_DU_TRI_K}]
+    avant = _mesure_tri(hs[3], t_dec=50.0, conf_moy=50.0)               # mesurée AVANT la déclaration : hors campagne
+    protocole = {"type": "PROTOCOLE_TRI_K", "campagne": 1, "taille": 3, "k": 1, "risque": 0.05}
+    lignes = [avant, protocole, _mesure_tri(hs[0], t_dec=2.0, conf_moy=5.0), _mesure_tri(hs[1], t_dec=9.0, conf_moy=1.0)]
+    assert O.tri_k_a_faire(lignes, taille=100, k=5) == [], "campagne ouverte : rien à clore, rien à ouvrir"
+    lignes.append(_mesure_tri(hs[2], t_dec=1.0, conf_moy=9.0, fin="2026-12-01"))
+    ajouts = O.tri_k_a_faire(lignes, taille=100, k=5)
+    tri, = [x for x in ajouts if x["type"] == "TRI_K"]
+    assert tri["campagne"] == 1 and tri["k"] == 1 and tri["mesures"] == 3, "la règle écrite (3, k=1), pas celle du jour"
+    assert [c["ident"] for c in tri["choisies"]] == [hs[1].ident], "classée par la découverte seule"
+    assert tri["choisies"][0]["verdict"] == "ECHOUE_TRI_K" and not any(x["type"] == "GEL" for x in ajouts)
+    assert ajouts[-1] == {"type": "PROTOCOLE_TRI_K", "campagne": 2, "taille": 100, "k": 5, "risque": B.RISQUE_FAMILLE,
+                          "regle": O.REGLE_DU_TRI_K}
+    assert O.tri_k_a_faire(lignes + ajouts, taille=100, k=5) == [], "jamais close deux fois"
+
+
+def test_une_retenue_du_tri_est_gelee_au_dernier_jour_de_sa_confirmation() -> None:
+    hs = [B.Hypothese("frais_reduits", "prime", s, 5, "contrer", 4320, "aucun") for s in (10.0, 25.0)]
+    lignes = [{"type": "PROTOCOLE_TRI_K", "campagne": 1, "taille": 2, "k": 1, "risque": 0.05},
+              _mesure_tri(hs[0], t_dec=9.0, conf_moy=3.0, fin="2026-12-01"), _mesure_tri(hs[1], t_dec=1.0, conf_moy=9.0)]
+    ajouts = O.tri_k_a_faire(lignes, taille=2, k=1)
+    gel, = [x for x in ajouts if x["type"] == "GEL"]
+    assert gel["ident"] == hs[0].ident and gel["gel_jour"] == "2026-12-01" and gel["origine"] == "tri_k"
+    assert gel["campagne"] == 1 and gel["hypothese"] == hs[0].en_dict()
+
+
+def test_un_passage_declare_la_campagne_avant_de_mesurer_et_note_la_fin_de_la_confirmation(tmp_path: Path) -> None:
+    h = _marche_qui_continue(tmp_path)
+    O.construire_le_cache(tmp_path, dire=lambda _t: None)
+    assert O.passage(tmp_path, imposees=[h], ia=False, maj_magasin=False, dire=lambda _t: None) == 0
+    lignes = O.lire_le_registre(tmp_path)
+    types = [x["type"] for x in lignes]
+    assert types.index("PROTOCOLE_TRI_K") < types.index("MESURE")
+    mesure = next(x for x in lignes if x["type"] == "MESURE")
+    passage = next(x for x in lignes if x["type"] == "PASSAGE")
+    assert mesure["fin_confirmation"] == passage["jours"]["crypto"]["confirmation"][1]
+    assert "moyenne_grappes_pb" in mesure["bilan"]["decouverte"]

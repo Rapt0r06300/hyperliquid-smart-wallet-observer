@@ -445,7 +445,11 @@ def _resume(trades: Sequence[Trade], z: float, nb_jours: int, *, duree_min: int 
                               "retard_newey_west": retard}
     if len(moyennes) >= 3:
         m = statistics.fmean(moyennes)
-        sortie["borne_basse_pb"] = round(m - z * math.sqrt(_variance_longue(moyennes, retard) / len(moyennes)), 3)
+        erreur = math.sqrt(_variance_longue(moyennes, retard) / len(moyennes))
+        sortie["borne_basse_pb"] = round(m - z * erreur, 3)
+        # 11/12/2026 : gardées pour rejuger SANS remesurer (tri des K meilleures, toute autre correction) ; la borne seule
+        # ne le permet pas : elle mêle la moyenne des jours et un z qui dépend du nombre d'hypothèses déjà mesurées.
+        sortie["moyenne_grappes_pb"], sortie["erreur_type_pb"] = round(m, 6), round(erreur, 6)
     if trades and all(t.marche_pb is not None for t in trades):       # 9/12/2026 : pour apprendre, jamais pour retenir
         hors: dict[str, list[float]] = {}
         for t in trades:
@@ -525,6 +529,47 @@ def juger_en_avant(trades: Sequence[Trade], *, gel_jour: str, jours_min: int = 1
         verdict = "EN_COURS"
     return {**r, "verdict": verdict, "gel_jour": gel_jour, "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX,
             "en_competition": en_competition}
+
+
+#: 11/12/2026 — TRI DES K MEILLEURES. Corriger la découverte pour toutes les mesures du banc ne laisse plus rien passer.
+#: Procédure en deux temps, écrite AVANT les mesures d'une campagne : les hypothèses sont classées par leur seule
+#: découverte (t = moyenne des jours / erreur type, Newey-West) ; les K premières, et elles seules, passent en
+#: confirmation, sur d'AUTRES jours, au niveau 1 - risque/K. Le classement ne lit rien de la confirmation : le risque
+#: d'en retenir une à tort reste sous ``risque`` pour la campagne. Une retenue n'est toujours pas une preuve : elle est
+#: gelée puis jugée seule en avant.
+def _t_decouverte(bilan_: Mapping[str, Any]) -> float | None:
+    d = bilan_.get("decouverte") or {}
+    m, e = d.get("moyenne_grappes_pb"), d.get("erreur_type_pb")
+    return float(m) / float(e) if m is not None and e else None
+
+
+def _eligible_au_tri(bilan_: Mapping[str, Any]) -> bool:
+    d, c = bilan_.get("decouverte") or {}, bilan_.get("confirmation") or {}
+    return bool(bilan_.get("methode_bornes") == METHODE_BORNES and bilan_.get("methode_prix") == METHODE_PRIX
+                and int(d.get("trades") or 0) >= 30 and int(d.get("grappes") or 0) >= 10
+                and int(c.get("trades") or 0) >= 20 and int(c.get("grappes") or 0) >= 5
+                and _t_decouverte(bilan_) is not None
+                and c.get("moyenne_grappes_pb") is not None and c.get("erreur_type_pb") is not None)
+
+
+def tri_des_k_meilleures(mesures: Sequence[Mapping[str, Any]], *, k: int, risque: float = RISQUE_FAMILLE) -> dict[str, Any]:
+    """``mesures`` : des lignes ``{"ident", "bilan"}`` du registre. Rend les K premières par la découverte et leur
+    verdict de confirmation (``RETENUE_TRI_K`` / ``ECHOUE_TRI_K``) ; K est celui déclaré, même s'il y a moins d'éligibles."""
+    k = max(1, int(k))
+    eligibles = [m for m in mesures if _eligible_au_tri(m.get("bilan") or {})]
+    classees = sorted(eligibles, key=lambda m: (-float(_t_decouverte(m["bilan"]) or 0.0), str(m.get("ident"))))
+    z = statistics.NormalDist().inv_cdf(1.0 - float(risque) / k)
+    choisies = []
+    for rang, m in enumerate(classees[:k], start=1):
+        c = m["bilan"]["confirmation"]
+        borne = float(c["moyenne_grappes_pb"]) - z * float(c["erreur_type_pb"])
+        retenue = borne > 0 and float(c.get("net_moyen_pb") or 0.0) > 0
+        choisies.append({"rang": rang, "ident": str(m.get("ident")), "t_decouverte": round(float(_t_decouverte(m["bilan"]) or 0.0), 4),
+                         "borne_confirmation_pb": round(borne, 3), "net_confirmation_pb": c.get("net_moyen_pb"),
+                         "verdict": "RETENUE_TRI_K" if retenue else "ECHOUE_TRI_K"})
+    return {"k": k, "risque": float(risque), "z_confirmation": round(z, 6), "mesures": len(mesures),
+            "eligibles": len(eligibles), "ecartees": len(mesures) - len(eligibles), "choisies": choisies,
+            "methode_bornes": METHODE_BORNES, "methode_prix": METHODE_PRIX}
 
 
 def dollars_par_jour(net_pb: float | None, *, trades_par_jour: float | None, duree_min: int, mise: float = 100.0) -> float | None:

@@ -475,3 +475,42 @@ def test_le_juge_en_avant_se_corrige_pour_les_gels_en_competition() -> None:
     foule = B.juger_en_avant(trades, gel_jour=gel, en_competition=200)
     assert foule["borne_basse_pb"] < 0 < seul["borne_basse_pb"] and foule["verdict"] == "EN_COURS"
     assert foule["en_competition"] == 200 and foule["net_moyen_pb"] == seul["net_moyen_pb"]
+
+
+# ====================================================================================== 11/12/2026 : tri des K meilleures
+def test_le_bilan_garde_la_moyenne_des_jours_et_son_erreur_type_pour_rejuger_sans_remesurer() -> None:
+    trades = [B.Trade("A", 1_000_000 + (1 + i) * 1440, 1, 10.0 if i % 2 else -4.0) for i in range(40)]
+    r = B.juger_en_avant(trades, gel_jour=B.jour_de(1_000_000))
+    z = statistics.NormalDist().inv_cdf(0.95)
+    assert abs(r["moyenne_grappes_pb"] - 3.0) < 1e-9 and r["erreur_type_pb"] > 0
+    assert abs(r["borne_basse_pb"] - (r["moyenne_grappes_pb"] - z * r["erreur_type_pb"])) < 1e-3
+
+
+def _mesure_k(ident: str, *, t_dec: float, conf_moy: float, conf_se: float = 1.0, net_conf: float | None = None,
+              methodes: bool = True) -> dict:
+    def etape(moy, se, t, g):
+        return {"trades": t, "grappes": g, "net_moyen_pb": moy, "moyenne_grappes_pb": moy, "erreur_type_pb": se}
+    return {"ident": ident, "bilan": {"decouverte": etape(t_dec * 2.0, 2.0, 60, 20),
+                                      "confirmation": {**etape(conf_moy, conf_se, 40, 10),
+                                                       "net_moyen_pb": conf_moy if net_conf is None else net_conf},
+                                      "methode_bornes": B.METHODE_BORNES if methodes else None,
+                                      "methode_prix": B.METHODE_PRIX if methodes else None}}
+
+
+def test_le_tri_ne_confirme_que_les_k_meilleures_decouvertes_corrigees_pour_k_seulement() -> None:
+    mesures = [_mesure_k(f"h{i:02d}", t_dec=0.1 * i, conf_moy=0.5) for i in range(20)]
+    mesures += [_mesure_k("forte", t_dec=9.0, conf_moy=3.0),          # 3,0 > 2,326 (5 %/5) : retenue
+                _mesure_k("juste", t_dec=8.0, conf_moy=2.0),          # 2,0 passerait seule (1,645), pas parmi 5
+                _mesure_k("bruyante", t_dec=0.5, conf_moy=50.0),      # énorme en confirmation mais mal classée
+                _mesure_k("ancienne", t_dec=99.0, conf_moy=99.0, methodes=False)]
+    r = B.tri_des_k_meilleures(mesures, k=5)
+    assert r["eligibles"] == 23 and r["ecartees"] == 1 and abs(r["z_confirmation"] - 2.326348) < 1e-5
+    rangs = [c["ident"] for c in r["choisies"]]
+    assert rangs[:2] == ["forte", "juste"] and len(rangs) == 5 and "bruyante" not in rangs and "ancienne" not in rangs
+    verdicts = {c["ident"]: c["verdict"] for c in r["choisies"]}
+    assert verdicts["forte"] == "RETENUE_TRI_K" and verdicts["juste"] == "ECHOUE_TRI_K"
+    assert B.tri_des_k_meilleures(mesures, k=1)["choisies"][0]["verdict"] == "RETENUE_TRI_K"
+    seule = B.tri_des_k_meilleures([_mesure_k("juste", t_dec=8.0, conf_moy=2.0)], k=1)
+    assert seule["choisies"][0]["verdict"] == "RETENUE_TRI_K", "K=1 : 2,0 > 1,645"
+    negative = B.tri_des_k_meilleures([_mesure_k("x", t_dec=8.0, conf_moy=3.0, net_conf=-0.1)], k=1)
+    assert negative["choisies"][0]["verdict"] == "ECHOUE_TRI_K", "le net par trade doit aussi être positif"

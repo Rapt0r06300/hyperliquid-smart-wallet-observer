@@ -742,6 +742,48 @@ def gels_exploratoires_manquants(lignes: Sequence[Mapping[str, Any]]) -> list[di
     return sortie
 
 
+#: 11/12/2026 — TRI DES K MEILLEURES (``B.tri_des_k_meilleures``). Une campagne est déclarée au registre AVANT ses
+#: mesures : ce sont les ``taille`` premières lignes MESURE écrites après sa ligne PROTOCOLE_TRI_K. Close une seule fois,
+#: avec la règle écrite dans sa ligne (jamais celle du jour) ; ses retenues sont GELÉES et jugées seules en avant.
+TRI_K_TAILLE, TRI_K_K = 100, 5
+REGLE_DU_TRI_K = ("les mesures de la campagne sont classées par leur seule découverte (t des jours, Newey-West) ; les K "
+                  "premières passent en confirmation sur d'autres jours au niveau 1 - risque/K ; écrite avant ses mesures")
+
+
+def tri_k_a_faire(lignes: Sequence[Mapping[str, Any]], *, taille: int = TRI_K_TAILLE, k: int = TRI_K_K) -> list[dict[str, Any]]:
+    """Les lignes à ajouter, dans l'ordre : la clôture de chaque campagne complète (TRI_K, puis un GEL par retenue),
+    puis la déclaration d'une nouvelle campagne s'il n'en reste aucune ouverte."""
+    sortie: list[dict[str, Any]] = []
+    closes = {x.get("campagne") for x in lignes if x.get("type") == "TRI_K"}
+    gelees = {str(x.get("ident")) for x in lignes if x.get("type") == "GEL"}
+    numeros = [0]
+    ouverte = False
+    for i, p in enumerate(lignes):
+        if p.get("type") != "PROTOCOLE_TRI_K":
+            continue
+        numeros.append(int(p.get("campagne") or 0))
+        if p.get("campagne") in closes:
+            continue
+        mesures = [x for x in lignes[i + 1:] if x.get("type") == "MESURE"][: int(p["taille"])]
+        if len(mesures) < int(p["taille"]):
+            ouverte = True
+            continue
+        r = B.tri_des_k_meilleures(mesures, k=int(p["k"]), risque=float(p.get("risque", B.RISQUE_FAMILLE)))
+        sortie.append({"type": "TRI_K", "campagne": p["campagne"], **r})
+        for choisie in r["choisies"]:
+            m = next(x for x in mesures if str(x.get("ident")) == choisie["ident"])
+            if choisie["verdict"] != "RETENUE_TRI_K" or choisie["ident"] in gelees or not m.get("fin_confirmation"):
+                continue
+            sortie.append({"type": "GEL", "ident": choisie["ident"], "hypothese": m.get("hypothese"),
+                           "gel_jour": str(m["fin_confirmation"]), "bilan": m.get("bilan"), "donnees": m.get("donnees"),
+                           "origine": "tri_k", "campagne": p["campagne"]})
+            gelees.add(choisie["ident"])
+    if not ouverte:
+        sortie.append({"type": "PROTOCOLE_TRI_K", "campagne": max(numeros) + 1, "taille": int(taille), "k": int(k),
+                       "risque": B.RISQUE_FAMILLE, "regle": REGLE_DU_TRI_K})
+    return sortie
+
+
 def juger_les_gelees(racine: Path, lignes: Sequence[Mapping[str, Any]], cache: Mapping[str, np.ndarray],
                      frais: Callable[[str], float], dire: Callable[[str], None]) -> int:
     aujourd_hui = time.strftime("%Y-%m-%d")
@@ -796,6 +838,16 @@ def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S,
             dire(f"{len(rattrapes)} mesure(s) déjà faite(s) positive(s) en découverte ET en confirmation : gelée(s) À L'ESSAI "
                  f"(dont {sum(1 for g in rattrapes if g['porte_par_le_marche'])} portée(s) par le marché). Ce n'est pas "
                  "une preuve : seul le jugement en avant compte.")
+            lignes = lire_le_registre(racine)
+        tri = tri_k_a_faire(lignes)          # écrit AVANT les mesures de ce passage : elles comptent dans la campagne
+        for x in tri:
+            ajouter(racine, x)
+            if x["type"] == "TRI_K":
+                retenues = [c for c in x["choisies"] if c["verdict"] == "RETENUE_TRI_K"]
+                dire(f"Tri des {x['k']} meilleures, campagne n° {x['campagne']} ({x['mesures']} mesures, {x['eligibles']} "
+                     f"classables) : {len(retenues)} retenue(s) en confirmation"
+                     + (" — GELÉE(S), à juger seules en avant (pas encore une preuve)." if retenues else "."))
+        if tri:
             lignes = lire_le_registre(racine)
         rejugees = juger_les_gelees(racine, lignes, cache, frais, dire)
         toutes_les_mesures = list(mesures_du_registre(lignes).values())
@@ -887,7 +939,7 @@ def passage(racine: Path, *, combien: int = COMBIEN, budget_s: float = BUDGET_S,
                            for p in ("decouverte", "confirmation")}
                 ajouter(racine, {"type": "MESURE", "n": n_avant, "ident": h.ident, "hypothese": h.en_dict(), "en_clair": h.en_clair(),
                                  "source": c["source"], "pourquoi": c["pourquoi"], "bilan": b, "dollars_par_jour_100": dollars,
-                                 "donnees": donnees})
+                                 "donnees": donnees, "fin_confirmation": confirmation[-1]})
                 if b["verdict"] == "RETENUE_POUR_L_AVANT":
                     ajouter(racine, {"type": "GEL", "ident": h.ident, "hypothese": h.en_dict(), "gel_jour": confirmation[-1],
                                      "bilan": b, "donnees": donnees})
