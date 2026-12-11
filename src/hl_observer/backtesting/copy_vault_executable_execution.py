@@ -45,7 +45,7 @@ def causal_book_receipt(
     values = (book_ts_ms, visible_ts_ms, decision_ts_ms, source_reception_ts_ms)
     if any(type(value) is not int or value <= 0 for value in values):
         return {"allowed": False, "status": "UNMEASURABLE", "reason": "TIMESTAMP_INCOMPLETE"}
-    allowed = bool(source_reception_ts_ms <= visible_ts_ms <= decision_ts_ms and book_ts_ms <= decision_ts_ms)
+    allowed = bool(book_ts_ms <= source_reception_ts_ms <= visible_ts_ms <= decision_ts_ms)
     return {"allowed": allowed, "status": "PROVEN" if allowed else "REJECTED", "reason": "OK" if allowed else "BOOK_NOT_CAUSAL"}
 
 
@@ -180,6 +180,27 @@ def _exact_checkpoint_triplet(
 
 
 
+def _refus_horloge_carnet(row: Mapping[str, Any], *, role: str, signal_ms: int,
+                           preuve_requise: bool) -> str | None:
+    ts = _strict_positive_timestamp(row.get("ts_ms"))
+    if ts is None:
+        return "INVALID_OBSERVED_BOOK"
+    if "received_at_ms" not in row:
+        return f"MISSING_{role}_RECEIVE_TIME" if preuve_requise else None
+    reception = _strict_positive_timestamp(row.get("received_at_ms"))
+    horloge_marche = _strict_positive_timestamp(row.get("exchange_ts_ms", ts))
+    if reception is None or horloge_marche is None or horloge_marche > reception:
+        return f"INVALID_{role}_RECEIVE_TIME"
+    if role == "REFERENCE":
+        if not ts <= reception <= signal_ms:
+            return "REFERENCE_NOT_AVAILABLE_AT_SIGNAL"
+    elif ts != reception:
+        # L'horloge de la sélection, du funding et du registre doit être celle de l'arrivée.
+        # Réécrire seulement l'heure de clôture laisserait les autres contrôles incohérents.
+        return f"{role}_BOOK_NOT_AT_RECEIVE_TIME"
+    return None
+
+
 def execute_metaorder(
     metaorder: Mapping[str, Any],
     books: list[dict[str, Any]],
@@ -300,10 +321,23 @@ def execute_metaorder(
         if exit_book is None:
             return None, "STALE_OR_MISSING_EXIT_BOOK"
         book_binding_method = "CONTINUOUS_CAUSAL_BOOK"
-    causal_books = all(
-        row.get("causal_observation") is True
-        for row in (reference, entry, exit_book)
-    )
+    trio = (reference, entry, exit_book)
+    preuve_requise = require_causal_books and is_certifiable_mode(economic_mode)
+    coin = metaorder.get("coin")
+    if preuve_requise and (not isinstance(coin, str) or not coin):
+        return None, "OBSERVED_BOOK_MARKET_IDENTITY_INCOMPLETE"
+    for role, row in zip(("REFERENCE", "ENTRY", "EXIT"), trio, strict=True):
+        book_coin = row.get("coin")
+        if preuve_requise and (not isinstance(book_coin, str) or not book_coin):
+            return None, "OBSERVED_BOOK_MARKET_IDENTITY_INCOMPLETE"
+        if coin and book_coin is not None and book_coin != coin:
+            return None, "OBSERVED_BOOK_MARKET_MISMATCH"
+        if refus := _refus_horloge_carnet(row, role=role, signal_ms=signal_ms,
+                                         preuve_requise=preuve_requise):
+            return None, refus
+    causal_books = all(row.get("causal_observation") is True for row in trio)
+    reception_prouvee = all(_strict_positive_timestamp(row.get("received_at_ms")) is not None
+                            for row in trio)
     if require_causal_books and not causal_books:
         return None, "NON_CAUSAL_FORWARD_BOOK"
     epoch_rejection = _observed_book_epoch_rejection(
@@ -673,7 +707,9 @@ def execute_metaorder(
             else "INCOMPLETE_OR_UNVERIFIED"
         ),
         "causal_books_eligible": causal_books,
-        "causal_forward_eligible": metaorder.get("causal_forward_eligible") is True and causal_books,
+        "causal_forward_eligible": (
+            metaorder.get("causal_forward_eligible") is True and causal_books and reception_prouvee
+        ),
         "book_binding_method": book_binding_method,
         "checkpoint_writer_run_id": checkpoint_writer_run_id,
         "checkpoint_clean_epoch_ms": checkpoint_clean_epoch_ms,

@@ -39,15 +39,15 @@ def _ecrire_shard(tmp_path: Path, nom: str, lignes: list[dict], *, famille="fund
     chemin = tmp_path / rel
     chemin.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(chemin, "wt", encoding="utf-8") as fh:
-        for l in lignes:
-            fh.write(json.dumps(l) + "\n")
+        for ligne in lignes:
+            fh.write(json.dumps(ligne) + "\n")
     champ = T.horloge_de(famille)
-    instants = [l[champ] for l in lignes if champ in l]
+    instants = [ligne[champ] for ligne in lignes if champ in ligne]
     return {
         "famille": famille, "shard": rel,
         "sha256": hashlib.sha256(chemin.read_bytes()).hexdigest(),
         "octets": chemin.stat().st_size, "deposes": len(lignes),
-        "coins": sorted({str(l.get("coin")) for l in lignes if l.get("coin")}),
+        "coins": sorted({str(ligne.get("coin")) for ligne in lignes if ligne.get("coin")}),
         "ts_min_ms": min(instants) if instants else None,
         "ts_max_ms": max(instants) if instants else None,
     }
@@ -101,7 +101,7 @@ def test_la_tranche_ne_charge_que_la_fenetre_et_les_coins_demandes(tmp_path):
     tr = T.charger(tmp_path, [e], famille="funding_history", coins=["BTC"],
                    debut_ms=T0, fin_ms=T0 + 2 * JOUR)
     assert tr["n"] == 2 and tr["shards_refuses"] == [] and tr["tronque"] is False
-    assert [l["ts_ms"] for l in tr["lignes"]] == [T0, T0 + JOUR]
+    assert [ligne["ts_ms"] for ligne in tr["lignes"]] == [T0, T0 + JOUR]
 
 
 def test_un_SHA_divergent_refuse_le_shard_ENTIER(tmp_path):
@@ -570,3 +570,103 @@ def test_un_index_ILLISIBLE_ne_fabrique_pas_un_catalogue_optimiste(tmp_path):
     )
 
     assert _catalogue_tranchable(tmp_path)["raison"] == "LOCAL_INDEX_ILLISIBLE"
+
+
+def test_bornes_inversees_ne_prouvent_pas_un_fragment_hors_fenetre():
+    fragment = {"famille": "funding_history", "shard": "inverse", "ts_min_ms": T0 + 500,
+                "ts_max_ms": T0 - 500}
+    sel = T.selectionner([fragment], famille="funding_history", debut_ms=T0, fin_ms=T0 + 5)
+    assert sel["sans_bornes"] == [fragment] and sel["ecartes_temps"] == 0
+
+
+def test_la_corruption_n_est_pas_comptee_comme_un_fragment_lu(tmp_path):
+    e = _ecrire_shard(tmp_path, "illisible", [_funding("BTC", T0 - 2)])
+    chemin = tmp_path / e["shard"]
+    with gzip.open(chemin, "ab") as flux:
+        flux.write(b"[]\n")
+    e["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    resultat = T.charger(tmp_path, [e], famille="funding_history")
+    assert resultat["n"] == 0 and not resultat["lecture_complete"]
+    assert resultat["shards_ouverts"] == 1 and resultat["shards_lus"] == 0
+    assert resultat["lignes_invalides"] == 1
+    assert resultat["shards_refuses"][0]["shard"] == e["shard"]
+    assert resultat["shards_refuses"][0]["motif"] == "LIGNE_NON_OBJET"
+    contexte = T.contexte_as_of(tmp_path, [e], [{"coin": "BTC", "signal_ms": T0}], famille="funding_history")
+    assert contexte["raison"] == "TRANCHE_INCOMPLETE" and contexte["resultats"] == []
+
+
+def test_la_lecture_invalide_utf8_est_explicitement_refusee(tmp_path):
+    e = _ecrire_shard(tmp_path, "utf8", [_funding("BTC", T0)])
+    chemin = tmp_path / e["shard"]
+    with gzip.open(chemin, "ab") as flux:
+        flux.write(b"\xff\n")
+    e["sha256"] = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    r = T.charger(tmp_path, [e], famille="funding_history")
+    assert not r["lecture_complete"] and r["shards_lus"] == 0
+    assert r["shards_refuses"][0]["motif"] == "ENCODAGE_INVALIDE"
+
+
+def test_une_erreur_de_lecture_sha_n_est_pas_une_fin_de_charge_ordinaire(tmp_path, monkeypatch):
+    e = _ecrire_shard(tmp_path, "sha", [_funding("BTC", T0)])
+    def refuse(_chemin):
+        raise PermissionError("test")
+    monkeypatch.setattr(T, "_sha256", refuse)
+    r = T.charger(tmp_path, [e], famille="funding_history")
+    assert not r["lecture_complete"] and r["n"] == 0
+    assert r["shards_refuses"][0]["motif"] == "SHA_LECTURE_IMPOSSIBLE"
+
+
+def test_un_plafond_exact_n_est_pas_une_troncature(tmp_path):
+    e = _ecrire_shard(tmp_path, "plafond_exact", [_funding("BTC", T0)])
+    r = T.charger(tmp_path, [e], famille="funding_history", max_lignes=1)
+    assert r["lecture_complete"] and r["shards_lus"] == 1
+    r = T.contexte_as_of(tmp_path, [e, {**e, "ts_min_ms": None}],
+                          [{"coin": "BTC", "signal_ms": T0 + 1}], famille="funding_history")
+    assert r["raison"] == "SHARDS_SANS_BORNES" and r["resultats"] == []
+
+
+def test_as_of_utilise_la_reception_et_jamais_l_horloge_de_marche(tmp_path):
+    e = _ecrire_shard(tmp_path, "reception", [
+        {"coin":"BTC", "exchange_ts_ms":T0-4, "received_at_ms":T0+2},
+        {"coin":"BTC", "exchange_ts_ms":T0-3},
+    ], famille="book_l2")
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0},
+                                        {"coin":"BTC","signal_ms":T0+3}], famille="book_l2")
+    assert out["resultats"][0]["contexte"] is None
+    assert out["resultats"][1]["age_ms"] == 1
+    assert out["audit_jointure"]["sans_horloge_disponible"] == 1
+
+
+def test_as_of_un_trade_sans_horloge_de_marche_conserve_sa_reception(tmp_path):
+    trade = {"coin":"BTC", "received_at_ms":T0}
+    e = _ecrire_shard(tmp_path, "repli", [trade], famille="trades_marche")
+    e.update(ts_min_ms=T0, ts_max_ms=T0)
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0+1}], famille="trades_marche")
+    assert out["resultats"][0]["contexte"] == trade and out["resultats"][0]["age_ms"] == 1
+
+
+def test_as_of_la_marge_s_applique_a_chaque_signal(tmp_path):
+    e = _ecrire_shard(tmp_path, "age", [_funding("BTC",T0-5)])
+    out = T.contexte_as_of(tmp_path, [e], [{"coin":"BTC","signal_ms":T0}, {"coin":"BTC","signal_ms":T0+1}],
+                           famille="funding_history", marge_avant_ms=5)
+    assert out["resultats"][0]["age_ms"] == 5
+    assert out["resultats"][1]["contexte"] is None and out["audit_jointure"]["contexte_trop_ancien"] == 1
+
+
+def test_as_of_un_instant_contradictoire_n_est_pas_departage_par_l_ordre():
+    a, b = _funding("BTC", T0, .1), _funding("BTC", T0, .2)
+    ancien = _funding("BTC", T0-1)
+    event = [{"coin":"BTC","signal_ms":T0+1}]
+    for serie in ([ancien,a,b], [b,a,ancien]):
+        audit = {}
+        r = T.jointure_as_of(event, serie, horloge_evenement="signal_ms", horloge_serie="ts_ms", compteurs=audit)
+        assert r[0]["contexte"] is None and audit["instants_ambigus"] == 1
+    assert T.jointure_as_of(event, [a,a], horloge_evenement="signal_ms", horloge_serie="ts_ms")[0]["contexte"] == a
+
+
+def test_as_of_pas_de_contexte_commun_entre_deux_coins_absents():
+    r = T.jointure_as_of([{"signal_ms":T0+1}], [{"ts_ms":T0}], horloge_evenement="signal_ms", horloge_serie="ts_ms")
+    assert r[0]["contexte"] is None
+    r = T.jointure_as_of([{"signal_ms":T0+1}], [{"ts_ms":T0}], horloge_evenement="signal_ms", horloge_serie="ts_ms",
+                         par_coin=False)
+    assert r[0]["contexte"] == {"ts_ms":T0}

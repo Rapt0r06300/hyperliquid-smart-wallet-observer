@@ -23,6 +23,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -46,11 +47,30 @@ HEURE_S = 3600
 REESSAI_SOURCE_VIDE_MS = 24 * HEURE_S * 1000
 
 
+def _symbole_valide(s: object) -> bool:
+    # Noms du catalogue Hyperliquid, y compris les espaces de noms HIP-3.
+    return (isinstance(s, str) and bool(s) and len(s) <= 100
+            and all(c.isascii() and (c.isalnum() or c in "@:_-.$") for c in s)
+            and any(c.isalnum() for c in s))
+
+
 def symboles_du_site(root: Path) -> dict[str, str]:
-    """{nom en minuscules : nom du site} des carnets du perpétuel (catalogue déjà enregistré, aucun réseau)."""
+    """Catalogue local, sans attribut de casse arbitraire pour les alias ambigus."""
     with contextlib.suppress(FileNotFoundError, ValueError, KeyError, TypeError):
         c = json.loads((root / CATALOGUE).read_text(encoding="utf-8"))
-        return {str(s).lower(): str(s) for s in c["marches"][MARCHE][TYPE]}
+        symboles = c["marches"][MARCHE][TYPE]
+        if not isinstance(symboles, list):
+            return {}
+        valides: dict[str, str] = {}
+        ambigus: set[str] = set()
+        for symbole in symboles:
+            if not _symbole_valide(symbole):
+                continue
+            cle = symbole.lower()
+            if cle in valides and valides[cle] != symbole:
+                ambigus.add(cle)
+            valides[cle] = symbole
+        return {cle: symbole for cle, symbole in valides.items() if cle not in ambigus}
     return {}
 
 
@@ -124,35 +144,50 @@ def chemin(root: Path, jour: str, heure: str, symbole: str) -> Path:
 
 def charger_etat(root: Path) -> dict[str, Any]:
     with contextlib.suppress(FileNotFoundError, ValueError):
-        return json.loads((root / ETAT).read_text(encoding="utf-8"))
+        etat = json.loads((root / ETAT).read_text(encoding="utf-8"))
+        if isinstance(etat, dict) and isinstance(etat.get("heures"), dict):
+            etat["heures"] = {cle: r for cle, r in etat["heures"].items() if isinstance(r, dict)}
+            return etat
     return {"heures": {}}
 
 
-def sauver_etat(root: Path, etat: dict[str, Any]) -> None:
+def _ecrire_octets(cible: Path, octets: bytes, *, relire: bool = False) -> None:
     from hl_observer.ops import remplacement_patient
 
-    cible = root / ETAT
     cible.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = cible.with_name(cible.name + f".{os.getpid()}.tmp")
-    provisoire.write_text(json.dumps(etat, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    remplacement_patient.remplacer(provisoire, cible)
+    provisoire = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=cible.parent, prefix=cible.name + ".",
+                                         suffix=".tmp", delete=False) as flux:
+            provisoire = Path(flux.name)
+            flux.write(octets)
+            flux.flush()
+            os.fsync(flux.fileno())
+        if relire and provisoire.read_bytes() != octets:
+            raise OSError("relecture différente des octets reçus")
+        remplacement_patient.remplacer(provisoire, cible)
+    finally:
+        if provisoire is not None:
+            with contextlib.suppress(OSError):
+                provisoire.unlink()
+
+
+def sauver_etat(root: Path, etat: dict[str, Any]) -> None:
+    octets = json.dumps(etat, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    _ecrire_octets(root / ETAT, octets)
 
 
 def _ranger(root: Path, jour: str, heure: str, symbole: str, octets: bytes, now_ms: int) -> int:
-    """Octets du site gardés à l'identique, relus et vérifiés lisibles ; une ligne de manifeste. Rend les lignes."""
+    """Conserve les octets intacts, sans confondre lisibilité et couverture certifiée."""
     import pyarrow.parquet as pq
 
-    table = pq.read_table(io.BytesIO(octets))           # illisible : ValueError / ArrowInvalid, rien n'est écrit
+    table = pq.read_table(io.BytesIO(octets))
     if table.num_rows == 0:
         return 0
+    if not {"event_time", "side", "price", "quantity"}.issubset(table.column_names):
+        raise ValueError("archive lisible mais schéma de carnet absent")
     cible = chemin(root, jour, heure, symbole)
-    cible.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = cible.with_name(cible.name + f".{os.getpid()}.tmp")
-    provisoire.write_bytes(octets)
-    if provisoire.read_bytes() != octets:
-        provisoire.unlink()
-        raise OSError("relecture différente des octets reçus")
-    os.replace(provisoire, cible)
+    _ecrire_octets(cible, octets, relire=True)
     with (root / MANIFESTE).open("a", encoding="utf-8") as m:
         m.write(json.dumps({"fichier": cible.relative_to(root).as_posix(), "source": f"cryptohftdata:{MARCHE}/{jour}/"
                             f"{heure}/{symbole}_{TYPE}.parquet", "sha256": hashlib.sha256(octets).hexdigest(),
@@ -172,21 +207,35 @@ def _etat_du_fichier(path: Path) -> list[int] | None:
         return None
 
 
+def _sha_valide(v: object) -> bool:
+    return isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
+
+
 def _preuves_anciennes(root: Path) -> dict[str, dict[str, Any]]:
-    """Migration des reçus déjà publiés, sans re-télécharger les octets intacts."""
+    """Migration des reçus publiés non contradictoires, pas de preuve du labo."""
     preuves: dict[str, dict[str, Any]] = {}
+    ambigus: set[str] = set()
     try:
-        with (root / MANIFESTE).open("r", encoding="utf-8", errors="replace") as lignes:
+        with (root / MANIFESTE).open("rb") as lignes:
             for ligne in lignes:
+                if not ligne.endswith(b"\n"):
+                    break
                 try:
                     row = json.loads(ligne)
                 except ValueError:
                     continue
-                if isinstance(row, dict) and isinstance(row.get("fichier"), str):
-                    preuves[row["fichier"]] = row
-    except OSError:
+                if not isinstance(row, dict):
+                    continue
+                fichier, sha, taille = row.get("fichier"), row.get("sha256"), row.get("octets")
+                if not isinstance(fichier, str) or not _sha_valide(sha) or type(taille) is not int or taille <= 0:
+                    continue
+                precedent = preuves.get(fichier)
+                if precedent and (precedent["sha256"], precedent["octets"]) != (sha, taille):
+                    ambigus.add(fichier)
+                preuves[fichier] = row
+    except FileNotFoundError:
         pass
-    return preuves
+    return {fichier: row for fichier, row in preuves.items() if fichier not in ambigus}
 
 
 def _fichier_toujours_rapatrie(path: Path, recu: dict[str, Any]) -> bool:
@@ -194,10 +243,10 @@ def _fichier_toujours_rapatrie(path: Path, recu: dict[str, Any]) -> bool:
     observed = _etat_du_fichier(path)
     sha = recu.get("sha256")
     size = recu.get("octets")
-    if (observed is None or type(size) is not int or size <= 0 or observed[0] != size
-            or not isinstance(sha, str) or len(sha) != 64):
+    if observed is None or type(size) is not int or size <= 0 or observed[0] != size or not _sha_valide(sha):
         return False
-    if recu.get("identite_locale") == observed:
+    identite = recu.get("identite_locale")
+    if isinstance(identite, list) and all(type(v) is int for v in identite) and identite == observed:
         return True
     try:
         digest = hashlib.sha256()
@@ -248,7 +297,7 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
             if type(controle_ms) is int and 0 <= now_ms - controle_ms < REESSAI_SOURCE_VIDE_MS:
                 source_vide_en_attente += 1
                 continue
-        elif recu.get("statut") == "COMBLE" and recu.get("lignes") != 0:
+        elif recu.get("statut") == "COMBLE" and type(recu.get("lignes")) is int and recu["lignes"] > 0:
             cible = chemin(root, jour, heure, symbole)
             ancien = dict(recu)
             if "sha256" not in recu and _etat_du_fichier(cible) is not None:
@@ -294,6 +343,12 @@ def executer(root: Path, carte: dict[str, Any], *, budget_s: float, telecharger:
         if attente > 0:
             dormir(attente)
         dernier = maintenant()
+        if dernier - debut >= budget_s:
+            bilan["arret"] = "BUDGET"
+            break
+        if arret is not None and arret.is_set():
+            bilan["arret"] = "ARRET_DEMANDE"
+            break
         cle = "|".join((jour, heure, symbole))
         try:
             octets = telecharger(f"{MARCHE}/{jour}/{heure}/{symbole}_{TYPE}.parquet")
@@ -332,9 +387,12 @@ def lire_heure(root: Path, jour: str, heure: str, coin: str) -> Any:
     """Le carnet brut d'une heure d'un coin (table), ou None. Le lecteur du labo pour ces heures-là."""
     import pyarrow.parquet as pq
 
-    for symbole in {coin, coin.upper(), *symboles_du_site(root).get(coin.lower(), "").split()}:
+    canonique = symboles_du_site(root).get(coin.lower())
+    for symbole in dict.fromkeys((canonique, coin, coin.upper())):
+        if not _symbole_valide(symbole):
+            continue
         p = chemin(root, jour, heure, symbole)
-        if symbole and p.is_file():
+        if p.is_file():
             return pq.read_table(p)
     return None
 

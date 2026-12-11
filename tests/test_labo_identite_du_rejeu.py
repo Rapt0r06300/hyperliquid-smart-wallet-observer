@@ -23,6 +23,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from hl_observer.backtesting import copy_vault_labo_identite as identite
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (
     manifeste_de_provenance_locale,
@@ -105,15 +107,15 @@ def test_chaque_dossier_de_rejeu_a_son_propre_releve(tmp_path: Path) -> None:
         tmp_path, corpus=corpus, sortie=tmp_path / "A" / "SAFE_INPUT_MANIFEST.json")["selection_digest"] == a["selection_digest"]
 
 
-def test_un_releve_illisible_ne_fait_pas_echouer_le_manifeste(tmp_path: Path) -> None:
+def test_un_releve_illisible_bloque_un_nouveau_manifeste(tmp_path: Path) -> None:
     corpus, espace = _corpus(tmp_path), tmp_path / "runtime" / "rejeu"
     _index(tmp_path, '{"shards": [1]}')
     espace.mkdir(parents=True, exist_ok=True)
     (espace / identite.RELEVES).write_text("{illisible\n", encoding="utf-8")
-    manifeste = manifeste_de_provenance_locale(tmp_path, corpus=corpus, sortie=espace / "SAFE_INPUT_MANIFEST.json")
-    lignes = (espace / identite.RELEVES).read_text(encoding="utf-8").splitlines()
-    assert lignes[0] == "{illisible", "rien n'est efface"
-    assert json.loads(lignes[1])["source_index_sha256"] == manifeste["source_index_sha256"]
+    with pytest.raises(identite.IdentiteRejeuInvalide, match="RELEVE_INDEX_NON_PERSISTE_OU_ILLISIBLE"):
+        manifeste_de_provenance_locale(tmp_path, corpus=corpus, sortie=espace / "SAFE_INPUT_MANIFEST.json")
+    assert (espace / identite.RELEVES).read_text(encoding="utf-8") == "{illisible\n"
+    assert not (espace / "SAFE_INPUT_MANIFEST.json").exists()
 
 
 # ------------------------------------------------------------------ une campagne = une selection d'ordres
@@ -168,7 +170,7 @@ def test_selection_absente_avec_des_tentatives_refuse_de_creer_une_nouvelle_popu
         campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
     )
 
-    assert motif is not None and "SELECTION_ABSENTE_OU_ILLISIBLE" in motif
+    assert motif == "SELECTION_ORIGINALE_ABSENTE_AVEC_TENTATIVES"
     assert not (campagne / identite.SELECTION).exists()
 
 
@@ -192,7 +194,7 @@ def test_selection_illisible_avec_tentatives_refuse_sans_ecraser_la_preuve(
         campagne, {"min_notionnel_leader_usd": 10000.0, "max_leaders": None}
     )
 
-    assert motif is not None and "SELECTION_ABSENTE_OU_ILLISIBLE" in motif
+    assert motif == "SELECTION_ORIGINALE_ILLISIBLE"
     assert selection.read_bytes() == b"{illisible"
 
 
@@ -314,4 +316,4 @@ def test_la_phase_2_refuse_si_les_essais_perdent_leur_selection(tmp_path: Path, 
     affiche = capsys.readouterr().out
 
     assert code == 2 and lances == ["A"]
-    assert "SELECTION_ABSENTE_OU_ILLISIBLE" in affiche and not selection_file.exists()
+    assert "SELECTION_ORIGINALE_ABSENTE_AVEC_TENTATIVES" in affiche and not selection_file.exists()

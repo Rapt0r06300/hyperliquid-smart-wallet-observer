@@ -2323,9 +2323,12 @@ def test_walk_forward_selects_on_train_and_forward_is_strictly_post_freeze() -> 
             "received_at_ms": signal,
         })
         books.extend([
-            _book(signal, 99.0, 101.0, line=index * 3 + 1, causal=True),
-            _book(signal + 60_000, 100.0, 102.0, line=index * 3 + 2, causal=True),
-            _book(signal + 360_000, 109.0, 111.0, line=index * 3 + 3, causal=True),
+            {**_book(signal, 99.0, 101.0, line=index * 3 + 1, causal=True),
+             "received_at_ms": signal},
+            {**_book(signal + 60_000, 100.0, 102.0, line=index * 3 + 2, causal=True),
+             "received_at_ms": signal + 60_000},
+            {**_book(signal + 360_000, 109.0, 111.0, line=index * 3 + 3, causal=True),
+             "received_at_ms": signal + 360_000},
         ])
     metaorders = cluster_metaorders(entries)[0]
     # Freeze the protocol on the first 16 observations, then expose four
@@ -2613,3 +2616,39 @@ def test_cluster_metaorders_rejects_non_exact_gap_configuration(bad_gap: object)
 def test_observed_continuations_rejects_non_exact_required_fill_count(bad_required: object) -> None:
     with pytest.raises(ValueError, match="required_observed_fills"):
         select_observed_continuations([], required_observed_fills=bad_required)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("stage", "changes", "motif"), [
+    (0, {"received_at_ms": 1_001}, "REFERENCE_NOT_AVAILABLE_AT_SIGNAL"),
+    (1, {"received_at_ms": 61_001}, "ENTRY_BOOK_NOT_AT_RECEIVE_TIME"),
+    (2, {"received_at_ms": 361_001}, "EXIT_BOOK_NOT_AT_RECEIVE_TIME"),
+    (1, {"coin": "ETH"}, "OBSERVED_BOOK_MARKET_MISMATCH"),
+])
+def test_execution_refuse_un_carnet_non_attribuable(stage, changes, motif):
+    metaorder = cluster_metaorders([_entry("timing-guard", 1_000)])[0][0]
+    books = [
+        {**_book(990, 99.0, 101.0, line=1), "received_at_ms": 990},
+        {**_book(61_000, 100.0, 102.0, line=2), "received_at_ms": 61_000},
+        {**_book(361_000, 109.0, 111.0, line=3), "received_at_ms": 361_000},
+    ]
+    books[stage].update(changes)
+    assert execute_metaorder(metaorder, books, horizon_ms=300_000) == (None, motif)
+
+
+def test_le_recu_refuse_une_source_datee_avant_le_carnet() -> None:
+    receipt = copy_vault_executable.causal_book_receipt(
+        book_ts_ms=101, source_reception_ts_ms=100, visible_ts_ms=102, decision_ts_ms=103)
+    assert not receipt["allowed"] and receipt["reason"] == "BOOK_NOT_CAUSAL"
+    valid = copy_vault_executable.causal_book_receipt(
+        book_ts_ms=100, source_reception_ts_ms=101, visible_ts_ms=102, decision_ts_ms=103)
+    assert valid["allowed"]
+
+
+def test_le_forward_certifiable_ne_cree_pas_une_reception_absente() -> None:
+    metaorder = cluster_metaorders([_entry("no-proof", 1_000)])[0][0]
+    books = [_book(990, 99.0, 101.0, causal=True),
+             _book(61_000, 100.0, 102.0, causal=True),
+             _book(361_000, 109.0, 111.0, causal=True)]
+    assert execute_metaorder(metaorder, books, horizon_ms=300_000, require_causal_books=True,
+                             economic_mode=EconomicRunMode.CERTIFIABLE) == (
+                                 None, "MISSING_REFERENCE_RECEIVE_TIME")

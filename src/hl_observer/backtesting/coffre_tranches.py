@@ -34,7 +34,7 @@ import gzip
 import hashlib
 import json
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +128,37 @@ def instant_de(ligne: Mapping[str, Any], famille: str) -> int | None:
     return None
 
 
+# Pour ces familles l'horloge de l'index date le marché, pas l'arrivée au labo.
+_HORLOGES_RECEPTION = {
+    "trades_marche": ("received_at_ms",),
+    "book_l2": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_bbo": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_l2": ("received_at_ms", "recv_wall_ts_ms"),
+    "micro_trades": ("received_at_ms", "recv_wall_ts_ms"),
+    "venue_book": ("received_at_ms",),
+    "allmids": ("received_at_ms", "hl_received_at_ms"),
+    "candle": ("received_at_ms",),
+}
+
+
+def _instant_disponible(ligne: Mapping[str, Any], famille: str) -> int | None:
+    evenement = instant_de(ligne, famille)
+    if evenement is None or evenement < 0:
+        return None
+    champs = _HORLOGES_RECEPTION.get(famille)
+    if champs is None:
+        return evenement
+    observations = [_entier(ligne.get(champ)) for champ in champs]
+    reception = max((i for i in observations if i is not None), default=-1)
+    if reception < evenement:
+        return None
+    if famille == "candle":
+        cloture = _entier(ligne.get("close_ts_ms"))
+        if cloture is None or not evenement <= cloture <= reception:
+            return None
+    return reception
+
+
 def selectionner(shards: Iterable[Mapping[str, Any]], *, famille: str,
                  coins: Sequence[str] | None = None,
                  debut_ms: int | None = None, fin_ms: int | None = None) -> dict[str, Any]:
@@ -143,12 +174,12 @@ def selectionner(shards: Iterable[Mapping[str, Any]], *, famille: str,
         if not isinstance(s, Mapping) or str(s.get("famille") or "") != str(famille):
             continue
         ses_coins = s.get("coins")
-        if voulus is not None and isinstance(ses_coins, list) and ses_coins:
-            if not (voulus & {str(c) for c in ses_coins}):
-                ecartes_coin += 1
-                continue
+        if (voulus is not None and isinstance(ses_coins, list) and ses_coins
+                and not (voulus & {str(c) for c in ses_coins})):
+            ecartes_coin += 1
+            continue
         tmin, tmax = _entier(s.get("ts_min_ms")), _entier(s.get("ts_max_ms"))
-        if tmin is None or tmax is None:
+        if tmin is None or tmax is None or tmin < 0 or tmin > tmax:
             # On ne peut PAS prouver qu'il est hors fenetre : il sort a part, jamais en silence.
             sans_bornes.append(dict(s))
             continue
@@ -237,6 +268,8 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
     voulus = {str(c) for c in coins} if coins else None
     c = compteurs if compteurs is not None else {}
     c.setdefault("shards_lus", 0)
+    c.setdefault("shards_ouverts", 0)
+    c.setdefault("lignes_invalides", 0)
     c.setdefault("shards_refuses", [])
     c.setdefault("lignes_sans_horloge", 0)
     c.setdefault("lignes_hors_coin", 0)
@@ -266,7 +299,7 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                 sha_actuel = _sha256(chemin)
                 signature_apres_sha = _signature_fichier(chemin)
             except OSError:
-                _refus(c, rel, "LECTURE_INTERRUPUE")
+                _refus(c, rel, "SHA_LECTURE_IMPOSSIBLE")
                 echec_tranche = True
                 continue
             if signature_avant_sha != signature_apres_sha:
@@ -277,7 +310,7 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                 _refus(c, rel, "SHA_DIVERGENT")
                 echec_tranche = True
                 continue
-        c["shards_lus"] += 1
+        c["shards_ouverts"] += 1
         ouvrir = ouvrir_lecture   # gzip, zstd ou clair, reconnus à leurs premiers octets (même lecture que gzip.open / open)
         rejets: dict[str, dict[str, int]] = {}
         try:
@@ -292,11 +325,13 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                         try:
                             ligne = json.loads(brut)
                         except ValueError:
+                            c["lignes_invalides"] += 1
                             rejet = rejets.setdefault("JSON_INVALIDE", {"n": 0, "premiere_ligne": numero, "derniere_ligne": numero})
                             rejet["n"] += 1
                             rejet["derniere_ligne"] = numero
                             continue
                         if not isinstance(ligne, dict):
+                            c["lignes_invalides"] += 1
                             rejet = rejets.setdefault("LIGNE_NON_OBJET", {"n": 0, "premiere_ligne": numero, "derniere_ligne": numero})
                             rejet["n"] += 1
                             rejet["derniere_ligne"] = numero
@@ -333,9 +368,14 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                     echec_tranche = True
                     continue
                 stage.seek(0)
+                c["shards_lus"] += 1
                 for brute in stage:
                     yield json.loads(brute)
-        except (OSError, EOFError, gzip.BadGzipFile, UnicodeError, ValueError):
+        except UnicodeError:
+            _refus(c, rel, "ENCODAGE_INVALIDE")
+            echec_tranche = True
+            continue
+        except (OSError, EOFError, gzip.BadGzipFile, ValueError):
             _refus(c, rel, "LECTURE_INTERROMPUE")
             echec_tranche = True
             continue
@@ -380,6 +420,9 @@ def charger(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: s
         "schema": SCHEMA, "famille": str(famille), "horloge": champ,
         "lignes": lignes, "n": len(lignes), "shards_lus": compteurs["shards_lus"],
         "shards_refuses": compteurs["shards_refuses"], "tronque": tronque,
+        "shards_ouverts": compteurs["shards_ouverts"],
+        "lignes_invalides": compteurs["lignes_invalides"],
+        "lecture_complete": complete,
         "max_lignes": max_lignes, "complete": complete,
         "raison": "TRONQUE" if tronque else "LECTURE_INCOMPLETE" if not complete else "OK",
         "lignes_partielles_rejetees": lignes_partielles_rejetees,
@@ -391,8 +434,10 @@ def charger(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: s
 
 
 def jointure_as_of(evenements: Sequence[Mapping[str, Any]], serie: Sequence[Mapping[str, Any]],
-                   *, horloge_evenement: str, horloge_serie: str,
-                   par_coin: bool = True) -> list[dict[str, Any]]:
+                   *, horloge_evenement: str,
+                   horloge_serie: str | Callable[[Mapping[str, Any]], int | None],
+                   par_coin: bool = True, age_max_ms: int | None = None,
+                   compteurs: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Pour chaque événement, la DERNIÈRE valeur de contexte connue **strictement avant** lui.
 
     Aucune valeur postérieure ne peut entrer : c'est toute la différence entre une mesure et une
@@ -401,28 +446,46 @@ def jointure_as_of(evenements: Sequence[Mapping[str, Any]], serie: Sequence[Mapp
     """
     import bisect
 
-    par_cle: dict[str, list[tuple[int, Mapping[str, Any]]]] = {}
+    if age_max_ms is not None and (type(age_max_ms) is not int or age_max_ms < 0):
+        raise ValueError("age_max_ms doit être un entier positif ou nul")
+    audit = compteurs if compteurs is not None else {}
+    for compteur in ("sans_horloge_disponible", "sans_coin", "instants_ambigus", "contexte_trop_ancien"):
+        audit.setdefault(compteur, 0)
+    par_cle: dict[str, dict[int, Mapping[str, Any] | None]] = {}
     for ligne in serie or ():
-        instant = _entier(ligne.get(horloge_serie))
-        if instant is None:
+        instant = _entier(horloge_serie(ligne) if callable(horloge_serie) else ligne.get(horloge_serie))
+        if instant is None or instant < 0:
+            audit["sans_horloge_disponible"] += 1
             continue
-        cle = str(ligne.get("coin") or "") if par_coin else ""
-        par_cle.setdefault(cle, []).append((instant, ligne))
-    for v in par_cle.values():
-        v.sort(key=lambda t: t[0])
-    index = {k: [t[0] for t in v] for k, v in par_cle.items()}
+        cle = str(ligne.get("coin") or "").strip() if par_coin else ""
+        if par_coin and not cle:
+            audit["sans_coin"] += 1
+            continue
+        dates = par_cle.setdefault(cle, {})
+        if instant not in dates:
+            dates[instant] = ligne
+        elif dates[instant] is not None and dates[instant] != ligne:
+            dates[instant] = None  # ne pas inventer l'ordre à timestamp égal
+            audit["instants_ambigus"] += 1
+    index = {k: sorted(v) for k, v in par_cle.items()}
 
     sortie: list[dict[str, Any]] = []
     for ev in evenements or ():
         instant = _entier(ev.get(horloge_evenement))
-        cle = str(ev.get("coin") or "") if par_coin else ""
+        cle = str(ev.get("coin") or "").strip() if par_coin else ""
         contexte = None
         age = None
         if instant is not None and cle in index:
             i = bisect.bisect_left(index[cle], instant) - 1   # STRICTEMENT avant
             if i >= 0:
-                vu, contexte = par_cle[cle][i]
-                age = instant - vu
+                vu = index[cle][i]
+                valeur = par_cle[cle][vu]
+                anciennete = instant - vu
+                if valeur is not None:
+                    if age_max_ms is not None and anciennete > age_max_ms:
+                        audit["contexte_trop_ancien"] += 1
+                    else:
+                        contexte, age = valeur, anciennete
         sortie.append({"evenement": ev, "contexte": contexte, "age_ms": age})
     return sortie
 
@@ -454,7 +517,8 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
                 "selection": {"retenus": 0, "sans_bornes": 0},
                 "raison": "AUCUN_EVENEMENT_HORODATE"}
     coins = sorted({str(e.get("coin")) for e in evenements if e.get("coin")}) or None
-    debut = min(instants) - max(0, int(marge_avant_ms))
+    marge = max(0, int(marge_avant_ms))
+    debut = min(instants) - marge
     fin = max(instants)
     sel = selectionner(index_shards, famille=famille, coins=coins, debut_ms=debut, fin_ms=fin)
     tranche = charger(root, sel["retenus"], famille=famille, coins=coins,
@@ -474,9 +538,11 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
                           "octets_retenus": sel["octets_retenus"], "octets_sans_bornes": sel["octets_sans_bornes"]},
             "fenetre_ms": [debut, fin], "raison": raison,
         }
+    audit_jointure: dict[str, int] = {}
     resultats = jointure_as_of(evenements, tranche["lignes"],
                                horloge_evenement=horloge_evenement,
-                               horloge_serie=tranche["horloge"])
+                               horloge_serie=lambda ligne: _instant_disponible(ligne, famille),
+                               age_max_ms=marge, compteurs=audit_jointure)
     for r in resultats:
         age = r["age_ms"]
         r["contexte_eligible"] = bool(r["contexte"] is not None and age_max_ms is not None and age is not None and age <= age_max_ms)
@@ -490,11 +556,14 @@ def contexte_as_of(root: str | Path, index_shards: Iterable[Mapping[str, Any]],
         "schema": SCHEMA, "famille": str(famille), "resultats": resultats,
         "couverture": {"evenements": len(resultats), "avec_contexte": avec,
                        "sans_contexte": len(resultats) - avec, "eligible": eligible, "trop_ancien": trop_ancien},
-        "tranche": {k: tranche[k] for k in ("n", "shards_lus", "tronque", "complete", "shards_refuses")},
+        "tranche": {k: tranche[k] for k in ("n", "shards_lus", "shards_ouverts", "lignes_invalides",
+                                                "lignes_sans_horloge", "tronque", "complete", "lecture_complete",
+                                                "shards_refuses", "lignes_rejetees")},
         "selection": {"retenus": len(sel["retenus"]), "sans_bornes": len(sel["sans_bornes"]),
                       "octets_retenus": sel["octets_retenus"],
                       "octets_sans_bornes": sel["octets_sans_bornes"]},
         "fenetre_ms": [debut, fin],
+        "audit_jointure": audit_jointure,
         "raison": raison,
     }
 

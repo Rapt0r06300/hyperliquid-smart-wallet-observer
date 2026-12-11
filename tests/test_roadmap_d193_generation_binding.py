@@ -73,6 +73,90 @@ def test_pilot_bootstrap_does_not_feed_old_campaign_to_memory(tmp_path: Path) ->
     assert read_spaces[0] != corpus.parent
 
 
+def test_persisted_pilot_state_rebinds_after_same_path_regeneration(tmp_path: Path) -> None:
+    corpus, _ = _replay(tmp_path)
+    pilot = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                 lire_le_jugement=lambda _space: None)
+    old_state = pilot.lire_l_etat()
+    assert Path(old_state["exploration"]["espace"]) == corpus.parent
+    pilot.ecrire_l_etat(old_state)
+
+    preparer_tranche(
+        metaordres=[{"signal_ts_ms": 1, "coin": "BTC", "metaorder_id": "new-generation"}],
+        carnets={}, sortie=corpus / "t001_1_2", tranche=(1, 2), identite="t001_1_2",
+    )
+    read_spaces: list[Path] = []
+    restarted = labo_autonome.Pilote(
+        tmp_path, lire_les_essais=lambda space: read_spaces.append(space) or None,
+        lire_le_jugement=lambda _space: None,
+    )
+    state = restarted.lire_l_etat()
+    assert Path(state["exploration"]["espace"]) != corpus.parent
+    assert read_spaces == [Path(state["exploration"]["espace"])]
+    assert state["exploration"]["essais"] == 0
+    assert Path(restarted.lire_l_etat()["exploration"]["espace"]) == Path(state["exploration"]["espace"])
+
+
+def test_running_pilot_rebinds_when_prepared_manifest_changes(tmp_path: Path) -> None:
+    corpus, _ = _replay(tmp_path)
+    pilot = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                 lire_le_jugement=lambda _space: None)
+    pilot.ecrire_l_etat(pilot.lire_l_etat())
+    preparer_tranche(
+        metaordres=[{"signal_ts_ms": 1, "coin": "BTC", "metaorder_id": "changed-mid-run"}],
+        carnets={}, sortie=corpus / "t001_1_2", tranche=(1, 2), identite="t001_1_2",
+    )
+    state = pilot.lire_l_etat()
+    assert Path(state["exploration"]["espace"]) != corpus.parent
+    assert Path(json.loads((pilot.dossier / labo_autonome.ETAT).read_text(encoding="utf-8"))["exploration"]["espace"]) == Path(state["exploration"]["espace"])
+
+
+def test_unchanged_persisted_generation_keeps_progress(tmp_path: Path) -> None:
+    corpus, _ = _replay(tmp_path)
+    first = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                 lire_le_jugement=lambda _space: None)
+    state = first.lire_l_etat()
+    state["exploration"]["lots"] = 3
+    first.ecrire_l_etat(state)
+
+    restarted = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                     lire_le_jugement=lambda _space: None)
+    retained = restarted.lire_l_etat()
+    assert Path(retained["exploration"]["espace"]) == corpus.parent
+    assert retained["exploration"]["lots"] == 3
+    assert retained["historique"] == []
+
+
+def test_persisted_generation_refuses_physically_corrupt_ribbon(tmp_path: Path) -> None:
+    corpus, _ = _replay(tmp_path)
+    pilot = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                 lire_le_jugement=lambda _space: None)
+    pilot.ecrire_l_etat(pilot.lire_l_etat())
+    with (corpus / "t001_1_2" / "metaordres.jsonl").open("a", encoding="utf-8") as flux:
+        flux.write('{"altered": true}\n')
+
+    restarted = labo_autonome.Pilote(tmp_path, lire_les_essais=lambda _space: None,
+                                     lire_le_jugement=lambda _space: None)
+    state = restarted.lire_l_etat()
+    assert state["exploration"] is None
+    assert state["historique"][-1]["raison_reprise"] == "GENERATION_DU_CORPUS_MODIFIEE_OU_INVALIDE"
+
+
+def test_exploration_passes_its_plan_to_phase_two(tmp_path: Path) -> None:
+    corpus, _ = _replay(tmp_path)
+    commands: list[list[str]] = []
+
+    def lancer(commande: list[str], **_options: object) -> dict:
+        commands.append(commande)
+        return {"code": 2, "duree_s": 0.0, "pic_go": None}
+
+    pilot = labo_autonome.Pilote(tmp_path, lancer=lancer, lire_les_essais=lambda _space: None,
+                                 lire_le_jugement=lambda _space: None)
+    pilot._explorer({"exploration": pilot.lire_l_etat()["exploration"]})
+    assert commands
+    assert commands[0][commands[0].index("--plan") + 1] == str(corpus.parent / "plan_tranches.json")
+
+
 def test_same_corpus_moved_with_its_receipts_remains_reusable(tmp_path: Path) -> None:
     origin, destination = tmp_path / "origin", tmp_path / "destination"
     corpus, _ = _replay(origin)

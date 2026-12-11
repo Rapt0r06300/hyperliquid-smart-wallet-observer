@@ -21,8 +21,13 @@ def test_le_battement_reste_actif_pendant_une_phase_silencieuse(tmp_path: Path) 
     try:
         chemin = tmp_path / RC.PROGRESSION_LIVE
         depart = json.loads(chemin.read_text(encoding="utf-8"))
-        time.sleep(0.04)
-        pendant = json.loads(chemin.read_text(encoding="utf-8"))
+        # A fsync and a scheduled thread can exceed 40 ms on a busy Windows host.
+        # Require a genuine heartbeat, with a bounded deadline instead of a race.
+        limite = time.monotonic() + 1.0
+        pendant = depart
+        while pendant["updated_ms"] <= depart["updated_ms"] and time.monotonic() < limite:
+            time.sleep(0.01)
+            pendant = json.loads(chemin.read_text(encoding="utf-8"))
         assert pendant["active"] is True
         assert pendant["stage"] == "INVENTAIRE_TROUS"
         assert pendant["updated_ms"] > depart["updated_ms"]
@@ -76,7 +81,8 @@ def test_phase_trous_transmet_le_callback_aux_taches(tmp_path: Path, monkeypatch
     import verifier_fills as VF
 
     (tmp_path / "runtime" / "coffre_certifie").mkdir(parents=True)
-    (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").write_text(
+        '{"shards": []}', encoding="utf-8")
     carte = {"familles": {}, "familles_incompletes": []}
     tache = {"cle": "asset_ctx|BTC", "famille": "asset_ctx", "coin": "BTC",
              "debut_ms": 1, "fin_ms": 2}

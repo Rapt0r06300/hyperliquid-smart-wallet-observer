@@ -648,7 +648,7 @@ def test_le_bilan_dit_la_meilleure_strategie_en_dollars_et_ne_survend_rien() -> 
                                   contexte=_contexte(jours_neufs=2.4, coffre_en_remplissage=True),
                                   candidats=pilote.candidats_du_compte_papier(Path("dossier-vide")))
     assert "13:30" in texte and "PAPER" in texte and "aucun ordre réel" in texte
-    assert "Meilleure stratégie : -0,30 $ par jour" in texte and "ne rien faire" in texte
+    assert "Meilleure stratégie : -0,30 $ par jour actif TRAIN" in texte and "s'abstenir" in texte
     assert "du 19/11 au 29/11" in texte and "ordres de leaders d'au moins 3 000 $" in texte
     assert "lot n° 3" in texte and "21 min" in texte
     assert "COMPTE PAPER COPY-VAULT" in texte and "compte V2 HLP/portage est exclu" in texte
@@ -667,7 +667,7 @@ def test_le_bilan_dit_la_meilleure_strategie_en_dollars_et_ne_survend_rien() -> 
     assert "Il se remplit" in seul and "remplissage fait à 12,0 %" in seul
     gagne = _etat(_expl(5, positifs=2, meilleur=0.42))
     texte = pilote.bilan_en_clair(gagne, {"action": "EXPLORER", "pourquoi": "x"}, heure="13:30", contexte=_contexte(), candidats=[])
-    assert "Meilleure stratégie : +0,42 $ par jour" in texte and "pas encore une preuve" in texte
+    assert "Meilleure stratégie : +0,42 $ par jour actif TRAIN" in texte and "pas encore une preuve" in texte
 
 
 def test_le_bilan_dit_ce_que_le_labo_a_appris_et_ce_qu_il_attend() -> None:

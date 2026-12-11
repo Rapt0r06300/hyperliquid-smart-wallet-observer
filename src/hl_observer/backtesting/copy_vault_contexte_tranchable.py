@@ -36,22 +36,43 @@ def catalogue_tranchable(repository_root: Path) -> dict[str, Any]:
 
     index = Path(repository_root) / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json"
     try:
-        shards = _json.loads(index.read_text(encoding="utf-8")).get("shards") or []
+        document = _json.loads(index.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            raise ValueError("index non objet")
+        shards = document.get("shards", document.get("entrees"))
+        if isinstance(shards, dict):
+            shards = list(shards.values())
+        if not isinstance(shards, list):
+            raise ValueError("index sans inventaire typé")
     except (OSError, ValueError, TypeError):
         return {"disponible": False, "raison": "LOCAL_INDEX_ILLISIBLE"}
     par_famille: dict[str, dict[str, Any]] = {}
+    uniques: dict[str, dict[str, Any]] = {}
+    doublons = 0
     for shard in shards:
         if not isinstance(shard, dict):
+            return {"disponible": False, "raison": "FRAGMENT_INDEX_INVALIDE"}
+        famille, nom = shard.get("famille"), shard.get("shard")
+        if not isinstance(famille, str) or not famille or not isinstance(nom, str) or not nom:
+            return {"disponible": False, "raison": "FRAGMENT_INDEX_INVALIDE"}
+        lignes, octets = shard.get("deposes"), shard.get("octets")
+        if type(lignes) is not int or type(octets) is not int or lignes < 0 or octets < 0:
+            return {"disponible": False, "raison": "COMPTE_FRAGMENT_INVALIDE"}
+        if nom in uniques:
+            if uniques[nom] != shard:
+                return {"disponible": False, "raison": "FRAGMENT_INDEX_CONTRADICTOIRE"}
+            doublons += 1
             continue
-        famille = str(shard.get("famille") or "?")
+        uniques[nom] = shard
         bloc = par_famille.setdefault(famille, {
             "shards": 0, "shards_sans_bornes": 0, "lignes": 0, "octets": 0,
             "horloge": _TR.horloge_de(famille),
         })
         bloc["shards"] += 1
-        bloc["lignes"] += int(shard.get("deposes") or 0)
-        bloc["octets"] += int(shard.get("octets") or 0)
-        if not (type(shard.get("ts_min_ms")) is int and type(shard.get("ts_max_ms")) is int):
+        bloc["lignes"] += lignes
+        bloc["octets"] += octets
+        debut, fin = shard.get("ts_min_ms"), shard.get("ts_max_ms")
+        if type(debut) is not int or type(fin) is not int or not 0 <= debut <= fin:
             bloc["shards_sans_bornes"] += 1
     for bloc in par_famille.values():
         avec = bloc["shards"] - bloc["shards_sans_bornes"]
@@ -70,16 +91,22 @@ def catalogue_tranchable(repository_root: Path) -> dict[str, Any]:
 
         budget = _PF.budget_lignes()
         familles_connues = sorted(par_famille)
-        plan = _PF.galeries(shards, familles=familles_connues, budget=budget["lignes"])
+        plafond = budget["lignes"]
+        if type(plafond) is not int or plafond <= 0:
+            raise ValueError("budget de fouille invalide")
+        plan = _PF.galeries(list(uniques.values()), familles=familles_connues, budget=plafond)
         controle = _PF.couverture(plan)
-        lignes_totales = int(plan.get("lignes_indexees") or 0)
+        lignes_totales = plan.get("lignes_indexees")
+        if type(lignes_totales) is not int or lignes_totales < 0:
+            raise ValueError("total de fouille invalide")
         fouille = {
             "disponible": True,
             "budget_lignes": budget["lignes"],
             "niveau_ram": budget["niveau_ram"],
             "galeries_pour_tout_voir": len(plan.get("galeries") or ()),
             "lignes_indexees": lignes_totales,
-            "couverture_complete": bool(controle.get("complete")),
+            "couverture_complete": controle.get("complete") is True
+                and all(bloc["shards_sans_bornes"] == 0 for bloc in par_famille.values()),
             "part_vue_en_une_charge": (
                 round(min(1.0, budget["lignes"] / lignes_totales), 4) if lignes_totales else None),
             "appel": ("python tools/fouille_coffre.py --recenser  "
@@ -93,6 +120,7 @@ def catalogue_tranchable(repository_root: Path) -> dict[str, Any]:
         "appel": ("hl_observer.backtesting.coffre_tranches.contexte_as_of("
                   "root, shards, evenements, famille=...)"),
         "familles": dict(sorted(par_famille.items())),
+        "fragments_dupliques_ecartes": doublons,
         "note": ("une famille tranchable se lit par (coins x fenetre) ; la jointure as-of est "
                  "STRICTEMENT anterieure, une egalite a la milliseconde est refusee"),
         # Combien de galeries il faudrait parcourir pour voir TOUT le corpus, et quelle part une

@@ -565,6 +565,24 @@ def lignes_progression_rattrapage(progression: dict | None, maintenant_ms: float
                      f"{compteur('workers_octets_lus')/1024**2:.1f} Mio lus ; distinct des fragments verifies")
         if stage_detail == "LECTURE_FRAGMENTS_TROUS" and progression.get("fragment_courant"):
             L.append(f"  Fragment suivi : {chemin_court(progression['fragment_courant'])}")
+    elif stage_detail in {"CARTE_CACHE", "CARTE_INVENTAIRE", "CARTE_LECTURE", "CARTE_ASSEMBLAGE", "CARTE_TERMINEE"}:
+        libelle = {
+            "CARTE_CACHE": "lecture du cache de la carte",
+            "CARTE_INVENTAIRE": "inventaire des fragments",
+            "CARTE_LECTURE": "lecture des fragments",
+            "CARTE_ASSEMBLAGE": "assemblage de la carte",
+            "CARTE_TERMINEE": "carte assemblée",
+        }[stage_detail]
+        L.append(f"  Étape : {libelle}")
+        L.append(f"  Fragments : {compteur('fragments_total'):,} répertoriés ; "
+                 f"{compteur('fragments_lus'):,} lus ; {compteur('fragments_cache'):,} repris du cache".replace(",", " "))
+        L.append(f"  État : {compteur('fragments_en_cours'):,} lectures en cours ; "
+                 f"{compteur('fragments_reportes'):,} reportés ; {compteur('fragments_absents'):,} absents ; "
+                 f"{compteur('fragments_illisibles'):,} illisibles ; {compteur('fragments_vides'):,} vides"
+                 .replace(",", " "))
+        if progression.get("chemin"):
+            L.append(f"  Dernier fragment signalé : {chemin_court(progression['chemin'])}")
+        L.append("  ETA non calculée : les fragments n’ont pas tous la même taille")
     elif stage_detail == "TACHE_RATTRAPAGE":
         nom = str(progression.get("tache") or "rattrapage")
         rang, total = compteur("rang"), compteur("total")

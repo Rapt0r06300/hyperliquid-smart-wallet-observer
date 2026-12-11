@@ -1,11 +1,11 @@
 {
   "analysis_stage": null,
-  "attempts": 97,
+  "attempts": 99,
   "campaign_id": "market-e8-1-2026110702-v7",
   "checkpoint_lineage": [],
   "chunk_index": 0,
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-  "code_sha": "42ca791157f3bfb6ed00c238fda44c7c7a92f967",
+  "code_sha": "c688b9da64991ece5f778a5d637bf0cd3549d06c",
   "collection_cutoff_at_utc": null,
   "completed_units": {},
   "config_sha256": "f4c942f74d6dbfd30df0a5aa7593baffcac4a9565929684c650123541af39f8f",
@@ -927,6 +927,24 @@
       "prior_code_sha": "95e76c39890bc8844ba1683209aaaeb7834aa714",
       "prior_status": "PENDING",
       "prior_status_reason": "refresh_collect_after_code_fix"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/market-e8-1-2026110702-v7.pending.42ca791157f3.00d08467d9a880ef3a3217821b98083eb6fdeaab20f515eafcf358397af8b2e4.json",
+      "archived_manifest_sha256": "00d08467d9a880ef3a3217821b98083eb6fdeaab20f515eafcf358397af8b2e4",
+      "at": "2026-12-10T06:55:05.390426Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "42ca791157f3bfb6ed00c238fda44c7c7a92f967",
+      "prior_status": "PENDING",
+      "prior_status_reason": "refresh_collect_after_code_fix"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/market-e8-1-2026110702-v7.pending.e7f49665bf0a.b2eabfb0d24508a76cf008df9dd34775fe033c0082cbf2a4bc91e666bb1dfe0f.json",
+      "archived_manifest_sha256": "b2eabfb0d24508a76cf008df9dd34775fe033c0082cbf2a4bc91e666bb1dfe0f",
+      "at": "2026-12-11T14:49:26.762189Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "e7f49665bf0a3957a7e10cc960f7d9c2593b861c",
+      "prior_status": "PENDING",
+      "prior_status_reason": "refresh_collect_after_code_fix"
     }
   ],
   "kind": "market_collection",
@@ -952,6 +970,6 @@
   "status_reason": "refresh_collect_after_code_fix",
   "stuck_reason": "OWNER_RUN_COMPLETED_WITH_ACTIVE_LEASE",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-09T15:14:23.348399Z",
+  "updated_at": "2026-12-11T14:49:26.762204Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }

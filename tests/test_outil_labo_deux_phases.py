@@ -357,9 +357,11 @@ def test_la_liste_des_points_choisis_se_lit_dans_le_fichier_du_cerveau(tmp_path:
     fichier = tmp_path / "PROPOSITIONS.json"
     fichier.write_text(json.dumps({"choix": [{"indice": 412, "source": "ia"}, {"indice": 305, "source": "statistique"}]}), encoding="utf-8")
     assert outil.lire_les_indices_choisis(fichier) == [305, 412]
-    assert outil.lire_les_indices_choisis(tmp_path / "absent.json") == [], "fichier absent : le lot se fait comme avant"
+    with pytest.raises(ValueError, match="FICHIER_CHOIX_ILLISIBLE"):
+        outil.lire_les_indices_choisis(tmp_path / "absent.json")
     fichier.write_text("{illisible", encoding="utf-8")
-    assert outil.lire_les_indices_choisis(fichier) == []
+    with pytest.raises(ValueError):
+        outil.lire_les_indices_choisis(fichier)
 
 
 # ------------------------------------------------------------------ le cerveau du labo (2/12/2026)

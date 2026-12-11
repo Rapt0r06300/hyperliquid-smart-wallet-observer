@@ -17,50 +17,48 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_signal_alignment import MAX_BOOK_AGE_MS
 
-# EXTRAIT LE 21/11/2026 vers copy_vault_fenetres_causales (invariant #13 : un fichier > son plafond
-# devient intouchable). Les definitions ont ete DEPLACEES, pas dupliquees ; cet
-# import les relie au meme endroit pour tous les appelants existants.
 from .copy_vault_fenetres_causales import (  # noqa: F401
     _fenetre_apres_signal,
     ancres_utiles,
 )
 
-#: Les familles du coffre qui portent des carnets, de la plus riche a la plus pauvre.
-#: `bbo` et `book_l2` couvrent depuis le 26/10 ; les rubans locaux `runtime/data/*.jsonl` ne
-#: commencent qu'au 17/11 18:35 -- mesure du 18/11/2026. Lire le coffre, c'est la difference entre
-#: une journee de carnets et trois semaines.
+#: Les familles de carnets, de la plus riche à la plus pauvre.
 FAMILLES_DE_CARNETS = ("book_l2", "micro_l2", "venue_book", "bbo", "micro_bbo")
-#: Lignes sondees avant d abandonner une famille qui ne peut rien produire.
-#:
-#: MESURE DU 20/11/2026, sur le coffre reel : `book_l2` rend 100 % de carnets exploitables,
-#: les QUATRE autres 0 % -- `capacity_usd` est absent de 6 000 lignes sur 6 000 pour `bbo`,
-#: `micro_bbo` et `micro_l2`, et `venue_book` n a meme pas `bid`/`ask`. Le labo lisait donc
-#: 195,6 millions de lignes par tranche (bbo 130,8 M + micro_bbo 62,2 M + ...) pour un
-#: resultat strictement nul. On ne RETIRE pas ces familles -- leur schema peut gagner le
-#: champ un jour -- on les SONDE et on les abandonne quand elles ne peuvent rien donner.
+#: Plafond du sondage de schéma sur les familles sans profondeur.
 SONDAGE_FAMILLE = 200
 
-#: LES SEULES ACTIONS QUE LA POLITIQUE GELEE SAIT COPIER.
-#:
-#: `copy_vault_v21_frozen._segment_candidates` ecarte tout metaordre dont la premiere action n'est
-#: pas `ADD` (compteur `NON_ADD_REJECTED`) : elle ne copie donc que les RENFORCEMENTS de position
-#: d'un leader, jamais ses ouvertures ni ses sorties. Mesure du 19/11/2026 sur une tranche de
-#: quatre heures : 386 328 fills, dont **180 666 OPEN, 204 630 CLOSE et 1 032 ADD** -- soit 0,3 %
-#: de copiable. Preparer les 99,7 % restants coute des carnets pour rien et noie les signaux
-#: utiles : un corpus filtre au notionnel du leader rendait 765 signaux, dont 765 refuses pour
-#: cette seule raison, donc zero candidat.
-#:
-#: Cette constante DUPLIQUE une regle du moteur gele, qu'on ne reecrit pas. Ce qui empeche la
-#: copie de deriver, c'est `test_le_filtre_d_action_suit_la_politique_gelee` : il fait juger un
-#: OPEN, un CLOSE et un ADD par le moteur lui-meme et verifie que seul l'ADD survit. Si la
-#: politique change, ce test rougit -- il ne faut pas que le filtre, lui, reste muet.
+#: Le moteur gelé ne copie que les renforcements ; garder le test de parité.
 ACTIONS_COPIEES_PAR_LA_POLITIQUE = ("ADD",)
+
+
+def _refus_sans_bornes(choix: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Un fragment non datable ne peut pas être réputé hors de la fenêtre."""
+    return [
+        {"shard": s.get("shard"), "motif": "BORNES_SHARD_INCONNUES"}
+        for s in choix.get("sans_bornes", ())
+    ]
+
+
+def _fini(valeur: Any) -> float | None:
+    if isinstance(valeur, bool):
+        return None
+    try:
+        nombre = float(valeur)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return nombre if math.isfinite(nombre) else None
+
+
+def _position_declaree(ligne: Mapping[str, Any]) -> float | None:
+    valeur = ligne.get("start_position")
+    return _fini(valeur) if isinstance(valeur, (int, float)) else None
 
 
 def premiere_action(metaordre: Mapping[str, Any]) -> str:
@@ -154,6 +152,23 @@ def une_seule_connexion_par_coin(
     return gardes, audit
 
 
+def _heure_rejeu(ligne: Mapping[str, Any], index_ms: int, retard_max_ms: int) -> tuple[int, int | None] | None:
+    receptions = [ligne[cle] for cle in ("received_at_ms", "recv_wall_ts_ms")
+                  if ligne.get(cle) is not None]
+    if not receptions:
+        # L'historique exploratoire reste lisible ; il ne devient jamais une observation directe.
+        return None if ligne.get("causal_observation") is True else (index_ms, None)
+    if any(type(t) is not int or t <= 0 for t in receptions):
+        return None
+    recue = max(receptions)
+    marche = ligne.get("exchange_ts_ms")
+    if marche is None:
+        marche = index_ms
+    if type(marche) is not int or not 0 < marche <= recue or recue - marche > retard_max_ms:
+        return None
+    return recue, recue
+
+
 def carnets_du_coffre(
     racine: str | Path,
     *,
@@ -180,6 +195,13 @@ def carnets_du_coffre(
     pour filtrer ensuite, l'economie de la phase 1 serait perdue d'avance.
     """
     from hl_observer.backtesting import coffre_tranches
+
+    coins = sorted(set(coins)) if instants_par_coin is None else sorted(
+        {coin for coin in coins if instants_par_coin.get(coin)})
+    if not coins:
+        return {}, {"status": "LU_DEPUIS_LE_COFFRE", "lignes_lues": 0, "carnets_gardes": 0,
+                    "coins_avec_carnets": 0, "familles": {}, "non_explique": 0,
+                    "raison": "AUCUN_MARCHE_UTILE"}
 
     racine = Path(racine)
     index = racine / "runtime/coffre_certifie/LOCAL_INDEX.json"
@@ -209,11 +231,13 @@ def carnets_du_coffre(
                 horizons_ms=horizons,
                 pas_ms=pas_ms,
             )
-            for coin, instants in instants_par_coin.items()
+            for coin, instants in instants_par_coin.items() if coin in coins
         }
 
     apres_ms = _fenetre_apres_signal()
-    densite: dict[tuple[str, int, int, Any], list[tuple[int, int]]] = {}
+    debut_utile, fin_utile = debut_ms - fenetre_ms, fin_ms + apres_ms
+    retard_max = int(cv.MAX_TARGET_LAG_MS)
+    densite: dict[tuple[str, int, int, str, int], list[tuple[int, int]]] = {}
     trop_denses = 0
     incomplets = 0
     ecartes_sans_signal = 0
@@ -221,13 +245,22 @@ def carnets_du_coffre(
     sans_identite = 0
     ecartes_hors_tolerance = 0
     sans_coin_ou_horloge = 0
+    reception_invalide = hors_fenetre_reception = top_invalide = 0
     gardes: dict[str, list[dict[str, Any]]] = {}
     par_famille: dict[str, dict[str, int]] = {}
     for famille in familles:
+        # L'index de certaines familles est en heure de marché. Lire l'enveloppe possible,
+        # puis réappliquer les bornes sur l'heure réellement utilisable par le rejeu.
+        marge = retard_max if famille in {"book_l2", "micro_l2", "micro_bbo", "venue_book"} else 0
+        debut_index = debut_utile - marge
         choix = coffre_tranches.selectionner(
-            shards_tous, famille=famille, coins=list(coins),
-            debut_ms=debut_ms - fenetre_ms, fin_ms=fin_ms + apres_ms)
+            shards_tous, famille=famille, coins=coins,
+            debut_ms=debut_index, fin_ms=fin_utile)
         shards = choix.get("shards") or choix.get("retenus") or []
+        if refus := _refus_sans_bornes(choix):
+            return {}, {"status": "SHARDS_REFUSES", "famille": famille,
+                        "shards": len(shards) + len(refus), "shards_lus": 0,
+                        "lignes_lues": 0, "shards_refuses": refus}
         if not shards:
             par_famille[famille] = {"shards": 0, "lus": 0, "gardes": 0}
             continue
@@ -238,29 +271,25 @@ def carnets_du_coffre(
         compteurs_flux: dict[str, Any] = {}
         for ligne in (lire_flux or coffre_tranches.flux)(
             racine, shards, famille=famille, coins=list(coins),
-            debut_ms=debut_ms - fenetre_ms, fin_ms=fin_ms + apres_ms,
+            debut_ms=debut_index, fin_ms=fin_utile,
             verifier_sha=True, compteurs=compteurs_flux,
         ):
             lus += 1
             coin = str(ligne.get("coin") or ligne.get("symbole") or "")
             ts = ligne.get(horloge, ligne.get("ts_ms"))
-            if not coin or ts is None:
-                # SECOND REJET MUET (20/11/2026). Une ligne sans coin ou sans l horloge de sa
-                # famille sortait par un `continue` nu. Avec les autres motifs non affiches,
-                # l audit annoncait « 99,1 % ecartees » en n en expliquant que 2,6 % : on ne
-                # pouvait pas distinguer une selection saine d une perte.
+            if not coin or type(ts) is not int or ts <= 0:
                 sans_coin_ou_horloge += 1
                 continue
-            ts = int(ts)
-            # LES CHAMPS D'ABORD, LE BUDGET ENSUITE. Le replay exige `bid`, `ask` et
-            # `capacity_usd` ; les cinq familles du coffre n'ont pas le meme schema, et il levait
-            # `KeyError: 'ask'` apres 60 candidats. Une donnee incomplete se REFUSE et se COMPTE,
-            # elle ne fait pas tomber la mesure. Mais l'ordre compte autant que le refus : tant que
-            # ce controle venait APRES le budget par ancre, un carnet inutilisable consommait la
-            # place du seul carnet gardee pour cette ancre, et un carnet complet arrive juste apres
-            # etait refuse comme « trop dense ». Un test du chantier l'a attrape -- il comptait
-            # trois refus de champs et en recevait zero, parce que les trois etaient deja tombes
-            # dans le plafond.
+            horodatage = _heure_rejeu(ligne, ts, retard_max)
+            if horodatage is None:
+                reception_invalide += 1
+                continue
+            index_ms = ts
+            ts, recue = horodatage
+            if not debut_utile <= ts <= fin_utile:
+                hors_fenetre_reception += 1
+                continue
+            # Un carnet inexploitable ne doit jamais prendre une place du budget.
             if any(ligne.get(champ) is None for champ in ("bid", "ask", "capacity_usd")):
                 incomplets += 1
                 if lus >= SONDAGE_FAMILLE and exploitables_vues == 0:
@@ -269,26 +298,12 @@ def carnets_du_coffre(
                     abandonnee = True
                     break
                 continue
+            bid, ask, capacite = (_fini(ligne.get(c)) for c in ("bid", "ask", "capacity_usd"))
+            if bid is None or ask is None or capacite is None or not 0 < bid < ask or capacite <= 0:
+                top_invalide += 1
+                continue
             exploitables_vues += 1
-            # ET UNE IDENTITE DE CONNEXION, sans quoi l'episode sera refuse de toute façon.
-            #
-            # Le replay exige que les trois carnets d'un episode portent une `connection_id` et un
-            # `l2_gap_epoch` (`L2_CONNECTION_IDENTITY_INCOMPLETE` sinon) : c'est ainsi qu'il prouve
-            # qu'on observait le marche SANS interruption. Un carnet qui n'en a pas ne peut pas
-            # participer a cette preuve.
-            #
-            # Mesure du 19/11/2026 : 34,8 % des carnets des tranches t021 et suivantes sont des
-            # snapshots ponctuels de source `HYPERLIQUID_INFO_L2BOOK_CAUSAL_CHECKPOINT` -- une
-            # interrogation REST au moment d'un fill, pas un flux persistant, donc sans identite ni
-            # epoque. Ce sont eux qui portaient le `checkpoint_id` homonyme. Les laisser passer
-            # faisait refuser 344 candidats de VALIDATION sur 425 et 473 sur 628 en OOS, et pire :
-            # ils CONSOMMAIENT le budget d'une ancre au detriment d'un carnet utilisable.
-            #
-            # CE QU'ON PERD, ET IL FAUDRA Y REVENIR : ces snapshots sont causaux et poses pile au
-            # moment d'un fill, donc ce sont d'excellentes references. Le replay a un chemin pour
-            # eux (`EXACT_METAORDER_CHECKPOINTS`, qui n'exige aucune identite) mais il demande des
-            # `checkpoint_id` de la forme `{metaorder_id}:REFERENCE` -- un apparaige que le coffre
-            # ne fournit pas. Les rendre utilisables est un chantier a part, pas un filtre.
+            # Une identité et une époque sont nécessaires à une exécution continue.
             identite = ligne.get("connection_id")
             epoque = ligne.get("l2_gap_epoch")
             if (
@@ -299,12 +314,6 @@ def carnets_du_coffre(
                 continue
             ancres = cibles.get(coin)
             if ancres is None and instants_par_coin is not None:
-                # PAS DE SIGNAL SUR CE COIN = PAS DE CARNET. Sans cette ligne, un coin absent du
-                # dictionnaire des instants echappait au filtre et faisait garder TOUTE la
-                # fenetre : mesure du 19/11/2026, une tranche dont les signaux avaient tous ete
-                # ecartes en amont a retenu 268 674 carnets pour **zero** metaordre, et c'est la
-                # memoire qui l'a dit, pas l'audit. « Aucun filtre demande » (`instants_par_coin`
-                # a None) et « ce coin n'interesse personne » doivent se distinguer.
                 ecartes_sans_signal += 1
                 continue
             if ancres is not None:
@@ -326,32 +335,11 @@ def carnets_du_coffre(
                     ):
                         proche = j
                 if proche is None:
-                    # LE REJET LE PLUS MASSIF ETAIT MUET (20/11/2026). L audit annoncait
-                    # « 99,1 % ecartees » sans pouvoir dire pourquoi : seuls deux motifs
-                    # mineurs etaient comptes, et celui-ci -- aucun signal assez proche --
-                    # sortait par un `continue` nu. Un rejet massif sans motif empeche de
-                    # distinguer une selection saine d une perte, et c est exactement ce qui
-                    # a coute une nuit sur les fills.
                     ecartes_hors_tolerance += 1
                     continue
-                # UN CARNET DE CHAQUE COTE DE L'ANCRE, PAR CONNEXION. Le cote compte parce que la
-                # reference se cherche en arriere et l'entree en avant : un budget qui les melange
-                # peut rendre deux carnets du meme cote et laisser l'autre vide. La CONNEXION
-                # compte parce que le replay refuse un episode dont les trois carnets ne partagent
-                # pas la meme identite (`L2_CONNECTION_GAP_CROSSED`) : mesure du 19/11/2026, 250
-                # des 262 candidats de TRAIN refuses pour cette seule raison, parce que plusieurs
-                # lanes observent le MEME coin -- une connexion longue plus des reconnexions qui
-                # se relaient toutes les ~20 minutes. Garder un carnet par connexion laisse au
-                # replay une suite coherente a choisir, au lieu d'un melange qu'il doit refuser.
-                #
-                # ET QUAND LE BUDGET EST PLEIN, ON GARDE LE PLUS PROCHE, pas le premier arrive.
-                # Les familles sont lues l'une apres l'autre : garder le premier ferait dependre
-                # la reference choisie de l'ORDRE DE LECTURE, donc rendrait la mesure sensible a
-                # un detail qui n'a aucun sens economique. Un test du chantier attendait deux
-                # references pour une meme ancre, a 10 ms et a 30 s du signal : le replay n'en lit
-                # qu'une, et c'est la plus proche qui dit la verite du marche a cet instant.
+                # Une place de chaque côté et par époque continue.
                 cote = 0 if ts <= ancres[proche] else 1
-                clef = (coin, proche, cote, ligne.get("connection_id"))
+                clef = (coin, proche, cote, identite, epoque)
                 ecart = abs(ancres[proche] - ts)
                 places = densite.setdefault(clef, [])
                 remplace: int | None = None
@@ -363,6 +351,10 @@ def carnets_du_coffre(
                     remplace = rang_pire
             carnet = dict(ligne)
             carnet["ts_ms"] = ts
+            if recue is not None:
+                carnet["received_at_ms"] = recue
+                if ts != index_ms:
+                    carnet["source_index_ts_ms"] = index_ms
             carnet.setdefault("coin", coin)
             carnet["_famille_coffre"] = famille
             # `source_line` est une REFERENCE DE PROVENANCE que le replay inscrit dans chaque
@@ -440,6 +432,9 @@ def carnets_du_coffre(
         "checkpoint_id_renommes": homonymes,
         "ecartes_sans_identite_de_connexion": sans_identite,
         "ecartes_sans_coin_ou_horloge": sans_coin_ou_horloge,
+        "ecartes_reception_invalide": reception_invalide,
+        "ecartes_hors_fenetre_reception": hors_fenetre_reception,
+        "ecartes_top_invalide": top_invalide,
         "par_ancre": int(par_ancre),
         "ancres": sum(len(v) for v in cibles.values()),
     }
@@ -450,15 +445,7 @@ def carnets_du_coffre(
         int(v) for k, v in audit.items() if k.startswith("ecartes_"))
     return gardes, audit
 
-#: Les familles du coffre qui portent des fills du leader.
-#:
-#: `fills_forward` compte 21 591 873 lignes sur 23 journees (13 avril -> 18 novembre), dont 1,4 a
-#: 2,3 millions par jour depuis le 13/11 -- TOUTES marquees `causal_forward_eligible`. Le ruban
-#: local `runtime/data/vault_fills_live.jsonl` ne couvre que 17/11 19:10 -> 18/11 22:06, parce
-#: qu'il ne retient que la source `LIVE_WS`. Le coffre porte en plus `LIVE_POLL`, une collecte par
-#: interrogation active depuis le 13/11 et tout aussi causale : le labo ignorait une source
-#: entiere de signaux valides. Mesure du 18/11/2026 : 2 journees exploitables par le ruban local,
-#: 6 par le coffre.
+#: Familles causales utilisables comme signaux (pas les archives de positions).
 FAMILLES_DE_FILLS = ("fills_forward",)
 
 #: Le libelle Hyperliquid -> l'action du protocole. Seules OPEN et ADD sont copiables.
@@ -505,6 +492,9 @@ def positions_du_coffre(
     choix = coffre_tranches.selectionner(
         tous, famille="position", coins=None, debut_ms=debut_lecture, fin_ms=int(fin_ms))
     shards = choix.get("shards") or choix.get("retenus") or []
+    if refus := _refus_sans_bornes(choix):
+        return {}, {"status": "SHARDS_REFUSES", "shards": len(shards) + len(refus),
+                    "shards_lus": 0, "lignes_lues": 0, "shards_refuses": refus}
     if not shards:
         return {}, {"status": "AUCUN_SHARD_DE_POSITION", "shards": 0}
     series: dict[tuple[str, str], list[tuple[int, float]]] = {}
@@ -517,11 +507,8 @@ def positions_du_coffre(
     ):
         lus += 1
         instant = ligne.get("received_at_ms")
-        if isinstance(instant, bool) or not isinstance(instant, (int, float)):
-            continue
-        try:
-            szi = float(ligne["szi"])
-        except (KeyError, TypeError, ValueError):
+        szi = _fini(ligne.get("szi"))
+        if _fini(instant) is None or not isinstance(instant, (int, float)) or szi is None:
             continue
         cle = (str(ligne.get("vault") or ""), str(ligne.get("coin") or ""))
         if not cle[0] or not cle[1]:
@@ -568,13 +555,13 @@ def position_avant(
     serie = series.get((str(vault), str(coin)))
     if not serie:
         return None
-    rang = bisect.bisect_left([instant for instant, _ in serie], int(instant_ms)) - 1
+    rang = bisect.bisect_left(serie, int(instant_ms), key=lambda point: point[0]) - 1
     if rang < 0:
         return None
     instant, szi = serie[rang]
     if int(instant_ms) - instant > int(age_max_ms):
         return None
-    return szi
+    return _fini(szi)
 
 
 def _nombre_normalise(valeur) -> str | None:
@@ -667,7 +654,7 @@ def fills_du_coffre(
         return [], {"status": "COFFRE_ABSENT", "chemin": str(index)}
 
     brut = json.loads(index.read_text(encoding="utf-8"))
-    tous = brut.get("shards") or []
+    tous = brut.get("shards") or brut.get("entrees") or []
     if isinstance(tous, dict):
         tous = list(tous.values())
 
@@ -676,7 +663,7 @@ def fills_du_coffre(
         "status": "LU_DEPUIS_LE_COFFRE", "lignes_lues": 0, "entrees_rendues": 0,
         "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0, "familles": {},
         "actions": {}, "ecartes_position_inconnue": 0, "doublons_de_hash": 0,
-        "doublons_plus_informatifs": 0,
+        "doublons_plus_informatifs": 0, "ecartes_numeriques_invalides": 0,
     }
     # LE MEME FILL ARRIVE DEUX FOIS, et la moins informative des deux copies gagnait.
     #
@@ -693,6 +680,11 @@ def fills_du_coffre(
             tous, famille=famille, debut_ms=debut_ms, fin_ms=fin_ms)
         # `selectionner` rend ses shards sous la cle `retenus`.
         shards = choix.get("retenus") or choix.get("shards") or []
+        if refus := _refus_sans_bornes(choix):
+            return [], {**audit, "status": "SHARDS_REFUSES", "integrite": {
+                "famille": famille, "shards": len(shards) + len(refus), "shards_lus": 0,
+                "shards_refuses": refus,
+            }}
         lus = rendus = 0
         compteurs_flux: dict[str, Any] = {}
         for ligne in coffre_tranches.flux(
@@ -706,29 +698,14 @@ def fills_du_coffre(
                 audit["ecartes_libelle_inconnu"] += 1
                 continue
             if action == "OPEN":
-                # OPEN ou ADD : la distinction NE SE LIT PAS dans `dir`, qui dit « Open Long »
-                # aussi bien pour une ouverture que pour un renforcement. Elle demande la position
-                # du leader AVANT ce fill -- et cette position, il faut la LIRE, jamais la
-                # supposer.
-                #
-                # LE DEFAUT QUE CECI REPARE (19/11/2026), et c'est la cause racine du refus
-                # unanime du labo. Cette ligne faisait `float(ligne.get("start_position") or 0.0)`
-                # puis `ADD si != 0`. Or `start_position` n'est renseigne que par `LIVE_WS` : 434
-                # lignes sur 117 137 pour une heure, soit **0,4 %**. Le `or 0.0` transformait donc
-                # « on ne sait pas » en « position nulle », donc en `OPEN`, pour 99,6 % du corpus.
-                # La politique ne copiant que les `ADD`, elle refusait tout (`NON_ADD_REJECTED`) :
-                # 0 ADD sur 50 581 metaordres, 0 candidat, 0 trade, 11 391 essais rejetes sans
-                # qu'aucune porte ne soit en cause. Un zero invente n'etait meme pas favorable au
-                # PnL ici -- il faisait disparaitre les candidats, ce qui se voit encore moins.
-                #
-                # Trois issues, donc, et jamais une valeur par defaut : l'observation directe du
-                # fill si elle existe, sinon la position observee par la famille `position` du
-                # coffre (causale, au plus `MAX_AGE_POSITION_MS` avant le fill), sinon un REFUS
-                # COMPTE.
+                # Distinguer une première ouverture d'un renforcement sans supposer la position.
                 declaree = ligne.get("start_position")
                 avant: float | None = None
-                if not isinstance(declaree, bool) and isinstance(declaree, (int, float)):
-                    avant = float(declaree)
+                if isinstance(declaree, (int, float)):
+                    avant = _position_declaree(ligne)
+                    if avant is None:
+                        audit["ecartes_numeriques_invalides"] += 1
+                        continue
                 elif positions is not None:
                     avant = position_avant(
                         positions,
@@ -742,19 +719,24 @@ def fills_du_coffre(
                 if avant != 0.0:
                     action = "ADD"
             try:
-                signe = int(ligne["signe"])
-                prix = float(ligne["px"])
-                taille = float(ligne["sz"])
-            except (KeyError, TypeError, ValueError):
+                signe = _fini(ligne["signe"])
+                prix = _fini(ligne["px"])
+                taille = _fini(ligne["sz"])
+            except KeyError:
                 audit["ecartes_champ_manquant"] += 1
                 continue
-            if signe not in (-1, 1) or prix <= 0 or taille <= 0:
+            if signe not in (-1, 1) or prix is None or taille is None or prix <= 0 or taille <= 0:
                 audit["ecartes_champ_manquant"] += 1
+                audit["ecartes_numeriques_invalides"] += 1
+                continue
+            notionnel = prix * taille
+            if not math.isfinite(notionnel) or notionnel <= 0:
+                audit["ecartes_numeriques_invalides"] += 1
                 continue
             entree = dict(ligne)
-            entree["direction"] = signe
+            entree["direction"] = int(signe)
             entree["action"] = action
-            entree["taille_usd"] = prix * taille
+            entree["taille_usd"] = notionnel
             empreinte = _empreinte_du_fill(ligne)
             deja = par_hash.get(empreinte) if empreinte else None
             if deja is None:
@@ -769,11 +751,15 @@ def fills_du_coffre(
             # seulement en corriger un.
             audit["doublons_de_hash"] += 1
             ancienne = entrees[deja]
-            savait = not isinstance(ancienne.get("start_position"), bool) and isinstance(
-                ancienne.get("start_position"), (int, float))
-            sait = not isinstance(ligne.get("start_position"), bool) and isinstance(
-                ligne.get("start_position"), (int, float))
-            if sait and not savait:
+            ancienne_position = _position_declaree(ancienne)
+            nouvelle_position = _position_declaree(ligne)
+            if ancienne_position is not None and nouvelle_position is not None and ancienne_position != nouvelle_position:
+                return [], {**audit, "status": "SHARDS_REFUSES", "integrite": {
+                    "famille": famille, "shards": len(shards),
+                    "shards_lus": compteurs_flux.get("shards_lus", 0),
+                    "shards_refuses": [{"motif": "POSITIONS_FILL_CONTRADICTOIRES"}],
+                }}
+            if nouvelle_position is not None and ancienne_position is None:
                 # On RETIRE la cle tombee a zero : un `{"OPEN": 0}` dans l'audit se lit « il y a
                 # eu des ouvertures », alors qu'il n'en reste aucune apres correction.
                 audit["actions"][ancienne["action"]] -= 1

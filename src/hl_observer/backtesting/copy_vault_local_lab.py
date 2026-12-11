@@ -4585,7 +4585,11 @@ def run_historical_trade_replay(
         report = json.loads(path.read_text(encoding="utf-8"))
         selected = report["selected"]
         trades = [dict(row) for row in selected["trades"]]
-        exposure = float(selected["core_maximum_notional_usd"]) + float(selected["probe_notional_usd"])
+        exposure_values = (selected["core_maximum_notional_usd"], selected["probe_notional_usd"])
+        if any(isinstance(value, bool) for value in exposure_values):
+            raise ValueError("boolean exposure")
+        core_exposure, probe_exposure = map(float, exposure_values)
+        exposure = core_exposure + probe_exposure
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
         return {
             "status": "UNAVAILABLE", "reason": f"HISTORICAL_EXECUTABLE_REPLAY_UNAVAILABLE:{type(exc).__name__}",
@@ -4597,7 +4601,9 @@ def run_historical_trade_replay(
         or report.get("paper_read_only") is not True
         or report.get("real_execution") is not False
         or selected.get("eligible") is not True
-        or exposure <= 0.0
+        or not math.isfinite(exposure)
+        or core_exposure <= 0.0
+        or probe_exposure < 0.0
         or len(trades) < 4
     ):
         return {
@@ -4661,15 +4667,35 @@ def run_historical_trade_replay(
         row["_exact_conservative_net_usd"] = min(
             recomputed_net, amounts["net_pnl_usd"]
         )
-    numeric_features = {
-        "spread": [float(row["regime_reference_spread_bps"]) for row in trades],
-        "imbalance": [float(row["signed_reference_depth_imbalance"]) for row in trades],
-        "latency": [float(row["observed_latency_ms"]) for row in trades],
+    feature_fields = {
+        "spread": "regime_reference_spread_bps",
+        "imbalance": "signed_reference_depth_imbalance",
+        "latency": "observed_latency_ms",
+        "leader_notional": "first_fill_leader_notional_usd",
+        "capacity": "entry_capacity_usd",
     }
-    numeric_features["leader_notional"] = [
-        float(row["first_fill_leader_notional_usd"]) for row in trades
-    ]
-    numeric_features["capacity"] = [float(row["entry_capacity_usd"]) for row in trades]
+    numeric_features: dict[str, list[float]] = {key: [] for key in feature_fields}
+    for index, row in enumerate(trades):
+        exit_ms = row.get("exit_ts_ms")
+        invalid_field = "exit_ts_ms" if type(exit_ms) is not int or exit_ms <= 0 else None
+        if invalid_field is None:
+            for key, field in feature_fields.items():
+                raw = row.get(field)
+                try:
+                    value = float(raw) if not isinstance(raw, bool) else math.nan
+                except (TypeError, ValueError, OverflowError):
+                    value = math.nan
+                if not math.isfinite(value) or (key != "imbalance" and value < 0):
+                    invalid_field = field
+                    break
+                numeric_features[key].append(value)
+                row[field] = value
+        if invalid_field is not None:
+            return {
+                "status": "UNAVAILABLE",
+                "reason": f"HISTORICAL_EXECUTABLE_FEATURE_INVALID:{index}:{invalid_field}",
+                "trial_count": 0, "economically_proven": False,
+            }
 
     def quantile(values: list[float], fraction: float) -> float:
         ordered = sorted(values)
@@ -4710,19 +4736,19 @@ def run_historical_trade_replay(
                 (left_type, right_type),
                 lambda row, left=left, right=right: left(row) and right(row),
             ))
-    filters: dict[str, tuple[tuple[str, ...], Callable[[Mapping[str, Any]], bool]]] = {}
-    seen_subsets: set[tuple[str, ...]] = set()
+    filters: dict[str, tuple[tuple[str, ...], tuple[dict[str, Any], ...]]] = {}
+    seen_subsets: set[tuple[int, ...]] = set()
     for name, archetypes, predicate in proposed_filters:
-        identity = tuple(str(row["trade_id"]) for row in trades if predicate(row))
-        if not identity or identity in seen_subsets:
+        indices = tuple(index for index, row in enumerate(trades) if predicate(row))
+        if not indices or indices in seen_subsets:
             continue
-        seen_subsets.add(identity)
-        filters[name] = (archetypes, predicate)
+        seen_subsets.add(indices)
+        filters[name] = (archetypes, tuple(trades[index] for index in indices))
         if len(filters) >= 32:
             break
     all_days = sorted({int(row["exit_ts_ms"]) // 86_400_000 for row in trades})
     def evaluate(
-        rows: list[dict[str, Any]], *, capital: float, fee: float, spread: float,
+        rows: Sequence[Mapping[str, Any]], *, capital: float, fee: float, spread: float,
         latency: float, slippage: float,
     ) -> dict[str, Any]:
         with localcontext() as context:
@@ -4765,7 +4791,8 @@ def run_historical_trade_replay(
         if any(value is None for value in values):
             raise ValueError("Historical Copy-Vault daily PnL is not serializable")
         return {
-            "sample_count": len(rows), "distinct_complete_days": len(values),
+            "sample_count": len(rows), "source_exit_days_in_denominator": len(values),
+            "calendar_coverage_proven": False,
             "daily_net_pnl_usd": mean_float,
             "daily_net_pnl_usd_exact_decimal": format(mean, "f") if mean is not None else None,
             "total_net_pnl_usd": total_float,
@@ -4774,7 +4801,9 @@ def run_historical_trade_replay(
         }
 
     trials: list[dict[str, Any]] = []
-    capitals = tuple(float(value) for value in range(40, 201, 20)) + (PAPER_CAPITAL_USD,)
+    capitals = tuple(dict.fromkeys(
+        [float(value) for value in range(40, 201, 20)] + [float(PAPER_CAPITAL_USD)]
+    ))
     multipliers = (1.0, 1.25, 1.5, 2.0)
     total = len(capitals) * len(multipliers) ** 4 * len(filters)
     progress_step = max(1, total // 20)
@@ -4783,8 +4812,7 @@ def run_historical_trade_replay(
             for spread in multipliers:
                 for latency in multipliers:
                     for slippage in multipliers:
-                        for filter_name, (archetypes, predicate) in filters.items():
-                            subset = [row for row in trades if predicate(row)]
+                        for filter_name, (archetypes, subset) in filters.items():
                             result = evaluate(
                                 subset, capital=capital, fee=fee, spread=spread,
                                 latency=latency, slippage=slippage,
@@ -4845,6 +4873,10 @@ def run_historical_trade_replay(
             continue
         bootstrap.sort()
         p05 = bootstrap[int(len(bootstrap) * 0.05)]
+        row["bootstrap_p05_scope"] = (
+            "TRAIN_DESCRIPTIVE_POST_SELECTION" if row is best and best is not baseline
+            else "TRAIN_DESCRIPTIVE_BASELINE"
+        )
         row["bootstrap_p05_usd_per_day"] = float_not_above(p05)
         row["bootstrap_p05_usd_per_day_exact_decimal"] = format(p05, "f")
     for row in trials:
@@ -4871,6 +4903,9 @@ def run_historical_trade_replay(
         "reason": "TRAIN_ONLY_PRESERVED_EXECUTABLE_TRADES_NO_HELDOUT_PROOF",
         "source": str(path), "source_trade_count": len(trades),
         "source_distinct_days": len(all_days), "trial_count": len(trials),
+        "calendar_basis": "SOURCE_TRADE_EXIT_DAYS_ONLY",
+        "calendar_coverage_proven": False,
+        "heldout_evaluated": False,
         "unique_filter_count": len(filters),
         "mechanism_count": len(feature_specs),
         "mechanisms_with_distinct_trade_subsets": len({

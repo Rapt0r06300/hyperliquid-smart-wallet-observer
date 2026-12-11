@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from contextlib import suppress
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import suppress
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -34,11 +34,16 @@ def _publier_jsonl(
         ) as flux:
             temporaire = Path(flux.name)
             for ligne in lignes:
-                bloc = (json.dumps(ligne, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+                if not isinstance(ligne, Mapping):
+                    raise ValueError(f"{chemin.name}: enregistrement non objet")
+                bloc = (json.dumps(dict(ligne), separators=(",", ":"), sort_keys=True,
+                                   allow_nan=False) + "\n").encode("utf-8")
                 flux.write(bloc)
                 if h is not None:
                     h.update(bloc)
                 compte += 1
+            flux.flush()
+            os.fsync(flux.fileno())
         os.replace(temporaire, chemin)
     except BaseException:
         if temporaire is not None:
@@ -60,13 +65,23 @@ def _ecrire_jsonl_avec_empreinte(
 
 def _lire_jsonl(chemin: Path) -> list[dict[str, Any]]:
     """Matérialise un JSONL réservé aux petits manifestes."""
-    with open(chemin, "rb") as flux:
-        return [json.loads(ligne) for ligne in flux if ligne.strip()]
+    return list(_flux_jsonl(chemin))
+
+
+def _constante_invalide(valeur: str):
+    raise ValueError(f"constante JSON non finie : {valeur}")
 
 
 def _flux_jsonl(chemin: Path) -> Iterator[dict[str, Any]]:
-    """Lit un JSONL ligne par ligne sans accumuler le corpus en mémoire."""
+    """Lit des objets JSONL en flux, avec un refus localisable pour tout autre contenu."""
     with open(chemin, "rb") as flux:
-        for ligne in flux:
-            if ligne.strip():
-                yield json.loads(ligne)
+        for numero, ligne in enumerate(flux, 1):
+            if not ligne.strip():
+                continue
+            try:
+                valeur = json.loads(ligne, parse_constant=_constante_invalide)
+            except ValueError as exc:
+                raise ValueError(f"{chemin.name}: ligne {numero} illisible") from exc
+            if not isinstance(valeur, dict):
+                raise ValueError(f"{chemin.name}: ligne {numero} non objet")
+            yield valeur

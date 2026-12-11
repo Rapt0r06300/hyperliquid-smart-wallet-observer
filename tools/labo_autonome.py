@@ -471,6 +471,18 @@ def trouver_l_espace(racine: Path, corpus: Path) -> Path:
     raise RuntimeError("AUCUN_ESPACE_DE_REPRISE_SANS_CONFLIT")
 
 
+def revision_des_manifestes(corpus: Path) -> str:
+    """Signature légère du plan et des manifestes ; les rubans sont vérifiés avant tout rejeu."""
+    corpus = Path(corpus)
+    empreinte = hashlib.sha256((corpus.parent / "plan_tranches.json").read_bytes())
+    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        if dossier.is_symlink():
+            raise OSError(f"tranche liée symboliquement : {dossier}")
+        empreinte.update(dossier.name.encode("utf-8"))
+        empreinte.update((dossier / "MANIFESTE.json").read_bytes())
+    return empreinte.hexdigest()
+
+
 # ====================================================================================== le pilote
 class Verrou:
     """Un seul pilote a la fois : deux pilotes lanceraient deux moteurs sur la meme campagne."""
@@ -525,13 +537,60 @@ class Pilote:
         self._fraicheur: tuple[float, dict[str, str | None]] | None = None
         self._en_cours: tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]] | None = None
         self._pause: dict[str, Any] | None = None
+        self._revision_verifiee: tuple[Path, str] | None = None
 
     # ---------------------------------------------------------------- l'etat, le journal, le bilan
     def lire_l_etat(self) -> dict[str, Any]:
         etat = _lire_json(self.dossier / ETAT)
         if isinstance(etat, dict):
+            expl = etat.get("exploration")
+            if isinstance(expl, dict) and expl.get("corpus") and expl.get("espace"):
+                corpus = self._chemin(expl["corpus"])
+                # Les corpus de production sont ceux de trouver_le_corpus. Les états de test ou
+                # historiques qui pointent d'autres espaces gardent leur contrat de compatibilité.
+                if corpus.name == "phase1" and corpus.parent.name.startswith("labo_deux_phases_"):
+                    # Une préparation tout juste ouverte peut n'avoir encore aucun ruban : le
+                    # contrôle physique de la phase 2 refusera alors son exécution. Sans reçu
+                    # ni résultat à reprendre, il n'y a pas d'ancienne leçon à réinjecter.
+                    espace = self._chemin(expl["espace"])
+                    if (not corpus.is_dir() or not any(
+                            (p / "MANIFESTE.json").is_file() for p in corpus.iterdir() if p.is_dir())) \
+                            and not (espace / "RESULTATS_PHASE2.jsonl").exists():
+                        return etat
+                    try:
+                        revision = revision_des_manifestes(corpus)
+                    except (OSError, ValueError):
+                        revision = None
+                    identite = (corpus, revision)
+                    if revision is not None and identite == self._revision_verifiee \
+                            and expl.get("corpus_revision") == revision:
+                        return etat
+                    # Une fois au démarrage, vérification physique de chaque ruban via _etat_initial.
+                    # Une réécriture du plan/manifeste réactive ce contrôle pendant la même session.
+                    frais = self._etat_initial()
+                    nouveau = frais.get("exploration")
+                    if (revision is not None and isinstance(nouveau, dict)
+                            and nouveau.get("corpus_revision") == revision
+                            and self._chemin(nouveau["corpus"]) == corpus
+                            and self._chemin(nouveau["espace"]) == self._chemin(expl["espace"])
+                            and expl.get("corpus_revision") == revision):
+                        self._revision_verifiee = identite
+                        return etat
+                    etat.setdefault("historique", []).append({
+                        cle: expl.get(cle) for cle in
+                        ("du", "au", "corpus", "espace", "lots", "essais", "positifs", "meilleur", "raison")
+                    } | {"raison_reprise": "GENERATION_DU_CORPUS_MODIFIEE_OU_INVALIDE"})
+                    etat["exploration"] = nouveau
+                    self.ecrire_l_etat(etat)
+                    if isinstance(nouveau, dict) and nouveau.get("corpus_revision"):
+                        self._revision_verifiee = (self._chemin(nouveau["corpus"]), nouveau["corpus_revision"])
+                    return etat
             return etat
-        return self._etat_initial()
+        frais = self._etat_initial()
+        nouveau = frais.get("exploration")
+        if isinstance(nouveau, dict) and nouveau.get("corpus_revision"):
+            self._revision_verifiee = (self._chemin(nouveau["corpus"]), nouveau["corpus_revision"])
+        return frais
 
     def ecrire_l_etat(self, etat: Mapping[str, Any]) -> None:
         self.dossier.mkdir(parents=True, exist_ok=True)
@@ -547,6 +606,7 @@ class Pilote:
             corpus, plan, depuis = trouve
             espace = trouver_l_espace(self.racine, corpus)
             expl = nouvelle_exploration(corpus, espace, plan=plan, depuis_utc=depuis)
+            expl["corpus_revision"] = revision_des_manifestes(corpus)
             stats = self.lire_les_essais(espace)
             if stats:
                 expl.update(essais=int(stats["essais"]), comptes=int(stats["comptes"]), positifs=int(stats["positifs"]),
@@ -666,7 +726,8 @@ class Pilote:
         espace, corpus = self._chemin(expl["espace"]), self._chemin(expl["corpus"])
         # --cerveau (2/12/2026) : l'outil compose le lot d'apres les essais passes (IA locale allumee le temps d'une
         # question), puis ecrit ce qu'il a appris. S'il tombe, le lot suit la suite du moteur, comme avant.
-        lot = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "2", "--sortie", corpus, "--espace", espace,
+        lot = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "2", "--plan",
+                                        corpus.parent / "plan_tranches.json", "--sortie", corpus, "--espace", espace,
                                        "--budget-memoire", "auto", "--resultats", espace / "RESULTATS_PHASE2.jsonl",
                                        "--journal", espace / "phase2.log", "--max-trials", TAILLE_DU_LOT, "--cerveau"), lourd=True)
         stats = jugement = cerveau = None

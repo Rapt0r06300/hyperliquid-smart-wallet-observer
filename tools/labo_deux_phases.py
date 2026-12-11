@@ -30,9 +30,14 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
+import math
+import re
 import sys
 import time
+from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -52,15 +57,25 @@ from hl_observer.backtesting.copy_vault_coffre_vers_labo import (  # noqa: E402
     fills_du_coffre,
     positions_du_coffre,
 )
+from hl_observer.backtesting.copy_vault_labo_budget import (  # noqa: E402
+    CHOIX_DE_LA_TAILLE,
+    BudgetLaboInsuffisant,
+    BudgetLaboInvalide,
+    taille_selon_la_memoire,
+)
 from hl_observer.backtesting.copy_vault_labo_deux_phases import (  # noqa: E402
-    _lire_jsonl,
+    FICHIER_CARNETS,
+    FICHIER_METAORDRES,
+    FORMAT_VERSION,
     MANIFESTE,
     TranchePreparéeInvalide,
+    _manifeste_de_tranche,
     ecart_avec_le_manifeste,
     manifeste_de_provenance_locale,
     preparer_tranche,
     verifier_tranche_preparee,
 )
+from hl_observer.backtesting.copy_vault_labo_identite import IdentiteRejeuInvalide  # noqa: E402
 from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
     fusionner_positions,
     positions_depuis_les_fills,
@@ -92,28 +107,71 @@ def _memoire_libre_go() -> float | None:
     return psutil.virtual_memory().available / 1e9
 
 
-def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None) -> list[tuple[int, int]]:
-    plan = json.loads(chemin.read_text(encoding="utf-8"))
+def _lire_json_strict(chemin: Path) -> Any:
+    def objet(paires: list[tuple[str, Any]]) -> dict[str, Any]:
+        resultat: dict[str, Any] = {}
+        for cle, valeur in paires:
+            if cle in resultat:
+                raise ValueError(f"CLE_JSON_DUPLIQUEE:{cle}")
+            resultat[cle] = valeur
+        return resultat
+
+    def constante(texte: str) -> Any:
+        raise ValueError(f"CONSTANTE_JSON_NON_FINIE:{texte}")
+
+    def decimal(texte: str) -> float:
+        valeur = float(texte)
+        if not math.isfinite(valeur):
+            constante(texte)
+        return valeur
+
+    return json.loads(chemin.read_text(encoding="utf-8"), object_pairs_hook=objet,
+                      parse_constant=constante, parse_float=decimal)
+
+
+def _alias(objet: Mapping[str, Any], cle: str, ancien: str) -> Any:
+    if cle in objet and ancien in objet and (
+        type(objet[cle]) is not type(objet[ancien]) or objet[cle] != objet[ancien]
+    ):
+        raise ValueError(f"ALIAS_CONTRADICTOIRES:{cle}:{ancien}")
+    return objet.get(cle, objet.get(ancien))
+
+
+def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None,
+                     exiger_provenance: bool = True) -> list[tuple[int, int]]:
+    plan = _lire_json_strict(chemin)
     if not isinstance(plan, dict):
         raise ValueError("PLAN_ILLISIBLE")
-    if verifier_coffre is not None:
+    if "real_execution" in plan and plan["real_execution"] is not False:
+        raise ValueError("PLAN_EXECUTION_REELLE_INTERDITE")
+    if "paper_read_only" in plan and plan["paper_read_only"] is not True:
+        raise ValueError("PLAN_HORS_PAPER_READ_ONLY")
+    declare_une_source = (
+        plan.get("schema") == "hypersmart.plan_tranches_coffre.v1"
+        or any(cle in plan for cle in ("local_index_sha256", "catalogue_coffre_sha256"))
+    )
+    if verifier_coffre is not None and (exiger_provenance or declare_une_source):
         from tools.conduire_labo_par_tranches import verifier_plan_coffre
 
         if refus := verifier_plan_coffre(plan, verifier_coffre):
             raise ValueError(refus)
-    brut = plan.get("tranches") or plan.get("plan") or []
+    brut = _alias(plan, "tranches", "plan")
+    if not isinstance(brut, list) or not brut:
+        raise ValueError("PLAN_SANS_TRANCHES")
     tranches: list[tuple[int, int]] = []
-    for item in brut:
+    for rang, item in enumerate(brut, start=1):
         if isinstance(item, dict):
-            debut = item.get("debut_ms", item.get("depuis_ms"))
-            fin = item.get("fin_ms", item.get("jusqu_a_ms"))
-        elif isinstance(item, (list, tuple)) and len(item) >= 2:
-            debut, fin = item[0], item[1]
+            debut = _alias(item, "debut_ms", "depuis_ms")
+            fin = _alias(item, "fin_ms", "jusqu_a_ms")
+        elif isinstance(item, list) and len(item) == 2:
+            debut, fin = item
         else:
-            continue
-        if debut is None or fin is None:
-            continue
-        tranches.append((int(debut), int(fin)))
+            raise ValueError(f"TRANCHE_MAL_FORMEE:{rang}")
+        if type(debut) is not int or type(fin) is not int or debut < 0 or fin < debut:
+            raise ValueError(f"BORNES_TRANCHE_INVALIDES:{rang}")
+        if tranches and debut <= tranches[-1][1]:
+            raise ValueError(f"TRANCHES_DESORDONNEES_OU_CHEVAUCHANTES:{rang}")
+        tranches.append((debut, fin))
     return tranches
 
 
@@ -123,6 +181,17 @@ DEMANDE = "DEMANDE.json"
 RESULTATS = "RESULTATS_PHASE2.jsonl"
 
 
+def _jour_demande_valide(jour: Any) -> bool:
+    if not isinstance(jour, str):
+        return False
+    if not jour:
+        return True
+    try:
+        return date.fromisoformat(jour).isoformat() == jour
+    except ValueError:
+        return False
+
+
 def _demande_de(dossier: Path) -> str | None:
     """Le jour de debut demande pour ce rejeu ("" = fenetre complete) ; None si le dossier n'est pas un rejeu lisible."""
     fichier = dossier / DEMANDE
@@ -130,8 +199,10 @@ def _demande_de(dossier: Path) -> str | None:
         # D'avant le 1/12/2026 au soir : un rejeu de fenetre complete, reconnu a son plan.
         return "" if (dossier / "plan_tranches.json").exists() else None
     try:
-        return str(json.loads(fichier.read_text(encoding="utf-8")).get("depuis_utc") or "")
-    except (OSError, ValueError, AttributeError):
+        demande = _lire_json_strict(fichier)
+        jour = demande.get("depuis_utc") if isinstance(demande, dict) else None
+        return jour if _jour_demande_valide(jour) else None
+    except (OSError, ValueError):
         return None
 
 
@@ -142,14 +213,25 @@ def dossier_du_rejeu(root: Path, *, neuf: bool = False, depuis_utc: str = "", ma
     quels. Un corpus de replication (`depuis_utc`) ne reprend jamais un rejeu d'une autre fenetre : les deux
     experiences ne se melangent pas. La demande est ecrite a la creation, avant meme que le plan existe.
     """
+    if not _jour_demande_valide(depuis_utc):
+        raise ValueError("DEBUT_UTC_INVALIDE (attendu AAAA-MM-JJ)")
     base = Path(root) / "runtime"
     if not neuf and base.is_dir():
         candidats = [d for d in base.glob(PREFIXE_REJEU + "*")
-                     if d.is_dir() and not (d / RESULTATS).exists() and _demande_de(d) == depuis_utc]
+                     if not d.is_symlink() and d.is_dir()
+                     and not (d / RESULTATS).exists() and _demande_de(d) == depuis_utc]
         if candidats:
             return max(candidats, key=lambda d: d.stat().st_mtime)
-    dossier = base / (PREFIXE_REJEU + time.strftime("%Y%m%d_%H%M%S", time.localtime(maintenant)))
-    dossier.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True)
+    nom = PREFIXE_REJEU + time.strftime("%Y%m%d_%H%M%S", time.localtime(maintenant))
+    suffixe = 0
+    while True:
+        dossier = base / (f"{nom}_{suffixe:03d}" if suffixe else nom)
+        try:
+            dossier.mkdir()
+            break
+        except FileExistsError:
+            suffixe += 1
     (dossier / DEMANDE).write_text(json.dumps(
         {"depuis_utc": depuis_utc, "cree_a": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(maintenant))},
         ensure_ascii=False, indent=1), encoding="utf-8")
@@ -159,6 +241,35 @@ def dossier_du_rejeu(root: Path, *, neuf: bool = False, depuis_utc: str = "", ma
 def _nom_de_tranche(index: int, debut: int, fin: int) -> str:
     """Le nom du dossier d'une tranche : son rang dans le plan et ses deux bornes. UN plan, UN jeu de noms."""
     return f"t{index:03d}_{debut}_{fin}"
+
+
+def _tranche_prete(dossier: Path, debut: int, fin: int, *, sans_carnets: bool = False,
+                  verifier_octets: bool = True) -> bool:
+    try:
+        if (dossier / MARQUE_SANS_CARNETS).exists() != sans_carnets:
+            return False
+        m = json.loads((dossier / MANIFESTE).read_text(encoding="utf-8"))
+        if not isinstance(m, dict) or (
+            type(m.get("format_version")) is not int or m["format_version"] != FORMAT_VERSION
+            or m.get("identite") != dossier.name
+            or type(m.get("tranche_debut_ms")) is not int or m["tranche_debut_ms"] != debut
+            or type(m.get("tranche_fin_ms")) is not int or m["tranche_fin_ms"] != fin
+        ):
+            return False
+        for nom, champ in ((FICHIER_METAORDRES, "sha256_metaordres"),
+                           (FICHIER_CARNETS, "sha256_carnets")):
+            fichier = dossier / nom
+            taille_sha = m.get(champ)
+            if (not isinstance(taille_sha, str) or re.fullmatch(r"[0-9a-f]{64}", taille_sha) is None
+                    or not fichier.is_file()):
+                return False
+            if verifier_octets:
+                with fichier.open("rb") as flux:
+                    if hashlib.file_digest(flux, "sha256").hexdigest() != taille_sha:
+                        return False
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _garder_resultat(chemin: Path, ligne: dict[str, Any]) -> None:
@@ -171,9 +282,10 @@ def _garder_resultat(chemin: Path, ligne: dict[str, Any]) -> None:
 
 def _nombre(valeur: Any) -> float | None:
     try:
-        return float(valeur)
-    except (TypeError, ValueError):
+        nombre = float(valeur)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return nombre if math.isfinite(nombre) else None
 
 
 def _refus_source(nom: str, audit: dict[str, Any]) -> str | None:
@@ -193,8 +305,8 @@ def tranche_reprenable(dossier: Path, bornes: tuple[int, int], nom: str) -> bool
     except TranchePreparéeInvalide as erreur:
         print(f"   [A REPRENDRE] {erreur}", flush=True)
         try:
-            regle = (_lire_jsonl(dossier / MANIFESTE) or [{}])[0].get("regle_position_avant")
-        except (OSError, ValueError, AttributeError):
+            regle = _manifeste_de_tranche(dossier / MANIFESTE).get("regle_position_avant")
+        except (OSError, ValueError, AttributeError, TranchePreparéeInvalide):
             return False
         if regle != REGLE_POSITION_AVANT:     # « ne rien supprimer » : gardee a cote, jamais ecrasee
             print(f"   [REGLE ANTERIEURE] gardee dans {mettre_de_cote(dossier)} ; reconstruite", flush=True)
@@ -256,15 +368,6 @@ def phase_1(
             break
 
         print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
-        # LES FILLS VIENNENT DU COFFRE. Le pipeline lit `runtime/data/vault_fills_live.jsonl`, qui
-        # ne retient que la source `LIVE_WS` (demarree le 17/11 19:10) : 2 journees. Le coffre
-        # porte `fills_forward` -- 21,6 M de lignes sur 23 journees -- avec en plus `LIVE_POLL`,
-        # une collecte par interrogation active depuis le 13/11 et tout aussi causale. Mesure du
-        # 18/11/2026 : 30 minutes du coffre rendent 6 876 metaordres causaux, soit 3,6 fois ce que
-        # six journees du ruban local donnaient. Il ne manquait pas de donnees, mais un chemin.
-        # LA POSITION DU LEADER AVANT CHAQUE FILL, lue et non supposee. Sans elle, la distinction
-        # entre une ouverture et un renforcement est indecidable pour 99,6 % des fills -- et la
-        # politique gelee ne copie QUE les renforcements. C'etait la cause racine du refus unanime.
         positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
         if arret := _refus_source("positions", positions_audit):
             motif_arret = "SOURCE_COFFRE_INCOMPLETE"
@@ -273,17 +376,6 @@ def phase_1(
         if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
             print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
                   f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
-        # LA QUEUE DE DISTRIBUTION, QUI MANQUAIT (19/11/2026). La famille "position" ne couvre
-        # que 179 coins sur les 1 648 qui portent des fills : 6 194 061 fills etaient jetes
-        # faute de position connue, soit 44 % des lignes lues, et toujours les MEMES coins --
-        # un biais de selection, pas seulement un trou. "fills_backfill" porte start_position
-        # sur 81,3 % de ses lignes et comble cette queue.
-        #
-        # ETAT, JAMAIS SIGNAL : ces fills ne sont connus qu apres coup (chaque ligne porte
-        # "causal_forward_eligible: False"), donc ils ne deviennent JAMAIS des evenements
-        # a copier -- FAMILLES_DE_FILLS reste ("fills_forward",). Ils ne repondent qu a la
-        # question « que detenait le leader avant SON fill », dont la reponse ne depend pas du
-        # moment ou nous l avons apprise. La causalite reste imposee par position_avant.
         derivees, audit_derivees = positions_depuis_les_fills(
             workspace, debut_ms=debut, fin_ms=fin)
         if arret := _refus_source("positions derivees", audit_derivees):
@@ -347,11 +439,6 @@ def phase_1(
             ]
             print(f"        notionnel >= {min_notionnel:.0f} USD : {len(metaordres)} signal(aux) "
                   f"retenu(s) sur {avant}", flush=True)
-        # LES CARNETS VIENNENT DU COFFRE. `load_observed_books` lit `runtime/data/*.jsonl`, qui
-        # ne commence qu'au 17/11 18:35 ; le coffre porte `bbo` et `book_l2` depuis le 26/10.
-        # Branchee sur les rubans locaux, la phase 1 preparait du vide pour toute tranche
-        # anterieure -- en rendant honnetement « 0/0 », ce qui se lit comme « pas de carnets »
-        # alors que la cause etait « pas regarde au bon endroit ».
         instants: dict[str, list[int]] = {}
         for ordre in metaordres:
             instants.setdefault(str(ordre["coin"]), []).append(int(ordre["signal_ts_ms"]))
@@ -379,30 +466,22 @@ def phase_1(
                   f"{carnets_audit['carnets_gardes']} carnet(s) retenu(s) "
                   f"sur {carnets_audit['coins_avec_carnets']} coin(s)", flush=True)
 
-        manifeste = preparer_tranche(
-            metaordres=metaordres, carnets=carnets, sortie=dossier,
-            tranche=(debut, fin), identite=nom)
         if sans_carnets:
+            dossier.mkdir(parents=True, exist_ok=True)
             (dossier / MARQUE_SANS_CARNETS).write_text(json.dumps({
                 "schema": "hypersmart.tranche_sans_carnets.v1", "tranche": [debut, fin],
                 "pourquoi": "signaux seuls, pour les juges en avant ; aucun carnet L2 lu : le moteur refuse ce corpus",
                 "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n", encoding="utf-8")
-        else:
-            marque.unlink(missing_ok=True)
+        manifeste = preparer_tranche(
+            metaordres=metaordres, carnets=carnets, sortie=dossier,
+            tranche=(debut, fin), identite=nom)
+        if not sans_carnets:
+            (dossier / MARQUE_SANS_CARNETS).unlink(missing_ok=True)
         audit = manifeste["audit_carnets"]
-        # L'ALLEGEMENT REEL SE MESURE SUR LES LIGNES LUES AU COFFRE, pas sur `carnets_vus` :
-        # `carnets_utiles` ne voit que des carnets DEJA filtres en flux, donc elle en ecarte
-        # ~0 % et afficher ce taux laisserait croire que le tri ne sert a rien. Mesure du
-        # 18/11/2026 sur t001 : 1 820 054 lignes lues au coffre -> 23 046 retenues, soit 98,7 %
-        # ecartees. C'est ce chiffre-la qui dit si la phase 1 gagne quelque chose.
         lues = int(carnets_audit.get("lignes_lues") or 0)
         retenues = int(carnets_audit.get("carnets_gardes") or audit["carnets_gardes"])
         manifeste["audit_coffre"] = dict(carnets_audit)
         taux = f" ({1 - retenues / lues:.1%} ecartees)" if lues else ""
-        # DIRE POURQUOI ELLES SONT ECARTEES (20/11/2026). « 99,1 % ecartees » sans motif ne
-        # permet pas de distinguer une SELECTION saine -- un carnet ne sert que s il repond a
-        # une ancre de signal -- d une PERTE silencieuse. Le rejet le plus massif n etait meme
-        # pas compte. On affiche desormais les trois motifs, du plus gros au plus petit.
         motifs = " ; ".join(
             f"{libelle}={carnets_audit[cle]:,}".replace(",", " ")
             for cle, libelle in (
@@ -445,38 +524,24 @@ def phase_1(
     }
 
 
-#: Le notionnel minimum choisi selon la memoire, ecrit UNE fois dans le dossier du rejeu : en changer d'un lot a
-#: l'autre eparpillerait les essais entre plusieurs campagnes.
-CHOIX_DE_LA_TAILLE = "TAILLE_SELON_LA_MEMOIRE.json"
-
-
-def taille_selon_la_memoire(espace: Path, demande: str, *, planifier: Any, memoire_libre: Any) -> float | None:
-    """Le notionnel minimum du leader que la memoire impose (``None`` = aucun : tout le corpus tient). ``demande`` :
-    « auto » (une part de la memoire libre) ou un budget en Go. Deja choisi pour ce dossier : repris tel quel."""
-    from hl_observer.backtesting.copy_vault_labo_budget import budget_go, choisir_la_taille
-
-    fichier = Path(espace) / CHOIX_DE_LA_TAILLE
-    if fichier.is_file():
-        return json.loads(fichier.read_text(encoding="utf-8"))["min_notionnel_leader_usd"]
-    libre = float(memoire_libre())
-    budget = budget_go(libre) if str(demande).strip().lower() == "auto" else float(demande)
-    choix = choisir_la_taille(planifier, budget)
-    Path(espace).mkdir(parents=True, exist_ok=True)
-    with fichier.open("x", encoding="utf-8", newline="\n") as flux:
-        flux.write(json.dumps({"schema": "hypersmart.labo_deux_phases.taille_selon_la_memoire.v1",
-                               "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "demande": str(demande),
-                               "memoire_libre_go": round(libre, 2), **choix}, ensure_ascii=False, indent=1) + "\n")
-    return choix["min_notionnel_leader_usd"]
-
-
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
-    """Les points de la suite choisis par le cerveau du labo (``tools/labo_cerveau.py``), dans l'ordre. Fichier
-    absent ou illisible : liste vide, le lot se fait alors comme avant (la suite du moteur, point apres point)."""
-    try:
-        choix = json.loads(Path(fichier).read_text(encoding="utf-8"))["choix"]
-        return sorted({int(ligne["indice"]) for ligne in choix})
-    except (OSError, ValueError, TypeError, KeyError):
+    """Une demande explicite illisible ne devient pas un lot décidé par défaut."""
+    if fichier is None:
         return []
+    try:
+        plan = _lire_json_strict(fichier)
+    except OSError as exc:
+        raise ValueError("FICHIER_CHOIX_ILLISIBLE") from exc
+    choix = plan.get("choix") if isinstance(plan, dict) else None
+    if not isinstance(choix, list) or not choix:
+        raise ValueError("LISTE_CHOIX_INVALIDE_OU_VIDE")
+    indices: set[int] = set()
+    for ligne in choix:
+        indice = ligne.get("indice") if isinstance(ligne, dict) else None
+        if type(indice) is not int or indice < 1:
+            raise ValueError("INDICE_CHOISI_INVALIDE")
+        indices.add(indice)
+    return sorted(indices)
 
 
 def tirage_limite_aux_points_choisis(tirage_du_moteur: Any, indices: Any) -> Any:
@@ -494,14 +559,19 @@ def tirage_limite_aux_points_choisis(tirage_du_moteur: Any, indices: Any) -> Any
     return tirage
 
 
+class LotCerveauIncomplet(RuntimeError):
+    """Le labo doit s'arrêter plutôt que jouer un lot non attribuable."""
+
+
 def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]:
-    """Le lot compose par le cerveau du labo (``tools/labo_cerveau.py``, 2/12/2026) : il relit les essais passes,
-    allume l'IA locale le temps d'une question, et rend les points de la suite a essayer. Le cerveau est un service
-    rendu au moteur : s'il tombe, le lot se fait quand meme, par la suite du moteur, et la panne est dite."""
+    """Un moteur IA absent permet le repli, un registre incohérent interdit le lot."""
     try:
         import labo_cerveau
 
-        plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+        try:
+            plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+        except getattr(labo_cerveau, "LotNonMesurable", ()) as exc:
+            raise LotCerveauIncomplet(str(exc)) from exc
         indices = sorted({int(choix["indice"]) for choix in (plan or {}).get("choix") or []})
         if plan is None:
             print("[IA] Aucun lot guide disponible ; suite du moteur.", flush=True)
@@ -509,6 +579,8 @@ def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]
             etat = (plan.get("ia") or {}).get("etat") or "NON_DOCUMENTE"
             origine = "lot repris, aucun nouvel appel" if plan.get("repris") else "lot prepare"
             print(f"[IA] {origine} ; etat Ollama : {etat}.", flush=True)
+    except LotCerveauIncomplet:
+        raise
     except Exception as erreur:  # noqa: BLE001 - jamais une raison de ne pas chercher
         print(f"[cerveau] indisponible ({type(erreur).__name__}: {erreur}) : ce lot suit la suite du moteur, comme avant.",
               flush=True)
@@ -655,13 +727,34 @@ def main(argv: list[str] | None = None) -> int:
 def _conduire(args: argparse.Namespace) -> int:
     workspace = args.workspace.resolve()
     if args.dossier_du_rejeu is not None:
-        dossier = dossier_du_rejeu(workspace, neuf=args.neuf, depuis_utc=args.depuis_utc or "")
+        try:
+            dossier = dossier_du_rejeu(workspace, neuf=args.neuf, depuis_utc=args.depuis_utc or "")
+        except (OSError, ValueError) as exc:
+            print(f"[REFUS] Dossier de rejeu : {exc}")
+            return 2
         args.dossier_du_rejeu.parent.mkdir(parents=True, exist_ok=True)
         args.dossier_du_rejeu.write_text(str(dossier), encoding="utf-8")   # lu par le lanceur (`set /p`)
         print(dossier)
         return 0
     sortie = (args.sortie or workspace / "runtime/labo_phase1").resolve()
     plan = (args.plan or workspace / "runtime/reports/plan_tranches.json").resolve()
+
+    if args.phase in ("2", "tout") and args.max_trials <= 0:
+        print("[REFUS] --max-trials doit être strictement positif.")
+        return 2
+    if args.cerveau and args.indices_choisis is not None:
+        print("[REFUS] Choisir --cerveau ou --indices-choisis, pas les deux.")
+        return 2
+    try:
+        indices_explicites = (lire_les_indices_choisis(args.indices_choisis)
+                             if args.phase in ("2", "tout") else [])
+    except ValueError as exc:
+        print(f"[REFUS] Choix d'essais : {exc}")
+        return LAB_NON_MESURABLE if args.contrat_lanceur else 2
+
+    if args.max_tranches is not None and (args.phase != "1" or args.max_tranches <= 0):
+        print("[REFUS] --max-tranches doit être strictement positif et réservé à la préparation seule.")
+        return 2
 
     if args.phase in ("1", "tout"):
         if not plan.exists():
@@ -671,17 +764,11 @@ def _conduire(args: argparse.Namespace) -> int:
             return 2
         plan_canonique = (workspace / "runtime/reports/plan_tranches.json").resolve()
         try:
-            tranches = (
-                _tranches_du_plan(plan, verifier_coffre=workspace)
-                if plan == plan_canonique else _tranches_du_plan(plan)
-            )
+            tranches = _tranches_du_plan(
+                plan, verifier_coffre=workspace, exiger_provenance=plan == plan_canonique)
         except (OSError, ValueError, TypeError) as exc:
             print(f"[REFUS] Plan du labo non valide : {exc}")
             return LAB_NON_MESURABLE if getattr(args, "contrat_lanceur", False) else 2
-        # UN DOSSIER, UN SEUL PLAN (1/12/2026). La phase 2 fusionne TOUS les dossiers du corpus : si un plan plus
-        # recent decoupe autrement, ses tranches s'ajoutent aux anciennes et deux decoupages sont explores a la fois.
-        # Les noms se comparent au plan ENTIER, avant `--max-tranches` : un essai court ne rend pas etrangeres les
-        # tranches deja preparees plus loin.
         du_plan = {_nom_de_tranche(i, d, f) for i, (d, f) in enumerate(tranches, start=1)}
         etrangeres = (sorted(p.name for p in sortie.iterdir() if p.is_dir() and p.name not in du_plan)
                       if sortie.is_dir() else [])
@@ -730,22 +817,30 @@ def _conduire(args: argparse.Namespace) -> int:
             return _code_arret_preparation(motif, contrat_lanceur=getattr(args, "contrat_lanceur", False))
 
     if args.phase in ("2", "tout"):
-        if args.phase == "tout" or args.plan is not None or args.contrat_lanceur:
-            try:
-                attendu = _tranches_du_plan(plan)
-                if not attendu:
-                    raise ValueError("plan vide")
-                noms = {_nom_de_tranche(i, d, f): (d, f)
-                        for i, (d, f) in enumerate(attendu, start=1)}
-                presents = {p.name for p in sortie.iterdir() if p.is_dir()}
-                if set(noms) != presents:
-                    raise ValueError(f"tranches manquantes={sorted(set(noms) - presents)} ; "
-                                     f"tranches etrangeres={sorted(presents - set(noms))}")
-                for nom, fenetre in noms.items():
+        espace_plan = (args.espace.resolve() if args.espace else sortie.parent) / "plan_tranches.json"
+        plan_rejeu = (plan if args.plan is not None or args.phase == "tout"
+                      else espace_plan if espace_plan.is_file() else plan)
+        try:
+            if not plan_rejeu.is_file():
+                if (args.plan is not None or args.contrat_lanceur or args.phase == "tout"
+                        or not sortie.is_dir() or not any(p.is_dir() for p in sortie.iterdir())):
+                    raise ValueError(f"plan absent: {plan_rejeu}")
+                tranches = []  # exploration locale historique sans plan; son manifeste reste vérifié en phase 2
+            else:
+                canonique = (workspace / "runtime/reports/plan_tranches.json").resolve()
+                tranches = _tranches_du_plan(
+                    plan_rejeu, verifier_coffre=workspace if plan_rejeu == canonique else None)
+                attendues = {_nom_de_tranche(i, d, f): (d, f)
+                         for i, (d, f) in enumerate(tranches, 1)}
+                presentes = {p.name for p in sortie.iterdir() if p.is_dir()}
+                if set(attendues) != presentes:
+                    raise ValueError(f"absentes={sorted(set(attendues) - presentes)[:4]}; "
+                                     f"etrangeres={sorted(presentes - set(attendues))[:4]}")
+                for nom, fenetre in attendues.items():
                     verifier_tranche_preparee(sortie / nom, attendue=fenetre, identite=nom)
-            except (OSError, ValueError, TypeError, TranchePreparéeInvalide) as erreur:
-                print(f"[REFUS] CORPUS_INCOMPLET: {erreur}", flush=True)
-                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
+        except (OSError, ValueError, TypeError, TranchePreparéeInvalide) as erreur:
+            print(f"[REFUS] CORPUS_INCOMPLET: {erreur}", flush=True)
+            return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         sans_carnets = sorted(d.name for d in sortie.iterdir() if (d / MARQUE_SANS_CARNETS).exists()) if sortie.is_dir() else []
         if sans_carnets:
             # 4/12/2026 (n° 308) : sans carnets, aucun signal n'est executable ; explorer ce corpus rendrait « rien ne
@@ -753,8 +848,6 @@ def _conduire(args: argparse.Namespace) -> int:
             print(f"[REFUS] {sortie} porte {len(sans_carnets)} tranche(s) preparee(s) sans carnets (ex. {sans_carnets[0]}) :")
             print("        ce dossier sert aux juges en avant (signaux seuls), jamais au moteur.")
             return 2
-        # LE MANIFESTE DOIT DECRIRE LE CORPUS QU'ON EXPLORE (1/12/2026). Avec `--espace`, celui de CE corpus est ecrit
-        # dans le dossier du rejeu et le moteur y travaille : le manifeste de la racine, suivi par Git, n'est pas touche.
         espace = (args.espace or workspace).resolve()
         if args.budget_memoire and args.min_notionnel is None:
             if args.espace is None:
@@ -765,25 +858,37 @@ def _conduire(args: argparse.Namespace) -> int:
                 planifier_sur,
             )
 
-            args.min_notionnel = taille_selon_la_memoire(
-                espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
-                planifier=planifier_sur(sortie, max_leaders=args.max_leaders))
+            try:
+                args.min_notionnel = taille_selon_la_memoire(
+                    espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
+                    planifier=planifier_sur(sortie, max_leaders=args.max_leaders),
+                    corpus=sortie, max_leaders=args.max_leaders)
+            except BudgetLaboInsuffisant as exc:
+                print(f"[PAUSE MEMOIRE] {exc}", flush=True)
+                return _code_arret_preparation("RAM_INSUFFISANTE", contrat_lanceur=args.contrat_lanceur)
+            except BudgetLaboInvalide as exc:
+                print(f"[REFUS MEMOIRE] {exc}", flush=True)
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
             choix = json.loads((espace / CHOIX_DE_LA_TAILLE).read_text(encoding="utf-8"))
-            print(f"[MEMOIRE] {choix['memoire_libre_go']} Go libres, budget {choix['budget_go']:.1f} Go -> le labo travaille sur "
+            print(f"[MEMOIRE] choix vérifié, budget initial {choix['budget_go']:.3g} Go : "
                   + ("TOUS les ordres des leaders" if choix["min_notionnel_leader_usd"] is None
                      else f"les ordres de leaders d'au moins {choix['min_notionnel_leader_usd']:,.0f} USD")
-                  + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go"
-                  + ("" if choix["tient"] else " (au-dessus du budget : le plus petit corpus possible)"))
-        if args.espace is not None:
-            espace.mkdir(parents=True, exist_ok=True)
-            manifeste_de_provenance_locale(
-                workspace, corpus=sortie, sortie=espace / "SAFE_INPUT_MANIFEST.json",
-                max_leaders=args.max_leaders, min_notionnel_leader=args.min_notionnel)
+                  + f" : {choix['metaordres']} metaordres, {choix['carnets']} carnets, environ {choix['memoire_estimee_go']:.1f} Go")
         try:
-            manifeste = json.loads((espace / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            manifeste = {}
-        refus = ecart_avec_le_manifeste(manifeste, workspace, sortie) if isinstance(manifeste, dict) else "ILLISIBLE"
+            if args.espace is not None:
+                espace.mkdir(parents=True, exist_ok=True)
+                manifeste_de_provenance_locale(
+                    workspace, corpus=sortie, sortie=espace / "SAFE_INPUT_MANIFEST.json",
+                    max_leaders=args.max_leaders, min_notionnel_leader=args.min_notionnel)
+            try:
+                manifeste = json.loads((espace / "SAFE_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                manifeste = {}
+            refus = (ecart_avec_le_manifeste(manifeste, workspace, sortie)
+                     if isinstance(manifeste, dict) else "ILLISIBLE")
+        except (IdentiteRejeuInvalide, TranchePreparéeInvalide, OSError) as exc:
+            print(f"[REFUS] Provenance non mesurable : {exc}", flush=True)
+            return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         if refus:
             print(f"[REFUS] {refus}")
             print(f"        Le manifeste de {espace} ne decrit pas le corpus {sortie} : l'explorer rangerait ses")
@@ -805,11 +910,14 @@ def _conduire(args: argparse.Namespace) -> int:
         print(f"=== PHASE 2 : explorer le corpus fusionne ({sortie}) ===")
         # Sans --indices-choisis, l'appel est EXACTEMENT celui d'avant le 2/12 (aucune option en plus).
         if args.cerveau:
-            lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+            try:
+                lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+            except LotCerveauIncomplet as exc:
+                print(f"[REFUS] Lot du cerveau non mesurable : {exc}", flush=True)
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         else:
             print("[IA] Pilotage Ollama desactive pour cet essai.", flush=True)
-            lot_choisi = ({"indices_choisis": lire_les_indices_choisis(args.indices_choisis)}
-                          if args.indices_choisis is not None else {})
+            lot_choisi = {"indices_choisis": indices_explicites} if indices_explicites else {}
         resultat = phase_2(espace, sortie, max_trials=args.max_trials, continu=args.continu,
                            journal_des_essais=(workspace / "runtime" / "codex_research" / "copy_vault_continuous_lab"
                                                / str(digest) / "TRIALS.jsonl") if digest else None, **lot_choisi)
