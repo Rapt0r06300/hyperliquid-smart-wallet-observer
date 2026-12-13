@@ -279,3 +279,11 @@ def test_un_gzip_qui_a_change_depuis_l_index_n_est_jamais_retire(tmp_path: Path)
     assert Z._retirer_l_original(chemin, sha) is False and chemin.exists()
     chemin.write_bytes(gzip.compress(b'{"a":1}\n', mtime=0))
     assert Z._retirer_l_original(chemin, _sha(chemin)) is True and not chemin.exists()
+
+
+def test_le_vrai_depot_n_a_aucun_lecteur_pas_pret():
+    # 13/12/2026 : la conversion du coffre était bloquée depuis le 9/12 (REFUS_LECTEURS) sans qu'aucun test ne le dise ;
+    # 100,6 Go de fragments restaient en gzip. Toute ligne nouvelle qui lit en gzip ou cherche « .gz » dans un module du
+    # coffre doit passer par la porte commune, ou être justifiée « zstd-ok: » sur sa ligne.
+    racine = Path(__file__).resolve().parents[1]
+    assert [(t["fichier"], t["ligne"], t["motif"]) for t in Z.lecteurs_pas_prets(racine)] == []

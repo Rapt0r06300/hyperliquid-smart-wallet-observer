@@ -73,9 +73,23 @@ SHARDS_DIR = Path("runtime") / "data" / "bbo_shards"
 ARCHIVE_DIR = Path("runtime") / "data" / "bbo_shards_archive"   # historique PRÉSERVÉ (jamais supprimé, Flo 25/07)
 SHARD_OCTETS = 80 * 1024 * 1024
 MAX_SHARDS = 60                    # ~60 shards gz (~0,6-1 Go compresses, plusieurs jours) puis purge FIFO
-TICK_QUEUE_MAX = 100_000           # plafond d'événements; toute éviction dégrade la qualité
-TICK_QUEUE_MAX_BYTES = 256 * 1024 * 1024  # borne mémoire estimée, en plus du nombre d'événements
-TICK_QUEUE_BATCH_MAX_BYTES = 32 * 1024 * 1024
+# 13/12/2026 15:35 (Florent : « Il ne faut rien perdre !! ») : 8,8 % jetées pendant que le Certificateur écrit
+# ~8,5 Mo/s ; ~1 720 lignes/s à ~7,7 Kio estimés, 256 Mio / 100 000 ne tenaient que ~20 s de calage de l'écrivain.
+# Même parade que le collecteur natif (11/12, 0 jeté depuis) : ~60 s de réserve, mémoire toujours bornée.
+# [ANCIEN, conservé] TICK_QUEUE_MAX = 100_000 ; TICK_QUEUE_MAX_BYTES = 256 * 1024 * 1024
+TICK_QUEUE_MAX = 150_000           # plafond d'événements; toute éviction dégrade la qualité
+TICK_QUEUE_MAX_BYTES = 768 * 1024 * 1024  # borne mémoire estimée, en plus du nombre d'événements
+# 12/12/2026 : index de partition réécrit au plus toutes les 30 s (et à chaque fermeture de morceau) ; à 5 s,
+# les fils d'écriture restaient bloqués à ouvrir ces index (123 partitions, 42 Mo) et le BBO jetait ~1/3 de ses lignes.
+INTERVALLE_INDEX_PARTITION_S = 30.0
+# 13/12/2026 : un lot brut prend TOUTE la file. Chaque lot paie un fsync par partition touchée quelle que soit sa
+# taille ; plafonné à 5 000 lignes / 32 Mio estimés (~4 300 lignes), l'écrivain ne suivait plus sur disque lent
+# (minutes à 33-80 % jetées). Même correction que le collecteur natif le 11/12 ; mémoire bornée par la file.
+TICK_QUEUE_BATCH_MAX_ITEMS = TICK_QUEUE_MAX
+TICK_QUEUE_BATCH_MAX_BYTES = TICK_QUEUE_MAX_BYTES
+# sous ce reste, la vidange attend 0,25 s avant le lot suivant (même rythme qu'avant, pas plus de fsync)
+VIDANGE_SANS_ATTENTE_LIGNES = 5_000
+VIDANGE_SANS_ATTENTE_OCTETS = 32 * 1024 * 1024
 FEED_QUALITY_PUBLISH_INTERVAL_S = 1.0
 BBO_HEARTBEAT_PUBLISH_INTERVAL_S = 2.0
 
@@ -558,11 +572,18 @@ def mesurer_lead_lag(series: list[tuple[float, float, float]], *, lag_ms: float)
     return round(num / den, 4) if den > 0 else None
 
 
+def _lire_marqueur(defaut: str) -> str:
+    """Marqueur de session du lanceur (anti-orphelin) ; `defaut` s'il n'existe pas. Lu dans un fil depuis le
+    13/12/2026 : sur disque saturé, même cette petite lecture ne doit pas arrêter la boucle principale."""
+    return MARQUEUR.read_text(encoding="utf-8").strip() if MARQUEUR.exists() else defaut
+
+
 def sceller_shard(root: Path, *, seuil_octets: int = SHARD_OCTETS, max_shards: int = MAX_SHARDS) -> str | None:
     """SCELLE la tape vivante en shard IMMUABLE compresse (gzip) + retention FIFO bornee. Preserve
     l'historique pour le forward/OOS sans laisser le disque exploser. None si la tape est trop petite.
     Appelee UNIQUEMENT depuis la tache d'ecriture, juste apres un flush (aucune ecriture concurrente
-    du fichier entre le flush et le scellement : asyncio mono-thread, pas d'await entre les deux)."""
+    du fichier entre le flush et le scellement : cette tache est le seul ecrivain de la tape et attend la fin du
+    scellement -- lance dans un fil depuis le 13/12/2026 -- avant son prochain flush)."""
     import gzip
     import os
     src = root / TAPE
@@ -668,7 +689,7 @@ async def _boucle(
     # Preserve venue-native identifiers through subscriptions, joins and shard keys.
     coins, hl_subscriptions = _planifier_abonnements_hyperliquid(coins)
     mag = MagasinBBO()
-    lead_lag_runtime = LeadLagEventPaperRuntime(root)
+    lead_lag_runtime = LeadLagEventPaperRuntime(root, ecriture_en_fond=True)   # 13/12 : disque hors fil principal
     sym = {c: symbole_binance(c) for c in coins if symbole_binance(c)}
     coins_set = set(coins)   # LIQUIDATION_LIVE_COVERAGE : le HL bbo est écrit pour TOUS les coins (memes/HL-only
     hl_instrument_meta: dict[str, dict[str, Any]] = {}
@@ -691,12 +712,12 @@ async def _boucle(
     from hl_observer.collection import collecte_fiable as CF
     cache = CF.CacheDedup()
     atomic_bbo_cache = CF.CacheDedup()
-    # Data batches stay fsynced; refresh derived manifests at most every 5s,
+    # Data batches stay fsynced; refresh derived manifests at most every 30s (12/12/2026, was 5s),
     # or on first write / shard rotation, instead of every 250ms.
     dataset = PartitionedTickDatasetWriter(
         root / TICK_DATASET_DIR,
         flush_every=100_000,
-        manifest_interval_s=5.0,
+        manifest_interval_s=INTERVALLE_INDEX_PARTITION_S,
     )
     # Canonical event ledger is a disk audit trail only — replays and backtests
     # never read it back. It is disabled by default to avoid a multi-GB file;
@@ -797,7 +818,7 @@ async def _boucle(
 
     def take_raw_batch() -> list[TickEnvelope]:
         return raw_queue.pop_batch(
-            max_items=5_000,
+            max_items=TICK_QUEUE_BATCH_MAX_ITEMS,
             max_estimated_bytes=TICK_QUEUE_BATCH_MAX_BYTES,
         )
 
@@ -1570,6 +1591,44 @@ async def _boucle(
                 finally:
                     lead_lag_checkpoint_queue.task_done()
 
+    # 13/12/2026 : la file brute a SA tâche de vidange. Avant, elle n'était vidée qu'une fois par tour de
+    # ecrire_et_superviser, APRÈS les ajouts avec fsync (bbo_synchro, bandes, scellement) : un disque lent
+    # retenait la vidange, et la file (environ 18 s de réserve) débordait par rafales. Ici, les lots pleins
+    # s'enchaînent sans attendre ; sinon, un lot toutes les 0,25 s comme avant (pas plus de fsync). Seule cette
+    # tâche écrit dans `dataset` pendant la collecte ; à l'arrêt elle est attendue, jamais annulée en plein lot.
+    arret_vidange = asyncio.Event()
+
+    def canoniser_et_ajouter(durable_records: list[dict[str, Any]]) -> tuple[int, int]:
+        """Même calcul et même ordre qu'avant, mais appelé dans un fil (13/12/2026) : avec des lots qui prennent
+        toute la file, une empreinte par ligne sur la boucle principale l'aurait tenue plusieurs secondes."""
+        canonical_results = [canonicalize_tick_record(record) for record in durable_records]
+        canonical_events = [
+            result.event for result in canonical_results if result.event is not None
+        ]
+        rejetes = sum(1 for result in canonical_results if result.event is None)
+        return canonical_writer.append(canonical_events), rejetes
+
+    async def vider_la_file_brute():
+        while True:
+            if raw_queue:
+                batch = take_raw_batch()                       # toute la file : un seul tour de fsync
+                durable_records = await asyncio.to_thread(
+                    dataset.append_batch_records,
+                    batch,
+                )
+                stats["raw_records_written"] += len(durable_records)
+                ecrits, rejetes = await asyncio.to_thread(canoniser_et_ajouter, durable_records)
+                stats["canonical_events_rejected"] += rejetes
+                stats["canonical_events_written"] += ecrits
+            if arret_vidange.is_set():
+                if not raw_queue:
+                    return
+            elif (
+                len(raw_queue) < VIDANGE_SANS_ATTENTE_LIGNES
+                and raw_queue.estimated_bytes < VIDANGE_SANS_ATTENTE_OCTETS
+            ):
+                await asyncio.sleep(0.25)
+
     async def ecrire_et_superviser():
         while True:
             await asyncio.sleep(0.25)
@@ -1580,7 +1639,10 @@ async def _boucle(
             if snaps:
                 propres = CF.collecter_proprement(snaps, source="bbo_hl_bin",
                                                   champs_cle=("coin", "ts_ms"), cache=cache)
-                stats["ecrits"] += CF.append_jsonl(root / SORTIE, propres)
+                # 13/12/2026 : écritures (avec fsync) hors du fil principal ; une ouverture de fichier sur disque
+                # saturé y tenait toute la boucle (jusqu'à 20 s relevées). Même ordre : chaque écriture est attendue,
+                # et cette tâche est le seul écrivain de ces fichiers.
+                stats["ecrits"] += await asyncio.to_thread(CF.append_jsonl, root / SORTIE, propres)
                 certified = []
                 for row in propres:
                     event_id = str(row.get("event_id") or "")
@@ -1591,7 +1653,8 @@ async def _boucle(
                     ):
                         certified.append(row)
                 if certified:
-                    stats["certified_atomic_bbo_written"] += CF.append_jsonl(
+                    stats["certified_atomic_bbo_written"] += await asyncio.to_thread(
+                        CF.append_jsonl,
                         root / ATOMIC_BBO_TAPE,
                         certified,
                     )
@@ -1599,28 +1662,15 @@ async def _boucle(
                 tape_batch = list(tape)
                 tape.clear()
                 await asyncio.to_thread(CF.append_jsonl, root / TAPE, tape_batch)
-                if sceller_shard(root):                        # scelle un shard gz immuable si la tape est pleine
+                # scelle un shard gz immuable si la tape est pleine ; 80 Mio compressés HORS du fil principal. La
+                # tape n'est écrite que par cette tâche, qui attend la fin du scellement avant son prochain flush.
+                if await asyncio.to_thread(sceller_shard, root):
                     stats["shards_scelles"] += 1
-            if raw_queue:
-                batch = take_raw_batch()
-                durable_records = await asyncio.to_thread(
-                    dataset.append_batch_records,
-                    batch,
-                )
-                stats["raw_records_written"] += len(durable_records)
-                canonical_results = [
-                    canonicalize_tick_record(record) for record in durable_records
-                ]
-                canonical_events = [
-                    result.event for result in canonical_results if result.event is not None
-                ]
-                stats["canonical_events_rejected"] += sum(
-                    1 for result in canonical_results if result.event is None
-                )
-                stats["canonical_events_written"] += await asyncio.to_thread(
-                    canonical_writer.append,
-                    canonical_events,
-                )
+            if tache_vidange.done():
+                # 13/12/2026 : la vidange de la file brute ne s'arrête jamais seule pendant la collecte. Son
+                # erreur arrête le collecteur comme avant (son lanceur le relance) : jamais de file morte en silence.
+                tache_vidange.result()
+                raise RuntimeError("VIDANGE_DE_LA_FILE_BRUTE_ARRETEE")
             duree_s = (now_ns - stats["debut_mono_ns"]) / 1e9
             if _interval_due(
                 now_ns,
@@ -1725,7 +1775,10 @@ async def _boucle(
                     for snapshot in feed_snapshots.values()
                     if snapshot.get("last_exchange_ts_ms") is not None
                 ]
-                HB.battre(
+                # 13/12/2026 08:30 : relevé : 6 s d'affilée dans cette écriture (verrou + remplacement de fichier,
+                # disque saturé), pendant une rafale de pertes. Elle passe par un fil, comme les autres.
+                await asyncio.to_thread(
+                    HB.battre,
                     root,
                     "bbo-collector",
                     pid=os.getppid(),
@@ -1743,7 +1796,7 @@ async def _boucle(
                 heartbeat_canonique["dernier_ts_ns"] = now_ns
             if duration_s > 0 and duree_s >= float(duration_s):
                 return
-            marq = MARQUEUR.read_text(encoding="utf-8").strip() if MARQUEUR.exists() else marqueur0
+            marq = await asyncio.to_thread(_lire_marqueur, marqueur0)
             if marq != marqueur0:                              # anti-orphelin : la session a changé -> stop
                 return
 
@@ -1759,6 +1812,7 @@ async def _boucle(
     if sym:
         taches.append(asyncio.create_task(binance_depth()))
         taches.append(asyncio.create_task(binance_market_context()))
+    tache_vidange = asyncio.create_task(vider_la_file_brute())   # hors de `taches` : jamais annulée
     try:
         await ecrire_et_superviser()
     finally:
@@ -1793,6 +1847,13 @@ async def _boucle(
             stats["binance_funding_history_error"] = (
                 f"{type(exc).__name__}: {exc}"
             )[:500]
+        # la vidange finit son lot en cours et vide la file (règlements de funding compris), puis s'arrête ;
+        # la boucle ci-dessous ne reprend qu'ensuite : jamais deux écrivains dans `dataset`.
+        arret_vidange.set()
+        try:
+            await asyncio.shield(tache_vidange)
+        except Exception as exc:  # noqa: BLE001 - déjà remontée par ecrire_et_superviser ; on vide quand même
+            stats["raw_drain_error"] = f"{type(exc).__name__}: {exc}"[:500]
         while raw_queue:
             batch = take_raw_batch()
             durable_records = await asyncio.to_thread(
@@ -1813,6 +1874,9 @@ async def _boucle(
                 canonical_writer.append,
                 canonical_events,
             )
+        # 13/12/2026 : le lead-lag écrit en fond ; son fil (démon) écrit ce qui reste AVANT la fin du processus.
+        if not await asyncio.to_thread(lead_lag_runtime.fermer_ecritures):
+            print("[bbo] ecritures du lead-lag non terminees a l'arret (voir son statut)", flush=True)
         await asyncio.to_thread(dataset.rotate_all)
         collector_version = (
             str(os.getenv("ALINA_COLLECTOR_VERSION") or "").strip()

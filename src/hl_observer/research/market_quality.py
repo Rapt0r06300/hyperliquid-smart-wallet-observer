@@ -4,7 +4,7 @@ CHANGEMENTS SILENCIEUX d'API (schema). stdlib pure, 0 reseau, 0 ordre reel."""
 from __future__ import annotations
 
 import math
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 
 def classer_regime_options(*, iv_atm: float, skew_25d: float) -> dict:
@@ -194,6 +194,16 @@ def compare_copy_vault_liquidity_veto(
             "paper_read_only": True,
             "real_execution": False,
         }
+    train_episode_ids = {row["episode_id"] for row in train}
+    oos_episode_ids = {row["episode_id"] for row in oos}
+    if train_episode_ids & oos_episode_ids:
+        return {
+            "status": "UNMEASURABLE",
+            "reason": "TRAIN_OOS_EPISODE_OVERLAP",
+            "overlapping_episode_count": len(train_episode_ids & oos_episode_ids),
+            "paper_read_only": True,
+            "real_execution": False,
+        }
 
     def _metrics(rows: Sequence[Mapping]) -> dict:
         if not rows:
@@ -248,8 +258,10 @@ def market_quality_veto_receipt(
     )
     return {
         **result,
-        "verdict": "PROVEN" if result.get("status") == "COMPARABLE" else "UNMEASURABLE",
+        "verdict": "COMPARABLE" if result.get("status") == "COMPARABLE" else "UNMEASURABLE",
         "causal_veto_required": True,
+        "economic_edge_proven": False,
+        "promotion": "DISABLED_UNTIL_INDEPENDENT_ECONOMIC_VALIDATION",
         "paper_read_only": True,
         "real_execution": False,
     }

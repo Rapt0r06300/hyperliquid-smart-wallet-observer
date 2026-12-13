@@ -13,6 +13,62 @@
 
 <!-- PASSAGES : le plus récent en premier -->
 
+<!-- conclusion-labo:7a256a4c136ce0e3ee364acfb5b18bbc205500f6714b5e1b8108393f3cbb800f -->
+## Passage du 13/12/2026 à 18:12 — lot n° 1 du cerveau (corpus du 22/11 au 13/12, 0 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 16, hypothèse écrite d'avance 13, statistique 35).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −14,3 pb, meilleur du lot +12,1 pb. Avant ce lot : médiane non mesuré, meilleur non mesuré sur 0 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 1 sur 16 ; hypothèse écrite d'avance 1 sur 13 ; statistique 14 sur 35.
+- **Progrès** : le meilleur résultat par trade passe à +12,1 pb.
+- **Ce qui perd le moins pour l'instant** : aucun réglage ne fait de différence nette. Les écarts entre valeurs restent dans ce que le hasard produit ; il faut plus d'essais, ou il n'y a rien à trouver ici.
+- **L'IA locale** : pas de proposition pour ce lot (PAS_ENCORE_DE_LECONS) ; le lot s'est fait sans elle.
+- **Niveau de preuve** : TRAIN uniquement : le meilleur score mesuré est +12,1 pb ; c'est exploratoire uniquement. Les résultats OOS/forward ne sont pas fournis dans ce résumé. Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité.
+
+<!-- conclusion-labo:d604030b02f6af3d495738de356f98a60cfe41fc8f688552cab1b66dc7282f10 -->
+## Passage du 12/12/2026 à 13:24 — lot n° 4 du cerveau (corpus du 19/11 au 10/12, 192 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 24, hypothèse écrite d'avance 3, IA locale 1, statistique 36).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −12,4 pb, meilleur du lot −7,5 pb. Avant ce lot : médiane −13,6 pb, meilleur +17,7 pb sur 192 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 1 sur 24 ; hypothèse écrite d'avance 0 sur 3 ; IA locale 0 sur 1 ; statistique 15 sur 36.
+- **Progrès** : aucun depuis 3 lot(s) ; le meilleur résultat par trade reste +17,7 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 30 s à 1 min (−12,7 pb) plutôt que 30 min à 1 h (−18,4 pb) ; mise par trade (`core_notional_usd`) : 70 $ à 80 $ (−12,3 pb) plutôt que 50 $ à 60 $ (−15,1 pb).
+- **L'IA locale** (qwen3:14b) : 1 propositions essayées (toutes telles quelles), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 106 s. Son idée (ses mots, non vérifiés) : « Combinaison basée sur le meilleur essai avec horizon_ms=180000 et vault_daily_limit=2, en variant la mise par trade à 70.0 ».
+- **Niveau de preuve** : TRAIN uniquement : le meilleur score mesuré est +17,7 pb ; c'est exploratoire uniquement. Les résultats OOS/forward ne sont pas fournis dans ce résumé. Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité.
+
+<!-- conclusion-labo:2e5e4b4be9848560d7a4bb71bd6d4fa90be03355e7754296fb23f0d2c4fa96cf -->
+## Passage du 12/12/2026 à 12:46 — lot n° 3 du cerveau (corpus du 19/11 au 10/12, 128 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 20, hypothèse écrite d'avance 12, statistique 32).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −13,5 pb, meilleur du lot −7,2 pb. Avant ce lot : médiane −13,6 pb, meilleur +17,7 pb sur 128 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 2 sur 20 ; hypothèse écrite d'avance 1 sur 12 ; statistique 12 sur 32.
+- **Progrès** : aucun depuis 2 lot(s) ; le meilleur résultat par trade reste +17,7 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−12,9 pb) plutôt que 30 min à 1 h (−18,8 pb).
+- **L'IA locale** : pas de proposition pour ce lot (PAS_DE_PLACE) ; le lot s'est fait sans elle.
+- **Niveau de preuve** : TRAIN uniquement : le meilleur score mesuré est +17,7 pb ; c'est exploratoire uniquement. Les résultats OOS/forward ne sont pas fournis dans ce résumé. Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité.
+
+<!-- conclusion-labo:02a41116e288a97608d84e47980caf8d9cf05e857412c88c9cc3b8797b5c334e -->
+## Passage du 12/12/2026 à 11:57 — lot n° 2 du cerveau (corpus du 19/11 au 10/12, 64 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 17, hypothèse écrite d'avance 13, IA locale 8, statistique 26).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −13,4 pb, meilleur du lot −7,4 pb. Avant ce lot : médiane −14,5 pb, meilleur +17,7 pb sur 64 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 2 sur 17 ; hypothèse écrite d'avance 1 sur 13 ; IA locale 3 sur 8 ; statistique 8 sur 26.
+- **Progrès** : aucun depuis 1 lot(s) ; le meilleur résultat par trade reste +17,7 pb.
+- **Ce qui perd le moins pour l'instant** (écarts au-dessus du bruit) : durée de détention (`horizon_ms`) : 2 min à 3 min (−12,8 pb) plutôt que 30 min à 1 h (−17,7 pb).
+- **Ce qui ne produit rien** : durée de détention à 30 min à 1 h (50 % des 28 essais sans assez de trades).
+- **L'IA locale** (qwen3:14b) : 8 propositions essayées (toutes telles quelles), 0 refusées car hors du domaine, 0 écartées par le labo car contraires à ce qu'il a déjà mesuré, réponse en 98 s. Son idée (ses mots, non vérifiés) : « Explore les combinaisons proches des meilleurs essais avec des ajustements ciblés sur les paramètres de durée et de mise. ».
+- **Niveau de preuve** : TRAIN uniquement : le meilleur score mesuré est +17,7 pb ; c'est exploratoire uniquement. Les résultats OOS/forward ne sont pas fournis dans ce résumé. Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité.
+
+<!-- conclusion-labo:14e79493ac37bca6012f8741185542fea06386c8b6ca0405ffde1a05e1b9a705 -->
+## Passage du 12/12/2026 à 11:03 — lot n° 1 du cerveau (corpus du 19/11 au 10/12, 0 essais avant lui)
+
+- **Essais du lot** : 64 (hasard 21, hypothèse écrite d'avance 13, statistique 30).
+- **Ce que rapporte un trade après frais** (il faut dépasser 0) : médiane du lot −14,5 pb, meilleur du lot +17,7 pb. Avant ce lot : médiane non mesuré, meilleur non mesuré sur 0 essais.
+- **Qui a le mieux choisi** (essais dans le meilleur quart du lot) : hasard 2 sur 21 ; hypothèse écrite d'avance 1 sur 13 ; statistique 12 sur 30.
+- **Progrès** : le meilleur résultat par trade passe à +17,7 pb.
+- **Ce qui perd le moins pour l'instant** : aucun réglage ne fait de différence nette. Les écarts entre valeurs restent dans ce que le hasard produit ; il faut plus d'essais, ou il n'y a rien à trouver ici.
+- **L'IA locale** : pas de proposition pour ce lot (PAS_ENCORE_DE_LECONS) ; le lot s'est fait sans elle.
+- **Niveau de preuve** : TRAIN uniquement : le meilleur score mesuré est +17,7 pb ; c'est exploratoire uniquement. Les résultats OOS/forward ne sont pas fournis dans ce résumé. Ce résumé d’apprentissage ne constitue pas une preuve de rentabilité.
+
 ## Passage du 04/12/2026 à 14:18 — lot n° 6 du cerveau (corpus du 19/11 au 04/12, 320 essais avant lui)
 
 - **Essais du lot** : 64 (hasard 23, statistique 41).

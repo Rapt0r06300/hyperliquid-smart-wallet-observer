@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -29,6 +30,7 @@ sys.path.insert(0, str(RACINE / "src"))
 sys.path.insert(0, str(RACINE / "tools"))
 
 import heartbeat_collecteur as HB
+import natif_par_place as NPP
 
 from hl_observer.collection.bounded_tick_queue import BoundedTickEnvelopeQueue
 from hl_observer.collection.native_funding_history import (
@@ -45,9 +47,17 @@ from hl_observer.realtime.feed_quality import FeedEventKind
 HEARTBEAT = Path("runtime") / "data" / "native_venues_heartbeat.json"
 TICK_DATASET_DIR = Path("runtime") / "data" / "market_ticks"
 MARQUEUR = Path("runtime") / "data" / "lanceur_session_marqueur.txt"
-QUEUE_MAX = 100_000
-QUEUE_MAX_BYTES = 256 * 1024 * 1024
+# 11/12/2026 23:30 — mesuré : un lot paie ~4,3 s de fsync fixes (~1 200 partitions) + ~62 µs par tick ; à ~3 800
+# ticks/s la file garde ~21 000 ticks en régime établi (~38 000 quand les fsync ralentissent) et 256 Mo estimés
+# (~28 900 ticks) débordaient hors des vagues. 768 Mo estimés ≈ 86 000 ticks ≈ 410 à 650 Mo réels au pire.
+QUEUE_MAX = 150_000
+QUEUE_MAX_BYTES = 768 * 1024 * 1024
 QUEUE_BATCH_MAX_BYTES = 32 * 1024 * 1024
+# 11/12/2026 — chaque lot paie un fsync par partition touchée (~1 150 partitions, ~3 s), quelle que soit
+# sa taille : plafonné à 5 000 ticks (≈ 3 500 selon l'estimation d'octets), l'écrivain suivait 1 200 ticks/s
+# pour ~4 150 reçus/s (96 % jetés). Un lot prend toute la file ; la mémoire reste bornée par QUEUE_MAX(_BYTES).
+WRITE_BATCH_MAX_ITEMS = QUEUE_MAX
+WRITE_BATCH_MAX_BYTES = QUEUE_MAX_BYTES
 MANIFEST_FLUSH_RECORDS = 128
 STREAM_NAME = "native_venues_market_ticks"
 VENUES = ("bybit", "okx", "gate", "bitget")
@@ -55,11 +65,30 @@ DEFAULT_UNIVERSE_REFRESH_S = 900.0
 HEARTBEAT_WRITE_INTERVAL_S = 5.0
 
 
-def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
+def _atomic_json(path: Path, payload: Mapping[str, Any], *, tentatives: int = 8) -> bool:
+    """Replace the heartbeat; True when written, False when Windows kept refusing.
+
+    12/12/2026 00:38: a reader held the heartbeat open while it was replaced; on
+    Windows ``os.replace`` then raises PermissionError (WinError 5). The error
+    left the control loop and sent the collector into its shutdown path: no more
+    collection. A missed heartbeat is retried on the next loop turn; it must
+    never stop the collector. The retries wait 0.28 s at most.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(dict(payload), ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        for tentative in range(max(1, int(tentatives))):
+            try:
+                os.replace(tmp, path)
+                return True
+            except PermissionError:
+                if tentative + 1 < tentatives:
+                    time.sleep(0.01 * (tentative + 1))
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 def _prepare_queue_envelope(envelope: TickEnvelope) -> TickEnvelope:
@@ -187,11 +216,21 @@ class RecordingNativeVenueCoordinator(NativeVenueCoordinator):
         *args: Any,
         on_snapshot: Callable[[TickEnvelope], None],
         clock_domain_id: str,
+        venues_metadonnees: tuple[str, ...] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._on_snapshot = on_snapshot
         self._clock_domain_id = str(clock_domain_id)
+        # 12/12/2026 : un processus par place (tools/natif_par_place.py). La découverte interroge les 4 places (le
+        # classement des symboles en dépend) ; seules les métadonnées de SA place sont écrites, les autres le sont
+        # par leur propre processus (sinon 4 copies). ``None`` = un seul processus : comportement inchangé.
+        self._venues_metadonnees = None if venues_metadonnees is None else tuple(venues_metadonnees)
+
+    def _record_discovery_metadata(self, venue: str, client: Any, discovered_rows: Any) -> None:
+        if self._venues_metadonnees is not None and venue not in self._venues_metadonnees:
+            return
+        super()._record_discovery_metadata(venue, client, discovered_rows)
 
     def _record(
         self,
@@ -225,6 +264,24 @@ class RecordingNativeVenueCoordinator(NativeVenueCoordinator):
         return self._record(super().ingest_bitget(payload, **kwargs), payload)
 
 
+def construire_paquet(root: Path, *, collection_queue_drops: int, collection_run_id: str) -> Any:
+    """Paquet dataset v2 de fin de session (un seul par session, même si chaque place a son processus)."""
+    collector_version = (
+        str(os.getenv("ALINA_COLLECTOR_VERSION") or "").strip()
+        or str(os.getenv("GITHUB_SHA") or "").strip()
+        or "unversioned"
+    )
+    return build_bundle(
+        root / TICK_DATASET_DIR,
+        root / "runtime" / "data" / "dataset_v2_bundle" / "native_venues",
+        collector_version=collector_version,
+        collection_queue_drops=collection_queue_drops,
+        collection_run_id=collection_run_id,
+        compact_target_bytes=64 * 1024 * 1024,
+        replay_admission_only=True,
+    )
+
+
 async def _run(
     root: Path,
     *,
@@ -236,10 +293,15 @@ async def _run(
     symbol_shard_count: int = 1,
     symbol_shard_index: int = 0,
     rotate_bytes: int = 512 * 1024 * 1024,
+    heartbeat_path: Path = HEARTBEAT,
+    enfant: bool = False,
 ) -> int:
+    # 12/12/2026 : ``enfant`` = une seule place pilotée par tools/natif_par_place.py. Il écrit son pouls à part
+    # (``heartbeat_path``) ; le pilote seul bat le battement officiel et construit le paquet de fin. Sa file est
+    # bornée à la moitié (4 enfants : ~1,5 Go estimés au pire au lieu de 0,77 Go, pour ~4 fois le débit d'écriture).
     queue = BoundedTickEnvelopeQueue(
         max_items=QUEUE_MAX,
-        max_estimated_bytes=QUEUE_MAX_BYTES,
+        max_estimated_bytes=QUEUE_MAX_BYTES // 2 if enfant else QUEUE_MAX_BYTES,
     )
     dropped = 0
     dropped_by_venue: dict[str, int] = {}
@@ -347,9 +409,12 @@ async def _run(
         symbol_shard_count=symbol_shard_count,
         symbol_shard_index=symbol_shard_index,
         ccxt_snapshot_path=root / "data" / "ccxt_universe.json",
+        venues_metadonnees=enabled_venues if enfant else None,
     )
 
     def enqueue_bybit_instrument_metadata() -> int:
+        if enfant and "bybit" not in enabled_venues:
+            return 0                # écrites par le processus de Bybit (sinon une copie par place)
         rows = getattr(coordinator.bybit_client, "last_instrument_metadata", ())
         active = set(coordinator.symbols_for("bybit"))
         if not rows or not active:
@@ -501,8 +566,8 @@ async def _run(
                 last_dataset_stats = writer.stats(include_partitions=False)
             if write_batch_task is None and queue:
                 batch = queue.pop_batch(
-                    max_items=5_000,
-                    max_estimated_bytes=QUEUE_BATCH_MAX_BYTES,
+                    max_items=WRITE_BATCH_MAX_ITEMS,
+                    max_estimated_bytes=WRITE_BATCH_MAX_BYTES,
                 )
                 write_batch_records = len(batch)
                 write_batch_started_ns = time.monotonic_ns()
@@ -521,7 +586,7 @@ async def _run(
 
             now_ms = int(now * 1000)
             now_mono_ns = time.monotonic_ns()
-            if now_mono_ns - canonical_last_beat_ns >= 2_000_000_000:
+            if not enfant and now_mono_ns - canonical_last_beat_ns >= 2_000_000_000:
                 required_ready = all(
                     counts.get(venue, 0) > 0 and last_event_ms.get(venue, 0) > 0
                     for venue in required
@@ -556,8 +621,8 @@ async def _run(
             )
             if heartbeat_due:
                 health = coordinator.health(now_ms=now_ms)
-                _atomic_json(
-                    root / HEARTBEAT,
+                ecrit = _atomic_json(
+                    root / heartbeat_path,
                     {
                         "schema_version": "alina.native_venues_heartbeat.v1",
                         "pid": os.getpid(),
@@ -622,7 +687,9 @@ async def _run(
                         "real_execution": False,
                     },
                 )
-                heartbeat_last_write_ns = now_mono_ns
+                if ecrit:
+                    # A refused heartbeat is retried on the next turn.
+                    heartbeat_last_write_ns = now_mono_ns
             if stop_reason:
                 break
     finally:
@@ -664,25 +731,17 @@ async def _run(
                 funding_history_errors["okx"] = f"{type(exc).__name__}: {exc}"[:500]
         while queue:
             batch = queue.pop_batch(
-                max_items=5_000,
-                max_estimated_bytes=QUEUE_BATCH_MAX_BYTES,
+                max_items=WRITE_BATCH_MAX_ITEMS,
+                max_estimated_bytes=WRITE_BATCH_MAX_BYTES,
             )
             written += writer.append_batch(batch)
         await asyncio.to_thread(writer.rotate_all)
-        collector_version = (
-            str(os.getenv("ALINA_COLLECTOR_VERSION") or "").strip()
-            or str(os.getenv("GITHUB_SHA") or "").strip()
-            or "unversioned"
-        )
-        bundle = await asyncio.to_thread(
-            build_bundle,
-            root / TICK_DATASET_DIR,
-            root / "runtime" / "data" / "dataset_v2_bundle" / "native_venues",
-            collector_version=collector_version,
+        # un enfant laisse le paquet à son pilote : construit UNE fois, quand toutes les places ont fini
+        bundle = None if enfant else await asyncio.to_thread(
+            construire_paquet,
+            root,
             collection_queue_drops=dropped,
             collection_run_id=collection_run_id,
-            compact_target_bytes=64 * 1024 * 1024,
-            replay_admission_only=True,
         )
         final_health = coordinator.health(now_ms=int(time.time() * 1000))
         final = {
@@ -741,7 +800,7 @@ async def _run(
             "read_only": True,
             "real_execution": False,
         }
-        _atomic_json(root / HEARTBEAT, final)
+        _atomic_json(root / heartbeat_path, final)
     return 0
 
 
@@ -787,8 +846,47 @@ def main(argv: list[str] | None = None) -> int:
         default=0.0,
         help="0 = persistant; valeur >0 = session bornee utile aux smoke-tests.",
     )
+    parser.add_argument(
+        "--enfant",
+        action="store_true",
+        help="Usage interne (tools/natif_par_place.py) : une place, pouls à part, sans battement ni paquet.",
+    )
+    parser.add_argument(
+        "--heartbeat",
+        default=str(HEARTBEAT),
+        help="Pouls écrit par ce processus (relatif à --root).",
+    )
     args = parser.parse_args(argv)
+    enabled_venues = tuple(
+        venue
+        for venue in VENUES
+        if venue in {
+            token.strip().lower()
+            for token in str(args.venues).split(",")
+            if token.strip()
+        }
+    )
     try:
+        # 12/12/2026 : plusieurs places = un processus par place (le verrou global de Python saturait UN cœur et
+        # 27 % des ticks étaient jetés). ALINA_NATIF_UN_SEUL_PROCESSUS=1 garde l'ancien fonctionnement.
+        un_seul = str(os.getenv("ALINA_NATIF_UN_SEUL_PROCESSUS") or "").strip().lower() in {"1", "true", "oui"}
+        if not args.enfant and len(enabled_venues) > 1 and not un_seul:
+            return NPP.piloter(
+                racine=Path(args.root).resolve(),
+                places=enabled_venues,
+                options=[
+                    "--max-symbols", str(args.max_symbols),
+                    "--symbol-shard-count", str(args.symbol_shard_count),
+                    "--symbol-shard-index", str(args.symbol_shard_index),
+                    "--stale-after-ms", str(args.stale_after_ms),
+                    "--rotate-mb", str(args.rotate_mb),
+                    "--universe-refresh-s", str(args.universe_refresh_s),
+                    "--duration-s", str(args.duration_s),
+                ],
+                natif=sys.modules[__name__],
+                duree_s=max(0.0, float(args.duration_s)),
+                stale_after_ms=max(250, int(args.stale_after_ms)),
+            )
         return asyncio.run(
             _run(
                 Path(args.root).resolve(),
@@ -796,18 +894,12 @@ def main(argv: list[str] | None = None) -> int:
                 stale_after_ms=max(250, int(args.stale_after_ms)),
                 duration_s=max(0.0, float(args.duration_s)),
                 universe_refresh_s=max(0.0, float(args.universe_refresh_s)),
-                enabled_venues=tuple(
-                    venue
-                    for venue in VENUES
-                    if venue in {
-                        token.strip().lower()
-                        for token in str(args.venues).split(",")
-                        if token.strip()
-                    }
-                ),
+                enabled_venues=enabled_venues,
                 symbol_shard_count=max(1, int(args.symbol_shard_count)),
                 symbol_shard_index=int(args.symbol_shard_index),
                 rotate_bytes=max(8, min(int(args.rotate_mb), 1536)) * 1024 * 1024,
+                heartbeat_path=Path(args.heartbeat),
+                enfant=bool(args.enfant),
             )
         )
     except KeyboardInterrupt:

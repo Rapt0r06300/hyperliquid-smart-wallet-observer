@@ -7,7 +7,7 @@ que MESURER la règle gelée (jamais de re-sélection sur l'OOS). Pur, 0 réseau
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 # HORIZON_FIXE/SL/TP/TIME_STOP/SIGNAL_OPPOSE + CONVERGENCE (retour au fair) + DETERIORATION_MICRO (santé micro).
@@ -218,11 +218,14 @@ def blind_exit_ablation_receipt(
     )
     return {
         **result,
-        "verdict": "PROVEN" if result.get("status") == "COMPARABLE" else "UNMEASURABLE",
+        "verdict": "COMPARABLE" if result.get("status") == "COMPARABLE" else "UNMEASURABLE",
         "same_costs": True,
         "same_risk_penalty": True,
         "paper_read_only": True,
         "real_execution": False,
+        "comparison_scope": "PATH_LEVEL_ABLATION_ONLY",
+        "economic_edge_proven": False,
+        "promotable": False,
     }
 
 

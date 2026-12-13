@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from hl_observer.datasets.flux_compresse import cle_d_origine, ouvrir_lecture
+from hl_observer.datasets.index_local import shards_de_l_index
 
 ROOT = Path(__file__).resolve().parents[1]
 #: 4/12/2026 : DANS LE COFFRE, déposé par le Certificateur seul (étape 3ter, ``tools/coffre_derives.py``) — demande de
@@ -245,19 +246,21 @@ def est_externe(shard: dict) -> bool:
     return "externe" in nom or "ironflow" in nom
 
 
+#: 12/12/2026 : seule la liste « shards » de LOCAL_INDEX.json (2,7 Go, dont 37 Mo de shards) est lue : voir
+#: ``hl_observer.datasets.index_local`` (les 9 producteurs de l'étape 3ter le relisaient chacun en entier).
 def _shards(root: Path, famille: str, *, externes: bool = False) -> list[dict]:
     """Shards d'une famille : ceux ENREGISTRES par Alina (defaut) ou, sur demande explicite, les seuls externes.
     Les deux ne sont jamais melanges (defaut du 29/11 : 21 shards externes de transactions et 7 d'etats etaient lus
     comme s'ils etaient les notres)."""
-    index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    return sorted((s for s in index.get("shards", []) if s.get("famille") == famille and est_externe(s) == externes),
+    shards = shards_de_l_index(root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json")
+    return sorted((s for s in shards if s.get("famille") == famille and est_externe(s) == externes),
                   key=lambda s: s["shard"])
 
 
 def ranger_les_externes(root: Path) -> dict:
     """Deplace (sans rien effacer) vers ``<dossier>_externe`` les fichiers du magasin issus de shards externes."""
-    index = json.loads((root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    externes = {cle_d_origine(s) for s in index.get("shards", []) if est_externe(s)}
+    externes = {cle_d_origine(s) for s in shards_de_l_index(root / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json")
+                if est_externe(s)}
     bilan: dict = {}
     base = root / MAGASIN
     for dossier in sorted(d for d in base.iterdir() if d.is_dir() and not d.name.endswith("_externe")) if base.is_dir() else []:

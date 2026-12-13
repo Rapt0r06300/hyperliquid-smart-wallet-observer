@@ -470,6 +470,56 @@ class _Deversoir:
         return pd.DataFrame({nom: pd.Series(dtype=t) for nom, t in types.items()})
 
 
+class _SybilHistory:
+    """Compresse les signatures distinctes connues avant le gel en tableaux uint64 par vault."""
+
+    def __init__(self) -> None:
+        self._coin_ids: dict[str, int] = {}
+        self._coins: list[str] = []
+        self._parts: dict[str, list[np.ndarray]] = {}
+
+    def ajouter(self, fills: pd.DataFrame) -> None:
+        if fills.empty:
+            return
+        coins = fills["coin"].astype(str)
+        for coin in pd.unique(coins):
+            if str(coin) not in self._coin_ids:
+                self._coin_ids[str(coin)] = len(self._coin_ids)
+                self._coins.append(str(coin))
+        coin_ids = coins.map(self._coin_ids).to_numpy(dtype=np.uint64)
+        minutes = (fills["time"].to_numpy(dtype=np.int64) // 60_000).astype(np.uint64)
+        if len(self._coin_ids) >= 1 << 32 or (minutes >= 1 << 31).any():
+            raise ValueError("sybil signature exceeds its versioned uint64 encoding")
+        sides = (fills["signe"].to_numpy(dtype=np.int8) > 0).astype(np.uint64)
+        keys = (coin_ids << np.uint64(32)) | (minutes << np.uint64(1)) | sides
+        for vault, indices in fills.groupby("vault", sort=False).indices.items():
+            unique = np.unique(keys[indices])
+            if unique.size:
+                self._parts.setdefault(str(vault), []).append(unique)
+
+    def dataframe(self, *, freeze_ts_ms: int) -> tuple[pd.DataFrame, dict[str, int]]:
+        frames: list[pd.DataFrame] = []
+        counts: dict[str, int] = {}
+        for vault in sorted(self._parts):
+            signatures = np.unique(np.concatenate(self._parts[vault]))
+            counts[vault] = int(signatures.size)
+            coin_ids = (signatures >> np.uint64(32)).astype(np.int64)
+            minutes = ((signatures & np.uint64(0xFFFFFFFF)) >> np.uint64(1)).astype(np.int64)
+            sides = np.where((signatures & np.uint64(1)) != 0, 1, -1).astype(np.int8)
+            frames.append(pd.DataFrame({
+                "vault": vault,
+                "coin": np.asarray(self._coins, dtype=object)[coin_ids],
+                "time": minutes * 60_000,
+                "obs": np.full(len(signatures), freeze_ts_ms, dtype=np.int64),
+                "signe": sides,
+                "post": np.ones(len(signatures), dtype=bool),
+            }))
+        self._parts.clear()
+        frame = (pd.concat(frames, ignore_index=True) if frames else
+                 pd.DataFrame(columns=["vault", "coin", "time", "obs", "signe", "post"]))
+        return frame, counts
+
+
 def evenements_par_vault(lots_observes, lots_reconstruits, *, debut_ms: int, fin_ms: int, lag_ms: int,
                          travail: Path, seuil_lignes: int = 2_000_000,
                          config_copie: cop.CopiabilityConfig | None = None,
@@ -498,6 +548,7 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
     # 0. chaque lot lu une fois : textes partagés, fenêtre des prix, rangé par vault sur le disque
     reserve: dict[str, str] = {}
     deversoir = _Deversoir(travail / "lots", seuil_lignes)
+    historique_sybil = _SybilHistory()
     types: dict[str, Any] | None = None
     for famille, lots in (("observes", lots_observes), ("reconstruits", lots_reconstruits)):
         for frame in lots:
@@ -508,6 +559,12 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
                 elif list(frame.dtypes.items()) != list(types.items()):
                     raise ValueError("types de colonnes différents entre lots de fills : calcul par vault refusé "
                                      "(le calcul en bloc les aurait convertis ; résultat non garanti identique)")
+            if famille == "observes" and len(frame):
+                avant_gel = (frame["time"] < debut_ms) & (frame["obs"] <= debut_ms)
+                if bool(avant_gel.any()):
+                    historique, _ = cop.prepare_fills(frame.loc[avant_gel], config_copie)
+                    retard = historique["obs"].to_numpy(dtype=np.int64) - historique["time"].to_numpy(dtype=np.int64)
+                    historique_sybil.ajouter(historique.loc[retard <= evenements.MAX_DELAI_OBSERVATION_DIRECTE_MS])
             dans = (frame["time"] >= debut_ms) & (frame["time"] <= fin_ms)
             deversoir.ajouter(famille, filtrer_observations_entre_bornes(frame, dans))
             del frame
@@ -519,7 +576,6 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
     rejets: dict[str, int] = {}
     fichiers: dict[str, Path] = {}
     coins_gardes: dict[str, list[str]] = {}
-    signatures: list[pd.DataFrame] = []
     n_fills = observes_en_direct = 0
     dernier = time.time()
     for k, vault in enumerate(vaults, 1):
@@ -548,24 +604,34 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
         crossed, ouverture = reunis["crossed"].to_numpy(), reunis["is_open"].to_numpy().astype(bool)
         garde = ((crossed == 1.0) & ouverture) | ((crossed == 0.0) & ouverture) | ((crossed == 1.0) & ~ouverture)
         coins_gardes[vault] = [str(c) for c in pd.unique(reunis["coin"].to_numpy()[garde])]
-        # jumeaux : detect_sybil_clusters ne lit que (vault, coin, minute, sens) -> un triplet distinct suffit
-        triplets = pd.DataFrame({"coin": reunis["coin"].to_numpy(),
-                                 "minute": reunis["time"].to_numpy() // 60_000,
-                                 "achat": reunis["signe"].to_numpy() > 0}).drop_duplicates()
-        signatures.append(pd.DataFrame({"vault": vault, "coin": triplets["coin"].to_numpy(),
-                                        "time": triplets["minute"].to_numpy() * 60_000,
-                                        "signe": np.where(triplets["achat"].to_numpy(), 1, -1)}))
         fichiers[vault] = travail / "reunis" / f"{len(fichiers):06d}.pkl"
         fichiers[vault].parent.mkdir(parents=True, exist_ok=True)
         reunis.to_pickle(fichiers[vault])
         del reunis
 
-    # 2. jumeaux sur les triplets (mêmes signatures que sur les fills : mêmes coins, minutes et sens)
-    tous = (pd.concat(signatures, ignore_index=True) if signatures
-            else pd.DataFrame(columns=["vault", "coin", "time", "signe"]))
-    print(f"[ouvertures] jumeaux : {len(tous):,} triplets (coin, minute, sens) de {len(fichiers)} vaults", flush=True)
-    unites = cop.detect_sybil_clusters(tous, config_copie)
-    del tous, signatures
+    # 2. Identités gelées au début de l'évaluation : uniquement fills observés directement et reçus avant le gel.
+    historique, comptes_historique = historique_sybil.dataframe(freeze_ts_ms=debut_ms)
+    unites = cop.detect_sybil_clusters_as_of(historique, freeze_ts_ms=debut_ms, config=config_copie)
+    signatures_historique = sum(comptes_historique.values())
+    map_sha256 = hashlib.sha256(
+        json.dumps(sorted(unites.items()), separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    leader_grouping = {
+        "schema": "copy_vault_sybil_freeze.v1",
+        "freeze_ts_ms": int(debut_ms),
+        "source": "fills observés directs, événement et réception strictement antérieurs au gel",
+        "baseline_vaults": len(comptes_historique),
+        "baseline_unique_signatures": signatures_historique,
+        "baseline_vaults_at_sybil_min_events": sum(
+            count >= config_copie.sybil_min_events for count in comptes_historique.values()
+        ),
+        "evaluation_vaults": len(fichiers),
+        "evaluation_vaults_without_baseline": len(set(fichiers) - set(unites)),
+        "merged_units": len(set(unites.values())),
+        "unit_map_sha256": map_sha256,
+    }
+    print(f"[ouvertures] identités gelées : {len(unites)} vaults · {signatures_historique:,} signatures directes "
+          f"antérieures au gel · {leader_grouping['evaluation_vaults_without_baseline']} sans historique", flush=True)
 
     # 3. ordre du calcul en bloc : unités et coins numérotés à leur première ligne gardée (vaults triés)
     rang_unite: dict[str, int] = {}
@@ -603,7 +669,8 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
                             decisions["signe"].to_numpy(), decisions["coin"].map(rang_coin).to_numpy(),
                             decisions["unit"].map(rang_unite).to_numpy()))
         decisions = decisions.take(ordre).reset_index(drop=True)
-    return {"evenements": decisions, "unites": unites, "fills": int(n_fills), "leaders": len(fichiers),
+    return {"evenements": decisions, "unites": unites, "leader_grouping": leader_grouping,
+            "fills": int(n_fills), "leaders": len(fichiers),
             "observes_en_direct": int(observes_en_direct), "rejets": rejets}
 
 
@@ -1843,7 +1910,9 @@ def run_ouvertures(root: Path, *, lag_s: float, workers: int, write: bool = True
     if not panels:
         return {"status": "UNMEASURABLE", "reason": "aucune bougie au coffre ni en fichier : lancez le collecteur "
                                                     "backfill-candles-vaults puis le Certificateur", "identity": identity}
-    debut_prix = min(int(panel.ts[0]) for panel, _ in panels.values())
+    # La première série (5m lorsqu'elle existe) fixe le gel des identités; les prix plus anciens
+    # d'une autre série ne peuvent pas déplacer rétrospectivement le début de l'évaluation.
+    debut_prix = int(next(iter(panels.values()))[0].ts[0])
     fin_prix = max(int(panel.ts[-1]) for panel, _ in panels.values())
     rejects: dict[str, int] = {}
     # 10/12/2026 : calcul VAULT PAR VAULT (66 M de fills ne tiennent plus en un bloc), résultat identique au calcul
@@ -1861,6 +1930,7 @@ def run_ouvertures(root: Path, *, lag_s: float, workers: int, write: bool = True
         reconstruits.close()
     for reason, count in calcul["rejets"].items():
         rejects[reason] = rejects.get(reason, 0) + count
+    identity["leader_grouping"] = calcul["leader_grouping"]
     half_spreads = load_half_spreads(spread_shards(shards), cache_dir=root / CACHE_DIR,
                                      workers=plafond_ouvriers(workers))
     print(f"[ouvertures] {calcul['fills']:,} fills · {calcul['leaders']} leaders · "
@@ -1869,6 +1939,7 @@ def run_ouvertures(root: Path, *, lag_s: float, workers: int, write: bool = True
     report = _jsonable(evenements.etudier_evenements(calcul["evenements"], calcul["fills"], panels, half_spreads,
                                                       config))
     report["inputs"]["leaders"] = calcul["leaders"]
+    report["inputs"]["leader_grouping"] = calcul["leader_grouping"]
     report["inputs"]["assumed_observation_lag_ms_reconstruits"] = lag_ms
     report["inputs"]["heures_de_prix"] = {nom: panel.market_hours() for nom, (panel, _) in panels.items()}
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-ouvertures"
@@ -2032,17 +2103,22 @@ def render_ouvertures_report(report: dict[str, Any], identity: dict[str, Any]) -
         return "" if not intervalle else f"[{num(intervalle[0])} ; {num(intervalle[1])}]"
 
     entrees, primaire, capital, config = report["inputs"], report["primary"], report["compte_paper"], report["config"]
+    groupe = identity.get("leader_grouping") or {}
     lignes = [
         "# Ouvertures agressives des leaders — étude d'événements", "",
         f"- Statut des preuves : **{EVIDENCE_TIER_EVENEMENTS}** — exploratoire.",
         f"- Expérience `{identity['experiment_id']}` · corpus `{identity['corpus_sha256'][:16]}` · "
         f"code `{(identity.get('code_head') or 'inconnu')[:12]}`.",
+        f"- Identités de leaders gelées au timestamp {groupe.get('freeze_ts_ms', 'inconnu')} depuis "
+        f"{groupe.get('baseline_unique_signatures', 0):,} signatures directement observées avant ce gel · "
+        f"{groupe.get('evaluation_vaults_without_baseline', 0)} adresse(s) évaluée(s) sans historique antérieur · "
+        f"empreinte de la carte `{str(groupe.get('unit_map_sha256') or 'inconnue')[:16]}`.",
         f"- Entrées : {entrees['fills']:,} fills · {entrees['leaders']} leaders · {entrees['decisions']:,} décisions "
         f"(dont {entrees['decisions_observees_en_direct']:,} observées en direct) · prix : "
         + ", ".join(f"{nom} ({heures:,.0f} h)" for nom, heures in entrees["heures_de_prix"].items()) + ".",
         f"- Règles : une décision = fills du même leader, coin, sens et type à moins de "
-        f"{config['cluster_gap_ms'] // 60000} min, au moins {config['min_event_usd']:,.0f} USD · entrée à la première "
-        f"clôture publiée après observation + {config['reaction_ms'] // 1000} s · coût = 2 × (frais taker "
+        f"{config['cluster_gap_ms'] // 60000} min, au moins {config['min_event_usd']:,.0f} USD · entrée et sortie "
+        f"sur clôtures exactes au créneau après observation + {config['reaction_ms'] // 1000} s · coût = 2 × (frais taker "
         f"{config['taker_fee_bps']} bps + demi-écart mesuré).",
         f"- {report['hypotheses_tested']} cellules essayées ; intervalles élargis en conséquence "
         f"(niveau {report['confidence_after_multiplicity']:.4f}).", "",
@@ -2057,12 +2133,15 @@ def render_ouvertures_report(report: dict[str, Any], identity: dict[str, Any]) -
                       f"jours positifs {num((bloc.get('part_jours_positifs') or 0) * 100, 0)} % · "
                       f"médiane {num(bloc.get('mediane_par_evenement_bps'))} bps.")
     if capital.get("status") == "OK":
-        lignes.append(f"- Compte PAPER de {capital['capital_usd']:.0f} USD ({capital['lignes']} lignes de "
-                      f"{capital['taille_ligne_usd']:.0f} USD) : espérance {num(capital['esperance_usd_par_jour'], 3)} "
-                      f"USD/jour ({capital['trades_par_jour']:.1f} trades/jour × net moyen de toutes les décisions "
-                      f"{num(capital['net_moyen_toutes_decisions_bps'])} bps) · parcours réalisé sur {capital['trades']} "
-                      f"trades : {num(capital['net_usd_par_jour'], 3)} USD/jour, repli maximal "
-                      f"{num(capital['repli_max_usd'], 2)} USD · {capital['refus_sans_place']} décisions sans place libre.")
+        lignes.append(f"- Compte PAPER exploratoire de {capital['capital_usd']:.0f} USD ({capital['lignes']} places, "
+                      f"taille recalculée selon l'équité) : {num(capital['net_usd_par_jour'], 3)} "
+                      f"USD/jour sur {capital['trades']} trades admis, repli maximal "
+                      f"{num(capital['repli_max_usd'], 2)} USD. Projection non classante : "
+                      f"{num(capital['projection_exploratoire_usd_par_jour'], 3)} USD/jour, hypothèse "
+                      f"« prises et décisions refusées ont le même rendement moyen »; pris "
+                      f"{num(capital['net_moyen_pris_bps'])} bps, refusés "
+                      f"{num(capital['net_moyen_refuses_sans_place_bps'])} bps; "
+                      f"{capital['refus_sans_place']} décisions sans place libre.")
     else:
         lignes.append(f"- Compte PAPER de {capital.get('capital_usd', replication.ReplicationConfig().capital_usd):.0f} "
                       f"USD : non mesurable — {capital.get('reason')}.")
@@ -2071,7 +2150,7 @@ def render_ouvertures_report(report: dict[str, Any], identity: dict[str, Any]) -
                f"Un leader n'est suivi qu'après {regle['historique_minimal']} décisions dénouées, et seulement si leur "
                "net moyen (ramené vers zéro) est positif. La note ne lit jamais une issue future.", "",
                "| prix | population | retenues : décisions · leaders · jours | net retenues (bps) | net éligibles (bps) | "
-               "net écartées (bps) | retenues − éligibles (bps) | espérance PAPER (USD/j) |",
+               "net écartées (bps) | retenues − éligibles (bps) | projection exploratoire non classante (USD/j) |",
                "|---|---|---|---:|---:|---:|---:|---:|"]
     for c in report["selection"]["cellules"]:
         retenus, eligibles, ecartes = c["retenus"], c["eligibles"], c["ecartes"]
@@ -2083,7 +2162,7 @@ def render_ouvertures_report(report: dict[str, Any], identity: dict[str, Any]) -
             f"{num(retenus['net']['moyenne_bps'])} {bornes(retenus['net']['intervalle_bps'])} | "
             f"{num(eligibles['net']['moyenne_bps'])} | {num(ecartes['net']['moyenne_bps'])} | "
             f"{num(ecart['moyenne_bps'])} {bornes(ecart['intervalle_bps'])} | "
-            f"{num(capital_choix.get('esperance_usd_par_jour'), 3)} |")
+            f"{num(capital_choix.get('projection_exploratoire_usd_par_jour'), 3)} |")
     lignes += ["", "## Verdict", ""]
     lignes += [f"- `{v['hypothesis']}` : **{v['status']}** — {v['reason']}" for v in report["verdicts"]]
     lignes += ["", "## Toutes les cellules", "",

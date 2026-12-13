@@ -28,10 +28,10 @@ il n'invente pas de label.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
 import random
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from hl_observer.backtesting.regime_detection import garch11_variance_causale
@@ -107,10 +107,10 @@ def trades_etiquetes(trades: list[dict], labels: list[str]) -> list[dict]:
     """
     if len(trades) != len(labels):
         raise ValueError(
-            "trades (%d) et labels (%d) doivent être alignés 1-pour-1 : sinon on collerait "
-            "le régime d'un trade sur un autre." % (len(trades), len(labels))
+            f"trades ({len(trades)}) et labels ({len(labels)}) doivent être alignés 1-pour-1 : sinon on collerait "
+            "le régime d'un trade sur un autre."
         )
-    return [dict(t, regime=lab) for t, lab in zip(trades, labels)]
+    return [dict(t, regime=lab) for t, lab in zip(trades, labels, strict=True)]
 
 
 def freeze_regime_allowlist_from_train(
@@ -130,7 +130,11 @@ def freeze_regime_allowlist_from_train(
     The returned allow-list is frozen and can be applied to a later OOS split.
     """
 
-    minimum = int(min_trades_per_regime)
+    if isinstance(min_trades_per_regime, bool) or not isinstance(min_trades_per_regime, int):
+        raise ValueError("min_trades_per_regime must be a positive integer")
+    if isinstance(min_mean_net_bps, bool):
+        raise ValueError("min_mean_net_bps must be finite")
+    minimum = min_trades_per_regime
     threshold = float(min_mean_net_bps)
     if minimum < 1 or not math.isfinite(threshold):
         raise ValueError("invalid TRAIN regime selection bounds")
@@ -185,18 +189,27 @@ def regime_ablation_receipt(
         min_trades_per_regime=min_trades_per_regime,
     )
     allowed = set(frozen.get("allowed_regimes", ()))
-    parsed = [row for row in oos_rows or () if isinstance(row, Mapping)]
+    raw_oos = list(oos_rows or ())
+    parsed = [row for row in raw_oos if isinstance(row, Mapping)]
+    if len(parsed) != len(raw_oos):
+        return {"status": "UNMEASURABLE", "reason": "INVALID_OOS_ROW", "paper_read_only": True}
     if any(not str(row.get("regime") or "").strip() for row in parsed):
         return {"status": "UNMEASURABLE", "reason": "OOS_REGIME_MISSING", "paper_read_only": True}
     selected = [row for row in parsed if str(row.get("regime")).strip() in allowed]
-    status = "PROVEN" if frozen.get("status") == "TRAIN_REGIMES_FROZEN" and selected else "MORE_DATA"
+    status = "UNMEASURABLE" if frozen.get("status") == "TRAIN_REGIMES_FROZEN" and selected else "MORE_DATA"
     return {
         "status": status,
+        "verdict": "REGIME_FILTER_APPLIED_DESCRIPTIVE",
+        "reason": "TRAIN_OOS_SPLIT_CANNOT_BE_VERIFIED_WITHOUT_EPISODE_TIMESTAMPS",
         "allowed_regimes": sorted(allowed),
         "oos_rows": len(parsed),
         "selected_oos_rows": len(selected),
         "selection_scope": "TRAIN_ONLY_COSTED",
         "costs_fixed_before_ablation": True,
+        "train_oos_split_verified": False,
+        "economic_edge_proven": False,
+        "decision_eligible": False,
+        "promotion": "DISABLED_UNTIL_INDEPENDENT_VALIDATION",
         "paper_read_only": True,
         "real_execution": False,
     }
@@ -236,10 +249,15 @@ def vault_regime_resample_receipt(
         values = [rng.choice(strata[key]) for key in keys]
         means.append(sum(values) / len(values))
     return {
-        "status": "PROVEN", "verdict": "VAULT_REGIME_STRATIFIED_RESAMPLE",
+        "status": "UNMEASURABLE", "verdict": "VAULT_REGIME_STRATIFIED_RESAMPLE_DESCRIPTIVE",
         "strata": len(keys), "observations": sum(len(values) for values in strata.values()),
         "n_resamples": n_resamples, "seed": seed,
         "mean_of_resample_means": sum(means) / len(means),
+        "resampling_executed": True,
+        "inference_status": "NOT_PERFORMED",
+        "economic_edge_proven": False,
+        "decision_eligible": False,
+        "promotion": "DISABLED_UNTIL_INDEPENDENT_VALIDATION",
         "paper_read_only": True, "real_execution": False,
     }
 

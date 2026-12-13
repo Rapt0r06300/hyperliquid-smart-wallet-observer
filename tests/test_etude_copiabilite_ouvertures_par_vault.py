@@ -69,7 +69,13 @@ def _monde(seed=3):
     for _ in range(60):
         t = int(rng.integers(T0 + 2 * H, T0 + 60 * H))
         obs.append(_ligne(rng, "0x0a", ("xyz:TSLA", "SOL")[int(rng.integers(0, 2))], t, next(tid), d="Open Long", crossed=1.0))
-    # jumeaux : mêmes (coin, minute, sens) => une seule unité ; 0xc3 n'en partage qu'un tiers
+    # Historique de jumeaux reçu avant le gel : lui seul peut définir les identités de l'évaluation.
+    for i in range(220):
+        t = DEBUT - (i + 1) * 60_000
+        coin, d = ("BTC", "ETH", "SOL")[i % 3], ("Open Long", "Open Short")[i % 2]
+        obs.append(_ligne(rng, "0xc1", coin, t + 1_000, next(tid), d=d, crossed=1.0, sz=200.0))
+        obs.append(_ligne(rng, "0xc2", coin, t + 7_000, next(tid), d=d, crossed=1.0, sz=200.0))
+    # Des signatures identiques futures n'ont aucun effet sur la carte déjà gelée.
     minutes = rng.choice(np.arange((T0 + 2 * H) // 60_000, (T0 + 60 * H) // 60_000), size=320, replace=False)
     for i, m in enumerate(minutes):
         coin, d = ("BTC", "ETH", "SOL")[i % 3], ("Open Long", "Open Short")[i % 2]
@@ -103,9 +109,10 @@ def _monde(seed=3):
 
 
 def _en_bloc(lots_observes, lots_reconstruits):
-    """Le calcul de ``run_ouvertures`` jusqu'au 10/12/2026 (load_fills + préparation + réunion + jumeaux)."""
+    """Référence en bloc avec carte d'identités causale gelée à DEBUT."""
     prepares, rejets = [], {}
-    for lots in (lots_observes, lots_reconstruits):
+    baseline = []
+    for numero, lots in enumerate((lots_observes, lots_reconstruits)):
         frames = []
         for f in lots:
             f = f.copy()
@@ -113,13 +120,23 @@ def _en_bloc(lots_observes, lots_reconstruits):
                 f[nom] = f[nom].astype(str)
             frames.append(f)
         brut = pd.concat(frames, ignore_index=True)
+        if numero == 0:
+            avant_gel = (brut["time"] < DEBUT) & (brut["obs"] <= DEBUT)
+            passe, _ = E.cop.prepare_fills(brut.loc[avant_gel], E.cop.CopiabilityConfig())
+            retard = passe["obs"].to_numpy(dtype=np.int64) - passe["time"].to_numpy(dtype=np.int64)
+            direct = passe.loc[retard <= E.evenements.MAX_DELAI_OBSERVATION_DIRECTE_MS].copy()
+            direct["post"] = True
+            baseline.append(direct)
         brut = E.filtrer_observations_entre_bornes(brut, (brut["time"] >= DEBUT) & (brut["time"] <= FIN))
         prepare, r = E.cop.prepare_fills(brut, E.cop.CopiabilityConfig())
         prepares.append(prepare)
         for raison, n in r.items():
             rejets[raison] = rejets.get(raison, 0) + n
     fills = E.evenements.assembler_fills(prepares[0], prepares[1], assumed_lag_ms=LAG)
-    unites = E.cop.detect_sybil_clusters(fills, E.cop.CopiabilityConfig())
+    historique = pd.concat(baseline, ignore_index=True) if baseline else pd.DataFrame()
+    unites = E.cop.detect_sybil_clusters_as_of(
+        historique, freeze_ts_ms=DEBUT, config=E.cop.CopiabilityConfig(),
+    )
     return fills, unites, E.evenements.build_events(fills, unites, E.evenements.EventStudyConfig()), rejets
 
 
@@ -138,6 +155,9 @@ def test_le_calcul_par_vault_rend_exactement_le_calcul_en_bloc(tmp_path):
     assert res["leaders"] == fills["vault"].nunique()
     assert res["observes_en_direct"] == int(fills["post"].sum())
     assert res["rejets"] == rejets
+    assert res["leader_grouping"]["freeze_ts_ms"] == DEBUT
+    assert res["leader_grouping"]["baseline_unique_signatures"] >= 440
+    assert len(res["leader_grouping"]["unit_map_sha256"]) == 64
     # le monde exerce bien chaque cas : jumeaux fusionnés, rafales, direct et reconstruit, rejets, hors fenêtre
     assert unites["0xc2"] == "0xc1" and unites["0xc3"] == "0xc3"
     assert len(attendu) > 300 and (attendu["n_fills"] > 1).any()

@@ -325,6 +325,11 @@ def _panneau_recolte(root: Path) -> None:
     print(f"  Fills leaders (live) : {fills_total}{fills_delta}", flush=True)
 
 
+#: 11/12/2026 — au-delà, la dernière ligne d'un journal ne décrit plus le collecteur vivant (les lanceurs
+#: écrivent un battement toutes les ~30 s) : elle s'affiche avec sa date, jamais comme l'état du moment.
+JOURNAL_MUET_APRES_S = 300.0
+
+
 def _last_collector_log_line(root: Path, name: str, *, max_bytes: int = 8_192) -> str:
     path = root / "runtime" / "logs" / f"economic-{name}.log"
     try:
@@ -333,11 +338,18 @@ def _last_collector_log_line(root: Path, name: str, *, max_bytes: int = 8_192) -
             size = handle.tell()
             handle.seek(max(0, size - max_bytes))
             lines = handle.read().decode("utf-8", errors="replace").splitlines()
+        modifie_s = path.stat().st_mtime
     except OSError:
         return "journal absent ou illisible"
     if not lines:
         return "journal vide"
-    return lines[-1].strip()[-240:] or "dernière ligne vide"
+    ligne = lines[-1].strip()[-240:] or "dernière ligne vide"
+    if time.time() - modifie_s > JOURNAL_MUET_APRES_S:
+        # 11/12/2026 — l'écran montrait « userfills-poll — COLLECTOR_LEASE_UNREADABLE » pour un relevé vivant
+        # et sain : ce journal était muet depuis le 8/12 (le relevé écrit dans poll-leaders.log).
+        date = time.strftime("%d/%m %H:%M", time.localtime(modifie_s))
+        return f"[journal muet depuis le {date}] {ligne}"
+    return ligne
 
 
 def run_watchdog(

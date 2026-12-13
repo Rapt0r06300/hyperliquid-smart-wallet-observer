@@ -324,3 +324,43 @@ def test_pilote_refuse_date_non_archivee_ou_marche_non_identifie():
             pass
         else:
             raise AssertionError((jour, marches))
+
+
+def test_les_contrats_d_actions_hip3_au_deux_points_sont_gardes_sous_windows(tmp_path: Path) -> None:
+    """13/12/2026 : 5 249 heures-coins « XYZ:… » téléchargées puis PERDUES (WinError 87 : « : » interdit dans un nom
+    de fichier Windows ; il ne restait qu'un fichier vide « XYZ »), et redemandées à chaque passage (~92 min du quota
+    de 60/min). Le site garde son nom ; seul le nom du fichier local remplace « : »."""
+    _catalogue(tmp_path, ["XYZ:TSLA"])
+    octets, demandes = _parquet(), []
+
+    def telecharger(fichier: str):
+        demandes.append(fichier)
+        return octets
+
+    carte = _carte([[H0, H0 + 3600 - 1]], ["xyz:TSLA"])
+    bilan = CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                        maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert bilan["COMBLE"] == 1 and bilan["ECHEC"] == 0, bilan
+    assert demandes and all("/XYZ:TSLA_orderbook.parquet" in d for d in demandes), "le nom du SITE ne change pas"
+    (garde,) = list((tmp_path / CE.DOSSIER).rglob("*.parquet"))
+    assert ":" not in garde.name and garde.read_bytes() == octets
+    jour, heure = garde.parent.parent.name, garde.parent.name
+    assert CE.lire_heure(tmp_path, jour, heure, "xyz:TSLA") is not None, "le labo relit l'heure rapatriée"
+    demandes.clear()
+    CE.executer(tmp_path, carte, budget_s=60, telecharger=telecharger, dormir=lambda _s: None,
+                maintenant=lambda: NOW_MS / 1000, journal=lambda _t: None)
+    assert demandes == [], "gardée une fois : plus jamais redemandée"
+
+
+def test_les_coins_des_vaults_suivis_passent_d_abord_puis_les_plus_recents() -> None:
+    """13/12/2026 (Florent : « rattrape absolument toutes les données qu'on a besoin pour le labo […] ultra
+    rapidement ») : 2 h de carnets par passage, au rythme du site ; les coins que les vaults suivis détiennent (famille
+    position) d'abord. Même total, même contenu : seul l'ordre change."""
+    symboles = {"kpepe": "KPEPE", "btc": "BTC"}
+    carte = _carte([[H0, H0 + 2 * 3600 - 1]], ["BTC", "kPEPE"])
+    carte["familles"]["position"] = {"nature": "CONTINUE", "coins_noms": ["kPEPE"]}
+    voulues = CE.heures_a_chercher(carte, now_ms=NOW_MS, symboles=symboles)
+    assert [v[2] for v in voulues] == ["KPEPE", "KPEPE", "BTC", "BTC"]
+    assert voulues[0][1] > voulues[1][1] and voulues[2][1] > voulues[3][1], "puis les plus récentes d'abord"
+    sans = _carte([[H0, H0 + 2 * 3600 - 1]], ["BTC", "kPEPE"])
+    assert sorted(CE.heures_a_chercher(sans, now_ms=NOW_MS, symboles=symboles)) == sorted(voulues)

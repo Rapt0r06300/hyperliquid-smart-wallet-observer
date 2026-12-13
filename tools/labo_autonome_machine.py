@@ -60,6 +60,21 @@ def _arbre(pid: int) -> list[psutil.Process]:
         return []
 
 
+def _ceder_le_disque(arbre: list[psutil.Process]) -> None:
+    """12/12/2026 : un outil lourd et ses enfants passent en priorité DISQUE très basse.
+
+    Sous Windows, la classe CPU « inactive » n'abaisse pas la priorité d'entrées-sorties. Mesure du 12/12 00:45 :
+    les juges écrivaient 32 Mo/s de fichiers temporaires à priorité disque normale, et le collecteur natif, dont
+    chaque manifeste finit par un fsync, a cessé de battre plus de dix minutes. Le labo attend ; les collecteurs non.
+    """
+    if os.name != "nt":
+        return
+    for p in arbre:
+        with contextlib.suppress(psutil.Error, OSError, ValueError, AttributeError):
+            if p.ionice() != psutil.IOPRIO_VERYLOW:
+                p.ionice(psutil.IOPRIO_VERYLOW)
+
+
 def _processus() -> list[dict[str, Any]]:
     vus = []
     for p in psutil.process_iter(["pid", "name", "cmdline"]):
@@ -94,6 +109,8 @@ def lancer_un_outil(commande: list[str], *, lourd: bool = False, sortie: Path | 
     debut, pic, tours, en_pause, enfant = time.time(), 0.0, 0, [], None
     try:
         enfant = subprocess.Popen([str(c) for c in commande], **options)
+        if lourd:
+            _ceder_le_disque(_arbre(enfant.pid))
         while True:
             try:
                 enfant.wait(timeout=periode_s)
@@ -101,6 +118,8 @@ def lancer_un_outil(commande: list[str], *, lourd: bool = False, sortie: Path | 
             except subprocess.TimeoutExpired:
                 pass
             arbre = _arbre(enfant.pid)
+            if lourd:
+                _ceder_le_disque(arbre)
             with contextlib.suppress(psutil.Error):
                 pic = max(pic, sum(p.memory_info().rss for p in arbre) / 1e9)
             tours += 1

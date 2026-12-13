@@ -132,6 +132,23 @@ def _strict_issues(raw: Mapping[str, Any], *, net: Decimal, notional: Decimal) -
     exit_capacity = decimal_value(raw.get("exit_capacity_usd"))
     if entry_capacity is None or exit_capacity is None:
         issues.append("CAPACITY_UNMEASURED")
+    elif raw.get("exact_l2_vwap_observed") is True:
+        entry_depth = decimal_value(
+            raw.get("entry_executable_quote_depth_exact_decimal")
+        )
+        exit_depth = decimal_value(
+            raw.get("exit_executable_base_depth_exact_decimal")
+        )
+        quantity = decimal_value(raw.get("quantity"))
+        if (
+            entry_depth is None
+            or exit_depth is None
+            or quantity is None
+            or quantity <= 0
+        ):
+            issues.append("CAPACITY_UNMEASURED")
+        elif entry_depth < notional or exit_depth < quantity:
+            issues.append("INSUFFICIENT_EXECUTABLE_CAPACITY")
     elif min(entry_capacity, exit_capacity) < notional:
         issues.append("INSUFFICIENT_EXECUTABLE_CAPACITY")
     for key in ("reference_lag_ms", "entry_target_lag_ms", "exit_target_lag_ms", "observed_latency_ms"):
@@ -385,8 +402,32 @@ def derive_heldout_vault_generalization(
             exit_capacity = decimal_value(row.get("exit_capacity_usd"))
             if entry_capacity is None or exit_capacity is None:
                 return empty_result(strict_mode=True, candidate_count=len(candidates), rejected=Counter({"CAPACITY_UNMEASURED": 1}))
-            capacity = min(entry_capacity, exit_capacity)
-            headroom = _ratio_floor(capacity, notional)
+            if row.get("exact_l2_vwap_observed") is True:
+                entry_depth = decimal_value(
+                    row.get("entry_executable_quote_depth_exact_decimal")
+                )
+                exit_depth = decimal_value(
+                    row.get("exit_executable_base_depth_exact_decimal")
+                )
+                quantity = decimal_value(row.get("quantity"))
+                entry_headroom = (
+                    _ratio_floor(entry_depth, notional)
+                    if entry_depth is not None
+                    else None
+                )
+                exit_headroom = (
+                    _ratio_floor(exit_depth, quantity)
+                    if exit_depth is not None and quantity is not None
+                    else None
+                )
+                headroom = (
+                    min(entry_headroom, exit_headroom)
+                    if entry_headroom is not None and exit_headroom is not None
+                    else None
+                )
+            else:
+                capacity = min(entry_capacity, exit_capacity)
+                headroom = _ratio_floor(capacity, notional)
             if headroom is None:
                 return empty_result(strict_mode=True, candidate_count=len(candidates), rejected=Counter({"CAPACITY_UNMEASURED": 1}))
             headroom_float = float_not_above(headroom)

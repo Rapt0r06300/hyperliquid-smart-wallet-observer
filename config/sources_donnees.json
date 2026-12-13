@@ -1,0 +1,209 @@
+{
+ "_comment": "13/12/2026 (Florent : « pour chaque donnee, on doit quand meme avoir une alternative au cas ou », « telecharger le maximum de donnees », « passer au certificateur »). Registre des sources : pour chaque famille du labo, la source principale puis les secours, dans l'ordre d'essai. tools/telecharger_donnees.py essaie la principale puis chaque secours BRANCHE. Statuts : BRANCHE (le telechargeur s'en sert), DEJA_TELECHARGE (sur disque, verifie), A_BRANCHER (gratuit, verifie, pas encore code), MANUEL (gratuit mais portail web), COMPTE_REQUIS (compte gratuit a creer par Florent), PAYANT_AU_TRANSFERT (requester pays : jamais sans son accord), CANDIDAT (licence ou fraicheur a confirmer), AUCUNE (rien de gratuit trouve). Recherche du 13/12 : Exa, TinyFish, recherche integree ; Tavily deconnecte.",
+ "schema": "hypersmart.sources_donnees.v1",
+ "familles": {
+  "fills_comptes": {
+   "role": "fills des leaders et des vaults suivis, avec l'adresse (famille fills_forward du labo)",
+   "principale": {"id": "sqd_portal_fills", "statut": "BRANCHE", "acces": "SQD Portal https://portal.sqd.dev/datasets/hyperliquid-fills, offre publique sans cle (capacite partagee : Retry-After respecte), 4 000 adresses par requete ; job sqd de tools/telecharger_donnees.py (tools/sqd_fills.py)", "couverture": "TOUS les fills de toutes les places (HIP-3 compris), en temps reel, depuis le bloc 750 000 000 ; le telechargeur prend chaque jour ENTIER depuis le 18/11/2026", "delai": "jour J pris le lendemain", "recoupement": "13/12/2026 sur le 17/11/2026 00:00-01:00 UTC, nos 3 comptes les plus actifs : 59 952 fills chez SQD, les memes 59 952 chez Hydromancer (compte + trade_id), 0 ecart de prix, taille, frais, PnL, position de depart, ordre, hash, heure"},
+   "secours": [
+    {"id": "api_hyperliquid_fills", "statut": "BRANCHE", "acces": "API publique userFillsByTime, sans cle", "couverture": "10 000 derniers fills par compte (insuffisant pour nos comptes les plus actifs : jusqu'a 300 000 fills par jour)", "delai": "direct (RATTRAPAGE toutes les 6 h)"},
+    {"id": "hydromancer_hf_fills", "statut": "BRANCHE", "acces": "Hugging Face Hydromancer/hyperliquid-reservoir, CC BY 4.0, SHA-256", "couverture": "tous les comptes, 18/11/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "hypurrscan_api", "statut": "A_BRANCHER", "acces": "indexeur communautaire HypurrScan, /address/{adresse}/fills, sans cle", "couverture": "historique complet par compte", "delai": "direct"},
+    {"id": "hypedexer_export", "statut": "MANUEL", "acces": "https://trade-export.hypedexer.com/ (CSV ou JSON par compte, gratuit, sans compte)", "couverture": "depuis le 01/01/2024", "delai": "direct"},
+    {"id": "s3_hl_node_fills", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hl-mainnet-node-data/node_fills_by_block (requester pays)", "couverture": "depuis le 27/07/2025", "delai": "J+1"},
+    {"id": "hydromancer_s3_fills", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hydromancer-reservoir (requester pays, 100 Go par mois offerts par Amazon)", "couverture": "depuis le 28/07/2025, mis a jour chaque jour", "delai": "J+1"},
+    {"id": "dune_perp_trades", "statut": "COMPTE_REQUIS", "acces": "Dune hyperliquid.perp_trades", "couverture": "depuis le 27/07/2025", "delai": "J+1"},
+    {"id": "probioticfarmer_hf_fills", "statut": "BRANCHE", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, MIT (perp_fills_all, 150,7 Go) ; accord de Florent le 13/12 (telecharger 100 % de ce dont le labo a besoin) ; job probioticfarmer, filtre comme Hydromancer", "couverture": "28/07/2025 -> 13/10/2026, tous les comptes : 4 mois AVANT Hydromancer (45,5 Go avant le 18/11/2025) ; seule la place principale (aucun fill xyz:, flx:, vntl:)", "delai": "copie figee", "recoupement": "20/11/2025, ligne a ligne (compte + trade_id) : memes colonnes qu'Hydromancer, 1 949 642 fills de nos comptes en commun, 0 ecart de prix, taille, frais, PnL, position de depart ; 6 986 208 fills de tous les comptes, exactement le compte d'Hydromancer pour la place principale"},
+    {"id": "craftify2221_hf_fills", "statut": "CANDIDAT", "acces": "Hugging Face craftify2221/hyperliquid-fills-raw (175 Go), licence non indiquee", "couverture": "28/07/2025 -> 18/08/2026", "delai": "copie figee"},
+    {"id": "gionuibk_hf_node_fills", "statut": "CANDIDAT", "acces": "Hugging Face gionuibk/hyperliquid-node-fills-by-block (113,8 Go, copie du S3 node_fills_by_block), licence non indiquee", "couverture": "depuis le 28/07/2025, arrete le 08/12/2025", "delai": "arrete"}
+   ],
+   "recoupement": "17/11/2026, ligne a ligne (compte + trade_id) : 100 % de nos fills perpetuels sont chez Hydromancer, 0 ecart de prix, taille, sens, hash, ordre ; il apporte 1 291 576 fills de plus sur nos comptes ce jour-la (le poll ne voit que les derniers) et les frais et PnL des 47 538 fills recus par le WS sans eux. Nos 1 372 fills HIP-4 (#...) sont dans hip4_fills, pas dans fills_perp."
+  },
+  "positions": {
+   "role": "positions des leaders (famille position du labo)",
+   "principale": {"id": "reconstruction_depuis_fills", "statut": "BRANCHE", "photos_sans_heure": "13/12/2026 : photos mensuelles Hydromancer (sans heure) = ancres les jours sans photo ProbioticFarmer ; instant DÉDUIT des fills (zone unique où chaque (compte, coin) actif à ±3 h a sa position de la photo ; >= 1 000 accords, aucune contradiction) : 01/11/2026 00:01:07.780 (5 719 accords), 17/11/2026 00:01:46.636 (4 792) ; à l'aveugle sur ProbioticFarmer 13/10/2026 : zone commençant à la milliseconde de son nom. Après le 17/11/2026 : fills SQD Portal ; il manque une photo d'arrivée", "acces": "start_position de chaque fill (exact) entre deux photos ; tools/positions_depuis_fills.py (job positions, 13/12) ; API clearinghouseState au RATTRAPAGE", "couverture": "jours sans photo entre deux photos ProbioticFarmer (01/08/2025 : 924 comptes prouvés sur 924) ; ensuite selon les fills téléchargés", "delai": "direct", "recoupement": "13/12 à l'aveugle : photo cachée des 03/08, 15/09 et 20/10/2025 reconstruite depuis la veille et le lendemain : 22 577 positions (compte, coin) identiques, 0 écart"},
+   "secours": [
+    {"id": "hydromancer_hf_snapshots", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face, snapshots/positions_*", "couverture": "tous les comptes, 1 photo par mois", "delai": "copie figee"},
+    {"id": "hydromancer_s3_snapshots", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hydromancer-reservoir global/snapshots", "couverture": "1 photo par jour depuis le 29/07/2025", "delai": "J+1"},
+    {"id": "probioticfarmer_hf_snapshots_perp", "statut": "BRANCHE", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, MIT (snapshots_perp, 6,06 Go ; account_values 19,5 Go) ; accord de Florent le 13/12 ; job probioticfarmer, gardes entiers ; trous chez la source : 01/08/2025 et 25/10 -> 14/12/2025", "couverture": "positions de TOUS les comptes CHAQUE JOUR, 29/07/2025 -> 13/10/2026 (Hydromancer : une par mois)", "delai": "copie figee"}
+   ]
+  },
+  "carnets_l2": {
+   "role": "carnet 20 niveaux (famille book_l2 du labo)",
+   "principale": {"id": "cryptohftdata_carnets", "statut": "BRANCHE", "acces": "cryptohftdata.com, 60 fichiers par minute sans compte, sans limite avec le compte gratuit de Florent", "couverture": "depuis le 29/09/2025 ; 1 photo toutes les ~12 s depuis le 14/11/2026 (Hyperliquid a ralenti son flux)", "delai": "~1 h"},
+   "secours": [
+    {"id": "hydromancer_hf_orderbooks", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face, orderbooks_perps", "couverture": "1 photo par minute, 15/12/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "tardis_premier_du_mois", "statut": "BRANCHE", "acces": "Tardis, 1er jour de chaque mois gratuit", "couverture": "BTC, ETH, HYPE", "delai": "mensuel"},
+    {"id": "sonarx_public", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://sonarx-hyperliquid-public (CC0, requester pays)", "couverture": "tous les 20 blocs, perps et HIP-3", "delai": "hebdomadaire"},
+    {"id": "s3_hyperliquid_archive", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hyperliquid-archive/market_data", "couverture": "depuis 2023", "delai": "~mensuel"},
+    {"id": "gionuibk_hf_l2book_s3", "statut": "BRANCHE", "job": "telecharger_donnees.py --jobs gionuibk (tools/gionuibk_carnets.py, son propre verrou)", "accord_florent": "13/12/2026 : \u00ab il faut tout avoir, il faut les compresser en amont \u00bb ; licence toujours non indiquee sur Hugging Face, consignee a chaque fichier", "avant_accord": "CANDIDAT : licence non indiquee sur Hugging Face, rien telecharge sans son accord", "fenetre": "28/07 -> 28/09/2025 seulement (CryptoHFTData couvre la suite)", "compression": "objets S3 lz4 -> JSON exact recompresse zstd 15 longue distance : 68 % du lz4, relu identique (SHA-256 du JSON et du lz4 d'origine gardes) ; un Parquet par fichier source ; jour complet = tous ses objets indexes extraits", "acces": "Hugging Face gionuibk/hyperliquidL2Book-v2 (2,9 To en tout), data/market_data : 5 597 Parquet de 1 000 objets (key, blob) = COPIE du S3 s3://hyperliquid-archive market_data/AAAAMMJJ/heure/l2Book/COIN.lz4 ; date de chaque objet lue dans le pied du Parquet (statistiques de key), sans tout telecharger", "couverture": "20/04/2023 -> au moins 11/11/2025 (echantillon de 8 fichiers le 13/12/2026) : SEULE source gratuite trouvee pour les carnets du 28/07 au 28/09/2025", "delai": "copie figee"},
+    {"id": "probioticfarmer_hf_orderbook_1m", "statut": "CANDIDAT", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, MIT (orderbook_1m, 55 579 fichiers, 13,67 Go, date=AAAA-MM-JJ/COIN.parquet)", "couverture": "1 photo par minute, 186 marches, 15/12/2025 -> 13/10/2026 (meme periode que Hydromancer : secours, ne comble aucun trou)", "delai": "copie figee"},
+    {"id": "nautilus_hf_gongdeshuichang", "statut": "CANDIDAT", "a_valider_par_florent": "licence non indiquee", "acces": "Hugging Face gongdeshuichang/hyperliquid-nautilus-2025-2026 (148 Go, format NautilusTrader : deltas de carnet + trades), PARTIEL selon son README", "couverture": "16/11/2025 -> 16/11/2026, jours publies un par un", "delai": "en cours"}
+   ]
+  },
+  "meilleur_prix": {
+   "role": "BBO d'Hyperliquid",
+   "principale": {"id": "cryptohftdata_carnets", "statut": "BRANCHE", "acces": "1er niveau des carnets", "couverture": "1 photo toutes les ~12 s", "delai": "~1 h"},
+   "secours": [
+    {"id": "hydromancer_hf_orderbooks", "statut": "DEJA_TELECHARGE", "acces": "1er niveau, 1 photo par minute", "couverture": "15/12/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "cryptohftdata_trades", "statut": "BRANCHE", "acces": "prix de chaque transaction a la milliseconde", "couverture": "depuis 2026-02", "delai": "~1 h"},
+    {"id": "quantfeatures_hf_ticks", "statut": "COMPTE_REQUIS", "acces": "Hugging Face QuantFeatures/hyperliquid-tick-data (acces sur demande, licence propre)", "couverture": "ticks de ~290 marches (principal et xyz), enregistres a Tokyo, jours recents, J+1", "delai": "J+1"}
+   ],
+   "perte_connue": "le meilleur prix a CHAQUE changement n'existait que dans notre collecte en direct"
+  },
+  "trades_marche": {
+   "role": "toutes les transactions du marche",
+   "principale": {"id": "cryptohftdata_trades", "statut": "BRANCHE", "acces": "cryptohftdata.com", "couverture": "depuis 2026-02-01", "delai": "~1 h"},
+   "secours": [
+    {"id": "hydromancer_hf_fills", "statut": "A_BRANCHER", "corrige_le": "13/12/2026 : le téléchargement ne garde que les fills des comptes du labo (brut non conservé) : les trades de TOUT le marché ne sont pas couverts tant qu'on ne garde pas les fills crossed de tous les comptes (statut précédent BRANCHE, inexact)", "acces": "crossed = vrai : chaque trade une fois", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "chainticks_hf", "statut": "A_BRANCHER", "acces": "Hugging Face Chainticks/perp-data, trades (80 Go)", "couverture": "09/05/2026 -> 11/08/2026", "delai": "arrete"},
+    {"id": "tardis_premier_du_mois", "statut": "BRANCHE", "acces": "Tardis", "couverture": "1er du mois", "delai": "mensuel"},
+    {"id": "ironflow_hf_trades", "statut": "CANDIDAT", "acces": "Hugging Face ironflow/hyperliquid-trades, CC BY-NC 4.0 (4,75 Go)", "couverture": "chaque trade perps et spot depuis le 01/08/2026, un fichier par jour", "delai": "J+1"},
+    {"id": "gionuibk_hf_node_trades", "statut": "CANDIDAT", "acces": "Hugging Face gionuibk/hyperliquid-node-trades (37 Go), licence non indiquee", "couverture": "24/03/2025 -> 08/12/2025", "delai": "arrete"}
+   ]
+  },
+  "funding": {
+   "role": "taux de funding horaire",
+   "principale": {"id": "api_hyperliquid_funding", "statut": "BRANCHE", "acces": "API fundingHistory, sans cle", "couverture": "depuis le 12/05/2023", "delai": "direct"},
+   "secours": [
+    {"id": "chainticks_hf", "statut": "BRANCHE", "acces": "Hugging Face Chainticks/perp-data, funding", "couverture": "20/05/2023 -> 01/08/2026", "delai": "arrete"},
+    {"id": "ironflow_hf", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face Ironflow (non commercial)", "couverture": "depuis 2023, horaire", "delai": "J+90"},
+    {"id": "cryptohftdata_funding", "statut": "BRANCHE", "acces": "cryptohftdata.com mark_price", "couverture": "depuis le 29/09/2025", "delai": "~1 h"}
+   ]
+  },
+  "contexte_actif": {
+   "role": "mark, oracle, interet ouvert, prime, prix d'impact",
+   "principale": {"id": "cryptohftdata_contexte", "statut": "BRANCHE", "acces": "cryptohftdata.com mark_price et open_interest", "couverture": "depuis le 29/09/2025", "delai": "~1 h"},
+   "secours": [
+    {"id": "chainticks_hf", "statut": "BRANCHE", "acces": "Hugging Face Chainticks/perp-data, markets et open_interest", "couverture": "20/05/2023 -> 01/08/2026", "delai": "arrete"},
+    {"id": "ironflow_hf", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face Ironflow", "couverture": "horaire depuis 2023", "delai": "J+90"},
+    {"id": "s3_asset_ctxs", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hyperliquid-archive/asset_ctxs", "couverture": "depuis 2023", "delai": "~mensuel"},
+    {"id": "probioticfarmer_hf_asset_ctxs", "statut": "BRANCHE", "branche_le": "13/12/2026 : job probioticfarmer ; chaque fichier vérifié contre son SHA-256 LFS puis décompressé en entier (lignes comptées) avant validation", "recoupement": "13/12/2026, à l'aveugle contre Chainticks (texte brut de chaque ligne, 10 champs) : 29/06, 30/04 et 01/08/2026 = 996 480 lignes (temps, coin) identiques, 0 écart, 0 ligne d'un seul côté", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, MIT (asset_ctxs, 10,2 Go)", "couverture": "20/05/2023 -> 13/10/2026", "delai": "copie figee"}
+   ]
+  },
+  "bougies": {
+   "role": "bougies",
+   "principale": {"id": "api_hyperliquid_bougies", "statut": "BRANCHE", "acces": "API candleSnapshot", "couverture": "5 000 dernieres par intervalle", "delai": "direct"},
+   "secours": [
+    {"id": "hydromancer_hf_candles", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face, candles_1m", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "reconstruction_depuis_trades", "statut": "BRANCHE", "acces": "tools/magasin_externe.py (barres a la minute)", "couverture": "comme les trades", "delai": "~1 h"},
+    {"id": "probioticfarmer_hf_candles_1s", "statut": "CANDIDAT", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, MIT (candles_1s, 12,5 Go)", "couverture": "bougies 1 SECONDE, 31/07/2025 -> 13/10/2026", "delai": "copie figee"}
+   ]
+  },
+  "liquidations": {
+   "role": "liquidations, avec le compte",
+   "principale": {"id": "hydromancer_hf_liquidations", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face, liquidations", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
+   "secours": [
+    {"id": "hydromancer_hf_fills", "statut": "BRANCHE", "acces": "is_liquidation, liquidation_mark_px, liquidation_method", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
+    {"id": "api_hyperliquid_fills", "statut": "BRANCHE", "acces": "champ liquidation des fills", "couverture": "10 000 derniers par compte", "delai": "direct"},
+    {"id": "chainticks_hf", "statut": "BRANCHE", "acces": "Hugging Face Chainticks/perp-data, liquidations", "couverture": "09/05/2026 -> 11/08/2026", "delai": "arrete"},
+    {"id": "ironflow_hf", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face Ironflow", "couverture": "depuis 2023", "delai": "J+90"}
+   ]
+  },
+  "vaults": {
+   "role": "tous les vaults : TVL, APR, historique de PnL ; flux de chaque vault suivi",
+   "principale": {"id": "stats_hyperliquid_vaults", "statut": "BRANCHE", "acces": "https://stats-data.hyperliquid.xyz/Mainnet/vaults, sans cle (14 Mo)", "couverture": "tous les vaults, historique inclus", "delai": "direct"},
+   "secours": [
+    {"id": "api_hyperliquid_vaults", "statut": "BRANCHE", "acces": "API vaultDetails et userNonFundingLedgerUpdates au RATTRAPAGE", "couverture": "vaults suivis", "delai": "direct"},
+    {"id": "hydromancer_hf_snapshots", "statut": "DEJA_TELECHARGE", "acces": "account_values mensuels", "couverture": "tous les comptes", "delai": "copie figee"}
+   ]
+  },
+  "classement_comptes": {
+   "role": "NOUVEAU : classement de tous les comptes (trouver de nouveaux bons traders)",
+   "principale": {"id": "stats_hyperliquid_leaderboard", "statut": "BRANCHE", "acces": "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard, sans cle (39 Mo)", "couverture": "PnL et ROI jour, semaine, mois, total", "delai": "direct"},
+   "secours": [
+    {"id": "hydromancer_hf_fills", "statut": "BRANCHE", "acces": "resume quotidien de TOUS les comptes calcule pendant la lecture des fills", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"}
+   ]
+  },
+  "ordres_des_leaders": {
+   "role": "ordres poses et annules par les leaders",
+   "principale": {"id": "api_hyperliquid_ordres", "statut": "BRANCHE", "acces": "API historicalOrders", "couverture": "2 000 derniers ordres par compte", "delai": "direct"},
+   "secours": [
+    {"id": "s3_hl_order_statuses", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hl-mainnet-node-data/node_order_statuses_by_block", "couverture": "depuis le 22/01/2026", "delai": "J+1"}
+   ],
+   "perte_connue": "au-dela de 2 000 ordres entre deux passages, seule la source payante au transfert les a"
+  },
+  "places_externes": {
+   "role": "carnets, trades, funding des autres places (Binance, Bybit, OKX, Bitget...)",
+   "principale": {"id": "cryptohftdata_places", "statut": "A_BRANCHER", "acces": "cryptohftdata.com : Binance, Bybit, OKX, Bitget, Kraken, BitMEX, Lighter, Aster", "couverture": "depuis 2025 selon la place", "delai": "~1 h"},
+   "secours": [
+    {"id": "binance_vision", "statut": "BRANCHE", "acces": "data.binance.vision : metrics, bookDepth, aggTrades, funding, prime (SHA-256 publie)", "couverture": "2019-2020 ; bookTicker arrete au 30/03/2024", "delai": "J+1"},
+    {"id": "bybit_publique", "statut": "A_BRANCHER", "acces": "quote-saver.bycsi.com (carnets 200 niveaux, 100 ms) et public.bybit.com (trades)", "couverture": "carnets depuis 2023", "delai": "J+1"},
+    {"id": "okx_historique", "statut": "MANUEL", "acces": "page historical-data d'OKX", "couverture": "trades 2021, carnets 2023", "delai": "J+1"}
+   ],
+   "perte_connue": "Gate : aucune archive gratuite de carnets trouvee"
+  },
+  "metriques_binance": {
+   "role": "NOUVEAU : interet ouvert toutes les 5 min, ratios long/short, ratio acheteurs/vendeurs",
+   "principale": {"id": "binance_vision", "statut": "BRANCHE", "acces": "data.binance.vision futures/um/daily/metrics, SHA-256 publie", "couverture": "depuis 2020", "delai": "J+1"},
+   "secours": [
+    {"id": "coinboss_api", "statut": "A_BRANCHER", "acces": "https://www.coinboss.com/api, sans cle (OI, funding, liquidations agreges sur 29 places)", "couverture": "historique pour graphiques", "delai": "direct"}
+   ]
+  },
+  "volatilite_implicite": {
+   "role": "NOUVEAU : indice DVOL de Deribit (BTC, ETH)",
+   "principale": {"id": "deribit_dvol", "statut": "BRANCHE", "acces": "API publique Deribit get_volatility_index_data, sans cle", "couverture": "depuis 03/2021, horaire", "delai": "direct"},
+   "secours": [
+    {"id": "coinboss_api", "statut": "A_BRANCHER", "acces": "options : volatilite implicite, sans cle", "couverture": "a mesurer", "delai": "direct"}
+   ]
+  },
+  "sentiment": {
+   "role": "NOUVEAU : indice peur et cupidite",
+   "principale": {"id": "alternative_me", "statut": "BRANCHE", "acces": "https://api.alternative.me/fng/, sans cle", "couverture": "depuis 02/2018, quotidien", "delai": "quotidien"},
+   "secours": [
+    {"id": "coinboss_api", "statut": "A_BRANCHER", "acces": "indices, sans cle", "couverture": "a mesurer", "delai": "quotidien"}
+   ]
+  },
+  "stablecoins": {
+   "role": "NOUVEAU : offre totale de stablecoins et stablecoins sur Hyperliquid",
+   "principale": {"id": "defillama", "statut": "BRANCHE", "acces": "https://stablecoins.llama.fi, sans cle", "couverture": "depuis 2018, quotidien", "delai": "quotidien"},
+   "secours": [
+    {"id": "coinmetrics_community", "statut": "A_BRANCHER", "acces": "community-api.coinmetrics.io, sans cle", "couverture": "USDT, USDC depuis 2017", "delai": "quotidien"}
+   ]
+  },
+  "actions_sous_jacentes": {
+   "role": "NOUVEAU : prix des actions sous-jacentes des contrats HIP-3 (xyz:TSLA...)",
+   "principale": {"id": "oracle_hyperliquid", "statut": "BRANCHE", "acces": "prix oracle des contextes d'actifs (cryptohftdata, Chainticks)", "couverture": "comme le contexte", "delai": "~1 h"},
+   "secours": [
+    {"id": "syncster_hf", "statut": "CANDIDAT", "acces": "Hugging Face syncster-data/historical-market-data, actions a la minute", "couverture": "s'arrete au 26/10/2026 ; licence non precisee", "delai": "irregulier"}
+   ]
+  },
+  "fills_spot": {
+   "role": "fills spot (coins @N et PURR/USDC) de tous les comptes",
+   "principale": {"id": "hydromancer_hf_fills_spot", "statut": "BRANCHE", "acces": "Hugging Face Hydromancer/hyperliquid-reservoir, CC BY 4.0, SHA-256 (fills_spot, garde entier)", "couverture": "18/11/2025 -> 17/11/2026, ~40 Mo par jour", "delai": "copie figee"},
+   "secours": [
+    {"id": "api_hyperliquid_fills", "statut": "BRANCHE", "acces": "API publique userFillsByTime, sans cle", "couverture": "10 000 derniers fills par compte, spot compris", "delai": "direct (RATTRAPAGE toutes les 6 h)"},
+    {"id": "s3_hl_node_fills", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hl-mainnet-node-data/node_fills_by_block (requester pays)", "couverture": "depuis le 27/07/2025", "delai": "J+1"}
+   ]
+  },
+  "fills_hip4": {
+   "role": "fills des marches a issue HIP-4 (#...), tous les comptes",
+   "principale": {"id": "hydromancer_hf_hip4_fills", "statut": "BRANCHE", "acces": "Hugging Face Hydromancer/hyperliquid-reservoir, CC BY 4.0, SHA-256 (hip4_fills, par mois)", "couverture": "depuis 05/2026 ; le mois en cours est republie (ancienne version gardee)", "delai": "copie figee"},
+   "secours": [
+    {"id": "api_hyperliquid_fills", "statut": "BRANCHE", "acces": "API publique userFillsByTime, sans cle", "couverture": "10 000 derniers fills par compte, issues comprises", "delai": "direct (RATTRAPAGE toutes les 6 h)"},
+    {"id": "collecte_issues_hip4", "statut": "DEJA_TELECHARGE", "acces": "collecte unique des issues reglees (accord Florent 10/12)", "couverture": "issues reglees", "delai": "unique"}
+   ]
+  },
+  "fills_twap": {
+   "role": "tranches de TWAP executees, tous les comptes",
+   "principale": {"id": "hydromancer_hf_twap_fills", "statut": "BRANCHE", "acces": "Hugging Face Hydromancer/hyperliquid-reservoir, CC BY 4.0, SHA-256 (twap_fills, par mois)", "couverture": "depuis 11/2025 ; le mois en cours est republie (ancienne version gardee)", "delai": "copie figee"},
+   "secours": [
+    {"id": "api_hyperliquid_twap", "statut": "BRANCHE", "acces": "API publique userTwapSliceFills, sans cle", "couverture": "2 000 dernieres tranches par compte", "delai": "direct"},
+    {"id": "s3_hl_node_fills", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hl-mainnet-node-data/node_fills_by_block (requester pays)", "couverture": "depuis le 27/07/2025", "delai": "J+1"}
+   ]
+  },
+  "fills_krach_10_10_2025": {
+   "role": "tous les fills de la journee du krach du 10/10/2025 (avant le debut de fills_perp)",
+   "principale": {"id": "hydromancer_hf_crash_fills", "statut": "BRANCHE", "acces": "Hugging Face Hydromancer/hyperliquid-reservoir, CC BY 4.0, SHA-256 (crash_fills, garde entier)", "couverture": "10/10/2025", "delai": "copie figee"},
+   "secours": [
+    {"id": "s3_hl_node_fills", "statut": "PAYANT_AU_TRANSFERT", "acces": "s3://hl-mainnet-node-data/node_fills_by_block (requester pays)", "couverture": "depuis le 27/07/2025, 10/10/2025 compris", "delai": "J+1"}
+   ]
+  },
+  "heure_de_reception_alina": {
+   "role": "notre propre heure de reception (delai reel)",
+   "principale": {"id": "aucune", "statut": "AUCUNE", "acces": "n'existe que si nous collectons en direct", "couverture": "-", "delai": "-"},
+   "secours": [],
+   "perte_connue": "plus mesuree tant que la collecte en direct est arretee ; le labo garde les delais deja mesures"
+  }
+ }
+}

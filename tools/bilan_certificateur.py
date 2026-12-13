@@ -95,7 +95,7 @@ def bilan(root: Path, *, codes: dict[str, str], dire: Callable[[str], Any] = pri
     index = _lire(root / INDEX)
     shards = [e for e in index.get("shards", []) if isinstance(e, dict)] if isinstance(index, dict) else []
     zst = [e for e in shards if str(e.get("shard", "")).endswith(".zst")]
-    gz = [e for e in shards if str(e.get("shard", "")).endswith(".gz")]
+    gz = [e for e in shards if str(e.get("shard", "")).endswith(".gz")]  # zstd-ok: compte des fragments encore en gzip pour le bilan
     index_valide = _index_valide(index)
     if not index_valide:
         dire("  [!] index du coffre absent ou invalide (LOCAL_INDEX.json illisible ou shards mal formés)")

@@ -4,7 +4,31 @@ from hl_observer.backtesting.copy_vault_vnext_train import explore_copy_vault_vn
 
 
 def _row(*, ts: int, vault: str, coin: str, regime_id: str) -> dict:
+    # 13/12/2026 : contrat du 11/12 (« guard L4 intent and entity provenance ») — une ligne d'entraînement doit porter
+    # ses instants d'entrée/sortie, sa quantité (brut recalculé) et ses preuves de carnet SAFE ; même modèle que
+    # tests/test_copy_vault_vnext_train.py. Sans elles, la ligne est écartée et le test ne voit plus 12 lignes.
+    entry_ts, exit_ts = ts + 1, ts + 2
+    refs = [
+        {
+            "role": role,
+            "dataset_id": f"safe-{role.lower()}",
+            "shard_sha256": "a" * 64,
+            "raw_frame_sha256": "b" * 64,
+            "source_catalog_sha256": "c" * 64,
+            "quality": "SAFE",
+            "manifest_verified": True,
+            "replay_compatible": True,
+            "exchange_ts_ms": receive_ts - 1,
+            "received_at_ms": receive_ts,
+        }
+        for role, receive_ts in (("REFERENCE", ts), ("ENTRY", entry_ts), ("EXIT", exit_ts))
+    ]
     return {
+        "entry_ts_ms": entry_ts,
+        "exit_ts_ms": exit_ts,
+        "quantity": 1.0,
+        "execution_book_safe_evidence_status": "SAFE_CAUSAL_COMPLETE",
+        "execution_book_evidence_refs": refs,
         "trade_id": f"train-{vault}-{coin}-{ts}",
         "metaorder_id": f"meta-{vault}-{coin}-{ts}",
         "vault": vault,

@@ -570,3 +570,71 @@ def test_process_restart_requires_a_new_l2_snapshot(tmp_path):
     with gzip.open(shards[-1], "rt", encoding="utf-8") as handle:
         row = json.loads(handle.readline())
     assert row["parsed_summary"]["quality"] == "DESYNC"
+
+
+def test_partitioned_writer_reads_a_new_partition_directory_ahead_in_background(tmp_path, monkeypatch) -> None:
+    """11/12/2026 23:30 — mesuré : au démarrage, chaque partition relit une première fois son dossier de morceaux
+    hors cache (~0,5 s pour 15 000 fichiers) ; ~1 000 partitions = ~9 min de ticks des places natives jetés à
+    chaque relance. Le dossier d'une nouvelle partition est lu d'avance, en tâche de fond, pour le cache du
+    système ; cette lecture ne touche à aucun état de l'écrivain."""
+    import threading
+
+    import hl_observer.collection.partitioned_tick_dataset as module
+
+    writer = PartitionedTickDatasetWriter(tmp_path / "ticks")
+    premier = envelope("bybit_public_ws", "bbo", "BTCUSDT", 1)
+    attendu = writer._partition_directory(premier) / "shards"
+    vu_en_fond = threading.Event()
+
+    def lire(dossier) -> None:
+        if dossier == attendu and threading.current_thread() is not threading.main_thread():
+            vu_en_fond.set()
+
+    monkeypatch.setattr(module, "_lire_le_dossier", lire)
+    writer.append_batch([premier, envelope("bybit_public_ws", "bbo", "BTCUSDT", 2)])
+
+    assert vu_en_fond.wait(10)
+    assert writer._writer(premier).shards_directory == attendu
+
+
+def test_reading_ahead_never_fails_on_a_missing_directory(tmp_path) -> None:
+    import hl_observer.collection.partitioned_tick_dataset as module
+
+    module._lire_le_dossier(tmp_path / "absent" / "shards")
+
+
+def test_native_l2_snapshot_kept_as_canonical_text_is_still_a_valid_anchor(tmp_path):
+    """12/12/2026 : le collecteur natif met le contenu brut en TEXTE JSON canonique avant sa file
+    (``_prepare_queue_envelope``). La regle exigeait un dictionnaire : depuis le 11/12, aucun instantane natif n'etait
+    valide, TOUS les carnets natifs etaient marques DESYNC et chaque instantane relancait une rotation."""
+    from hl_observer.collection.tick_dataset import _raw_text
+
+    writer = PartitionedTickDatasetWriter(tmp_path, rotate_bytes=10_000_000)
+
+    def book(ts, seq, previous, kind="UPDATE"):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", ts)
+        tick.event_kind = kind
+        tick.sequence = seq
+        tick.raw_payload = _raw_text({"action": kind.lower(), "data": [{"seqId": seq, "ts": ts}]})
+        tick.parsed_summary = {
+            "prev_sequence": previous,
+            "depth_curve_replay_ready": True,
+            "bid_levels": 1,
+            "ask_levels": 1,
+        }
+        return tick
+
+    rows = writer.append_batch_records([book(1000, 10, -1, "SNAPSHOT"), book(1001, 11, 10), book(1002, 12, 11)])
+    assert [row["parsed_summary"].get("quality") for row in rows] == [None, None, None]
+    assert len(writer.rotate_all()) == 1
+
+
+def test_native_l2_snapshot_text_must_be_a_non_empty_json_object():
+    for texte, attendu in (("", False), ("{}", False), ("[]", False), ("[1]", False), ("pas du json", False),
+                           (b"{}", False), ('{"a":1}', True), (b'{"a":1}', True)):
+        tick = envelope("okx_public_ws", "l2Book", "BTC-USDT-SWAP", 1000)
+        tick.event_kind = "SNAPSHOT"
+        tick.sequence = 10
+        tick.raw_payload = texte
+        tick.parsed_summary = {"depth_curve_replay_ready": True, "bid_levels": 1, "ask_levels": 1}
+        assert PartitionedTickDatasetWriter._valid_native_snapshot(tick) is attendu, texte

@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from hl_observer.backtesting import copy_vault_copiability as cop
@@ -266,6 +267,48 @@ def test_grappes_sybil_fusionnent_les_clones_pas_les_independants():
     units = cop.detect_sybil_clusters(fills)
     assert units["0xc1"] == units["0xc2"] == "0xc1"
     assert units["0xind"] == "0xind"
+
+
+def test_carte_sybil_gelee_ignore_les_fills_futurs_et_reconstruits():
+    freeze = 1_800_000_000_000
+    rows = []
+    for vault, offset in (("0xc1", 0), ("0xc2", 10_000)):
+        for i in range(200):
+            event_ts = freeze - (offset + i + 1) * 60_000
+            rows.append({"vault": vault, "coin": "BTC", "time": event_ts, "obs": event_ts + 1_000,
+                         "signe": 1, "post": True})
+    for i in range(300):
+        event_ts = freeze + i * 60_000
+        for vault in ("0xc1", "0xc2"):
+            rows.append({"vault": vault, "coin": "BTC", "time": event_ts, "obs": event_ts + 1_000,
+                         "signe": -1, "post": True})
+    # Reconstruction faite après coup : elle ne peut jamais définir une identité connue au gel.
+    for i in range(200):
+        event_ts = freeze - (i + 1) * 60_000
+        rows.append({"vault": "0xc3", "coin": "BTC", "time": event_ts, "obs": event_ts + 2_000,
+                     "signe": 1, "post": False})
+    frame = pd.DataFrame(rows)
+
+    frozen = cop.detect_sybil_clusters_as_of(frame, freeze_ts_ms=freeze)
+    without_future = cop.detect_sybil_clusters_as_of(
+        frame[frame["time"] < freeze], freeze_ts_ms=freeze,
+    )
+
+    assert frozen == without_future
+    assert frozen["0xc1"] == "0xc1" and frozen["0xc2"] == "0xc2"
+    assert "0xc3" not in frozen
+
+    prior_shared = frame[frame["time"] < freeze].copy()
+    common = []
+    for i in range(200):
+        event_ts = freeze - (20_000 + i) * 60_000
+        for vault in ("0xc1", "0xc2"):
+            common.append({"vault": vault, "coin": "ETH", "time": event_ts, "obs": event_ts + 1_000,
+                           "signe": 1, "post": True})
+    merged = cop.detect_sybil_clusters_as_of(
+        pd.concat([prior_shared, pd.DataFrame(common)], ignore_index=True), freeze_ts_ms=freeze,
+    )
+    assert merged["0xc1"] == merged["0xc2"] == "0xc1"
 
 
 def _attribution(net_by_unit_day, exposure=10_000.0):

@@ -13,8 +13,8 @@ creates a freeze candidate and cannot certify the family.
 """
 from __future__ import annotations
 
-import math
 import json
+import math
 from collections import Counter, deque
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
@@ -201,9 +201,28 @@ def _execution_evidence_complete(row: Mapping[str, Any]) -> bool:
         ):
             return False
         catalog_ids.add(catalog_sha.lower())
+    if len(catalog_ids) != 1:
+        return False
+    if row.get("exact_l2_vwap_observed") is True:
+        entry_depth = decimal_value(
+            row.get("entry_executable_quote_depth_exact_decimal")
+        )
+        exit_depth = decimal_value(
+            row.get("exit_executable_base_depth_exact_decimal")
+        )
+        quantity = decimal_value(row.get("quantity"))
+        notional_decimal = decimal_value(positive["notional_usd"])
+        return (
+            entry_depth is not None
+            and exit_depth is not None
+            and quantity is not None
+            and quantity > 0
+            and notional_decimal is not None
+            and entry_depth >= notional_decimal
+            and exit_depth >= quantity
+        )
     return (
-        len(catalog_ids) == 1
-        and float(positive["entry_capacity_usd"]) >= notional
+        float(positive["entry_capacity_usd"]) >= notional
         and float(positive["exit_capacity_usd"]) >= notional
     )
 
@@ -264,7 +283,7 @@ def _train_rows(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     for candidate in candidates:
         by_trade_id.setdefault(candidate[1], []).append(candidate)
     deduplicated = []
-    for trade_id, group in by_trade_id.items():
+    for _trade_id, group in by_trade_id.items():
         if len({item[2] for item in group}) == 1:
             deduplicated.append(min(group, key=lambda item: item[0]))
 

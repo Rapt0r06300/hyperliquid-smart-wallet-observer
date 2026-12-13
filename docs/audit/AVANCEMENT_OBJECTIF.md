@@ -3289,3 +3289,1312 @@ Pourquoi : corriger chaque découverte pour **toutes** les mesures du banc (z �
   - `v4_train` : une source LIVE prouve sa réception par `received_at_ms` seul (64df2b3c2d7c), et un trade n'est causal que si ses carnets portent leur heure de réception (0151750e2731). Ces 3 tests étaient déjà rouges AVANT la fusion ; l'un l'était aussi côté GitHub.
 - **Pertes relues :** les contrôles locaux du plan (« plan vide », « tranches manquantes ») existent encore sous une autre forme (PLAN_SANS_TRANCHES, absentes/étrangères). La progression locale de la carte des trous est remplacée par celle de GitHub, et l'écran du coffre comprend les deux.
 - **Vérifié :** les 283 fichiers de tests touchés par la fusion sont verts en 10 morceaux. Ruff ne signale rien de nouveau dans les fichiers touchés (l'ordre des imports de `coffre_index_labo` a été remis ; ses 9 « une ligne » datent d'avant, comme les 7 882 du dépôt). Aucun reçu n'est périmé (13 rejoués honnêtement). Je n'ai pas mesuré de PnL : rien à annoncer en dollars.
+- **Poussée (20:15) :** POUSSER-GITHUB a créé seul son point de sauvegarde (75565501d00e, 8 fichiers de code), puis a refusé une 2e fois (NO_GO) : le robot de GitHub avait ajouté entre-temps `data: refresh exact dataset metrics` (8d5daf24fa50), et l'outil ne rejoue jamais une fusion locale. Ce commit a été intégré sans conflit (fusion 504481144fd4, index mis à jour pour ce seul fichier, version locale du disque intacte). Relance : **SYNCHRONIZED**, local = GitHub = 504481144fd4, sans aucun forçage.
+
+## 11/12/2026 20:38 — Collecteurs rallumés (20:27, demande de Florent) puis audit
+
+- **Rallumage :** `LANCER_COLLECTEURS_COPY_VAULT.cmd` dans sa propre fenêtre, avec 8,5 Go libres, le labo arrêté et 0 collecteur avant. Le superviseur voit 19/19 collecteurs actifs (39 processus Python, 1,45 Go en tout). Données fraîches à la seconde : fills par relevé et en direct, BBO, carnets L2 des leaders, carnets des places, vaults, contexte des leaders, liquidations, rattrapage des fills. Relevé REST : 245 leaders, 0 refus 429, 0 échec. Contexte des actifs : 0 refus 429 depuis le rallumage. Explorateur : premier cycle complet.
+- **🔴 Perte réelle, ancienne et jamais notée : deux collecteurs jettent la majorité des ticks bruts.** Chacun sature UN cœur (Python) : sa file d'écriture plafonne à 256 Mo, puis chaque tick en trop est jeté et marqué comme trou (honnête, mais perdu).
+  - `bbo-collector` (Hyperliquid + Binance, 8 coins) : 937 940 ticks reçus, 272 744 écrits, 710 685 jetés, **72 % de perte** (CPU mesuré : 103 % d'un cœur). La session précédente (69 h jusqu'au 8/12) en avait jeté 390 millions.
+  - `native-venues` (Bybit, OKX, Bitget, Gate) : 63 360 écrits, 2 228 498 jetés, **97 % de perte**. Ce sont les données « entre plateformes » que Florent veut réactiver.
+  - Piste de vitesse repérée, non appliquée : chaque tick écrit est mis au format « canonique » dans la boucle principale du BBO, puis 99,9 % de ces événements sont refusés (227 831 sur 227 953), et le registre qui les recevrait est coupé par défaut. À mesurer avant de toucher : répartir l'écriture sur plusieurs processus, ou sortir ce travail inutile du chemin chaud.
+- **Écran :** le superviseur affiche pour `userfills-poll` la dernière ligne d'un vieux journal du 8/12 (« COLLECTOR_LEASE_UNREADABLE ») comme si elle était actuelle. Le relevé tourne normalement ; il écrit dans `poll-leaders.log`.
+- **Démarrage :** les « 385 trous critiques » des points de contrôle sont 385 échecs de lecture entre 20:27:42 et 20:31:04. Le fichier `vault_fills_live.jsonl` venait d'être archivé par le lanceur et n'a été recréé qu'au premier fill (20:31:45). Plus aucun trou ensuite.
+- **Trou de collecte :** rien n'a été collecté entre le 8/12 15:55 et le 11/12 20:27 (hors le rattrapage unique des fills du 10/12). Un nouveau rattrapage se décide au cas par cas avec Florent.
+- **Ressources :** la mémoire libre est descendue de 8,5 à 2,5-4,3 Go. Ce n'est pas Python (1,45 Go) : c'est le cache système (6,8 → 8,6 Go), le pool paginé (~5 Go) et la machine WSL (5,2 Go). Disque C: 282 Go libres.
+- **Mémoire, précision (mesures de 20:38) :** point bas à 2,1 Go disponibles à 20:38:33 ; dix secondes plus tard, Windows avait vidé le cache système (8,95 → 5,16 Go) et la mémoire disponible était remontée à 4,85 Go. C'est un va-et-vient du cache de fichiers, pas une fuite. À surveiller tout de même : les creux approchent le niveau de l'incident du 1/12 (2,55 Go).
+
+### 11/12/2026 22:15 — Collecteurs BBO et places natives : les ticks ne sont plus jetés (accord de Florent : « Oui Arrange tout »)
+
+- **Cause mesurée :** à chaque mise à jour de manifeste, l'écrivain relisait deux fois tout le dossier des morceaux de la partition. Ces dossiers gardent tous les morceaux depuis le 7/11, jusqu'à 19 000 fichiers par partition. Une relecture coûte environ 140 ms quand le dossier est en cache, et environ 0,5 s sinon. Pour le BBO, relire ses 249 dossiers prenait 15 s, et il le faisait toutes les 5 s. Côté places natives, un lot de 3 532 ticks est resté bloqué 126 s.
+- **Correctif 1 (`src/hl_observer/collection/tick_dataset.py`) :** les deux listes du manifeste sont gardées en mémoire. Le dossier n'est relu que si son heure de modification a changé. Une fermeture de morceau ajoute ses deux noms à la liste au lieu de tout relire. Le manifeste reste identique à une relecture complète, y compris si un autre outil pose ou retire un fichier. Quatre tests, rouges avant la correction.
+- **Correctif 2 (`tools/collecter_native_venues.py`) :** un lot prend toute la file au lieu de 5 000 ticks (≈ 3 500 avec l'estimation d'octets). Chaque lot paie un fsync par partition touchée, environ 1 150 partitions et 3 s, quelle que soit sa taille. Banc : 1 200 ticks/s avec des lots de 3 500, 4 500 ticks/s avec des lots de 15 000. La mémoire reste bornée par les plafonds de la file : 509 Mo pour le processus.
+- **Redémarrage :** seulement ces deux processus enfants, arrêtés à 21:54:41 et relancés à 21:54:47 par leurs lanceurs. Les autres collecteurs n'ont pas été touchés.
+- **Résultat :** le BBO ne jette plus rien depuis 21:57 (0 %, contre 72 % avant), avec 65 000 à 158 000 ticks écrits par minute, et son CPU passe de 103 % à 42 %. Les places natives sont à 4 %, 0 % et 6 % de pertes de 22:08 à 22:10, contre 96 % avant, avec environ 220 000 ticks écrits par minute. Le démarrage coûte environ 12 minutes de fortes pertes : il faut une première relecture, hors cache, de chacun des quelque 1 000 dossiers. Les petites pertes qui restent tombent pendant les vagues de fermeture : chaque place renouvelle volontairement sa connexion toutes les 5 minutes (`venue_session_s = 300`), et ses quelque 300 partitions ferment alors leur morceau ensemble.
+- **Essayé, non gardé :** écrire les partitions en parallèle avec 8 fils. C'est 3 fois plus rapide sur des lots de 3 500 ticks (3,7 s → 1,15 s), mais plus lent sur des lots de 15 000 (3,7 s → 4,4 s), car la mise en forme des lignes occupe un seul cœur. En direct, les lots font environ 20 000 ticks, donc le code a été retiré.
+- **Mesuré, laissé tel quel :** la mise en forme canonique du BBO coûte 6 µs par tick, soit environ 1 % d'un cœur. Ce n'était pas la cause.
+- **Écran (`tools/watch_economic_collectors.py`) :** une ligne de journal vieille de plus de 5 minutes s'affiche désormais avec « [journal muet depuis le JJ/MM HH:MM] » au lieu de passer pour l'état actuel du collecteur. Cela visait la vieille ligne `userfills-poll` du 8/12. La correction prendra effet au prochain lancement du superviseur, qu'on ne redémarre jamais en cours de campagne. Un test, rouge avant la correction.
+- **Tests :** les 37 fichiers de tests qui touchent ces modules donnent 625 verts et 2 sautés. Ruff ne relève aucune nouvelle remarque ; les 10 de `watch_economic_collectors.py` existaient déjà.
+- **Constats laissés pour plus tard :** (1) les morceaux s'accumulent sans fin dans les dossiers vivants, donc le coût du démarrage grandira encore. (2) Un morceau fermé juste après un redémarrage mélange deux identifiants de connexion. Cela vient de la reprise du fichier en cours ajoutée le 8/12. Chaque ligne garde son identifiant, et le cas des carnets L2 est déjà traité à part.
+- **Rattrapage des fills (même accord) :** en cours. Il couvre 45 comptes actifs sur la fenêtre du 10/12 11:01 au 11/12 21:25 et écarte les fills déjà au coffre ou déjà captés en direct. À 22:15, 19 comptes sont faits. 0xc179e039 a atteint la limite de conservation de la source : 15 597 fills ajoutés, mais le début de la fenêtre est perdu. 0x25773676 est en ÉCHEC, comme le 10/12, sur une ligne de règlement à prix 0 que le lecteur refuse ; la règle n'est pas assouplie.
+
+### 11/12/2026 23:57 — Places natives : les pertes dues aux vagues de fermeture sont réglées (suite de 22:15, même accord)
+
+- **Correction de l'entrée de 22:15 :**
+  - le chiffre de 509 Mo était sous-estimé. Les listes de morceaux gardées en mémoire (~235 octets par morceau) ont ensuite fait monter les places natives à 1 080 Mo et le BBO à 495 Mo ;
+  - les pertes restantes n'étaient pas « petites » : ~15 % des ticks par tranche de 5 minutes.
+- **Cause 1, reconstituée depuis les noms des morceaux :** les quatre places renouvelaient leur connexion à la même seconde (`venue_session_s = 300`). ~1 000 partitions fermaient alors leur morceau ensemble, en une vague de 48 à 79 s.
+- **Cause 2, mesurée au banc (~1 200 partitions) :**
+  - un lot paie ~4,3 s de fsync fixes (un par partition), plus ~62 µs par tick ;
+  - à ~3 800 ticks/s, la file garde ~21 000 ticks en régime établi, et ~38 000 quand les fsync ralentissent ;
+  - son plafond de 256 Mo estimés n'en tenait que ~28 900 : elle débordait donc aussi en dehors des vagues.
+- **Correctifs.** Chaque test a été vu rouge avant le correctif.
+  1. `native_venue_coordinator.py` — sessions décalées : chaque place finit sa session à sa propre phase de l'horloge (Bybit 0, OKX ¼, Gate ½, Bitget ¾ de la période). Une session dure de 10 à 110 % de la période. 2 tests.
+  2. `tick_dataset.py` — listes de morceaux gardées compactes : noms joints par NUL puis compressés, ~27 octets par morceau. La liste des manifestes n'est pas stockée quand elle se déduit exactement des noms (« morceau + suffixe »). Places natives : 1 080 → ~410 Mo ; BBO : 495 → ~275 Mo. Coût : ~2,8 ms par fermeture. 2 tests.
+  3. `tick_dataset.py` — une partition calme lit son dossier au repos avant de fermer son morceau ; sinon, chaque fermeture relisait tout le dossier. 1 test.
+  4. `collecter_native_venues.py` — file portée de 256 à 768 Mo estimés, soit de ~28 900 à ~86 000 ticks. Mesuré : 4,8 à 7,5 Ko réels par tick, donc 410 à 650 Mo au pire. Avec des lots de 84 000 ticks, l'écrivain passe de ~4 700 à ~9 000 ticks/s. 1 test.
+  5. `partitioned_tick_dataset.py` — le dossier de morceaux d'une nouvelle partition est lu d'avance en tâche de fond : 4 fils démons, cache du système seulement, aucun état de l'écrivain touché. Pertes au démarrage : ~9 min → ~5 min. 2 tests.
+- **Redémarrages** (processus enfants seuls, relancés par leurs lanceurs) :
+  - places natives à 22:28:58, 23:02:05, 23:27:12 et 23:30:48 ;
+  - BBO à 23:02:05.
+
+  Chaque démarrage des places natives a coûté 5 à 9 min de fortes pertes.
+- **Résultat :**
+  - places natives : 0 % de ticks jetés chaque minute depuis 23:38 (19 minutes d'affilée), avec 120 000 à 240 000 ticks écrits par minute et une file montée au plus à ~39 000 sur ~86 000 ;
+  - BBO : 0 % depuis 23:03 ;
+  - mémoire : ~650 à 680 Mo pour les places natives, ~295 Mo pour le BBO, 10,2 Go de RAM libre.
+- **Essayé, non gardé :** fermer les morceaux en parallèle avec 4 à 8 fils ; le banc ne montre que ~25 % de gain.
+- **Laissé tel quel :**
+  - le seuil de manifeste à 128 lignes, fixé par un test ;
+  - la compression gzip au niveau 9 : le niveau 6 ne gagne que ~25 % de temps, et le niveau 1 grossit les fichiers de ~75 %.
+- **Tests :** 633 verts et 2 sautés sur les 37 fichiers touchés. `revalider_receipts --lister` : 0 périmé, 0 en échec.
+- **Reste ouvert :** les dossiers de morceaux grossissent sans fin (10 000 à 19 000 fichiers chacun).
+
+### 12/12/2026 00:14 — Rattrapage unique des fills du 10/12 11:01 au 11/12 21:25 : terminé (accord de Florent du 11/12, « Oui Arrange tout »)
+
+- **Périmètre :** 45 comptes actifs, lus en lecture seule sur la source publique Hyperliquid.
+- **Fills écartés :** ceux déjà présents au coffre, ceux déjà écrits par les passes précédentes et, pour la fin de la passe, ceux déjà captés en direct depuis le rallumage de 20:27.
+- **Résultat :** 260 337 fills ajoutés (242 065 en passe principale, puis 18 272 pour terminer les deux comptes restés incomplets). 5 126 fills étaient déjà connus et n'ont pas été réécrits.
+- **États des 45 comptes :**
+  - 34 sont complets.
+  - Pour 11 comptes, la source a atteint sa limite de conservation (~10 000 fills par compte) : le début de la fenêtre est perdu, faute de source. Comptes concernés : 0xc179e039, 0x0622a219, 0x382bf59b, 0x38b67321, 0x3ee6903c, 0x57d8e75f, 0x6d80820e, 0x8d8a7c24, 0xbb828515, 0xbf4d9535, 0x25773676.
+- **Correction de l'entrée de 22:15 sur 0x25773676 :** il était en ÉCHEC à cause de règlements à prix 0. À la reprise de 00:11, la source ne rendait plus ces lignes : la fenêtre entière a passé la validation complète, sans règle assouplie.
+- **Où sont les données :** `runtime/data/rattrapage_fills_manquants.jsonl` (194 Mo, passes du 10/12 comprises). Le fichier attend la prochaine passe du Certificateur pour être scellé au coffre. Il n'a pas été scellé cette nuit, parce qu'une passe complète charge le disque que les collecteurs venaient de retrouver.
+- **Bilans :** `bilan_fills_11_12.json` et `bilan_fills_suite_11_12.json`, dans le dossier de travail de la session.
+
+## 12/12/2026 01:06 — Labo lancé (00:20) : une optimisation, deux réparations, le collecteur natif figé
+
+**Lancement :** le labo autonome a démarré à 00:20, en PAPER. Il a fait les juges, puis il attend la mémoire. À 01:03 il avait 1,3 Go libre et il lui faut 3,0 Go pour préparer le corpus.
+
+**Optimisation des lectures du coffre (`coffre_tranches.flux`) :**
+- Avant, chaque relecture d'un morceau décodait toutes ses lignes.
+- Maintenant, la première lecture complète et valide d'un morceau garde un « relevé » : l'instant et le marché de chaque ligne. Les lectures suivantes ne décodent que les lignes gardées.
+- La clé du relevé contient le chemin, la taille, la date de modification et la famille. Un fichier réécrit est donc relu en entier. Le budget est de 256 Mio, les plus anciens relevés sont oubliés en premier.
+- Preuve sur le vrai coffre : **0 écart** entre l'ancien et le nouveau chemin. Temps : 432 s avant, 285 s après. 296 relevés pour 189 Mo.
+- 15 tests dans `tests/test_coffre_tranches_releve.py`.
+- Coût : ma preuve a chargé le disque de 00:30 à 00:42. Le collecteur natif a jeté environ 55 000 ticks entre 00:31 et 00:36. Leçon : ne pas lancer de grosse lecture du coffre en même temps que le labo et les collecteurs.
+
+**Réparation 1, le labo cède le disque :**
+- Mesure de 00:45 : les juges du labo écrivaient 32 Mo/s de fichiers temporaires avec une priorité disque normale. Sous Windows, la priorité CPU « inactive » ne baisse pas la priorité disque.
+- Désormais, un outil lourd du labo et tous ses enfants passent en priorité disque très basse (`labo_autonome_machine._ceder_le_disque`). 2 tests.
+- Je l'ai aussi appliqué au labo en cours. L'écrivain natif est passé de 50 à 99 manifestes en 30 s.
+
+**Réparation 2, le collecteur natif ne doit plus s'arrêter sur un battement refusé :**
+- Le battement natif est figé depuis **00:38:17**. Le lanceur l'affiche « STALE ».
+- Cause reproduite en test : sous Windows, `os.replace` échoue (WinError 5) quand un autre processus tient le fichier battement ouvert.
+- L'ancienne fonction `_atomic_json` du collecteur natif laissait sortir cette erreur de sa boucle. Le collecteur entrait alors dans son chemin d'arrêt.
+- La trace de l'erreur n'apparaîtra qu'à la sortie du processus. Le déclencheur exact reste donc à confirmer.
+- Correctif : 8 essais en 0,28 s au plus, puis la fonction rend « non écrit » sans lever d'erreur. La boucle réessaie au tour suivant.
+- Le module partagé `heartbeat_collecteur` réessayait déjà. Le BBO passe par ce module, il n'était donc pas exposé.
+- 3 tests dans `tests/test_native_venues_battement.py`. Le faux du vieux test répond maintenant « écrit ». 18 sur 18 verts.
+
+**État à 01:06 :**
+- Le processus natif (enfant 25632) occupe **9 Go engagés** et ne collecte plus rien depuis 00:38.
+- La mémoire libre est de 1,4 Go et le labo attend.
+- J'ai tenté de suspendre ce processus. La vérification automatique de Claude Code a refusé. Je demande l'accord à Florent pour arrêter cet enfant seul. Son lanceur le relancera avec le correctif.
+- Les places natives n'ont aucune collecte de 00:38 jusqu'au redémarrage.
+
+**Rien n'a été poussé.** Il n'y a pas de poussée pendant que le labo tourne.
+
+## 12/12/2026 08:43 — Collecteur natif redémarré (accord de Florent) ; le labo ne pouvait plus préparer aucun corpus depuis le 9/12, corrigé
+
+**Collecteur natif :**
+- Florent a dit oui. J'ai arrêté l'enfant 25632 à 08:26:56, rien d'autre. Son lanceur l'a relancé à 08:27:29 (enfant 45048) avec le correctif du battement. Le battement est frais.
+- La mémoire libre est passée de 1,2 Go à 13,7 Go.
+- **Trou de collecte des places natives : de 00:38:17 à 08:27:29.**
+- Le démarrage a jeté **1 321 640 ticks** pendant ses 9 premières minutes : la file était pleine, avec des lots de 84 000 lignes écrits en 12 à 30 s.
+- Depuis 08:36:45, plus rien n'est jeté et la file est vide.
+- Le démarrage lent du natif (ouverture de 1 262 partitions) est la prochaine optimisation à mesurer.
+
+**Le labo refusait chaque corpus depuis le 9/12 :**
+- À 08:27, dès que la mémoire est revenue, le labo a tenté trois fois de préparer son corpus neuf. Les trois fois, en 0,6 s : « PLAN_PERIME_OU_NON_LIE:COFFRE_INDEX.json ». Il s'est ensuite mis en attente jusqu'à 14:29.
+- Cause : `conduire_labo_par_tranches._plan_depuis_le_coffre` ne notait l'empreinte du catalogue (`COFFRE_INDEX.json`) que pour `runtime/reports/plan_tranches.json`. Le labo écrit son plan dans son propre dossier, donc l'empreinte valait None.
+- Or la phase 1 exige les deux empreintes depuis le durcissement du 9/12 (commit 825e9af4fd55). Aucun corpus du labo ne pouvait donc passer.
+- Correctif, qui renforce le contrôle : l'empreinte du catalogue est notée partout où un plan est écrit, et le plan est vérifié avant d'être écrit. Sans catalogue lisible, aucun plan n'est écrit.
+- 2 tests dans `tests/test_plan_tranches_lie_au_catalogue.py`, qui ont échoué avant le correctif. 164 tests verts dans les fichiers voisins.
+- Preuve sur le vrai coffre : un plan écrit hors de `runtime/reports` est accepté par la vérification de la phase 1 (81 tranches).
+- Pour relancer sans attendre 14:29 : dans `runtime/labo_autonome/ETAT.json`, la clé `preparation_abandonnee_a` a été déplacée vers `preparation_abandon_leve`, avec l'ancienne valeur, l'heure et la raison. Le fichier a été réécrit au même format, à l'octet près.
+- Le labo a repris seul au tour suivant. **La phase 1 du corpus neuf tourne depuis 08:39:13** : 81 tranches, depuis le 19/11, en priorité disque très basse, avec 13,4 Go libres. Le rythme n'est pas encore mesuré.
+
+**Rien n'a été poussé.** Pas de poussée pendant que le labo tourne. Les changements locaux non poussés :
+- le collecteur natif ;
+- le relevé du coffre ;
+- la priorité disque du labo ;
+- le plan lié au catalogue ;
+- leurs tests.
+
+## 12/12/2026 12:49 — Le labo cherche enfin ; le collecteur natif jette quand le labo calcule, son écrivain est 1,5 à 1,8 fois plus rapide
+
+**Labo :**
+- Corpus neuf prêt à 10:23 (du 19/11 au 10/12), en 1 h 44 (6 238 s, pic 1,41 Go).
+- Lots du moteur faits à 11:04, 11:57 et 12:46 : **192 essais, 1 positif**.
+- Meilleur essai : **+0,93 USD par jour, sur TRAIN seulement** (exploratoire, aucune preuve de gain). Verdict du moteur : `TROP_PEU_D_ESSAIS`. La recherche continue, lot par lot.
+- Le code du cerveau modifié cette nuit par un autre agent (non commité, 03:23) n'a pas bloqué les lots.
+
+**Collecteur natif, pertes pendant les calculs du labo :**
+- De 08:37 à 12:48, il a jeté 3 019 422 ticks de plus (total 4 341 062), pour 44,4 millions écrits.
+- Les pertes viennent par à-coups de 50 000 à 380 000 en 5 min, surtout depuis que le labo explore (10:23).
+- Les collecteurs et le labo ont la même priorité CPU « inactive » (64), par choix du lanceur (`bounded_collection._background_creation_flags`).
+- Mais la machine n'est occupée qu'à 25-45 % : le goulot n'est pas le CPU.
+- Mesure de 12:42 : l'écrivain met 5 à 9 s pour 20 000 lignes, et sa file oscille entre 3 000 et 25 000.
+
+**Cause mesurée :**
+- Chaque lot force sur le disque (`os.fsync`) chaque partition touchée, **une par une**.
+- Mesure du 12/12 12:44 sur ce disque, 300 partitions :
+  - écrire sans forcer : 0,1 s ;
+  - forcer une par une : 1,1 à 2,6 s ;
+  - forcer 8 à la fois : 0,4 à 0,5 s.
+
+**Optimisation : forçage groupé et parallèle, mêmes garanties.**
+- Fichiers : `tick_dataset.py` et `partitioned_tick_dataset.py`.
+- Pendant un lot, chaque partition écrit sans forcer. À la fin du lot, toutes sont forcées en parallèle (8 à la fois), puis leurs index sont réécrits.
+- Garanties verrouillées par 6 tests (`tests/test_tick_dataset_fsync_groupe.py`) :
+  - le lot ne rend la main qu'une fois tout forcé ;
+  - une partition est forcée avant d'être fermée en morceau et avant que son index soit réécrit ;
+  - un écrivain seul force tout de suite, comme avant ;
+  - les octets écrits sont identiques.
+- Si un forçage échoue, le carnet natif concerné est marqué « trou », comme lors d'un échec d'écriture avant.
+- 601 tests verts (2 sautés) sur les 34 fichiers qui touchent ces écrivains et les collecteurs.
+- Mesure sur ce disque, vrai écrivain, 300 partitions, 4 lots de 19 800 lignes, deux tours : **ancien 7,68 s et 7,28 s, neuf 4,34 s et 4,97 s**. Fichiers de données identiques à l'octet.
+
+**Démarrage lent du natif, vérifié :**
+- La reprise des fichiers en cours ne coûte presque rien : 1 011 fichiers, 317 Mo, quelques secondes.
+- Le démarrage lent vient donc surtout des forçages en série et des index, que le nouveau code fait en parallèle.
+
+**À appliquer :**
+- Le natif ne charge le nouvel écrivain qu'au redémarrage de son enfant.
+- Un redémarrage a coûté 1,32 million de ticks ce matin.
+- Les pertes actuelles sont d'environ 0,75 million par heure pendant que le labo explore.
+- Il faut l'accord de Florent pour redémarrer l'enfant : la vérification automatique l'exige.
+
+## 12/12/2026 13:33 — Natif redémarré à 13:17:53 (accord de Florent) : démarrage bloqué ; deuxième correctif de l'écrivain
+
+- L'enfant natif 45048 a été arrêté à 13:17:53. Avant l'arrêt : 4 506 013 ticks jetés, 49 467 578 écrits. Le nouvel enfant 3676 tourne avec le forçage parallèle.
+- **Son démarrage est bloqué depuis 15 min** : 44 469 lignes écrites, 2,15 millions jetées, et un lot ouvert depuis 392 s à 13:32.
+- Mesure de 13:22 : environ 96 000 lectures par seconde, presque toutes des lectures de dossiers.
+- Cause : chaque réécriture d'index relisait **deux fois** (deux `glob`) son dossier de morceaux, environ 18 000 fichiers par partition, pour 1 011 partitions.
+- Ce matin à 08:27, le labo ne calculait pas (il attendait de la mémoire). Cette fois, il calcule pendant le démarrage.
+
+**Deuxième correctif :**
+- Une seule lecture du dossier (`TickDatasetWriter._lire_les_morceaux`, un `os.scandir`), avec les mêmes listes, le même ordre et la même règle de casse que `glob` (Windows insensible, POSIX sensible).
+- Les index dus en fin de lot sont réécrits en parallèle, toujours après le forçage des données.
+- Le test d'équivalence a attrapé un écart avant toute mise en service : `ticks.jsonl.gz`, où le début et la fin du motif se chevauchent. Corrigé.
+- L'ancien test du 11/12 (une seule relecture complète sur 4 fermetures) compte désormais les lectures de dossier : 1 passe au lieu de 2.
+- 604 tests verts (2 sautés) sur les 34 fichiers concernés.
+- Mesure sur 13 vrais dossiers (184 568 fichiers, en lecture seule) : **listes identiques**, ancien 2,89 s, neuf 0,95 s (3 fois plus rapide). Estimation pour 1 011 partitions : 225 s avant, 74 s après.
+- Actif seulement au prochain redémarrage de l'enfant natif.
+
+## 12/12/2026 14:03 — L'IA locale peut tourner sur le processeur ; natif redémarré avec la lecture unique du dossier
+
+**Demandes de Florent.** « Si c'est le cas, l'IA ne se mettra jamais en route », puis « Fais tout le nécessaire ».
+
+**Constat sur l'IA, mesuré.**
+- Toute la journée, la carte graphique n'avait que 2,4 à 2,7 Go libres sur 16. Il en faut 6,5.
+- Registre du banc : 6 refus sur 6 le 12/12. Les jours précédents, quand la carte avait la place, l'IA a été consultée 97 fois le 4/12 et 7 fois le 11/12.
+- La carte et la plus grosse part de la mémoire vive sont prises par des programmes hors du projet. Je n'y touche pas.
+
+**Ce qui change (`tools/labo_ia_locale.py`, `tools/labo_cerveau.py`, `tools/banc_des_hypotheses.py`).**
+- Nouvelle fonction `ou_tourner()`. Elle répond « carte », « processeur » ou « nulle part », avec la raison en clair.
+- **Sur la carte :** rien ne change.
+- **Carte pleine :** l'IA passe sur le processeur seulement si deux conditions sont réunies :
+  - au moins 10,5 Go de mémoire vive disponible. C'est la place du modèle, environ 7,4 Go (5,2 Go de poids, environ 1,8 Go de contexte, environ 0,4 Go de calcul), plus la réserve de 3 Go des collecteurs ;
+  - au moins 6 cœurs logiques libres, mesurés sur 2 s.
+- **Sur le processeur :**
+  - elle prend au plus 4 fils, à la priorité « inactive » héritée du labo ;
+  - la carte lui est masquée (`CUDA_VISIBLE_DEVICES=-1` et `num_gpu: 0`) ;
+  - c'est toujours le petit modèle, `qwen3:8b`.
+- **Garde de la mémoire :** pendant qu'elle tourne sur le processeur, un garde éteint le serveur que le labo a lancé dès que la mémoire disponible passe sous 3 Go. Le lot se fait alors sans elle.
+- La raison affichée à l'écran donne maintenant les deux refus, par exemple : « carte graphique : 2,7 Go libres, il en faut 6,5 ; processeur : mémoire vive disponible 9,4 Go, il en faut 10,5 ».
+- Les notes du banc disent « sur le processeur » quand c'est le cas.
+
+**Mesure réelle à 13:59 :** pas encore de place, ni sur la carte (2,7 Go libres) ni sur le processeur (9,4 Go de mémoire vive).
+- L'IA s'allumera d'elle-même au prochain lot ou passage qui trouve la place.
+- Sa vitesse réelle sur le processeur n'est **pas encore mesurée** : la note de ce passage en donnera la durée.
+- Le nouveau code s'applique au prochain lancement du banc et du moteur, sans redémarrer le labo.
+
+**Tests.**
+- 22 nouveaux tests dans `tests/test_labo_ia_processeur.py`, vus rouges avant le code.
+- 4 fixtures de `tests/test_labo_cerveau.py` et 1 de `tests/test_banc_ia_consigne.py` ont été adaptées au nouveau choix d'emplacement, avec les mêmes refus qu'avant.
+- 161 tests IA, cerveau et banc verts ; ruff propre.
+
+**Collecteur natif.**
+- L'enfant 3676 a été arrêté à 13:40:31, avec l'accord de Florent (« Fais tout le nécessaire »). Il jetait encore 400 à 1 500 ticks par seconde, 23 min après son démarrage.
+- Son lanceur a relancé l'enfant 30024 vers 13:41:30, avec la lecture unique du dossier et les index de fin de lot en parallèle.
+- **Démarrage :** environ 15 min de pertes (1 984 702 ticks jetés). La fois précédente, plus de 23 min, et ce n'était pas fini.
+- **Depuis 13:56 :** 0 tick jeté, plus de 2 800 écrits par seconde, lots de 1 à 14 s.
+- **BBO :** 62 173 ticks jetés entre 13:48 et 13:53, pendant ce démarrage (disque partagé), puis 0.
+
+**Ce qui reste (non fait, pour décision).**
+- L'index de chaque partition native fait jusqu'à 1,34 Mo : il liste tous les morceaux, par exemple 8 665 pour `bybit/bbo/0GUSDT`.
+- Une réécriture coûte environ 30 ms : 5 ms de JSON, 24 ms d'écriture.
+- Le seuil `MANIFEST_FLUSH_RECORDS = 128` est verrouillé par un test : il ne change pas sans décision.
+- Le démarrage relit environ 1 000 dossiers hors cache. Le cache disque est petit parce que la mémoire libre l'est.
+- Les dossiers de morceaux grossissent sans fin : c'est la cause de fond.
+
+**Incident de ma part, réparé.** Une commande de lecture `wsl.exe -e …`, lancée sans nommer de distribution, a démarré la distribution Ubuntu, qui était arrêtée. Je l'ai remise à l'arrêt aussitôt (`wsl --terminate Ubuntu`). Rien d'autre n'a été touché dans WSL.
+
+## 12/12/2026 14:10 — Pourquoi le labo « ne fait rien » : le coffre n'est plus nourri depuis le 10/12 ; 2 rouges réparés
+
+**Demande de Florent :** « Il faut absolument tout réparer. Apparemment, le laboratoire n'arrive à rien faire. Il ne trouve absolument rien et l'IA ne fonctionne pas. »
+
+**Cause principale, mesurée : le coffre n'a rien reçu depuis le 10/12 à 18:23.** C'est la dernière écriture de `runtime/coffre_certifie/CERTIF_JOURNAL.jsonl`.
+- Le corpus du moteur s'arrête le 10/12 à 16:59. Le pilote n'en prépare un neuf que si le coffre a au moins `JOURS_NEUFS_MIN = 2,0` jours de plus.
+- Sceller maintenant ne donnerait que 1,88 jour. Il faut des données jusqu'au 12/12 16:59 au moins.
+- Tous les juges des tests en avant attendent pour la même raison :
+  - portage, règle gelée : « 0 jour » ;
+  - gros ordres tenus 8 h et leaders suivis 5 min : « TROP TOT » ;
+  - HLP : +0,2338 USD en 19,4 jours, « MORE_DATA ».
+- Seul le Certificateur fait entrer des jours dans le coffre.
+- **Passe proposée :** `Certificateur Coffre Fort.cmd --sans-rattrapage --sans-publication` à partir de 17:30.
+  - Toutes ses étapes sont locales : vérifié par grep, aucun appel réseau ni clé dans `coffre_donnees_externes`, `reparer_quarantaine`, `prouver_scellement`, `cryptohftdata_compacteur` et `coffre_derives`.
+  - Le lancement programmé a été **refusé par le garde automatique** : il attend l'accord explicite de Florent.
+
+**« Il ne trouve rien » : ce n'est pas une panne, c'est la mesure.**
+- 4 corpus, 1 728 essais : jamais une stratégie dont l'estimation prudente soit positive.
+- Médiane du dernier lot : −12,4 pb par trade après frais. Meilleur réglage : +17,7 pb sur les jours d'apprentissage seulement.
+- Banc : 2 000 hypothèses mesurées, dont 826 sur 10 mois d'historique externe ; 0 gelée qui tienne.
+- Aucun chiffre ne sera inventé pour faire « trouver » quelque chose au labo.
+
+**2 tests rouges réparés : `tests/test_labo_brain_conclusion_contract.py`.**
+- Ils viennent de modifications de `tools/labo_cerveau.py` faites dans la nuit par un autre outil : écriture JSON par `tempfile.mkstemp` avec forçage sur le disque, et lecture stricte du bilan (`_lire_etat_dict`, `_lots_conclus`).
+- Le test recopie ces fonctions dans un espace isolé, sans `tempfile`, `os`, `contextlib`, ces deux fonctions utilitaires ni `LotNonMesurable`.
+- La fixture a été complétée et le code n'a pas été touché : 3 tests sur 3 verts, ruff propre.
+- Suite labo, banc et Ollama (34 fichiers) : 644 verts, 1 sauté. Les 2 seuls rouges étaient ceux-là.
+- **Correction (14:12) de la ligne « 4 corpus, 1 728 essais » ci-dessus, qui est fausse.** L'écran du labo liste 5 conclusions sur 4 dates de fin de corpus : 256 (29/11), 704 (01/12), 384 et 384 (04/12, ligne en double) et 256 (10/12). Cela fait 1 984 essais, ou 1 600 si la ligne du 04/12 est un doublon d'affichage. Aucune n'a d'estimation prudente positive.
+- **14:13 — perte causée par moi.** Entre 14:01 et 14:11, le collecteur natif est passé de 1 984 702 à 2 090 337 ticks jetés (+105 635), et le BBO de 914 313 à 921 968 (+7 655). Cela correspond à ma suite de tests, lancée en priorité normale, alors que les collecteurs tournent en priorité « inactive ». Les pertes se sont arrêtées net à 14:11. Désormais, mes tests sont lancés en priorité « inactive » (mémoire `mes_tests_font_jeter_des_ticks`).
+
+## 12/12/2026 14:20 — Ménage, puis rattrapage complet des jours manquants (accord de Florent)
+
+**Demandes de Florent :**
+- « Pour l'instant, ferme tout ce qui n'est plus nécessaire. Et ensuite, je te laisse l'autorisation de tout faire. »
+- « On doit absolument rattraper tous les jours manquants, seconde par seconde, bougie par bougie. »
+- « ne touche pas à salade » : rien n'y a été touché.
+
+**Ménage.**
+- Inventaire de tous les processus python, node, cmd, claude, ollama et git. Aucun orphelin ni processus à moi :
+  - les lanceurs desktop-commander appartiennent à des sessions Claude vivantes ;
+  - le reste, ce sont les collecteurs, le pilote du labo et sa garde mémoire, et Codex (non touché).
+- **Seul arrêt : un démon git `fsmonitor` orphelin (lancé le 03/12), qui surveillait tout le projet pour rien.**
+  - Le projet a `core.fsmonitor = false`, donc git ne l'interrogeait jamais.
+  - Il recevait pourtant chaque écriture des collecteurs (plus de 3 000 par seconde) et occupait environ 1,3 Go privés.
+  - Arrêté par sa propre commande, `git fsmonitor--daemon stop`. Rien n'est perdu : c'est un cache.
+
+**Rattrapage.**
+- Lancé à 14:19:30 : `Certificateur Coffre Fort.cmd --sans-publication`, dans sa propre fenêtre et en **priorité « inactive », comme les collecteurs** (les enfants héritent de cette priorité), pour ne pas leur faire jeter de ticks.
+- Sans publication parce qu'on ne pousse pas pendant que le labo tourne : la poussée se fera à part, par POUSSER-GITHUB.
+- Vérifié avant le lancement : aucun outil du rattrapage ne lit la clé CryptoHFTData. Seul `TELECHARGER_TOUT_CRYPTOHFTDATA.cmd` la lit, et il n'est pas lancé.
+- Étape « carte des trous » : 20 123 fragments du coffre relus ligne à ligne. Le cache était vide (1 ligne d'un ancien format), donc tout est relu cette fois. Premières mesures : environ 100 fragments en 30 s.
+
+## 12/12/2026 15:06 — Collecteur natif : un processus par place (prêt, pas encore en service) ; recensement : 96 fichiers rangés
+
+**Cause des ticks jetés (mesurée 14:30-14:40).** Le collecteur natif tient les 4 places (Bybit, OKX, Gate, Bitget)
+dans UN processus Python. Son fil de réception (52 % d'un cœur) et son fil d'écriture (37 %) se partagent un seul
+cœur à cause du verrou global de Python. Résultat : 3,30 millions de ticks jetés pour 11,5 millions écrits (≈ 22 %)
+à 15:06, y compris avec le Certificateur en pause. Ce n'est ni le disque ni les manifestes. L'écrivain seul, mesuré
+hors ligne sur de vrais enregistrements, tient environ 4 100 enregistrements/s.
+
+**Correctif.** `tools/natif_par_place.py` + `tools/collecter_native_venues.py`. Quand plusieurs places sont
+demandées, le collecteur lance un enfant par place :
+- même code de collecte, partitions séparées, aucun fichier partagé ;
+- les pouls des enfants sont fusionnés dans `native_venues_heartbeat.json` (même schéma, plus `processus_par_place`) ;
+- le pilote seul bat le battement officiel ;
+- une place tombée est relancée seule ;
+- le paquet de fin est construit une seule fois ;
+- aucun orphelin : job Windows qui tue les enfants, et chaque enfant surveille son pilote ;
+- chaque place n'écrit que SES métadonnées d'instruments (vérifié : 1 ligne par instrument, comme avant).
+
+Retour à l'ancien fonctionnement : `ALINA_NATIF_UN_SEUL_PROCESSUS=1`.
+
+**Preuves.**
+- Tests : `tests/test_natif_par_place.py` (14 cas), 86 tests natifs, 361 tests sécurité/câblage/collecteurs. Tous verts.
+- Essai réel de 25 s dans un dossier temporaire : 4 enfants, 0 tick jeté, paquet construit, aucun enfant restant.
+- Pilote tué brutalement : enfants tués en 0,2 s.
+
+**Mise en service.** Il faut arrêter l'enfant natif seul (son lanceur le relance avec le nouveau code). Le contrôle
+automatique l'a refusé : l'accord est demandé à Florent.
+
+**Recensement.** 96 fichiers « sans règle » sont rangés honnêtement. Tests : 3 nouveaux, plus 276 tests existants
+verts.
+- `runtime/comparatif_index_labo_*` → DERIVE, comme les tranches `runtime/labo_*`.
+- Un fichier vide hors règle → VIDE.
+- `RECOUPEMENT.json` (rapport de `recouper_ironflow.py`) → fichier de contrôle.
+
+Il reste deux catégories bloquantes :
+- A_PROUVER : 364 rotations de rubans scellés au fil de l'eau, à prouver par la passe en cours.
+- EN_COURS : 8 rubans vivants, bloquants par construction tant qu'ils s'écrivent.
+
+## 12/12/2026 15:40 — Natif par place en service (15:21) ; défaut trouvé : TOUS les carnets natifs marqués DESYNC depuis le 11/12
+
+**Mise en service (accord de Florent).** L'enfant natif PID 30024 a été arrêté seul. Son lanceur l'a relancé à 15:21
+avec un pilote et 4 processus (bybit, okx, gate, bitget). Bilan de 15:21 à 15:40 : 3,11 millions de ticks écrits
+(≈ 160 000/min, contre ≈ 130 000/min avant) et 609 000 jetés (≈ 16 %, contre 22 à 27 %). Bitget est à l'origine de 96 %
+de ces pertes (583 000) ; Gate n'en a aucune, OKX 2 121, Bybit 23 998 (démarrage).
+
+**Pourquoi Bitget reste lent.** Ses lots de 40 000 enregistrements prennent de 46 à 115 s, contre 1 à 4 s pour OKX et
+Bybit. Le processus n'utilise que 46 % d'un cœur et le disque n'est pas saturé. Exemple : la partition
+`bitget_public_ws/l2Book/0GUSDT` compte 15 480 morceaux depuis le 11/12 à 20:28, soit une rotation toutes les ~4,5 s,
+avec un manifeste de 1,2 Mo réécrit à chaque fois.
+
+**Cause racine (défaut de données, octets intacts).** `_valid_native_snapshot` a été ajouté le 11/12 à 17:44 (commit
+64df2b3c) et exige un contenu brut de type dictionnaire. Or le collecteur met ce contenu en TEXTE JSON canonique avant
+sa file (`_prepare_queue_envelope`). Résultat : aucun instantané natif n'était jamais valide.
+- Échantillon récent : environ 99 % des carnets natifs portent DESYNC.
+  - Bitget : INVALID_OR_UNPROVEN_SNAPSHOT.
+  - Bybit, OKX et Gate : SNAPSHOT_REQUIRED_AFTER_GAP.
+- Chaque rare instantané accepté déclenchait une rotation.
+- Les tests du writer construisaient des dictionnaires à la main : le défaut n'était visible qu'en direct.
+- Rien n'est perdu : contenu brut complet, seule l'étiquette de qualité est fausse. Elle peut être recalculée
+  exactement depuis les octets (rattrapage des étiquettes, à faire au cas par cas).
+
+**Correctif (prêt, pas encore chargé).** Un texte vaut un objet JSON non vide, rien de moins : texte vide, `{}`,
+tableau ou JSON invalide restent refusés.
+
+Tests :
+- 2 tests du writer ;
+- 1 test de bout en bout sur le vrai trajet (trame Bitget, enveloppe native, file du collecteur, writer). Il échoue avec
+  l'ancienne règle (DESYNC, DESYNC) et passe avec la nouvelle ;
+- 442 tests liés à l'écriture des ticks : tous verts.
+
+**Pour le charger.** Il faut relancer les 4 processus natifs : arrêter le pilote seul, son lanceur le relance. Accord
+demandé à Florent.
+
+## 12/12/2026 16:43 — Coffre toujours à jour : Certificateur automatique toutes les 6 h, discret ; carnets natifs (suite)
+
+**Demande de Florent.** « On doit toujours être à jour au niveau du coffre-fort pour le laboratoire ». Puis : « Je te
+laisse choisir, mais il faut qu'on puisse utiliser le laboratoire avec l'IA et ne pas ralentir mon PC toute la journée
+ni la nuit ».
+
+**Choix.** Une tâche planifiée Windows `\Alina\Coffre a jour` se déclenche toutes les 6 h (00:30, 06:30, 12:30,
+18:30). Elle lance `tools/coffre_a_jour_automatique.py` par `pythonw`, donc sans fenêtre. L'outil :
+- ne fait **rien** si un passage du Certificateur tourne déjà : jamais deux à la fois ;
+- **reporte** si la mémoire disponible est sous 8 Gio : le labo et son IA passent d'abord ;
+- sinon lance **le même passage complet** du Certificateur, sans version allégée, donc sans baisse de qualité :
+  rattrapage des trous à la seconde, scellement, catalogue, plan. Il le lance sans fenêtre (`CV_NO_OPEN`), sans
+  publication GitHub (`CV_SANS_PUBLICATION`) et sans pause finale (`CV_NO_PAUSE`) ;
+- le **garde discret** jusqu'à la fin : classe de priorité inactive dès la création ; toutes les 5 s, chaque processus
+  et chaque fil de son arbre en priorité inactive, disque et mémoire en priorité très basse ;
+- écrit son état dans `runtime/data/coffre_a_jour_automatique.json` et la sortie du passage dans
+  `runtime/logs/coffre_a_jour_automatique/`.
+
+Le Certificateur reste le maître des données : l'outil choisit seulement le moment. La carte des trous garde en cache
+les fragments déjà lus, donc un passage suivant ne relit que le nouveau.
+
+**Preuves.**
+- 8 tests (`tests/test_coffre_a_jour_automatique.py`). Le test de bout en bout utilise un faux Certificateur dans un
+  dossier à espace, lancé depuis un parent en priorité « sous la normale ». Il vérifie que l'enfant tourne en priorité
+  inactive avec le disque très bas.
+- Les mutants ont été vérifiés : sans le drapeau ni le gardien, l'enfant reste « sous la normale » ; sans le gardien,
+  le disque reste normal.
+- Piège trouvé en chemin : mon gardien de 14:30 abaissait aussi le faux lanceur et rendait le test vert à tort. Le faux
+  porte désormais un autre nom.
+- Essai réel à 16:42:37 par le Planificateur (`schtasks /Run`) : décision « DEJA_EN_COURS » à 16:42:38, code 0, statut
+  « Prêt ». Rien n'a été lancé, puisque le passage complet de 14:19 tourne encore.
+- Commandes : `--etat` (afficher), `--retirer` (supprimer la tâche), `--installer --heures N` (changer le rythme).
+
+**Carnets natifs, suite à la relance de 16:27 (accord de Florent).** Le correctif « texte JSON » est chargé :
+- **Bybit** n'a plus aucune étiquette DESYNC depuis la relance.
+- **OKX** reste DESYNC, pour une deuxième cause : sa description de carnet ne comptait pas les niveaux (`bid_levels`,
+  `ask_levels`, `depth_curve_replay_ready`). Aucun instantané OKX ne pouvait donc réancrer.
+  - Corrigé : les niveaux présents dans la trame sont comptés, comme pour les 3 autres places.
+  - 2 tests, dont un sur le vrai trajet. 335 tests des places natives verts.
+  - **Pas encore chargé** : il faut une nouvelle relance du pilote.
+- **Gate** reste DESYNC par conception. Son instantané de départ vient d'un appel REST rangé dans une autre partition
+  (`gate_public_rest/l2Book`). La partition WS seule n'est donc jamais réancrée. L'étiquette est prudente (« pas
+  rejouable seule ») ; le rejeu juste se fait avec l'ancre REST plus le flux WS. À traiter à part. Rien n'est perdu.
+
+
+### 12/12/2026 17:32 — Collecteur natif, Bitget : d'où viennent les rafales de ticks jetés (mesuré, corrigé, pas encore chargé)
+
+- **Constat** : l'enfant Bitget a jeté 827 402 ticks depuis la relance de 16:28. Ces pertes arrivent par rafales
+  d'environ 30 s, et seulement quand deux choses tombent ensemble :
+  - le rafraîchissement de l'univers, toutes les 15 min, qui écrit 926 fiches d'instruments (une partition chacune) ;
+  - la fin de session, toutes les 5 min, qui fait tourner ses ~250 partitions de données.
+  Exemple à 17:29:15 : un lot de 13 974 ticks bloqué 32 s, la file pleine à 384 Mo, 11 500 ticks jetés. Entre
+  deux rafraîchissements, 0 perte.
+- **Mesure de la pile en direct** (lecture seule, 20 fois par seconde pendant 60 s) :
+  - l'écrivain est occupé 86 % du temps, dont **55 % à attendre les écritures forcées sur le disque** de fin de lot,
+    faites 8 à la fois ;
+  - 23 % pour l'ajout aux fichiers et 8 % pour le JSON ;
+  - les index pèsent 0,1 % : ma première piste était fausse.
+  - Une rotation coûte 25 à 30 ms (mesurée sur une copie d'une vraie partition de 15 524 fichiers).
+- **Banc sur ce disque chargé** (250 fichiers, 8 tours alternés) :
+
+  | Forçages à la fois | Médiane | Moyenne | Pire |
+  |---|---|---|---|
+  | 8 | 354 ms | 462 ms | 998 ms |
+  | 32 | 91 ms | 101 ms | 155 ms |
+  | 64 | 70 ms | 86 ms | 164 ms |
+  | 128 | 40 ms | 116 ms | 605 ms |
+
+- **Corrigé** : `FSYNC_PARALLELES` passe de 8 à 64 (`src/hl_observer/collection/partitioned_tick_dataset.py`).
+  - Garantie inchangée : le lot ne rend la main qu'une fois toutes ses partitions forcées sur le disque, et les index
+    sont écrits après.
+  - Test `test_un_gros_lot_force_64_partitions_a_la_fois` : le forçage ne passe que si 64 forçages attendent
+    ensemble. Il est vu ROUGE à 8 (barrière cassée), VERT à 64.
+  - 242 tests du natif et de l'écrivain verts, ruff propre.
+- **Pas encore chargé** : la relance du pilote natif a été refusée par le contrôle automatique. Elle attend l'accord
+  de Florent et chargera en une fois ce correctif et celui d'OKX (niveaux du carnet).
+- **Si des pertes restent au rafraîchissement** après la relance, étape suivante prévue : décaler le rafraîchissement
+  au milieu de la session de la place, pour que les deux rafales ne tombent plus ensemble.
+- Constat annexe : le cache de la carte des trous n'a rien repris à ce passage (0 sur 20 123). Ses anciennes lignes
+  portaient une clé d'un ancien format, remplacé depuis par une clé plus stricte. Les lignes écrites aujourd'hui
+  correspondent exactement aux fichiers : le prochain passage ne relira que les fragments nouveaux.
+
+
+### 12/12/2026 17:48 — Collecteur natif, Bitget : CORRECTION de l'entrée de 17:32, puis second correctif (rotations en parallèle)
+
+- **Correction** : l'entrée de 17:32 dit « Entre deux rafraîchissements, 0 perte ». C'est **faux**. À 17:33:45, une
+  fin de session seule, sans rafraîchissement, a bloqué l'écrivain 44 s sur un lot de 7 613 ticks et en a jeté
+  25 000. La fin de session suffit donc à elle seule ; le rafraîchissement ne fait qu'aggraver le blocage.
+- **Pile lue pendant la fin de session de 17:38:45** (lecture seule, 20 fois/s) :
+  - l'écrivain passe surtout son temps dans les **renommages** de la rotation (368 échantillons, lignes 420 et 439
+    de `tick_dataset.py`) ;
+  - puis dans le **forçage en série** fait par chaque rotation (136 échantillons), et dans la réécriture des index
+    (121) ;
+  - le renommage n'est pas refusé puis réessayé : il est lent (30 à 40 fois plus lent qu'en isolé, ~1 ms) ;
+  - le processus Bitget n'utilise que 40 % d'un cœur, donc le verrou interne de Python n'y est pour rien : c'est
+    l'attente du système de fichiers, très sollicité en ce moment.
+- **Cause** : à chaque fin de session, ~250 partitions changent de connexion dans le MÊME lot. Chacune doit tourner
+  (forçage, compression, renommages, index), et elles passaient **l'une après l'autre**.
+- **Corrigé** (`src/hl_observer/collection/partitioned_tick_dataset.py`) : chaque partition d'un lot est traitée de
+  bout en bout dans son propre fil, 64 à la fois.
+  - Même logique, même ordre dans chaque partition.
+  - Les écrivains sont créés un par un, dans l'ordre du lot, avant toute écriture : la garde contre deux partitions
+    sur le même chemin reste déterministe.
+- **Tests** :
+  - `test_une_reconnexion_au_milieu_d_un_lot_force_toutes_les_partitions_ensemble` : vu ROUGE (forçage en série
+    dans la rotation, barrière cassée), puis VERT ;
+  - `test_ecrire_les_partitions_en_parallele_donne_exactement_les_memes_fichiers` : garde qui compare 1 partition
+    à la fois et 64 à la fois sur 3 lots et 24 partitions (instantanés, trous, ré-ancrages, régressions, doublons,
+    reconnexions en plein lot). Mêmes morceaux, mêmes fichiers courants, mêmes enregistrements, mêmes marques DESYNC ;
+  - 244 tests du natif et de l'écrivain, plus 271 tests des autres collecteurs qui utilisent cet écrivain (BBO,
+    fenêtre cloud, export v2, rejeu…) : tous verts. Ruff propre.
+- **Gain mesuré sur ce disque**, avec une fin de session simulée (250 rotations, 5 000 ticks, 3 tours) :
+  - partitions traitées une par une : 10,0 s en médiane (6,2 à 29,4 s) ;
+  - 64 à la fois : 0,92 s (0,89 à 1,53 s).
+- **Pas encore chargé** : il faut relancer le pilote natif, avec l'accord de Florent (refusée par le contrôle
+  automatique à 17:31). La relance chargera trois correctifs : OKX (niveaux du carnet), forçages 64 à la fois,
+  partitions 64 à la fois. Les autres collecteurs qui utilisent cet écrivain (BBO…) en profiteront à leur
+  prochaine relance normale.
+
+
+## 12/12/2026 18:23 — Audit du labo : les vrais freins vers un PnL positif (demande de Florent)
+
+Florent : « audite ça afin de trouver les vrais problèmes qui nous empêchent de trouver une stratégie économique
+gagnante » ; « on arrive à expiration, c'est pas normal ». Lecture seule des registres, chiffres mesurés.
+
+**1. Le banc ne contient rien au-dessus du bruit (réel, pas une panne).** 1 932 hypothèses mesurées, 0 gelée stricte,
+113 gelées à l'essai. Sur les 120 mesurées avec la méthode actuelle (erreur type par jours, Newey-West) : aucune
+n'a z > 2 en découverte (le hasard seul en donnerait ~3), maximum +1,6. Mouvement hors marché médian contre coût :
+crypto 11 à 21 pb pour ~15-17 pb de coût ; frais réduits 3,5 à 13 pb pour ~5-7 pb. Le moteur Copy-Vault : 256 essais
+(19/11 → 10/12), chaque trade perd ~−15 pb, meilleur −6,2 pb. Refaire PLUS de tests du même genre (signal de marché,
+prix d'en face) ne rapproche pas du PnL : ça monte la barre des tests multiples.
+
+**2. LE FREIN MÉCANIQUE : le labo était affamé de ses propres données (corrigé).** Les 113 gelées du 28/11 n'avaient
+reçu AUCUN jour de jugement en avant (le seul juge qui prouve) en 14 jours : 0 trade, sauf une (40 trades sur
+2 jours, +51 pb, trop tôt). Cause : le cache du banc (nos collectes) n'avait que 6 à 8 jours de cotations (29/11 →
+8/12, trous du 1 au 3/12), refait pour la dernière fois le 9/12 à 04:00. Cause racine : l'étape 3ter du Certificateur
+plafonnait le magasin des cotations à 80 fragments neufs par passage (le plus récent d'abord), MÊME appelée
+« jusqu'au bout ». 910 fragments bbo transformés sur 5 622 au coffre (54 Go, du 28/10 au 12/12) ; il en arrive 300 à
+500 par jour : il ne rattrapait jamais. Les trous du 1 au 3/12 sont ce retard, pas les collecteurs (262 + 91 fragments
+bbo existent pour ces jours).
+
+**3. Mémoire : un index de 2,7 Go relu 11 fois (corrigé).** `LOCAL_INDEX.json` pèse 2,7 Go dont 37 Mo de « shards »
+(2,65 Go = historique du dédoublonnage). Les 9 producteurs de 3ter, `funding_horaire` et le catalogue du labo le
+relisaient en entier pour n'en garder que les shards. Mesuré sur le vrai fichier avec le nouveau lecteur : 20 123
+shards en 0,62 s, +106 Mo (5 622 bbo, identique au décompte direct dans la section).
+
+**Réparations (TDD, rouge vu avant le vert)** :
+- `tools/coffre_derives.py` : `deposer(..., jusqu_au_bout=True)` (passé par `main` depuis `--jusqu-au-bout`) →
+  `producteurs_du_certificateur(..., maximum=None)` : plus de plafond par famille ; la garde de mémoire (3 Go) reste.
+- `src/hl_observer/datasets/index_local.py` (nouveau) : `shards_de_l_index` lit la seule liste des shards (clé de
+  premier niveau, `indent=2`), repli sur la lecture complète si la mise en page change. Branché dans
+  `magasin_barres._shards`, `ranger_les_externes`, `magasin_externe.funding_horaire`, `catalogue_labo.familles_locales`.
+- Tests : 3 neufs (coffre_derives), 4 neufs (magasin_barres : même liste, rien lu au-delà, sans mise en page),
+  1 (magasin_externe), 1 (catalogue_labo) ; le faux `deposer` de `test_passe_complete_certificateur.py` accepte le
+  nouveau paramètre et le vérifie. 63 verts sur les 5 fichiers touchés + 152 verts sur 9 fichiers voisins ; ruff
+  propre sur mes lignes (les autres alertes de ces fichiers existaient déjà).
+
+**Effet attendu, PAS ENCORE MESURÉ** : la passe en cours du Certificateur lancera l'étape 3ter avec ce code (processus
+neuf). Le magasin rattrapera ~4 700 fragments bbo (~50 Go, plusieurs heures en priorité basse), puis le cache du banc
+sera refait : ~45 jours de NOS cotations au lieu de 8. Les 113 gelées pourront être jugées sur les jours après le 28/11
+(une dizaine de jours utiles ; la règle en demande 14 et 30 trades : premiers verdicts dans quelques jours).
+
+**Suite décidée (#405)** : le mur, c'est le coût du preneur. La porte que rouvrent cinq lois à la fois est « un coût
+d'aller-retour passif MESURÉ » : simuler l'ordre posé avec la file d'attente OBSERVÉE dans nos carnets L2 et les
+transactions (sans annulation devant nous : borne prudente), sur nos 45 jours, pré-enregistré avant mesure.
+
+
+## 12/12/2026 19:37 — Coût d'un aller-retour POSÉ, file d'attente observée : mesuré, la porte reste fermée
+
+Suite de l'audit de 18:23. Pré-enregistré à 19:07:32 (protocole + empreintes du code), piste libre déclarée au banc
+AVANT la mesure, mesuré UNE fois (19:08 → 19:28, priorité minimale, 6,5 Go libres au plus bas).
+
+**Ce qui a été construit (TDD)** : `src/hl_observer/research/file_passive.py` (simulateur pur : prix choisi à la
+décision, latence 300 ms, refus « posé seulement », fin de file à la taille AFFICHÉE au prix dans le carnet à 5 niveaux,
+avance par les seules transactions réelles, jamais par une annulation, reste au preneur en remontant les niveaux ;
+18 tests) et `tools/cout_passif_file_observee.py` (lecture du coffre `copy_vault_l2_lane` + `copy_vault_trades_lane`,
+transactions dédoublonnées par identifiant, décisions à heures fixes dans les deux sens, jugement ; 10 tests, et 4
+erreurs volontaires dans le code toutes attrapées par les tests).
+
+**Chiffres (coût contre le milieu des décisions, frais compris, 350 USD, tenue 30 min)** :
+- Cryptos (179 marchés) : posé 12,1 / 16,0 / 16,0 pb en découverte (attente 300 / 60 / 10 s ; part servie posée 74 %,
+  38 %, 14 %), preneur 16,3. Confirmation (300 s, choisie d'avance) : **14,7 pb, borne haute 34,6 ; preneur 16,9**.
+- Frais réduits (111 marchés) : posé 5,5 à 6,8 pb en découverte, preneur 4,6. Confirmation (10 s) : **5,0 pb, borne
+  haute 6,6 ; preneur 4,4** — l'ordre posé coûte PLUS que le preneur.
+- Marchés les plus serrés (écart ≤ 1 pb) : cryptos 10,8 posé contre 10,4 preneur ; frais réduits 3,5 contre 2,7.
+- **0 case sur 10 sous 5 pb, ni sous 2 pb.** Contrôle de cohérence : gain moyen = − coût (−16,4 contre 16,0 ; −6,9
+  contre 6,8). Piste libre n° 2005 (tenue de marché, 60 s) : −13,1 pb par trade en découverte, −14,0 en confirmation
+  (verdict TROP_PEU : 9 jours exploitables en découverte, il en faut 10 ; négatif de toute façon).
+
+**Lecture** : l'ordre posé est servi quand le prix vient contre lui ; quand il ne l'est pas, le prix est parti et la
+reprise au preneur coûte cher. Ce que l'écart fait gagner, la sélection le reprend. Limites écrites dans la loi : file
+prudente (les annulations devant ne font pas avancer) ; 49 % des simulations écartées faute d'un carnet de moins de
+10 s (le flux L2 n'écrit qu'aux changements) ; confirmation sur 4 jours (transactions absentes du 2 au 4/12). Aucune
+de ces limites ne fait passer 14,7 pb sous 2 pb.
+
+**Inscrit** : loi `cout_aller_retour_pose_file_observee` (`lois_mesurees_suite.py`, `docs/LOIS_MESUREES.md` régénéré,
+46 lois). Pour rouvrir : un ordre SEUL à son prix (améliorer l'écart d'un cran, file vide observée) ou la vraie place
+dans la file, sur des jours jamais regardés (après le 11/12).
+
+**Au passage** : mon changement de 15:04 dans `recensement_donnees.py` le portait à 803 lignes (plafond 800) ; ramené à
+799 sans changer le comportement (deux contrôles « fichier vide » fusionnés). Rouge restant, d'avant aujourd'hui :
+`test_pas_de_nouveau_fichier_geant` sur `copy_vault_labo_deux_phases.py` (801/800) et `copy_vault_local_lab.py`
+(4 983/4 944, modifié à 18:17 par un autre que moi, non touché).
+
+**Conséquence pour le PnL** : le coût ne descend pas en posant. Les leviers qui restent : des signaux dont le mouvement
+dépasse le coût du preneur (≥ 15 pb crypto, ≥ 5 pb frais réduits), jugés EN AVANT sur les jours neufs que la passe du
+Certificateur va faire entrer (113 gelées du 28/11 en attente de jours), et le portage (seule preuve indépendante).
+
+
+## 12/12/2026 20:41 — Collecteur natif relancé : 3 correctifs chargés, vérifiés sur les fichiers écrits
+
+Florent, à la question « je relance le pilote natif ? » : « Comme tu veux ». Décidé : oui (les trois correctifs
+arrêtent des pertes en cours ; la relance coûte quelques minutes).
+
+- 20:19:48 : pilote 16660 arrêté SEUL, file basse (1 540 lignes en attente ; 38 495 445 écrites et 1 492 227 jetées
+  depuis 16:28, soit 3,9 %). Lanceur 5308 jamais touché. Aucun enfant orphelin. Relancé par le lanceur : pilote
+  29988, un enfant par place (bybit 29268, okx 26496, gate 38132, bitget 11348). Coupure d'environ 1 minute.
+- Démarrage : Bitget jette 117 550 lignes en 3 minutes (rafale d'ouverture des 926 partitions, déjà connue), puis
+  10 905 entre 20:27:14 et 20:27:46 (cause non établie).
+- **De 20:28:34 à 20:37:58 : 1 452 945 lignes écrites, 0 jetée**, fins de session de 20:30 et 20:35 comprises (c'est
+  là que Bitget perdait des rafales : écritures disque et fermetures de partitions désormais 64 à la fois).
+- **OKX** (correctif `_okx_identity`) : sur 40 marchés `l2Book`, le dernier fragment écrit avant la relance avait
+  34 308 lignes, TOUTES marquées DESYNC ; après la relance, 25 548 lignes, AUCUNE (instantané de 400 niveaux par côté,
+  rejouable, sans trou de séquence).
+- Reste à traiter à part : la rafale de démarrage de Bitget ; la partition WS de Gate seule (ancre REST).
+
+### 12/12/2026 23:29 — Collecteur BBO : pourquoi il jette des lignes, deux correctifs prêts (non chargés)
+
+- Constat : le BBO relancé à 22:14 (arrêt sur bail illisible) a jeté 180 432 lignes pour 2 800 111 écrites en 74 min (≈ 6 %), dont des rafales d'environ 30 % (22:30 : +14 244 jetées pour +31 338 écrites en 40 s).
+- Mesure (piles échantillonnées dans le processus vivant, lecture seule) :
+  1. 62 % du fil principal passait dans la sauvegarde de l'état du lead-lag papier (`_persist_state`), réécrite à CHAQUE transaction ;
+  2. les fils d'écriture restaient bloqués à ouvrir l'index de partition (`ticks.manifest.json`), réécrit toutes les 5 s pour 123 partitions (42 Mo en tout, jusqu'à 1,4 Mo pour un carnet Binance).
+- Correctif 1 (`src/hl_observer/runtime/lead_lag_event_runtime.py`) : un prix seul est sauvegardé au plus une fois par seconde ; toute décision (refus, accord) reste sauvegardée tout de suite, avec le dernier prix. Test : `tests/test_lead_lag_etat_au_plus_une_fois_par_seconde.py`.
+- Correctif 2 (`tools/collecter_bbo.py`) : `INTERVALLE_INDEX_PARTITION_S = 30.0` au lieu de 5 s. Aucune donnée n'est retardée : chaque fermeture de morceau réécrit l'index tout de suite ; seuls des compteurs attendent. Test : `test_index_des_partitions_espace_a_30_s_au_moins`.
+- 45 tests du BBO / tick dataset / lead-lag verts.
+- ⚠ Non chargés : la relance du processus BBO (pas de son lanceur) a été REFUSÉE par le contrôle automatique à 22:33. Elle attend l'accord de Florent.
+
+### 13/12/2026 00:02 — Suite de nuit : deux rouges réparés (tests seulement), un passage du Certificateur toujours en cours
+
+- `tests/test_carte_des_trous_controles.py` : 1 erreur d'import (`No module named 'test_carte_des_trous'`). `tests/` est un paquet ; l'import du voisin ne marchait que si un autre fichier du même ouvrier avait déjà mis `tests/` dans le chemin. Le dossier `tests/` est ajouté au chemin, comme pour les autres voisins : 20/20 verts, seul.
+- `tests/test_compte_rejeu_journee.py` : la règle du 11/12 dit qu'une piste non mesurée ne vaut plus zéro ; le test attendait encore l'ancien total (−0,0447 USDC avec HLP compté zéro). Fixture alignée, code non touché : total `None`, sous-total des pistes mesurées −0,0447, état `PARTIEL`, survie « non mesurable » (motif `pnl_total_incomplet`) : 2/2 verts.
+- Reste rouge : `rig_020` (reçus LOCAL périmés par les changements de code). La réparation honnête est `tools/revalider_receipts.py`, à passer après le dernier changement de code de la nuit.
+- Certificateur (lancé le 12/12 à 14:19) : rattrapage terminé en code 4 à 22:23 (« coffre à vérifier »), données externes réussies à 22:31, quarantaine en cours depuis 22:31, lente (priorité disque très basse). Le recensement des morceaux des places natives, qui lui prenait le disque, a été arrêté sans résultat.
+
+### 13/12/2026 00:47 — Stratégie « contrer un mouvement en posant » : RÉFUTÉE ; 3 nouveaux rouges réparés ; mes tests font perdre des lignes au BBO
+
+**Demande du 12/12 23:50 : « Trouve de meilleures stratégies financières ».** La recherche du 12/12 désigne deux sources de gain durables : fournir la liquidité (HLP) et le portage statique. La piste testée cette nuit est la seule qui restait ouverte d'après le registre : après un mouvement rapide (au moins 20 pb en 5 minutes, écart au plus 3 pb, au moins 1 000 USD échangés dans la minute), poser un ordre de 350 USD contre le mouvement sur les marchés à frais réduits, avec la file d'attente réellement observée. Pré-enregistrée avant la mesure (`tools/contre_mouvement_pose.py`, piste libre n° 2006), mesurée une seule fois, du 20/11 au 08/12.
+- Découverte : −5,8 pb par trade sur 5 429 trades. Confirmation : −7,7 pb sur 1 139 trades. Gagnants : 47,7 %. Verdict du banc : TROP_PEU.
+- Le retour du prix existe mais vaut +1,7 pb seulement. L'ordre posé est surtout servi quand le prix continue contre lui : prendre au marché perd moins (−1,6 / −3,9 pb).
+- Rien n'est gelé ni promu. Inscrit au registre des lois (`contre_mouvement_pose_file_observee`, RÉFUTÉ), dans `docs/LOIS_MESUREES.md` (régénéré) et en mémoire. On ne pourrait la rouvrir qu'avec un ordre re-coté chaque seconde, la vraie place dans la file, des jours postérieurs au 8/12 ou une remise de frais.
+
+**Suite de nuit : 3 nouveaux rouges, réparés.** Les 20 premiers morceaux sur 52 (9 892 tests) ont donné 5 rouges. Deux étaient déjà réparés à 00:02, et `rig_020` attend la revalidation des reçus. Voici les trois autres.
+- `test_echec_silencieux.py::test_AUCUN_except_pass_ne_revient` (le cliquet, inchangé depuis le 09/11) a trouvé 2 `except: pass` silencieux.
+  - `collection/partitioned_tick_dataset.py:50` (lecture d'avance des dossiers, non commitée, du 11/12) : l'échec est maintenant compté (`_noter_echec(...prechauffage)`), sans changer le comportement.
+  - `backtesting/copy_vault_labo_identite.py:81` (09/12) : `except FileNotFoundError: pass` remplacé par `if fichier.exists():` sous le verrou. Les autres erreurs remontent comme avant.
+  - Cliquet et tests d'identité : 91 verts.
+- `test_copy_vault_vnext_regime_gate.py` attendait 12 lignes d'entraînement et en voyait 0. Le contrat du 11/12 (« guard L4 intent and entity provenance ») exige les instants d'entrée et de sortie, la quantité et les preuves de carnet SAFE. La fixture est alignée sur `tests/test_copy_vault_vnext_train.py`, le code n'est pas touché : 19 verts.
+
+**Mes tests font jeter des lignes au BBO, même en priorité minimale.** La surveillance minute par minute après la relance du BBO (accordée à 00:11) montre que les pertes reprennent dès que pytest tourne :
+- morceau M018 (00:30–00:40) : jusqu'à 65 % de lignes jetées par minute ;
+- mes 92 tests ciblés (00:41–00:42) : 17 % ;
+- nouvelle vague (00:45) : 47 % ;
+- sans tests : 0 %.
+
+Pendant les tests, les écritures du BBO tombent d'environ 70 000 à environ 31 000 lignes par minute. La suite a été arrêtée à 00:46, sans processus restant. La règle « ne jamais baisser la qualité des données » passe avant la suite : les 32 morceaux restants ne repartiront qu'avec une suite qui cède sa place au collecteur.
+
+### 13/12/2026 01:12 — BBO : la vraie cause des pertes trouvée (le disque bloque le fil principal) ; correctif prêt, relance à accorder
+
+**Correction de l'entrée de 00:47.** Mes tests ne sont pas la seule cause. Sans aucun test, le BBO a encore jeté 54 % de ses lignes à 00:50, 30 % à 00:51 et 39 % à 00:54, alors que le processeur n'était chargé qu'à 55-88 %.
+
+**Mesure sur le collecteur vivant**, en lecture seule (`sys.remote_exec` : un fil relève la pile du fil principal toutes les 0,05 s pendant 150 s, de 00:54:30 à 00:57). Le fil principal n'est libre que 29 % du temps. De 00:56:39 à 00:56:59, il est resté 20 s d'affilée sur une seule ligne : `lead_lag_event_runtime._record`, l'ouverture en ajout du journal de décisions du lead-lag. Une petite ouverture de fichier sur un disque saturé arrête donc toute la boucle asyncio : sockets, mise en file et écriture. La file brute déborde alors.
+- Les autres écritures directes sur la boucle : `CF.append_jsonl` (avec fsync) de `bbo_synchro.jsonl` et de la bande atomique, 4 fois par seconde, soit 7,5 % du fil principal. Plus la compression gzip de 80 Mio du scellement des shards, et l'état et le statut du lead-lag, avec un `mkdir` à chaque fois.
+- Le journal de décisions ne reçoit pourtant que 0,6 ligne par seconde (les 28 081 dernières lignes sont toutes des échantillons de latence). Ce n'est pas le volume : chaque accès au disque peut bloquer plusieurs secondes.
+
+**Correctif (code prêt, testé, NON chargé : le collecteur tourne encore l'ancien code).**
+- `src/hl_observer/runtime/ecrivain_en_fond.py` (nouveau) : un fil d'écriture unique, dans l'ordre. Les ajouts au journal ne sont jamais perdus tant que la file a de la place (50 000) ; au-delà ils sont refusés et COMPTÉS. Des ajouts consécutifs au même fichier partent en une seule écriture. Pour les instantanés (état, statut), seul le dernier est écrit. Une erreur est comptée et ne tue pas le fil.
+- `lead_lag_event_runtime.py` : option `ecriture_en_fond`. Les décisions sont calculées au même instant qu'avant ; seule l'écriture sur le disque est différée. Le statut expose les compteurs `ecritures_en_fond`. Le mode synchrone par défaut est inchangé.
+- `tools/collecter_bbo.py` : le lead-lag écrit en fond. `bbo_synchro`, la bande atomique et le scellement passent par `asyncio.to_thread` ; ces écritures sont attendues, et cette tâche est le seul écrivain de ces fichiers, donc l'ordre est inchangé.
+- Tests : `tests/test_ecrivain_en_fond.py` (6), dont un disque « bloqué » qui ne bloque plus l'appelant. 2 tests dans `test_lead_lag_event_runtime_v2.py` : les mêmes transactions donnent les mêmes décisions et le même état, octet pour octet, dans les deux modes, et 300 transactions passent en moins de 3 s disque bloqué. 1 test de contrat dans `test_collecter_bbo.py`. Résultats : 57 verts, puis 129 voisins verts, et 3 invariants d'architecture verts.
+- **À charger : relancer le processus du BBO (pas son lanceur). Demandé à Florent, en attente.**
+
+**Défaut préexistant trouvé au passage (non corrigé, couloir inactif en production).** Le moteur paper du lead-lag ouvre une position de 80 USDT de marge alors que son plafond par position est de 40 USDT (`max_position_usdt`). Au redémarrage, `restore_position` la refuse donc (`RESTORE_POSITION_MARGIN_CAP`, état `STATE_POSITION_INVALID`), dans les deux modes. La promesse « un redémarrage n'oublie aucune position paper » n'est pas tenue. Aucune décision du lead-lag n'atteint ce moteur en ce moment, donc rien n'est perdu aujourd'hui. À corriger avant tout rallumage de ce couloir.
+
+**Autres gestes.**
+- Mon gardien de priorité du Certificateur coûtait 26 % d'un cœur : il rebalayait la liste complète des processus toutes les 2 s. Il garde maintenant la fenêtre connue et passe toutes les 10 s.
+- Le collecteur natif a jeté 10 334 lignes vers 01:09, pendant mes tests ciblés. La suite de tests se met désormais en pause (processus suspendus, une seule fois chacun) dès qu'un compteur de pertes monte (BBO ou natifs) ou que la file du BBO dépasse 16 Mio. Elle reprend après 30 s sans aucune perte et la file vidée. Relancée à 01:11.
+- Le registre canonique du BBO compte 1,29 million de « rejets ». Ce n'est pas une perte : ce registre est désactivé (`ALINA_CANONICAL_EVENT_LEDGER=0`) et les lignes brutes sont écrites. C'est un calcul inutile (sha256 de chaque ligne) sur le fil principal : piste d'allègement pour plus tard.
+
+### 13/12/2026 08:45 — BBO : la première correction ne suffit pas (31 % jetées) ; vraie cause = lots plafonnés à ~4 300 lignes ; deuxième correction prête, relance refusée par le contrôle automatique
+
+**Nuit (01:14 → 08:22, ancien code).** 2 430 000 lignes jetées pour 22 350 000 écrites, soit environ 9,8 %.
+
+**Relance accordée par Florent (« Oui, fais tout le nécessaire »)** : processus enfant arrêté à 08:22:32, relancé par son lanceur à 08:22:38 (pid 39224) avec les écritures en fond (entrée de 01:12). Résultat mesuré minute par minute, sans test lourd : démarrage à 55 puis 63 %, puis des minutes à 0 % en alternance avec des minutes à 33, 59, 80 et 81 %. Une minute n'a écrit que 13 391 lignes au lieu de ~70 000. Total du processus à 08:45 : 555 447 jetées pour 1 222 420 écrites, soit **31,2 %**. La boucle principale ne bloque presque plus, mais l'écrivain ne suit pas.
+
+**Relevé des piles (lecture seule, 08:29:28 → 08:31:58, fil principal ET fils d'écriture).**
+- Fil principal libre 67 % du temps. Une seule écriture le tenait encore : `HB.battre` (battement du superviseur, verrou + remplacement de fichier), 6 s d'affilée de 08:29:59 à 08:30:05, pile pendant la rafale de pertes de 08:30.
+- Les fils d'écriture du jeu de données sont presque toujours dans `_sync_en_attente` (fsync). Chaque lot paie un fsync par partition touchée, quelle que soit sa taille, et le lot était plafonné à 5 000 lignes / 32 Mio estimés (~4 300 lignes). Sur disque lent, l'écrivain ne suivait plus les ~2 000 lignes/s. C'est **le même défaut que le collecteur natif le 11/12** (corrigé là-bas : 97 → 0 %), resté tel quel dans le BBO.
+- De plus, la vidange de la file n'avait lieu qu'une fois par tour de la boucle d'écriture, après les ajouts avec fsync de `bbo_synchro`, des bandes et du scellement.
+
+**Deuxième correction (code prêt et testé, NON chargée).** Dans `tools/collecter_bbo.py` :
+- un lot prend toute la file (`TICK_QUEUE_BATCH_MAX_ITEMS/BYTES` = plafonds de la file ; la mémoire reste bornée par la file) ;
+- la file a sa propre tâche de vidange : les lots s'enchaînent sans attendre s'il reste ≥ 5 000 lignes ou ≥ 32 Mio, sinon un lot toutes les 0,25 s (même rythme qu'avant, pas plus de fsync). Une erreur de cette tâche arrête le collecteur comme avant (jamais de vidange morte en silence) ; à l'arrêt, elle est attendue, jamais annulée en plein lot, avant la vidange finale ;
+- le calcul canonique (une empreinte par ligne) passe dans le fil d'écriture : avec des lots plus gros, il aurait tenu la boucle principale plusieurs secondes ;
+- `HB.battre` et la lecture du marqueur de session passent par un fil ;
+- à l'arrêt, l'écrivain en fond du lead-lag écrit ce qui reste (`fermer_ecritures`). Sans cela, son fil démon aurait pu perdre les dernières lignes à chaque relance : trou trouvé en relisant, corrigé avant toute perte.
+
+Tests : 3 tests de contrat ajoutés ou étendus dans `tests/test_collecter_bbo.py`, vus rouges puis verts. 123 tests verts (BBO, natif, lead-lag, registres, invariants d'architecture), puis 59 après la dernière retouche. Ruff propre, fins de ligne CRLF conservées.
+
+**Deux essais isolés** (copie lancée dans un dossier temporaire du dossier de travail de la session, lecture seule, priorité minimale) : BTC seul pendant 50 s, 26 853 lignes écrites ; BTC+ETH pendant 45 s, 59 635 lignes écrites. 0 jetée et arrêt propre (code 0) dans les deux cas.
+
+**Relance pour charger la correction : refusée par le contrôle automatique (08:45).** Je ne la contourne pas ; elle est demandée à Florent. D'ici là, le BBO tourne avec la première correction et jette environ 30 % de ses lignes.
+
+**Moteur paper du lead-lag (défaut de 01:12), cause exacte.** Un AJOUT sur une position existante prend jusqu'à `max_position_usdt` de marge EN PLUS, sans regarder le plafond par position (`paper_engine.py`, chemin ADD). Une position peut donc porter 80 USDT pour un plafond de 40, et `restore_position` la refuse ensuite au redémarrage. Non corrigé : changer le dimensionnement des ajouts change les résultats du moteur. À trancher avant tout rallumage de ce couloir (inactif aujourd'hui).
+
+**Autres constats.**
+- Collecteur natif : 251 741 jetées sur 115,6 M écrites en 12,1 h (0,22 %), dont 233 065 sur Bitget (#408). Rien de neuf depuis 08:22.
+- Certificateur : passe complète relancée à 07:58 (étape 2/5, 83 Go, 2,6 %, fin estimée par son écran dans ~8 h). Le coffre reste arrêté au 08/12 16:09 pour les familles que lit le labo, qui attend ces jours.
+- Suite de tests : M019-M021 verts (409 + 361 + 508) ; M022 en cours, 0 échec sur 487 tests vus ; 23 morceaux finis sur 52. Elle se met en pause d'elle-même à chaque perte d'un collecteur.
+- Reçus de la feuille de route : 4 reçus périmés (ASF-RIG-002, ECO-002, ECO-140, LCH-091), à revalider après la dernière modification du code.
+
+### 13/12/2026 10:39 — Mémoire basse : suite et gardiens arrêtés par le système ; anciens rouges verts ; reçus revalidés (rig_020 vert, 3120/3120)
+
+**Arrêtés par le système faute de mémoire** (Claude Code coupe ses tâches de fond quand la mémoire libre devient critique ; 3,3 Gio libres sur 31,9 à 10:27) : la suite de tests par morceaux (23 morceaux finis sur 52), son gardien de priorité, et le gardien de priorité du Certificateur. Vérifié ensuite : **aucun processus orphelin** (ni pytest ni gardien). Le Certificateur continue avec les priorités déjà posées (processeur minimal, disque et mémoire très bas). Ces tâches ne sont pas relancées sans l'accord de Florent.
+
+**Anciens rouges des morceaux M007, M010, M012 et M017** (carte des trous, rejeu à l'identique du 30/11, filtre de régime vNext, « aucun except: pass ») : rejoués ensemble, 32 tests verts.
+
+**rig_020 (M003)** : mes modifications du collecteur BBO avaient périmé 19 reçus, en 10 groupes de tests. `tools/revalider_receipts.py` a rejoué chaque groupe (registre sauvegardé dans `runtime/roadmap/backups/receipts_20261213T092844.jsonl`) et n'a ajouté un reçu rafraîchi qu'après réussite. Il ne reste aucun reçu périmé, aucun en échec, aucune preuve absente. Résultats : `tests/test_asf_rig_001_020_copy_vault.py` 20 verts ; `tools/alina_roadmap_progress.py` → verified_done 3120/3120.
+
+**BBO à 10:39** : 2 473 049 lignes jetées pour 7 674 779 écrites depuis 08:22, soit 24,4 %. La correction des lots (entrée de 08:45) reste prête et non chargée, en attente de l'accord de Florent pour relancer le processus.
+
+### 13/12/2026 12:34 — BBO relancé avec la correction des lots (accord de Florent) : de 24-34 % à 3,3 % jetées hors démarrage ; pas encore zéro
+
+**Relance accordée par Florent (« Oui »)** : processus enfant arrêté à 12:19:31, relancé par son lanceur à 12:19:37 (pid 40836) ; lanceur intact. Juste avant l'arrêt, l'ancien processus (première correction seule) avait jeté 6 863 650 lignes pour 13 131 881 écrites depuis 08:22, soit **34 %**.
+
+**Démarrage (12:19:37 → ~12:25).** La file s'est remplie pendant que le premier lot, qui prend maintenant toute la file, s'écrivait dans un dossier encore froid. Pendant environ 4 minutes, 101 lignes seulement ont été écrites ; 270 635 ont été jetées. Relevé des piles de 20 s à 12:23:55 : pas de blocage. Les fils d'écriture travaillaient (`_append_batch`, fsync) et la boucle principale était libre 66 % du temps. Le lot est passé juste après (81 004 lignes écrites). Démarrage plus coûteux qu'à 08:22 (environ 1 minute de plus).
+
+**Régime établi, mesuré au premier plan minute par minute (12:24:50 → 12:33:57).**
+- 0 % sur 6 minutes ; 13,9 % sur la minute de rattrapage du démarrage ; 1,2 % et 9,7 % sur deux minutes.
+- Sur les 5 dernières minutes : 15 697 lignes jetées pour 460 398 écrites, soit **3,3 %**, contre 24 à 34 % avant cette correction.
+- Total du processus à 12:34, démarrage compris : 309 440 jetées pour 903 339 écrites.
+
+**Ce qui reste.** L'écrivain cale encore par moments au-delà de la réserve de la file (256 Mio estimés, environ 17 s à ~2 000 lignes/s) : une minute n'a écrit que 19 923 lignes, avec la file à 84 Mio, puis une autre 54 581, avec la file à 150 Mio. La parade connue, celle du natif le 11/12, est d'agrandir la file (768 Mio pour le natif). Elle n'est **pas** faite : la mémoire libre est tombée deux fois sous le seuil critique ce matin (3,3 puis 3,7 Gio), au point que le système a arrêté mes tâches de fond. Agrandir la file maintenant irait contre « adapte-toi à ma RAM ». La mémoire est revenue à 7,1 Gio à 12:34 ; le BBO occupe 559 Mio.
+
+**Surveillance.** Ma surveillance de fond de 15 minutes a elle aussi été arrêtée par le système (mémoire basse, 12:23) après 3 relevés. Elle n'a pas été relancée ; les mesures ci-dessus ont été faites au premier plan.
+
+## 13/12/2026 13:28 — RATTRAPAGE.cmd devient la voie rapide du labo
+
+**Demande de Florent (vers 12:40).** « il faudrait que tu trouves une solution pour rattrapage cmd, Il faut vraiment que ce CMD rattrape absolument toutes les données qu'on a besoin pour le labo. Et on doit récupérer ces données ultra rapidement. »
+
+**Mesure qui motive le changement.** Passage complet lancé le 12/12 à 14:19 :
+
+| Étape | Durée |
+|---|---|
+| rattrapage | 8 h 04 (code 4 = coffre à vérifier) |
+| réparation de la quarantaine | 9 h, pour 570 lignes TWAP |
+| preuves | 28 min |
+| scellement du projet entier | ~5 h, pour 83 Go |
+
+Les données du labo attendaient donc environ 20 h avant d'entrer au coffre.
+
+**Trois freins trouvés dans le rattrapage.**
+1. La carte des trous rejetait comme « implausible » tout horodatage d'avant 2024 : 52 049 bougies et 78 919 lignes de funding de la vraie source. Ces familles restaient « incomplètes » et leurs trous n'étaient jamais rebouchés. `tools/carte_des_trous.py` a maintenant un plancher au 1/1/2010 pour candle, candle_comptant, funding_history, fills_backfill et vault_ledger, avec une nouvelle époque de cache pour ces familles seulement. Deux tests (`tests/test_carte_des_trous.py`) : rouges avant, verts après.
+2. La quarantaine et les preuves passaient avant le scellement, sur le chemin critique du labo.
+3. Le scellement couvrait tout le projet avant que le labo voie quoi que ce soit.
+
+Les 3 h 30 de carte du 12/12 étaient une relecture complète unique. Avec le cache, 18 796 fragments sur 20 233 sont relus depuis le cache.
+
+**Ce qui change.** `RATTRAPAGE.cmd` sans option lance la voie rapide du labo :
+- 0 : contrôle de départ. Si un Certificateur ou un rattrapage tourne déjà, il affiche « DEJA EN COURS », rend le code 3 et ne lance rien. Il s'appuie sur `tools/coffre_a_jour_automatique.py --en-cours`, qui ne se compte pas lui-même.
+- 1 : garde du morcellement.
+- 2 : scellement IMMÉDIAT des familles du labo déjà collectées.
+- 3 : rattrapage complet jusqu'au bout.
+- 4 : sources externes.
+- 5 : scellement des familles du labo, avec ce que le rattrapage a rendu. `--famille` du scelleur accepte maintenant une liste.
+- 6 : scellement du reste de la collecte (dossiers de collecte seulement).
+- 7 : historique externe.
+- 8 : magasins du labo (`--jusqu-au-bout`).
+- 9 : catalogue.
+
+Le lanceur ouvre la même fenêtre de suivi que le Certificateur. Mêmes outils, mêmes arguments et mêmes verrous que le Certificateur. Le scelleur reste le seul juge.
+
+Remis au passage complet, jamais sauté : quarantaine, preuves, recensement, archives, archivage, zstd, compression et vérification complète du magasin de ticks. `--complet`, `--plan`, `--court` et `--long` lancent le Certificateur entier, comme avant. La tâche de 6 h reconnaît désormais une console `RATTRAPAGE.cmd` comme un passage en cours. Tout l'ancien texte du lanceur est conservé et marqué périmé en partie.
+
+**Vérifications.**
+- `tests/test_rattrapage_voie_rapide.py` : 10 tests, avec faux outils qui notent leurs appels et faux Certificateur. Ils couvrent l'ordre, les options absentes, le code rendu, l'échec du scelleur, « déjà en cours » et la fenêtre de suivi.
+- `tests/test_coffre_a_jour_automatique.py` : 3 tests de plus.
+- `tests/test_fusion_rattrapage_certificateur.py` : 2 tests adaptés, dont le texte d'origine est conservé.
+- Toutes les séries touchées : 192 verts, puis 76 verts.
+- Le vrai contrôle de départ, lancé depuis une copie isolée du lanceur, voit le Certificateur en cours. Il rend 3 et aucun outil n'est lancé.
+- Aucune erreur de style ajoutée.
+
+**Pas encore fait.** Pas de lancement réel : le Certificateur du 12/12 tourne encore et le lanceur répondrait « déjà en cours ». Un rattrapage réel reste « au cas par cas », avec l'accord de Florent.
+
+**Certificateur en cours.** À 13:26, il en était au fichier 4644 sur 5234, sur des rubans BBO neufs depuis le rallumage du 11/12 à 20:30 (235 000 lignes par ruban, 0 doublon). Rythme mesuré : environ 33 s par ruban. Mais 3,2 min par ruban pendant mes séries de tests, qui chargeaient le disque. Le relevé de pile (40 s, lecture seule) montre 64 % du temps dans l'écriture des lots au coffre et environ 10 % dans le préchargement de période. Ce préchargement est inutile ici (0 doublon), mais sûr. Je ne l'ai pas touché pendant que le scelleur tourne.
+
+## 13/12/2026 14:30 — Le rattrapage rattrape-t-il tout ce qui manque ? Deux défauts des carnets corrigés
+
+**Question de Florent.** « Si rattrapage rattrape tout ce qu'il nous manque oui » : c'est sa réponse au lancement de la voie rapide après le Certificateur en cours.
+
+**Ce que dit le dernier rattrapage** (12/12, de 14:19 à 22:23, état « COFFRE_A_VERIFIER ») :
+- Familles incomplètes : candle, fills_backfill et funding_history. Ce sont les 52 049, 192 et 78 919 lignes d'avant 2024 rejetées à tort, défaut corrigé ce matin.
+- Restants de la série « vers l'avant », en jours-coins : 1d 616, 4h 129, 1h 29, 5m 45, funding 32.
+- Carnets : 426 533 heures-coins à reprendre.
+
+**Défaut 1 : les contrats d'actions HIP-3 étaient téléchargés puis perdus.**
+- Les 5 249 échecs du tiroir des carnets sont tous des `OSError` sur « XYZ:… ». Le deux-points est interdit dans un nom de fichier Windows (WinError 87 au renommage, reproduit hors ligne).
+- Le fichier était bien téléchargé, puis jeté, puis redemandé à chaque passage : environ 92 min perdues par passage sur le quota de 60 fichiers par minute.
+- Sur la carte du 12/12, 168 734 des 434 638 heures trouées sont de ce type.
+- Correctif dans `tools/carnets_externes.py` : seul le nom LOCAL remplace « : » par « %3A » ; le site est interrogé sous son propre nom. Test `test_les_contrats_d_actions_hip3_au_deux_points_sont_gardes_sous_windows` : rouge avant, vert après.
+- Le bug a laissé 46 fichiers vides nommés « XYZ » (0 octet) dans le tiroir. Ils ne sont pas supprimés.
+
+**Défaut 2 : les carnets ne servaient pas le labo en premier.**
+- Les 2 h de carnets par passage (décision du 6/12) prenaient les 323 coins à égalité.
+- Désormais, les coins que les vaults suivis détiennent (famille position, 179 coins) passent d'abord, puis les plus récents. Même total, même contenu.
+- Sur la carte du 12/12, cela représente 265 904 heures pour le labo, dont 8 105 déjà comblées. Test ajouté.
+- Bilan : 81 tests des carnets et du rattrapage verts, 1 ignoré ; aucune erreur de style.
+
+**Réponse honnête à la question.**
+- **Rattrapé en un passage**, depuis les sources publiques gratuites : bougies, funding, fills et mouvements de fonds des leaders (vérifiés à la source), positions recalculées depuis ces fills, trades et contextes des sources externes. Le passé d'avant 2024 compte maintenant.
+- **Rattrapé en plusieurs passages** : les carnets. Le site gratuit limite à 60 fichiers par minute, avec 2 h par passage. Les heures des coins du labo restantes demandent environ 72 h de téléchargement, toutes les heures environ 118 h.
+- **Jamais rattrapable**, car aucune source ne l'a gardé : nos propres relevés en direct pendant les coupures. Cela comprend notre heure de réception et le délai réel, les carnets des autres places, la dispersion, l'overshoot, le micro-BBO à notre cadence et les photos de positions à la seconde. « On invente pas on rattrape. »
+
+## 13/12/2026 15:45 — « Il ne faut rien perdre !! » : le BBO jette encore des lignes en direct ; file agrandie (non chargée)
+
+**Demande de Florent.** Après la réponse de 14:30, qui distinguait ce que le rattrapage reprend et ce qu'aucune source n'a gardé : « Comment ça ? Il ne faut rien perdre !! »
+
+**Mesure en direct (lecture seule des battements).**
+- 90 s à 15:31 : le collecteur BBO a jeté 13 665 lignes sur 154 951 (8,8 %), compteur `raw_queue_drops`, faute de place dans sa file.
+- Minute par minute : voir le relevé ci-dessous.
+- Places natives et contextes : 0 ligne jetée sur la même fenêtre.
+- Le Certificateur scelle en parallèle (~8,5 Mo/s ; 4 895 / 5 234 fichiers à 15:36).
+
+**Cause.**
+- Régime : ~1 720 lignes/s à ~7,7 Kio estimés chacune.
+- Plafonds de la file : 256 Mio et 100 000 lignes, soit ~20 s de réserve. Un calage de l'écrivain sur le disque plus long que ça jette des lignes.
+- Le collecteur natif avait le même défaut, corrigé le 11/12 (768 Mio, 150 000 lignes) ; il ne jette plus rien depuis.
+- La RAM libre est maintenant de 7,6 à 8,1 Gio (3,3 à 3,7 Gio ce matin, quand cette marche avait été écartée).
+
+**Correctif, prêt et non chargé.**
+- `tools/collecter_bbo.py` : `TICK_QUEUE_MAX = 150_000` et `TICK_QUEUE_MAX_BYTES = 768 Mio`, soit ~60 s de réserve. Les anciennes valeurs restent en commentaire.
+- Test `test_la_file_brute_tient_une_minute_de_calage_du_disque` : rouge, puis vert ; 34/34 tests du BBO, aucune erreur de style.
+- Charger le correctif = relancer le seul processus enfant du BBO. Son lanceur le redémarre ; la reprise coûte ~4 min de pertes au démarrage (premier lot sur dossier froid, mesuré à 12:19). L'accord de Florent est requis.
+
+**Incident de ma part, sans dégât.**
+- En écrivant la fiche mémoire avec un `python -c "..."` qui contenait des accents graves, bash a exécuté `tools/collecter_bbo.py` comme un script shell. Il s'est arrêté sur une erreur de syntaxe ligne 26.
+- Vérifié : aucun fichier créé, source intacte (ruff vert). Les deux fichiers de configuration modifiés l'ont été à 15:35:21, avant l'incident, par le classement des leaders.
+- Même piège que le 5/12 : le texte passe toujours par l'outil d'écriture.
+
+**Réponse à « rien perdre ».**
+- Ce qui arrive maintenant se protège : file agrandie, puis zéro coupure des collecteurs.
+- Ce qui n'a pas été enregistré pendant une coupure passée et qu'aucune source n'a archivé ne peut être recréé par personne ; l'inventer est interdit.
+- Le rattrapage reprend tout le reste.
+
+**Relevé du BBO minute par minute, de 15:35 à 15:42.**
+
+| Minute | Lignes jetées | Part |
+|---|---|---|
+| 15:35 | 25 912 sur 158 138 | 16,4 % |
+| 15:36 à 15:41 | 0, chaque minute | 0 % |
+| 15:42 | 845 sur 32 569 | 2,6 % |
+
+- Les pertes viennent par rafales, quand l'écrivain cale sur le disque.
+- Depuis la relance de 12:19, le BBO a jeté 1 644 238 lignes sur 16 924 647, soit 9,7 % démarrage compris.
+
+## 13/12/2026 15:45 — Recherche : télécharger les données du labo au lieu de les collecter
+
+**Demande de Florent.** « Je suis sûr que toutes les données, on peut les télécharger quelque part. Utilise tous les plugins de recherche. » Puis : remplacer les collecteurs par des téléchargements, « optimise tout ».
+
+**Moyens.** Recherches menées avec Exa (deux connecteurs), TinyFish et la recherche intégrée. Tavily n'est plus connecté : il demande une authentification que seul Florent peut faire. Pages des fournisseurs lues. La liste des fichiers Hugging Face a été lue par son API ; aucun fichier de données n'a été téléchargé.
+
+**Trouvaille principale : Hydromancer « Reservoir » sur Hugging Face** (`Hydromancer/hyperliquid-reservoir`).
+- Gratuit, sans compte ni clé, licence CC BY 4.0 (citer Hydromancer). Chaque fichier a son empreinte SHA-256 publiée.
+- La copie Hugging Face est datée : elle couvre le 18/11/2025 au 17/11/2026 et n'est pas mise à jour chaque jour. L'archive complète, mise à jour chaque nuit, est sur Amazon S3 en « requester pays » ; il faut un compte Amazon, avec 100 Go de transfert gratuits par mois.
+
+| Jeu | Fichiers | Taille | Période |
+|---|---|---|---|
+| Fills perpétuels, place Hyperliquid (tous les portefeuilles, avec l'adresse) | 365 | 119,6 Go | 18/11/2025 → 17/11/2026 |
+| Fills perpétuels, place xyz (actions HIP-3) | 365 | 63,9 Go | idem |
+| Fills des 8 autres places HIP-3 | 1 486 | 15,5 Go | selon la place |
+| Fills du comptant | 365 | 10,8 Go | idem |
+| Positions de tous les comptes (photo) | 13 | 0,17 Go | mensuelles, 15/12/2025 → 17/11/2026 |
+| Valeurs des comptes (photo) | 13 | 0,49 Go | idem |
+| Carnets des perpétuels (20 niveaux, 1 par minute) | 338 | 21,1 Go | 15/12/2025 → 17/11/2026 |
+| Bougies 1 min | 365 | 2,0 Go | 18/11/2025 → 17/11/2026 |
+| Liquidations, TWAP, ADL, krach du 10/10/2025 | 32 | 5,5 Go | depuis 07/2025 pour les liquidations |
+
+**Ce que ça change pour le labo.**
+- L'API ne rend que les 10 000 derniers fills d'une adresse. Ici, ce sont TOUS les fills de TOUS les comptes sur un an, colonnes exactes : `trade_id`, `tx_hash`, `order_id`, `start_position`, `fee`, `realized_pnl`, `crossed`.
+- Les positions se recalculent depuis ces fills, puis se vérifient chaque mois contre la photo publiée, qui est une source indépendante.
+- Avant tout usage : recoupement ligne à ligne avec nos fills sur la période commune (même `trade_id`, même prix, même taille). La source n'est utilisée que si l'accord est total ; sinon, l'écart est dit.
+
+**Autres sources trouvées.**
+- **CryptoHFTData.** Carnets de 20 niveaux depuis le 29/09/2025. Hyperliquid ralentit lui-même son flux `l2Book` à 12,4 s depuis le 14/11/2026 ; nos collecteurs reçoivent donc la même chose. Sans compte : 60 fichiers par minute. Avec le compte gratuit de Florent : sans limite (100 à 130 fichiers par seconde mesurés le 1/12). Les 434 638 heures de carnets à combler prendraient alors environ 1 h au lieu de ~118 h. Seul Florent peut lancer ce téléchargement avec sa clé.
+- **Archives officielles d'Hyperliquid sur S3** (`hl-mainnet-node-data` : fills par bloc, événements, statuts d'ordres ; `hyperliquid-archive` : carnets, contextes). « Requester pays » : compte Amazon, et transfert facturé au-delà de 100 Go par mois.
+- **SonarX** : carnets de 20 niveaux tous les 20 blocs, CC0, S3 « requester pays ».
+- **Ironflow** (Hugging Face) : funding depuis mai 2023, intérêt ouvert, mark et oracle à l'heure depuis mai 2023, liquidations ; sans adresses ; licence non commerciale.
+- **Zenodo, « An Open Book »** : cycle de vie complet des ordres BTC, ETH et SOL en décembre 2025 ; trades de 250 contrats d'octobre 2025 à janvier 2026 ; 195 Go ; sans compte.
+- Payants, écartés : 0xArchive, Tardis, Dwellir, Allium, CoinAPI, Bitquery, TickFoundry.
+
+**Remplacer les collecteurs par des téléchargements ? Réponse honnête.**
+- **Pour l'historique** (ce dont le labo a besoin pour apprendre et juger), oui. Les téléchargements sont plus complets (tous les comptes, aucun plafond), beaucoup plus rapides, et comblent nos coupures.
+- **Mais ils arrivent avec du retard** (environ un jour pour Hydromancer ; à l'heure près pour CryptoHFTData). Les juges PAPER en direct, et notre propre délai de réception, ont besoin des collecteurs.
+- Architecture retenue : les collecteurs restent les capteurs en direct, et les téléchargements deviennent le filet. Tout ce qu'un collecteur rate est repris depuis la source publique, avec preuve.
+- **Seules restent sans source** nos mesures propres (heure de réception, délai réel) : elles n'existent que si on les mesure nous-mêmes.
+
+**Décisions demandées à Florent.**
+1. Charger la file agrandie du BBO (relance de son seul processus enfant, ~4 min de pertes au démarrage).
+2. Télécharger les fills Hydromancer : place Hyperliquid 119,6 Go et xyz 63,9 Go, plus les positions mensuelles 0,17 Go. Lecture en flux, empreinte SHA-256 vérifiée ; on ne garde que les fills des comptes du labo (quelques Go), scellés par le Certificateur au tiroir EXTERNE.
+3. S'il le souhaite, lancer lui-même le téléchargement des carnets avec son compte CryptoHFTData gratuit.
+
+Sources : https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir , https://hydromancer.xyz/hyperliquid-historical-data , https://hyperliquid.gitbook.io/hyperliquid-docs/historical-data , https://www.cryptohftdata.com/exchanges/hyperliquid , https://docs.sonarx.com/datasets/HYPERLIQUID/public-l2-snapshots , https://ironflow.sh/guides/hyperliquid-historical-data , https://zenodo.org/records/18184441
+
+## 13/12/2026 15:53 — Tout télécharger au lieu de collecter : sources trouvées, plan d'arrêt des collecteurs
+
+**Demande de Florent.** Chercher partout de nouvelles sources, avoir tout ce qu'il faut « et même plus », arrêter la collecte qui « fait que bugger et qui prend toute la RAM », et tout télécharger.
+
+**RAM mesurée à 15:47** (processus Python). Les collecteurs prennent environ 3,2 Gio :
+
+| Processus | RAM |
+|---|---|
+| Places natives (4 processus) | 1 257 Mio |
+| Fills des leaders | 768 Mio |
+| BBO | 650 Mio |
+| Petits collecteurs | ~0,5 Gio en tout |
+
+Hors collecteurs : le Certificateur (1 556 Mio) et le labo (1 032 Mio). RAM libre : 8,7 Gio.
+
+**Arrêt officiel.** `LANCER_COLLECTEURS_COPY_VAULT.cmd --stop` invalide le bail, puis arrête les collecteurs à identité vérifiée (`watch_economic_collectors.py --stop`, `collecteurs_balayage.py --arreter`), sans orphelin.
+
+**Sources gratuites trouvées** (deuxième vague : Exa, TinyFish, recherche intégrée ; Tavily déconnecté).
+
+| Donnée | Source gratuite | Depuis | Retard | Accès |
+|---|---|---|---|---|
+| Tous les fills de tous les comptes HL, avec adresse | Hydromancer (Hugging Face) | 18/11/2025 (copie datée au 17/11/2026) | copie figée ; S3 quotidien payé au transfert | sans compte |
+| Fills d'une adresse | API `userFillsByTime` | 10 000 derniers | direct | sans compte |
+| Positions de tous les comptes | Hydromancer `snapshots/positions_*` | 15/12/2025, mensuel | copie figée | sans compte |
+| Carnets HL (20 niveaux, ~12 s), trades, mark, OI, funding | CryptoHFTData | 29/09/2025 | ~1 h | 60 fichiers/min sans compte ; sans limite avec le compte gratuit de Florent |
+| Contextes HL (funding, prix d'impact, prime, OI), trades, liquidations | Chainticks (Hugging Face, CC BY 4.0) | 20/05/2023 → 11/08/2026 | arrêté au 11/08 | sans compte |
+| Classement de tous les comptes HL (PnL et ROI jour, semaine, mois, total) | `stats-data.hyperliquid.xyz/Mainnet/leaderboard` (39 Mo) | photo du moment | mis à jour en continu | sans compte |
+| Tous les vaults HL (TVL, APR, historique de PnL) | `stats-data.hyperliquid.xyz/Mainnet/vaults` (14 Mo) | historique inclus | idem | sans compte |
+| Autres places : carnets, trades, liquidations, OI, funding | CryptoHFTData (Binance, Bybit, OKX, Bitget, Kraken, BitMEX, Lighter, Aster) | 2025 selon la place | ~1 h | idem CryptoHFTData |
+| Binance : trades, aggTrades, bookTicker, bookDepth, metrics (OI 5 min, ratios long/short, taker), prime, funding | `data.binance.vision` (liste vérifiée) | 2019-2020 | J+1 | sans compte |
+| Bybit : carnets 200 niveaux (100 ms), trades | `quote-saver.bycsi.com`, `public.bybit.com` | 2023 (carnets), 2019 (trades) | J+1 | sans compte |
+| OKX : carnets L2, trades, funding | page « historical data » d'OKX | 2021-2023 | J+1 | sans compte |
+| Volatilité implicite BTC/ETH (DVOL) | API publique Deribit | 03/2021 | direct | sans compte |
+| Peur et cupidité | alternative.me | 02/2018 | quotidien | sans compte |
+| Stablecoins, ponts, TVL | API gratuite DefiLlama | 2018 | quotidien | sans compte |
+
+**Aucune source gratuite trouvée pour :**
+- les carnets de Gate (l'adresse testée répond 404) ;
+- les statuts d'ordres de tous les comptes avant le S3 officiel payé au transfert (l'API `historicalOrders` ne rend que les 2 000 derniers ordres d'un compte) ;
+- notre propre heure de réception.
+
+**Plan proposé.**
+1. Arrêter toute la campagne de collecte par l'arrêt officiel.
+2. Remplacer la collecte par des téléchargements planifiés, qui finissent et sortent. Aucun processus ne reste en mémoire.
+   - Rattrapage automatique toutes les 6 h (API Hyperliquid, CryptoHFTData), comme aujourd'hui.
+   - Classement et vaults Hyperliquid une fois par jour.
+   - Archives Binance J+1 pour les coins d'Hyperliquid.
+   - DVOL, peur et cupidité, stablecoins : une fois par jour.
+3. Lots uniques :
+   - fills Hydromancer (lus en flux ; on garde les comptes du labo et les vaults) et positions mensuelles ;
+   - Chainticks (contextes HL depuis 2023).
+4. Tout passe par le Certificateur (tiroir EXTERNE). Recoupement ligne à ligne avec nos données sur la période commune avant tout usage par le labo.
+
+**Ce qui sera perdu en arrêtant, dit clairement.**
+- Notre heure de réception et le délai réel mesuré.
+- Le meilleur prix d'Hyperliquid à chaque changement : les sources ont le carnet toutes les ~12 s et chaque trade à la milliseconde.
+- Les carnets de Gate.
+- Les photos de positions à la seconde : elles se recalculent depuis les fills, qui sont exacts.
+
+**Décisions demandées à Florent :** l'arrêt de la collecte, et les téléchargements listés avec leur taille.
+
+## 13/12/2026 16:43 — Téléchargeurs branchés, fills Hydromancer recoupés ligne à ligne, TELECHARGER_DONNEES.cmd
+
+**Demande de Florent.** « Garde tout ça, mais […] trouve d'autres données […] pour chaque donnée, une alternative au cas où […] télécharger le maximum de données […] les faire passer au certificateur […] quand on va ouvrir lancer collecteur, ça va télécharger. »
+
+**Collecte en direct arrêtée** (accord de Florent, 13/12 vers 16:07, `--stop` officiel, aucun orphelin). L'ancienne fenêtre du lanceur des collecteurs (PID 43536) reste ouverte sur son affichage. Tant qu'elle est ouverte, `LANCER_COLLECTEURS_COPY_VAULT.cmd` n'est pas modifié : cmd relit le fichier par position.
+
+### Recoupement du 17/11/2026, ligne à ligne (compte + trade_id)
+
+Comparaison entre nos fills du coffre (`fills_forward`, 133 lots) et les fills Hydromancer :
+
+| Mesure | Résultat |
+|---|---|
+| Nos fills perpétuels retrouvés chez Hydromancer | **100 %** (688 810), sauf 1 372 fills HIP-4 (`#…`), qui sont dans `hip4_fills` |
+| Écarts de prix, taille, sens, hash, numéro d'ordre | **0** |
+| Frais et PnL | 47 538 de nos fills reçus par le WS n'en avaient pas ; Hydromancer les donne, et là où nous les avons, 0 écart |
+| Fills de nos comptes que nous n'avions pas | **+1 291 576** ce jour-là : le poll ne voit que les derniers fills des comptes très actifs |
+
+Premier passage : 26 096 fills « à nous seuls ». Ils venaient de comptes suivis ce jour-là mais sortis de la configuration depuis. La liste des comptes suivis réunit donc maintenant trois sources, soit 9 848 adresses :
+- la configuration ;
+- les listes des collecteurs (`runtime/data`) ;
+- tous les vaults publics de la dernière photo.
+
+Un jour déjà traité n'est refait que si un compte ajouté a tradé ce jour-là. C'est le résumé de tous les comptes qui le dit.
+
+### Ce qui est branché (tests : `tests/test_telechargements_externes.py`, 20 verts)
+
+- **Écriture du manifeste par lots** (500 fichiers ou 30 s). Avant, le manifeste était réécrit entier à chaque fichier : un coût qui grandissait comme le carré du nombre de fichiers, soit environ 66 000 fichiers pour Binance.
+- **Jours Binance absents** (404 de plus de 3 jours) retenus dans `ABSENTS.json` : ils ne sont plus redemandés à chaque passage.
+- **Fichiers republiés** (mois en cours) : repris quand leur empreinte change. L'ancienne version est gardée sous `versions/<sha12>/`, avec son entrée du manifeste.
+- **Verrou** (`EN_COURS.lock`) : un second lancement simultané est refusé (code 2). Un verrou laissé par un processus mort est repris.
+- **Fills Hydromancer gardés entiers**, tous les comptes : spot, HIP-4, TWAP et la journée du krach du 10/10/2025.
+- **Registre** `config/sources_donnees.json` : quatre familles ajoutées (`fills_spot`, `fills_hip4`, `fills_twap`, `fills_krach_10_10_2025`), chacune avec ses secours, et le recoupement inscrit.
+- **`TELECHARGER_DONNEES.cmd`** (nouveau) fait trois étapes :
+  1. téléchargement à basse priorité ;
+  2. admission au coffre par le Certificateur, reportée si un passage tourne ;
+  3. catalogue du labo.
+- **`RATTRAPAGE.cmd`, étape 7** : admet aussi les téléchargements au coffre.
+
+### En cours à 16:43 (arrière-plan, basse priorité)
+
+- Binance : intérêt ouvert 5 min et ratios long/short des coins du labo. 7 665 fichiers inscrits à 16:35.
+- Chainticks (plafond 15 Go), puis fills perpétuels Hydromancer filtrés (60 Go lus au plus), puis les autres fills entiers (25 Go au plus).
+
+**Ce que le dépôt Hydromancer a aussi, et que nous n'avons pas pris :** ADL (1,7 Mo), carnets spot (~2 Go) et carnets des marchés à issue (~0,2 Go). Ce sont des fichiers nouveaux : ils attendent le « oui » de Florent.
+
+**Admission au coffre :** pas encore faite. Le Certificateur scelle en ce moment, et le tiroir EXTERNE ne s'écrit pas en même temps que lui.
+
+## 13/12/2026 17:27 — 100 % des fills en téléchargeant : ProbioticFarmer avant, SQD Portal après, couverture mesurée jour par jour
+
+Florent : « je ne veux plus qu'on collecte manuellement. Il faut qu'on couvre absolument 100 % des données nécessaires au labo en les téléchargeant. Et toutes les données qu'on télécharge doivent être prêtes pour passer au certificateur. »
+
+### Fills des comptes du labo : trois sources, toutes recoupées ligne à ligne
+
+| Période | Source | Recoupement (compte + trade_id) |
+|---|---|---|
+| 28/07/2025 → 17/11/2025 | ProbioticFarmer (Hugging Face, MIT) | 20/11/2025 : 1 949 642 fills de nos comptes en commun avec Hydromancer, 0 écart de prix, taille, frais, PnL ni position de départ |
+| 18/11/2025 → 17/11/2026 | Hydromancer (copie figée) | déjà fait le 17/11/2026 contre nos propres fills |
+| 18/11/2026 → hier | **SQD Portal** (public, sans clé, temps réel) | 17/11/2026 00:00-01:00 : 59 952 fills chez SQD, les mêmes 59 952 chez Hydromancer, 0 écart |
+
+- **ProbioticFarmer : fait.** 113 jours, 186 millions de fills de nos comptes, 45 Go lus puis filtrés. Il n'a que la place principale : aucun fill `xyz:`, `flx:`, `vntl:` avant le 18/11/2025 (15 293 fills HIP-3 de nos comptes manquent chez lui le 20/11/2025).
+- **SQD Portal** sert TOUS les fills d'Hyperliquid, HIP-3 compris, filtrables par compte, avec frais, PnL, position de départ, ordre et hash. C'est ce qui manquait : l'API ne rend que les 10 000 derniers fills d'un compte, et nos comptes les plus actifs en font 300 000 par jour. Il devient la source principale des fills au registre. L'API passe en secours.
+- **Limites mesurées du portail :** 9 848 adresses dans une requête sont refusées (« trop grosse »), 5 000 sont acceptées. Le téléchargeur envoie donc des paquets de 4 000. Un corps gzip a été refusé par intermittence (« invalid UTF-8 ») : les requêtes partent en clair. Débit : environ une heure par jour de fills pour nos 9 848 comptes.
+
+### Nouveau code (TDD, 37 tests verts)
+
+- **`tools/sqd_fills.py`, job `sqd`.**
+  - Un fichier par jour UTC **entier**. Un jour que le portail n'a pas fini n'est pas pris.
+  - Décimaux exacts : jamais de float.
+  - Paquets d'adresses. Un compte ajouté plus tard au labo ne fait demander que ses propres fills, dans un fichier complément.
+  - Un jour est rejeté s'il contient un fill en double ou un fill d'un compte non demandé.
+  - Quand le portail est saturé, le téléchargeur attend le délai qu'il demande. Si le portail refuse une requête, il s'arrête proprement sans laisser de fichier partiel.
+- **Job `probioticfarmer`** :
+  - fills d'avant Hydromancer, filtrés comme ceux d'Hydromancer ;
+  - liquidations, positions et valeur des comptes de chaque jour, gardées entières.
+- **`hydromancer_fills.executer` rendu générique** : toute source au schéma d'Hydromancer passe par le même filtre. Un fichier dont l'empreinte diffère de celle publiée est gardé à part, jamais lu ni inscrit.
+- **`tools/couverture_labo.py`** : pour chaque besoin du labo, il donne les jours couverts depuis le 28/07/2025, par source, et précise où se trouve la donnée :
+  - au coffre ;
+  - en transit, c'est-à-dire validée et admise au prochain passage du Certificateur.
+
+  Il donne aussi les trous en plages de jours et les secours du registre. Il ne lit que les index et les manifestes. Chaque lancement de `telecharger_donnees.py` finit par cette mesure : `runtime/history/telechargements/COUVERTURE_LABO.json`.
+
+### Couverture mesurée à 17:05, avant la fin des téléchargements en cours
+
+| Besoin | Couvert | Trous principaux |
+|---|---|---|
+| funding | 100 % | — |
+| bougies | 100 % | — |
+| contexte d'actif | 87,1 % | 28/07 → 28/09/2025 ; 09-10/12/2026 |
+| carnets L2 | 71,8 % | 28/07 → 14/12/2025 ; 09-10/12/2026 |
+| trades du marché | 61,6 % | avant le 01/02/2026 |
+| liquidations | 49,7 % | (les fichiers mensuels d'Hydromancer comptent depuis ce soir) |
+| fills des comptes | 24,3 % | se comble : ProbioticFarmer fini, Hydromancer et SQD en cours |
+| positions | 8,3 % | se comble : photos quotidiennes ProbioticFarmer en cours |
+
+**Reste à combler :**
+- **Carnets avant le 15/12/2025 :** seul CryptoHFTData les a, dès le 29/09/2025. Sans compte, c'est 60 fichiers par minute ; avec la clé de Florent, c'est illimité. Avant le 29/09/2025, il n'existe aucune source gratuite connue.
+- **Carnets des jours récents** (09-10/12/2026, puis chaque jour depuis l'arrêt de la collecte) : CryptoHFTData sans compte, pour les coins du labo.
+- **Positions entre le 14/10/2026 et le 10/11/2026, puis après le 13/12 :** reconstruction exacte depuis la position de départ de chaque fill (principale au registre), contrôlée par les photos observées.
+
+## 13/12/2026 18:01 — Positions des jours sans photo reconstruites exactement depuis les fills ; faux rejets SQD réparés ; CryptoHFTData sans clé en route
+
+### Positions entre deux photos : `tools/positions_depuis_fills.py` (job `positions`)
+
+Principe : on part d'une photo des positions (ProbioticFarmer, une par jour vers 00:09 UTC, instant exact lu dans le nom du fichier). On enchaîne ensuite les fills compte par compte, coin par coin, jusqu'à la photo suivante. Rien n'est estimé : un compte n'est écrit que si **tous** ses coins retombent exactement sur la photo d'après.
+
+- L'heure d'un fill est celle de son bloc : deux instants différents sont dans un ordre certain.
+- Dans un même instant, les fills doivent former une chaîne qui part de la position de départ (chemin eulérien). La fin de l'instant vaut le départ plus la somme des tailles signées.
+- Les fills tout au bord d'une photo sont rattachés à gauche ou à droite. Le résultat n'est gardé que si une seule trajectoire tient.
+- Les décimaux sont exacts, à 10 décimales.
+
+Sur le seul jour qu'on peut faire aujourd'hui (le 01/08/2025, entre les photos du 31/07 et du 02/08), les versions de la règle ont donné :
+
+| Version de la règle | Comptes prouvés | Rejetés | Cause des rejets, mesurée |
+|---|---|---|---|
+| 1 — regard de 10 s, une ligne par fill | 851 | 73 | « ordre ambigu » dans une même seconde |
+| 2 — preuve par instant | 914 | 10 | la source a fait passer `start_position` par un float : -3124444.2000000002 au lieu de -3124444.2 |
+| 3 — bruit de float ramené sur la grille des tailles (0,00001), seulement dans la borne d'erreur d'un float | 922 | 2 | un fill du bloc même de la photo, qu'elle ne compte pas encore |
+| 4 — ce fill peut venir après la photo, si une seule trajectoire en découle | **924** | **0** | — |
+
+Chaque ancienne version reste sur le disque, sous `jours/versions/<sha12>/`, au statut PÉRIMÉ et avec sa raison. Rien n'a été supprimé. Un jour fait sous une règle plus ancienne est refait tout seul au lancement suivant.
+
+**Contrôle à l'aveugle.** On cache la vraie photo d'un jour, on la reconstruit depuis la veille et le lendemain, puis on compare :
+
+| Photo cachée | Comptes prouvés | Positions (compte, coin) identiques | Écarts |
+|---|---|---|---|
+| 03/08/2025 | 9 848 / 9 848 | 6 548 | 0 |
+| 15/09/2025 | 9 848 / 9 848 | 8 605 | 0 |
+| 20/10/2025 | 9 848 / 9 848 | 7 424 | 0 |
+
+Au total : 22 577 positions identiques, 0 écart. Le registre (`config/sources_donnees.json`, positions → principale) porte ce recoupement.
+
+**Fenêtres qui attendent leurs fills :**
+- 24/10 → 15/12/2025 : il manque les fills Hydromancer de la place principale du 18/11 au 15/12/2025 (téléchargement en cours) ;
+- 23 → 25/04/2026 : même attente ;
+- du 14/10 au 10/11/2026, puis après le 13/12/2026 : il faut une photo d'arrivée (photo Alina du 11/11 ; pour la suite, à décider avec Florent).
+
+### SQD : 11 et 12/12 rejetés à tort, règle des doublons corrigée
+
+Les fills étaient identifiés par (compte + trade_id). Mais les conversions automatiques de « poussière » spot ont **toutes** le trade_id 0. Le 12/12 à 00:00:00.013, au bloc 1254321919, un même compte a 20 conversions sur 20 coins différents, avec 20 ordres différents. Ce sont des fills distincts.
+
+Nouvelle règle : un fill est identifié par sa place dans la chaîne (bloc + fillIndex). Au lancement suivant, un jour rejeté par la seule ancienne règle est **relu** : empreinte vérifiée, aucun vrai doublon, aucun compte non demandé. Il est alors validé sans rien retélécharger. Relu à 18:01 : pour les 11 et 12/12, empreinte identique, 0 vrai doublon, 0 compte non demandé.
+
+Aucun autre endroit ne déduplique les fills sur (compte + trade_id) : positions, Hydromancer et labo ont été vérifiés.
+
+### Autres changements de ce soir
+
+- **CryptoHFTData sans clé (job `cryptohftdata`, `tools/cryptohftdata_recents.py`) :** carnets, trades, prix mark et intérêt ouvert des coins du labo, pour les jours que le coffre n'a pas, les plus récents d'abord. Le rythme est celui de l'offre publique, 60 fichiers par minute. Le plan compte 213 couples (jour, type). Les carnets du 10/12 sont en cours : 598 Mo en 24 min. Les jours qui se terminent en erreur sont réparés au lancement suivant ; un fichier illisible est mis de côté avec le statut REJETÉ.
+- **Hydromancer :** on traite le jour le plus récent d'abord et, dans chaque jour, la place principale en premier. L'ancien tri par chemin mettait xyz devant la place principale.
+- **Couverture :** les carnets, trades et contexte CryptoHFTData, ainsi que les positions reconstruites, comptent maintenant dans `COUVERTURE_LABO.json`.
+
+Tests : 144 verts sur les 12 fichiers des téléchargeurs (dont 11 tests pour les positions et 8 pour SQD). Ruff propre.
+## 13/12/2026 18:37 — Contexte d'actif comblé (99,6 %) ; photos mensuelles Hydromancer datées par les fills ; une source de carnets pour août-septembre 2025 trouvée (à valider)
+
+### Contexte d'actif : 87,1 % → 99,6 %
+
+ProbioticFarmer publie `asset_ctxs` (licence MIT) : un CSV compressé lz4 par jour, du 20/05/2023 au 13/10/2026, au format des archives S3 d'Hyperliquid (prix mark, oracle, funding, intérêt ouvert de chaque marché). Il comble le trou du 28/07 au 28/09/2025, d'avant CryptoHFTData.
+
+- 1 242 fichiers versés, 0 rejeté, en 11 minutes.
+- Chaque fichier est vérifié contre son SHA-256 publié, puis **décompressé en entier** : les lignes sont comptées. Un fichier qui ne se décompresse pas est rejeté, même avec la bonne empreinte.
+- La date `AAAAMMJJ` du nom est lue comme `AAAA-MM-JJ`.
+- L'admission au coffre sait lire le `.csv.lz4`. Chaque source téléchargée est décrite au tiroir EXTERNE : ProbioticFarmer, SQD, CryptoHFTData sans clé, positions dérivées, Hydromancer entiers.
+
+Il ne reste que le 09-10/12/2026, que CryptoHFTData sans clé est en train de télécharger.
+
+### Positions : 83,9 % → 87,5 % ; photos mensuelles Hydromancer datées par les fills
+
+Les photos mensuelles d'Hydromancer (01/11 et 17/11/2026) n'ont pas d'heure. Leur instant se **déduit** des fills :
+- chaque (compte, coin) actif à ±3 h de minuit a, entre deux de ses fills, une position connue ;
+- la photo n'a pu être prise que dans la zone où tous ces intervalles s'accordent avec elle ;
+- règle : une seule zone, au moins 1 000 accords, aucune contradiction. Sinon la photo n'est pas utilisée.
+
+| Photo | Instant déduit | Largeur de la zone | Accords |
+|---|---|---|---|
+| 01/11/2026 | 00:01:07.780 UTC | 277 ms | 5 719 sur 5 719 |
+| 17/11/2026 | 00:01:46.636 UTC | 71 ms | 4 792 |
+
+Contrôle à l'aveugle : sur la photo ProbioticFarmer du 13/10/2026, dont on connaît l'heure, la zone déduite commence à la milliseconde exacte de son nom.
+
+Ces photos ne servent d'ancre que les jours sans photo ProbioticFarmer. Le 14→31/10/2026 est maintenant prouvé ; le 01→17/11/2026 est en cours.
+
+Deux autres changements :
+- **Fills SQD** après le 17/11/2026 : colonnes renommées, place principale seulement.
+- **Garde** : un compte n'est prouvé que s'il est dans la liste filtrée de CHAQUE fichier de fills utilisé.
+
+### Une source de carnets pour le 28/07 → 28/09/2025 : à valider par Florent
+
+Ces 63 jours n'avaient aucune source gratuite. CryptoHFTData commence au 29/09/2025, et l'archive S3 d'Hyperliquid fait payer le transfert.
+
+Recherche sur Hugging Face (40 jeux « hyperliquid » listés) : `gionuibk/hyperliquidL2Book-v2` contient, dans `data/market_data`, une **copie de l'archive S3 officielle**. Ce sont 5 597 Parquet de 1 000 objets `(key, blob)`, avec `key = market_data/AAAAMMJJ/heure/l2Book/COIN.lz4`.
+- Les dates sont lues dans le **pied** de chaque Parquet (statistiques de `key`), sans télécharger le fichier.
+- Sur 8 fichiers tirés au hasard : du 20/04/2023 au 11/11/2025 au moins.
+- **Aucune licence indiquée** : rien n'est téléchargé sans l'accord de Florent, comme pour les autres jeux gionuibk.
+- Si c'est oui : recoupement à l'aveugle avec CryptoHFTData sur les jours communs (29/09→11/11/2025) avant de verser quoi que ce soit.
+
+Ajoutés au registre comme secours des carnets (CANDIDAT) :
+- `probioticfarmer_hf_orderbook_1m` : MIT, une photo par minute, 15/12/2025→13/10/2026. Même période qu'Hydromancer : c'est un secours, il ne comble aucun trou.
+- `nautilus_hf_gongdeshuichang` : 148 Go, sans licence, partiel, 16/11/2025→16/11/2026.
+
+### Registre corrigé
+
+- `hydromancer_hf_fills` pour les trades du marché : BRANCHE → **A_BRANCHER**. Le téléchargement ne garde que les fills des comptes du labo : les trades de tout le marché ne sont donc pas couverts par cette source.
+- `probioticfarmer_hf_asset_ctxs` : CANDIDAT → **BRANCHE**.
+
+### Couverture du labo à 18:3x
+
+| Donnée | Couverture | Trous restants |
+|---|---|---|
+| fills des comptes | 83,3 % | 18/11/2025→13/02/2026 par morceaux : fills Hydromancer en cours ; 09/12/2026 : SQD en cours |
+| positions | 87,5 % | 28/07/2025 ; 25/10→14/12/2025 (attend ces fills) ; 02→10/11/2026 (en cours) ; 09-10/12/2026 |
+| carnets L2 | 71,8 % | 28/07→14/12/2025 : CryptoHFTData en cours à partir du 29/09 ; 28/07→28/09 voir ci-dessus |
+| trades du marché | 61,6 % | 28/07/2025→31/01/2026 |
+| funding, bougies | 100 % | — |
+| contexte d'actif | 99,6 % | 09-10/12/2026 |
+| liquidations | 99,2 % | 20/11/2026, 09-11/12/2026 |
+
+**Jours complets pour le labo : 276 → 294 sur 503.**
+
+### Incidents
+
+- Le job des fills Hydromancer s'est arrêté seul : sa garde a vu moins de 2,5 Gio de mémoire libre, parce que la reconstruction des positions occupait 8,4 Go. Rien n'est perdu (808 jours traités, 507,8 M lignes gardées) et le job a été relancé à 18:3x.
+- Un heredoc bash a transformé `b"\n"` en vrai retour à la ligne dans `tools/telecharger_donnees.py`. Le fichier a été réparé par un script écrit avec Write, avant tout nouveau lancement ; les processus déjà en cours avaient chargé l'ancienne version.
+- Suite des téléchargeurs : un premier passage a donné 11 rouges en 34 s, pendant que la machine était très chargée ; la sortie n'a pas été gardée. Le passage suivant : **153 verts sur 153** (en 8 min 22 s). À refaire au calme, sortie gardée, pour expliquer ces 11 rouges.
+## 13/12/2026 18:54 — Positions 89,3 %, jours complets 303 ; contexte recoupé (0 écart) ; 4 tâches arrêtées faute de RAM
+
+### Positions : 33 jours prouvés (14/10 → 16/11/2026)
+
+La reconstruction a duré 38 minutes et s'est terminée normalement.
+
+| Fenêtre | Jours écrits | Comptes prouvés | Comptes refusés |
+|---|---|---|---|
+| 13/10 → 01/11/2026 | 18 | 942 | 0 |
+| 01/11 → 17/11/2026 (deux photos Hydromancer datées par les fills) | 15 | 936 | 2 (« chaîne rompue ou photo contredite (fill manquant) ») |
+
+- Les 2 comptes refusés sont absents de ces jours : rien n'est estimé. Le diagnostic de leur chaîne a été lancé, puis arrêté (voir plus bas) ; il est à refaire.
+- La reconstruction a démarré avant l'ajout de la garde de liste. Vérification faite : les 390 fichiers de fills Hydromancer de la période ont été filtrés avec la liste actuelle du labo (a1e8eadb…, 9 848 comptes). La garde n'y écarte donc aucun compte : les jours écrits sont ceux que le nouveau code aurait produits.
+- Deux fenêtres attendent encore des fills : 24/10 → 15/12/2025 (fills Hydromancer du 18/11 au 15/12/2025) et 23 → 25/04/2026.
+
+**Couverture : positions 89,3 % (83,9 % ce matin), fills 83,5 % (le 09/12 est arrivé par SQD). Jours complets pour le labo : 303 sur 503 (276 au début de la soirée).**
+
+### Contexte d'actif ProbioticFarmer : recoupé à l'aveugle, 0 écart
+
+Comparaison du texte brut de chaque ligne, sur 10 champs (funding, intérêt ouvert, prix mark, oracle, mid, prix d'impact, prime, volume, prix de la veille), avec Chainticks :
+
+| Jour | Lignes (temps, coin) | Écarts | Lignes d'un seul côté |
+|---|---|---|---|
+| 29/06/2026 | 331 200 | 0 | 0 |
+| 30/04/2026 | 331 200 | 0 | 0 |
+| 01/08/2026 | 334 080 | 0 | 0 |
+
+Chainticks n'a aucun jour en 2025 : le recoupement ne peut donc pas se faire dans le trou comblé lui-même (28/07 → 28/09/2025). Le résultat est inscrit au registre (`recoupement`).
+
+### Incident : 4 tâches de fond arrêtées faute de mémoire (erreur de ma part)
+
+Vers 18:50, j'ai lancé le diagnostic des 2 refus. Il charge les 16 jours de fills de la fenêtre (environ 9 Go). Il tournait en même temps que trois téléchargements : fills Hydromancer, SQD et CryptoHFTData sans clé. Claude Code a arrêté les quatre tâches parce que la mémoire du PC était presque pleine. La consigne est de ne pas les relancer sans l'accord de Florent.
+
+- Aucun processus orphelin. Les manifestes sont intacts (JSON lisibles). Il reste deux fichiers temporaires, que la reprise réécrit : SQD `2026-12-08.parquet.part` et Hydromancer `2026-03-22.parquet.tmp`.
+- CryptoHFTData : un seul jour sauvé en 1 h 30, les carnets du 10/12 (2,16 Go, 4 321 fichiers horaires). Ce zip a été renommé juste avant l'arrêt, donc pas encore inscrit. La reprise existante (`ecrire_jour`) le réutilise en vérifiant l'empreinte de chaque fichier : il ne sera pas retéléchargé.
+- ⚠ Place disque : environ 2,2 Go par jour de carnets (24 heures × environ 180 coins du labo, HIP-3 compris). Les 79 jours du plan feraient environ 170 Go, pour 154 Go libres. La garde disque arrête le job à 30 Go de réserve, sans rien casser. À trancher avec Florent.
+- Leçon : **une seule tâche lourde (plus de 4 Go) à la fois.**
+
+### Prêt, en attente de la fermeture des fenêtres
+
+- `LANCER_COLLECTEURS` (fenêtre 43536) : un double-clic télécharge ; la collecte en direct démarre seulement avec `--direct` ou une option propre à la collecte. Script `appliquer_quand_43536_ferme.py`, qui refuse tant que la fenêtre tourne. Validé sur une copie : rouge puis vert, 15 tests.
+- `TELECHARGER_DONNEES` (fenêtre 36160) : commentaires et aide à jour. Script `appliquer_quand_36160_ferme.py`. Validé sur une copie : aide affichée, code 0, CRLF propre.
+
+### Tests
+
+Suite des téléchargeurs : **153 verts sur 153 en 30 s**, avec un dossier temporaire privé (`--basetemp`). Les 11 rouges d'un passage précédent, sous forte charge, ne se sont pas reproduits. Hypothèse non prouvée : un pytest lancé en même temps aurait fait tourner les dossiers temporaires partagés.
+
+## 13/12/2026 20:56 — Tout télécharger, compressé en amont (« il faut tout avoir »)
+
+Consigne de Florent (19:30) : « Fais ça intelligemment il faut tout avoir, il faut les compresser et amont ».
+
+### Fait
+
+- **Compression en amont, sans perte, dès l'écriture.**
+  - CryptoHFTData sans clé : chaque jour validé est compacté au coffre (un Parquet par jour). Le zip n'est retiré qu'après une relecture identique.
+  - Hydromancer, SQD et positions : un écrivain commun en zstd 19, avec dictionnaire seulement sur les colonnes répétitives.
+- ⚠ **Erreur de ma part, corrigée à 20:50.** J'avais forcé zstd 19 pour les carnets CryptoHFTData. Mesure sur 24 heures réelles du 10/12 : niveau 15 = 72,7 % en 14 s, niveau 19 = 72,0 % en 54 s. Avec 19, il fallait environ 2 h de calcul par jour, plus que les 72 min de téléchargement : les zips se seraient empilés sur le disque.
+  - Le niveau est maintenant celui du compacteur pour chaque type : 19, et 15 pour les carnets.
+  - Test rouge puis vert.
+  - Job CryptoHFTData relancé avec le code corrigé (PID 44952). Le temporaire orphelin a été retiré au démarrage, et le zip complet du 10/12 est réutilisé.
+- **Mesures sans gain supplémentaire.**
+  - Encodages colonne sur les carnets CryptoHFTData (byte_stream_split, delta) : 71-72 %.
+  - Carnets gionuibk convertis en colonnes Parquet : 68 %, comme le JSON en zstd 15.
+- **Nouveau téléchargeur : `tools/gionuibk_carnets.py`** (job `gionuibk`, avec son verrou `EN_COURS_gionuibk.lock`). Il récupère les carnets officiels du 28/07 au 28/09/2025, seule source gratuite pour ces jours.
+  - Index : seulement le pied de chaque fichier et la colonne des clés, soit 2 requêtes et environ 75 Ko par fichier.
+  - Extraction : un fichier à la fois, avec vérification de l'empreinte LFS. Le JSON exact est recompressé en zstd 15 longue distance (68-69 % du lz4).
+  - Relecture complète avant de retirer la source. Le SHA-256 du JSON et celui du lz4 d'origine sont gardés.
+  - Un jour n'est complet que si tous ses objets indexés sont extraits (`JOURS.json`, compté par `couverture_labo`).
+  - Essai réel : 2 fichiers, 1 083 objets en 101 s, 437 Mo devenus 301 Mo. Pic mémoire de 2,9 Go avec 4 fils de calcul.
+- **Registre :** gionuibk passe en BRANCHE (accord de Florent le 13/12 ; la licence, non indiquée, est consignée dans chaque fichier).
+- **Tests : 104 verts** (téléchargeurs, gionuibk, couverture, CryptoHFTData, compacteur, SQD, positions).
+
+### En cours : 3 fenêtres côte à côte, chacune avec son verrou
+
+- A : CryptoHFTData. 213 paires (jour, type), dont 79 jours de carnets.
+- B : fills Hydromancer (150 Go au plus), SQD, positions, etc.
+- C : gionuibk. Index d'environ 1,5 h, puis environ 500 fichiers à ~50 s chacun, soit environ 7 h.
+
+### ⚠ Place disque : tout ne tient pas sur C:
+
+- Libre : 165 Go. Avec la réserve de 30 Go, il reste environ 135 Go utiles.
+- Besoin estimé :
+  - carnets CryptoHFTData : 79 jours × ~1,55 Go une fois compactés, soit environ 122 Go ;
+  - gionuibk : ~290 000 objets × 0,26 Mo, soit environ 75 Go ;
+  - total : environ 200 Go.
+- Les deux gardes s'arrêtent proprement à 30 Go libres. Il manquera environ 65 Go. À trancher par Florent : plus de place (disque externe ou ménage). Rien n'est supprimé sans lui.
+
+### Reste à faire
+
+- Photo par l'API des positions des 9 848 comptes. Elle prend environ 16 min, donc chaque compte a son propre instant. La reconstruction doit d'abord accepter un instant par compte : à écrire et à tester.
+- Diagnostic des 2 comptes refusés (`diag_1101.py`, environ 9 Go, à lancer seul).
+- Admission au coffre quand les fenêtres auront fini.
+
+## 13/12/2026 21:08 — Photo des positions par l'API : l'ancre de fin, un instant par compte
+
+**Accord de Florent (13/12) :** une photo, par l'API publique, des positions des comptes du labo. Lecture seule, aucune clé.
+
+### Ce qui est fait (TDD : chaque test d'abord rouge, puis vert)
+
+- **`tools/photo_positions_api.py`** (nouveau, job `positions_api` de `telecharger_donnees.py`, placé juste avant `positions` et compris dans le lancement par défaut) :
+  - une requête `clearinghouseState` (poids 2) par compte, de début à début de requête, à 20 % sous le budget public de 1 200 de poids par minute ;
+  - chaque compte garde le `time` que l'API rend avec SON état (`instant = PAR_COMPTE`) ;
+  - chaque taille est gardée telle que l'API l'écrit (chaîne), et la réponse entière est gardée à côté (`brut_<debut>.ndjson.gz`) ;
+  - un compte qui ne répond pas après 4 essais est NOMMÉ dans le manifeste, jamais deviné ;
+  - 25 comptes en échec d'affilée (réseau ou API coupés) : arrêt sans photo partielle, pour pouvoir reprendre le jour même ;
+  - une photo par jour (UTC) au plus.
+- **`tools/positions_depuis_fills.py`** : la reconstruction accepte une photo dont l'instant change d'un compte à l'autre :
+  - `photos_api()` lit les instants de chaque compte (`comptes_<debut>.parquet`) ;
+  - `prouver_paquet(..., instants0, instants1)` borne chaque compte à SES instants, au départ comme à l'arrivée ;
+  - un compte absent de la photo (il n'a pas répondu) n'est jamais prouvé : « pas de photo » n'est pas « aucune position » (`comptes_hors_photo` au manifeste) ;
+  - une photo qui passe minuit ne fait pas de son second jour un « jour sans photo » (`jour_fin`).
+- **Couverture du labo** : la photo par l'API compte pour les positions. **Coffre** : description des sources `photo_positions_api` et `gionuibk_carnets` ; lecture des `.ndjson.gz` décrite.
+- **Preuve que les tests mordent :** 4 mutations du code (un instant pour tous au départ, à l'arrivée, compte sans photo gardé, minuit ignoré), chacune fait échouer son test.
+- **Tests : 123 verts** (téléchargeurs, photo API, gionuibk, couverture, positions, CryptoHFTData, compacteur, SQD, rattrapage des positions). La suite complète n'a pas été relancée (3 fenêtres et le labo tournent).
+
+## 13/12/2026 21:12 — Garde-t-on les originaux ET les compressés ? Vérifié : non (sauf le temps d'un passage)
+
+Question de Florent : « Je crois qu'on garde les originaux et les compressés ». Vérifié dans le code et sur le disque (index seulement, aucun parcours profond de runtime/) :
+
+- **Carnets CryptoHFTData** : le zip d'origine est retiré seulement après que le Parquet compacté a été relu à l'identique (`compacter_zip`, `brut_retire`). Sur le disque à 21:12 : `2026-12-10.zip` (2,07 Go) + `2026-12-10.44952.tmp.zip` (2,68 Go). C'est une réparation EN COURS : le nouveau zip reprend les heures de l'ancien (empreintes vérifiées) et redemande seulement celles en erreur ; à la fin, il remplace l'ancien. Double temporaire, pas gardé.
+- **Carnets gionuibk** : le fichier d'origine (~0,4 Go) n'existe que le temps de son extraction, puis il est retiré ; l'empreinte de CHAQUE objet d'origine reste dans la sortie (`sha256_lz4`, `octets_lz4`), donc la preuve est gardée, pas les octets.
+- **Entrée au coffre des téléchargements** : par LIEN (`os.link`, 0 octet de plus), copie seulement si le lien échoue. Aucune source téléchargée n'est encore admise (EXTERNE_INDEX ne porte que `cryptohftdata`).
+- **Garder les deux coûterait** environ 560 Go au lieu d'environ 200 Go (carnets CryptoHFTData ~2,07 Go brut + ~1,5 Go compacté par jour × 79 jours ; fichiers gionuibk d'origine ~500 × 0,41 Go). Libre : 165 Go.
+
+### ⚠ Trouvaille : la conversion zstd du coffre est BLOQUÉE depuis au moins le 9/12
+
+- `ZSTD_DERNIER_PASSAGE.json` (09/12 03:54) : `REFUS_LECTEURS`, 12 lignes de 4 outils lisent encore en gzip sans passer par la porte commune : `detection_par_contenu.py` (42, 43), `bilan_certificateur.py` (86), `catalogue_labo.py` (52), `verifier_store_ticks.py` (345, 805, 1007, 1022, 1033, 1034, 1044, 1052).
+- Résultat : 217 fragments seulement convertis (le 4/12) ; **20 353 fragments, 100,6 Go, restent en gzip** dans `LOCAL_INDEX.json`. Au gain mesuré (−16 % au niveau 9), environ 16 Go à reprendre, sans perte.
+- À faire : faire passer ces 12 lignes par `ouvrir_lecture` / `lister_rubans` (ou les justifier `# zstd-ok:` si elles ne lisent pas les fragments), en TDD ; la conversion reprendra au passage suivant du Certificateur.
+
+## 13/12/2026 21:43 — Première vraie photo des positions par l'API : 9 848 comptes, 0 échec
+
+- Lancée à 21:00 (heure de Paris), finie en 2 589 s (43 min : la latence de chaque requête compte, pas seulement le budget de l'API).
+- **9 848 comptes sur 9 848, 0 en échec.** 658 comptes ont au moins une position : 8 948 positions sur 179 coins, place principale seulement (aucune HIP-3 : la requête ne les demande pas).
+- Instants : de 20:00:43 à 20:43:52 UTC, un par compte (`comptes_1797192042838.parquet`).
+- 3 fichiers validés au manifeste `photo_positions_api` : positions 0,06 Mo, comptes 0,23 Mo, réponses brutes 1,14 Mo.
+- `photos_api()` la relit : jour 13/12, 9 848 instants. Elle sert d'ancre d'arrivée à la fenêtre 17/11 → 13/12/2026, dès que les fills SQD de ces jours sont validés. La fenêtre B (qui importe `positions_depuis_fills` seulement à son étape) prendra le nouveau code.
+
+## 13/12/2026 21:50 — Conversion zstd du coffre débloquée (≈16 Go à reprendre, sans perte)
+
+- **Cause :** l'audit des lecteurs (`tools/coffre_zstd.py --audit`) trouvait 17 lignes dans 6 modules (12 le 9/12, 5 de plus depuis, dont 4 venues des téléchargeurs écrits le 13/12, les miens). L'étape 3bis refusait donc chaque passage (`REFUS_LECTEURS`), sans qu'aucun test ne le dise.
+- **Vérifié ligne à ligne :** aucune ne lit un fragment de `LOCAL_INDEX.json` (les seuls que la conversion change). Ce sont des noms de fichiers téléchargés (`telecharger_donnees.py`), des textes d'aide (`catalogue_labo.py`, `coffre_externe_telechargements.py`), un compte gzip/zstd pour le bilan (`bilan_certificateur.py`), la liste des extensions reconnues, zstd comprise (`detection_par_contenu.py`), et la lecture du magasin des collecteurs `runtime/data/market_ticks`, vérifié EN PLACE, jamais converti (`verifier_store_ticks.py`). Chacune porte maintenant sa justification `# zstd-ok:` sur sa ligne (17 lignes changées, rien d'autre ; sauvegardes dans le dossier du job).
+- **Nouveau test (rouge puis vert) :** `test_le_vrai_depot_n_a_aucun_lecteur_pas_pret` lance l'audit sur le VRAI dépôt. Un nouveau lecteur gzip du coffre rougira la suite au lieu de bloquer la conversion en silence.
+- Audit : « Tous les lecteurs du coffre savent lire le zstd. » La conversion reprendra au prochain passage du Certificateur (étape 3bis, 6 fils, jusqu'au bout) : 20 353 fragments, 100,6 Go en gzip ; −16 % mesuré au niveau 9.
+- Tests : 110 verts, 2 sautés, **1 rouge ANTÉRIEUR** (même rouge avec le fichier d'avant mes commentaires) : `test_verifier_store_ticks_rapide.py::test_un_morceau_immuable_deja_juge_invalide_n_est_plus_relu` (le morceau relu après changement de règles est `ticks.1-2.001` au lieu de `ticks.0-0.002`). À réparer à part.

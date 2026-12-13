@@ -47,16 +47,17 @@ def test_le_rattrapage_va_jusqu_au_bout_quand_le_certificateur_le_demande() -> N
 
 
 def test_les_donnees_derivees_vont_jusqu_au_bout(tmp_path: Path, monkeypatch) -> None:
-    vus: list[float] = []
+    vus: list[tuple[float, bool]] = []
 
-    def deposer(racine, *, budget_s, dire):
-        vus.append(budget_s)
+    def deposer(racine, *, budget_s, dire, jusqu_au_bout=False):
+        vus.append((budget_s, jusqu_au_bout))
         return {"statut": "TERMINE"}
 
     monkeypatch.setattr(coffre_derives, "deposer", deposer)
     assert coffre_derives.main(["--root", str(tmp_path), "--jusqu-au-bout"]) == 0
     assert coffre_derives.main(["--root", str(tmp_path)]) == 0
-    assert vus == [coffre_derives.JUSQU_AU_BOUT_S, 2700.0]
+    # 12/12/2026 : « jusqu'au bout » ne coupe plus non plus le nombre de fichiers neufs par famille (plafond de 80 levé).
+    assert vus == [(coffre_derives.JUSQU_AU_BOUT_S, True), (2700.0, False)]
     ligne = next(x for x in _lignes_actives(LANCEUR) if "coffre_derives.py" in x and x.startswith('"%CV_PYTHON%"'))
     assert "--jusqu-au-bout" in ligne and "--budget-s" not in ligne
 

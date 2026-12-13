@@ -397,8 +397,6 @@ def execute_metaorder(
             for row in (reference, entry, exit_book)
         )
     )
-    if min(float(entry["capacity_usd"]), float(exit_book["capacity_usd"])) < float(notional_usd):
-        return None, "OBSERVED_TOP_CAPACITY_TOO_LOW"
     direction = meta_direction * int(direction_multiplier)
     if direction not in (-1, 1):
         return None, "INVALID_DIRECTION"
@@ -438,15 +436,63 @@ def execute_metaorder(
         descending=direction > 0,
     )
     exact_l2_observed = entry_levels is not None and exit_levels is not None
+    # `capacity_usd` summarizes only the best level. Keep it as the executable
+    # bound when L2 is absent; when exact entry/exit levels exist, let the
+    # quantity walks below prove full depth and price impact instead.
+    if not exact_l2_observed and min(
+        float(entry["capacity_usd"]), float(exit_book["capacity_usd"])
+    ) < float(notional_usd):
+        return None, "OBSERVED_TOP_CAPACITY_TOO_LOW"
     if is_certifiable_mode(economic_mode) and not exact_l2_observed:
         return None, "MISSING_EXACT_L2_LEVELS"
+    entry_executable_quote_depth = None
+    entry_executable_quote_depth_float = None
+    exit_executable_base_depth = None
+    exit_executable_base_depth_float = None
     if exact_l2_observed:
+        with localcontext() as context:
+            context.prec = 80
+            entry_executable_quote_depth = Decimal(0)
+            exit_executable_base_depth = Decimal(0)
+            for price, size in entry_levels:
+                price_decimal = decimal_value(price)
+                size_decimal = decimal_value(size)
+                if (
+                    price_decimal is None
+                    or size_decimal is None
+                    or price_decimal <= 0
+                    or size_decimal <= 0
+                ):
+                    return None, "L2_DEPTH_CAPACITY_UNMEASURABLE"
+                entry_executable_quote_depth += price_decimal * size_decimal
+            for _price, size in exit_levels:
+                size_decimal = decimal_value(size)
+                if size_decimal is None or size_decimal <= 0:
+                    return None, "L2_DEPTH_CAPACITY_UNMEASURABLE"
+                exit_executable_base_depth += size_decimal
+        entry_executable_quote_depth_float = float_not_below(
+            entry_executable_quote_depth
+        )
+        exit_executable_base_depth_float = float_not_below(
+            exit_executable_base_depth
+        )
+        if (
+            entry_executable_quote_depth_float is None
+            or exit_executable_base_depth_float is None
+            or not math.isfinite(entry_executable_quote_depth_float)
+            or not math.isfinite(exit_executable_base_depth_float)
+        ):
+            return None, "L2_DEPTH_CAPACITY_UNMEASURABLE"
         entry_fill = _walk_quote_notional(entry_levels, float(notional_usd))
         if entry_fill is None:
+            if float(entry["capacity_usd"]) < float(notional_usd):
+                return None, "OBSERVED_TOP_CAPACITY_TOO_LOW"
             return None, "INSUFFICIENT_OBSERVED_ENTRY_DEPTH"
         entry_exec, quantity = entry_fill
         walked_exit = _walk_base_quantity(exit_levels, quantity)
         if walked_exit is None:
+            if float(exit_book["capacity_usd"]) < float(notional_usd):
+                return None, "OBSERVED_TOP_CAPACITY_TOO_LOW"
             return None, "INSUFFICIENT_OBSERVED_EXIT_DEPTH"
         exit_exec = walked_exit
     else:
@@ -739,6 +785,18 @@ def execute_metaorder(
         "notional_usd": float(notional_usd),
         "entry_capacity_usd": float(entry["capacity_usd"]),
         "exit_capacity_usd": float(exit_book["capacity_usd"]),
+        "entry_executable_quote_depth_usd": entry_executable_quote_depth_float,
+        "entry_executable_quote_depth_exact_decimal": (
+            format(entry_executable_quote_depth, "f")
+            if entry_executable_quote_depth is not None
+            else None
+        ),
+        "exit_executable_base_depth": exit_executable_base_depth_float,
+        "exit_executable_base_depth_exact_decimal": (
+            format(exit_executable_base_depth, "f")
+            if exit_executable_base_depth is not None
+            else None
+        ),
         "gross_pnl_usd": gross_pnl,
         "fees_usd": fees,
         "entry_fee_reserve_usd": entry_fee_reserve_float,

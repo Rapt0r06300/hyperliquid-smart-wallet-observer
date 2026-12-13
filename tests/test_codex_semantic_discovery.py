@@ -181,6 +181,21 @@ def test_shortlist_prioritizes_distinct_mechanisms_before_timing_variants():
     assert len({plan["causal_archetype_key"] for plan in selected}) >= 5
 
 
+def test_shortlist_carries_measured_law_reopening_conditions_without_vetoing():
+    plan = generate_semantic_plans(_catalog(), "copy_vault", 40, 7)[0]
+
+    selected = rank_semantic_plans([plan], [], [], 1)
+
+    assert len(selected) == 1
+    memory = selected[0]["prior_measured_law_memory"]
+    assert memory["policy"] == "ADVISORY_ONLY"
+    assert memory["evidence_status"] == "HISTORICAL_REQUIRES_REVALIDATION"
+    matches = {item["key"]: item for item in memory["matches"]}
+    assert "copy_global" in matches
+    assert matches["copy_global"]["verdict"] == "REFUTE"
+    assert matches["copy_global"]["reopen_condition"]
+
+
 def test_catalog_rejects_invalid_rule_values_outside_declared_axes(tmp_path):
     catalog = _catalog()
     catalog["families"]["copy_vault"]["invalid_combinations"] = [

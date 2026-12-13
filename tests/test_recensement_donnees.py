@@ -844,3 +844,33 @@ def test_le_scelleur_ne_fait_l_audit_complet_qu_une_fois_et_ecrit_toujours_une_c
     assert appels == [False, True], "rien de nouveau : l'audit complet juste avant d'écrire la couverture"
     index = json.loads((tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").read_text(encoding="utf-8"))
     assert sum(s["deposes"] for s in index["shards"]) == 20, "rien en double"
+
+
+def test_le_comparatif_d_index_du_labo_est_un_espace_de_travail_derive():
+    """12/12/2026 : 94 fichiers de ``runtime/comparatif_index_labo_20261209_181151`` (carnets, méta-ordres, bilans de
+    phase 1 recalculés depuis le coffre le 9/12) sortaient INCONNU / SANS FAMILLE. Ce sont les mêmes sorties que les
+    tranches ``runtime/labo_*`` : un espace de travail du labo, dérivé, jamais une observation à sceller."""
+    for rel in ("runtime/comparatif_index_labo_20261209_181151/reference/phase1/t047_1796076000000_1796126399999/"
+                "carnets.jsonl",
+                "runtime/comparatif_index_labo_20261209_181151/bilan_court_carnets.json"):
+        assert R.zone_de(rel).genre == "DERIVE", rel
+
+
+def test_un_fichier_vide_hors_regle_est_vide_pas_inconnu(tmp_path):
+    """12/12/2026 : un JSON de 0 octet dans ``runtime/backups/...`` (dossier sans règle) sortait INCONNU « document
+    JSON illisible ». Vide = rien à certifier, comme dans toutes les autres zones."""
+    (tmp_path / "runtime/backups/catalogue_x").mkdir(parents=True)
+    (tmp_path / "runtime/backups/catalogue_x/campagne.json").write_bytes(b"")
+    r = R.recenser(tmp_path)
+    verdict = {x["fichier"]: v for v, liste in r["listes"].items() for x in liste}
+    assert "runtime/backups/catalogue_x/campagne.json" not in verdict          # aucune liste de bloquants
+    assert r["totaux"]["VIDE"]["fichiers"] == 1
+    assert "INCONNU" not in r["totaux"]
+
+
+def test_le_recoupement_ironflow_est_un_fichier_de_controle():
+    """12/12/2026 : ``runtime/history/ironflow/RECOUPEMENT.json`` (rapport de ``tools/recouper_ironflow.py`` : écarts
+    entre nos bougies/funding et ceux d'Ironflow) sortait EXTERNE_NON_MANIFESTE. C'est un rapport de contrôle de la
+    source, pas une donnée de la source."""
+    assert R.est_fichier_controle("RECOUPEMENT.json")
+    assert not R.est_donnee("RECOUPEMENT.json")

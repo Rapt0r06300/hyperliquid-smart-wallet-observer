@@ -71,3 +71,21 @@ def test_sans_index_externe_rien_n_est_inscrit_et_rien_ne_casse(tmp_path):
     avant = (c / "COFFRE_INDEX.json").read_bytes()
     assert L.inscrire_tiroir_externe(tmp_path) is False and (c / "COFFRE_INDEX.json").read_bytes() == avant
     assert all(e["tiroir"] != "EXTERNE" for e in L.construire(tmp_path)["familles"])
+
+
+def test_les_familles_locales_ne_lisent_de_l_index_que_la_liste_des_shards(tmp_path):
+    """12/12/2026 : LOCAL_INDEX.json pèse 2,7 Go, dont 37 Mo de shards ; la suite (historique du dédoublonnage) n'est
+    jamais lue : ici elle est illisible, le décompte ne change pas."""
+    c = tmp_path / L.COFFRE
+    c.mkdir(parents=True)
+    texte = json.dumps({"schema": "v1", "shards": [
+        {"famille": "bbo", "shard": "s/bbo/a.jsonl.gz", "octets": 10, "deposes": 3},
+        {"famille": "bbo", "shard": "s/bbo/b_externe.jsonl.gz", "octets": 5, "deposes": 1}],
+        "historique_dedoublonnage": [{"lot": 1}]}, indent=2).encode()
+    coupe = texte.index(b'"historique_dedoublonnage"')
+    (c / "LOCAL_INDEX.json").write_bytes(texte[:coupe] + b"\x00" * 32)
+    familles = L.familles_locales(tmp_path)
+    assert familles[("bbo", False)]["shards"] == 1 and familles[("bbo", False)]["lignes"] == 3
+    assert familles[("bbo", True)]["shards"] == 1
+    (c / "LOCAL_INDEX.json").unlink()
+    assert L.familles_locales(tmp_path) == {}

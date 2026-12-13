@@ -351,6 +351,46 @@ def _strict_proof(rows: list[dict], *, oos_start_ms: int):
     )
 
 
+def test_strict_generalization_uses_cumulative_l2_depth_when_top_is_smaller() -> None:
+    row = _strict_trade(net=1.0, gross=1.0, suffix="m")
+    row.update({
+        "entry_capacity_usd": 20.0,
+        "exit_capacity_usd": 20.0,
+        "exact_l2_vwap_observed": True,
+        "quantity": 0.5,
+        "entry_executable_quote_depth_usd": 100.0,
+        "entry_executable_quote_depth_exact_decimal": "100.0",
+        "exit_executable_base_depth": 1.0,
+        "exit_executable_base_depth_exact_decimal": "1.0",
+    })
+
+    proof = _strict_proof([row], oos_start_ms=200)
+
+    assert proof is not None
+    assert proof["sample_count"] == 1
+    assert proof["economic_claim_eligible"] is True
+
+
+def test_strict_generalization_rejects_insufficient_l2_exit_quantity() -> None:
+    row = _strict_trade(net=1.0, gross=1.0, suffix="n")
+    row.update({
+        "entry_capacity_usd": 20.0,
+        "exit_capacity_usd": 20.0,
+        "exact_l2_vwap_observed": True,
+        "quantity": 0.5,
+        "entry_executable_quote_depth_usd": 100.0,
+        "entry_executable_quote_depth_exact_decimal": "100.0",
+        "exit_executable_base_depth": 0.49,
+        "exit_executable_base_depth_exact_decimal": "0.49",
+    })
+
+    proof = _strict_proof([row], oos_start_ms=200)
+
+    assert proof is not None
+    assert proof["sample_count"] == 0
+    assert proof["rejection_reasons"]["INSUFFICIENT_EXECUTABLE_CAPACITY"] == 1
+
+
 def test_strict_generalisation_rejects_relative_tolerance_pnl_forgery() -> None:
     forged = _strict_trade(net=999_999_999.0, gross=1_000_000_000.0, suffix="d")
 

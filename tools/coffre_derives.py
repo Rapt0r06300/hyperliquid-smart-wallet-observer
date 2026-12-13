@@ -157,22 +157,24 @@ def _trouver_incomplets(resultat: Any, chemin: str = "") -> list[dict[str, str]]
     return trouves
 
 
-def producteurs_du_certificateur(budget_fin: float) -> list[tuple[str, Callable[[Path, Callable[[str], None]], Any]]]:
-    """Ce que l'étape produit, dans l'ordre, chacun incrémental et borné ; la mémoire et le budget passent d'abord."""
+def producteurs_du_certificateur(budget_fin: float, maximum: int | None = MAX_PAR_FAMILLE,
+                                 ) -> list[tuple[str, Callable[[Path, Callable[[str], None]], Any]]]:
+    """Ce que l'étape produit, dans l'ordre, chacun incrémental et borné ; la mémoire et le budget passent d'abord.
+    ``maximum`` : fichiers neufs par famille et par passage ; ``None`` pour la passe « jusqu'au bout » du Certificateur."""
     import magasin_barres as mb
     import magasin_externe as mx
 
     def nos_barres(racine: Path, dire: Callable[[str], None]) -> dict[str, Any]:
         bilans: dict[str, Any] = {}
-        travaux = [("cotations (bbo)", lambda: mb.produire_carnet(racine, famille="bbo", memoire_min_go=MEMOIRE_MIN_GO, maximum=MAX_PAR_FAMILLE)),
-                   ("flux d'ordres", lambda: mb.produire_flux(racine, memoire_min_go=MEMOIRE_MIN_GO, maximum=MAX_PAR_FAMILLE)),
+        travaux = [("cotations (bbo)", lambda: mb.produire_carnet(racine, famille="bbo", memoire_min_go=MEMOIRE_MIN_GO, maximum=maximum)),
+                   ("flux d'ordres", lambda: mb.produire_flux(racine, memoire_min_go=MEMOIRE_MIN_GO, maximum=maximum)),
                    ("funding prévu et prime", lambda: mb.produire_etats(racine, "asset_ctx", memoire_min_go=MEMOIRE_MIN_GO,
-                                                                         maximum=MAX_PAR_FAMILLE)),
+                                                                         maximum=maximum)),
                    ("écart avec Binance", lambda: mb.produire_etats(racine, "venue_dispersion", memoire_min_go=MEMOIRE_MIN_GO,
-                                                                     maximum=MAX_PAR_FAMILLE)),
-                   ("cotations à la seconde", lambda: mb.produire_secondes(racine, memoire_min_go=MEMOIRE_MIN_GO, maximum=MAX_PAR_FAMILLE))]
+                                                                     maximum=maximum)),
+                   ("cotations à la seconde", lambda: mb.produire_secondes(racine, memoire_min_go=MEMOIRE_MIN_GO, maximum=maximum))]
         travaux += [(f"événements {b}", (lambda b=b: mb.produire_evenements(racine, b, memoire_min_go=MEMOIRE_MIN_GO,
-                                                                              maximum=MAX_PAR_FAMILLE)))
+                                                                              maximum=maximum)))
                     for b in ("carnet_signal", "ordres_leaders", "positions_vaults", "mouvements_vaults")]
         for nom, faire in travaux:
             if time.monotonic() > budget_fin:
@@ -206,9 +208,13 @@ def producteurs_du_certificateur(budget_fin: float) -> list[tuple[str, Callable[
 
 
 def deposer(racine: Path, *, producteurs: Sequence[tuple[str, Callable[[Path, Callable[[str], None]], Any]]] | None = None,
-            budget_s: float = 2700.0, dire: Callable[[str], None] = print) -> dict[str, Any]:
+            budget_s: float = 2700.0, jusqu_au_bout: bool = False,
+            dire: Callable[[str], None] = print) -> dict[str, Any]:
     """L'étape entière, sous le verrou du Certificateur : adopter les anciens emplacements, produire, écrire l'index.
-    Un producteur en échec n'arrête pas les autres ; il est dit et repris au passage suivant."""
+    Un producteur en échec n'arrête pas les autres ; il est dit et repris au passage suivant.
+    12/12/2026 : ``jusqu_au_bout`` (la passe complète du Certificateur) ne plafonne plus les fichiers neufs par famille :
+    80 par passage laissaient le magasin des cotations du labo à 910 fragments bbo sur ~6 800 (8 jours sur ~45), pour
+    300 à 500 neufs par jour. La garde de mémoire reste : sous ``MEMOIRE_MIN_GO``, la suite est reprise au passage suivant."""
     from hl_observer.ops import verrou_pid
 
     obtenu, explication = verrou_pid.prendre(racine / VERROU, quoi="le certificateur (étape des données dérivées)")
@@ -223,7 +229,8 @@ def deposer(racine: Path, *, producteurs: Sequence[tuple[str, Callable[[Path, Ca
         bilan["adoption"] = adopter_les_anciens(racine, dire=dire)
         if bilan["adoption"].get("laisses"):
             incomplets.append({"etape": "adoption", "raison": "anciens dérivés non adoptés : conflit de destination"})
-        for nom, faire in (producteurs if producteurs is not None else producteurs_du_certificateur(debut + budget_s)):
+        for nom, faire in (producteurs if producteurs is not None else producteurs_du_certificateur(
+                debut + budget_s, maximum=None if jusqu_au_bout else MAX_PAR_FAMILLE)):
             if time.monotonic() - debut > budget_s:
                 bilan["statut"] = "BUDGET_ATTEINT"
                 bilan["etapes"][nom] = "au passage suivant"
@@ -267,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
 
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if hasattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS") else 10)
     budget_s = JUSQU_AU_BOUT_S if args.jusqu_au_bout else args.budget_s
-    bilan = deposer(Path(args.root), budget_s=budget_s, dire=lambda t: print(t, flush=True))
+    bilan = deposer(Path(args.root), budget_s=budget_s, jusqu_au_bout=args.jusqu_au_bout, dire=lambda t: print(t, flush=True))
     print(f"Données dérivées : {bilan['statut']}" + (f" en {bilan.get('duree_s')} s" if bilan.get("duree_s") else ""), flush=True)
     return 0 if bilan["statut"] == "TERMINE" else 2
 

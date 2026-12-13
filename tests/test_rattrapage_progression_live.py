@@ -88,7 +88,14 @@ def test_phase_trous_transmet_le_callback_aux_taches(tmp_path: Path, monkeypatch
              "debut_ms": 1, "fin_ms": 2}
     evenements: list[dict] = []
 
-    monkeypatch.setattr(CT, "construire", lambda *_a, **_k: carte)
+    def construire_carte(*_args, journal=None, progression_callback=None, **_kwargs):
+        assert callable(journal), "le journal de l'inventaire doit rester visible"
+        assert progression_callback is not None, "la progression de l'inventaire doit être transmise"
+        journal("journal inventaire transmis")
+        progression_callback({"active": True, "stage": "CARTE_TROUS_TEST"})
+        return carte
+
+    monkeypatch.setattr(CT, "construire", construire_carte)
     monkeypatch.setattr(CT, "afficher", lambda *_a, **_k: None)
     monkeypatch.setattr(CT, "ecrire", lambda *_a, **_k: tmp_path / "carte.json")
     monkeypatch.setattr(CE, "heures_a_chercher", lambda *_a, **_k: [])
@@ -118,6 +125,7 @@ def test_phase_trous_transmet_le_callback_aux_taches(tmp_path: Path, monkeypatch
 
     assert resultat["etat"] == "FAIT"
     assert any(e.get("stage") == "INVENTAIRE_TROUS" for e in evenements)
+    assert any(e.get("stage") == "CARTE_TROUS_TEST" for e in evenements)
     assert any(e.get("stage") == "REPARATION_TROUS" for e in evenements)
     assert any(e.get("stage") == "TACHE_RATTRAPAGE" and e.get("tache") == tache["cle"]
                for e in evenements)

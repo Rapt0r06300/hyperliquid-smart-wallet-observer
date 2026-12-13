@@ -2236,6 +2236,54 @@ def test_capacity_and_duplicate_trade_guards_fail_closed() -> None:
     assert summarize(trades)["duplicate_trade_ids"] == 0
 
 
+@pytest.mark.parametrize("direction", [1, -1])
+def test_complete_l2_depth_can_cover_notional_above_top_level_capacity(
+    direction: int,
+) -> None:
+    metaorder = cluster_metaorders(
+        [_entry("multi-level-capacity", 1_000, direction=direction)]
+    )[0][0]
+
+    def multi_level_book(ts_ms: int, bid: float, ask: float, *, capacity: float) -> dict:
+        row = _book(ts_ms, bid, ask, capacity=capacity)
+        row["bids5"] = [[bid, capacity / bid], [bid - 0.01, 1.0]]
+        row["asks5"] = [[ask, capacity / ask], [ask + 0.01, 1.0]]
+        return row
+
+    exit_bid, exit_ask = (101.0, 101.1) if direction > 0 else (99.0, 99.1)
+    books = [
+        _book(1_000, 99.9, 100.1, capacity=1_000.0),
+        multi_level_book(61_000, 100.0, 100.1, capacity=20.0),
+        multi_level_book(361_000, exit_bid, exit_ask, capacity=20.0),
+    ]
+
+    trade, reason = execute_metaorder(
+        metaorder,
+        books,
+        horizon_ms=300_000,
+        direction_multiplier=1,
+        notional_usd=50.0,
+    )
+
+    assert reason == "LIQUIDATABLE_NET"
+    assert trade is not None
+    assert trade["entry_capacity_usd"] == 20.0
+    assert trade["exit_capacity_usd"] == 20.0
+    assert trade["exact_l2_vwap_observed"] is True
+    assert trade["entry_executable_quote_depth_usd"] >= 50.0
+    assert trade["exit_executable_base_depth"] >= trade["quantity"]
+    assert trade["slippage_cost_usd"] > 0.0
+    assert math.isclose(
+        trade["gross_pnl_usd"]
+        - trade["fees_usd"]
+        - trade["spread_cost_usd"]
+        - trade["slippage_cost_usd"]
+        - trade["latency_cost_usd"],
+        trade["net_pnl_usd"],
+        abs_tol=1e-8,
+    )
+
+
 def test_all_win_profit_factor_is_unmeasured_not_json_infinity() -> None:
     metaorder = cluster_metaorders([_entry("winner", 1_000)])[0][0]
     books = [

@@ -848,10 +848,12 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
             print(f"  PLAN INDISPONIBLE : {exc}")
             return 2
     destination = Path(args.sortie) if args.sortie else None
-    canonique = destination is not None and destination.resolve() == (RACINE / "runtime/reports/plan_tranches.json").resolve()
+    # 12/12/2026 : l'empreinte du catalogue est notee PARTOUT ou un plan est ecrit, pas seulement dans
+    # runtime/reports. Le labo ecrit le sien dans son propre dossier ; avec une empreinte None, la phase 1
+    # (verification durcie le 9/12) refusait chaque corpus : "PLAN_PERIME_OU_NON_LIE:COFFRE_INDEX.json".
     catalogue = index.with_name("COFFRE_INDEX.json")
     try:
-        catalogue_sha256 = _sha256_fichier(catalogue) if canonique else None
+        catalogue_sha256 = _sha256_fichier(catalogue) if destination is not None else None
     except OSError as exc:
         print(f"  PLAN INDISPONIBLE : CATALOGUE_ILLISIBLE:{type(exc).__name__}")
         return 2
@@ -900,7 +902,7 @@ def _plan_depuis_le_coffre(args: Any, pas: int) -> int:
                 "mesure": {k: v for k, v in mesure.items() if k != "densite"},
                 "paper_read_only": True, "real_execution": False,
         }
-        if canonique and (refus := verifier_plan_coffre(plan, RACINE)):
+        if refus := verifier_plan_coffre(plan, RACINE):
             print(f"  PLAN INDISPONIBLE : {refus}")
             return 2
         _ecrire_plan_atomique(destination, plan)

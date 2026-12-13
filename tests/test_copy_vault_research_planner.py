@@ -23,8 +23,8 @@ def _ouvertures(statut, net_bps, intervalle, jours, usd):
     return {"run_id": "o1", "evidence_tier": "T", "config": {"min_days": 30},
             "primary": {"net": {"moyenne_bps": net_bps, "intervalle_bps": intervalle, "jours": jours},
                         "niveau_intervalle": 0.95},
-            # le producteur (`simulate_capital`) ecrit toujours le capital de la simulation
-            "compte_paper": {"capital_usd": 100.0, "net_usd_par_jour": usd},
+            # Cette valeur n'est qu'une projection exploratoire et ne doit pas créer de priorité.
+            "compte_paper": {"capital_usd": 100.0, "projection_exploratoire_usd_par_jour": usd},
             "verdicts": [{"hypothesis": "copy_vault_aggressive_open_drift", "status": statut, "reason": "x"}]}
 
 
@@ -154,13 +154,15 @@ def test_exces_brut_leader_ne_devient_jamais_un_pnl_paper_ni_une_priorite_econom
     assert brut["usd_par_jour"] is None and brut["usd_par_jour_mesure"] is None
     assert brut["capital_usd_de_la_mesure"] is None and brut["priorite"] == 0.0
     assert "aucun USD/jour n'est dérivé" in brut["note"]
-    assert net["usd_par_jour"] == pytest.approx(0.10) and net["priorite"] > 0.0
-    assert plan["prochaine_action"] == "copy_vault_aggressive_open_drift"
-    assert plan["hypotheses"].index(net) < plan["hypotheses"].index(brut)
+    assert net["usd_par_jour"] is None and net["priorite"] == 0.0
+    assert net["usd_par_jour_exploratoire"] == pytest.approx(0.10)
+    assert plan["prochaine_action"] is None
+    assert "projection exploratoire" in net["action"]
 
     rendu = P.render_plan(plan)
     assert "EXCES_BRUT_LEADER_NON_EXECUTABLE" in brut["nature_mesure"]
     assert "non comparable au PnL net d'un portefeuille" in rendu
+    assert "projection exploratoire USD/j" in rendu
 
 
 def test_modele_de_selection_leader_garde_son_exces_brut_hors_des_montants_paper():
@@ -195,15 +197,15 @@ def test_un_effet_net_et_precis_passe_devant_un_effet_flou_et_un_rejet_ne_recoit
     ]
     plan = P.build_plan(registre)
     ordre = [h["hypothesis"] for h in plan["hypotheses"]]
-    assert ordre == ["copy_vault_aggressive_open_drift", "copy_vault_slow_replication_paper",
+    assert ordre == ["copy_vault_slow_replication_paper", "copy_vault_aggressive_open_drift",
                      "copy_vault_naive_mirror_taker"]
-    assert plan["prochaine_action"] == "copy_vault_aggressive_open_drift"
-    net, flou, rejet = (_ligne(plan, h) for h in ordre)
-    assert net["p_positif"] > 0.98 and flou["p_positif"] == pytest.approx(0.66, abs=0.02)
-    # l'a priori sceptique ramène vers zéro l'effet mal mesuré bien plus que l'effet bien mesuré
-    assert flou["usd_par_jour_sceptique"] < 0.25 * flou["usd_par_jour"]
-    assert net["usd_par_jour_sceptique"] > 0.85 * net["usd_par_jour"]
-    assert net["p_positif_sceptique"] <= net["p_positif"] and flou["p_positif_sceptique"] <= flou["p_positif"]
+    assert plan["prochaine_action"] == "copy_vault_slow_replication_paper"
+    slow, event, rejet = (_ligne(plan, h) for h in ordre)
+    assert slow["p_positif"] == pytest.approx(0.66, abs=0.02) and event["p_positif"] > 0.98
+    # L'étude eventuelle reste au niveau par décision : son proxy USD/jour n'alimente pas le plan.
+    assert event["usd_par_jour"] is None and event["priorite"] == 0.0
+    assert event["usd_par_jour_exploratoire"] == pytest.approx(0.40)
+    assert slow["p_positif_sceptique"] <= slow["p_positif"] and event["p_positif_sceptique"] <= event["p_positif"]
     assert rejet["priorite"] == 0.0 and rejet["action"].startswith("abandonner")
     assert plan["resume"] == {
         "PROVEN": 0,
@@ -226,9 +228,9 @@ def test_jours_restants_le_plus_exigeant_de_l_etude_et_de_la_statistique():
     # effet déjà net : seule l'exigence de l'étude (30 jours) reste
     net = _ligne(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)]), "copy_vault_aggressive_open_drift")
     assert net["jours_pour_trancher"] <= 20 and net["jours_restants"] == 10
-    # plus de données rapproche la décision : la priorité monte quand l'attente baisse
+    # L'ETA baisse avec les jours, mais un proxy de portefeuille ne fournit pas de priorité économique.
     proche = _ligne(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 29, 0.4)]), "copy_vault_aggressive_open_drift")
-    assert proche["jours_restants"] == 1 and proche["priorite"] > net["priorite"]
+    assert proche["jours_restants"] == 1 and proche["priorite"] == net["priorite"] == 0.0
 
 
 def test_projection_de_jours_affiche_ses_hypotheses_et_ne_se_presente_pas_comme_un_eta_garanti() -> None:
@@ -310,7 +312,7 @@ def test_l_outil_ecrit_le_plan_depuis_le_registre_verifie(tmp_path):
     for enregistrement in (_replication("MORE_DATA", 0.80, [-3.0, 4.6], 10), _ouvertures("MORE_DATA", 12.0, [2.0, 22.0], 20, 0.4)):
         etude.append_ledger(dossier / "EXPERIENCES.ndjson", enregistrement)
     plan = etude.run_plan(tmp_path)
-    assert plan["prochaine_action"] == "copy_vault_aggressive_open_drift"
+    assert plan["prochaine_action"] == "copy_vault_slow_replication_paper"
     assert json.loads((dossier / "PLAN_DE_RECHERCHE.json").read_text(encoding="utf-8"))["hypotheses"] == plan["hypotheses"]
     assert "Plan de recherche Copy-Vault" in (dossier / "PLAN_DE_RECHERCHE.md").read_text(encoding="utf-8")
     # registre altéré : aucun plan n'est tiré d'une chaîne qui ne se vérifie pas
@@ -353,8 +355,10 @@ def test_lecture_en_quatre_cas_ne_convertit_pas_un_bootstrap_asymetrique_en_eta_
     assert sans_fin["priorite"] == 0.0
     assert ordre[-1] == "copy_vault_naive_mirror_taker"
     fragile = P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)])["hypotheses"][0]
-    assert fragile["lecture"] == "SIGNAL_FRAGILE"                             # net et précis, mais pas encore 30 jours
-    assert "signal fragile" in P.render_plan(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)]))
+    assert fragile["lecture"] == "DONNEES_INSUFFISANTES"  # pas de mesure nette de portefeuille au capital paper
+    rendu = P.render_plan(P.build_plan([_ouvertures("MORE_DATA", 12.0, [9.0, 15.0], 20, 0.4)]))
+    assert "projection exploratoire USD/j (non classante)" in rendu
+    assert "donnees insuffisantes" in rendu
 
 
 def test_recu_bootstrap_avec_intervalle_contradictoire_est_visible_mais_non_classe() -> None:
@@ -377,8 +381,9 @@ def test_la_selection_de_leaders_est_lue_par_le_planificateur():
                                          "compte_paper": {"capital_usd": 100.0, "esperance_usd_par_jour": 0.9}}},
               "verdicts": [{"hypothesis": "copy_vault_aggressive_open_selected_leaders", "status": "PROMISING", "reason": "x"}]}
     ligne = P.build_plan([record])["hypotheses"][0]
-    assert ligne["effet"] == 15.0 and ligne["usd_par_jour"] == 0.9 and ligne["lecture"] == "SIGNAL_PROMETTEUR"
-    assert ligne["p_positif"] > 0.99 and ligne["priorite"] > 0
+    assert ligne["effet"] == 15.0 and ligne["usd_par_jour"] is None and ligne["lecture"] == "SIGNAL_PROMETTEUR"
+    assert ligne["usd_par_jour_exploratoire"] == 0.9
+    assert ligne["p_positif"] > 0.99 and ligne["priorite"] == 0
 
 
 def test_un_montant_mesure_sur_un_autre_capital_n_est_ni_transpose_ni_priorise() -> None:
@@ -393,13 +398,15 @@ def test_un_montant_mesure_sur_un_autre_capital_n_est_ni_transpose_ni_priorise()
                 "capital_350": {"capital_usd": capital, "esperance_usd_par_jour": 3.0}}
 
     a_350 = P.build_plan([enregistrement(350.0)], capital_usd=100.0)["hypotheses"][0]
-    assert a_350["usd_par_jour"] is None and a_350["usd_par_jour_mesure"] == 3.0
-    assert a_350["capital_usd_de_la_mesure"] == 350.0 and a_350["priorite"] == 0.0
-    assert "remesurer au capital paper de 100 USD" in a_350["action"]
+    assert a_350["usd_par_jour"] is None and a_350["usd_par_jour_mesure"] is None
+    assert a_350["usd_par_jour_exploratoire"] == 3.0
+    assert a_350["capital_usd_projection_exploratoire"] == 350.0 and a_350["priorite"] == 0.0
+    assert "non assimilable à un PnL de portefeuille" in a_350["action"]
     a_100 = P.build_plan([enregistrement(100.0)], capital_usd=100.0)["hypotheses"][0]
-    assert a_100["usd_par_jour"] == 3.0 and a_100["priorite"] > 0          # au bon capital : il compte
+    assert a_100["usd_par_jour"] is None and a_100["priorite"] == 0
+    assert a_100["usd_par_jour_exploratoire"] == 3.0                       # le capital juste ne rend pas le proxy réel
     rendu = P.render_plan(P.build_plan([enregistrement(350.0)], capital_usd=100.0))
-    assert "USD/jour (100 USD)" in rendu and "n/d (sur 350 USD : +3.000)" in rendu
+    assert "USD/jour (100 USD)" in rendu and "projection exploratoire USD/j" in rendu
 
 
 @pytest.mark.parametrize("effet", [float("nan"), float("inf"), float("-inf"), "invalide", True, 10**400])
@@ -564,7 +571,7 @@ def test_prochaine_action_ecarte_une_piste_terminalement_non_informative() -> No
     ligne_terminale = _ligne(plan, "copy_vault_aggressive_open_drift")
 
     assert ligne_terminale["action"].startswith("ne pas attendre")
-    assert ligne_terminale["priorite"] > 0.0  # score conservé à titre diagnostique
+    assert ligne_terminale["priorite"] == 0.0  # le proxy event-study n'alimente plus le classement
     assert ligne_terminale["eligible_prochaine_action"] is False
     assert plan["prochaine_action"] == "copy_vault_slow_replication_paper"
 
@@ -572,7 +579,7 @@ def test_prochaine_action_ecarte_une_piste_terminalement_non_informative() -> No
 def test_prochaine_action_n_est_pas_assignee_a_une_piste_qu_il_faut_abandonner() -> None:
     plan = P.build_plan([_ouvertures("MORE_DATA", 0.02, [-0.08, 0.12], 30, 10.0)])
 
-    assert plan["hypotheses"][0]["priorite"] > 0.0
+    assert plan["hypotheses"][0]["priorite"] == 0.0
     assert plan["hypotheses"][0]["eligible_prochaine_action"] is False
     assert plan["prochaine_action"] is None
 

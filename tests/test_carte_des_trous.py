@@ -217,3 +217,32 @@ def test_attente_du_premier_fragment_affiche_les_autres_analyses(tmp_path, monke
                and e['fragments_en_cours'] == 1 for e in events)
     assert events[-1]['fragments_lus'] == 2
     assert any('2 lus' in ligne for ligne in console)
+
+
+def test_l_historique_profond_rendu_par_la_source_compte_et_ne_rend_pas_la_famille_incomplete(tmp_path: Path) -> None:
+    # 13/12/2026 — mesuré sur le vrai coffre : 52 049 bougies et 78 919 funding de 2020-2023, rendus par la source
+    # quand le rattrapage creuse, étaient comptés « sans horodatage » (plancher 2024) ; candle et funding_history
+    # étaient dites INCOMPLÈTES à chaque passage, donc aucun trou de ces familles n'était jamais rebouché.
+    j, h = 86_400_000, 3_600_000
+    bougie_2021 = 1_618_704_000_000          # 18/04/2021 : vraie bougie 1d d'ETC rendue par candleSnapshot
+    funding_2023 = 1_699_722_000_069         # 11/11/2023 : vrai funding horaire de TRB rendu par fundingHistory
+    _coffre(tmp_path, {
+        "c.jsonl.gz": ("candle", [{"coin": "ETC", "t_ms": bougie_2021 + k * j, "open_ts_ms": bougie_2021 + k * j,
+                                   "interval": "1d"} for k in (0, 1, 3)]),
+        "f.jsonl.gz": ("funding_history", [{"coin": "TRB", "ts_ms": funding_2023 + k * h, "interval": "1h"}
+                                           for k in range(3)]),
+        "b.jsonl.gz": ("bbo", [_bbo(T0), _bbo(bougie_2021 / 1000)]),
+    })
+    carte = C.construire(tmp_path, journal=lambda _t: None)
+    assert "candle" not in carte["familles_incompletes"] and "funding_history" not in carte["familles_incompletes"]
+    assert carte["familles"]["candle"]["trous_coins_min"] == {"ETC|1d": [[bougie_2021 // j + 2, bougie_2021 // j + 2]]}, \
+        "le jour manquant de 2021 est un vrai trou, que la source peut rendre"
+    assert carte["familles"]["funding_history"]["pas_manquants"] == 0
+    assert carte["familles_incompletes"] == ["bbo"], "nos propres rubans de 2021 n'existent pas : la ligne reste suspecte"
+
+
+def test_le_cache_d_avant_le_plancher_historique_est_relu_pour_ces_familles_seulement(tmp_path: Path) -> None:
+    chemin = _fragment(tmp_path, "x.jsonl.gz", [_bbo(T0)])
+    assert json.loads(C._cle(chemin, "bbo"))[0] == C.CACHE_EPOQUE, "les autres familles gardent leur cache (relire coûte des heures)"
+    for famille in ("candle", "candle_comptant", "funding_history", "fills_backfill", "vault_ledger"):
+        assert json.loads(C._cle(chemin, famille))[0] != C.CACHE_EPOQUE, f"{famille} : ancien résultat (2024+) à relire"

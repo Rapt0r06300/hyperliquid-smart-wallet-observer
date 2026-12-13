@@ -231,7 +231,7 @@ def test_le_passage_garde_la_duree_et_la_fin_de_chaque_appel_a_l_ia(monkeypatch)
             return {"choix": [{"candidat": 2, "pourquoi": "garde"}]}
         return {"choix": [{"candidat": 2, "pourquoi": "a"}, {"candidat": 5, "pourquoi": "b"}]}
 
-    monkeypatch.setattr(ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(ia, "ou_tourner", lambda: ("carte", ""))          # 12/12/2026 : carte, processeur ou rien
     monkeypatch.setattr(ia, "serveur_a_la_demande", lambda: contextlib.nullcontext(True))
     monkeypatch.setattr(ia, "meilleur_modele", lambda: "qwen3:14b")
     monkeypatch.setattr(ia, "demander", demander)

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+
+import pytest
 
 from hl_observer.collection.coin_universe import clear, coins
 from hl_observer.collection.native_venue_coordinator import NativeVenueCoordinator
@@ -837,3 +840,49 @@ def test_hot_venue_streams_yield_to_health_tasks_without_dropping_frames() -> No
             await check_stream(venue, stream)
 
     asyncio.run(scenario())
+
+
+def test_venue_sessions_end_on_staggered_clock_phases() -> None:
+    """11/12/2026 22:46 — mesuré en direct : les quatre places renouvelaient leur connexion à la même seconde ;
+    ~1 000 partitions fermaient alors leur morceau ensemble et l'écrivain restait occupé 50 à 80 s (30 à 57 % des
+    ticks de cette minute jetés). Chaque place finit désormais sa session à son propre quart de la période."""
+    coordinator = NativeVenueCoordinator(
+        bybit_client=_EmptyDiscovery(),
+        okx_client=_EmptyDiscovery(),
+        gate_client=_EmptyDiscovery(),
+        bitget_client=_EmptyDiscovery(),
+    )
+    periode = coordinator.venue_session_s
+    phases_par_place: dict[str, set[float]] = {}
+    for maintenant in (1_797_000_000.0, 1_797_000_074.99, 1_797_000_123.4, 1_797_000_299.9):
+        fins = []
+        for place in ("bybit", "okx", "gate", "bitget"):
+            duree = coordinator._duree_de_session_s(place, now_s=maintenant)
+            assert periode * 0.1 <= duree < periode * 1.1
+            fin = (maintenant + duree) % periode
+            fins.append(fin)
+            phases_par_place.setdefault(place, set()).add(round(fin, 6))
+        phases = sorted(fins)
+        ecarts = [b - a for a, b in zip(phases, phases[1:], strict=False)] + [phases[0] + periode - phases[-1]]
+        assert ecarts == pytest.approx([periode / 4] * 4)
+    assert all(len(phases) == 1 for phases in phases_par_place.values())   # une place garde toujours sa phase
+
+
+def test_every_venue_session_uses_the_staggered_duration() -> None:
+    async def scenario() -> None:
+        client = _MutableBybitDiscovery()
+        coordinator = NativeVenueCoordinator(
+            bybit_client=client,
+            okx_client=_EmptyDiscovery(),
+            gate_client=_EmptyDiscovery(),
+            bitget_client=_EmptyDiscovery(),
+        )
+        coordinator.discover(now_s=100.0)
+        coordinator._duree_de_session_s = lambda place, now_s=None: 0.01
+        await asyncio.wait_for(coordinator.run_bybit(), timeout=5)    # venue_session_s seul : 5 minutes
+
+    asyncio.run(scenario())
+    source = inspect.getsource(NativeVenueCoordinator)
+    assert "asyncio.timeout(self.venue_session_s)" not in source
+    for place in ("bybit", "okx", "gate", "bitget"):
+        assert source.count(f'asyncio.timeout(self._duree_de_session_s("{place}"))') == 1

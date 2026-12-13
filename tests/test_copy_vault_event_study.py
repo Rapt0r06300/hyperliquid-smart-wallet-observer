@@ -7,11 +7,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hl_observer.backtesting import copy_vault_decouverte_causal_features as C
 from hl_observer.backtesting import copy_vault_event_study as E
 from hl_observer.backtesting.copy_vault_copiability_entrees import PricePanel
-from hl_observer.fees.hyperliquid_fees import TAKER_PERP_BPS
 from hl_observer.contrat_paper import PAPER_EQUITY_USD
-from hl_observer.fees.hyperliquid_fees import MIN_ORDER_VALUE_USD
+from hl_observer.fees.hyperliquid_fees import MIN_ORDER_VALUE_USD, TAKER_PERP_BPS
 
 BAR = 300_000
 HEURE = 3_600_000
@@ -80,8 +80,8 @@ def test_une_derive_apres_les_ouvertures_agressives_est_detectee_et_pas_ailleurs
     ligne_attendue = PAPER_EQUITY_USD / CONFIG.slots
     assert capital["status"] == "OK" and capital["taille_ligne_usd"] == ligne_attendue
     assert capital["net_usd_par_jour"] > 0
-    # l'espérance applique au débit du compte le net moyen de TOUTES les décisions, pas des seules retenues
-    assert capital["esperance_usd_par_jour"] == pytest.approx(
+    # Cette projection suppose que les prises ressemblent à l'ensemble des décisions; elle reste exploratoire.
+    assert capital["projection_exploratoire_usd_par_jour"] == pytest.approx(
         capital["trades_par_jour"] * ligne_attendue
         * capital["net_moyen_toutes_decisions_bps"] / 1e4)
     assert capital["net_moyen_toutes_decisions_bps"] == pytest.approx(40.0 - COUT, abs=4.0)
@@ -119,12 +119,12 @@ def test_une_decision_n_est_pas_un_fill_et_des_clones_ne_comptent_qu_une_fois():
         + [_fill("0xccc", "ETH", t, signe=-1, taker=True, ouverture=False)])
     seuls = E.build_events(fills, {}, CONFIG)
     assert sorted(seuls["segment"]) == ["TAKER_CLOSE", "TAKER_OPEN", "TAKER_OPEN"]
-    assert set(seuls.loc[seuls["segment"] == "TAKER_OPEN", "n_fills"]) == {5}
+    assert set(seuls.loc[seuls["segment"] == "TAKER_OPEN", "n_fills"]) == {3}          # seuil de 1 000 USD atteint à 1 200 USD
     groupes = E.build_events(fills, {"0xaaa": "0xaaa", "0xbbb": "0xaaa"}, CONFIG)
     ouvertures = groupes[groupes["segment"] == "TAKER_OPEN"]
-    assert len(ouvertures) == 1 and int(ouvertures["n_fills"].iloc[0]) == 10              # un opérateur, une décision
-    assert ouvertures["notional"].iloc[0] == pytest.approx(4_000.0)
-    assert int(ouvertures["obs"].iloc[0]) == t + 30_000                                   # observable dès le 1er fill
+    assert len(ouvertures) == 1 and int(ouvertures["n_fills"].iloc[0]) == 3              # clones réunis, seuil causal
+    assert ouvertures["notional"].iloc[0] == pytest.approx(1_200.0)
+    assert int(ouvertures["obs"].iloc[0]) == t + 50_000                                   # seuil causal après le 3e fill
 
 
 def test_pas_de_nouvelle_entree_tant_que_la_position_est_tenue():
@@ -160,6 +160,69 @@ def test_l_entree_ne_precede_jamais_l_observation():
     lents = fills.assign(obs=fills["obs"] + 20 * 60_000)
     tard = _etude(lents, panel)["primary"]["brut"]["moyenne_bps"]
     assert tard < _etude(fills, panel)["primary"]["brut"]["moyenne_bps"] - 1.0
+
+
+def test_panneau_prix_exact_ne_reprend_pas_une_cloture_precedente():
+    t = T0 + 20 * JOUR
+    panel = PricePanel(
+        ts=np.array([t, t + 10 * 60_000], dtype=np.int64),
+        px=np.array([[100.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=600_000,
+    )
+
+    assert panel.at(np.array([t + 5 * 60_000]), 0)[0] == 100.0  # contrat générique inchangé
+    assert np.isnan(panel.at_exact(np.array([t + 5 * 60_000]), 0)[0])
+    assert panel.at_exact(np.array([t + 10 * 60_000]), 0)[0] == 102.0
+
+
+def test_entree_evenement_refuse_le_cours_anterieur_au_creneau_exact():
+    t = T0 + 20 * JOUR
+    event = pd.DataFrame([{
+        "unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 180_000,
+    }])
+    entree_attendue = t + 300_000
+    sortie_attendue = entree_attendue + HEURE
+    panel = PricePanel(
+        ts=np.array([t, entree_attendue + 300_000, sortie_attendue], dtype=np.int64),
+        px=np.array([[100.0], [102.0], [101.0]]), coins=("BTC",), provenance="test", stale_ms=600_000,
+    )
+
+    table, rejets = E.event_returns(
+        event, panel, ECARTS, horizon_h=1, bar_ms=300_000, config=replace(CONFIG, reaction_ms=0),
+    )
+
+    assert table.empty
+    assert rejets["prix_inconnu_a_l_entree"] == 1
+
+
+def test_evenement_utilise_les_clotures_exactes_et_refuse_une_sortie_absente():
+    t = T0 + 20 * JOUR
+    entree = t + 300_000
+    sortie = entree + HEURE
+    event = pd.DataFrame([{
+        "unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 180_000,
+    }])
+    panel = PricePanel(
+        ts=np.array([t, entree, sortie], dtype=np.int64),
+        px=np.array([[100.0], [101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=600_000,
+    )
+
+    table, rejets = E.event_returns(
+        event, panel, ECARTS, horizon_h=1, bar_ms=300_000, config=replace(CONFIG, reaction_ms=0),
+    )
+
+    assert len(table) == 1
+    assert table["brut_bps"].iloc[0] == pytest.approx((102.0 / 101.0 - 1.0) * 10_000)
+    assert rejets["prix_inconnu_a_l_entree"] == 0
+
+    sans_sortie = PricePanel(
+        ts=np.array([t, entree, sortie - 300_000], dtype=np.int64),
+        px=np.array([[100.0], [101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=600_000,
+    )
+    table_sortie, rejets_sortie = E.event_returns(
+        event, sans_sortie, ECARTS, horizon_h=1, bar_ms=300_000, config=replace(CONFIG, reaction_ms=0),
+    )
+    assert table_sortie.empty
+    assert rejets_sortie["sortie_inconnue"] == 1
 
 
 def test_les_decisions_reconstruites_sont_rapportees_mais_ne_decident_pas():
@@ -224,7 +287,9 @@ def test_le_compte_borne_par_ses_places_et_l_ordre_des_lignes_ne_change_rien():
     table = table[table["segment"] == "TAKER_OPEN"]
     a = E.simulate_capital(table, horizon_h=4, config=CONFIG)
     b = E.simulate_capital(table.sample(frac=1.0, random_state=7), horizon_h=4, config=CONFIG)
-    assert a == b and a["trades"] + a["refus_sans_place"] == len(table)
+    assert a == b
+    assert (a["trades"] + a["refus_sans_place"] + a["refus_sous_minimum"]
+            + a["refus_cout_inconnu"] + a["refus_horodatage"] == len(table))
     # LES BORNES SONT CALCULEES, pas ecrites : 35 et 36 lignes encodaient un capital de 350
     # (lignes de 10,00 et 9,72 USD, de part et d'autre du minimum). On verifie la REGLE --
     # une ligne ne descend jamais sous le minimum -- quel que soit le capital.
@@ -268,7 +333,7 @@ def test_la_selection_en_marche_avant_retient_les_leaders_au_passe_gagnant():
     assert abs(eligibles["net"]["moyenne_bps"] + COUT) < 8                # tout copier : on ne paie que les frais
     ecart = choix["ecart_retenus_moins_eligibles"]
     assert ecart["moyenne_bps"] > 30 and ecart["intervalle_bps"][0] > 0
-    assert choix["compte_paper"]["esperance_usd_par_jour"] > 0
+    assert choix["compte_paper"]["projection_exploratoire_usd_par_jour"] > 0
     verdicts = {v["hypothesis"]: v["status"] for v in etude["verdicts"]}
     assert verdicts[E.H_SELECTED_LEADERS] == "PROMISING" and verdicts[E.H_AGGRESSIVE_OPEN] != "PROMISING"
     assert etude["hypotheses_tested"] == (3 * 3 + 1) * 1 * 2             # la règle de sélection est comptée
@@ -307,3 +372,278 @@ def test_sans_competence_la_selection_ne_trouve_rien_et_n_est_pas_declaree_prome
     vide = E.walk_forward_selection(E.build_events(fills.iloc[:0], {}, CONFIG).assign(entree=[], net_bps=[]),
                                     horizon_h=4, niveau=0.95, config=CONFIG)
     assert vide["retenus"]["evenements"] == 0 and vide["compte_paper"]["status"] == "UNMEASURABLE"
+
+
+def test_une_decision_n_est_visible_qu_au_franchissement_du_seuil_et_ignore_le_futur():
+    t = T0 + 20 * JOUR
+    premier = _fill("0xa", "BTC", t, notionnel=600.0, obs_s=10)
+    second = _fill("0xa", "BTC", t + 240_000, notionnel=500.0, obs_s=10)
+    futur = _fill("0xa", "BTC", t + 270_000, notionnel=300.0, obs_s=10)
+
+    assert E.build_events(pd.DataFrame([premier]), {}, CONFIG).empty
+    avant_futur = E.build_events(pd.DataFrame([premier, second]), {}, CONFIG)
+    apres_futur = E.build_events(pd.DataFrame([premier, second, futur]), {}, CONFIG)
+
+    assert len(avant_futur) == len(apres_futur) == 1
+    for resultat in (avant_futur, apres_futur):
+        event = resultat.iloc[0]
+        assert int(event["t0"]) == t
+        assert int(event["obs"]) == t + 250_000
+        assert event["notional"] == pytest.approx(1_100.0)
+        assert int(event["n_fills"]) == 2
+        assert bool(event["post"])
+
+
+def test_les_fills_a_observation_identique_sont_agreges_ensemble():
+    t = T0 + 20 * JOUR
+    fills = pd.DataFrame([
+        _fill("0xa", "BTC", t, notionnel=600.0, obs_s=20),
+        _fill("0xa", "BTC", t + 10_000, notionnel=500.0, obs_s=10),
+        _fill("0xa", "BTC", t + 30_000, notionnel=250.0, obs_s=10),
+    ])
+
+    events = E.build_events(fills, {}, CONFIG)
+
+    assert len(events) == 1
+    assert int(events.iloc[0]["obs"]) == t + 20_000
+    assert events.iloc[0]["notional"] == pytest.approx(1_100.0)
+    assert int(events.iloc[0]["n_fills"]) == 2
+
+
+def test_le_franchissement_est_ordonne_par_reception_et_non_par_temps_exchange():
+    t = T0 + 20 * JOUR
+    fills = pd.DataFrame([
+        _fill("0xa", "BTC", t, notionnel=400.0, obs_s=50),
+        _fill("0xa", "BTC", t + 30_000, notionnel=400.0, obs_s=150),
+        _fill("0xa", "BTC", t + 60_000, notionnel=300.0, obs_s=40),
+    ])
+
+    events = E.build_events(fills, {}, CONFIG)
+
+    assert len(events) == 1
+    assert int(events.iloc[0]["obs"]) == t + 180_000
+    assert events.iloc[0]["notional"] == pytest.approx(1_100.0)
+    assert int(events.iloc[0]["n_fills"]) == 3
+
+
+def test_un_fill_reconstruit_ne_peut_pas_rendre_un_seuil_directement_observable():
+    t = T0 + 20 * JOUR
+    fills = pd.DataFrame([
+        _fill("0xa", "BTC", t, notionnel=600.0, obs_s=10, post=True),
+        _fill("0xa", "BTC", t + 240_000, notionnel=500.0, obs_s=10, post=False),
+    ])
+
+    events = E.build_events(fills, {}, CONFIG)
+
+    assert len(events) == 1
+    event = events.iloc[0]
+    assert int(event["obs"]) == t + 250_000
+    assert event["notional"] == pytest.approx(1_100.0)
+    assert int(event["n_fills"]) == 2
+    assert not bool(event["post"])
+
+
+def test_un_seuil_direct_est_calculé_sans_les_apports_reconstruits():
+    t = T0 + 20 * JOUR
+    fills = pd.DataFrame([
+        _fill("0xa", "BTC", t, notionnel=600.0, obs_s=10, post=True),
+        _fill("0xa", "BTC", t + 30_000, notionnel=500.0, obs_s=10, post=False),
+        _fill("0xa", "BTC", t + 200_000, notionnel=500.0, obs_s=10, post=True),
+    ])
+
+    events = E.build_events(fills, {}, CONFIG)
+
+    assert len(events) == 1
+    event = events.iloc[0]
+    assert int(event["obs"]) == t + 210_000
+    assert event["notional"] == pytest.approx(1_100.0)
+    assert int(event["n_fills"]) == 2
+    assert bool(event["post"])
+
+
+def test_une_sortie_inconnue_reserve_la_place_jusqu_a_l_horizon():
+    t = T0 + 20 * JOUR
+    panel = PricePanel(
+        ts=np.array([t, t + 10 * 60_000, t + 70 * 60_000], dtype=np.int64),
+        px=np.array([[100.0], [101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=60_000,
+    )
+    events = pd.DataFrame([
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t},
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 10 * 60_000},
+    ])
+
+    table, rejets = E.event_returns(events, panel, ECARTS, horizon_h=1, bar_ms=60_000,
+                                   config=replace(CONFIG, reaction_ms=0))
+
+    assert table.empty
+    assert rejets["prix_inconnu_a_l_entree"] == 0
+    assert rejets["sortie_inconnue"] == 1
+    assert rejets["position_deja_tenue"] == 1
+
+
+def test_une_place_se_libere_apres_l_horizon_meme_si_le_pnl_precedent_est_inconnu():
+    t = T0 + 20 * JOUR
+    panel = PricePanel(
+        ts=np.array([t, t + 70 * 60_000, t + 130 * 60_000], dtype=np.int64),
+        px=np.array([[100.0], [101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=60_000,
+    )
+    events = pd.DataFrame([
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t},
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 70 * 60_000},
+    ])
+
+    table, rejets = E.event_returns(events, panel, ECARTS, horizon_h=1, bar_ms=60_000,
+                                   config=replace(CONFIG, reaction_ms=0))
+
+    assert len(table) == 1 and int(table["entree"].iloc[0]) == t + 70 * 60_000
+    assert rejets["sortie_inconnue"] == 1
+    assert rejets["position_deja_tenue"] == 0
+
+
+def test_une_entree_sans_prix_ne_reserve_pas_une_place():
+    t = T0 + 20 * JOUR
+    panel = PricePanel(
+        ts=np.array([t + 10 * 60_000, t + 70 * 60_000], dtype=np.int64),
+        px=np.array([[101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=60_000,
+    )
+    events = pd.DataFrame([
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t},
+        {"unit": "leader", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 10 * 60_000},
+    ])
+
+    table, rejets = E.event_returns(events, panel, ECARTS, horizon_h=1, bar_ms=60_000,
+                                   config=replace(CONFIG, reaction_ms=0))
+
+    assert len(table) == 1 and int(table["entree"].iloc[0]) == t + 10 * 60_000
+    assert rejets["prix_inconnu_a_l_entree"] == 1
+    assert rejets["position_deja_tenue"] == 0
+
+
+def test_une_sortie_inconnue_ne_bloque_pas_un_groupe_independant():
+    t = T0 + 20 * JOUR
+    panel = PricePanel(
+        ts=np.array([t, t + 10 * 60_000, t + 70 * 60_000], dtype=np.int64),
+        px=np.array([[100.0], [101.0], [102.0]]), coins=("BTC",), provenance="test", stale_ms=60_000,
+    )
+    events = pd.DataFrame([
+        {"unit": "leader-a", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t},
+        {"unit": "leader-b", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN", "obs": t + 10 * 60_000},
+    ])
+
+    table, rejets = E.event_returns(events, panel, ECARTS, horizon_h=1, bar_ms=60_000,
+                                   config=replace(CONFIG, reaction_ms=0))
+
+    assert len(table) == 1 and table["unit"].iloc[0] == "leader-b"
+    assert rejets["sortie_inconnue"] == 1
+    assert rejets["position_deja_tenue"] == 0
+
+
+def test_une_sortie_inconnue_reserve_aussi_la_position_dans_les_caracteristiques_causales():
+    t = T0 + 20 * JOUR
+    entree2 = t + 10 * 60_000
+    sortie2 = entree2 + HEURE
+    panel = PricePanel(
+        ts=np.array([t - JOUR, t, entree2, sortie2], dtype=np.int64),
+        px=np.array([[100.0], [100.0], [101.0], [102.0]]),
+        coins=("BTC",), provenance="HYPERLIQUID_CANDLE_CLOSE_RETROSPECTIVE", stale_ms=2 * JOUR,
+    )
+    decisions = pd.DataFrame([
+        {"unit": "leader", "coin": "BTC", "signe": 1, "t0": t, "t_last": t, "obs": t,
+         "aggregation_closed_at_ms": t, "t_available": t, "notional": 1_000.0, "crossed": 1.0},
+        {"unit": "leader", "coin": "BTC", "signe": 1, "t0": entree2, "t_last": entree2,
+         "obs": entree2, "aggregation_closed_at_ms": entree2, "t_available": entree2,
+         "notional": 1_000.0, "crossed": 1.0},
+    ])
+    config = C.DecouverteConfig(
+        horizons_h=(1,), gap_ms=0, reaction_ms=0, retard_observation_ms=0,
+        taker_bps=0.0, demi_ecart_defaut_bps=0.0, glissement_bps=0.0,
+    )
+
+    table, rejets = C.enrichir(decisions, panel, bar_ms=60_000, funding={("BTC", t // HEURE + 1): 0.0},
+                              demi_ecarts={"BTC": 0.0}, config=config)
+
+    assert np.isnan(table.loc[0, "net_suivre_1h"])  # la sortie de la première position manque
+    assert np.isnan(table.loc[1, "net_suivre_1h"])  # la seconde est bloquée pendant l'occupation
+    assert rejets["net_inconnu_1h"] == 1
+    assert rejets["chevauchement_1h"] == 1
+
+
+def test_projection_de_toutes_les_decisions_ne_remplace_pas_le_parcours_admis():
+    entree = T0 + 20 * JOUR
+    table = pd.DataFrame([
+        {"unit": "leader-a", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree, "jour": entree // JOUR, "net_bps": -100.0, "cout_bps": 0.0},
+        {"unit": "leader-b", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + 10 * 60_000, "jour": entree // JOUR, "net_bps": 300.0, "cout_bps": 0.0},
+        {"unit": "leader-c", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + 20 * 60_000, "jour": entree // JOUR, "net_bps": 300.0, "cout_bps": 0.0},
+        {"unit": "leader-d", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + 30 * 60_000, "jour": entree // JOUR, "net_bps": np.inf, "cout_bps": 0.0},
+    ])
+    config = replace(CONFIG, slots=1, capital_usd=100.0, min_order_usd=10.0)
+
+    compte = E.simulate_capital(table, horizon_h=4, config=config)
+
+    assert compte["trades"] == 1 and compte["refus_sans_place"] == 2
+    assert compte["refus_cout_inconnu"] == 1
+    assert compte["net_moyen_pris_bps"] == -100.0
+    assert compte["net_moyen_refuses_sans_place_bps"] == 300.0
+    assert compte["net_usd_par_jour"] == pytest.approx(-1.0)
+    assert compte["projection_exploratoire_usd_par_jour"] == pytest.approx(1.0 / 0.6)
+    assert compte["projection_exploratoire_utilisable_pour_priorite"] is False
+
+
+def test_compte_reduit_la_taille_apres_perte_et_ne_reutilise_pas_une_place_avant_cloture():
+    entree = T0 + 20 * JOUR
+    table = pd.DataFrame([
+        {"unit": "leader-a", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree, "jour": entree // JOUR, "net_bps": -800.0, "cout_bps": 0.0},
+        {"unit": "leader-b", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + 2 * HEURE, "jour": entree // JOUR, "net_bps": 500.0, "cout_bps": 0.0},
+        {"unit": "leader-c", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + 4 * HEURE + 1, "jour": entree // JOUR, "net_bps": -800.0, "cout_bps": 0.0},
+    ])
+    config = replace(CONFIG, slots=1, capital_usd=100.0, min_order_usd=10.0)
+
+    compte = E.simulate_capital(table, horizon_h=4, config=config)
+
+    assert compte["trades"] == 2 and compte["refus_sans_place"] == 1
+    assert compte["taille_moyenne_usd"] == pytest.approx(96.0)
+    assert compte["taille_min_usd"] == pytest.approx(92.0)
+    assert compte["exposition_brute_max_usd"] <= 100.0
+    assert compte["capital_final_usd"] == pytest.approx(84.64)
+    assert compte["pnl_net_total_usd"] == pytest.approx(-15.36)
+
+
+def test_gain_reinvesti_ne_peut_pas_depasser_le_plafond_d_exposition_initial():
+    entree = T0 + 20 * JOUR
+    table = pd.DataFrame([
+        {"unit": f"leader-{i}", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+         "entree": entree + i * (4 * HEURE + 1), "jour": entree // JOUR,
+         "net_bps": 8_000.0 if i == 0 else 4_000.0, "cout_bps": 0.0}
+        for i in range(2)
+    ])
+    config = replace(CONFIG, slots=1, capital_usd=100.0, min_order_usd=10.0)
+
+    compte = E.simulate_capital(table, horizon_h=4, config=config)
+
+    assert compte["trades"] == 2
+    assert compte["taille_moyenne_usd"] == pytest.approx(100.0)
+    assert compte["exposition_brute_max_usd"] == pytest.approx(100.0)
+    assert compte["capital_final_usd"] == pytest.approx(220.0)
+
+
+def test_compte_reserve_une_jambe_de_cout_avant_admission():
+    entree = T0 + 20 * JOUR
+    table = pd.DataFrame([{
+        "unit": "leader-a", "coin": "BTC", "signe": 1, "segment": "TAKER_OPEN",
+        "entree": entree, "jour": entree // JOUR, "net_bps": -2_000.0, "cout_bps": 2_000.0,
+    }])
+    config = replace(CONFIG, slots=1, capital_usd=100.0, min_order_usd=10.0)
+
+    compte = E.simulate_capital(table, horizon_h=4, config=config)
+
+    assert compte["status"] == "OK"
+    assert compte["taille_moyenne_usd"] <= 100.0 / 1.1
+    assert compte["taille_moyenne_usd"] > 100.0 / 1.1 - 0.00000002
+    assert compte["capital_final_usd"] == pytest.approx(100.0 + compte["pnl_net_total_usd"])

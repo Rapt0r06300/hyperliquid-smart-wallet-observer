@@ -28,10 +28,14 @@ def test_la_journee_du_30_11_se_rejoue_a_l_identique(tmp_path):
     e = CU.mettre_a_jour(_racine(tmp_path), now=INSTANT)
     # résultat de référence du 30/11 : portage HYPE + ZEC seulement, HLP pas encore mesuré, aucune alerte d'exécution
     assert e["capital_usdc"] == 100.0 and e["portage_coins"] == ["HYPE", "ZEC"]
-    assert e["pistes"]["portage_couvert"]["rendement_pct"] == -0.1118 and e["pnl_usdc"] == -0.0447
+    # 13/12/2026 : contrat du 11/12 — une piste non mesurée ne vaut plus zéro ; le total reste inconnu (None) et seul le
+    # sous-total des pistes mesurées (-0,0447, le chiffre de référence du 30/11) est donné.
+    assert e["pistes"]["portage_couvert"]["rendement_pct"] == -0.1118 and e["pnl_partiel_usdc"] == -0.0447
+    assert e["pnl_usdc"] is None and e["etat"] == "PARTIEL"
     assert e["pistes_non_mesurees"] == ["hlp"]
     assert not any("NON EXECUTABLE" in a for a in e["alertes"])
-    assert e["survie"]["stress_pires_journees"]["toutes_le_meme_jour_usdc"] < 0
+    # même contrat : sans total, les règles de survie disent « non mesurable » au lieu d'un stress calculé sur un zéro supposé
+    assert e["survie"]["etat"] == "UNMEASURABLE" and e["survie"]["motif"] == "pnl_total_incomplet"
 
 
 def test_l_etat_se_reconstruit_apres_la_perte_de_ses_fichiers(tmp_path):

@@ -61,6 +61,11 @@ ENTRYPOINT_ROLES: dict[str, EntrypointRole] = {
     # compte gratuit de Florent : cle lue dans SON fichier), fichiers gardes octet pour octet, puis certification
     # EXTERNE (jamais SAFE). Aucun ordre, aucun collecteur touche. Declare aux quatre endroits le jour meme.
     "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd": EntrypointRole.MAINTENANCE,
+    # 13/12/2026 — TELECHARGER_DONNEES.cmd : telecharger au lieu de collecter (Florent : « arrete cette collecte qui fait
+    # que bugger »). Copies publiques verifiees contre l'empreinte de leur source, puis admission au coffre par le
+    # Certificateur (tiroir EXTERNE) et catalogue du labo. Aucun ordre, aucune cle, rien de payant, aucun collecteur
+    # demarre. Declare aux quatre endroits le jour meme.
+    "TELECHARGER_DONNEES.cmd": EntrypointRole.MAINTENANCE,
     # 26/11/2026 — OPTIMISE.cmd (le 9e bouton) : un seul lanceur qui enchaine, tels quels, POUSSER-GITHUB, AlinaSync, les
     # donnees externes gratuites, le Certificateur (rattrapage + coffre compacte) puis verifie qu'aucune donnee
     # ne manque. PAPER, aucun ordre ; il ne demarre ni n'arrete aucun collecteur. Declare aux quatre endroits.
@@ -147,6 +152,8 @@ ROOT_SUPPORT_ENTRYPOINTS = {
     "COFFRE_DONNEES_EXTERNES.cmd",
     # 30/11/2026 — tout CryptoHFTData (source externe gratuite) puis certification EXTERNE (voir ENTRYPOINT_ROLES).
     "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd",
+    # 13/12/2026 — telecharger au lieu de collecter, puis admission au coffre (voir ENTRYPOINT_ROLES ci-dessus).
+    "TELECHARGER_DONNEES.cmd",
     # 26/11/2026 — la chaine complete jusqu au coffre. RETIRE : OPTIMISE.cmd mis a la corbeille par Florent le 26/11/2026 a 22:07 (« laisse tomber ») ; tools/optimise.py garde, non branche.
     # "OPTIMISE.cmd",
 }

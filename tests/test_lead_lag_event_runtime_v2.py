@@ -260,3 +260,94 @@ def test_collector_has_no_periodic_lead_lag_worker() -> None:
     )[0]
     assert "dispatch_lead_lag_trade(" in binance_body
     assert "await asyncio.sleep(60" not in binance_body
+
+
+def _play_sequence(runtime: LeadLagEventPaperRuntime) -> list[str]:
+    codes = []
+    base = 1_000_000
+    prices = [100.0, 100.20, 100.21, 99.9, 99.95, 100.4, 100.41, 100.0]
+    for i, price in enumerate(prices):
+        received = base + 10 * i
+        outcome = runtime.on_trade(
+            _trade(f"trade-{i}", price=price, received_ms=received),
+            _quote(received_ms=received - 1) if i % 3 else None,
+            now_ms=received + 5,
+        )
+        codes.append(outcome.code)
+    return codes
+
+
+def test_background_writes_produce_the_same_files_as_inline_writes(tmp_path: Path) -> None:
+    # 13/12/2026: in the BBO collector the runtime file writes go to a background writer
+    # (a blocked disk held the collector main thread for 20 s). Decisions and files must not change.
+    inline_root, background_root = tmp_path / "inline", tmp_path / "background"
+    for root in (inline_root, background_root):
+        _write_promoted_config(root)
+    inline = LeadLagEventPaperRuntime(inline_root)
+    background = LeadLagEventPaperRuntime(background_root, ecriture_en_fond=True)
+    assert _play_sequence(inline) == _play_sequence(background)
+    assert background.vider_ecritures(10) is True
+    def _decisions(root: Path) -> list[dict]:
+        rows = []
+        raw = (root / "runtime" / "data" / "lead_lag_event_decisions.jsonl").read_bytes()
+        for line in raw.splitlines():
+            row = json.loads(line)
+            # random per paper session, different between two INLINE runs too
+            for key in ("session_id", "last_event_hash"):
+                (row.get("ledger_snapshot") or {}).pop(key, None)
+            rows.append(row)
+        return rows
+
+    assert _decisions(background_root) == _decisions(inline_root)
+    state = "lead_lag_event_runtime_state.json"
+    assert (background_root / "runtime" / "data" / state).read_bytes() == (
+        inline_root / "runtime" / "data" / state
+    ).read_bytes()
+    inline_status = json.loads((inline_root / "runtime" / "data" / "lead_lag_event_runtime_status.json").read_text(encoding="utf-8"))
+    background_status = json.loads((background_root / "runtime" / "data" / "lead_lag_event_runtime_status.json").read_text(encoding="utf-8"))
+    ecritures = background_status.pop("ecritures_en_fond")
+    for status in (inline_status, background_status):
+        status.pop("config_path"), status.pop("state_path")
+    assert background_status == inline_status
+    assert ecritures["ajouts_perdus"] == 0 and ecritures["erreurs"] == 0
+    # A restart reads back exactly what the inline mode would read back. (Pre-existing, separate defect
+    # seen 13/12: the engine opens 80 USDT of margin against a 40 USDT cap, so the restore refuses the
+    # position with STATE_POSITION_INVALID in BOTH modes; it is compared here, not hidden.)
+    restarted = LeadLagEventPaperRuntime(background_root, ecriture_en_fond=True)
+    restarted_inline = LeadLagEventPaperRuntime(inline_root)
+    assert len(restarted.paper_engine.positions) == len(restarted_inline.paper_engine.positions)
+    assert restarted._state_error == restarted_inline._state_error
+    background.fermer_ecritures()
+    restarted.fermer_ecritures()
+
+
+def test_background_writes_never_block_on_trade(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    # Production shape (13/12 00:57): every trade below the shock threshold, a latency sample
+    # appended to the decisions log, the price-only state and the status replaced. Disk blocked.
+    _write_promoted_config(tmp_path)
+    runtime = LeadLagEventPaperRuntime(tmp_path, ecriture_en_fond=True, latency_sample_interval_ms=1)
+    gate = threading.Event()
+    writer = runtime._ecrivain
+    for name in ("_ecrire_ajout", "_ecrire_instantane"):
+        original = getattr(writer, name)
+        setattr(writer, name, lambda path, text, _o=original: (gate.wait(10), _o(path, text))[1])
+    start = time.perf_counter()
+    for i in range(300):
+        now = time.monotonic_ns()
+        runtime.on_trade(
+            _trade_with_monotonic(f"t-{i}", price=100.0, received_ms=2_000_000 + 5 * i,
+                                  received_monotonic_ns=now - 1_000),
+            _quote(received_ms=2_000_000 + 5 * i - 1), now_ms=2_000_000 + 5 * i + 1)
+        time.sleep(0.0012)
+    assert time.perf_counter() - start < 3.0
+    gate.set()
+    assert runtime.vider_ecritures(10) is True
+    state = writer.etat()
+    assert state["ajouts_ecrits"] >= 100 and state["ajouts_perdus"] == 0 and state["erreurs"] == 0
+    lines = (tmp_path / "runtime" / "data" / "lead_lag_event_decisions.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == state["ajouts_ecrits"]
+    assert all(json.loads(line)["code"] == "RUNTIME_LATENCY_SAMPLE" for line in lines)
+    runtime.fermer_ecritures()

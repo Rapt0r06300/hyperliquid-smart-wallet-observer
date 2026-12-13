@@ -7,7 +7,14 @@ import types
 from pathlib import Path
 
 import pytest
-from test_carte_des_trous import T0, C, _bbo, _coffre, _fragment
+
+# 13/12/2026 : tests/ est un paquet (tests/__init__.py) ; l'import du voisin ne marchait que si un autre fichier du même
+# ouvrier avait déjà mis tests/ dans le chemin (rouge seul ou en morceau). Même règle que les autres voisins.
+_TESTS = str(Path(__file__).resolve().parent)
+if _TESTS not in sys.path:
+    sys.path.insert(0, _TESTS)
+
+from test_carte_des_trous import T0, C, _bbo, _coffre, _fragment  # noqa: E402
 
 INDEX = Path("runtime/coffre_certifie/LOCAL_INDEX.json")
 

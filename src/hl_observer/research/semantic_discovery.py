@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from hl_observer.research.hypothesis_ledger import FAMILIES
+from hl_observer.research.lois_mesurees import chercher as chercher_lois_mesurees
 from hl_observer.research.process_memory import candidate_memory_effect
 from hl_observer.strategies.active_scope import require_active_strategy
 
@@ -293,6 +294,41 @@ def _is_parameter_only_duplicate(
     return False
 
 
+def _prior_measured_law_memory(plan: Mapping[str, Any]) -> dict[str, Any]:
+    """Attach historical measured-law warnings without treating them as proof or vetoes."""
+    query = " ".join(
+        str(plan.get(field, ""))
+        for field in (
+            "family",
+            "event",
+            "context",
+            "data_surface",
+            "temporal_operator",
+            "regime",
+            "target",
+            "execution",
+            "mechanism",
+        )
+    )
+    matches = chercher_lois_mesurees(query)[:4]
+    return {
+        "source": "src/hl_observer/research/lois_mesurees.py",
+        "policy": "ADVISORY_ONLY",
+        "evidence_status": "HISTORICAL_REQUIRES_REVALIDATION",
+        "matches": [
+            {
+                "key": law.cle,
+                "verdict": law.verdict,
+                "date": law.date,
+                "title": law.titre,
+                "measured_summary": law.chiffre[:240],
+                "reopen_condition": law.condition_de_reouverture[:320],
+            }
+            for law in matches
+        ],
+    }
+
+
 def rank_semantic_plans(
     plans: Iterable[Mapping[str, Any]],
     ledger_records: Iterable[Mapping[str, Any]],
@@ -389,7 +425,7 @@ def rank_semantic_plans(
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
         if len(selected) >= shortlist:
-            return selected
+            return _attach_measured_law_memory(selected)
     # Then add the highest-ranked distinct measurement/execution variants.
     for candidate in candidates:
         if (
@@ -401,7 +437,7 @@ def rank_semantic_plans(
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
         if len(selected) >= shortlist:
-            return selected
+            return _attach_measured_law_memory(selected)
     for candidate in candidates:
         if candidate["mechanism_signature"] in used_mechanisms:
             continue
@@ -409,14 +445,22 @@ def rank_semantic_plans(
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
         if len(selected) >= shortlist:
-            return selected
+            return _attach_measured_law_memory(selected)
     for candidate in candidates:
         if candidate in selected:
             continue
         selected.append(candidate)
         if len(selected) >= shortlist:
             break
-    return selected
+    return _attach_measured_law_memory(selected)
+
+
+def _attach_measured_law_memory(
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    for candidate in candidates:
+        candidate["prior_measured_law_memory"] = _prior_measured_law_memory(candidate)
+    return candidates
 
 
 def summarize_semantic_trials(evaluated_records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:

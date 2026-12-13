@@ -29,7 +29,7 @@ from scipy.stats import norm
 
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
 
-SCHEMA_VERSION = "hypersmart.copy_vault_research_plan.v2"
+SCHEMA_VERSION = "hypersmart.copy_vault_research_plan.v3"
 Z95 = 1.959963984540054
 #: écart-type de l'a priori sceptique (centré sur zéro), par unité d'effet
 A_PRIORI = {"usd_par_jour": 1.0, "bps_par_jour": 30.0, "bps_par_decision": 20.0}
@@ -96,17 +96,25 @@ def _ouvertures(record: Mapping[str, Any]) -> Preuve | None:
     net = primaire.get("net") or {}
     capital = (record.get("compte_paper") or record.get("capital_350")) or {}
     requis = int((record.get("config") or {}).get("min_days") or 30)
-    # l'espérance au débit du compte, pas le parcours réalisé sur quelques trades (surtout du hasard)
-    usd = capital.get("esperance_usd_par_jour", capital.get("net_usd_par_jour"))
+    # L'ancienne espérance multipliait le débit des trades pris par la moyenne de TOUTES les
+    # décisions, y compris les refusés faute de place. Elle est conservée comme diagnostic
+    # exploratoire uniquement; ce n'est pas un PnL de portefeuille et elle ne classe rien.
+    projection = capital.get("projection_exploratoire_usd_par_jour",
+                            capital.get("esperance_usd_par_jour"))
     jours = int(net.get("jours") or 0)
     return {"effet": net.get("moyenne_bps"), "intervalle": net.get("intervalle_bps"),
             "niveau": primaire.get("niveau_intervalle", 0.95), "unite": "bps_par_decision",
             "estimateur_effet": "moyenne_des_moyennes_journalieres_par_decision",
             "methode_intervalle": "bootstrap_percentile_circulaire_par_blocs_jours",
             "fenetre_jours": jours,
-            "usd_par_jour": usd, "capital_usd_de_la_mesure": capital.get("capital_usd"),
+            "usd_par_jour": None, "usd_par_jour_exploratoire": projection,
+            "capital_usd_projection_exploratoire": capital.get("capital_usd"),
+            "nature_mesure": "RENDEMENT_PAR_DECISION_EXPLORATOIRE",
             "jours": jours,
-            "jours_requis": requis, "note": "net de frais et d'écart, décisions observées en direct"}
+            "jours_requis": requis,
+            "note": ("net par décision observée en direct; la projection USD/jour suppose que les prises "
+                    "ressemblent aussi aux décisions refusées, elle n'est pas un résultat de portefeuille "
+                    "et n'alimente pas la priorité économique")}
 
 
 def _selection(record: Mapping[str, Any]) -> Preuve | None:
@@ -120,10 +128,16 @@ def _selection(record: Mapping[str, Any]) -> Preuve | None:
             "estimateur_effet": "moyenne_des_moyennes_journalieres_par_decision",
             "methode_intervalle": "bootstrap_percentile_circulaire_par_blocs_jours",
             "fenetre_jours": jours,
-            "usd_par_jour": capital.get("esperance_usd_par_jour"),
-            "capital_usd_de_la_mesure": capital.get("capital_usd"), "jours": jours,
+            "usd_par_jour": None,
+            "usd_par_jour_exploratoire": capital.get(
+                "projection_exploratoire_usd_par_jour", capital.get("esperance_usd_par_jour")),
+            "capital_usd_projection_exploratoire": capital.get("capital_usd"),
+            "nature_mesure": "RENDEMENT_PAR_DECISION_EXPLORATOIRE",
+            "jours": jours,
             "jours_requis": int((record.get("config") or {}).get("min_days") or 30),
-            "note": "leaders retenus sur leurs décisions passées, net de frais et d'écart, observés en direct"}
+            "note": ("leaders retenus sur leurs décisions passées, net par décision observée en direct; "
+                    "la projection USD/jour mélange prises et refusés, donc ne constitue pas un PnL de portefeuille "
+                    "et n'alimente pas la priorité économique")}
 
 
 def _ordres(record: Mapping[str, Any]) -> Preuve | None:
@@ -444,6 +458,8 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
         intervalle_valide = _intervalle_valide(preuve.get("intervalle"))
         intervalle_affiche = list(intervalle_valide) if intervalle_valide is not None else None
         usd_mesure = _float_fini(preuve.get("usd_par_jour"))
+        usd_exploratoire = _float_fini(preuve.get("usd_par_jour_exploratoire"))
+        capital_exploratoire = _float_fini(preuve.get("capital_usd_projection_exploratoire"))
         capital_mesure = _float_fini(preuve.get("capital_usd_de_la_mesure"))
         # 23/11/2026 : un montant en USD/jour ne vaut que pour le capital sur lequel il a ete MESURE.
         # Avant, des esperances mesurees sur 350 USD etaient classees a cote de montants a 100 USD.
@@ -511,6 +527,10 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
         if usd_mesure is not None and not au_capital_du_plan and statut not in ("REJECTED",):
             action += (f" ; montant mesuré sur {capital_mesure if capital_mesure is not None else 'un capital inconnu'}"
                        f" USD, non transposable : remesurer au capital paper de {capital_usd:.0f} USD")
+        if usd_exploratoire is not None:
+            action += (f" ; projection exploratoire {usd_exploratoire:+.3f} USD/jour"
+                       f" (capital {capital_exploratoire if capital_exploratoire is not None else 'inconnu'} USD), "
+                       "non classante et non assimilable à un PnL de portefeuille")
         note = preuve.get("note")
         note = (f"{note}; " if note else "") + (
             "scores d'effet exploratoires, non des probabilités calibrées ou des preuves; "
@@ -543,6 +563,8 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
             "nature_mesure": preuve.get("nature_mesure"),
             "usd_par_jour": usd, "usd_par_jour_sceptique": usd_sceptique, "note": note,
             "usd_par_jour_mesure": usd_mesure, "capital_usd_de_la_mesure": capital_mesure,
+            "usd_par_jour_exploratoire": usd_exploratoire,
+            "capital_usd_projection_exploratoire": capital_exploratoire,
             "p_positif": mesure["p_positif"], "p_positif_sceptique": mesure["p_positif_sceptique"],
             "jours_mesures": jours, "jours_requis": requis if requis else None,
             "jours_pour_trancher": mesure["jours_pour_trancher"], "jours_restants": restants,
@@ -595,14 +617,15 @@ def render_plan(plan: Mapping[str, Any]) -> str:
         f"- Score rétréci : heuristique centrée sur zéro (écart-type {plan['a_priori_sceptique']}).",
         "- Les scores normal et rétréci sont exploratoires, pas des probabilités calibrées ou des preuves ; "
         "ils ne corrigent ni les essais multiples ni l'autocorrélation.", "",
-        f"| rang | hypothèse | statut | lecture | effet mesuré | USD/jour ({float(plan['capital_usd']):.0f} USD) | score normal non corrigé | score rétréci heuristique | jours mesurés | jours restants | priorité heuristique |",
-        "|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        f"| rang | hypothèse | statut | lecture | effet mesuré | USD/jour ({float(plan['capital_usd']):.0f} USD) | projection exploratoire USD/j (non classante) | score normal non corrigé | score rétréci heuristique | jours mesurés | jours restants | priorité heuristique |",
+        "|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for rang, h in enumerate(plan["hypotheses"], 1):
         effet = "n/d" if h["effet"] is None else f"{num(h['effet'])} {str(h['unite']).replace('_', ' ')}"
         lignes.append(
             f"| {rang} | `{h['hypothesis']}` | {h['status']} | {h['lecture'].replace('_', ' ').lower()} | {effet} | "
             f"{_usd_cellule(h, num)} | "
+            f"{'n/d' if h.get('usd_par_jour_exploratoire') is None else num(h['usd_par_jour_exploratoire'], 3)} | "
             f"{num(h['p_positif'], 2, False)} | {num(h['p_positif_sceptique'], 2, False)} | {h['jours_mesures']} | "
             f"{'n/d' if h['jours_restants'] is None else h['jours_restants']} | {h['priorite']:.4f} |")
     lignes += ["", "## Que faire, hypothèse par hypothèse", ""]

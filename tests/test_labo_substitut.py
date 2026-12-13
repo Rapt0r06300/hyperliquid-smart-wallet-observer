@@ -153,3 +153,8 @@ def test_notes_extremes_restent_finies_ou_font_refuser_le_modele() -> None:
     else:
         assert modele.motif_refus
         assert not modele.pret
+
+
+def test_amelioration_attendue_prend_en_compte_gain_et_incertitude():
+    valeurs = S._amelioration_attendue(np.array([2., 0., 0., -2.]), np.array([0., 0., 2., 0.]), 0.)
+    assert np.allclose(valeurs, [2., 0., 2. / np.sqrt(2. * np.pi), 0.])

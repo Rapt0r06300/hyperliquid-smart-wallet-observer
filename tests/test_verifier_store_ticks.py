@@ -43,6 +43,14 @@ def _toucher_manifeste(dossier: Path) -> None:
     (dossier / "ticks.manifest.json").write_text(json.dumps({"immutable_shards": shards}), encoding="utf-8")
 
 
+def _tenir_verrou_interprocessus(etat_path: str, acquis) -> None:
+    import time
+
+    with V._verrou_passage(Path(etat_path)):
+        acquis.set()
+        time.sleep(60)
+
+
 def test_verifie_reference_et_ne_recopie_rien(tmp_path):
     _shard(tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1-2.3.jsonl.gz", lignes=5)
     _shard(tmp_path, "hyperliquid_mainnet_readonly", "bbo", "kPEPE", "ticks.1-2.4.jsonl.gz")
@@ -112,6 +120,28 @@ def test_manifest_de_shard_arrive_apres_le_scan_sans_changer_le_manifest_de_doss
     reprise = V.verifier_store(tmp_path, budget_s=1e9)
     assert reprise["verifies_ce_passage"] == 1
     assert reprise["anomalies"] == 0 and reprise["shards_verifies"] == 1
+
+
+def test_retrait_et_reparation_du_sidecar_reouvrent_la_preuve_du_shard(tmp_path):
+    shard = _shard(
+        tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1000-2000.1.jsonl.gz"
+    )
+    sidecar = shard.with_name(shard.name + ".manifest.json")
+    sidecar_initial = sidecar.read_bytes()
+
+    premier = V.verifier_store(tmp_path, budget_s=1e9)
+    assert premier["complet"] and premier["shards_verifies"] == 1
+
+    sidecar.unlink()
+    absent = V.verifier_store(tmp_path, budget_s=1e9)
+    assert absent["anomalies"] == 1
+    assert absent["liste_anomalies"][0]["statut"] == V.MANIFESTE_ABSENT
+    assert absent["shards_verifies"] == 0
+
+    sidecar.write_bytes(sidecar_initial)
+    retabli = V.verifier_store(tmp_path, budget_s=1e9)
+    assert retabli["complet"] and retabli["anomalies"] == 0
+    assert retabli["shards_verifies"] == 1 and retabli["verifies_ce_passage"] == 1
 
 
 def test_un_shard_physique_n_est_pas_cache_par_une_generation_meme_taille_et_mtime(tmp_path):
@@ -192,6 +222,61 @@ def test_shard_modifie_meme_taille_et_mtime_force_un_nouveau_sha(tmp_path):
     assert reprise["anomalies"] == 1
     assert reprise["verifies_ce_passage"] == 0
     assert reprise["liste_anomalies"][0]["statut"] == V.SHA_DIFFERENT
+
+
+def test_changement_des_regles_invalide_les_preuves_et_la_generation(tmp_path, monkeypatch):
+    shard = _shard(
+        tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1000-2000.1.jsonl.gz"
+    )
+    premiere = V.verifier_store(tmp_path, budget_s=1e9)
+    assert premiere["complet"] and premiere["verifies_ce_passage"] == 1
+
+    regles_initiales = V.REGLES_VERIFICATION
+    nouvelles_regles = regles_initiales + ":test-version"
+    appels = []
+    verifier_original = V.verifier_shard
+
+    def compter_verifications(*args, **kwargs):
+        appels.append(Path(args[0]))
+        return verifier_original(*args, **kwargs)
+
+    monkeypatch.setattr(V, "verifier_shard", compter_verifications)
+    monkeypatch.setattr(V, "REGLES_VERIFICATION", nouvelles_regles)
+    reprise = V.verifier_store(tmp_path, budget_s=1e9)
+    assert reprise["complet"] and reprise["verifies_ce_passage"] == 1
+    assert appels == [shard]
+
+    with __import__("sqlite3").connect(tmp_path / V.ETAT) as cnx:
+        preuve = cnx.execute(
+            "SELECT regles_verification FROM shards WHERE chemin LIKE '%ticks.1000-2000.1.jsonl.gz'"
+        ).fetchone()
+        generation = cnx.execute(
+            "SELECT regles_verification FROM generations"
+        ).fetchone()
+    assert preuve == (nouvelles_regles,)
+    assert generation == (nouvelles_regles,)
+
+
+def test_migration_generation_ancienne_preserve_la_ligne_mais_invalide_le_raccourci(tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / V.ETAT
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as cnx:
+        cnx.execute(
+            "CREATE TABLE generations (chemin TEXT PRIMARY KEY, manifeste_sha256 TEXT NOT NULL, "
+            "repertoire_fingerprint TEXT NOT NULL, inventaire_sha256 TEXT NOT NULL, preuve_ms INTEGER NOT NULL)"
+        )
+        cnx.execute(
+            "INSERT INTO generations VALUES ('old/path', 'manifest', 'directory', 'inventory', 123)"
+        )
+
+    with V._connexion(db_path) as cnx:
+        generation = cnx.execute(
+            "SELECT chemin,manifeste_sha256,repertoire_fingerprint,inventaire_sha256,"
+            "regles_verification,preuve_ms FROM generations"
+        ).fetchone()
+    assert generation == ("old/path", "manifest", "directory", "inventory", "", 123)
 
 
 def test_un_sidecar_symbolique_hors_du_coffre_est_refuse(tmp_path):
@@ -355,6 +440,39 @@ def test_fichier_disparu_sort_du_stock_courant_sans_effacer_sa_preuve(tmp_path):
     assert reapparition["shards_controles"] == 2 and reapparition["shards_verifies"] == 2
     assert reapparition["shards_historique_absents"] == 0
     assert revenu.exists()
+
+
+def test_shard_deplace_sort_de_l_ancien_chemin_sans_perdre_l_historique(tmp_path):
+    ancien = _shard(
+        tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1000-2000.1.jsonl.gz"
+    )
+    assert V.verifier_store(tmp_path, budget_s=1e9)["shards_verifies"] == 1
+
+    nouveau = ancien.with_name("ticks.1000-2000.2.jsonl.gz")
+    ancien_sidecar = ancien.with_name(ancien.name + ".manifest.json")
+    nouveau_sidecar = nouveau.with_name(nouveau.name + ".manifest.json")
+    metadata = json.loads(ancien_sidecar.read_text(encoding="utf-8"))
+    ancien.rename(nouveau)
+    ancien_sidecar.unlink()
+    metadata["file_name"] = nouveau.name
+    nouveau_sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+    _toucher_manifeste(nouveau.parent.parent)
+
+    reprise = V.verifier_store(tmp_path, budget_s=1e9)
+    assert reprise["complet"] and reprise["shards_verifies"] == 1
+    assert reprise["shards_historique_absents"] == 1
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / V.ETAT) as cnx:
+        lignes = cnx.execute(
+            "SELECT chemin,statut,present,disparu_reason FROM shards ORDER BY chemin"
+        ).fetchall()
+    ancien_rel = ancien.relative_to(tmp_path).as_posix()
+    nouveau_rel = nouveau.relative_to(tmp_path).as_posix()
+    assert lignes == [
+        (ancien_rel, V.OK, 0, "SOURCE_FILE_MISSING"),
+        (nouveau_rel, V.OK, 1, None),
+    ]
 
 
 def test_dossier_instrument_disparu_est_reconcilie_apres_inventaire_global_complet(tmp_path):
@@ -522,11 +640,11 @@ def test_bilan_sql_reconcilie_exactement_totaux_historiques_et_200_anomalies(tmp
     ).fetchone()
     reference_historique = cnx.execute("SELECT COUNT(*), SUM(octets) FROM shards WHERE present=0").fetchone()
     reference_anomalies = cnx.execute(
-        "SELECT chemin,statut FROM shards WHERE present=1 AND statut IS NOT 'OK' ORDER BY chemin LIMIT 200"
+        "SELECT chemin,statut FROM shards WHERE " + V._PREDICAT_SQL_ANOMALIES + " ORDER BY chemin LIMIT 200"
     ).fetchall()
     plan_anomalies = " ".join(str(row[-1]) for row in cnx.execute(
         "EXPLAIN QUERY PLAN SELECT chemin,statut FROM shards "
-        "WHERE present=1 AND statut IS NOT 'OK' ORDER BY chemin LIMIT 200"
+        "WHERE " + V._PREDICAT_SQL_ANOMALIES + " ORDER BY chemin LIMIT 200"
     ))
     plan_historique = " ".join(str(row[-1]) for row in cnx.execute(
         "EXPLAIN QUERY PLAN SELECT COUNT(*),SUM(octets) FROM shards WHERE present=0"
@@ -543,7 +661,41 @@ def test_bilan_sql_reconcilie_exactement_totaux_historiques_et_200_anomalies(tmp
     assert [(row["shard"], row["statut"]) for row in resume["liste_anomalies"]] == reference_anomalies
     assert len(reference_anomalies) == 200 and resume["anomalies"] == 205
     assert "shards_anomalies" in plan_anomalies
+    assert "sqlite_autoindex_shards_1" not in plan_anomalies
     assert "shards_absents_stock" in plan_historique
+
+
+def test_migration_index_anomalies_remplace_le_predicat_qui_forcait_un_scan(tmp_path):
+    db_path = tmp_path / V.ETAT
+    cnx = V._connexion(db_path)
+    cnx.execute("DROP INDEX shards_anomalies")
+    cnx.execute(
+        "CREATE INDEX shards_anomalies ON shards (chemin) "
+        "WHERE present=1 AND statut IS NOT 'OK'"
+    )
+    cnx.close()
+
+    cnx = V._connexion(db_path)
+    try:
+        definition = cnx.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='shards_anomalies'"
+        ).fetchone()[0]
+        plan = " ".join(str(row[-1]) for row in cnx.execute(
+            "EXPLAIN QUERY PLAN SELECT chemin,statut FROM shards WHERE "
+            + V._PREDICAT_SQL_ANOMALIES + " ORDER BY chemin LIMIT 200"
+        ))
+        version_schema = cnx.execute("PRAGMA schema_version").fetchone()[0]
+    finally:
+        cnx.close()
+    assert "COALESCE(statut, '') NOT IN" in definition
+    assert "shards_anomalies" in plan
+    assert "sqlite_autoindex_shards_1" not in plan
+
+    cnx = V._connexion(db_path)
+    try:
+        assert cnx.execute("PRAGMA schema_version").fetchone()[0] == version_schema
+    finally:
+        cnx.close()
 
 
 def test_incremental_et_reprise_apres_budget_epuise(tmp_path):
@@ -710,7 +862,7 @@ def test_le_certificateur_verifie_le_magasin_de_ticks_a_chaque_passage(tmp_path)
     import sceller_coffre_local as scl
 
     now = 1_800_000_000_000
-    _shard(tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1-2.3.jsonl.gz")
+    bon = _shard(tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1-2.3.jsonl.gz")
     data = tmp_path / "runtime" / "data"
     fill = {"coin": "MINA", "px": "0.05", "sz": "3.0", "side": "B", "time": now - 1000, "tid": 1,
             "vault": "0x07fd993f0fa3a185f7207adccd29f7a87404689d", "source": "LIVE_POLL",
@@ -726,6 +878,12 @@ def test_le_certificateur_verifie_le_magasin_de_ticks_a_chaque_passage(tmp_path)
     assert scl.main(["--root", str(tmp_path), "--now-ms", str(now)]) == 0
     index = json.loads((tmp_path / V.INDEX).read_text(encoding="utf-8"))
     assert index["shards_controles"] == 2 and index["shards_verifies"] == 1 and index["anomalies"] == 1
+    coffre_index = json.loads((tmp_path / "runtime" / "coffre_certifie" / "COFFRE_INDEX.json").read_text(
+        encoding="utf-8"
+    ))
+    tier = coffre_index["tiers"]["MARKET_TICKS_STORE"]
+    assert tier["shards_verifies"] == 1 and tier["anomalies"] == 1
+    assert tier["octets_verifies"] == bon.stat().st_size
 
 
 def test_deux_verifications_croisees_la_seconde_renonce_proprement(tmp_path, monkeypatch):
@@ -788,6 +946,48 @@ def test_verrou_couvre_le_passage_entier_et_index_est_empreinte(tmp_path, monkey
     generation = index.pop("generation_sha256")
     canonique = json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     assert generation == hashlib.sha256(canonique).hexdigest()
+
+
+def test_verrou_interprocessus_est_libere_apres_arret_et_reprise_garde_les_preuves(tmp_path, monkeypatch):
+    import multiprocessing
+
+    import pytest
+
+    premier_shard = _shard(
+        tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.1000-2000.1.jsonl.gz"
+    )
+    initial = V.verifier_store(tmp_path, budget_s=1e9)
+    assert initial["complet"] and initial["verifies_ce_passage"] == 1
+    _shard(tmp_path, "hyperliquid_mainnet_readonly", "bbo", "BTC", "ticks.2001-3000.2.jsonl.gz")
+    index_avant = (tmp_path / V.INDEX).read_bytes()
+
+    contexte = multiprocessing.get_context("spawn")
+    acquis = contexte.Event()
+    detenteur = contexte.Process(
+        target=_tenir_verrou_interprocessus,
+        args=(str(tmp_path / V.ETAT), acquis),
+    )
+    detenteur.start()
+    try:
+        assert acquis.wait(timeout=15), "le processus enfant n'a pas acquis le verrou"
+        monkeypatch.setattr(V, "ATTENTE_VERROU_S", 0.15)
+        with pytest.raises(V.VerificationEnCours):
+            V.verifier_store(tmp_path, budget_s=1e9)
+        assert (tmp_path / V.INDEX).read_bytes() == index_avant
+    finally:
+        if detenteur.is_alive():
+            detenteur.terminate()
+        detenteur.join(timeout=10)
+        if detenteur.is_alive():
+            detenteur.kill()
+            detenteur.join(timeout=5)
+
+    assert not detenteur.is_alive()
+    reprise = V.verifier_store(tmp_path, budget_s=1e9)
+    assert reprise["complet"] and reprise["anomalies"] == 0
+    assert reprise["shards_verifies"] == 2
+    assert reprise["verifies_ce_passage"] == 1  # le premier SHA reste acquis après l'arrêt
+    assert premier_shard.is_file()
 
 
 def test_le_budget_borne_aussi_les_dossiers_sans_rien_de_nouveau(tmp_path):

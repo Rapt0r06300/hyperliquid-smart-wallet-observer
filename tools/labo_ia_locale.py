@@ -27,6 +27,7 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -48,6 +49,12 @@ MEMOIRE_MIN_GO, CARTE_MIN_GO = 3.0, 6.5
 #: RTX 5080, 16 Go (14,7 Go libres). Le 14b pèse ≈ 9,3 Go, plus ≈ 2 Go de contexte (12 288 jetons) : il ne s'allume que
 #: si la carte a 12 Go libres ET s'il est installé ; sinon le 8b, en secours. Aucun autre modèle sans son oui.
 MODELE_FORT, CARTE_MIN_GO_FORT = "qwen3:14b", 12.0
+#: 12/12/2026 — Florent : « Si c'est le cas, l'IA ne se mettra jamais en route. » Mesuré ce jour-là : la carte n'avait que
+#: 2,4 Go libres toute la journée (6 refus sur 6 au banc ; 97 consultations le 4/12, 7 le 11/12). Carte pleine : l'IA
+#: tourne sur le PROCESSEUR, sans toucher la carte, et seulement si la machine a la place : poids 5,2 Go + contexte de
+#: 12 288 jetons ≈ 1,8 Go + calcul ≈ 0,4 Go = 7,4 Go de mémoire vive, plus la réserve des collecteurs (MEMOIRE_MIN_GO) ;
+#: et 6 cœurs logiques libres, dont elle ne prend que 4 (priorité la plus basse, héritée du labo). Toujours le petit modèle.
+MEMOIRE_MIN_GO_PROCESSEUR, COEURS_LIBRES_MIN, FILS_PROCESSEUR = 10.5, 6.0, 4
 
 
 def contexte_pour(modele: str) -> int:
@@ -138,6 +145,49 @@ def place_suffisante(*, memoire_libre: Callable[[], float | None] | None = None,
     return True, ""
 
 
+def _coeurs_libres() -> float | None:
+    """Les cœurs logiques libres, mesurés sur 2 s ; ``None`` si la charge ne se mesure pas."""
+    try:
+        import psutil
+
+        charge, coeurs = psutil.cpu_percent(interval=2.0), psutil.cpu_count() or 0
+        return max(0.0, (100.0 - float(charge)) / 100.0 * coeurs) if coeurs else None
+    except Exception:  # noqa: BLE001 - mesure impossible : l'appelant s'abstient
+        return None
+
+
+def ou_tourner(*, memoire_libre: Callable[[], float | None] | None = None,
+               carte_libre: Callable[[], float | None] | None = None,
+               coeurs_libres: Callable[[], float | None] | None = None) -> tuple[str | None, str]:
+    """Où allumer l'IA sans rien gêner (12/12/2026) : ``("carte", "")`` ; ``("processeur", raison)`` quand la carte n'a
+    pas la place mais que la mémoire vive et le processeur l'ont ; ``(None, la raison en clair)`` sinon. La réserve des
+    collecteurs passe avant tout ; une mesure impossible vaut un non."""
+    def fr(valeur: float) -> str:
+        return f"{valeur:.1f}".replace(".", ",")
+
+    memoire_libre = memoire_libre or _memoire_libre_go
+    assez, raison = place_suffisante(memoire_libre=memoire_libre, carte_libre=carte_libre)
+    if assez:
+        return "carte", ""
+    memoire = memoire_libre()
+    if not _mesure_finie(memoire) or memoire < MEMOIRE_MIN_GO:
+        return None, raison
+    if memoire < MEMOIRE_MIN_GO_PROCESSEUR:
+        return None, (f"{raison} ; processeur : mémoire vive disponible {fr(memoire)} Go, "
+                      f"il en faut {fr(MEMOIRE_MIN_GO_PROCESSEUR)}")
+    coeurs = (coeurs_libres or _coeurs_libres)()
+    if not _mesure_finie(coeurs):
+        return None, f"{raison} ; processeur : charge non mesurable"
+    if coeurs < COEURS_LIBRES_MIN:
+        return None, f"{raison} ; processeur : {fr(coeurs)} cœurs libres, il en faut {COEURS_LIBRES_MIN:g}"
+    return "processeur", f"{raison} : elle tourne sur le processeur ({FILS_PROCESSEUR} fils, plus lente)"
+
+
+def modele_pour(lieu: str | None) -> str:
+    """Le modèle selon l'endroit : sur le processeur, toujours le petit (le fort y serait trop gros et trop lent)."""
+    return MODELE if lieu == "processeur" else meilleur_modele()
+
+
 def _ouvreur_direct() -> urllib.request.OpenerDirector:
     """Un ouvreur SANS proxy : une question posee a la machine ne doit jamais passer par un intermediaire."""
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -151,15 +201,34 @@ def _repond(adresse: str, *, delai_s: float = 2.0) -> bool:
         return False
 
 
-def _lancer(executable: Path, adresse: str) -> subprocess.Popen[bytes]:
+def _lancer(executable: Path, adresse: str, *, sans_carte: bool = False) -> subprocess.Popen[bytes]:
     """``ollama serve`` sans fenetre, a l'ecoute de la machine seulement, un seul modele et une seule question a la fois."""
     morceaux = urllib.parse.urlsplit(adresse)
     hote = f"[{morceaux.hostname}]" if ":" in str(morceaux.hostname) else str(morceaux.hostname)
     environnement = {**os.environ, "OLLAMA_HOST": f"{hote}:{morceaux.port or 11434}", "OLLAMA_KEEP_ALIVE": "0",
                      "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_NUM_PARALLEL": "1"}
+    if sans_carte:          # 12/12/2026 : sur le processeur, la carte graphique reste invisible (aucune mémoire prise)
+        environnement["CUDA_VISIBLE_DEVICES"] = "-1"
     drapeaux = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     return subprocess.Popen([str(executable), "serve"], env=environnement, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=drapeaux)
+
+
+def _lancer_sans_carte(executable: Path, adresse: str) -> subprocess.Popen[bytes]:
+    return _lancer(executable, adresse, sans_carte=True)
+
+
+def _garder_la_memoire(processus: Any, arreter: Callable[[Any], None], memoire_libre: Callable[[], float | None],
+                       fin: threading.Event, pas_s: float, arrete: list[bool]) -> None:
+    """Le garde du processeur (12/12/2026) : si la mémoire vive disponible passe sous la réserve des collecteurs (ou ne
+    se mesure plus), il éteint le serveur que le labo a lancé ; la question en cours échoue, le lot se fait sans l'IA."""
+    while not fin.wait(pas_s):
+        memoire = memoire_libre()
+        if _mesure_finie(memoire) and memoire >= MEMOIRE_MIN_GO:
+            continue
+        arrete.append(True)
+        arreter(processus)
+        return
 
 
 def _arreter(processus: Any) -> None:
@@ -190,9 +259,14 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
                          lancer: Callable[[Path, str], Any] | None = None,
                          arreter: Callable[[Any], None] | None = None,
                          dormir: Callable[[float], None] = time.sleep,
-                         attente_max_s: float = 60.0, pas_s: float = 0.5) -> Iterator[bool]:
-    """L'interrupteur : rend ``True`` si l'IA est joignable. Eteint en sortant SEULEMENT ce qu'il a lui-meme allume."""
-    repond, lancer, arreter = repond or _repond, lancer or _lancer, arreter or _arreter
+                         attente_max_s: float = 60.0, pas_s: float = 0.5, sur_processeur: bool = False,
+                         memoire_libre: Callable[[], float | None] | None = None,
+                         pas_garde_s: float = 1.0) -> Iterator[bool]:
+    """L'interrupteur : rend ``True`` si l'IA est joignable. Eteint en sortant SEULEMENT ce qu'il a lui-meme allume.
+    ``sur_processeur`` (12/12/2026) : le serveur lancé ne voit pas la carte, et un garde l'éteint si la mémoire vive des
+    collecteurs est menacée."""
+    repond, arreter = repond or _repond, arreter or _arreter
+    lancer = lancer or (_lancer_sans_carte if sur_processeur else _lancer)
     executable = EXECUTABLE if executable is None else Path(executable)
     if not adresse_locale(adresse):
         yield False
@@ -209,6 +283,13 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
         # Un échec de démarrage d'Ollama est une absence d'IA, pas un échec du labo.
         yield False
         return
+    fin_du_garde, arrete_par_le_garde = threading.Event(), []
+    garde = None
+    if sur_processeur:
+        garde = threading.Thread(target=_garder_la_memoire, name="garde-memoire-ia", daemon=True,
+                                 args=(processus, arreter, memoire_libre or _memoire_libre_go, fin_du_garde, pas_garde_s,
+                                       arrete_par_le_garde))
+        garde.start()
     try:
         pret, attendu = False, 0.0
         while attendu < attente_max_s:
@@ -219,7 +300,11 @@ def serveur_a_la_demande(*, adresse: str = ADRESSE, executable: Path | None = No
             attendu += pas_s
         yield pret
     finally:
-        arreter(processus)
+        fin_du_garde.set()
+        if garde is not None:
+            garde.join(timeout=60.0)
+        if not arrete_par_le_garde:
+            arreter(processus)
 
 
 def _modele_normalise(modele: str) -> str:
@@ -250,7 +335,8 @@ def _lire_json_strict(contenu: str) -> Any:
 def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *, modele: str = MODELE,
              adresse: str = ADRESSE, ouvrir: Callable[..., Any] | None = None, delai_s: float = 300.0,
              temperature: float = 0.4, graine: int | None = None, contexte: int = 8192,
-             garder_s: int = 0, reflexion: bool = False, rapport: dict[str, Any] | None = None) -> dict[str, Any] | None:
+             garder_s: int = 0, reflexion: bool = False, rapport: dict[str, Any] | None = None,
+             sur_processeur: bool = False) -> dict[str, Any] | None:
     """Une question, une reponse : l'objet JSON rendu par le modele au format ``schema``, ou ``None`` a la moindre
     panne (adresse hors de la machine, reseau, delai, reponse qui n'est pas un objet JSON). ``reflexion`` : le modele
     raisonne avant de repondre (mesure le 2/12/2026 : 17 bonnes reponses sur 18 au lieu de 14, pour 7 s au lieu de 1).
@@ -272,6 +358,8 @@ def demander(messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any], *
                                "num_predict": max(256, contexte - caracteres // 4)}
     if graine is not None:
         options["seed"] = int(graine)
+    if sur_processeur:      # 12/12/2026 : aucune couche sur la carte graphique, et FILS_PROCESSEUR fils au plus
+        options.update(num_gpu=0, num_thread=FILS_PROCESSEUR)
     corps = {"model": modele, "messages": [dict(m) for m in messages], "stream": False, "think": bool(reflexion),
              "format": dict(schema), "keep_alive": int(garder_s), "options": options}
     requete = urllib.request.Request(adresse + "/api/chat", data=json.dumps(corps).encode("utf-8"),

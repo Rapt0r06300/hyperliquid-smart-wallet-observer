@@ -46,8 +46,10 @@ def test_153_exit_ablation_uses_identical_paths_and_costs() -> None:
         cost_bps=1.0,
         risk_penalty_bps=0.5,
     )
-    assert receipt["verdict"] == "PROVEN"
+    assert receipt["verdict"] == "COMPARABLE"
     assert receipt["same_costs"] is True
+    assert receipt["economic_edge_proven"] is False
+    assert receipt["promotable"] is False
 
 
 def test_154_metaorder_aggregation_matches_weighted_fills() -> None:
@@ -58,8 +60,32 @@ def test_154_metaorder_aggregation_matches_weighted_fills() -> None:
             {"metaorder_id": "m1", "net_pnl_bps": 4.0, "notional_usd": 1.0},
         ],
     )
-    assert receipt["verdict"] == "PROVEN"
+    assert receipt["verdict"] == "COMPARABLE"
     assert receipt["all_matched"] is True
+    assert receipt["aggregation_is_causal"] is None
+    assert receipt["economic_edge_proven"] is False
+
+
+def test_154b_metaorder_comparison_rejects_partial_and_duplicate_coverage() -> None:
+    aggregate = [
+        {"metaorder_id": "m1", "net_pnl_bps": 3.0},
+        {"metaorder_id": "m2", "net_pnl_bps": 1.0},
+    ]
+    fills = [{"metaorder_id": "m1", "net_pnl_bps": 3.0, "notional_usd": 1.0}]
+    partial = metaorder_aggregation_receipt(aggregate, fills)
+    assert partial["all_matched"] is False
+    assert partial["unmatched_metaorders"] == 1
+    assert partial["status"] == "UNMEASURABLE"
+    duplicate = metaorder_aggregation_receipt(
+        [
+            {"metaorder_id": "m1", "net_pnl_bps": 3.0},
+            {"metaorder_id": "m1", "net_pnl_bps": 3.0},
+            {"metaorder_id": "m1", "net_pnl_bps": 3.0},
+        ],
+        [{"metaorder_id": "m1", "net_pnl_bps": 3.0, "notional_usd": 1.0}],
+    )
+    assert duplicate["all_matched"] is False
+    assert duplicate["ambiguous_metaorder_ids_rejected"] == 1
 
 
 def test_155_dependent_wallets_do_not_form_strict_consensus() -> None:
@@ -76,8 +102,10 @@ def test_156_regime_allowlist_is_frozen_on_train_then_applied_oos() -> None:
         train,
         [{"regime": "HIGH", "gross_pnl_bps": 2.0, "cost_bps": 1.0}],
     )
-    assert receipt["status"] == "PROVEN"
+    assert receipt["status"] == "UNMEASURABLE"
     assert receipt["selection_scope"] == "TRAIN_ONLY_COSTED"
+    assert receipt["train_oos_split_verified"] is False
+    assert receipt["economic_edge_proven"] is False
 
 
 def test_157_market_quality_veto_compares_same_oos_fields() -> None:
@@ -86,9 +114,25 @@ def test_157_market_quality_veto_compares_same_oos_fields() -> None:
         "book_ts_ms": 99, "spread_bps": 2.0, "depth_usd": 2_000.0,
         "gross_pnl_bps": 3.0, "cost_bps": 1.0,
     }
-    receipt = market_quality_veto_receipt([row], [{**row, "opened_at_ms": 200, "book_ts_ms": 199}], cutoff_ms=150)
-    assert receipt["verdict"] == "PROVEN"
+    receipt = market_quality_veto_receipt(
+        [row], [{**row, "episode_id": "e2", "opened_at_ms": 200, "book_ts_ms": 199}], cutoff_ms=150
+    )
+    assert receipt["verdict"] == "COMPARABLE"
     assert receipt["causal_veto_required"] is True
+    assert receipt["economic_edge_proven"] is False
+
+
+def test_157b_market_quality_rejects_episode_reuse_across_train_oos() -> None:
+    row = {
+        "episode_id": "same", "trial_id": "t1", "opened_at_ms": 100,
+        "book_ts_ms": 99, "spread_bps": 2.0, "depth_usd": 2_000.0,
+        "gross_pnl_bps": 3.0, "cost_bps": 1.0,
+    }
+    receipt = market_quality_veto_receipt(
+        [row], [{**row, "opened_at_ms": 200, "book_ts_ms": 199}], cutoff_ms=150
+    )
+    assert receipt["status"] == "UNMEASURABLE"
+    assert receipt["reason"] == "TRAIN_OOS_EPISODE_OVERLAP"
 
 
 def test_158_long_short_edge_keeps_funding_and_costs_separate() -> None:
@@ -124,5 +168,7 @@ def test_159_markout_predictive_value_uses_same_frozen_oos_outcomes() -> None:
         {"episode_id": "o2", "signal_ts_ms": 201, "leader_markout_score_bps": 3.0, "pnl_score_bps": 3.0, "realized_net_pnl_bps": 4.0},
     ]
     receipt = markout_predictive_value_receipt(train, oos, cutoff_ms=150, min_rows_per_bucket=1)
-    assert receipt["verdict"] == "PROVEN"
+    assert receipt["verdict"] == "UNMEASURABLE"
+    assert receipt["verdict_reason"] == "DESCRIPTIVE_BUCKET_COMPARISON_ONLY"
+    assert receipt["predictive_value_proven"] is False
     assert receipt["same_oos_outcome"] is True

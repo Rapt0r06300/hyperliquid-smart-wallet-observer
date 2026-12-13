@@ -69,10 +69,10 @@ SUFFIXES_CONTROLE = (".idx.json", ".alina.json", ".manifest.json")   # 6/12 : ma
 NOMS_CONTROLE = {
     "coffre_index.json", "collection_metrics.json", "couverture_projet.json", "data_index.json",
     "data_metrics.json", "data_quality_registry.json", "local_index.json", "manifeste.json",
-    "market_ticks_index.json", "preuves_scellement.json", "replay_compatibility.json",
+    "market_ticks_index.json", "preuves_scellement.json", "replay_compatibility.json", "recoupement.json",
     "replay_compatibility_reasons.json", "restore_preflight.json", "restore_report.json",
     "rattrapage_progression.json", "sources_traitees.json", "sync_report.json", "unpack_report.json",
-}
+}   # 12/12/2026 : recoupement.json = rapport de tools/recouper_ironflow.py (contre Ironflow) : contrôle, pas donnée
 RAPPORT = Path("runtime") / "coffre_certifie" / "COUVERTURE_PROJET.json"
 ETAT_COFFRE = Path("runtime") / "coffre_certifie" / "SOURCES_TRAITEES.json"
 PREUVES = Path("runtime") / "coffre_certifie" / "PREUVES_SCELLEMENT.json"
@@ -667,7 +667,9 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200, t
                     continue
                 z = zone_de(rel)
                 nom_zone = z.motif if z else "(aucune règle)"
-                if z is None:                      # 6/12/2026 : lu par son CONTENU (detection_par_contenu)
+                if taille == 0 and (z is None or z.genre != "EXTERNE"):   # 12/12/2026 : même hors règle
+                    noter("VIDE", rel, taille, nom_zone, "fichier vide : rien à certifier")
+                elif z is None:                    # 6/12/2026 : lu par son CONTENU (detection_par_contenu)
                     v, d, f = DC.classer(Path(e.path))
                     noter(v, rel, taille, nom_zone, f"dossier sans règle ; {d}", f)
                 elif z.genre == "EXTERNE":
@@ -678,8 +680,6 @@ def recenser(root: Path, *, verifier_sha: bool = False, max_listes: int = 200, t
                               rel, taille, nom_zone, str(m.get("statut")))
                     else:
                         noter("EXTERNE_NON_MANIFESTE", rel, taille, nom_zone, "fichier absent du manifeste")
-                elif taille == 0:
-                    noter("VIDE", rel, taille, nom_zone, "fichier vide : rien à certifier")
                 elif z.genre == "COLLECTE" and e.name in OPERATIONNELS:
                     noter("PAR_CONCEPTION", rel, taille, nom_zone, f"OPERATIONNEL : {OPERATIONNELS[e.name]}")
                 elif z.genre == "COLLECTE":

@@ -1,7 +1,39 @@
 @echo off
-setlocal enableextensions
+setlocal enableextensions enabledelayedexpansion
 chcp 65001 >nul
-title ALINA SMART FLOW - RATTRAPAGE (FUSIONNE DANS LE CERTIFICATEUR)
+title ALINA SMART FLOW - RATTRAPAGE (VOIE RAPIDE DU LABO)
+rem ===================================================================================
+rem  13/12/2026 - VOIE RAPIDE DU LABO
+rem  Florent : « il faudrait que tu trouves une solution pour rattrapage cmd, Il faut vraiment que ce
+rem  CMD rattrape absolument toutes les donnees qu'on a besoin pour le labo. Et on doit recuperer ces
+rem  donnees ultra rapidement. Il doit forcement y avoir un moyen. »
+rem
+rem  MESURE sur le passage complet lance le 12/12/2026 a 14:19 : rattrapage 8 h 04, reparation de la
+rem  quarantaine 9 h (pour 570 lignes TWAP), preuves 28 min, puis scellement de TOUT le projet (environ
+rem  5 h pour 83 Go). Les donnees du labo attendaient donc environ 20 h avant d'entrer au coffre.
+rem
+rem  PAR DEFAUT, ce lanceur ne fait plus que ce qui amene des donnees au labo, dans cet ordre :
+rem     1/9 rubans de collecte refaits d'un seul tenant s'ils sont trop morceles
+rem     2/9 scellement TOUT DE SUITE de ce que les collecteurs ont deja pour le labo (fills, positions,
+rem         carnets L2, bougies, funding...) : le labo repart sans attendre les heures de reseau
+rem     3/9 rattrapage complet, jusqu'au bout : bougies, funding, contextes, trades, carnets des heures
+rem         coupees, fills et mouvements des leaders, positions (sources publiques, lecture seule)
+rem     4/9 sources externes gratuites
+rem     5/9 scellement des familles du labo avec ce que le rattrapage a rendu
+rem     6/9 scellement du reste de la collecte (cotations bbo, contextes, trades...), dans les dossiers de
+rem         collecte seulement (runtime\data, runtime\history, runtime\research_lab\data), pas tout le projet
+rem     7/9 historique externe   8/9 magasins du labo (derives)   9/9 catalogue du labo
+rem  REMIS au passage complet du Certificateur (automatique, ou double-clic), jamais saute : reparation
+rem  de la quarantaine, preuves, recensement de tout le projet, archives, archivage et compression.
+rem  Le scelleur reste le seul juge : memes regles, memes identites, rien n'est scelle deux fois. Si le
+rem  Certificateur scelle deja, le scelleur le dit et rend la main : c'est lui qui scellera ces donnees.
+rem
+rem     --complet       l'ancien comportement : le Certificateur entier (rattrapage puis tout)
+rem     --plan          ce qui manque et ce que ca couterait, 0 requete, rien de scelle (inchange)
+rem     --court/--long  comme avant : le Certificateur entier
+rem ===================================================================================
+rem  [TEXTE DU 1/12/2026 CI-DESSOUS - PERIME EN PARTIE LE 13/12/2026 : le defaut n'est plus le
+rem   Certificateur entier ; le renvoi reste pour --complet, --plan, --court et --long]
 rem ===================================================================================
 rem  FUSIONNE LE 1/12/2026 DANS « Certificateur Coffre Fort.cmd »
 rem  (Florent : « le fusionner, mettre rattrapage dans certificateur »).
@@ -42,15 +74,197 @@ rem
 rem  [ANCIENNE COMMANDE, PERIMEE - remplacee par l'etape 1/5 du Certificateur]
 rem     tools\rattrapage_complet.py --root . --budget-s BUDGET [--plan]
 rem ===================================================================================
+set "A_MODE=RAPIDE"
 set "A_BUDGET=--rattrapage-long"
 set "A_PLAN="
 for %%A in (%*) do (
-  if /I "%%~A"=="--plan" set "A_PLAN=--plan"
-  if /I "%%~A"=="--court" set "A_BUDGET="
-  if /I "%%~A"=="--long" set "A_BUDGET=--rattrapage-tres-long"
+  if /I "%%~A"=="--plan" (
+    set "A_PLAN=--plan"
+    set "A_MODE=COMPLET"
+  )
+  if /I "%%~A"=="--complet" set "A_MODE=COMPLET"
+  if /I "%%~A"=="--court" (
+    set "A_BUDGET="
+    set "A_MODE=COMPLET"
+  )
+  if /I "%%~A"=="--long" (
+    set "A_BUDGET=--rattrapage-tres-long"
+    set "A_MODE=COMPLET"
+  )
   if /I "%%~A"=="--help" goto :help
   if /I "%%~A"=="-h" goto :help
 )
+if /I "%A_MODE%"=="COMPLET" goto :complet
+
+rem ----------------------------------------------------------------------- VOIE RAPIDE DU LABO
+set "CV_ROOT=%~dp0"
+set "CV_PYTHON="
+set "CV_PY_ARGS="
+if exist "%CV_ROOT%tools\python\python.exe" set "CV_PYTHON=%CV_ROOT%tools\python\python.exe"
+if not defined CV_PYTHON if exist "%CV_ROOT%.venv\Scripts\python.exe" set "CV_PYTHON=%CV_ROOT%.venv\Scripts\python.exe"
+if not defined CV_PYTHON (
+  where py >nul 2>nul
+  if not errorlevel 1 (
+    set "CV_PYTHON=py"
+    set "CV_PY_ARGS=-3"
+  )
+)
+if not defined CV_PYTHON (
+  where python >nul 2>nul
+  if not errorlevel 1 set "CV_PYTHON=python"
+)
+if not defined CV_PYTHON (
+  echo [NO_GO] Python 3 introuvable. Rien n'a ete lance, rien n'a ete scelle.
+  set "RC=30"
+  goto :fin_rapide_sortie
+)
+set "PYTHONUNBUFFERED=1"
+rem Ce que le labo lit en premier : corpus Copy-Vault (fills_forward, position, book_l2), sorties du rattrapage
+rem (fills_backfill, vault_ledger, position_rattrapee), prix et portage (candle, candle_comptant, funding_history),
+rem photos des vaults et ordres des leaders (snapshot, leader_orders : magasins positions_vaults, ordres_leaders).
+set "LABO_D_ABORD=fills_forward,position,book_l2,fills_backfill,vault_ledger,position_rattrapee,candle,candle_comptant,funding_history,snapshot,leader_orders"
+set "RC_RATT=0"
+set "RC_LABO=0"
+set "RC_RESTE=0"
+set "RC_DERIVES=0"
+set "RC_CAT=0"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" START preflight "voie-rapide-du-labo" ""
+echo.
+echo === RATTRAPAGE - VOIE RAPIDE DU LABO - PAPER / LECTURE SEULE ===
+echo   Je rattrape tout ce que les sources peuvent rendre, puis je scelle d'abord ce que le labo lit.
+echo   Aucun ordre, aucune cle, aucune signature. Le reste attend le passage complet du Certificateur.
+echo.
+
+rem Jamais deux passages : un Certificateur (a la main ou celui de 6 h) ou un autre RATTRAPAGE qui tourne deja fait
+rem ce travail ; en lancer un second doublerait la memoire et le disque pour rien. Si ce controle ne peut pas repondre,
+rem on continue : les verrous du rattrapage, du scelleur et des magasins du labo empechent tout double ecrivain.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_a_jour_automatique.py" --root "%CV_ROOT%." --en-cours
+set "RC_X=!ERRORLEVEL!"
+if "!RC_X!"=="3" (
+  echo.
+  echo [DEJA EN COURS] Un passage tourne deja ^(ci-dessus^) : il rattrape et scelle ces memes donnees.
+  echo                 Rien n'a ete lance en double. Relance RATTRAPAGE.cmd quand il a fini.
+  call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" EXIT completion "deja-en-cours" "3"
+  set "RC=3"
+  goto :fin_rapide_sortie
+)
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Controle de depart : code !RC_X! - je continue, les verrous protegent.
+echo.
+rem La meme fenetre de suivi que le Certificateur (barre de scellement en direct), sous la meme garde CV_NO_OPEN.
+if /I not "%CV_NO_OPEN%"=="1" (
+  if exist "%CV_ROOT%SUIVI_COFFRE.cmd" start "" cmd /c ""%CV_ROOT%SUIVI_COFFRE.cmd" --suivre-le-passage"
+)
+
+echo === 1/9 : rubans de collecte - refaits d'un seul tenant s'ils sont trop morceles ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\garde_morcellement.py" --root "%CV_ROOT%." --reparer
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT morcellement "garde_morcellement.py" "!RC_X!"
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Garde du morcellement : code !RC_X! - on continue.
+echo.
+
+echo === 2/9 : je scelle TOUT DE SUITE ce que les collecteurs ont deja pour le labo ===
+echo   Le labo n'attend pas les heures de rattrapage reseau pour repartir sur ses donnees.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." --famille "!LABO_D_ABORD!"
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-deja-collecte "sceller_coffre_local.py" "!RC_X!"
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Premier scellement : code !RC_X! - je rattrape quand meme, puis je rescelle.
+echo.
+
+echo === 3/9 : rattrapage complet, jusqu'au bout - sources publiques, lecture seule ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --jusqu-au-bout --sans-scellement --appel-par-certificateur
+set "RC_RATT=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT rattrapage "rattrapage_complet.py" "!RC_RATT!"
+if "!RC_RATT!"=="130" (
+  echo [CTRL+C] Rattrapage arrete a ta demande. AUCUNE DONNEE PERDUE : l'etat est sauve apres chaque page ;
+  echo          le prochain lancement reprend ici. Je scelle maintenant ce qui est deja la.
+) else if "!RC_RATT!"=="3" (
+  echo [DEJA EN COURS] Un autre rattrapage tourne : rien n'a ete relance ici. Je scelle ce qui est deja la.
+  set "RC_RATT=0"
+) else if not "!RC_RATT!"=="0" (
+  echo [AVERTISSEMENT] Rattrapage incomplet, code !RC_RATT! - detail dans son bilan ci-dessus. Je scelle ce qui est la.
+)
+echo.
+
+echo === 4/9 : sources externes gratuites ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_donnees_externes.py" --racine "%CV_ROOT%." --sans-scellement --appel-par-certificateur
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT donnees-externes "coffre_donnees_externes.py" "!RC_X!"
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Sources externes : code !RC_X! - on continue.
+echo.
+
+echo === 5/9 : je scelle D'ABORD les familles que le labo lit - avec ce que le rattrapage a rendu ===
+echo   !LABO_D_ABORD!
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." --famille "!LABO_D_ABORD!"
+set "RC_LABO=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-labo "sceller_coffre_local.py" "!RC_LABO!"
+if not "!RC_LABO!"=="0" (
+  echo [ARRET] Scellement des familles du labo : code !RC_LABO! - je ne scelle pas le reste ici.
+  goto :catalogue_rapide
+)
+echo [OK] Scelleur termine sans erreur pour les familles du labo. Si une autre certification tournait deja,
+echo      il l'a ecrit juste au-dessus : c'est elle qui scelle ces donnees.
+echo.
+
+echo === 6/9 : je scelle le reste de la collecte - dossiers de collecte seulement, pas tout le projet ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%."
+set "RC_RESTE=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-reste "sceller_coffre_local.py" "!RC_RESTE!"
+if not "!RC_RESTE!"=="0" echo [ARRET] Scellement du reste de la collecte : code !RC_RESTE!.
+echo.
+
+echo === 7/9 : historique externe ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\cryptohftdata_compacteur.py" --root "%CV_ROOT%."
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT externes "cryptohftdata_compacteur.py" "!RC_X!"
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Historique externe : code !RC_X! - on continue.
+rem 13/12/2026 : ce que TELECHARGER_DONNEES.cmd a telecharge et verifie (runtime\history\telechargements) entre au
+rem coffre ici aussi : empreinte recalculee, lien dans le tiroir EXTERNE. Jamais pendant un passage du Certificateur :
+rem le controle de depart ci-dessus a deja rendu la main si un passage tournait.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_externe_telechargements.py" --racine "%CV_ROOT%."
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT telechargements-admis "coffre_externe_telechargements.py" "!RC_X!"
+if not "!RC_X!"=="0" echo [AVERTISSEMENT] Admission des telechargements : code !RC_X! - les refus sont nommes ci-dessus.
+echo.
+
+if not "!RC_RESTE!"=="0" goto :catalogue_rapide
+echo === 8/9 : magasins du labo - cotations, flux, contextes, evenements ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --jusqu-au-bout
+set "RC_DERIVES=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT derives "coffre_derives.py" "!RC_DERIVES!"
+if not "!RC_DERIVES!"=="0" echo [AVERTISSEMENT] Magasins du labo : code !RC_DERIVES!.
+echo.
+
+:catalogue_rapide
+echo === 9/9 : catalogue du labo - ce qui est au coffre, pour le labo ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
+set "RC_CAT=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT catalogue "catalogue_labo.py" "!RC_CAT!"
+if not "!RC_CAT!"=="0" echo [ERREUR] Catalogue du labo : code !RC_CAT!.
+echo.
+
+set "RC=0"
+if not "!RC_RATT!"=="0" set "RC=!RC_RATT!"
+if not "!RC_DERIVES!"=="0" set "RC=!RC_DERIVES!"
+if not "!RC_CAT!"=="0" set "RC=!RC_CAT!"
+if not "!RC_RESTE!"=="0" set "RC=!RC_RESTE!"
+if not "!RC_LABO!"=="0" set "RC=!RC_LABO!"
+if "!RC!"=="0" (
+  echo [OK] Termine : tout ce que les sources rendent est rattrape, et les donnees du labo sont scellees au coffre.
+) else (
+  echo [INCOMPLET] Code !RC! : le detail est dans les etapes ci-dessus. Ce qui a ete scelle reste valide ;
+  echo             relancer reprend la ou on s'est arrete.
+)
+echo   Reste pour le passage complet du Certificateur : quarantaine, preuves, recensement de tout le projet,
+echo   archives, archivage et compression. Rien n'y est perdu, c'est seulement remis a plus tard.
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" EXIT completion "voie-rapide-du-labo" "!RC!"
+
+:fin_rapide_sortie
+echo.
+echo Fermez cette fenetre, ou relancez pour continuer a creuser.
+if /I not "%CV_NO_PAUSE%"=="1" pause >nul
+endlocal & exit /b %RC%
+
+:complet
 echo.
 echo === RATTRAPAGE : fusionne dans le Certificateur (PAPER / LECTURE SEULE) ===
 echo   Ce lanceur complete les donnees PUIS les certifie et les scelle, dans le bon ordre.
@@ -74,9 +288,12 @@ if /I not "%CV_NO_PAUSE%"=="1" pause >nul
 endlocal & exit /b %RC%
 
 :help
-echo Usage : RATTRAPAGE.cmd [--plan] [--court] [--long]
-echo   Fusionne dans « Certificateur Coffre Fort.cmd » : complete les donnees PUIS certifie.
-echo   (defaut)  6 h de rattrapage, puis certification
+echo Usage : RATTRAPAGE.cmd [--complet] [--plan] [--court] [--long]
+echo   (defaut)  13/12/2026 : VOIE RAPIDE DU LABO - rattrapage complet, puis scellement des familles du labo
+echo             d'abord, puis du reste de la collecte, magasins et catalogue du labo. Quarantaine, preuves,
+echo             recensement, archivage et compression : au passage complet du Certificateur.
+echo   Les options ci-dessous renvoient au Certificateur Coffre Fort.cmd entier, comme avant :
+echo   --complet 6 h de rattrapage, puis certification du projet entier - l'ancien defaut
 echo   --plan    affiche ce qui manque et ce que ca couterait, puis s'arrete (0 requete, rien de scelle)
 echo   --court   40 min de rattrapage (le budget par defaut du Certificateur), puis certification
 echo   --long    12 h de rattrapage, puis certification

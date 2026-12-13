@@ -638,6 +638,7 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
     jetons: list[int] = []
     appels: list[dict[str, Any]] = []      # 9/12/2026 : durée, fin et panne de chaque appel (la note du passage les garde)
     modele = "essai"
+    processeur = False                     # 12/12/2026 : carte graphique pleine -> l'IA sur le processeur
 
     def poser(messages: list[dict[str, str]], *, graine: int, temperature: float) -> dict[str, Any] | None:
         if demander is not None:
@@ -646,7 +647,8 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
 
         rapport: dict[str, Any] = {}
         r = ia.demander(messages, schema, modele=modele, temperature=temperature, reflexion=True,
-                        contexte=ia.contexte_pour(modele), graine=graine, rapport=rapport, delai_s=900.0)
+                        contexte=ia.contexte_pour(modele), graine=graine, rapport=rapport, delai_s=900.0,
+                        **({"sur_processeur": True} if processeur else {}))
         if isinstance(rapport.get("jetons_consigne"), int):
             jetons.append(rapport["jetons_consigne"])
         appels.append({**rapport, "rendu": r is not None})
@@ -674,7 +676,7 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
         avis = [_numeros(r, n) for r in reponses]
         valides = [a for a, _ in avis if a]
         if not valides:
-            return [], f"IA consultée ({modele}) : réponses inutilisables{resume_des_appels()}"
+            return [], f"IA consultée ({modele}{' sur le processeur' if processeur else ''}) : réponses inutilisables{resume_des_appels()}"
         raisons: dict[int, str] = {}
         for _a, rs in avis:
             for k, txt in rs.items():
@@ -694,20 +696,22 @@ def propositions_de_l_ia(mesures: Sequence[Mapping[str, Any]], combien: int,
         propositions = [{**candidats[k - 1]["hypothese"].en_dict(), "pourquoi": raisons_relues.get(k) or raisons.get(k, "")}
                         for k in finales]
         taille = f", consigne {max(jetons)} jetons" if jetons else ""
-        return propositions, (f"IA consultée ({modele}, {VERSION_IA}) : {len(finales)} choix sur {n} candidates — "
+        return propositions, (f"IA consultée ({modele}{' sur le processeur' if processeur else ''}, {VERSION_IA}) : "
+                              f"{len(finales)} choix sur {n} candidates — "
                               f"{AVIS} avis, vote, {relecture}{taille}{resume_des_appels()}")
 
     if demander is not None:
         return executer()
     import labo_ia_locale as ia
 
-    place, raison = ia.place_suffisante()
-    if not place:
+    lieu, raison = ia.ou_tourner()
+    if lieu is None:
         return [], f"IA non consultée : {raison}"
-    with ia.serveur_a_la_demande() as pret:
+    processeur = lieu == "processeur"
+    with ia.serveur_a_la_demande(**({"sur_processeur": True} if processeur else {})) as pret:
         if not pret:
             return [], "IA non consultée : serveur local injoignable"
-        modele = ia.meilleur_modele()
+        modele = ia.modele_pour(lieu)
         return executer()
 
 

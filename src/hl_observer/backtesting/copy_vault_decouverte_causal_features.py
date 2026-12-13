@@ -370,12 +370,14 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
     # une seule position par (leader, coin, sens) : une decision prise pendant qu'une copie est tenue est ignoree
     groupe = pd.factorize(pd.MultiIndex.from_frame(out[["unit", "coin", "signe"]]))[0]
     for h in config.horizons_h:
-        net = out[f"net_suivre_{h}h"].to_numpy(dtype=float)
-        mesurable = np.isfinite(net)
+        # L'occupation dépend de l'entrée réellement admise, pas de la disponibilité future
+        # du prix de sortie, du funding ou du PnL. Une sortie inconnue reste donc bloquante
+        # jusqu'à l'horizon; une entrée sans prix ne réserve aucune place.
+        entree_admise = np.isfinite(p0) & (p0 > 0.0) & (entree >= 0)
         garde = np.zeros(len(out), dtype=bool)
-        idx = np.flatnonzero(mesurable)
+        idx = np.flatnonzero(entree_admise)
         garde[idx] = _sans_chevauchement(entree[idx], groupe[idx], h * HEURE_MS)
-        retire = mesurable & ~garde
+        retire = entree_admise & ~garde
         rejets[f"chevauchement_{h}h"] = int(retire.sum())
         for d in DIRECTIONS:
             col = out[f"net_{d}_{h}h"].to_numpy(dtype=float).copy()

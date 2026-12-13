@@ -12,11 +12,13 @@ normalizes market events.
 """
 from __future__ import annotations
 
+import bisect
 import gzip
 import hashlib
 import json
 import os
 import time
+import zlib
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -192,6 +194,37 @@ class TickEnvelope:
         }
 
 
+#: Suffixe du manifeste d'un morceau : ``<morceau>.manifest.json``.
+SUFFIXE_MANIFESTE_DE_MORCEAU = ".manifest.json"
+
+
+def _emballer_noms(shards: list[str], manifests: list[str]) -> tuple[bytes, bytes | None]:
+    """11/12/2026 22:56 — listes de morceaux gardées compactes en mémoire.
+
+    Mesuré : ~235 octets par morceau sous forme de listes Python, soit +780 Mo pour le collecteur des places
+    natives (~1 000 partitions de ~10 000 morceaux). Les noms sont joints par NUL (interdit dans tout nom de
+    fichier) puis compressés (~27 octets par morceau) ; la liste des manifestes n'est gardée à part que si elle
+    n'est pas exactement « morceau + suffixe ». Le déballage rend des listes identiques.
+    """
+    paquet = zlib.compress("\x00".join(shards).encode("utf-8"), 1)
+    deduits = [nom + SUFFIXE_MANIFESTE_DE_MORCEAU for nom in shards]
+    if manifests == deduits:
+        return paquet, None
+    return paquet, zlib.compress("\x00".join(manifests).encode("utf-8"), 1)
+
+
+def _deballer_liste(paquet: bytes) -> list[str]:
+    texte = zlib.decompress(paquet).decode("utf-8")
+    return texte.split("\x00") if texte else []
+
+
+def _deballer_noms(paquet_shards: bytes, paquet_manifests: bytes | None) -> tuple[list[str], list[str]]:
+    shards = _deballer_liste(paquet_shards)
+    if paquet_manifests is None:
+        return shards, [nom + SUFFIXE_MANIFESTE_DE_MORCEAU for nom in shards]
+    return shards, _deballer_liste(paquet_manifests)
+
+
 class TickDatasetWriter:
     """Durable JSONL writer with immutable gzip shard rotation."""
 
@@ -213,6 +246,7 @@ class TickDatasetWriter:
         self.flush_every = max(1, int(flush_every))
         self.manifest_interval_s = max(0.0, float(manifest_interval_s))
         self._last_manifest_write_ns = 0
+        self._cache_morceaux: tuple[int, bytes, bytes | None] | None = None
         self.current_path = self.directory / f"{self.stream_name}.current.jsonl"
         self.manifest_path = self.directory / f"{self.stream_name}.manifest.json"
         self.records_written = 0
@@ -222,6 +256,11 @@ class TickDatasetWriter:
         self._records_since_manifest = 0
         self._first_received_ts_ms: int | None = None
         self._last_received_ts_ms: int | None = None
+        # 12/12/2026 : pendant un lot, le writer partitionne force ses partitions EN PARALLELE a la fin du lot
+        # (300 partitions : 1,1 a 2,6 s en serie contre 0,4 a 0,5 s a 8). Hors lot : forcage immediat, comme avant.
+        self._fsync_differe = False
+        self._fsync_en_attente = False
+        self._index_du = False
         self._reprendre_le_fichier_en_cours()
 
     def _reprendre_le_fichier_en_cours(self) -> None:
@@ -309,7 +348,10 @@ class TickDatasetWriter:
         with self.current_path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(encoded)
             handle.flush()
-            os.fsync(handle.fileno())
+            if self._fsync_differe:
+                self._fsync_en_attente = True
+            else:
+                os.fsync(handle.fileno())
         count = len(batch)
         self.records_written += count
         self._current_records += count
@@ -332,13 +374,40 @@ class TickDatasetWriter:
                 )
                 or interval_due
             ):
-                self._write_manifest()
-                self._records_since_manifest = 0
+                if self._fsync_differe:
+                    self._index_du = True       # ecrit a la fin du lot, APRES le forcage des donnees
+                else:
+                    self._write_manifest()
+                    self._records_since_manifest = 0
         return records if records is not None else count
 
+    def _sync_en_attente(self) -> None:
+        """Force sur le disque ce qui a ete ecrit sans forcage. FlushFileBuffers (Windows) comme fsync (POSIX)
+        vident tout le cache du FICHIER, quel que soit le descripteur qui l'a ecrit."""
+        if not self._fsync_en_attente:
+            return
+        with self.current_path.open("r+b") as handle:
+            os.fsync(handle.fileno())
+        self._fsync_en_attente = False
+
+    def _ecrire_l_index_s_il_est_du(self) -> None:
+        if self._index_du:
+            self._write_manifest()
+            self._records_since_manifest = 0
+
     def rotate(self) -> Path | None:
+        self._sync_en_attente()                 # jamais de morceau immuable tire de donnees non forcees
         if not self.current_path.exists() or self.current_path.stat().st_size == 0:
             return None
+        connus_avant = self._morceaux_si_inchanges()
+        if connus_avant is None:
+            # 11/12/2026 22:27 — une partition calme n'atteint jamais flush_every entre deux fermetures : sa liste,
+            # relue juste après sa propre fermeture (dossier « pas au repos »), n'était jamais gardée et chaque
+            # fermeture relisait tout le dossier (lots natifs bloqués 37 à 51 s toutes les 5 min). On lit le
+            # dossier AVANT d'y poser les fichiers : il est au repos depuis la fermeture précédente.
+            relues = self._morceaux_immuables()
+            cache = self._cache_morceaux
+            connus_avant = relues if cache is not None and self._heure_du_dossier_ns() == cache[0] else None
         timestamp_ns = time.time_ns()
         first = self._first_received_ts_ms or 0
         last = self._last_received_ts_ms or first
@@ -370,11 +439,12 @@ class TickDatasetWriter:
         remplacer_avec_reprises(temporary_sidecar, sidecar)
 
         self.current_path.write_text("", encoding="utf-8")
+        listes = self._suivre_la_rotation(connus_avant, final_path.name, sidecar.name)
         self.shards_written += 1
         self._current_records = 0
         self._first_received_ts_ms = None
         self._last_received_ts_ms = None
-        self._write_manifest()
+        self._write_manifest(listes)
         self._records_since_manifest = 0
         return final_path
 
@@ -414,24 +484,114 @@ class TickDatasetWriter:
             "real_execution": False,
         }
 
-    def _write_manifest(self) -> None:
+    #: Un dossier n'est cru « au repos » que s'il a été relu au moins 2 s après sa dernière modification :
+    #: toute modification postérieure porte alors une heure différente de celle gardée en mémoire.
+    MARGE_REPOS_DOSSIER_NS = 2_000_000_000
+
+    def _morceaux_immuables(self) -> tuple[list[str], list[str]]:
+        """11/12/2026 — les listes du manifeste, relues seulement si le dossier des morceaux a changé.
+
+        Mesuré : un dossier de 17 132 fichiers coûte ~140 ms à relire, et chaque manifeste le relisait deux
+        fois ; avec 249 partitions BBO réécrites toutes les 5 s, l'écrivain ne suivait plus et la file jetait
+        72 % des ticks BBO (97 % pour les places natives). Le résultat est identique à la relecture complète :
+        l'heure de modification du dossier change dès qu'un morceau y est posé, renommé ou retiré, par ce
+        processus ou par un autre ; une relecture trop proche de cette heure n'est pas gardée.
+        """
+        try:
+            modifie_ns = self.shards_directory.stat().st_mtime_ns
+        except OSError:
+            modifie_ns = None
+        cache = self._cache_morceaux
+        if cache is not None and modifie_ns is not None and cache[0] == modifie_ns:
+            return _deballer_noms(cache[1], cache[2])
+        relu_ns = time.time_ns()
+        shards, manifests = self._lire_les_morceaux()
+        au_repos = modifie_ns is not None and relu_ns - modifie_ns >= self.MARGE_REPOS_DOSSIER_NS
+        self._cache_morceaux = (modifie_ns, *_emballer_noms(shards, manifests)) if au_repos else None
+        return shards, manifests
+
+    def _lire_les_morceaux(self) -> tuple[list[str], list[str]]:
+        """12/12/2026 - UNE lecture du dossier au lieu de deux ``glob`` (memes listes, meme ordre, meme casse).
+
+        Mesure du 12/12 13:20 : au redemarrage du natif, chaque reecriture d'index relisait deux fois son dossier
+        de morceaux (~18 000 fichiers, 1 011 partitions) ; l'ecrivain bloque, 1,17 M de ticks jetes en 9 min.
+        Equivalence verrouillee par tests/test_tick_dataset_fsync_groupe.py contre l'ancienne relecture.
+        """
+        casse = os.path.normcase                       # glob est insensible a la casse sous Windows seulement
+        prefixe = casse(f"{self.stream_name}.")
+        fin_morceau, fin_manifeste = casse(".jsonl.gz"), casse(".jsonl.gz.manifest.json")
+        shards: list[str] = []
+        manifests: list[str] = []
+        try:
+            with os.scandir(self.shards_directory) as entrees:
+                for entree in entrees:
+                    nom = casse(entree.name)
+                    if not nom.startswith(prefixe):
+                        continue
+                    reste = nom[len(prefixe):]             # « ticks.*.jsonl.gz » : le debut et la fin ne se chevauchent pas
+                    if reste.endswith(fin_morceau):
+                        shards.append(entree.name)
+                    elif reste.endswith(fin_manifeste):
+                        manifests.append(entree.name)
+        except OSError:
+            return [], []                              # comme glob : un dossier illisible ne donne rien
+        shards.sort(key=casse)
+        manifests.sort(key=casse)
+        return shards, manifests
+
+    def _morceaux_si_inchanges(self) -> tuple[list[str], list[str]] | None:
+        """Les listes gardées en mémoire si le dossier n'a pas bougé depuis, sinon None."""
+        cache = self._cache_morceaux
+        if cache is None:
+            return None
+        if self._heure_du_dossier_ns() != cache[0]:
+            return None
+        return _deballer_noms(cache[1], cache[2])
+
+    def _heure_du_dossier_ns(self) -> int | None:
+        try:
+            return self.shards_directory.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _suivre_la_rotation(
+        self,
+        connus_avant: tuple[list[str], list[str]] | None,
+        shard: str,
+        sidecar: str,
+    ) -> tuple[list[str], list[str]] | None:
+        """11/12/2026 — après une fermeture, les listes connues reçoivent les deux noms posés.
+
+        Mesuré en direct : un lot de 3 532 ticks des places natives bloqué 126 s, parce qu'à chaque
+        changement de connexion chaque partition fermait son morceau puis relisait tout son dossier, souvent
+        hors cache (~0,5 s pour 15 000 fichiers). Seul cet écrivain pose des fichiers dans son dossier ; si
+        le dossier avait changé avant la fermeture (liste inconnue), la relecture complète reprend.
+        Les noms sont classés exactement comme ``sorted()`` classe les chemins du dossier.
+        """
+        if connus_avant is None:
+            self._cache_morceaux = None
+            return None
+        modifie_ns = self._heure_du_dossier_ns()
+        if modifie_ns is None:
+            self._cache_morceaux = None
+            return None
+        shards, manifests = list(connus_avant[0]), list(connus_avant[1])
+        for liste, nom in ((shards, shard), (manifests, sidecar)):
+            cle = self.shards_directory / nom
+            position = bisect.bisect_left(liste, cle, key=lambda autre: self.shards_directory / autre)
+            if position == len(liste) or liste[position] != nom:
+                liste.insert(position, nom)
+        self._cache_morceaux = (modifie_ns, *_emballer_noms(shards, manifests))
+        return shards, manifests
+
+    def _write_manifest(self, listes: tuple[list[str], list[str]] | None = None) -> None:
+        self._sync_en_attente()                 # l'index ne compte jamais plus que les donnees forcees
+        shards, manifests = listes if listes is not None else self._morceaux_immuables()
         payload = {
             **self.stats(),
             "updated_at_ms": int(time.time() * 1000),
-            "immutable_shards": [
-                path.name
-                for path in sorted(
-                    self.shards_directory.glob(f"{self.stream_name}.*.jsonl.gz")
-                )
-            ],
-            "immutable_shard_manifests": [
-                path.name
-                for path in sorted(
-                    self.shards_directory.glob(
-                        f"{self.stream_name}.*.jsonl.gz.manifest.json"
-                    )
-                )
-            ],
+            "immutable_shards": shards,
+            "immutable_shard_manifests": manifests,
         }
         temporary = self.manifest_path.with_suffix(self.manifest_path.suffix + ".tmp")
         temporary.write_text(
@@ -440,6 +600,7 @@ class TickDatasetWriter:
         )
         remplacer_avec_reprises(temporary, self.manifest_path)
         self._last_manifest_write_ns = time.monotonic_ns()
+        self._index_du = False
 
 
 __all__ = ["SCHEMA_VERSION", "TickDatasetWriter", "TickEnvelope"]

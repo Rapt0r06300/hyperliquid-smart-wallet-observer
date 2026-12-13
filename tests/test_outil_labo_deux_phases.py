@@ -389,9 +389,11 @@ def test_avec_le_cerveau_le_lot_est_compose_avant_et_conclu_apres(monkeypatch, t
         ordre.append("conclure")
         return {"lot": 1}
 
-    def faux_moteur(workspace, corpus_, *, max_trials, continu=False, journal_des_essais=None, indices_choisis=None):
+    def faux_moteur(workspace, corpus_, *, max_trials, continu=False, journal_des_essais=None, indices_choisis=None,
+                    borne_du_plan=None):   # 12/12/2026 : le lot du cerveau borne désormais le plan
         ordre.append("moteur")
         vus["indices"] = indices_choisis
+        vus["borne"] = borne_du_plan
         return {"status": "MORE_DATA", "reason": "ESSAI", "candidates_tested": 2}
 
     _faux_cerveau(monkeypatch, preparer=preparer, conclure=conclure)
@@ -400,25 +402,42 @@ def test_avec_le_cerveau_le_lot_est_compose_avant_et_conclu_apres(monkeypatch, t
                        "--cerveau"]) == 0
     assert ordre == ["preparer", "moteur", "conclure"]
     assert vus["indices"] == [5, 7] and vus["preparer"] == (tmp_path.resolve(), espace.resolve(), 64)
+    assert vus["borne"] == 7, "le plan du cerveau s'arrête à son plus grand indice choisi"
     ordre.clear()
     assert outil.main([str(tmp_path), "--phase", "2", "--sortie", str(corpus), "--espace", str(espace)]) == 0
     capsys.readouterr()
     assert ordre == ["moteur"] and vus["indices"] is None, "sans --cerveau : le lot d'avant, par la suite du moteur"
 
 
-def test_une_panne_du_cerveau_ne_bloque_jamais_un_lot(monkeypatch, tmp_path: Path, capsys) -> None:
-    """Le cerveau est un service rendu au moteur. S'il tombe (registre illisible, IA en panne, bogue), le lot se fait
-    quand meme, par la suite du moteur, et la panne est DITE."""
+def test_un_etat_du_cerveau_invalide_refuse_le_lot_non_attribue(monkeypatch, tmp_path: Path, capsys) -> None:
+    """Un état scientifique corrompu ne doit pas démarrer une campagne non attribuée."""
     def casse(*_a, **_k):
         raise RuntimeError("registre illisible")
 
     _faux_cerveau(monkeypatch, preparer=casse, conclure=casse)
-    assert outil.lot_du_cerveau(tmp_path, tmp_path, 64) == {}
-    outil.conclusion_du_cerveau(tmp_path, tmp_path)
+    with pytest.raises(outil.LotCerveauIncomplet):
+        outil.lot_du_cerveau(tmp_path, tmp_path, 64)
+    with pytest.raises(outil.LotCerveauIncomplet):
+        outil.conclusion_du_cerveau(tmp_path, tmp_path)
     sortie = capsys.readouterr().out
-    assert sortie.count("[cerveau]") == 2 and "registre illisible" in sortie and "suite du moteur" in sortie
+    assert sortie.count("[REFUS]") == 2 and "registre illisible" in sortie
     _faux_cerveau(monkeypatch, preparer=lambda *a, **k: None, conclure=lambda *a, **k: None)
-    assert outil.lot_du_cerveau(tmp_path, tmp_path, 64) == {}, "aucun lot compose : le moteur suit sa suite"
+    with pytest.raises(outil.LotCerveauIncomplet, match="plan attribuable"):
+        outil.lot_du_cerveau(tmp_path, tmp_path, 64)
+
+
+def test_un_echec_de_conclusion_persiste_le_resultat_et_refuse_le_succes(monkeypatch, tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    espace = tmp_path / "runtime" / "rejeu"
+    resultats = tmp_path / "runtime" / "resultats.jsonl"
+    _faux_cerveau(monkeypatch, preparer=lambda *a, **k: {"choix": [{"indice": 4, "source": "statistique"}]},
+                  conclure=lambda *a, **k: (_ for _ in ()).throw(OSError("registre indisponible")))
+    monkeypatch.setattr(outil, "phase_2", lambda *a, **k: {"status": "MORE_DATA", "candidates_tested": 1})
+    code = outil.main([str(tmp_path), "--phase", "2", "--sortie", str(corpus), "--espace", str(espace),
+                       "--max-trials", "64", "--cerveau", "--resultats", str(resultats)])
+    assert code == 2
+    lignes = resultats.read_text(encoding="utf-8").splitlines()
+    assert len(lignes) == 1 and json.loads(lignes[0])["resultat"]["candidates_tested"] == 1
 
 
 # ------------------------------------------------------------------ signaux seuls (4/12/2026, n° 308)
@@ -579,3 +598,15 @@ def test_fusion_distinguant_doublon_identique_et_conflit(tmp_path, conflit):
     else:
         ordres, _, audit = deux_phases.charger_tranches_preparees(tmp_path)
         assert len(ordres) == audit["metaordres_doublons_ecartes"] == 1
+
+
+def test_phase_2_remet_au_moteur_la_borne_exacte_du_plan_ia(tmp_path, monkeypatch):
+    from hl_observer.backtesting import copy_vault_local_lab as moteur
+    recu = {}
+    def simule(_espace, **options):
+        recu.update(options)
+        return {"status": "MORE_DATA"}
+    monkeypatch.setattr(moteur, "run_local_campaign", simule)
+    outil.phase_2(tmp_path, tmp_path, max_trials=2, indices_choisis=[15, 23], borne_du_plan=23)
+    assert recu["last_sequence_index"] == 23
+    assert recu["max_trials"] == 2

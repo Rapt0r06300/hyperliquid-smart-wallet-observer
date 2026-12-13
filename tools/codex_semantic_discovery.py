@@ -173,7 +173,9 @@ def main() -> int:
         **family_status,
         "shortlist": ranked,
     }
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    # Keep stdout portable on Windows consoles using legacy code pages. The
+    # persisted JSON artifact remains Unicode through _atomic_json.
+    encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     status_path = _output_path(args.status_out)
     if args.out is not None:
         output = _output_path(args.out)

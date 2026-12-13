@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from hl_observer.backtesting.copy_vault_vnext_train import (
+    _execution_evidence_complete,
     _identity_vote,
     _reconciled,
     _train_rows,
@@ -340,6 +341,37 @@ def test_copy_vnext_refuses_capacity_below_notional() -> None:
     )
 
     assert result["train_rows_seen"] == 0
+
+
+def test_copy_vnext_accepts_proven_cumulative_l2_depth_above_top_level() -> None:
+    row = _row(ts=1_900_100_100_000, vault="0xl2-depth")
+    row.update({
+        "entry_capacity_usd": 20.0,
+        "exit_capacity_usd": 20.0,
+        "exact_l2_vwap_observed": True,
+        "entry_executable_quote_depth_usd": 120.0,
+        "entry_executable_quote_depth_exact_decimal": "120.0",
+        "exit_executable_base_depth": 1.2,
+        "exit_executable_base_depth_exact_decimal": "1.2",
+    })
+
+    assert _execution_evidence_complete(row) is True
+
+
+def test_copy_vnext_rejects_cumulative_l2_exit_depth_below_position_quantity() -> None:
+    row = _row(ts=1_900_100_200_000, vault="0xl2-short-exit")
+    row.update({
+        "entry_capacity_usd": 20.0,
+        "exit_capacity_usd": 20.0,
+        "exact_l2_vwap_observed": True,
+        "entry_executable_quote_depth_usd": 120.0,
+        "entry_executable_quote_depth_exact_decimal": "120.0",
+        "exit_executable_base_depth": 0.99,
+        "exit_executable_base_depth_exact_decimal": "0.99",
+        "quantity": 1.0,
+    })
+
+    assert _execution_evidence_complete(row) is False
 
 
 def test_copy_vnext_does_not_count_same_public_entity_as_independent_wallets() -> None:

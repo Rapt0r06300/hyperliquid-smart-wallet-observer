@@ -113,7 +113,14 @@ def heures_a_chercher(carte: dict[str, Any], *, now_ms: int, symboles: dict[str,
                 symbole = symboles.get(coin.lower()) if isinstance(coin, str) else None
                 if symbole is not None:
                     ajouter(intervalles, (symbole,), unite_s=60)
-    return sorted(voulues, key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    ordre = sorted(voulues, key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    # 13/12/2026 (Florent : « rattrape absolument toutes les données qu'on a besoin pour le labo […] ultra rapidement »)
+    # : les coins que les vaults suivis détiennent (famille position) d'abord, puis les autres ; tri stable, donc les
+    # plus récentes d'abord dans chaque groupe. Même total, même contenu : seul l'ordre des 2 h par passage change.
+    position = carte.get("familles", {}).get("position") or {}
+    du_labo = {symboles[c.lower()] for c in position.get("coins_noms", []) or []
+               if isinstance(c, str) and c.lower() in symboles}
+    return sorted(ordre, key=lambda x: x[2] not in du_labo) if du_labo else ordre
 
 
 def heures_du_pilote_utc(jour: str, marches: tuple[str, ...], *, now_ms: int,
@@ -139,7 +146,10 @@ def heures_du_pilote_utc(jour: str, marches: tuple[str, ...], *, now_ms: int,
 
 
 def chemin(root: Path, jour: str, heure: str, symbole: str) -> Path:
-    return Path(root) / DOSSIER / MARCHE / TYPE / jour / heure / f"{symbole}_{TYPE}.parquet"
+    # 13/12/2026 : « : » (contrats HIP-3 « XYZ:TSLA ») est interdit dans un nom de fichier Windows. Les 5 249 heures
+    # « XYZ:… » étaient téléchargées puis perdues (WinError 87). Seul le nom LOCAL change (« %3A », jamais dans un
+    # symbole valide) ; le site est toujours interrogé sous son propre nom.
+    return Path(root) / DOSSIER / MARCHE / TYPE / jour / heure / f"{symbole.replace(':', '%3A')}_{TYPE}.parquet"
 
 
 def charger_etat(root: Path) -> dict[str, Any]:

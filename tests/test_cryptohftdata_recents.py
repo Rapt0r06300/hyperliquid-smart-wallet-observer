@@ -1,0 +1,241 @@
+"""CryptoHFTData sans clé : jours qui manquent au labo (carnets, trades, prix de marque, intérêt ouvert)."""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+RACINE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(RACINE / "src"), str(RACINE / "tools")]
+
+import coffre_externe_telechargements as CE  # noqa: E402
+import cryptohftdata_compacteur as COMP  # noqa: E402
+import cryptohftdata_recents as CR  # noqa: E402
+import telecharger_donnees as TD  # noqa: E402
+from cryptohftdata_reseau import ErreurFichier  # noqa: E402
+
+CATALOGUE = {"orderbook": ["BTC", "XYZ:NVDA", "KPEPE", "ETH"], "trades": ["BTC", "XYZ:NVDA", "KPEPE", "ETH"],
+             "mark_price": ["BTC", "XYZ:NVDA", "KPEPE", "ETH"], "open_interest": ["BTC", "XYZ:NVDA", "KPEPE", "ETH"]}
+MIDI = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.timezone.utc)
+
+
+def _racine(tmp_path: Path, coins=("BTC", "xyz:NVDA", "kPEPE", "@107")) -> Path:
+    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "config" / "copy_vault_coins.json").write_text(json.dumps({"coins": list(coins)}), encoding="utf-8")
+    return tmp_path
+
+
+def _lecteur(appels: list[str], *, contenu=b"PAR1-donnees", absent=lambda cle: False, erreur=lambda cle: False):
+    def lire(cle: str):
+        appels.append(cle)
+        if erreur(cle):
+            raise ErreurFichier(f"{cle} : HTTP 500")
+        return None if absent(cle) else contenu + cle.encode()
+    return lire
+
+
+def _tout_couvert(*jours: str) -> dict[str, set[str]]:
+    return {b: set(jours) for b in ("carnets_l2", "trades_marche", "contexte_actif")}
+
+
+def test_plan_jours_recents_d_abord_seulement_les_trous_et_tout_apres_l_arret_de_la_collecte(tmp_path):
+    root = _racine(tmp_path)
+    couverts = {"carnets_l2": {"2026-12-11", "2026-12-12"}, "trades_marche": {"2026-12-10", "2026-12-11", "2026-12-12"},
+                "contexte_actif": {"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"}}
+    plan = CR.plan(root, debut="2026-12-09", maintenant=dt.datetime(2026, 12, 14, 3, 0, tzinfo=dt.timezone.utc),
+                   couverts=couverts, types=CATALOGUE)
+    # le 13/12 (collecte arrêtée en cours de journée) est TOUJOURS demandé ; ensuite les seuls trous, récents d'abord
+    assert plan == [("2026-12-13", "orderbook"), ("2026-12-13", "trades"), ("2026-12-13", "mark_price"),
+                    ("2026-12-13", "open_interest"), ("2026-12-10", "orderbook"), ("2026-12-09", "orderbook"),
+                    ("2026-12-09", "trades")]
+
+
+def test_un_jour_n_est_demande_que_publie_en_entier(tmp_path):
+    root = _racine(tmp_path)
+    tot = CR.plan(root, debut="2026-12-12", maintenant=dt.datetime(2026, 12, 14, 1, 0, tzinfo=dt.timezone.utc),
+                  couverts=_tout_couvert(), types={"orderbook": ["BTC"]})
+    assert tot == [("2026-12-12", "orderbook")]               # le 13/12 n'est pas fini d'être publié à 01:00
+    tard = CR.plan(root, debut="2026-12-12", maintenant=dt.datetime(2026, 12, 14, 2, 30, tzinfo=dt.timezone.utc),
+                   couverts=_tout_couvert(), types={"orderbook": ["BTC"]})
+    assert tard[0] == ("2026-12-13", "orderbook")
+
+
+def test_coins_du_labo_ramenes_au_nom_du_catalogue(tmp_path):
+    root = _racine(tmp_path)
+    coins, hors = CR.symboles(root, "2026-12-12", CATALOGUE["orderbook"])
+    assert coins == ["BTC", "KPEPE", "XYZ:NVDA"]               # casse du catalogue ; spot « @107 » écarté
+    assert hors == ["@107"]
+
+
+def test_jour_ecrit_en_zip_verifie_et_inscrit_valide(tmp_path):
+    root = _racine(tmp_path)
+    appels: list[str] = []
+    r = CR.executer(root, lire=_lecteur(appels, absent=lambda c: "/03/" in c), catalogue={"orderbook": CATALOGUE["orderbook"]},
+                    couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r["jours_ecrits"] == 1 and r["a_reparer"] == 0
+    assert len(appels) == 3 * 24
+    rel = "hyperliquid_futures/orderbook/2026-12-12.zip"
+    m = TD.manifeste(root, CR.SOURCE)["fichiers"][rel]
+    assert m["statut"] == "EXTERNAL_VALIDATED" and m["jour"] == "2026-12-12" and m["symboles"] == 3
+    assert m["fichiers_horaires"] == 3 * 23 and m["heures_absentes"] == 3
+    with zipfile.ZipFile(root / TD.DOSSIER / CR.SOURCE / rel) as z:
+        assert json.loads(z.read("MANIFESTE.json"))["jour"] == "2026-12-12"
+    assert m["sha256"] == TD.sha256_fichier(root / TD.DOSSIER / CR.SOURCE / rel)
+    r2 = CR.executer(root, lire=_lecteur(appels), catalogue={"orderbook": CATALOGUE["orderbook"]},
+                     couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r2["deja_faits"] == 1 and len(appels) == 3 * 24      # rien de redemandé
+
+
+def test_heures_en_erreur_non_inscrites_puis_seules_elles_sont_redemandees(tmp_path):
+    root = _racine(tmp_path)
+    appels: list[str] = []
+    cat = {"orderbook": ["BTC"]}
+    r = CR.executer(root, lire=_lecteur(appels, erreur=lambda c: "/05/" in c), catalogue=cat,
+                    couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r["a_reparer"] == 1 and r["jours_ecrits"] == 0
+    assert "hyperliquid_futures/orderbook/2026-12-12.zip" not in TD.manifeste(root, CR.SOURCE)["fichiers"]
+    appels.clear()
+    r2 = CR.executer(root, lire=_lecteur(appels), catalogue=cat, couverts=_tout_couvert(),
+                     debut="2026-12-12", maintenant=MIDI)
+    assert r2["jours_ecrits"] == 1 and appels == ["hyperliquid_futures/2026-12-12/05/BTC_orderbook.parquet"]
+
+
+def test_jour_vide_mis_de_cote_et_redemande(tmp_path):
+    root = _racine(tmp_path)
+    appels: list[str] = []
+    cat = {"orderbook": ["BTC"]}
+    r = CR.executer(root, lire=_lecteur(appels, absent=lambda c: True), catalogue=cat,
+                    couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r["vides"] == 1 and r["jours_ecrits"] == 0
+    dossier = root / TD.DOSSIER / CR.SOURCE / "hyperliquid_futures" / "orderbook"
+    assert not (dossier / "2026-12-12.zip").exists() and len(list(dossier.glob("2026-12-12.vide.*.zip"))) == 1
+    appels.clear()
+    r2 = CR.executer(root, lire=_lecteur(appels), catalogue=cat, couverts=_tout_couvert(),
+                     debut="2026-12-12", maintenant=MIDI)
+    assert r2["jours_ecrits"] == 1 and len(appels) == 24
+
+
+def test_contenu_qui_n_est_pas_un_fichier_de_donnees_rejete(tmp_path):
+    root = _racine(tmp_path)
+    r = CR.executer(root, lire=_lecteur([], contenu=b"<html>erreur"), catalogue={"orderbook": ["BTC"]},
+                    couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r["rejetes"] == 1
+    man = TD.manifeste(root, CR.SOURCE)["fichiers"]
+    rej = {k: v for k, v in man.items() if k.startswith("hyperliquid_futures/orderbook/2026-12-12.rejete.")}
+    assert len(rej) == 1 and all(v["statut"] == "EXTERNAL_REJECTED" and v["motifs"] for v in rej.values())
+    # mis de côté : le lancement suivant repart de zéro (jamais de page d'erreur reprise comme donnée)
+    assert not (root / TD.DOSSIER / CR.SOURCE / "hyperliquid_futures/orderbook/2026-12-12.zip").exists()
+
+
+def test_budget_de_temps_arrete_proprement_entre_deux_jours(tmp_path):
+    root = _racine(tmp_path)
+    temps = iter([0.0, 10.0, 99_999.0, 99_999.0, 99_999.0])
+    r = CR.executer(root, lire=_lecteur([]), catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-11", maintenant=MIDI, budget_s=60.0, horloge=lambda: next(temps))
+    assert r["jours_ecrits"] == 1 and "budget" in r["arret"]
+
+
+def test_rythme_public_une_demande_par_pause(tmp_path):
+    instants: list[float] = []
+    horloge = [0.0]
+
+    def dormir(s: float) -> None:
+        horloge[0] += s
+
+    lire = CR.au_rythme(lambda cle: instants.append(horloge[0]) or b"PAR1", pause_s=1.05,
+                        horloge=lambda: horloge[0], dormir=dormir)
+    for k in range(3):
+        lire(str(k))
+    assert instants == pytest.approx([0.0, 1.05, 2.10])
+
+
+def test_job_cryptohftdata_de_telecharger_donnees(tmp_path, monkeypatch):
+    monkeypatch.setattr(TD, "_priorite_basse", lambda: None)
+    vus = {}
+    monkeypatch.setattr(CR, "executer", lambda root, **k: vus.update(k) or {"jours_ecrits": 0})
+    assert TD.main(["--racine", str(tmp_path), "--jobs", "cryptohftdata", "--max-heures-chd", "2"]) == 0
+    assert vus["budget_s"] == 2 * 3600
+
+
+# --------------------------------------------------------------------------- 13/12 : compacter dès le téléchargement
+# Florent (13/12) : « il faut tout avoir, il faut les compresser en amont ». Chaque jour validé est compacté SANS PERTE
+# dans le tiroir EXTERNE du coffre (même chemin et même lecteur que les jours de l'outil avec clé), relu identique fichier
+# par fichier ; le ZIP n'est retiré qu'ensuite (règle du compacteur validée par Florent le 1/12).
+
+def _vrai_horaire(cle: str) -> bytes:
+    """Un vrai Parquet horaire du site : nom RÉEL du symbole dans les données, instants dans l'heure du fichier."""
+    _, jour, heure, nom = cle.split("/")
+    coin = nom.rsplit("_", 1)[0]
+    reel = {"XYZ:NVDA": "xyz:NVDA", "KPEPE": "kPEPE"}.get(coin, coin)
+    h0 = int(dt.datetime.fromisoformat(f"{jour}T{heure}:00:00+00:00").timestamp() * 1000)
+    t = pa.table({"received_time": pa.array([h0 + 10, h0 + 20, h0 + 30], pa.int64()), "symbol": [reel] * 3,
+                  "side": ["bid", "ask", "bid"], "price": ["101.5", "101.60", f"{int(heure)}.25"],
+                  "quantity": ["0.10", "2", "3.000"]})
+    out = io.BytesIO()
+    pq.write_table(t, out, compression="zstd")
+    return out.getvalue()
+
+
+def test_jour_valide_compacte_au_coffre_relu_identique_zip_retire_et_plus_redemande(tmp_path):
+    root = _racine(tmp_path)
+    appels: list[str] = []
+
+    def lire(cle: str):
+        appels.append(cle)
+        return _vrai_horaire(cle)
+
+    cat = {"orderbook": CATALOGUE["orderbook"]}
+    r = CR.executer(root, lire=lire, catalogue=cat, couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r["jours_ecrits"] == 1 and r["compactes"] == 1 and r["octets_gagnes"] > 0
+    rel = "hyperliquid_futures/orderbook/2026-12-12.zip"
+    assert not (root / TD.DOSSIER / CR.SOURCE / rel).exists()          # retiré SEULEMENT après relecture identique
+    cible = COMP.chemin_compacte(root, "hyperliquid_futures", "orderbook", "2026-12-12")
+    m = TD.manifeste(root, CR.SOURCE)["fichiers"][rel]
+    assert m["statut"] == CR.COMPACTE_AU_COFFRE
+    assert m["parquet"] == cible.relative_to(root).as_posix() and m["parquet_sha256"] == TD.sha256_fichier(cible)
+    assert m["sha256"]                                                    # empreinte du ZIP d'origine gardée
+    lignes = [json.loads(x) for x in (root / COMP.CERTIFIE / COMP.INDEX).read_text(encoding="utf-8").splitlines()]
+    assert lignes[-1]["verdict"] == "COMPACTE" and lignes[-1]["zip"] == f"{CR.SOURCE}/{rel}"
+    assert lignes[-1]["verifie"] is True
+    # 13/12 : les carnets restent au niveau choisi par le compacteur (15) ; 19 y coûte ~2 h de calcul par jour réel
+    # (mesuré sur le 10/12), plus que les 72 min du téléchargement : les zips s'empileraient sur le disque
+    assert lignes[-1]["niveau_zstd"] == COMP.NIVEAUX["orderbook"] == 15
+    # le labo relit EXACTEMENT les fichiers horaires d'origine (ordre symbole puis heure, + heure du fichier)
+    attendu = pa.concat_tables([
+        pq.read_table(io.BytesIO(_vrai_horaire(f"hyperliquid_futures/2026-12-12/{h:02d}/{c}_orderbook.parquet")))
+        .append_column(COMP.COLONNE_HEURE, pa.array([h] * 3, pa.int8())).replace_schema_metadata(None)
+        for c in ("BTC", "KPEPE", "XYZ:NVDA") for h in range(24)])
+    lu = COMP.charger(root, "hyperliquid_futures", "orderbook")
+    assert lu.num_rows == 3 * 24 * 3
+    assert lu.equals(attendu)
+    # relancé : jour déjà au coffre, rien de redemandé au site
+    n = len(appels)
+    r2 = CR.executer(root, lire=lire, catalogue=cat, couverts=_tout_couvert(), debut="2026-12-12", maintenant=MIDI)
+    assert r2["deja_faits"] == 1 and len(appels) == n
+
+
+def test_compaction_impossible_le_zip_reste_intact_et_valide(tmp_path):
+    root = _racine(tmp_path)
+    r = CR.executer(root, lire=_lecteur([]), catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-12", maintenant=MIDI)                  # contenu qui n'est pas un vrai Parquet
+    assert r["jours_ecrits"] == 1 and r["compactes"] == 0 and r["non_compactes"] == 1
+    rel = "hyperliquid_futures/orderbook/2026-12-12.zip"
+    assert (root / TD.DOSSIER / CR.SOURCE / rel).is_file()
+    m = TD.manifeste(root, CR.SOURCE)["fichiers"][rel]
+    assert m["statut"] == "EXTERNAL_VALIDATED" and m["sha256"] == TD.sha256_fichier(root / TD.DOSSIER / CR.SOURCE / rel)
+    assert not COMP.chemin_compacte(root, "hyperliquid_futures", "orderbook", "2026-12-12").exists()
+
+
+def test_admission_compte_les_jours_deja_compactes_au_coffre_a_part(tmp_path):
+    root = _racine(tmp_path)
+    CR.executer(root, lire=_vrai_horaire, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                debut="2026-12-12", maintenant=MIDI)
+    c, _ = CE.admettre_source(root, CR.SOURCE, TD.DOSSIER / CR.SOURCE)
+    assert c["DEJA_AU_COFFRE"] == 1 and c["REJETE_A_LA_SOURCE"] == 0 and c["REFUSE"] == 0

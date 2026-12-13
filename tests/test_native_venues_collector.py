@@ -256,7 +256,7 @@ def test_native_enqueue_records_each_envelope_once(
     monkeypatch.setattr(
         native_module,
         "_atomic_json",
-        lambda _path, payload, **_kwargs: heartbeats.append(payload),
+        lambda _path, payload, **_kwargs: heartbeats.append(payload) or True,
     )
     monkeypatch.setattr(native_module.HB, "battre", lambda *a, **k: None)
     monkeypatch.setattr(native_module, "fetch_bybit_funding_settlements", _async_empty)
@@ -339,3 +339,29 @@ def test_queue_compacts_mapping_without_changing_persisted_record():
 async def _async_empty(*_args, **_kwargs):
     return []
 
+
+
+def test_native_writer_takes_the_whole_queue_in_one_batch() -> None:
+    """11/12/2026 — mesuré : chaque lot paie un fsync par partition touchée (~1 150 partitions, ~3 s), quelle
+    que soit sa taille. Plafonné à 5 000 ticks (≈ 3 500 avec l'estimation d'octets), l'écrivain suivait
+    1 200 ticks/s pour ~4 150 reçus/s : 96 % jetés. Un lot prend désormais toute la file (banc : 4 500
+    ticks/s avec 15 000 ticks par lot), la mémoire restant bornée par les plafonds de la file."""
+    import inspect
+
+    assert native_module.WRITE_BATCH_MAX_ITEMS >= native_module.QUEUE_MAX
+    assert native_module.WRITE_BATCH_MAX_BYTES >= native_module.QUEUE_MAX_BYTES
+    source = inspect.getsource(native_module._run)
+    assert source.count("max_items=WRITE_BATCH_MAX_ITEMS") == 2
+    assert source.count("max_estimated_bytes=WRITE_BATCH_MAX_BYTES") == 2
+    assert "max_items=5_000" not in source
+
+
+def test_native_queue_holds_a_rotation_wave_on_top_of_the_steady_backlog() -> None:
+    """11/12/2026 23:30 — mesuré (banc, ~1 200 partitions) : un lot paie ~4,3 s de fsync fixes + ~62 µs par tick.
+    À ~3 800 ticks/s, la file garde en régime établi ~21 000 ticks, et ~38 000 quand les fsync ralentissent : le
+    plafond de 256 Mo estimés (~28 900 ticks) débordait déjà hors des vagues de fermeture (1 à 26 % jetés).
+    768 Mo estimés (~86 000 ticks ; 410 à 650 Mo réels mesurés, 4,8 à 7,5 Ko par tick) laissent ~17 s de marge
+    pour une sous-vague, et des lots de 84 000 ticks écrivent ~9 000 ticks/s au lieu de ~4 700."""
+    assert native_module.QUEUE_MAX_BYTES == 768 * 1024 * 1024
+    assert native_module.QUEUE_MAX >= 150_000
+    assert native_module.WRITE_BATCH_MAX_BYTES == native_module.QUEUE_MAX_BYTES

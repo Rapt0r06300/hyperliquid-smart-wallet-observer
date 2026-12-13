@@ -358,6 +358,10 @@ def _okx_identity(
         "action": str(payload.get("action") or ""),
         "prev_sequence": _int(first.get("prevSeqId")),
     }
+    if channel == "l2Book":
+        # 12/12/2026 : comme Bybit, Gate et Bitget, compter les niveaux PRESENTS dans la trame. Sans eux, aucun
+        # instantane OKX ne passait la regle du writer (carnets OKX marques DESYNC depuis le 11/12).
+        summary.update(_depth_summary(first.get("bids"), first.get("asks")))
     if channel == "trades" and len(rows) == 1:
         summary.update(
             {

@@ -106,3 +106,53 @@ def test_un_producteur_en_echec_ou_partiel_bloque_l_admission_du_labo(tmp_path: 
     assert catalogue_labo.main(["--root", str(tmp_path)]) == 2
     index_coffre = json.loads((coffre / "COFFRE_INDEX.json").read_text(encoding="utf-8"))
     assert index_coffre["tiers"]["DERIVES"]["admission_labo"] == "BLOQUEE"
+
+
+# 12/12/2026 — le Certificateur appelle l'étape avec --jusqu-au-bout : « chaque producteur va jusqu'à sa fin » (5/12).
+# Le plafond de 80 fichiers neufs par famille et par passage (4/12) la coupait quand même : le magasin des cotations du
+# labo n'avait transformé que 910 des ~6 800 fragments bbo (8 jours sur ~45), il en arrive 300 à 500 par jour : il ne
+# rattrapait jamais, et le banc ne pouvait juger ses 113 gelées que sur 6 à 8 jours troués.
+def test_la_passe_jusqu_au_bout_ne_plafonne_aucun_producteur(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recus: list[object] = []
+
+    def producteurs(_fin: float, maximum: int | None = D.MAX_PAR_FAMILLE):
+        recus.append(maximum)
+        return []
+
+    monkeypatch.setattr(D, "producteurs_du_certificateur", producteurs)
+    D.deposer(tmp_path, jusqu_au_bout=True, dire=lambda _t: None)
+    D.deposer(tmp_path, dire=lambda _t: None)
+    assert recus == [None, D.MAX_PAR_FAMILLE]
+
+
+def test_l_option_jusqu_au_bout_arrive_jusqu_a_l_etape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    appels: list[dict[str, object]] = []
+
+    def deposer(racine: Path, **options: object) -> dict[str, object]:
+        appels.append(options)
+        return {"statut": "TERMINE"}
+
+    monkeypatch.setattr(D, "deposer", deposer)
+    assert D.main(["--root", str(tmp_path), "--jusqu-au-bout"]) == 0
+    assert D.main(["--root", str(tmp_path)]) == 0
+    assert [a.get("jusqu_au_bout") for a in appels] == [True, False]
+
+
+def test_nos_barres_transmettent_le_plafond_a_chaque_famille(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    import magasin_barres as mb
+
+    vus: list[object] = []
+
+    def faux(*_a: object, maximum: int | None = None, **_k: object) -> dict[str, int]:
+        vus.append(maximum)
+        return {"nouveaux": 0}
+
+    for nom in ("produire_carnet", "produire_flux", "produire_etats", "produire_secondes", "produire_evenements"):
+        monkeypatch.setattr(mb, nom, faux)
+    for maximum in (None, 7):
+        vus.clear()
+        nos_barres = dict(D.producteurs_du_certificateur(time.monotonic() + 600, maximum=maximum))["barres de nos fragments"]
+        nos_barres(tmp_path, lambda _t: None)
+        assert vus and set(vus) == {maximum}

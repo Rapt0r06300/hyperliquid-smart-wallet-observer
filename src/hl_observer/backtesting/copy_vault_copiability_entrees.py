@@ -256,6 +256,23 @@ class PricePanel:
                 out_flat[offset] = self.px[row, column]
         return out
 
+    def at_exact(self, t: np.ndarray, col: np.ndarray | int) -> np.ndarray:
+        """Prix publié exactement à ``t`` ; aucun repli sur une clôture antérieure ou ultérieure."""
+        query_ts, columns = np.broadcast_arrays(
+            np.asarray(t, dtype=np.int64), np.asarray(col, dtype=np.int64)
+        )
+        if len(self.ts) == 0:
+            return np.full(query_ts.shape, np.nan, dtype=np.float64)
+        index = np.searchsorted(self.ts, query_ts, side="left")
+        in_range = index < len(self.ts)
+        safe_index = np.minimum(index, len(self.ts) - 1)
+        exact_time = in_range & (self.ts[safe_index] == query_ts)
+        values = np.asarray(self.px[safe_index, columns], dtype=np.float64)
+        valid = exact_time & np.isfinite(values) & (values > 0.0)
+        out = np.full(query_ts.shape, np.nan, dtype=np.float64)
+        out[valid] = values[valid]
+        return out
+
     def at_one(self, t: int, col: int) -> float:
         """Version scalaire de ``at`` sans allocations temporaires, pour les boucles de replay."""
         instant = int(t)
@@ -562,6 +579,33 @@ def detect_sybil_clusters(fills: pd.DataFrame, config: CopiabilityConfig | None 
                 if ra != rb:
                     parent[max(ra, rb)] = min(ra, rb)
     return {vault: find(vault) for vault in parent}
+
+
+def detect_sybil_clusters_as_of(
+    fills: pd.DataFrame,
+    *,
+    freeze_ts_ms: int,
+    config: CopiabilityConfig | None = None,
+) -> dict[str, str]:
+    """Freeze likely wallet aliases using only direct fills observable before a fixed cutoff."""
+    if type(freeze_ts_ms) is not int or freeze_ts_ms <= 0:
+        raise ValueError("sybil freeze timestamp must be a positive integer")
+    required = {"vault", "coin", "time", "obs", "signe", "post"}
+    if not required.issubset(fills.columns):
+        raise ValueError("causal sybil mapping requires vault, coin, time, obs, signe and post")
+    if fills.empty:
+        return {}
+    event_ts = pd.to_numeric(fills["time"], errors="coerce")
+    observed_ts = pd.to_numeric(fills["obs"], errors="coerce")
+    direct = fills["post"].map(lambda value: isinstance(value, (bool, np.bool_)) and bool(value))
+    eligible = (
+        direct
+        & event_ts.notna()
+        & observed_ts.notna()
+        & (event_ts < freeze_ts_ms)
+        & (observed_ts <= freeze_ts_ms)
+    )
+    return detect_sybil_clusters(fills.loc[eligible], config)
 
 
 def _bootstrap_mean_ci(values: np.ndarray, config: CopiabilityConfig) -> tuple[float, float]:

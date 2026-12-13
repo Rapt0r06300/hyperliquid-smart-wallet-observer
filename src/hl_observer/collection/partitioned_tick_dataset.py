@@ -1,15 +1,86 @@
 """Partition replay evidence by source/channel/instrument without changing TickEnvelope."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
+import queue
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from hl_observer.collection.tick_dataset import TickDatasetWriter, TickEnvelope
+from hl_observer.ops.echec_silencieux import noter as _noter_echec
+
+#: 11/12/2026 — lecture d'avance des dossiers de morceaux (voir _prechauffer_le_dossier).
+_FILS_DE_PRECHAUFFAGE = 4
+_file_de_prechauffage: queue.SimpleQueue[Path] | None = None
+_verrou_de_prechauffage = threading.Lock()
+
+#: 12/12/2026 - partitions forcees sur le disque en meme temps a la fin d'un lot. Mesure du 12/12 12:44 sur ce
+#: disque, 300 partitions : 1,1 a 2,6 s une par une, 0,4 a 0,5 s a 8. Le lot ne rend la main qu'apres le dernier.
+#: 12/12 17:35 - enfant Bitget : ecrivain occupe 86 %, dont 55 % a attendre ces forcages ; disque charge, 250
+#: forcages = 354 ms en mediane a 8, 91 ms a 32, 70 ms a 64 (128 : pire cas degrade). Meme garantie.
+FSYNC_PARALLELES = 64
+
+
+def _en_parallele(travaux: list[Any]) -> list[Any]:
+    """Lance des travaux independants (une partition chacun) a FSYNC_PARALLELES a la fois ; rend leurs resultats
+    dans l'ordre des travaux, apres le dernier, et fait remonter la premiere erreur."""
+    if len(travaux) == 1:
+        return [travaux[0]()]
+    if not travaux:
+        return []
+    with ThreadPoolExecutor(max_workers=min(FSYNC_PARALLELES, len(travaux)), thread_name_prefix="lot") as pool:
+        taches = [pool.submit(travail) for travail in travaux]
+    return [tache.result() for tache in taches]
+
+
+def _lire_le_dossier(dossier: Path) -> None:
+    try:
+        with os.scandir(dossier) as entrees:
+            for _ in entrees:
+                pass
+    except OSError as exc:
+        # 13/12/2026 : même effet (la lecture d'avance n'est qu'un confort), mais l'échec est COMPTÉ (cliquet).
+        _noter_echec("collection/partitioned_tick_dataset.py:prechauffage", exc)
+
+
+def _prechauffer_en_fond(file: queue.SimpleQueue[Path]) -> None:
+    while True:
+        dossier = file.get()
+        # Une lecture d'avance ratée ne coûte qu'une relecture plus lente.
+        with contextlib.suppress(Exception):
+            _lire_le_dossier(dossier)
+
+
+def _prechauffer_le_dossier(dossier: Path) -> None:
+    """11/12/2026 23:30 — lit d'avance, en tâche de fond, le dossier de morceaux d'une nouvelle partition.
+
+    Mesuré : au démarrage, chaque partition relit une première fois son dossier hors cache (~0,5 s pour
+    15 000 fichiers) ; ~1 000 partitions = ~9 min de ticks des places natives jetés à chaque relance. Cette
+    lecture ne sert qu'à remplir le cache du système : elle ne touche à aucun état de l'écrivain, et ses fils
+    (démons, partagés par tout le processus) ne retiennent jamais l'arrêt.
+    """
+    global _file_de_prechauffage
+    with _verrou_de_prechauffage:
+        if _file_de_prechauffage is None:
+            _file_de_prechauffage = queue.SimpleQueue()
+            for rang in range(_FILS_DE_PRECHAUFFAGE):
+                threading.Thread(
+                    target=_prechauffer_en_fond,
+                    args=(_file_de_prechauffage,),
+                    name=f"prechauffage-morceaux-{rang}",
+                    daemon=True,
+                ).start()
+        file = _file_de_prechauffage
+    file.put(dossier)
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _NATIVE_L2_SOURCES = frozenset(
@@ -79,13 +150,7 @@ class PartitionedTickDatasetWriter:
         writer = self._writers.get(key)
         if writer is not None:
             return writer
-        source, channel, instrument = key
-        directory = (
-            self.root
-            / _component(source)
-            / _component(channel)
-            / _component(instrument)
-        )
+        directory = self._partition_directory(envelope)
         # Windows paths are case-insensitive, while logical venue identifiers
         # need not be. Refuse aliases instead of letting separate writers share
         # and corrupt the same current file.
@@ -104,7 +169,17 @@ class PartitionedTickDatasetWriter:
         )
         self._path_owners[path_identity] = key
         self._writers[key] = writer
+        _prechauffer_le_dossier(writer.shards_directory)
         return writer
+
+    def _partition_directory(self, envelope: TickEnvelope) -> Path:
+        source, channel, instrument = self._key(envelope)
+        return (
+            self.root
+            / _component(source)
+            / _component(channel)
+            / _component(instrument)
+        )
 
     @staticmethod
     def _event_kind(envelope: TickEnvelope) -> str:
@@ -143,12 +218,22 @@ class PartitionedTickDatasetWriter:
     @staticmethod
     def _valid_native_snapshot(envelope: TickEnvelope) -> bool:
         summary = envelope.parsed_summary
+        raw = envelope.raw_payload
+        if isinstance(raw, (str, bytes, bytearray)):
+            # 12/12/2026 : le collecteur natif garde le contenu en TEXTE JSON canonique avant sa file
+            # (tools/collecter_native_venues.py, _prepare_queue_envelope). Exiger un dictionnaire rendait TOUT
+            # instantane natif invalide (carnets marques DESYNC depuis le 11/12). Un texte vaut un objet JSON non
+            # vide, rien de moins.
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                return False
         return (
             PartitionedTickDatasetWriter._event_kind(envelope) == "SNAPSHOT"
             and type(envelope.sequence) is int
             and envelope.sequence >= 0
-            and isinstance(envelope.raw_payload, Mapping)
-            and bool(envelope.raw_payload)
+            and isinstance(raw, Mapping)
+            and bool(raw)
             and isinstance(summary, Mapping)
             and summary.get("depth_curve_replay_ready") is True
             and type(summary.get("bid_levels")) is int
@@ -178,6 +263,51 @@ class PartitionedTickDatasetWriter:
         *,
         retain_records: bool,
     ) -> list[dict[str, Any]] | int:
+        """Le lot ecrit chaque partition, puis les force TOUTES sur le disque en parallele, puis reecrit leurs index.
+
+        Memes garanties qu'avant (12/12/2026) : rien n'est rendu avant que toutes les donnees du lot soient forcees ;
+        une partition est forcee avant d'etre fermee en morceau et avant que son index soit reecrit.
+        """
+        lot: list[tuple[tuple[str, str, str], TickDatasetWriter]] = []
+        self._lot_en_cours = lot
+        try:
+            resultat = self._append_batch_differe(envelopes, retain_records=retain_records)
+        except BaseException:
+            self._lot_en_cours = None
+            with contextlib.suppress(Exception):
+                self._terminer_le_lot(lot)
+            raise
+        self._lot_en_cours = None
+        self._terminer_le_lot(lot)
+        return resultat
+
+    def _differer(self, key: tuple[str, str, str], writer: TickDatasetWriter) -> None:
+        lot = getattr(self, "_lot_en_cours", None)
+        if lot is not None and not writer._fsync_differe:
+            writer._fsync_differe = True
+            lot.append((key, writer))
+
+    def _terminer_le_lot(self, lot: list[tuple[tuple[str, str, str], TickDatasetWriter]]) -> None:
+        for _key, writer in lot:
+            writer._fsync_differe = False
+        try:
+            _en_parallele([writer._sync_en_attente for _key, writer in lot if writer._fsync_en_attente])
+        except BaseException:
+            # Comme un echec d'ecriture durable avant : la frontiere des octets est incertaine pour le carnet natif.
+            for key, writer in lot:
+                if writer._fsync_en_attente and key[1] == "l2Book" and key[0] in _NATIVE_L2_SOURCES:
+                    self._l2_gap_pending.add(key)
+                    self._l2_snapshot_seen.discard(key)
+            raise
+        # Les index dus, APRES le forcage de toutes les donnees, eux aussi en parallele (12/12/2026 13:20).
+        _en_parallele([writer._ecrire_l_index_s_il_est_du for _key, writer in lot if writer._index_du])
+
+    def _append_batch_differe(
+        self,
+        envelopes: Iterable[TickEnvelope],
+        *,
+        retain_records: bool,
+    ) -> list[dict[str, Any]] | int:
         batch = list(envelopes)
         if not batch:
             return [] if retain_records else 0
@@ -188,8 +318,18 @@ class PartitionedTickDatasetWriter:
         output: list[dict[str, Any] | None] | None = (
             [None] * len(batch) if retain_records else None
         )
-        persisted_count = 0
-        for key, rows in grouped.items():
+        def ecrire_la_partition(
+            key: tuple[str, str, str],
+            rows: list[tuple[int, TickEnvelope]],
+            writer: TickDatasetWriter,
+        ) -> int:
+            # 12/12/2026 17:45 - une partition du lot, du debut a la fin, dans son propre fil. Mesure en direct sur
+            # l'enfant Bitget : a chaque fin de session, ~250 partitions tournent dans le MEME lot ; chaque rotation
+            # attend le disque (forcage, renommages, index) et elles passaient l'une apres l'autre (lot de 7 613
+            # ticks bloque 44 s, 25 000 ticks jetes a 17:33:45). Les partitions ne partagent rien (fichiers, etat
+            # du carnet par cle) : meme logique, meme ordre DANS chaque partition, 64 partitions a la fois.
+            # Equivalence verrouillee par tests/test_tick_dataset_fsync_groupe.py (1 a la fois contre 64).
+            persisted_count = 0
             # A reconnect defines a new causal epoch. Never let one immutable
             # shard span two websocket connection_ids.
             chunks: list[list[tuple[int, TickEnvelope]]] = []
@@ -209,7 +349,6 @@ class PartitionedTickDatasetWriter:
             if current:
                 chunks.append(current)
 
-            writer = self._writer(rows[0][1])
             for chunk in chunks:
                 connection = (
                     str(chunk[0][1].connection_id)
@@ -408,6 +547,16 @@ class PartitionedTickDatasetWriter:
                     elif had_snapshot:
                         self._l2_snapshot_seen.add(key)
                     raise
+            return persisted_count
+
+        # Ecrivains crees et mis en attente de forcage ICI, un par un, dans l'ordre du lot : la garde contre deux
+        # partitions sur le meme chemin (casse Windows) reste deterministe et refuse AVANT toute ecriture.
+        partitions: list[tuple[tuple[str, str, str], list[tuple[int, TickEnvelope]], TickDatasetWriter]] = []
+        for key, rows in grouped.items():
+            writer = self._writer(rows[0][1])
+            self._differer(key, writer)
+            partitions.append((key, rows, writer))
+        persisted_count = sum(_en_parallele([partial(ecrire_la_partition, *partition) for partition in partitions]))
 
         if output is None:
             return persisted_count

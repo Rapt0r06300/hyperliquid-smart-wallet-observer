@@ -1112,3 +1112,25 @@ def test_les_codes_de_la_phase_1_lus_par_le_pilote_sont_ceux_de_son_contrat() ->
 
     assert (pilote.PHASE_1_REPRISE_MEMOIRE, pilote.PHASE_1_NON_MESURABLE) == (labo_deux_phases.LAB_RETRY_RAM,
                                                                              labo_deux_phases.LAB_NON_MESURABLE)
+
+
+def test_apres_stagnation_un_seul_pivot_borne_avant_d_attendre():
+    etat = _etat(_expl(4, ouverte=False))
+    etat["exploration"]["cerveau"] = {"lot": 4, "lots_sans_progres": 3, "progresse": False}
+    action = pilote.prochaine_action(etat, _contexte())
+    assert action["action"] == "EXPLORER" and action["pivot_train"] is True
+    assert pilote.prochaine_action(etat, _contexte(jours_neufs=3))["action"] == "PREPARER_CORPUS"
+    assert pilote.prochaine_action(etat, _contexte(memoire_libre_go=2))["action"] == "ATTENDRE"
+    etat["exploration"]["pivot_train"] = "en_cours"
+    assert pilote.prochaine_action(etat, _contexte())["pivot_train"] is True
+    etat["exploration"]["pivot_train"] = "termine"
+    assert pilote.prochaine_action(etat, _contexte()).get("pivot_train") is not True
+
+
+def test_recherche_diversifiee_apres_pivot_ne_s_arrete_pas_sur_un_lot_negatif():
+    etat = _etat(_expl(5, ouverte=False))
+    etat["exploration"].update(pivot_train="termine", cerveau={"lots_sans_progres": 4, "progresse": False})
+    action = pilote.prochaine_action(etat, _contexte())
+    assert action["action"] == "EXPLORER" and action.get("diversifier") is True
+    etat["exploration"]["lots"] = pilote.LOTS_MAX
+    assert pilote.prochaine_action(etat, _contexte())["action"] == "BANC_DES_HYPOTHESES"

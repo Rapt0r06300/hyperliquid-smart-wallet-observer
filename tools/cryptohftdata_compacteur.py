@@ -237,15 +237,19 @@ def _sha256_fichier(p: Path) -> str:
     return h.hexdigest()
 
 
-def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None = None, retirer_brut: bool = True) -> dict:
-    """Compacte UN jour brut, sans perte et verifie. Retourne {"index": ligne d'index, "certification": ligne}."""
+def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None = None, retirer_brut: bool = True,
+                  etiquette: str | None = None) -> dict:
+    """Compacte UN jour brut, sans perte et verifie. Retourne {"index": ligne d'index, "certification": ligne}.
+    ``etiquette`` : nom du ZIP dans l'index quand il n'est pas dans ``brut/`` (13/12 : jours telecharges SANS CLE,
+    compactes des leur arrivee par ``cryptohftdata_recents``)."""
     import certifier_externe_cryptohftdata as K  # ici : jamais d'import circulaire au chargement
 
     zip_brut, root = Path(zip_brut), Path(root)
     debut = time.time()
     taille_zip = zip_brut.stat().st_size
     zip_sha = _sha256_fichier(zip_brut)
-    resultat = {"zip": zip_brut.relative_to(root / BRUT).as_posix(), "zip_sha256": zip_sha, "octets_zip": taille_zip,
+    resultat = {"zip": etiquette or zip_brut.relative_to(root / BRUT).as_posix(), "zip_sha256": zip_sha,
+                "octets_zip": taille_zip,
                 "palier": "EXTERNE", "jamais_safe": True, "a": time.time()}
     certif = {"zip": resultat["zip"], "zip_sha256": zip_sha, "palier": "EXTERNE", "jamais_safe": True,
               "origine": "SOURCE EXTERNE CryptoHFTData", "a": time.time(), "par": "compacteur"}
@@ -379,6 +383,22 @@ def compacter_zip(zip_brut: str | Path, root: str | Path, *, niveau: int | None 
                 Path(tmp).unlink()
 
 
+def consigner(root: str | Path, r: dict) -> dict:
+    """Ecrit la ligne d'index du jour juge (et sa certification EXTERNE) ; rend la ligne d'index."""
+    root = Path(root)
+    ligne = r["index"]
+    index = root / CERTIFIE / INDEX
+    index.parent.mkdir(parents=True, exist_ok=True)
+    with index.open("a", encoding="utf-8", newline="\n") as h:
+        h.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+    if (r.get("certification") or {}).get("verdict"):
+        certification = root / BRUT / "CERTIFICATION_EXTERNE.ndjson"
+        certification.parent.mkdir(parents=True, exist_ok=True)
+        with certification.open("a", encoding="utf-8", newline="\n") as h:
+            h.write(json.dumps(r["certification"], ensure_ascii=False) + "\n")
+    return ligne
+
+
 # --------------------------------------------------------------------------- lecture par le labo
 
 def jours_disponibles(root: Path, marche: str, type_: str) -> list[str]:
@@ -500,6 +520,14 @@ def ecrire_index_externe(root: Path) -> dict:
     }
     cible = root / INDEX_EXTERNE
     cible.parent.mkdir(parents=True, exist_ok=True)
+    # 13/12/2026 : le tiroir EXTERNE porte aussi les sources telechargees et admises par le Certificateur
+    # (tools/coffre_externe_telechargements.py) ; les reecrire a chaque passage les effacait de l'index.
+    try:
+        ancien = json.loads(cible.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ancien = {}
+    autres = {k: v for k, v in ((ancien.get("sources") or {}) if isinstance(ancien, dict) else {}).items() if k != "cryptohftdata"}
+    resume["sources"] = {**autres, **resume["sources"]}
     _ecrire_atomique(cible, json.dumps(resume, ensure_ascii=False, indent=1).encode("utf-8"))
     return resume
 
@@ -696,13 +724,7 @@ def main(argv: list[str] | None = None) -> int:
                 while futurs:
                     f = next(as_completed(futurs))
                     z = futurs.pop(f)
-                    r = f.result()
-                    ligne = r["index"]
-                    with index.open("a", encoding="utf-8", newline="\n") as h:
-                        h.write(json.dumps(ligne, ensure_ascii=False) + "\n")
-                    if r["certification"].get("verdict"):
-                        with certification.open("a", encoding="utf-8", newline="\n") as h:
-                            h.write(json.dumps(r["certification"], ensure_ascii=False) + "\n")
+                    ligne = consigner(root, f.result())
                     faits += 1
                     gain += int(ligne.get("gain_octets") or 0)
                     if ligne["verdict"] != "COMPACTE":

@@ -271,3 +271,25 @@ def test_watchdog_log_rotation_is_bounded_and_keeps_recent_records(tmp_path: Pat
         for line in log_path.read_text(encoding="utf-8").splitlines()
     ]
     assert retained == [3, 2, 1, 0]
+
+
+def test_worker_line_from_a_silent_log_is_shown_with_its_date_not_as_current(tmp_path: Path) -> None:
+    """11/12/2026 — l'écran montrait « userfills-poll — COLLECTOR_LEASE_UNREADABLE » pour un relevé vivant
+    et sain : la ligne venait d'un journal muet depuis le 8/12 (le relevé écrit ailleurs). Une ligne vieille
+    de plus de 5 minutes porte désormais sa date et le mot « muet » ; une ligne récente reste telle quelle."""
+    import time
+
+    logs = tmp_path / "runtime" / "logs"
+    logs.mkdir(parents=True)
+    vieux = logs / "economic-userfills-poll.log"
+    vieux.write_text("[heartbeat] ok\n[bounded-stop-worker] COLLECTOR_LEASE_UNREADABLE\n", encoding="utf-8")
+    il_y_a_3_jours = time.time() - 3 * 86_400
+    os.utime(vieux, (il_y_a_3_jours, il_y_a_3_jours))
+    recent = logs / "economic-bbo-collector.log"
+    recent.write_text("received=42\n", encoding="utf-8")
+
+    ligne = WATCH._last_collector_log_line(tmp_path, "userfills-poll")
+    date = time.strftime("%d/%m %H:%M", time.localtime(il_y_a_3_jours))
+    assert ligne.startswith(f"[journal muet depuis le {date}] ")
+    assert ligne.endswith("COLLECTOR_LEASE_UNREADABLE")
+    assert WATCH._last_collector_log_line(tmp_path, "bbo-collector") == "received=42"

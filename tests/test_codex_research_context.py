@@ -167,7 +167,49 @@ def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(
     source_inputs, _ = _semantic_source_inputs(tmp_path)
     shortlist = tmp_path / "runtime/codex_research/SEMANTIC_SHORTLIST.json"
     shortlist.parent.mkdir(parents=True, exist_ok=True)
-    shortlist.write_text('{"shortlist":[{"event":"leader-exit"}]}\n', encoding="utf-8")
+    shortlist.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "head": sha,
+                "family": "copy_vault",
+                "shortlist": [
+                    {
+                        "semantic_key": "a" * 64,
+                        "family": "copy_vault",
+                        "event": "leader-exit",
+                        "context": "persistent-leader",
+                        "data_surface": "user-fills",
+                        "temporal_operator": "lag-250ms",
+                        "regime": "normal",
+                        "target": "leader-exit-markout",
+                        "execution": "paper-depth-aware",
+                        "mechanism": "wallet exit flow predicts executable net markout",
+                        "data_availability_status": "NOT_CHECKED",
+                        "physical_data_verified": False,
+                        "data_feasibility_basis": "CATALOG_PRIOR_UNVERIFIED",
+                        "prior_measured_law_memory": {
+                            "source": "src/hl_observer/research/lois_mesurees.py",
+                            "policy": "ADVISORY_ONLY",
+                            "evidence_status": "HISTORICAL_REQUIRES_REVALIDATION",
+                            "matches": [
+                                {
+                                    "key": "copy_global",
+                                    "verdict": "REFUTE",
+                                    "date": "2026-12-02",
+                                    "title": "Global copy trading did not cover costs",
+                                    "measured_summary": "Negative net return across held-out signals.",
+                                    "reopen_condition": "New independent data and a causal net replay.",
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     shortlist_output = fingerprint_semantic_inputs(
         tmp_path, {"shortlist": shortlist}
     )["shortlist"]
@@ -182,8 +224,8 @@ def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(
                     "copy_vault": {
                         "family": "copy_vault",
                         "generated": 2000,
-                        "shortlisted": 12,
-                        "filtered_before_llm": 1988,
+                        "shortlisted": 1,
+                        "filtered_before_llm": 1999,
                         "data_availability_status": "NOT_CHECKED",
                         "physical_data_verified": False,
                         "certifying": False,
@@ -196,15 +238,39 @@ def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(
         encoding="utf-8",
     )
     context = build_research_context(tmp_path, family="copy_vault")
-    assert context["trial_accounting"]["semantic_candidates_filtered_before_llm"] == 1988
+    assert context["trial_accounting"]["semantic_candidates_filtered_before_llm"] == 1999
     assert context["semantic_discovery"]["available"] is True
     assert context["semantic_discovery"]["data_availability_status"] == "NOT_CHECKED"
     assert context["semantic_discovery"]["physical_data_verified"] is False
     assert context["semantic_discovery"]["certifying"] is False
+    preview = context["semantic_discovery"]["shortlist_preview"]
+    assert preview[0]["prior_measured_law_memory"]["matches"][0]["key"] == "copy_global"
     assert "raw_records" not in context
     assert "raw_logs" not in context
 
     status_payload = json.loads(status.read_text(encoding="utf-8"))
+    original_status = status.read_text(encoding="utf-8")
+    original_shortlist = shortlist.read_text(encoding="utf-8")
+    inconsistent_counts = json.loads(original_status)
+    inconsistent_counts["families"]["copy_vault"]["filtered_before_llm"] += 1
+    status.write_text(json.dumps(inconsistent_counts), encoding="utf-8")
+    count_mismatch = build_research_context(tmp_path, family="copy_vault")
+    assert count_mismatch["semantic_discovery"]["available"] is False
+    status.write_text(original_status, encoding="utf-8")
+
+    malformed_shortlist = json.loads(original_shortlist)
+    malformed_shortlist["family"] = "lead_lag"
+    shortlist.write_text(json.dumps(malformed_shortlist) + "\n", encoding="utf-8")
+    malformed_status = json.loads(original_status)
+    malformed_status["families"]["copy_vault"]["shortlist_output"] = (
+        fingerprint_semantic_inputs(tmp_path, {"shortlist": shortlist})["shortlist"]
+    )
+    status.write_text(json.dumps(malformed_status), encoding="utf-8")
+    malformed = build_research_context(tmp_path, family="copy_vault")
+    assert malformed["semantic_discovery"]["available"] is False
+    status.write_text(original_status, encoding="utf-8")
+    shortlist.write_text(original_shortlist, encoding="utf-8")
+
     for field, value in (
         ("data_availability_status", "VERIFIED"),
         ("physical_data_verified", True),

@@ -263,18 +263,25 @@ raise SystemExit(code)
 
 
 def test_rattrapage_cmd_n_est_plus_qu_un_renvoi_vers_le_certificateur():
+    # 13/12/2026 — PÉRIMÉ EN PARTIE (Florent : « Il faut vraiment que ce CMD rattrape absolument toutes les données
+    # qu'on a besoin pour le labo. Et on doit récupérer ces données ultra rapidement ») : par défaut, RATTRAPAGE.cmd
+    # est la VOIE RAPIDE DU LABO (tests/test_rattrapage_voie_rapide.py) ; le renvoi au Certificateur entier reste pour
+    # --complet, --plan, --court et --long. Ce qui ne change pas : un rattrapage lancé d'ici est TOUJOURS scellé
+    # ensuite par le scelleur du Certificateur, jamais laissé non certifié.
     actives = _lignes_actives(RATTRAPAGE)
-    appels = [line for line in actives if line.lower().startswith("call ")]
+    appels = [line for line in actives if line.lower().startswith("call ") and "launcher_log.cmd" not in line]
     assert appels == ['call "%~dp0Certificateur Coffre Fort.cmd" %A_BUDGET% %A_PLAN%']
-    assert not [line for line in actives if "rattrapage_complet.py" in line or "python" in line.lower()], (
-        "le rattrapage ne doit plus etre lance d'ici : il ne serait pas certifie")
+    rattrapage = next(i for i, line in enumerate(actives) if "rattrapage_complet.py" in line)
+    assert any("sceller_coffre_local.py" in line for line in actives[rattrapage:]), (
+        "un rattrapage lancé d'ici doit être scellé ensuite : sinon il ne serait pas certifié")
     texte = RATTRAPAGE.read_text(encoding="utf-8")
     assert "FUSIONNE LE 1/12/2026" in texte and "TEXTE D'ORIGINE, CONSERVE" in texte     # rien n'est efface
 
 
 @pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
 @pytest.mark.parametrize("options, attendu", [
-    ([], "--rattrapage-long"),                                   # 6 h : l'ancien defaut de RATTRAPAGE.cmd
+    # 13/12/2026 : sans option, c'est la voie rapide du labo ; l'ancien défaut (6 h puis tout) est --complet
+    (["--complet"], "--rattrapage-long"),                        # 6 h : l'ancien defaut de RATTRAPAGE.cmd
     (["--court"], ""),                                           # 40 min : le defaut du Certificateur
     (["--long"], "--rattrapage-tres-long"),                      # 12 h
     (["--plan"], "--rattrapage-long --plan"),

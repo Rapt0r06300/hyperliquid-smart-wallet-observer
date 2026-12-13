@@ -194,6 +194,78 @@ class PaperPortfolioLedger:
 
     last_entry_ts_ms = property(lambda self: self._last_entry_ts_ms)  # derniere entree vue, admise ou non
 
+    def budget_at(self, *, entry_ts_ms: object) -> dict[str, Any]:
+        """Settle due positions and expose the PAPER budget before a new admission.
+
+        This chronological read advances realized exits but reserves no new position.
+        Calling ``admit`` at the same timestamp is valid and makes the reservation.
+        """
+        if self._terminal_reason is not None:
+            return {"allowed": False, "reason": self._terminal_reason}
+        if type(entry_ts_ms) is not int or entry_ts_ms <= 0:
+            return {"allowed": False, "reason": "POSITION_TIMESTAMPS_UNMEASURABLE"}
+        if self._last_entry_ts_ms is not None and entry_ts_ms < self._last_entry_ts_ms:
+            return {"allowed": False, "reason": "NON_MONOTONIC_ENTRY_ORDER"}
+        self._last_entry_ts_ms = entry_ts_ms
+
+        still_open: list[tuple[int, Decimal, Decimal, Decimal]] = []
+        for exit_ms, notional, reserve, net_pnl in self._active:
+            if exit_ms <= entry_ts_ms:
+                settled_equity = decimal_sum((self._equity_usd, net_pnl))
+                if settled_equity is None:
+                    self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+                    return {"allowed": False, "reason": self._terminal_reason}
+                self._equity_usd = settled_equity
+            else:
+                still_open.append((exit_ms, notional, reserve, net_pnl))
+        self._active = still_open
+
+        active_notional = decimal_sum(notional for _, notional, _, _ in self._active)
+        active_reserve = decimal_sum(reserve for _, _, reserve, _ in self._active)
+        active_capital = (
+            decimal_sum((active_notional, active_reserve))
+            if active_notional is not None and active_reserve is not None
+            else None
+        )
+        if active_notional is None or active_reserve is None or active_capital is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if self._equity_usd <= 0:
+            self._terminal_reason = "PAPER_ACCOUNT_INSOLVENT"
+            return {"allowed": False, "reason": self._terminal_reason}
+
+        effective_limit = min(self._exposure_limit_usd, self._equity_usd)
+        if active_notional > effective_limit:
+            self._terminal_reason = "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
+            return {"allowed": False, "reason": self._terminal_reason}
+        if active_capital > self._equity_usd:
+            self._terminal_reason = "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY"
+            return {"allowed": False, "reason": self._terminal_reason}
+
+        available_equity = decimal_difference(self._equity_usd, active_capital)
+        available_gross = decimal_difference(self._exposure_limit_usd, active_notional)
+        available_notional = (
+            min(available_equity, available_gross)
+            if available_equity is not None and available_gross is not None
+            else None
+        )
+        if available_equity is None or available_gross is None or available_notional is None:
+            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
+            return {"allowed": False, "reason": self._terminal_reason}
+        return {
+            "allowed": True,
+            "reason": "BUDGET_AVAILABLE",
+            "equity_usd": self._equity_usd,
+            "active_notional_usd": active_notional,
+            "active_cost_reserve_usd": active_reserve,
+            "available_equity_usd": available_equity,
+            "available_gross_exposure_usd": available_gross,
+            "available_notional_usd": available_notional,
+            "active_positions": len(self._active),
+            "available_positions": self._max_open_positions - len(self._active),
+            "gross_exposure_limit_usd": self._exposure_limit_usd,
+        }
+
     def admit(
         self,
         *,
@@ -224,42 +296,16 @@ class PaperPortfolioLedger:
             or net_pnl is None
         ):
             return {"allowed": False, "reason": "POSITION_CAPITAL_UNMEASURABLE"}
-        if self._last_entry_ts_ms is not None and entry_ts_ms < self._last_entry_ts_ms:
-            return {"allowed": False, "reason": "NON_MONOTONIC_ENTRY_ORDER"}
-        self._last_entry_ts_ms = entry_ts_ms
-
-        still_open: list[tuple[int, Decimal, Decimal, Decimal]] = []
-        for position_exit_ms, position_notional, position_reserve, position_net in self._active:
-            if position_exit_ms <= entry_ts_ms:
-                settled_equity = decimal_sum((self._equity_usd, position_net))
-                if settled_equity is None:
-                    self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
-                    return {"allowed": False, "reason": self._terminal_reason}
-                self._equity_usd = settled_equity
-            else:
-                still_open.append((position_exit_ms, position_notional, position_reserve, position_net))
-        self._active = still_open
-
-        active_notional = decimal_sum(notional for _, notional, _, _ in self._active)
-        active_reserve = decimal_sum(reserve for _, _, reserve, _ in self._active)
-        active_capital = (
-            decimal_sum((active_notional, active_reserve))
-            if active_notional is not None and active_reserve is not None
-            else None
-        )
-        if active_notional is None or active_reserve is None or active_capital is None:
+        budget = self.budget_at(entry_ts_ms=entry_ts_ms)
+        if budget.get("allowed") is not True:
+            return budget
+        active_notional = budget["active_notional_usd"]
+        active_reserve = budget["active_cost_reserve_usd"]
+        active_capital = decimal_sum((active_notional, active_reserve))
+        if active_capital is None:
             self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
             return {"allowed": False, "reason": self._terminal_reason}
         effective_limit = min(self._exposure_limit_usd, self._equity_usd)
-        if self._equity_usd <= 0:
-            self._terminal_reason = "PAPER_ACCOUNT_INSOLVENT"
-            return {"allowed": False, "reason": self._terminal_reason}
-        if active_notional > effective_limit:
-            self._terminal_reason = "OPEN_EXPOSURE_EXCEEDS_REMAINING_EQUITY"
-            return {"allowed": False, "reason": self._terminal_reason}
-        if active_capital > self._equity_usd:
-            self._terminal_reason = "OPEN_COST_RESERVES_EXCEED_REMAINING_EQUITY"
-            return {"allowed": False, "reason": self._terminal_reason}
         total_exposure = decimal_sum((active_notional, notional))
         if total_exposure is None:
             self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
@@ -295,16 +341,7 @@ class PaperPortfolioLedger:
         if len(self._active) >= self._max_open_positions:
             return {"allowed": False, "reason": "PORTFOLIO_CAPACITY_REJECTED"}
 
-        available_equity = decimal_difference(self._equity_usd, active_capital)
-        available_gross = decimal_difference(self._exposure_limit_usd, active_notional)
-        available_notional = (
-            min(available_equity, available_gross)
-            if available_equity is not None and available_gross is not None
-            else None
-        )
-        if available_notional is None:
-            self._terminal_reason = "PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"
-            return {"allowed": False, "reason": self._terminal_reason}
+        available_notional = budget["available_notional_usd"]
         self._active.append((exit_ts_ms, notional, reserved_cost, net_pnl))
         return {
             "allowed": True,
@@ -701,15 +738,14 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         if after is None:
             after = decimal_value(row.get("net_after_carry_usd"))
         crossings = row.get("settlement_crossing_count")
-        if (
+        measured_zero = (
             carry_status == "MEASURED_ZERO_NO_SETTLEMENT_CROSSED"
             and carry_exact == 0
             and carry == 0
             and type(crossings) is int
             and crossings == 0
-        ):
-            pass
-        elif (
+        )
+        measured_with_provenance = (
             carry_status == "MEASURED"
             and carry is not None
             and carry_exact is not None
@@ -717,9 +753,8 @@ def summarize(trades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             and type(crossings) is int
             and crossings > 0
             and bool(row.get("carry_provenance"))
-        ):
-            pass
-        else:
+        )
+        if not (measured_zero or measured_with_provenance):
             funding_reconciliation_ok = False
         expected_after = (
             decimal_sum((base_net, carry_exact))

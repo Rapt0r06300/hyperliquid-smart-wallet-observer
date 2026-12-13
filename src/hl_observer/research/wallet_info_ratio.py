@@ -32,7 +32,7 @@ def info_ratio(*, lead_time_ms: Any, copyable_gross_bps: Any, edge_decay_ratio: 
     s_net = _clamp01(net / 20.0)                             # 20 bps net = plein pot
     s_decay = _clamp01(1.0 - float(edge_decay_ratio))        # decay fort -> pénalité
     s_stab = _clamp01(float(stability))
-    s_cap = _clamp01((float(capacity_usd) / 1000.0)) if isinstance(capacity_usd, (int, float)) else 0.5
+    s_cap = _clamp01(float(capacity_usd) / 1000.0) if isinstance(capacity_usd, (int, float)) else 0.5
     s_lat = _clamp01(float(latency_tol_ms) / 1000.0) if isinstance(latency_tol_ms, (int, float)) else 0.5
     penal_entite = 1.0 if entity_independent else 0.4
     score = (0.30 * s_net + 0.20 * s_lead + 0.15 * s_decay + 0.15 * s_stab +
@@ -167,9 +167,18 @@ def markout_predictive_value_receipt(
         cutoff_ms=cutoff_ms,
         min_rows_per_bucket=min_rows_per_bucket,
     )
+    comparable = result.get("status") == "COMPARABLE"
     return {
         **result,
-        "verdict": "PROVEN" if result.get("status") == "COMPARABLE" else "UNMEASURABLE",
+        # Bucket counts establish that a descriptive comparison can be shown;
+        # they do not establish predictive value or economic significance.
+        "verdict": "UNMEASURABLE",
+        "verdict_reason": (
+            "DESCRIPTIVE_BUCKET_COMPARISON_ONLY"
+            if comparable
+            else result.get("reason")
+        ),
+        "predictive_value_proven": False,
         "same_oos_outcome": result.get("same_oos_outcome") is True,
         "prior_profitability_not_causal_claim": True,
         "paper_read_only": True,
@@ -178,7 +187,13 @@ def markout_predictive_value_receipt(
 
 
 def segment_edge_by_latency_regime(rows: Sequence[Mapping[str, Any]], *, min_rows_per_bucket: int = 3) -> dict[str, Any]:
-    """Segment observed net edge by regime and latency decile with missing-data gates."""
+    """Describe observed net outcomes by regime and latency decile.
+
+    This descriptive segmentation does not test predictive value, account for
+    dependent observations, or compare against a frozen baseline. Its normal
+    interval is therefore only an IID approximation and must never be treated
+    as economic proof.
+    """
     if isinstance(min_rows_per_bucket, bool) or not isinstance(min_rows_per_bucket, int) or min_rows_per_bucket < 1:
         return {"status": UNMEASURABLE, "reason": "invalid_minimum"}
     parsed: list[tuple[str, float, float]] = []
@@ -205,10 +220,25 @@ def segment_edge_by_latency_regime(rows: Sequence[Mapping[str, Any]], *, min_row
         variance = sum((value - mean) ** 2 for value in values) / max(1, len(values) - 1)
         half_width = 1.96 * math.sqrt(variance / len(values)) if len(values) > 1 else None
         enough = enough and len(values) >= min_rows_per_bucket
-        segments[key] = {"count": len(values), "mean_net_bps": round(mean, 8),
-                         "ci95_half_width_bps": None if half_width is None else round(half_width, 8)}
-    return {"status": "PROVEN" if enough else "MORE_DATA", "segments": segments,
-            "min_rows_per_bucket": min_rows_per_bucket, "confidence_interval": "95_percent"}
+        segments[key] = {
+            "count": len(values),
+            "mean_net_bps": round(mean, 8),
+            "normal_iid_95_approx_half_width_bps": (
+                None if half_width is None else round(half_width, 8)
+            ),
+            "uncertainty_scope": "DESCRIPTIVE_ONLY",
+        }
+    return {
+        "status": UNMEASURABLE if enough else "MORE_DATA",
+        "reason": "DESCRIPTIVE_SEGMENTATION_ONLY" if enough else "INSUFFICIENT_SEGMENT_SAMPLE",
+        "segments": segments,
+        "min_rows_per_bucket": min_rows_per_bucket,
+        "uncertainty_method": "NORMAL_IID_APPROXIMATION",
+        "uncertainty_method_status": "DESCRIPTIVE_ONLY_NO_AUTOCORRELATION_OR_MULTIPLICITY_CORRECTION",
+        "predictive_value_proven": False,
+        "economic_edge_proven": False,
+        "promotion": "DISABLED",
+    }
 
 
 __all__ = ["info_ratio", "classer", "compare_markout_to_pnl_score", "markout_predictive_value_receipt", "segment_edge_by_latency_regime", "UNMEASURABLE"]

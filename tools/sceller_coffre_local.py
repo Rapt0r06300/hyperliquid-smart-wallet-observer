@@ -1809,7 +1809,8 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                         "Ne PAS utiliser pour corriger un drapeau d'état.")
     p.add_argument("--now-ms", type=int, default=0, help="horloge injectable (tests)")
     p.add_argument("--famille", default="",
-                   help="ne certifie que cette famille (ex. snapshot) ; vide = toutes")
+                   help="ne certifie que ces familles, séparées par des virgules (ex. snapshot,position) ; "
+                        "vide = toutes (13/12/2026 : liste pour la voie rapide du labo de RATTRAPAGE.cmd)")
     p.add_argument("--budget-ticks-s", type=float, default=45.0,
                    help="duree maximale (s) consacree a verifier le magasin de ticks natifs a ce passage")
     p.add_argument("--nom", action="append", default=[],
@@ -1906,8 +1907,9 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             if laisses:
                 _log(log, f"   -> {laisses} ruban(s) d'archive a regle inchangee laisses (deja scelles a "
                           f"l'arret de leur session ; --nom <fichier> pour en forcer un).")
-        if args.famille:
-            fichiers = [f for f in fichiers if f[1] == args.famille]
+        familles_demandees = {x.strip() for x in args.famille.split(",") if x.strip()}
+        if familles_demandees:
+            fichiers = [f for f in fichiers if f[1] in familles_demandees]
         if args.nom:
             fichiers = [f for f in fichiers if f[0].name in set(args.nom)]
         recensement_avant = None
@@ -1985,7 +1987,7 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
             a_prouver_gz = {_cle_fichier(root / a["fichier"]) for a in recensement_avant.get("a_prouver_gz", [])}
             for a in recensement_avant["a_sceller"] + recensement_avant.get("a_prouver_gz", []):
                 chemin = root / a["fichier"]
-                if _cle_fichier(chemin) not in deja and (not args.famille or a["famille"] == args.famille):
+                if _cle_fichier(chemin) not in deja and (not familles_demandees or a["famille"] in familles_demandees):
                     fichiers.append((chemin, a["famille"], a["source"]))
                     deja.add(_cle_fichier(chemin))
                     ajoutes += 1

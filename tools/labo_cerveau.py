@@ -33,8 +33,10 @@ import contextlib
 import hashlib
 import json
 import math
+import os
 import statistics
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -218,11 +220,45 @@ def _lire_json(chemin: Path) -> Any:
         return None
 
 
+def _lire_etat_dict(chemin: Path, *, nom: str) -> dict[str, Any]:
+    """Lit un état de contrôle : seul un fichier absent signifie « première exécution »."""
+    try:
+        texte = Path(chemin).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise LotNonMesurable(f"{nom} inaccessible") from exc
+    try:
+        etat = json.loads(texte)
+    except json.JSONDecodeError as exc:
+        raise LotNonMesurable(f"{nom} illisible") from exc
+    if not isinstance(etat, dict):
+        raise LotNonMesurable(f"{nom} invalide")
+    return etat
+
+
+def _lots_conclus(espace: Path) -> set[int]:
+    bilan = _lire_etat_dict(Path(espace) / BILAN, nom="bilan du cerveau")
+    valeurs = bilan.get("lots_conclus", [])
+    if not isinstance(valeurs, list) or any(type(valeur) is not int or valeur <= 0 for valeur in valeurs):
+        raise LotNonMesurable("liste des lots conclus invalide")
+    return set(valeurs)
+
+
 def _ecrire_json(chemin: Path, objet: Any) -> None:
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    provisoire = chemin.with_name(chemin.name + ".tmp")
-    provisoire.write_text(json.dumps(objet, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    provisoire.replace(chemin)
+    donnees = (json.dumps(objet, ensure_ascii=False, indent=1, allow_nan=False) + "\n").encode("utf-8")
+    fd, nom_temporaire = tempfile.mkstemp(prefix=f"{chemin.name}.", suffix=".tmp", dir=chemin.parent)
+    provisoire = Path(nom_temporaire)
+    try:
+        with os.fdopen(fd, "wb") as flux:
+            flux.write(donnees)
+            flux.flush()
+            os.fsync(flux.fileno())
+        provisoire.replace(chemin)
+    finally:
+        with contextlib.suppress(OSError):
+            provisoire.unlink(missing_ok=True)
 
 
 def alleger(essai: Mapping[str, Any]) -> dict[str, Any]:
@@ -453,11 +489,60 @@ def points_exacts(tirage: Callable[[int], Mapping[str, Any] | None], depart: int
     return trouves
 
 
+def _facteurs_de_comparaison(propositions: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Les quatre premiers points doivent former un vrai plan 2 x 2."""
+    quatre = list(propositions[:4])
+    if len(quatre) != 4 or any(set(p) != set(quatre[0]) for p in quatre):
+        return []
+    facteurs = [k for k in sorted(quatre[0]) if any(p[k] != quatre[0][k] for p in quatre)]
+    if len(facteurs) != 2:
+        return []
+    a, b = facteurs
+    couples = {(p[a], p[b]) for p in quatre}
+    return facteurs if len(couples) == 4 and len({x for x, _ in couples}) == len({y for _, y in couples}) == 2 else []
+
+
+def _bras_apparies(points, propositions, facteurs, pris):
+    """Un groupe entier dans le bassin deja disponible, sans agrandir la recherche."""
+    noms = tuple(sorted(propositions[0]))
+    rangs = {tuple(p[k] for k in noms): i for i, p in enumerate(propositions)}
+    groupes = {}
+    for indice, reglages in points:
+        if indice in pris or any(k not in reglages for k in noms):
+            continue
+        rang = rangs.get(tuple(reglages[k] for k in noms))
+        if rang is None:
+            continue
+        controles = apprenant.cle_des_reglages({k: v for k, v in reglages.items() if k not in facteurs})
+        groupe = groupes.setdefault(controles, {})
+        groupe.setdefault(rang, (indice, dict(reglages)))
+        if len(groupe) == 4:
+            return [groupe[i] for i in range(4)]
+    return []
+
+
+def _bilan_comparaison(comparaison, joues):
+    """Aucune lecon experimentale sans les quatre bras exacts et notes."""
+    if comparaison.get("etat") != "PLANIFIEE":
+        return dict(comparaison)
+    recus = {c["indice"]: e for c, e in joues if c.get("source") == "ia"}
+    indices, reglages = comparaison.get("indices", []), comparaison.get("reglages", [])
+    complet = len(indices) == len(reglages) == 4 and len(set(indices)) == 4 and all(
+        i in recus and isinstance(recus[i].get("parameters"), Mapping)
+        and apprenant.cle_des_reglages(recus[i]["parameters"]) == apprenant.cle_des_reglages(attendus)
+        and type(recus[i].get("note")) in (float, int) and abs(recus[i]["note"]) < math.inf
+        for i, attendus in zip(indices, reglages)
+    )
+    return {**comparaison, "etat": "MESUREE_TRAIN" if complet else "NON_MESURABLE",
+            "notes_pb": [recus[i]["note"] for i in indices] if complet else []}
+
+
 def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tuple[Sequence[Mapping[str, Any]], float]],
                     domaines: Mapping[str, Sequence[Any]], tirage: Callable[[int], Mapping[str, Any] | None], taille: int,
                     resultats_des_sources: Mapping[str, Mapping[str, Any]], exclus_du_jugement: set[int],
                     propositions_ia: Sequence[Mapping[str, Any]] | None, graine: int,
-                    voisins_geles: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+                    voisins_geles: Sequence[Mapping[str, Any]] | None = None,
+                    comparaison_requise: bool = False, diversifier: bool = False) -> dict[str, Any]:
     """Les ``taille`` points de la suite a essayer, chacun avec sa source. Rien n'est ecrit ici."""
     premier = max((int(e["sequence_index"]) for e in essais if isinstance(e.get("sequence_index"), int)), default=0) + 1
     deja = {apprenant.cle_des_reglages(e["parameters"]) for e in essais if isinstance(e.get("parameters"), Mapping)}
@@ -469,7 +554,7 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
             deja.add(cle)
             points.append((indice, reglages))
     # 1. L'hypothese ecrite d'avance : sa region, dans l'ORDRE de la suite (aucun resultat n'est regarde).
-    quota = quota_de_l_hypothese(essais, exclus_du_jugement, taille)
+    quota = 0 if comparaison_requise else quota_de_l_hypothese(essais, exclus_du_jugement, taille)
     de_la_region = [indice for indice, reglages in points if juge.region(reglages) == "R"][:quota]
     choix: list[dict[str, Any]] = [{"indice": indice, "source": "hypothese", "note": None} for indice in de_la_region]
     pris = set(de_la_region)
@@ -478,7 +563,8 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     propositions = [dict(p) for p in (propositions_ia or [])]
     voisins = [dict(v) for v in (voisins_geles or [])]
     sources = ["statistique", "hasard", *(["ia"] if propositions else []), *(["gelee"] if voisins else [])]
-    parts = apprenant.repartir(reste, resultats_des_sources, plancher=PLANCHER, sources=sources)
+    parts = ({"ia": reste, "statistique": 0, "hasard": 0} if comparaison_requise else
+             apprenant.repartir(reste, resultats_des_sources, plancher=PLANCHER, sources=sources))
     # 6/12/2026 : les voisins des gels, à des points de la suite qui les portent EXACTEMENT (sinon ce ne serait plus un
     # voisin), jamais un réglage déjà essayé ; ce qui ne trouve pas sa place revient à la statistique et au hasard.
     retenues_gelees = 0
@@ -496,7 +582,20 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
             choix.append({"indice": indice, "source": "gelee", "note": None, "proposition": voisin["proposition"],
                           "parent": voisin["parent"], "reglage": voisin["reglage"], "correspondance": "exacte", "ecarts": 0})
     retenues = exactes = 0
-    a_essayer = propositions[:parts.get("ia", 0)]
+    comparaison = {}
+    facteurs = _facteurs_de_comparaison(propositions)
+    if facteurs:
+        bras = _bras_apparies(points, propositions[:4], facteurs, pris) if parts.get("ia", 0) >= 4 else []
+        comparaison = {"etat": "PLANIFIEE" if bras else "NON_PLANIFIEE", "facteurs": facteurs,
+                       "indices": [i for i, _ in bras], "reglages": [r for _, r in bras]}
+        for proposition, (indice, _reglages) in zip(propositions[:4], bras):
+            pris.add(indice)
+            choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition,
+                          "correspondance": "exacte", "ecarts": 0})
+        retenues = exactes = len(bras)
+    if comparaison_requise and comparaison.get("etat") != "PLANIFIEE":
+        raise LotNonMesurable("pivot TRAIN : comparaison complete introuvable; aucun essai de remplacement")
+    a_essayer = (propositions[4:] if facteurs else propositions)[:max(0, parts.get("ia", 0) - retenues)]
     exacts = points_exacts(tirage, premier, a_essayer, portee=PORTEE_DE_LA_RECHERCHE_EXACTE, interdits=essayes) if a_essayer else {}
     reglages_du_bassin = dict(points)
     for rang, proposition in enumerate(a_essayer):
@@ -523,10 +622,16 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     # sur 8 ; meilleur quart 29 % contre 28 %). Gain modeste mais constant ; appris sur le brut, il ferait moins bien.
     # Les penchants restent le repli tant qu'il y a moins de NOTES_MIN essais notés.
     modele = substitut.Substitut(utiles)
-    if modele.ajuster(substitut.essais_a_mise_egale(essais, strates(domaines))):
+    entrainement = substitut.essais_a_mise_egale(essais, strates(domaines))
+    if modele.ajuster(entrainement):
+        notes = sorted(float(e["note"]) for e in entrainement
+                       if isinstance(e.get("note"), (int, float)) and math.isfinite(e["note"]))
+        seuil = notes[(len(notes) - 1) * 3 // 4] if diversifier and notes else None
         choix += substitut.choisir_avec_le_substitut(libres, modele, combien=a_partager, part_du_hasard=part_du_hasard,
-                                                     graine=graine)
+                                                     graine=graine, **({"seuil_ei_pb": seuil} if seuil is not None else {}))
         methode = {"methode": "processus_gaussien", "cible": "note_a_mise_egale", **modele.reglage}
+        if seuil is not None:
+            methode.update(acquisition="amelioration_attendue_et_information", seuil_train_pb=seuil)
     else:
         profil = apprenant.profil_des_reglages([(essais, 1.0), *passe], utiles, strates=strates(domaines))
         choix += apprenant.choisir_les_indices(libres, profil, utiles, combien=a_partager, part_du_hasard=part_du_hasard,
@@ -535,7 +640,8 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
     choix.sort(key=lambda c: c["indice"])
     return {"premier_indice_du_bassin": premier, "premier_indice": choix[0]["indice"] if choix else None, "choix": choix,
             "parts": parts, "quota_hypothese": len(de_la_region), "statistique": methode,
-            "ia": {"proposees": len(propositions), "retenues": retenues, "exactes": exactes},
+            "ia": {"proposees": len(propositions), "retenues": retenues, "exactes": exactes,
+                   **({"comparaison": comparaison} if comparaison else {})},
             "gelee": {"proposees": len(voisins), "retenues": retenues_gelees,
                       "parents": sorted({c["parent"] for c in choix if c["source"] == "gelee"})}}
 
@@ -553,28 +659,32 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
                          dire: Callable[[str], None] = print) -> dict[str, Any]:
     """Allume l'IA locale, lui demande ``combien`` propositions, l'eteint. Tout echec rend un etat, jamais une erreur."""
     debut = time.time()
-    vide = {"propositions": [], "refusees": 0, "idee": "", "modele": None}
-    assez, raison = ia.place_suffisante()
-    if not assez:                                     # jamais au detriment des collecteurs : le lot se compose sans elle
+    vide = {"propositions": [], "refusees": 0, "idee": "", "modele": None, "lieu": None}
+    lieu, raison = ia.ou_tourner()
+    if lieu is None:                                  # jamais au detriment des collecteurs : le lot se compose sans elle
         dire(f"   IA locale : pas allumée ({raison}) ; ce lot se compose sans elle.")
         return {**vide, "etat": "PAS_DE_PLACE", "raison": raison, "duree_s": 0.0}
-    dire("   IA locale : je l'allume (elle s'éteindra dès sa réponse)...")
-    with ia.serveur_a_la_demande() as joignable:
+    # 12/12/2026 : carte graphique pleine -> sur le processeur, si la mémoire vive et les cœurs ont la place.
+    sur_le_processeur = {"sur_processeur": True} if lieu == "processeur" else {}
+    vide["lieu"] = lieu
+    dire("   IA locale : je l'allume" + (" sur le processeur (carte graphique pleine ; plus lente)" if sur_le_processeur else "")
+         + " (elle s'éteindra dès sa réponse)...")
+    with ia.serveur_a_la_demande(**sur_le_processeur) as joignable:
         if not joignable:
             return {**vide, "etat": "ABSENTE", "duree_s": round(time.time() - debut, 1)}
         facon = {**REGLAGE_PAR_DEFAUT, **dict(reglage or {})}
-        modele = ia.meilleur_modele()                 # 4/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
+        modele = ia.modele_pour(lieu)                 # 4/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
         vide["modele"] = modele
         reponse = ia.demander(textes.consigne_pour_l_ia(lecons, noms, domaines, historique, combien=combien, meilleurs=meilleurs,
                                                         notes=notes, style=facon["style"]),
                               textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"]),
                               reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0,
-                              modele=modele, contexte=ia.contexte_pour(modele))
+                              modele=modele, contexte=ia.contexte_pour(modele), **sur_le_processeur)
     if reponse is None:
         return {**vide, "etat": "MUETTE", "duree_s": round(time.time() - debut, 1)}
     valides, refusees = propositions_valides(reponse, noms, domaines)
     return {"etat": "OK", "propositions": valides, "refusees": refusees, "idee": str(reponse.get("idee") or "")[:300],
-            "modele": vide["modele"], "duree_s": round(time.time() - debut, 1)}
+            "modele": vide["modele"], "lieu": lieu, "duree_s": round(time.time() - debut, 1)}
 
 
 def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
@@ -583,16 +693,18 @@ def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[
     """« L'IA aussi doit s'ameliorer » : apres un lot, elle relit le verdict de ses propositions et s'ecrit UNE lecon
     courte, qu'elle relira avant les suivantes. Ce sont ses mots, non verifies ; ils ne servent qu'a elle. ``None`` si la
     machine n'a pas la place, si l'IA est absente, ou si elle ne rend rien."""
-    assez, raison = ia.place_suffisante()
-    if not assez:
+    lieu, raison = ia.ou_tourner()
+    if lieu is None:
         dire(f"   IA locale : pas de note pour ce lot ({raison}).")
         return None
-    with ia.serveur_a_la_demande() as joignable:
+    sur_le_processeur = {"sur_processeur": True} if lieu == "processeur" else {}     # 12/12/2026 : carte pleine
+    with ia.serveur_a_la_demande(**sur_le_processeur) as joignable:
         if not joignable:
             return None
-        modele = ia.meilleur_modele()                 # 5/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
+        modele = ia.modele_pour(lieu)                 # 5/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
         reponse = ia.demander(textes.consigne_de_bilan_pour_l_ia(verdicts, meilleurs, mesures), textes.SCHEMA_DE_LA_LECON,
-                              reflexion=True, temperature=0.3, delai_s=600.0, modele=modele, contexte=ia.contexte_pour(modele))
+                              reflexion=True, temperature=0.3, delai_s=600.0, modele=modele, contexte=ia.contexte_pour(modele),
+                              **sur_le_processeur)
     lecon = str((reponse or {}).get("lecon") or "").strip()
     affirmations = (reponse or {}).get("affirmations")
     return {"lecon": lecon[:300], "affirmations": affirmations if isinstance(affirmations, list) else []} if lecon else None
@@ -660,9 +772,9 @@ def meilleurs_essais(essais: Sequence[Mapping[str, Any]], noms: Sequence[str], d
 def preparer(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, Sequence[Any]] | None = None,
              tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
              proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
-             ecrire: bool = True, sans_ia: bool = False) -> dict[str, Any] | None:
+             ecrire: bool = True, sans_ia: bool = False, pivot_train: bool = False) -> dict[str, Any] | None:
     options = dict(taille=taille, domaines=domaines, tirage=tirage, proposer=proposer,
-                   dire=dire, ecrire=ecrire, sans_ia=sans_ia)
+                   dire=dire, ecrire=ecrire, sans_ia=sans_ia, pivot_train=pivot_train)
     if not ecrire:
         return _preparer_sous_verrou(racine, espace, **options)
     try:
@@ -695,10 +807,56 @@ def _plan_concorde(plan: Any, dernier: Mapping[str, Any], campagne: str) -> bool
         return False
 
 
+def _retour_train(memoire: Mapping[str, Any], campagne: str) -> tuple[str | None, bool]:
+    """Retour du dernier lot conclu du corpus, sans utiliser de mesure hors TRAIN."""
+    campagnes = memoire.get("campagnes")
+    fiche = campagnes.get(campagne[:16]) if isinstance(campagnes, Mapping) else None
+    lots = fiche.get("lots") if isinstance(fiche, Mapping) else None
+    dernier = lots[-1] if isinstance(lots, list) and lots else None
+    if not isinstance(dernier, Mapping):
+        return None, False
+    numero, stagnation = dernier.get("lot"), dernier.get("lots_sans_progres")
+    if type(numero) is not int or numero < 1 or type(stagnation) is not int or stagnation < 0:
+        return None, False
+    pivot = stagnation >= PATIENCE
+    mesures = []
+    for cle, libelle in (("meilleur_pb_du_lot", "meilleur du lot"), ("meilleur_pb", "meilleur du corpus")):
+        v = dernier.get(cle)
+        if type(v) in (float, int) and abs(v) < math.inf:
+            mesures.append(f"{libelle} {v:+.1f} pb nets")
+    sources = dernier.get("par_source")
+    if isinstance(sources, Mapping):
+        for source in ("ia", "statistique", "hasard"):
+            bilan = sources.get(source)
+            if isinstance(bilan, Mapping):
+                n, k = bilan.get("essais"), bilan.get("dans_le_meilleur_quart")
+                if type(n) is int and type(k) is int and 0 <= k <= n and n > 0:
+                    mesures.append(f"{source} : {k}/{n} dans le meilleur quart")
+    comparaison = dernier.get("comparaison_ia")
+    if isinstance(comparaison, Mapping):
+        etat = comparaison.get("etat")
+        if etat == "MESUREE_TRAIN":
+            mesures.append("les quatre bras exacts ont ete notes en TRAIN seulement; aucun effet confirme hors echantillon")
+        elif etat in ("NON_MESURABLE", "NON_PLANIFIEE"):
+            mesures.append("comparaison non exploitable: ne deduis aucun effet, propose une comparaison realisable")
+    detail = "; ".join(mesures)
+    consigne = (
+        "Propose une hypothese distincte et falsifiable, pas un voisin du meilleur par defaut. "
+        if pivot else "Formule une hypothese a partir de ce dernier resultat. "
+    )
+    return (f"Diagnostic TRAIN du labo, lot {numero} : {stagnation} lot(s) sans nouveau meilleur du corpus. "
+            + (detail + ". " if detail else "") + consigne
+            + "Decris dans idee le temoin, le facteur et le resultat qui permettrait de l'invalider. "
+              "Si le budget et les valeurs permises le permettent, compare aussi une interaction a deux facteurs "
+              "dans tes quatre premieres propositions (temoin, A, B, A+B), sinon isole un seul facteur. "
+              "Ne presente jamais TRAIN comme une validation.",
+            pivot)
+
+
 def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, Sequence[Any]] | None = None,
              tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
              proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
-             ecrire: bool = True, sans_ia: bool = False) -> dict[str, Any] | None:
+             ecrire: bool = True, sans_ia: bool = False, pivot_train: bool = False) -> dict[str, Any] | None:
     """Compose le lot suivant et l'inscrit au registre AVANT qu'il ne soit joue. Un lot interrompu est repris tel quel."""
     racine, espace = Path(racine), Path(espace)
     if domaines is None or tirage is None:
@@ -709,7 +867,7 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
         registre = lire_le_registre(espace)
     except (OSError, ValueError) as exc:
         raise LotNonMesurable("registre des choix illisible") from exc
-    conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
+    conclus = _lots_conclus(espace)
     if registre and registre[-1].get("lot") not in conclus:
         dernier = registre[-1]
         plan = _lire_json(espace / LOT)
@@ -717,10 +875,20 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
             raise LotNonMesurable("plan du lot ouvert absent ou différent du registre")
         if _essais_plannifies(dernier["choix"], essais) is not None and ecrire:
             conclure(racine, espace, domaines=domaines, dire=dire)
-            conclus = set((_lire_json(espace / BILAN) or {}).get("lots_conclus") or [])
+            conclus = _lots_conclus(espace)
         if dernier.get("lot") not in conclus:
             dire(f"   Cerveau : je reprends le lot n° {plan['lot']} là où il s'était arrêté.")
-            return {**plan, "repris": True}
+            indices = [c["indice"] for c in dernier["choix"]]
+            joues = {e["sequence_index"] for e in essais if type(e.get("sequence_index")) is int}
+            manques = sorted(i for i in indices if i not in joues)
+            if not manques and ecrire:
+                raise LotNonMesurable("tous les indices sont presents, mais le lot ne se conclut pas")
+            depasses = [i for i in manques if i < max(joues, default=0)]
+            if depasses:
+                raise LotNonMesurable(f"indices manquants derriere le curseur : {depasses[:8]}")
+            if pivot_train and (plan.get("ia") or {}).get("comparaison", {}).get("etat") != "PLANIFIEE":
+                raise LotNonMesurable("pivot TRAIN : lot precedent sans comparaison, a reprendre separément")
+            return {**plan, "repris": True, "indices_restants": manques}
     lot = int(registre[-1].get("lot") or 0) + 1 if registre else 1
     # 11/12/2026 : lecture STRICTE (comme a la conclusion) : une memoire illisible se refuse, jamais lue comme vide
     # puis ecrasee au lot suivant (test_preparer_refuse_une_memoire_illisible_sans_l_ecraser).
@@ -736,34 +904,68 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
     exclus = juge.indices_choisis(espace)
     part_prevue = apprenant.repartir(max(0, int(taille) - quota_de_l_hypothese(essais, exclus, int(taille))), memoire.get("sources") or {},
                                      plancher=PLANCHER, sources=["statistique", "hasard", "ia"])["ia"]
-    combien = part_prevue + MARGE_DE_PROPOSITIONS
+    combien = max(4, part_prevue + MARGE_DE_PROPOSITIONS) if pivot_train else part_prevue + MARGE_DE_PROPOSITIONS
     reglage_utilise = None
+    retour_train, pivot_conseille = None, False
     if sans_ia or not noms:
         reponse = {"etat": "NON_DEMANDEE" if sans_ia else "PAS_ENCORE_DE_LECONS", "propositions": [], "refusees": 0, "idee": "", "duree_s": 0.0}
     else:
         historique = [p for p in ((memoire.get("ia") or {}).get("propositions") or [])][-20:]
         reglage_utilise = reglage_de_l_ia(racine)
-        reponse = (proposer or proposer_avec_ollama)(lecons=lecons, noms=noms, domaines=domaines, historique=historique,
-                                                     combien=combien, graine=lot,
-                                                     meilleurs=meilleurs_essais(essais, noms, domaines),
-                                                     reglage=dict(reglage_utilise),
-                                                     notes=[str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
-                                                            if note.get("lecon")][-3:]
-                                                     + [f"REJETÉE par le labo ({note.get('raison')}) : {note.get('lecon')}"
-                                                        for note in ((memoire.get("ia") or {}).get("lecons_rejetees") or [])[-2:]])
+        retour_train, pivot_conseille = _retour_train(memoire, campagne.name)
+        contexte_ia = {
+            "lecons": lecons,
+            "noms": noms,
+            "domaines": domaines,
+            "historique": historique,
+            "combien": combien,
+            "graine": lot,
+            "meilleurs": meilleurs_essais(essais, noms, domaines),
+            "reglage": dict(reglage_utilise),
+            "notes": ([retour_train] if retour_train else [])
+                     + [str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
+                      if note.get("lecon")][-3:]
+                     + [f"REJETÉE par le labo ({note.get('raison')}) : {note.get('lecon')}"
+                        for note in ((memoire.get("ia") or {}).get("lecons_rejetees") or [])[-2:]],
+        }
+        try:
+            reponse = (proposer or proposer_avec_ollama)(**contexte_ia)
+        except Exception as exc:  # noqa: BLE001 - les pannes du modèle n'annulent pas les sources déterministes
+            reponse = {"etat": "ERREUR", "erreur": type(exc).__name__, "propositions": [], "refusees": 0,
+                       "idee": "", "duree_s": 0.0, "modele": None}
+            dire(f"   IA locale : erreur {type(exc).__name__} ; lot poursuivi sans propositions IA.")
     valides, refus_supplementaires = propositions_valides(reponse, noms, domaines)
     refus = int(reponse.get("refusees") or 0) + refus_supplementaires
+    quartet = valides[:4] if _facteurs_de_comparaison(valides) else []
     valides, contraires = filtrer_selon_les_lecons(valides, lecons)       # le labo verifie les idees de l'IA
-    plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage, taille=int(taille),
+    quartet_filtre = bool(quartet and any(p not in valides for p in quartet))
+    if quartet_filtre:
+        valides = [p for p in valides if p not in quartet]
+    if pivot_train and (quartet_filtre or not quartet):
+        raise LotNonMesurable("pivot TRAIN : aucune comparaison complete proposee et validee")
+    if retour_train is None and not pivot_train:
+        _retour_informatif, pivot_conseille = _retour_train(memoire, campagne.name)
+    plan = composer_le_lot(essais=essais, passe=passe, domaines=domaines, tirage=tirage,
+                           diversifier=pivot_conseille and not pivot_train,
+                           taille=4 if pivot_train else int(taille), comparaison_requise=pivot_train,
                            resultats_des_sources=memoire.get("sources") or {}, exclus_du_jugement=exclus,
                            propositions_ia=valides, graine=lot,
-                           voisins_geles=voisins_des_gels(reglages_geles(racine), domaines))
+                           voisins_geles=[] if pivot_train else voisins_des_gels(reglages_geles(racine), domaines))
     appel_effectue = reponse.get("etat") not in {"NON_DEMANDEE", "PAS_ENCORE_DE_LECONS", "PAS_DE_PLACE", "ABSENTE"}
-    plan.update(schema=SCHEMA, lot=lot, repris=False, taille=int(taille), campagne=campagne.name[:16],
+    plan.update(schema=SCHEMA, lot=lot, repris=False, taille=4 if pivot_train else int(taille), campagne=campagne.name[:16],
                 ecrit_le=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                ia={**plan["ia"], "etat": reponse.get("etat"), "idee": reponse.get("idee") or "", "refusees": refus,
+                ia={**plan["ia"], "etat": reponse.get("etat"), "erreur": reponse.get("erreur"),
+                    "idee": reponse.get("idee") or "", "refusees": refus,
                     "contraires": contraires, "reglage": reglage_utilise if appel_effectue else None,
                     "duree_s": reponse.get("duree_s"), "modele": reponse.get("modele") if appel_effectue else None, "reglages": list(noms)})
+    if quartet_filtre:
+        plan["ia"]["comparaison"] = {"etat": "NON_PLANIFIEE", "raison": "un bras refuse par les controles",
+                                      "facteurs": _facteurs_de_comparaison(quartet)}
+    if retour_train:
+        plan["ia"]["retour_train"] = retour_train
+        if pivot_conseille:
+            plan["ia"]["pivot_train"] = retour_train
+        dire(f"   Cerveau : {retour_train}")
     compte = {source: sum(1 for c in plan["choix"] if c["source"] == source) for source in ("hypothese", *SOURCES)}
     dire(f"   Cerveau : lot n° {lot} = {len(plan['choix'])} essais (" + ", ".join(
         f"{textes.NOMS_DES_SOURCES[s]} {n}" for s, n in compte.items() if n) + f"). IA : {reponse.get('etat')}"
@@ -894,8 +1096,8 @@ def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, 
     if domaines is None:
         domaines, _tirage = moteur_du_labo()
     registre = lire_le_registre(espace)
-    etat = _lire_json(espace / BILAN) or {}
-    conclus = [int(n) for n in etat.get("lots_conclus") or []]
+    etat = _lire_etat_dict(espace / BILAN, nom="bilan du cerveau")
+    conclus = sorted(_lots_conclus(espace))
     a_conclure = [lot for lot in registre if int(lot.get("lot") or 0) not in conclus]
     if not a_conclure:
         return None
@@ -928,19 +1130,42 @@ def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, 
     du_lot = _resume([e for _c, e in joues])
     # Qui a le mieux choisi se juge A TAILLE DE MISE EGALE (l'echelle de chaque niveau est mesuree sur toute la campagne).
     egales = dict(zip((e["sequence_index"] for e in essais), apprenant.notes_a_echelle_egale(essais, strates(domaines)), strict=True))
-    par_source = apprenant.bilan_des_sources([{"source": c["source"], "note": egales.get(c["indice"])} for c, _e in joues])
+    plan = _lire_json(espace / LOT) or {}
+    numero = int(lot["lot"])
+    if lot.get("signature_plan") is not None and not _plan_concorde(plan, lot, campagne.name):
+        raise LotNonMesurable("plan du lot a conclure absent ou different du registre")
+    preuve_ia = dict(plan.get("ia") or {}) if plan.get("lot") == numero else {}
+    comparaison = preuve_ia.get("comparaison")
+    if isinstance(comparaison, dict):
+        preuve_ia["comparaison"] = _bilan_comparaison(comparaison, joues)
+    # Le moteur peut jouer un voisin. Le score reste dans TRAIN, mais ne mesure pas l'idee de l'IA.
+    ia_mesurees = {
+        choix["indice"] for choix, essai in joues
+        if choix["source"] == "ia"
+        and isinstance((proposition := choix.get("proposition")), Mapping) and proposition
+        and isinstance((parametres := essai.get("parameters")), Mapping)
+        and all(k in parametres and type(parametres[k]) is not bool and type(v) is not bool
+                and parametres[k] == v for k, v in proposition.items())
+    }
+    non_mesurables = set(comparaison.get("indices", [])) if (
+        isinstance(comparaison, dict) and preuve_ia["comparaison"]["etat"] == "NON_MESURABLE"
+    ) else set()
+    ia_mesurees.difference_update(non_mesurables)
+    par_source = apprenant.bilan_des_sources([
+        {"source": ("ia_comparaison_incomplete" if c["indice"] in non_mesurables else
+                    "ia_non_exacte" if c["source"] == "ia" and c["indice"] not in ia_mesurees else c["source"]),
+         "note": egales.get(c["indice"])} for c, _e in joues
+    ])
     meilleur = _resume(essais)["meilleur_pb"]
     en_progres = (meilleur is not None and (avant["meilleur_pb"] is None or meilleur - avant["meilleur_pb"] >= PROGRES_MIN_PB))
     sans_progres = 0 if en_progres else int(etat.get("lots_sans_progres") or 0) + 1
-    plan = _lire_json(espace / LOT) or {}
-    numero = int(lot["lot"])
     bilan = {"schema": SCHEMA, "lot": numero, "campagne": campagne.name[:16],
              "corpus": _dates_du_corpus(espace) or f"d'empreinte {campagne.name[:16]}",
              "heure": (heure or (lambda: time.strftime("%d/%m/%Y à %H:%M")))(),
              "conclu_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "essais_du_lot": len(joues), "par_source": par_source,
              "mediane_pb_du_lot": du_lot["mediane_pb"], "meilleur_pb_du_lot": du_lot["meilleur_pb"], "meilleur_pb": meilleur,
              "avant": avant, "lots_sans_progres": sans_progres, "progresse": sans_progres < PATIENCE,
-             "ia": plan.get("ia") if plan.get("lot") == numero else {},
+             "ia": preuve_ia,
              "gels_positifs": [{"id": g["id"], "usd_par_jour": g["usd_par_jour"], "trades": g["trades"]}
                                for g in geler_les_positifs(racine, campagne.name, essais)],
              "filiation": filiation_des_gels(reglages_geles(racine), [c for c, _e in joues], numero)}
@@ -954,8 +1179,11 @@ def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, 
         sources[source] = {"succes": round(OUBLI * float(ancien.get("succes") or 0.0) + int(neuf.get("dans_le_meilleur_quart") or 0), 4),
                            "essais": round(OUBLI * float(ancien.get("essais") or 0.0) + int(neuf.get("essais") or 0), 4)}
     fiche = memoire.setdefault("campagnes", {}).setdefault(campagne.name[:16], {"espace": str(espace), "lots": []})
-    fiche["lots"].append({cle: bilan[cle] for cle in ("lot", "conclu_le", "essais_du_lot", "par_source", "mediane_pb_du_lot",
-                                                      "meilleur_pb_du_lot", "meilleur_pb", "lots_sans_progres")})
+    entree_lot = {cle: bilan[cle] for cle in ("lot", "conclu_le", "essais_du_lot", "par_source", "mediane_pb_du_lot",
+                                             "meilleur_pb_du_lot", "meilleur_pb", "lots_sans_progres")}
+    if isinstance(comparaison, dict):
+        entree_lot["comparaison_ia"] = preuve_ia["comparaison"]
+    fiche["lots"].append(entree_lot)
     fiche.update(essais=len(essais), meilleur_pb=meilleur, corpus=bilan["corpus"])
     lecons, ordre = _lecons(essais, domaines)
     memoire["lecons"] = lecons
@@ -970,7 +1198,7 @@ def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, 
     notes_du_lot =[float(egales[c["indice"]]) for c, _e in joues if egales.get(c["indice"]) is not None]
     passees = (memoire.setdefault("ia", {}).setdefault("propositions", []))
     for choix, essai in joues:
-        if choix["source"] == "ia":
+        if choix["indice"] in ia_mesurees:
             passees.append({"lot": numero, "campagne": campagne.name, "conclusion_id": cle_lot,
                             "proposition": choix.get("proposition"), "note_pb": essai.get("note"),
                             "verdict": _verdict(egales.get(choix["indice"]), notes_du_lot)})

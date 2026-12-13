@@ -766,6 +766,23 @@ def test_option_famille_ne_certifie_que_la_famille_demandee(tmp_path):
     assert sorted(s["famille"] for s in index["shards"]) == ["fills_forward", "snapshot"]
 
 
+
+def test_option_famille_accepte_une_liste_pour_la_voie_rapide_du_labo(tmp_path):
+    # 13/12/2026 (Florent : « Il faut vraiment que ce CMD rattrape absolument toutes les données qu'on a besoin pour le
+    # labo. Et on doit récupérer ces données ultra rapidement ») : RATTRAPAGE.cmd scelle en UN passage les familles du
+    # labo, sans relire les rubans des autres ; une famille demandée mais absente ne gêne pas.
+    data = tmp_path / "runtime" / "data"
+    data.mkdir(parents=True)
+    (data / "vault_snapshots.jsonl").write_text(json.dumps(_snap()) + "\n", encoding="utf-8")
+    (data / "vault_fills_poll.jsonl").write_text(json.dumps(_fill(tid=1)) + "\n", encoding="utf-8")
+    assert scl.main(["--root", str(tmp_path), "--now-ms", str(NOW), "--famille", "position,snapshot"]) == 0
+    index = json.loads((tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    assert [s["famille"] for s in index["shards"]] == ["snapshot"]
+    assert scl.main(["--root", str(tmp_path), "--now-ms", str(NOW), "--famille", "snapshot, fills_forward"]) == 0
+    index = json.loads((tmp_path / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    assert sorted(s["famille"] for s in index["shards"]) == ["fills_forward", "snapshot"], "le snapshot n'est pas redéposé"
+
+
 # ─────────────── 16/11 : deux familles étaient datées « jour inconnu » ───────────────
 def test_position_et_trades_marche_sont_DATEES_et_non_0000_00_00():
     """DÉFAUT MESURÉ PAR LA MATRICE DU COFFRE, conséquence directe sur la recherche.

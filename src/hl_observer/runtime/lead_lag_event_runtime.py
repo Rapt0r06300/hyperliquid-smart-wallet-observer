@@ -29,6 +29,7 @@ from hl_observer.paper_trading.paper_engine import (
     PaperPosition,
 )
 from hl_observer.position_lifecycle.reconstructor import LifecycleAction
+from hl_observer.runtime.ecrivain_en_fond import EcrivainEnFond
 from hl_observer.signals.leader_delta import LeaderDelta
 
 DEFAULT_CONFIG = Path("runtime") / "data" / "lead_lag_config_gele.json"
@@ -52,6 +53,10 @@ class LeadLagEventOutcome:
     paper_result: PaperDecisionResult | None = None
 
 
+#: 12/12/2026 : intervalle minimal entre deux sauvegardes déclenchées par le seul prix d'une transaction.
+PRIX_SEUL_SAUVEGARDE_MIN_NS = 1_000_000_000
+
+
 class LeadLagEventPaperRuntime:
     """Bounded fail-closed bridge from a live trade event to local paper."""
 
@@ -66,8 +71,13 @@ class LeadLagEventPaperRuntime:
         paper_engine: PaperEngine | None = None,
         seen_capacity: int = 100_000,
         latency_sample_interval_ms: int = 1_000,
+        ecriture_en_fond: bool = False,
     ) -> None:
         self.root = Path(root)
+        # 13/12/2026 : dans le collecteur BBO, les écritures (journal, état, statut) partent dans un fil à part :
+        # une ouverture de fichier sur disque saturé tenait le fil principal 20 s (voir ecrivain_en_fond.py).
+        # Les décisions restent calculées ici, au même instant ; seule l'écriture sur le disque est différée.
+        self._ecrivain = EcrivainEnFond(nom="lead-lag-ecriture") if ecriture_en_fond else None
         self.config_path = Path(config_path or self.root / DEFAULT_CONFIG)
         self.decisions_path = Path(decisions_path or self.root / DEFAULT_DECISIONS)
         self.status_path = Path(status_path or self.root / DEFAULT_STATUS)
@@ -84,6 +94,7 @@ class LeadLagEventPaperRuntime:
         self._last_latency_sample_ns: int | None = None
         self._config_error: str | None = None
         self._state_error: str | None = None
+        self._dernier_etat_ns: int | None = None
         try:
             self.config = load_frozen_evidence(self.config_path)
         except FrozenLeadLagEvidenceError as exc:
@@ -139,7 +150,8 @@ class LeadLagEventPaperRuntime:
 
         previous_price = self._last_trade_price.get(coin)
         self._last_trade_price[coin] = trade_price
-        self._persist_state()
+        # 12/12/2026 : le prix seul est sauvegardé au plus une fois par seconde (voir _persist_state).
+        self._persist_state(prix_seul=True)
         if self.config is None:
             return LeadLagEventOutcome(
                 event_id,
@@ -328,7 +340,8 @@ class LeadLagEventPaperRuntime:
         )
 
     def _record(self, outcome: LeadLagEventOutcome, **extra: Any) -> None:
-        self.decisions_path.parent.mkdir(parents=True, exist_ok=True)
+        if self._ecrivain is None:
+            self.decisions_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "event_id": outcome.event_id,
             "coin": outcome.coin,
@@ -340,8 +353,12 @@ class LeadLagEventPaperRuntime:
             "lane": LANE_ID,
             **extra,
         }
+        ligne = json.dumps(payload, ensure_ascii=False, default=str) + "\n"
+        if self._ecrivain is not None:
+            self._ecrivain.ajouter(self.decisions_path, ligne)   # file pleine : refus compté dans le statut
+            return
         with self.decisions_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+            handle.write(ligne)
 
     def _state_payload(self) -> dict[str, Any]:
         return {
@@ -354,8 +371,29 @@ class LeadLagEventPaperRuntime:
             "positions": [asdict(position) for position in self.paper_engine.positions],
         }
 
-    def _persist_state(self) -> None:
-        """Atomic snapshot; failure is visible in status but never kills collection."""
+    def _persist_state(self, *, prix_seul: bool = False) -> None:
+        """Atomic snapshot; failure is visible in status but never kills collection.
+
+        12/12/2026 : appelée à CHAQUE transaction Binance pour retenir le dernier prix, cette écriture occupait
+        62 % du fil principal du collecteur BBO (piles relevées sur le processus vivant), qui jetait alors
+        ~1/3 de ses lignes. Le prix seul est sauvegardé au plus une fois par seconde ; une décision (acceptée
+        ou refusée) l'est toujours tout de suite, avec le dernier prix connu.
+        """
+        maintenant_ns = time.perf_counter_ns()      # horloge propre : ne consomme pas celle de la latence
+        if (
+            prix_seul
+            and self._dernier_etat_ns is not None
+            and maintenant_ns - self._dernier_etat_ns < PRIX_SEUL_SAUVEGARDE_MIN_NS
+        ):
+            return
+        self._dernier_etat_ns = maintenant_ns
+        if self._ecrivain is not None:
+            self._ecrivain.instantane(
+                self.state_path,
+                json.dumps(self._state_payload(), ensure_ascii=False, indent=2),
+                rappel=self._apres_ecriture_etat,
+            )
+            return
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
         try:
@@ -442,6 +480,10 @@ class LeadLagEventPaperRuntime:
             "last_coin": outcome.coin if outcome else None,
             "last_latency_ms": outcome.latency_ms if outcome else None,
         }
+        if self._ecrivain is not None:
+            payload["ecritures_en_fond"] = self._ecrivain.etat()
+            self._ecrivain.instantane(self.status_path, json.dumps(payload, ensure_ascii=False, indent=2))
+            return
         self.status_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.status_path.with_suffix(self.status_path.suffix + ".tmp")
         try:
@@ -453,6 +495,18 @@ class LeadLagEventPaperRuntime:
         except OSError:
             with suppress(OSError):
                 temporary.unlink(missing_ok=True)
+
+    def _apres_ecriture_etat(self, erreur: BaseException | None) -> None:
+        """Rappel du fil d'écriture : même état d'erreur que l'écriture directe."""
+        self._state_error = None if erreur is None else f"STATE_WRITE_FAILED:{erreur.__class__.__name__}"
+
+    def vider_ecritures(self, delai_s: float = 30.0) -> bool:
+        """Attend que les écritures en fond soient sur le disque (vrai tout de suite sans écrivain)."""
+        return True if self._ecrivain is None else self._ecrivain.vider(delai_s)
+
+    def fermer_ecritures(self, delai_s: float = 30.0) -> bool:
+        """Écrit ce qui reste et arrête le fil d'écriture (sans effet sans écrivain)."""
+        return True if self._ecrivain is None else self._ecrivain.fermer(delai_s)
 
     def _remember(self, event_id: str) -> None:
         if len(self._seen_order) == self._seen_order.maxlen and self._seen_order:

@@ -47,6 +47,15 @@ CACHE_EPOQUE = 3
 #: horodatages plausibles (ms) : avant 2024 ou après 2031, la ligne ne date rien
 TS_MIN_PLAUSIBLE = 1_704_067_200_000
 TS_MAX_PLAUSIBLE = 1_924_992_000_000
+#: 13/12/2026 — familles dont la SOURCE rend un historique profond (candleSnapshot, fundingHistory, userFillsByTime,
+#: userNonFundingLedgerUpdates) : une ligne de 2020-2023 y est une vraie donnée, pas une horloge cassée. Mesuré sur le
+#: vrai coffre : 52 049 bougies et 78 919 funding d'avant 2024 comptés « sans horodatage » rendaient candle et
+#: funding_history INCOMPLÈTES à chaque passage, et le rattrapage ne rebouchait donc AUCUN de leurs trous.
+HISTORIQUE_DE_LA_SOURCE = frozenset({"candle", "candle_comptant", "funding_history", "fills_backfill", "vault_ledger"})
+#: 1/1/2010 : avant, aucune donnée crypto ; des secondes prises pour des millisecondes (~1,7e9) restent dehors
+TS_MIN_HISTORIQUE = 1_262_304_000_000
+#: époque du cache de ces familles : leurs résultats lus avec le plancher 2024 sont relus une fois, les autres gardés
+CACHE_EPOQUE_HISTORIQUE = 4
 #: un trou de famille commence à 60 secondes sans aucune donnée ; un trou de coin à 2 minutes
 SEUIL_TROU_FAMILLE_S = 60
 SEUIL_TROU_COIN_MIN = 2
@@ -59,6 +68,16 @@ PAS_FIXE = frozenset({"candle", "candle_comptant", "funding_history"})
 #: le pas de chaque série, en ms ; une série = (coin, intervalle) ; le funding est horaire
 PAS_MS = {"1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000,
           "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000}
+
+
+def plancher_ms(famille: str) -> int:
+    """Le plus ancien horodatage plausible d'une famille (ms)."""
+    return TS_MIN_HISTORIQUE if famille in HISTORIQUE_DE_LA_SOURCE else TS_MIN_PLAUSIBLE
+
+
+def epoque(famille: str) -> int:
+    """L'époque de lecture du cache d'une famille."""
+    return CACHE_EPOQUE_HISTORIQUE if famille in HISTORIQUE_DE_LA_SOURCE else CACHE_EPOQUE
 
 
 # ----------------------------------------------------------------------------- intervalles (purs, testés)
@@ -112,6 +131,7 @@ def analyser_fragment(argument: tuple[str, str]) -> dict[str, Any]:
     secondes: set[int] = set()
     minutes: dict[str, set[int]] = {}
     lignes = sans_horodatage = illisibles = 0
+    plancher = plancher_ms(famille)
     with ouvrir_lecture(Path(chemin)) as flux:
         for brut in flux:
             brut = brut.strip()
@@ -127,7 +147,7 @@ def analyser_fragment(argument: tuple[str, str]) -> dict[str, Any]:
                 illisibles += 1
                 continue
             ts = S._ts_primaire(record, famille)
-            if not isinstance(ts, (int, float)) or not TS_MIN_PLAUSIBLE <= ts <= TS_MAX_PLAUSIBLE:
+            if not isinstance(ts, (int, float)) or not plancher <= ts <= TS_MAX_PLAUSIBLE:
                 sans_horodatage += 1
                 continue
             s = int(ts) // 1000
@@ -156,7 +176,7 @@ def _cle(chemin: Path, famille: str = "") -> str:
     """Identité locale pour le cache de DIAGNOSTIC, pas une preuve de certification."""
     st = chemin.stat()
     propre = Path(os.path.normpath(chemin)).as_posix()
-    return json.dumps([CACHE_EPOQUE, famille, propre, st.st_dev, st.st_ino,
+    return json.dumps([epoque(famille), famille, propre, st.st_dev, st.st_ino,
                        st.st_size, st.st_mtime_ns, st.st_ctime_ns], separators=(",", ":"))
 
 
@@ -183,7 +203,7 @@ def _resultat_valide(r: object, famille: str) -> bool:
     valides = r["lignes"] - r["sans_horodatage"] - r["illisibles"]
     secondes, coins = r.get("secondes"), r.get("coins")
     if valides < 0 or not isinstance(coins, dict) or not _intervalles_valides(
-        secondes, minimum=TS_MIN_PLAUSIBLE // 1000, maximum=TS_MAX_PLAUSIBLE // 1000,
+        secondes, minimum=plancher_ms(famille) // 1000, maximum=TS_MAX_PLAUSIBLE // 1000,
     ):
         return False
     if longueur(secondes) > valides or bool(secondes) != bool(coins):
@@ -199,7 +219,7 @@ def _resultat_valide(r: object, famille: str) -> bool:
             if not symbole.strip() or not pas:
                 return False
         if not intervalles or not _intervalles_valides(
-            intervalles, minimum=TS_MIN_PLAUSIBLE // pas, maximum=TS_MAX_PLAUSIBLE // pas,
+            intervalles, minimum=plancher_ms(famille) // pas, maximum=TS_MAX_PLAUSIBLE // pas,
         ):
             return False
         total_pas += longueur(intervalles)
@@ -215,8 +235,8 @@ def _lire_cache(chemin_cache: Path) -> dict[str, dict[str, Any]]:
                 e = json.loads(ligne)
                 cle = e["cle"]
                 champs = json.loads(cle)
-                if (not isinstance(champs, list) or len(champs) != 8 or champs[0] != CACHE_EPOQUE
-                        or not isinstance(champs[1], str)):
+                if (not isinstance(champs, list) or len(champs) != 8 or not isinstance(champs[1], str)
+                        or champs[0] != epoque(champs[1])):
                     continue
                 r = e["resultat"]
             except (ValueError, KeyError, TypeError):

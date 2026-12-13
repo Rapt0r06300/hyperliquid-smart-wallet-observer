@@ -102,6 +102,11 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # cle, sans rien telecharger : `sur`. Le telechargement lui-meme (cle de Florent, des centaines de Go) : `danger`.
     ("CRYPTOHFTDATA_plan",    "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd", ["--plan", "--hors-ligne"], 120, "sur"),
     ("CRYPTOHFTDATA",         "TELECHARGER_TOUT_CRYPTOHFTDATA.cmd", [],          0,   "danger"),
+    # 13/12/2026 — TELECHARGER_DONNEES (télécharger au lieu de collecter) : `--help` affiche l'aide et rend la main, sans
+    # réseau ni écriture : `sur`. Le téléchargement lui-même (des dizaines de Go, puis admission au coffre) : `danger`,
+    # jamais lancé par le harnais ; il se valide par un vrai double-clic.
+    ("TELECHARGER_aide",      "TELECHARGER_DONNEES.cmd",           ["--help"],    30,   "sur"),
+    ("TELECHARGER",           "TELECHARGER_DONNEES.cmd",           [],             0,   "danger"),
     # 26/11/2026 — OPTIMISE : `--plan` fait les controles et affiche le plan, RIEN n est lance : `sur`.
     # Le passage complet pousse sur GitHub (effet externe) : `danger`, jamais en auto.
     # RETIRE : OPTIMISE.cmd mis a la corbeille par Florent le 26/11/2026 a 22:07 (« laisse tomber ») ; tools/optimise.py garde, non branche.

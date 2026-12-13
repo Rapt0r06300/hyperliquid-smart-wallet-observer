@@ -32,6 +32,7 @@ SEMANTIC_CODE_INPUTS = {
     "active_scope": Path("src/hl_observer/strategies/active_scope.py"),
     "hypothesis_ledger_code": Path("src/hl_observer/research/hypothesis_ledger.py"),
     "process_memory_code": Path("src/hl_observer/research/process_memory.py"),
+    "measured_laws_code": Path("src/hl_observer/research/lois_mesurees.py"),
     "research_context_code": Path("src/hl_observer/research/research_context.py"),
 }
 SEMANTIC_REQUIRED_SOURCE_INPUTS = frozenset({"catalog", *SEMANTIC_CODE_INPUTS})
@@ -54,6 +55,19 @@ _BBO_HINTS = frozenset(
     }
 )
 _BBO_MAX_AGE_SECONDS = 300.0
+_SEMANTIC_SHORTLIST_MAX_BYTES = 256 * 1024
+_SEMANTIC_SHORTLIST_PREVIEW_LIMIT = 5
+_SEMANTIC_SHORTLIST_FIELDS = (
+    "semantic_key",
+    "event",
+    "context",
+    "data_surface",
+    "temporal_operator",
+    "regime",
+    "target",
+    "execution",
+    "mechanism",
+)
 
 
 def semantic_input_paths(
@@ -237,7 +251,7 @@ def _semantic_status(
         return empty
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return empty
     if (
         not isinstance(payload, dict)
@@ -308,11 +322,94 @@ def _semantic_status(
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             return empty
         values[key] = value
+    if (
+        values["shortlisted"] > values["generated"]
+        or values["filtered_before_llm"]
+        != values["generated"] - values["shortlisted"]
+    ):
+        return empty
+
+    try:
+        if resolved_output.stat().st_size > _SEMANTIC_SHORTLIST_MAX_BYTES:
+            return empty
+        shortlist_payload = json.loads(resolved_output.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return empty
+    candidates = shortlist_payload.get("shortlist") if isinstance(shortlist_payload, dict) else None
+    if (
+        not isinstance(shortlist_payload, dict)
+        or shortlist_payload.get("schema_version") != 2
+        or shortlist_payload.get("head") != head
+        or shortlist_payload.get("family") != family
+        or not isinstance(candidates, list)
+        or len(candidates) != values["shortlisted"]
+    ):
+        return empty
+
+    preview: list[dict[str, Any]] = []
+    for candidate in candidates:
+        if (
+            not isinstance(candidate, dict)
+            or candidate.get("family") != family
+            or candidate.get("data_availability_status") != "NOT_CHECKED"
+            or candidate.get("physical_data_verified") is not False
+            or candidate.get("data_feasibility_basis") != "CATALOG_PRIOR_UNVERIFIED"
+        ):
+            return empty
+        if any(
+            not isinstance(candidate.get(field), str)
+            or not candidate[field].strip()
+            or len(candidate[field]) > (512 if field == "mechanism" else 160)
+            for field in _SEMANTIC_SHORTLIST_FIELDS
+        ):
+            return empty
+        semantic_key = candidate["semantic_key"]
+        if len(semantic_key) != 64 or any(char not in "0123456789abcdef" for char in semantic_key):
+            return empty
+        law_memory = candidate.get("prior_measured_law_memory")
+        matches = law_memory.get("matches") if isinstance(law_memory, dict) else None
+        if (
+            not isinstance(law_memory, dict)
+            or law_memory.get("source") != "src/hl_observer/research/lois_mesurees.py"
+            or law_memory.get("policy") != "ADVISORY_ONLY"
+            or law_memory.get("evidence_status") != "HISTORICAL_REQUIRES_REVALIDATION"
+            or not isinstance(matches, list)
+            or len(matches) > 4
+        ):
+            return empty
+        for match in matches:
+            if not isinstance(match, dict) or any(
+                not isinstance(match.get(field), str)
+                or not match[field].strip()
+                or len(match[field]) > max_chars
+                for field, max_chars in (
+                    ("key", 128),
+                    ("verdict", 64),
+                    ("date", 32),
+                    ("title", 240),
+                    ("measured_summary", 240),
+                    ("reopen_condition", 320),
+                )
+            ):
+                return empty
+        if len(preview) < _SEMANTIC_SHORTLIST_PREVIEW_LIMIT:
+            preview.append(
+                {
+                    **{field: candidate[field] for field in _SEMANTIC_SHORTLIST_FIELDS},
+                    "data_availability_status": "NOT_CHECKED",
+                    "physical_data_verified": False,
+                    "prior_measured_law_memory": law_memory,
+                }
+            )
     return {
         "available": True,
         "family": family,
         "source_inputs_verified": True,
         "shortlist_path": relative_output,
+        "shortlist_preview": preview,
+        "shortlist_items_total": values["shortlisted"],
+        "shortlist_items_included": len(preview),
+        "shortlist_preview_truncated": values["shortlisted"] > len(preview),
         "data_availability_status": "NOT_CHECKED",
         "physical_data_verified": False,
         "certifying": False,

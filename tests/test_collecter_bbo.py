@@ -490,3 +490,87 @@ def test_une_taille_illisible_ne_fabrique_plus_un_trade_fantome():
 def test_un_symbole_vide_est_refuse():
     m = _mod()
     assert m.parser_aggtrade_binance(_trade(s="")) is None
+
+
+def test_index_des_partitions_espace_a_30_s_au_moins():
+    """12/12/2026 22:45 : les fils d'écriture du BBO restaient bloqués à ouvrir l'index de partition, réécrit
+    toutes les 5 s pour 123 partitions (42 Mo en tout, 1,4 Mo pour un carnet Binance). L'index est de toute façon
+    réécrit à chaque fermeture de morceau et le fichier en cours garde le même chemin : 30 s ne retarde que des
+    compteurs, jamais une donnée."""
+    m = _mod()
+    assert m.INTERVALLE_INDEX_PARTITION_S >= 30.0
+    source = (RACINE / "tools" / "collecter_bbo.py").read_text(encoding="utf-8")
+    assert "manifest_interval_s=INTERVALLE_INDEX_PARTITION_S" in source
+
+
+def test_la_boucle_principale_ne_touche_plus_le_disque_en_direct():
+    """13/12/2026 : piles du collecteur vivant (00:54-00:57) : le fil principal restait jusqu'à 20 s dans une
+    ouverture de fichier (disque saturé) ; la boucle s'arrêtait et la file brute débordait (30 à 54 % de lignes
+    jetées par minute). Les écritures de la boucle d'écriture passent par un fil (asyncio.to_thread), et le
+    lead-lag fantôme écrit en fond (décisions calculées au même instant, seul le disque est différé).
+    08:30 : nouveau relevé après la relance : 6 s d'affilée dans l'écriture du battement (`HB.battre`), pile
+    pendant une rafale de pertes ; il passe lui aussi par un fil, comme la lecture du marqueur de session."""
+    import re
+    source = (RACINE / "tools" / "collecter_bbo.py").read_text(encoding="utf-8")
+    corps = source.split("async def ecrire_et_superviser():", 1)[1].split("\n    async def ", 1)[0]
+    directs = [ligne.strip() for ligne in corps.splitlines()
+               if re.search(r"(?<!to_thread\()\bCF\.append_jsonl\(", ligne)
+               or re.search(r"(?<![\w.])sceller_shard\(", ligne)
+               or re.search(r"(?<![\w.])HB\.battre\(", ligne)
+               or re.search(r"\bMARQUEUR\.(read_text|exists)\(", ligne)]
+    assert directs == [], directs
+    assert "asyncio.to_thread(sceller_shard, root)" in corps
+    assert "asyncio.to_thread(\n                    HB.battre," in corps
+    assert "LeadLagEventPaperRuntime(root, ecriture_en_fond=True)" in source
+    # à l'arrêt, le fil d'écriture du lead-lag écrit ce qui reste avant la fin du processus (fil démon sinon tué)
+    assert "asyncio.to_thread(lead_lag_runtime.fermer_ecritures)" in source.split("await ecrire_et_superviser()", 1)[1]
+
+
+def test_la_file_brute_a_sa_propre_tache_de_vidange():
+    """13/12/2026 08:30 : après la relance, le BBO jetait encore par rafales (file pleine en quelques secondes).
+    La file brute (environ 18 s de réserve à 256 Mio) n'était vidée qu'UNE fois par tour de la boucle
+    d'écriture, APRÈS les ajouts avec fsync de bbo_synchro, de la bande atomique, de la bande brute et du
+    scellement : un disque lent retenait donc la vidange. La file a maintenant sa propre tâche : elle enchaîne
+    les lots pleins sans attendre, et garde sinon le rythme d'un lot toutes les 0,25 s (pas plus de fsync
+    qu'avant). Une erreur de cette tâche arrête le collecteur comme avant (jamais de vidange morte en silence),
+    et à l'arrêt elle est attendue, jamais annulée en plein lot, avant la vidange finale."""
+    source = (RACINE / "tools" / "collecter_bbo.py").read_text(encoding="utf-8")
+    boucle = source.split("async def ecrire_et_superviser():", 1)[1].split("\n    taches = [", 1)[0]
+    assert "dataset.append_batch_records" not in boucle
+    assert "tache_vidange.result()" in boucle
+    vidange = source.split("async def vider_la_file_brute():", 1)[1].split("\n    async def ", 1)[0]
+    assert "dataset.append_batch_records" in vidange
+    assert "arret_vidange.is_set()" in vidange
+    assert "asyncio.sleep(0.25)" in vidange
+    fin = source.split("await ecrire_et_superviser()", 1)[1]
+    arret = fin.index("arret_vidange.set()")
+    assert arret < fin.index("await asyncio.shield(tache_vidange)") < fin.index("while raw_queue:")
+    assert "tache_vidange.cancel()" not in source
+
+
+def test_un_lot_brut_prend_toute_la_file():
+    """13/12/2026 08:36 : même défaut que le collecteur natif le 11/12 (corrigé là-bas, pas ici). Chaque lot paie un
+    fsync par partition touchée, quelle que soit sa taille ; plafonné à 5 000 lignes et 32 Mio estimés (environ
+    4 300 lignes), l'écrivain du BBO ne suivait plus dès que le disque ralentissait : minutes à 33, 59 et 80 % de
+    lignes jetées, une minute à 13 391 lignes écrites seulement. Un lot prend désormais toute la file ; la mémoire
+    reste bornée par les plafonds de la file. Sans retard, la vidange garde son rythme d'un lot toutes les 0,25 s."""
+    m = _mod()
+    assert m.TICK_QUEUE_BATCH_MAX_ITEMS >= m.TICK_QUEUE_MAX
+    assert m.TICK_QUEUE_BATCH_MAX_BYTES >= m.TICK_QUEUE_MAX_BYTES
+    source = (RACINE / "tools" / "collecter_bbo.py").read_text(encoding="utf-8")
+    prise = source.split("def take_raw_batch()", 1)[1].split("\n    def ", 1)[0]
+    assert "max_items=TICK_QUEUE_BATCH_MAX_ITEMS" in prise
+    assert "max_estimated_bytes=TICK_QUEUE_BATCH_MAX_BYTES" in prise
+    assert "max_items=5_000" not in source
+
+
+def test_la_file_brute_tient_une_minute_de_calage_du_disque():
+    """13/12/2026 15:35 (Florent : « Il ne faut rien perdre !! ») : 13 665 lignes jetées en 90 s (8,8 %) pendant que le
+    Certificateur écrit ~8,5 Mo/s. Régime mesuré : ~1 720 lignes/s à ~7,7 Kio estimés chacune ; 256 Mio et 100 000
+    lignes ne tenaient que ~20 s de calage de l'écrivain. Même parade que le collecteur natif le 11/12 (768 Mio,
+    150 000 lignes ; 0 jeté depuis) : au moins 60 s de régime, la mémoire restant bornée par la file."""
+    m = _mod()
+    lignes_par_s, octets_estimes_par_ligne = 1_720, 7_700
+    assert 60 * lignes_par_s <= m.TICK_QUEUE_MAX
+    assert 60 * lignes_par_s * octets_estimes_par_ligne <= m.TICK_QUEUE_MAX_BYTES
+    assert m.TICK_QUEUE_MAX_BYTES <= 768 * 1024 * 1024, "borne mémoire : pas plus que le natif (RAM du PC)"

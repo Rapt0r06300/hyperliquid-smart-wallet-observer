@@ -33,7 +33,14 @@ def _capture_execute(calls: list[float]):
                 "quantity": 1.0,
                 "entry_price": 100.0,
                 "notional_usd": notional_usd,
+                "gross_pnl_usd": 0.0,
+                "fees_usd": 0.0,
+                "spread_cost_usd": 0.0,
+                "slippage_cost_usd": 0.0,
+                "latency_cost_usd": 0.0,
                 "net_pnl_usd": 0.0,
+                "entry_fee_reserve_usd": 0.0,
+                "entry_fee_reserve_usd_exact_decimal": "0",
             },
             "LIQUIDATABLE_NET",
         )
@@ -112,3 +119,90 @@ def test_vol_target_needs_causal_history_only(monkeypatch: pytest.MonkeyPatch) -
     books = {"BTC": [_book(5_000 + i * 100, m) for i, m in enumerate(mids)]}  # tous > signal 2_000
     V21._settle(_candidate(), books, segment="train", params=_params(vol_target_move_frac=0.002))
     assert calls[0] == 50.0
+
+
+@pytest.mark.parametrize(
+    ("state", "target", "mids", "expected_scale", "expected_notional"),
+    [
+        ("DISABLED", None, [100.0] * 6, 1.0, 50.0),
+        ("DISABLED", 0.0, [100.0] * 6, 1.0, 50.0),
+        ("INSUFFICIENT_OBSERVATIONS", 0.002, [100.0] * 3, 1.0, 50.0),
+        ("MEASURED_ZERO", 0.002, [100.0] * 6, 1.0, 50.0),
+        ("APPLIED", 0.002, [100.0, 101.0, 100.0, 101.0, 100.0, 101.0], 0.5, 25.0),
+    ],
+)
+def test_vol_target_receipt_exposes_each_state_and_admitted_size(
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    target: float | None,
+    mids: list[float],
+    expected_scale: float,
+    expected_notional: float,
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _capture_execute([]))
+    params = _params(vol_target_move_frac=target)
+    history = [_book(1_000 + i * 100, mid) for i, mid in enumerate(mids)]
+    books = {"BTC": [*history, _book(2_100, 100.0)]}
+
+    trades, _placebos, audit = V21._settle(
+        _candidate(), books, segment="validation", params=params
+    )
+
+    assert len(trades) == 1
+    receipt = trades[0]
+    assert receipt["vol_target_sizing_state"] == state
+    assert receipt["vol_target_scale"] == pytest.approx(expected_scale)
+    assert receipt["vol_target_requested_notional_usd"] == pytest.approx(expected_notional)
+    assert receipt["vol_target_admitted_notional_usd"] == pytest.approx(expected_notional)
+    assert audit[f"VOL_TARGET_SIZING_{state}"] == 1
+    assert audit[f"VOL_TARGET_ADMITTED_{state}"] == 1
+    assert receipt["paper_read_only"] is True
+    assert receipt["real_execution"] is False
+
+
+def test_vol_target_diagnostics_reach_frozen_segment_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(V21.cv, "execute_metaorder", _capture_execute([]))
+    monkeypatch.setattr(
+        V21,
+        "_segment_candidates",
+        lambda *_args, **_kwargs: (_candidate(), {"FIXTURE_CANDIDATE": 1}),
+    )
+    params = {
+        **_params(vol_target_move_frac=0.002),
+        "minimum_leader_fill_notional_usd": 0.0,
+        "signed_depth_imbalance_minimum": 0.0,
+        "bonferroni_trial_count": 1,
+    }
+    mids = [100.0, 101.0, 100.0, 101.0, 100.0, 101.0]
+    books = {"BTC": [
+        *[_book(1_000 + i * 100, mid) for i, mid in enumerate(mids)],
+        _book(2_100, 100.0),
+    ]}
+
+    report = V21._evaluate_segment(
+        _candidate(),
+        books,
+        segment="validation",
+        start_ms=0,
+        end_ms=86_400_000 - 1,
+        params=params,
+        complete_utc_day_starts_ms=[0],
+        taux_funding_par_coin={},
+    )
+
+    assert report["replay_audit"]["VOL_TARGET_SIZING_APPLIED"] == 1
+    assert report["replay_audit"]["VOL_TARGET_ADMITTED_APPLIED"] == 1
+    assert report["trades"][0]["vol_target_admitted_notional_usd"] == pytest.approx(25.0)
+    assert report["paper_read_only"] is True
+    assert report["real_execution"] is False
+
+
+@pytest.mark.parametrize("target", [-0.1, float("nan"), float("inf"), True, "invalid"])
+def test_vol_target_rejects_invalid_frozen_parameter(target: object) -> None:
+    params = _params(vol_target_move_frac=0.0)
+    params["vol_target_move_frac"] = target
+
+    with pytest.raises(ValueError, match="COPY_V21_VOL_TARGET_INVALID"):
+        V21._settle(_candidate(), {"BTC": []}, segment="train", params=params)

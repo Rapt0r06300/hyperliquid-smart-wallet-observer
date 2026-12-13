@@ -34,17 +34,19 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from decimal import ROUND_FLOOR, Decimal
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from hl_observer.backtesting.copy_vault_protocol import PAPER_EQUITY_USD
+from hl_observer.economics.numeric import USD_RECONCILIATION_ABS_TOLERANCE
 from hl_observer.fees.hyperliquid_fees import MIN_ORDER_VALUE_USD, TAKER_PERP_BPS
 
 DAY_MS = 86_400_000
 HOUR_MS = 3_600_000
-SCHEMA_VERSION = "hypersmart.copy_vault_event_study.v2"
+SCHEMA_VERSION = "hypersmart.copy_vault_event_study.v4"
 H_AGGRESSIVE_OPEN = "copy_vault_aggressive_open_drift"
 H_SELECTED_LEADERS = "copy_vault_aggressive_open_selected_leaders"
 SEGMENTS = ("TAKER_OPEN", "MAKER_OPEN", "TAKER_CLOSE")
@@ -112,8 +114,14 @@ def assembler_fills(observes: pd.DataFrame, reconstruits: pd.DataFrame, *, assum
 # --------------------------------------------------------------------------- événements
 
 def build_events(fills: pd.DataFrame, units: Mapping[str, str], config: EventStudyConfig | None = None) -> pd.DataFrame:
-    """Regroupe les fills en décisions. Colonnes attendues : ``vault, coin, time, obs, signe, crossed,
-    is_open, notional`` et, si connue, ``post`` (le fill a été observé en direct, voir ``assembler_fills``)."""
+    """Construit les décisions au moment où le seuil devient observable.
+
+    Les colonnes attendues sont ``vault, coin, time, obs, signe, crossed, is_open, notional`` et,
+    si connue, ``post`` (voir ``assembler_fills``). Le notional et le nombre de fills d'une décision
+    s'arrêtent au premier instant d'observation où le seuil est franchi. Les lignes simultanément
+    observées sont agrégées ensemble. Un cluster ne peut être « direct » que si ses seuls fills
+    observés en direct franchissent le seuil; les lignes reconstruites ne complètent jamais ce total.
+    """
     config = config or EventStudyConfig()
     colonnes = ["unit", "coin", "signe", "segment", "t0", "obs", "notional", "n_fills", "post"]
     if not len(fills):
@@ -144,16 +152,52 @@ def build_events(fills: pd.DataFrame, units: Mapping[str, str], config: EventStu
     identifiant = np.cumsum(nouveau) - 1
     premier = np.flatnonzero(nouveau)
     n = int(identifiant[-1]) + 1
-    evenements = pd.DataFrame({
-        "unit": noms_unit[cu[premier]], "coin": noms_coin[cc[premier]], "signe": sg[premier].astype(int),
-        "segment": np.array(SEGMENTS)[se[premier]], "t0": t[premier],
-        # la décision est observable dès que son premier fill l'est
-        "obs": obs[ordre][premier],
-        "notional": np.bincount(identifiant, weights=notionnel[ordre], minlength=n),
-        "n_fills": np.bincount(identifiant, minlength=n),
-        "post": post[ordre][premier],
-    })
-    return evenements[evenements["notional"] >= config.min_event_usd].reset_index(drop=True)
+    obs_trie, notionnel_trie, post_trie = obs[ordre], notionnel[ordre], post[ordre]
+
+    # Une preuve directe ne peut franchir le seuil qu'avec les seuls reçus directs du cluster.
+    total_direct = np.bincount(identifiant[post_trie], weights=notionnel_trie[post_trie], minlength=n)
+    direct = total_direct >= config.min_event_usd
+
+    # Les fills sont d'abord groupés par temps exchange pour former les clusters. Les réceptions
+    # peuvent arriver dans un autre ordre; ne retrier que si l'ordre d'observation n'est pas monotone.
+    hors_ordre = (identifiant[1:] == identifiant[:-1]) & (obs_trie[1:] < obs_trie[:-1])
+    if hors_ordre.any():
+        ordre_observation = np.lexsort((obs_trie, identifiant))
+        obs_trie = obs_trie[ordre_observation]
+        notionnel_trie = notionnel_trie[ordre_observation]
+        post_trie = post_trie[ordre_observation]
+
+    contribue = (~direct[identifiant]) | post_trie
+    montants = np.where(contribue, notionnel_trie, 0.0)
+    debut_cluster = np.r_[True, identifiant[1:] != identifiant[:-1]]
+    # Grouped accumulation resets exactly per cluster. Subtracting a global prefix introduces
+    # rounding differences that made whole-batch and vault-by-vault receipts diverge bitwise.
+    cumule = pd.Series(montants, copy=False).groupby(identifiant, sort=False).cumsum().to_numpy(dtype=np.float64)
+
+    # Une même observation horodatée représente un lot connu simultanément : inclure tout le lot,
+    # puis ne garder que le premier groupe d'observation qui franchit le seuil.
+    fin_observation = np.ones(notionnel_trie.size, dtype=bool)
+    fin_observation[:-1] = ((identifiant[:-1] != identifiant[1:]) | (obs_trie[:-1] != obs_trie[1:]))
+    candidats = np.flatnonzero(fin_observation & (cumule >= config.min_event_usd))
+    if not candidats.size:
+        return pd.DataFrame(columns=colonnes)
+    clusters_candidats = identifiant[candidats]
+    premier_franchissement = np.r_[True, clusters_candidats[1:] != clusters_candidats[:-1]]
+    positions = candidats[premier_franchissement]
+    clusters = identifiant[positions]
+
+    compte = np.cumsum(contribue, dtype=np.int64)
+    decalage_compte = np.zeros_like(compte)
+    decalage_compte[debut_cluster] = compte[debut_cluster] - contribue[debut_cluster]
+    np.maximum.accumulate(decalage_compte, out=decalage_compte)
+    compte -= decalage_compte
+
+    return pd.DataFrame({
+        "unit": noms_unit[cu[premier[clusters]]], "coin": noms_coin[cc[premier[clusters]]],
+        "signe": sg[premier[clusters]].astype(int), "segment": np.array(SEGMENTS)[se[premier[clusters]]],
+        "t0": t[premier[clusters]], "obs": obs_trie[positions], "notional": cumule[positions],
+        "n_fills": compte[positions], "post": direct[clusters],
+    }, columns=colonnes).reset_index(drop=True)
 
 
 def _sans_chevauchement(entree: np.ndarray, groupe: np.ndarray, duree_ms: int) -> np.ndarray:
@@ -173,7 +217,7 @@ def _sans_chevauchement(entree: np.ndarray, groupe: np.ndarray, duree_ms: int) -
 def event_returns(events: pd.DataFrame, panel: Any, half_spread_bps: Mapping[str, float], *,
                   horizon_h: int, bar_ms: int, config: EventStudyConfig | None = None,
                   ) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Rendement de chaque décision copiée : entrée au premier prix publié après l'observation."""
+    """Rendement sur les clôtures exactes d'entrée et de sortie; aucun prix périmé n'est substitué."""
     config = config or EventStudyConfig()
     rejets: dict[str, int] = {}
     if not len(events):
@@ -186,8 +230,38 @@ def event_returns(events: pd.DataFrame, panel: Any, half_spread_bps: Mapping[str
     duree = int(horizon_h) * HOUR_MS
     entree = -(-(table["obs"].to_numpy().astype(np.int64) + config.reaction_ms) // bar_ms) * bar_ms
     signe = table["signe"].to_numpy().astype(float)
-    p0, p1 = panel.at(entree, colonne), panel.at(entree + duree, colonne)
+    p0, p1 = panel.at_exact(entree, colonne), panel.at_exact(entree + duree, colonne)
     table["entree"] = entree
+    entree_connue = np.isfinite(p0) & (p0 > 0.0)
+    sortie_connue = np.isfinite(p1) & (p1 > 0.0)
+    rejets["prix_inconnu_a_l_entree"] = int((~entree_connue).sum())
+    rejets["cloture_exacte_absente_entree"] = int((~entree_connue).sum())
+    rejets["cloture_exacte_absente_sortie"] = int((~sortie_connue).sum())
+    rejets["prix_inconnu_a_l_entree_ou_a_la_sortie"] = int((~(entree_connue & sortie_connue)).sum())
+
+    # La preuve d'entrée décide si une position a réellement été admise. Une sortie manquante
+    # rend son PnL inconnu, mais ne doit pas l'effacer avant le calcul des places occupées.
+    indices_entree = np.flatnonzero(entree_connue)
+    if indices_entree.size:
+        groupe = pd.factorize(pd.MultiIndex.from_frame(
+            table.iloc[indices_entree][["unit", "coin", "signe", "segment"]]
+        ))[0]
+        garde = _sans_chevauchement(entree[indices_entree], groupe, duree)
+        rejets["position_deja_tenue"] = int((~garde).sum())
+        admis = indices_entree[garde]
+        sortie_inconnue = ~sortie_connue[admis]
+        rejets["sortie_inconnue"] = int(sortie_inconnue.sum())
+        indices_mesurables = admis[~sortie_inconnue]
+    else:
+        rejets["position_deja_tenue"] = 0
+        rejets["sortie_inconnue"] = 0
+        indices_mesurables = np.empty(0, dtype=np.int64)
+
+    table = table.iloc[indices_mesurables].copy()
+    colonne = colonne[indices_mesurables]
+    entree = entree[indices_mesurables]
+    signe = signe[indices_mesurables]
+    p0, p1 = p0[indices_mesurables], p1[indices_mesurables]
     table["brut_bps"] = signe * (p1 / p0 - 1.0) * 1e4
     demi_ecart = table["coin"].map(lambda c: half_spread_bps.get(c, np.nan)).to_numpy().astype(float)
     table["cout_bps"] = 2.0 * (config.taker_fee_bps + demi_ecart)
@@ -202,13 +276,7 @@ def event_returns(events: pd.DataFrame, panel: Any, half_spread_bps: Mapping[str
         table["temoin_bps"] = np.where(connus > 0, np.nansum(empile, axis=0) / np.maximum(connus, 1), np.nan)
     table["timing_bps"] = table["brut_bps"] - table["temoin_bps"]
     table["jour"] = entree // DAY_MS
-    mesurable = ~np.isnan(table["brut_bps"].to_numpy())
-    rejets["prix_inconnu_a_l_entree_ou_a_la_sortie"] = int((~mesurable).sum())
-    table = table.loc[mesurable]
-    groupe = pd.factorize(pd.MultiIndex.from_frame(table[["unit", "coin", "signe", "segment"]]))[0]
-    garde = _sans_chevauchement(table["entree"].to_numpy(), groupe, duree)
-    rejets["position_deja_tenue"] = int((~garde).sum())
-    return table.loc[garde].reset_index(drop=True), rejets
+    return table.reset_index(drop=True), rejets
 
 
 # --------------------------------------------------------------------------- synthèse
@@ -266,47 +334,165 @@ def _rang_stable(table: pd.DataFrame) -> np.ndarray:
 
 
 def simulate_capital(table: pd.DataFrame, *, horizon_h: int, config: EventStudyConfig | None = None) -> dict[str, Any]:
-    """Ce qu'un compte PAPER de ``config.capital_usd`` (canonique : 100 USD) aurait fait : ``slots`` lignes égales, sans levier, ordre minimal
-    respecté, une ligne par décision tant qu'une place est libre, coût connu obligatoire."""
+    """Parcours exploratoire du portefeuille via le grand livre PAPER canonique."""
+    from hl_observer.backtesting.copy_vault_executable import PaperPortfolioLedger
+
     config = config or EventStudyConfig()
     taille = config.capital_usd / max(1, config.slots)
     base = {"capital_usd": config.capital_usd, "lignes": config.slots, "taille_ligne_usd": taille}
+    if (type(config.slots) is not int or config.slots <= 0 or type(horizon_h) is not int or horizon_h <= 0
+            or not np.isfinite(config.capital_usd) or config.capital_usd <= 0.0
+            or config.capital_usd > PAPER_EQUITY_USD
+            or not np.isfinite(config.min_order_usd) or config.min_order_usd <= 0.0):
+        return {**base, "status": "UNMEASURABLE", "reason": "contrat PAPER 100 USD, places ou horizon invalide"}
     if taille < config.min_order_usd:
         return {**base, "status": "UNMEASURABLE", "reason": "ligne inférieure à l'ordre minimal de la plateforme"}
     if not len(table):
         return {**base, "status": "UNMEASURABLE", "reason": "aucune décision mesurable"}
     travail = table.assign(_rang=_rang_stable(table)).sort_values(["entree", "_rang"], kind="stable")
     duree = int(horizon_h) * HOUR_MS
-    libres_a: list[int] = [0] * config.slots
+    ledger = PaperPortfolioLedger(
+        starting_equity_usd=config.capital_usd,
+        gross_exposure_limit_usd=min(config.capital_usd, PAPER_EQUITY_USD),
+        max_open_positions=config.slots,
+    )
     par_jour: dict[int, float] = {}
-    pris = sans_place = cout_inconnu = 0
-    for entree, net in zip(travail["entree"].to_numpy(), travail["net_bps"].to_numpy(), strict=True):
-        if np.isnan(net):
+    pris = sans_place = cout_inconnu = sous_minimum = manque_cash = refus_horodatage = 0
+    nets_pris: list[float] = []
+    nets_refuses: list[float] = []
+    nets_toutes_decisions: list[float] = []
+    tailles_prises: list[float] = []
+    exposition_max = 0.0
+    pnl_admis = Decimal(0)
+    erreur_ledger: str | None = None
+
+    colonnes_requises = {"entree", "net_bps", "cout_bps"}
+    if not colonnes_requises.issubset(travail.columns):
+        return {**base, "status": "UNMEASURABLE", "reason": "entrée, résultat net ou réserve de coût absents"}
+
+    for entree, net, cout in zip(travail["entree"].to_numpy(), travail["net_bps"].to_numpy(),
+                                 travail["cout_bps"].to_numpy(), strict=True):
+        if isinstance(entree, (bool, np.bool_)) or not np.isfinite(entree):
+            refus_horodatage += 1
+            continue
+        entree = int(entree)
+        if not np.isfinite(net) or not np.isfinite(cout) or cout < 0.0 or cout >= 1e4:
             cout_inconnu += 1
             continue
-        place = next((i for i, t in enumerate(libres_a) if t <= entree), None)
-        if place is None:
+        nets_toutes_decisions.append(float(net))
+
+        budget = ledger.budget_at(entry_ts_ms=entree)
+        if budget.get("allowed") is not True:
+            reason = str(budget.get("reason") or "PAPER_BUDGET_UNMEASURABLE")
+            if reason == "POSITION_TIMESTAMPS_UNMEASURABLE" or reason == "NON_MONOTONIC_ENTRY_ORDER":
+                refus_horodatage += 1
+                continue
+            erreur_ledger = reason
+            break
+        if int(budget["available_positions"]) <= 0:
             sans_place += 1
+            nets_refuses.append(float(net))
             continue
-        libres_a[place] = int(entree) + duree
-        jour = (int(entree) + duree) // DAY_MS
-        par_jour[jour] = par_jour.get(jour, 0.0) + taille * float(net) / 1e4
+
+        reserve_rate = Decimal(str(cout)) / Decimal(20_000)
+        available_equity = budget["available_equity_usd"]
+        available_gross = budget["available_gross_exposure_usd"]
+        if not isinstance(available_equity, Decimal) or not isinstance(available_gross, Decimal):
+            erreur_ledger = "PAPER_BUDGET_DECIMAL_INVALID"
+            break
+        equity_per_slot = budget["equity_usd"] / Decimal(config.slots)
+        size_after_reserve = available_equity / (Decimal(1) + reserve_rate)
+        # Round only the USD notional down at decimal-accounting precision, never up into
+        # a cost-reserve rejection. Asset quantity precision is outside this proxy.
+        notional = min(equity_per_slot, available_gross, size_after_reserve).quantize(
+            Decimal("0.00000001"), rounding=ROUND_FLOOR
+        )
+        minimum = Decimal(str(config.min_order_usd))
+        if notional < minimum:
+            manque_cash += 1
+            sous_minimum += 1
+            continue
+        sortie = entree + duree
+        net_pnl = notional * Decimal(str(net)) / Decimal(10_000)
+        admission = ledger.admit(
+            entry_ts_ms=entree,
+            exit_ts_ms=sortie,
+            notional_usd=notional,
+            reserved_cost_usd=notional * reserve_rate,
+            net_pnl_usd=net_pnl,
+        )
+        if admission.get("allowed") is not True:
+            reason = str(admission.get("reason") or "PAPER_ADMISSION_UNMEASURABLE")
+            if reason == "PORTFOLIO_CAPACITY_REJECTED":
+                sans_place += 1
+                nets_refuses.append(float(net))
+                continue
+            if reason in {"PAPER_GROSS_EXPOSURE_REJECTED", "PAPER_COST_RESERVE_REJECTED"}:
+                manque_cash += 1
+                sous_minimum += 1
+                continue
+            erreur_ledger = reason
+            break
+        if not isinstance(admission.get("total_exposure_usd"), Decimal):
+            erreur_ledger = "PAPER_ADMISSION_EXPOSURE_INVALID"
+            break
+        exposition_max = max(exposition_max, float(admission["total_exposure_usd"]))
+        resultat = float(net_pnl)
+        jour_sortie = sortie // DAY_MS
+        par_jour[jour_sortie] = par_jour.get(jour_sortie, 0.0) + resultat
+        pnl_admis += net_pnl
         pris += 1
+        nets_pris.append(float(net))
+        tailles_prises.append(float(notional))
+    if erreur_ledger is not None:
+        return {**base, "status": "UNMEASURABLE", "reason": erreur_ledger,
+                "trades": pris, "refus_sans_place": sans_place, "refus_cout_inconnu": cout_inconnu,
+                "refus_horodatage": refus_horodatage, "refus_sous_minimum": sous_minimum,
+                "refus_fonds_insuffisants": manque_cash}
     if not par_jour:
-        return {**base, "status": "UNMEASURABLE", "reason": "aucune décision à coût connu"}
+        return {**base, "status": "UNMEASURABLE", "reason": "aucune décision financée à coût connu",
+                "refus_cout_inconnu": cout_inconnu, "refus_sans_place": sans_place,
+                "refus_horodatage": refus_horodatage, "refus_sous_minimum": sous_minimum,
+                "refus_fonds_insuffisants": manque_cash}
+    finalisation = ledger.finalize()
+    if finalisation.get("valid") is not True:
+        return {**base, "status": "UNMEASURABLE",
+                "reason": str(finalisation.get("reason") or "PAPER_LEDGER_FINALIZATION_FAILED"),
+                "trades": pris, "refus_sans_place": sans_place, "refus_cout_inconnu": cout_inconnu,
+                "refus_horodatage": refus_horodatage, "refus_sous_minimum": sous_minimum,
+                "refus_fonds_insuffisants": manque_cash}
+    capital_final_decimal = finalisation.get("ending_equity_usd")
+    if not isinstance(capital_final_decimal, Decimal):
+        return {**base, "status": "UNMEASURABLE", "reason": "PAPER_LEDGER_FINAL_EQUITY_INVALID"}
+    pnl_ledger = capital_final_decimal - Decimal(str(config.capital_usd))
+    if (pnl_ledger - pnl_admis).copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE:
+        return {**base, "status": "UNMEASURABLE", "reason": "PAPER_LEDGER_PNL_RECONCILIATION_FAILED",
+                "pnl_ledger_usd": float(pnl_ledger), "pnl_admis_usd": float(pnl_admis)}
     jours = np.arange(min(par_jour), max(par_jour) + 1)
     quotidien = np.array([par_jour.get(int(j), 0.0) for j in jours])
     cumul = np.cumsum(quotidien)
-    # Le parcours ci-dessus ne retient que les décisions tombées sur une place libre : sur peu de trades,
-    # son résultat est surtout du hasard. L'espérance, elle, applique au débit du compte (trades par jour)
-    # le net moyen de TOUTES les décisions mesurées : c'est le chiffre à lire.
-    net_moyen = float(np.nanmean(travail["net_bps"].to_numpy(dtype=float)))
+    net_moyen = float(np.mean(nets_toutes_decisions)) if nets_toutes_decisions else float("nan")
     debit = pris / float(jours.size)
+    # Simple diagnostic d'homogénéité entre prises et refusés. Ce proxy n'est jamais un résultat
+    # de portefeuille et ne doit pas servir au classement économique.
+    projection_exploratoire = debit * taille * net_moyen / 1e4
+    pnl_total = float(pnl_ledger)
+    capital_final = float(capital_final_decimal)
     return {**base, "status": "OK", "trades": pris, "refus_sans_place": sans_place, "refus_cout_inconnu": cout_inconnu,
-            "trades_par_jour": debit, "net_moyen_toutes_decisions_bps": net_moyen,
-            "esperance_usd_par_jour": debit * taille * net_moyen / 1e4,
+            "refus_horodatage": refus_horodatage, "refus_sous_minimum": sous_minimum,
+            "refus_fonds_insuffisants": manque_cash,
+            "trades_par_jour": debit,
+            "net_moyen_pris_bps": float(np.mean(nets_pris)) if nets_pris else None,
+            "net_moyen_refuses_sans_place_bps": float(np.mean(nets_refuses)) if nets_refuses else None,
+            "net_moyen_toutes_decisions_bps": net_moyen,
+            "taille_moyenne_usd": float(np.mean(tailles_prises)), "taille_min_usd": float(min(tailles_prises)),
+            "taille_max_usd": float(max(tailles_prises)), "exposition_brute_max_usd": exposition_max,
+            "capital_final_usd": capital_final, "pnl_net_total_usd": pnl_total,
+            "projection_exploratoire_usd_par_jour": projection_exploratoire,
+            "projection_exploratoire_utilisable_pour_priorite": False,
+            "projection_exploratoire_hypothese": "meme rendement moyen pour les prises et les décisions refusées",
             "jours_calendaires": int(jours.size), "net_usd_par_jour": float(quotidien.mean()),
-            "net_total_usd": float(cumul[-1]), "pire_jour_usd": float(quotidien.min()),
+            "net_total_usd": pnl_total, "pire_jour_usd": float(quotidien.min()),
             "repli_max_usd": float((np.maximum.accumulate(np.maximum(cumul, 0.0)) - cumul).max()),
             "part_jours_positifs": float((quotidien > 0).mean())}
 

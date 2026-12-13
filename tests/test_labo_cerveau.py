@@ -296,6 +296,44 @@ def test_preparer_refuse_une_memoire_illisible_sans_l_ecraser(tmp_path: Path) ->
     assert not (espace / cerveau.REGISTRE).exists()
 
 
+def test_une_panne_du_modele_est_visible_et_le_lot_reste_attribuable(tmp_path: Path) -> None:
+    racine, espace, _campagne = _monde(tmp_path, premiers_essais())
+
+    def modele_indisponible(**_kwargs):
+        raise TimeoutError("modèle indisponible")
+
+    plan = _preparer(racine, espace, ia=modele_indisponible)
+    assert plan["ia"]["etat"] == "ERREUR"
+    assert plan["ia"]["erreur"] == "TimeoutError"
+    assert plan["choix"] and all(choix["source"] != "ia" for choix in plan["choix"])
+    inscrit = json.loads((espace / cerveau.LOT).read_text(encoding="utf-8"))
+    assert inscrit["ia"]["etat"] == "ERREUR"
+
+
+def test_ecriture_atomique_garde_l_ancienne_memoire_si_le_remplacement_echoue(tmp_path: Path, monkeypatch) -> None:
+    cible = tmp_path / "memoire.json"
+    cible.write_text('{"ancienne":true}\n', encoding="utf-8")
+
+    def echec(_self, _target):
+        raise OSError("remplacement interrompu")
+
+    monkeypatch.setattr(Path, "replace", echec)
+    with pytest.raises(OSError, match="remplacement interrompu"):
+        cerveau._ecrire_json(cible, {"nouvelle": True})
+    assert json.loads(cible.read_text(encoding="utf-8")) == {"ancienne": True}
+    assert list(tmp_path.iterdir()) == [cible]
+
+
+def test_bilan_corrompu_bloque_la_preparation_sans_nouveau_plan(tmp_path: Path) -> None:
+    racine, espace, _campagne = _monde(tmp_path, premiers_essais())
+    bilan = espace / cerveau.BILAN
+    bilan.write_text("{illisible", encoding="utf-8")
+    with pytest.raises(cerveau.LotNonMesurable, match="bilan du cerveau illisible"):
+        _preparer(racine, espace)
+    assert bilan.read_text(encoding="utf-8") == "{illisible"
+    assert not (espace / cerveau.LOT).exists()
+
+
 def test_preparer_ecrit_le_plan_et_le_registre_avant_le_lot(tmp_path: Path) -> None:
     racine, espace, _campagne = _monde(tmp_path, premiers_essais())
     plan = _preparer(racine, espace, ia=_ia([{"horizon_ms": 3_600_000, "stop_loss_bps": 200.0, "signed_depth_imbalance_minimum": 0.0,
@@ -325,6 +363,7 @@ def test_un_lot_interrompu_est_repris_tel_quel_sans_nouveau_plan(tmp_path: Path)
             flux.write(json.dumps(essai(choix["indice"])) + "\n")
     repris = _preparer(racine, espace)
     assert repris["choix"] == plan["choix"] and repris["lot"] == 1 and repris["repris"] is True
+    assert repris["indices_restants"] == [c["indice"] for c in plan["choix"][5:]]
     assert len((espace / cerveau.REGISTRE).read_text(encoding="utf-8").splitlines()) == 1, "le registre n'est pas double"
 
 
@@ -487,7 +526,8 @@ def test_sans_place_sur_la_machine_l_ia_n_est_pas_allumee(monkeypatch) -> None:
         raise AssertionError("l'IA ne doit pas etre allumee quand la place manque")
 
     monkeypatch.setattr(cerveau.ia, "serveur_a_la_demande", interdit)
-    monkeypatch.setattr(cerveau.ia, "place_suffisante", lambda: (False, "mémoire vive disponible 2,0 Go, il en faut 3,0"))
+    # 12/12/2026 : le cerveau demande OÙ tourner (carte, processeur, ou nulle part) ; même refus qu'avant.
+    monkeypatch.setattr(cerveau.ia, "ou_tourner", lambda: (None, "mémoire vive disponible 2,0 Go, il en faut 3,0"))
     reponse = cerveau.proposer_avec_ollama(lecons={}, noms=("horizon_ms",), domaines=DOMAINES, historique=[], combien=4, graine=1,
                                            dire=lambda _t: None)
     assert reponse["etat"] == "PAS_DE_PLACE" and reponse["propositions"] == [] and "2,0 Go" in reponse["raison"]
@@ -551,7 +591,9 @@ def test_apres_un_lot_l_ia_ecrit_une_lecon_pour_elle_meme_et_la_relit_au_lot_sui
         return "Tenir longtemps a moins perdu que tenir trente secondes."
 
     cerveau.conclure(racine, espace, domaines=DOMAINES, heure=lambda: "h", dire=lambda _t: None, reflechir=reflechir)
-    assert len(recus["verdicts"]) == 2 and {v["verdict"] for v in recus["verdicts"]} <= {"bonne", "moyenne", "mauvaise"}
+    mesures = [c["proposition"] for c in plan["choix"] if c["source"] == "ia" and c["correspondance"] == "exacte"]
+    assert mesures and [v["proposition"] for v in recus["verdicts"]] == mesures
+    assert {v["verdict"] for v in recus["verdicts"]} <= {"bonne", "moyenne", "mauvaise"}
     assert recus["verdicts"][0]["proposition"] in PROPOSITIONS and len(recus["meilleurs"]) == 5
     memoire = json.loads((racine / cerveau.MEMOIRE).read_text(encoding="utf-8"))
     assert memoire["ia"]["lecons"] == [{"lot": 1, "lecon": "Tenir longtemps a moins perdu que tenir trente secondes."}]
@@ -565,7 +607,8 @@ def test_apres_un_lot_l_ia_ecrit_une_lecon_pour_elle_meme_et_la_relit_au_lot_sui
         return {"etat": "OK", "propositions": [], "refusees": 0, "idee": "", "duree_s": 1.0}
 
     _preparer(racine, espace, ia=proposer)
-    assert vus["notes"] == ["Tenir longtemps a moins perdu que tenir trente secondes."]
+    assert vus["notes"][0].startswith("Diagnostic TRAIN du labo, lot 1")
+    assert vus["notes"][1:] == ["Tenir longtemps a moins perdu que tenir trente secondes."]
     texte = cerveau.textes.consigne_pour_l_ia(vus["lecons"], vus["noms"], DOMAINES, [], combien=4, notes=vus["notes"])[-1]["content"]
     assert "TES NOTES" in texte and "Tenir longtemps a moins perdu" in texte
     assert "TES NOTES" not in cerveau.textes.consigne_pour_l_ia(vus["lecons"], vus["noms"], DOMAINES, [], combien=4)[-1]["content"]
@@ -597,7 +640,7 @@ def test_sans_essai_de_l_ia_dans_le_lot_personne_ne_reflechit(tmp_path: Path, mo
 
 def test_la_lecon_de_l_ia_demande_de_la_place_et_reste_courte(monkeypatch) -> None:
     verdicts = [{"proposition": {"horizon_ms": 30_000}, "verdict": "mauvaise"}]
-    monkeypatch.setattr(cerveau.ia, "place_suffisante", lambda: (False, "mémoire vive disponible 2,0 Go, il en faut 3,0"))
+    monkeypatch.setattr(cerveau.ia, "ou_tourner", lambda: (None, "mémoire vive disponible 2,0 Go, il en faut 3,0"))
     monkeypatch.setattr(cerveau.ia, "serveur_a_la_demande", lambda **_o: (_ for _ in ()).throw(AssertionError("pas de place : pas d'IA")))
     assert cerveau.lecon_de_l_ia(verdicts=verdicts, meilleurs=[], dire=lambda _t: None) is None
     import contextlib
@@ -606,7 +649,7 @@ def test_la_lecon_de_l_ia_demande_de_la_place_et_reste_courte(monkeypatch) -> No
     def allumee(**_options):
         yield True
 
-    monkeypatch.setattr(cerveau.ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(cerveau.ia, "ou_tourner", lambda: ("carte", ""))
     monkeypatch.setattr(cerveau.ia, "serveur_a_la_demande", allumee)
     monkeypatch.setattr(cerveau.ia, "demander", lambda *_a, **_o: {"lecon": "  " + "x" * 900 + "  "})
     lecon = cerveau.lecon_de_l_ia(verdicts=verdicts, meilleurs=[], dire=lambda _t: None)
@@ -731,7 +774,7 @@ def test_le_reglage_mesure_est_applique_quand_le_labo_questionne_le_modele(monke
         vus.update(options, consigne=messages[-1]["content"], schema=schema)
         return {"idee": "x", "propositions": []}
 
-    monkeypatch.setattr(cerveau.ia, "place_suffisante", lambda: (True, ""))
+    monkeypatch.setattr(cerveau.ia, "ou_tourner", lambda: ("carte", ""))
     monkeypatch.setattr(cerveau.ia, "serveur_a_la_demande", allumee)
     monkeypatch.setattr(cerveau.ia, "demander", demander)
     essais = [cerveau.alleger(e) for e in premiers_essais(200)]
@@ -952,3 +995,141 @@ def test_deux_resultats_contradictoires_pour_le_meme_essai_sont_refuses() -> Non
     second = {**premier, "daily_mean_usd_per_active_day": -3.0}
 
     assert cerveau._essais_plannifies(choix, [premier, second]) is None
+
+
+@pytest.mark.parametrize("campagne_courante, stagnation", [(True, 3), (False, 3), (True, 2)])
+def test_pivot_ia_utilise_le_dernier_lot_du_meme_corpus(tmp_path, campagne_courante, stagnation):
+    racine, espace, _ = _monde(tmp_path, premiers_essais())
+    memoire = racine / cerveau.MEMOIRE
+    memoire.parent.mkdir(parents=True)
+    stats = {"lot": 4, "lots_sans_progres": stagnation, "meilleur_pb_du_lot": -7.5, "meilleur_pb": 17.7,
+             "par_source": {"ia": {"essais": 1, "dans_le_meilleur_quart": 0},
+                            "statistique": {"essais": 36, "dans_le_meilleur_quart": 15}}}
+    memoire.write_text(json.dumps({"campagnes": {(DIGEST[:16] if campagne_courante else "autre"): {"lots": [stats]}}}),
+                       encoding="utf-8")
+    recus = {}
+    def proposer(**options):
+        recus.update(options)
+        return _ia(None)()
+    plan = _preparer(racine, espace, ia=proposer)
+    notes = [n for n in recus["notes"] if n.startswith("Diagnostic TRAIN")]
+    if campagne_courante and stagnation == 3:
+        assert len(notes) == 1
+        assert "0/1" in notes[0] and "15/36" in notes[0]
+        assert "hypothese distincte" in notes[0]
+        assert plan["ia"]["pivot_train"] == notes[0]
+    elif campagne_courante:
+        assert len(notes) == 1
+        assert "invalider" in notes[0] and "hypothese distincte" not in notes[0]
+        assert plan["ia"]["retour_train"] == notes[0]
+        assert "pivot_train" not in plan["ia"]
+    else:
+        assert not notes
+        assert "retour_train" not in plan["ia"]
+        assert "pivot_train" not in plan["ia"]
+
+
+def test_le_labo_ne_tire_pas_de_lecon_d_une_proposition_jouee_autrement(tmp_path):
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    plan = _preparer(racine, espace, ia=_ia(PROPOSITIONS))
+    compte = 0
+    with (campagne / "TRIALS.jsonl").open("a", encoding="utf-8") as flux:
+        for choix in plan["choix"]:
+            ligne = essai(choix["indice"])
+            if choix["source"] == "ia":
+                propose = choix["proposition"]["horizon_ms"]
+                ligne["parameters"]["horizon_ms"] = next(v for v in DOMAINES["horizon_ms"] if v != propose)
+                compte += 1
+            flux.write(json.dumps(ligne) + "\n")
+    assert compte > 0
+    lecons = []
+    bilan = cerveau.conclure(racine, espace, domaines=DOMAINES, dire=lambda _: None,
+                             reflechir=lambda **kw: lecons.append(kw))
+    assert bilan["essais_du_lot"] == len(plan["choix"])
+    assert bilan["par_source"]["ia_non_exacte"]["essais"] == compte
+    assert bilan["par_source"].get("ia", {}).get("essais", 0) == 0
+    assert not lecons
+    memoire = json.loads((racine / cerveau.MEMOIRE).read_text(encoding="utf-8"))
+    assert not memoire["ia"]["propositions"]
+
+
+@pytest.mark.parametrize("quatre_accordes", [True, False])
+def test_un_plan_factoriel_ne_prend_que_quatre_bras_identiques_hors_facteurs(monkeypatch, quatre_accordes):
+    props = [{"horizon_ms": a, "stop_loss_bps": b} for a, b in
+             ((30000, 30.0), (300000, 30.0), (30000, 90.0), (300000, 90.0))]
+    points = [dict(p, core_notional_usd=30.0, signed_depth_imbalance_minimum=0.0) for p in props]
+    if not quatre_accordes:
+        points[-1]["core_notional_usd"] = 60.0
+    monkeypatch.setattr(cerveau, "quota_de_l_hypothese", lambda *a: 0)
+    monkeypatch.setattr(cerveau, "TAILLE_DU_BASSIN", 4)
+    monkeypatch.setattr(cerveau, "PORTEE_DE_LA_RECHERCHE_EXACTE", 4)
+    monkeypatch.setattr(cerveau.apprenant, "repartir",
+                        lambda *a, **k: {"statistique": 0, "hasard": 0, "ia": 4})
+    plan = composer(essais=[], taille=4, tirage=lambda i: points[i-1] if 1 <= i <= 4 else None,
+                    propositions_ia=props)
+    assert plan["ia"]["comparaison"]["etat"] == ("PLANIFIEE" if quatre_accordes else "NON_PLANIFIEE")
+    assert len([c for c in plan["choix"] if c["source"] == "ia"]) == (4 if quatre_accordes else 0)
+    if quatre_accordes:
+        assert plan["ia"]["comparaison"]["indices"] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("defaut", [None, "absent", "mise", "non_note"])
+def test_bilan_factoriel_refuse_les_bras_non_comparables(defaut):
+    reglages = [{"horizon_ms": i, "core_notional_usd": 30} for i in range(1, 5)]
+    plan = {"etat": "PLANIFIEE", "indices": [1, 2, 3, 4], "reglages": reglages}
+    joues = [({"indice": i, "source": "ia"}, {"parameters": dict(r), "note": -float(i)})
+             for i, r in enumerate(reglages, 1)]
+    if defaut == "absent":
+        joues.pop()
+    elif defaut == "mise":
+        joues[-1][1]["parameters"]["core_notional_usd"] = 60
+    elif defaut == "non_note":
+        joues[-1][1]["note"] = None
+    bilan = cerveau._bilan_comparaison(plan, joues)
+    assert bilan["etat"] == ("MESUREE_TRAIN" if defaut is None else "NON_MESURABLE")
+    assert bilan["notes_pb"] == ([-1, -2, -3, -4] if defaut is None else [])
+
+
+def test_refuse_de_conclure_un_plan_signe_modifie(tmp_path):
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    plan = _preparer(racine, espace, ia=_ia(PROPOSITIONS))
+    _jouer(campagne, plan)
+    plan["ia"]["idee"] = "preuve modifiee apres le choix"
+    (espace / cerveau.LOT).write_text(json.dumps(plan), encoding="utf-8")
+    with pytest.raises(cerveau.LotNonMesurable, match="different du registre"):
+        cerveau.conclure(racine, espace, domaines=DOMAINES, dire=lambda _: None)
+    assert not (racine / cerveau.MEMOIRE).exists()
+
+
+
+def test_reprise_ne_saute_pas_un_trou_deja_depasse(tmp_path):
+    racine, espace, campagne = _monde(tmp_path, premiers_essais())
+    plan = _preparer(racine, espace)
+    with (campagne / "TRIALS.jsonl").open("a", encoding="utf-8") as flux:
+        for choix in [plan["choix"][0], plan["choix"][2]]:
+            flux.write(json.dumps(essai(choix["indice"])) + "\n")
+    with pytest.raises(cerveau.LotNonMesurable, match=str(plan["choix"][1]["indice"])):
+        _preparer(racine, espace)
+
+
+def test_pivot_exige_un_groupe_et_ne_retente_pas_des_points_ordinaires(tmp_path):
+    racine, espace, _ = _monde(tmp_path, premiers_essais())
+    with pytest.raises(cerveau.LotNonMesurable, match="comparaison"):
+        _preparer(racine, espace, ia=_ia(None), pivot_train=True)
+    assert not (espace / cerveau.LOT).exists()
+    assert not (espace / cerveau.REGISTRE).exists()
+
+
+def test_pivot_positif_ne_planifie_que_les_quatre_bras(tmp_path, monkeypatch):
+    racine, espace, _ = _monde(tmp_path, [])
+    props = [{"horizon_ms": h, "stop_loss_bps": sl} for h, sl in
+             ((30000, 30.0), (300000, 30.0), (30000, 90.0), (300000, 90.0))]
+    points = [dict(p, core_notional_usd=30.0, signed_depth_imbalance_minimum=0.0) for p in props]
+    monkeypatch.setattr(cerveau, "noms_pour_l_ia", lambda *a, **k: ["horizon_ms", "stop_loss_bps"])
+    monkeypatch.setattr(cerveau, "TAILLE_DU_BASSIN", 4)
+    plan = cerveau.preparer(racine, espace, taille=20, domaines=DOMAINES,
+                            tirage=lambda i: points[i-1] if 1 <= i <= 4 else None,
+                            proposer=_ia(props), dire=lambda _: None, pivot_train=True)
+    assert plan["taille"] == 4 and len(plan["choix"]) == 4
+    assert {c["source"] for c in plan["choix"]} == {"ia"}
+    assert plan["ia"]["comparaison"]["indices"] == [1, 2, 3, 4]

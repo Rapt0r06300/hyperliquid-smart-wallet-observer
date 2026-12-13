@@ -77,7 +77,7 @@ OVERSIZE_HISTORICAL_CEILINGS = {
     # 2026-11-21 : `diagnostic_signal.py` extrait (couverture du signal + diagnostic du
     # split). Plafond BAISSE de 4 971 a 4 944 : apres une extraction, laisser l'ancien
     # plafond laisserait la dette repousser en silence.
-    "backtesting/copy_vault_local_lab.py": 4944,   # 2026-11-11 : chargeur LOCAL extrait ; rubans écrits en flux
+    "backtesting/copy_vault_local_lab.py": 4874,   # 2026-12-12 : contrat apparié sorti ; 2026-11-11 : chargeur LOCAL extrait ; rubans écrits en flux
     "backtesting/lead_lag_multiasset_train.py": 929,
     "realtime/feed_quality.py": 886,
     "collection/native_venue_coordinator.py": 866,

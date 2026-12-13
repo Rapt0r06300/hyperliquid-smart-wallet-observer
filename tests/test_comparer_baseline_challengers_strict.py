@@ -277,3 +277,47 @@ def test_failed_structure_stops_before_reading_market_inputs(monkeypatch, capsys
     output = capsys.readouterr().out
     assert "BLOQUÉ" in output
     assert "CHALLENGERS" not in output
+
+
+def _comparatif_temoins():
+    empreinte = "a" * 64
+    jour = "2026-12-10"
+    def ligne(brut, frais, net, nombre):
+        return {jour: {"complet": True, "brut_usd": brut, "couts_usd": frais,
+                       "net_usd": net, "executions": nombre}}
+    return {
+        nom: {"preuve_protocole_sha256": empreinte, "capital_usd": 100,
+              "jours": valeurs}
+        for nom, valeurs in {
+            "copie": ligne("0.12", "0.18", "-0.06", 3),
+            "filtre": ligne("0.08", "0.05", "0.03", 1),
+            "abstention": ligne("0", "0", "0", 0),
+        }.items()
+    }
+
+
+def test_comparatif_identifie_un_gain_brut_mange_par_les_couts():
+    resultat = COMPARER.comparer_temoins_oos(
+        _comparatif_temoins(), jours_attendus=["2026-12-10"], fin_train="2026-12-09")
+    assert resultat["diagnostic_copie"] == "GAIN_BRUT_MANGE_PAR_LES_COUTS"
+    assert resultat["variantes"]["filtre"]["net_usd"] == "0.03"
+    assert resultat["rentabilite_prouvee"] is False
+
+
+@pytest.mark.parametrize("defaut", ["jour_absent", "partiel", "decalage", "net_faux", "temoin_actif", "train"])
+def test_comparatif_refuse_un_temoignage_incomparable(defaut):
+    bras = _comparatif_temoins()
+    jours = bras["filtre"]["jours"]
+    if defaut == "jour_absent":
+        jours.clear()
+    elif defaut == "partiel":
+        jours["2026-12-10"]["complet"] = False
+    elif defaut == "decalage":
+        bras["filtre"]["preuve_protocole_sha256"] = "b" * 64
+    elif defaut == "net_faux":
+        jours["2026-12-10"]["net_usd"] = "0.08"
+    elif defaut == "temoin_actif":
+        bras["abstention"]["jours"]["2026-12-10"]["executions"] = 1
+    with pytest.raises(ValueError):
+        COMPARER.comparer_temoins_oos(
+            bras, jours_attendus=["2026-12-10"], fin_train="2026-12-10" if defaut == "train" else "2026-12-09")

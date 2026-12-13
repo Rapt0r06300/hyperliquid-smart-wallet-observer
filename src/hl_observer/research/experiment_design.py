@@ -4,8 +4,9 @@ multi-fidelite, et classement par gain d'information. Deterministe, stdlib pure,
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Mapping, Sequence
 from itertools import product
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 _PREMIERS = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
 
@@ -14,7 +15,7 @@ def plan_factoriel(niveaux_par_facteur: Mapping[str, Sequence]) -> list[dict]:
     """Plan factoriel COMPLET : produit cartesien de tous les niveaux (ordre stable, deterministe)."""
     noms = list(niveaux_par_facteur.keys())
     combos = product(*(list(niveaux_par_facteur[n]) for n in noms))
-    return [dict(zip(noms, c)) for c in combos]
+    return [dict(zip(noms, c, strict=True)) for c in combos]
 
 
 def _halton(index: int, base: int) -> float:
@@ -30,7 +31,7 @@ def suite_basse_discrepance(dim: int, n: int, *, debut: int = 1) -> list[tuple]:
     """Suite de Halton en dimension `dim` (quasi-MC space-filling). Remplit [0,1)^dim bien plus
     uniformement qu'un tirage pseudo-aleatoire -> meilleure couverture d'espace a budget egal."""
     if dim < 1 or dim > len(_PREMIERS):
-        raise ValueError("dim doit etre entre 1 et %d" % len(_PREMIERS))
+        raise ValueError(f"dim doit etre entre 1 et {len(_PREMIERS)}")
     return [tuple(_halton(debut + k, _PREMIERS[d]) for d in range(dim)) for k in range(n)]
 
 
@@ -169,14 +170,29 @@ def frozen_dataset_ablation_receipt(
 ) -> dict[str, Any]:
     """ECO-167: ablations are comparable only on one immutable dataset/cutoff."""
     rows = list(baseline_rows or []) + list(ablation_rows or [])
-    hashes = {str(row.get(dataset_hash_field) or "") for row in rows if isinstance(row, Mapping)}
-    cutoffs = {row.get(cutoff_field) for row in rows if isinstance(row, Mapping)}
-    valid = bool(rows) and len(rows) == len([row for row in rows if isinstance(row, Mapping)]) and len(hashes) == 1 and "" not in hashes and len(cutoffs) == 1
+    rows_are_mappings = bool(rows) and all(isinstance(row, Mapping) for row in rows)
+    hashes = [row.get(dataset_hash_field) for row in rows if isinstance(row, Mapping)]
+    raw_cutoffs = [row.get(cutoff_field) for row in rows if isinstance(row, Mapping)]
+    valid_hashes = bool(hashes) and all(isinstance(value, str) and value.strip() for value in hashes)
+    hash_identity_matches = valid_hashes and len(set(hashes)) == 1
+    cutoffs_are_valid = bool(raw_cutoffs) and all(
+        not isinstance(value, bool) and isinstance(value, int) and value > 0 for value in raw_cutoffs
+    )
+    cutoffs = set(raw_cutoffs) if cutoffs_are_valid else set()
+    one_valid_cutoff = cutoffs_are_valid and len(cutoffs) == 1
+    valid = (
+        rows_are_mappings
+        and hash_identity_matches
+        and one_valid_cutoff
+    )
     return {
-        "status": "PROVEN" if valid else "UNMEASURABLE",
+        "status": "COMPARABLE" if valid else "UNMEASURABLE",
         "verdict": "FROZEN_DATASET_ABLATION" if valid else "DATASET_FREEZE_INVALID",
-        "dataset_hash": next(iter(hashes)) if valid else None,
+        "dataset_hash": hashes[0] if valid else None,
         "cutoff_ms": next(iter(cutoffs)) if valid else None,
+        "dataset_content_integrity_verified": False,
+        "economic_edge_proven": False,
+        "promotion": "DISABLED_UNTIL_INDEPENDENT_VALIDATION",
         "baseline_rows": len(baseline_rows or []), "ablation_rows": len(ablation_rows or []),
         "paper_read_only": True, "real_execution": False,
     }
@@ -190,13 +206,27 @@ def neighbor_parameter_plateau_receipt(
     tolerance: float = 0.05,
 ) -> dict[str, Any]:
     """ECO-168: require adjacent parameter points near the best score."""
-    if not parameter_fields or tolerance < 0:
+    try:
+        tolerance_value = float(tolerance)
+    except (TypeError, ValueError, OverflowError):
+        tolerance_value = math.nan
+    if (
+        not parameter_fields
+        or isinstance(parameter_fields, (str, bytes))
+        or any(not isinstance(field, str) or not field for field in parameter_fields)
+        or len(set(parameter_fields)) != len(parameter_fields)
+        or isinstance(tolerance, bool)
+        or not math.isfinite(tolerance_value)
+        or tolerance_value < 0
+    ):
         return {"status": "UNMEASURABLE", "reason": "invalid_plateau_contract", "paper_read_only": True}
     parsed: list[tuple[dict[str, Any], float]] = []
     for row in results or ():
         if not isinstance(row, Mapping):
             return {"status": "UNMEASURABLE", "reason": "invalid_row", "paper_read_only": True}
         try:
+            if isinstance(row.get(metric_field), bool):
+                raise ValueError
             metric = float(row.get(metric_field))
         except (TypeError, ValueError):
             return {"status": "UNMEASURABLE", "reason": "missing_metric", "paper_read_only": True}
@@ -207,16 +237,38 @@ def neighbor_parameter_plateau_receipt(
         return {"status": "MORE_DATA", "reason": "need_neighbor_points", "paper_read_only": True}
     best = max(metric for _, metric in parsed)
     scale = max(abs(best), 1.0)
-    near = [row for row, metric in parsed if abs(metric - best) <= scale * tolerance]
-    neighbor_pairs = 0
-    for left, _ in parsed:
-        for right, _ in parsed:
-            distance = sum(left[field] != right[field] for field in parameter_fields)
-            if distance == 1 and left in near and right in near:
-                neighbor_pairs += 1
-    status = "PROVEN" if neighbor_pairs >= 2 else "MORE_DATA"
+    near = [row for row, metric in parsed if abs(metric - best) <= scale * tolerance_value]
+    configs = [tuple(row[field] for field in parameter_fields) for row, _ in parsed]
+    if any(
+        not isinstance(value, (str, int, float, bool, type(None)))
+        or (isinstance(value, float) and not math.isfinite(value))
+        for config in configs
+        for value in config
+    ):
+        return {"status": "UNMEASURABLE", "reason": "invalid_parameter_value", "paper_read_only": True}
+    if len(set(configs)) != len(configs):
+        return {"status": "UNMEASURABLE", "reason": "duplicate_parameter_configuration", "paper_read_only": True}
+    near_configs = {tuple(row[field] for field in parameter_fields) for row in near}
+    neighbor_pairs = sum(
+        sum(a != b for a, b in zip(left, right, strict=True)) == 1
+        for i, left in enumerate(configs)
+        for right in configs[i + 1 :]
+        if left in near_configs and right in near_configs
+    )
+    plateau = neighbor_pairs >= 2
+    status = "UNMEASURABLE" if plateau else "MORE_DATA"
     return {
-        "status": status, "verdict": "NEIGHBOR_PARAMETER_PLATEAU" if status == "PROVEN" else "NO_PLATEAU",
-        "best_metric": best, "near_best_points": len(near), "neighbor_pairs": neighbor_pairs,
-        "tolerance": tolerance, "paper_read_only": True, "real_execution": False,
+        "status": status,
+        "verdict": "NEIGHBOR_PARAMETER_PLATEAU_DESCRIPTIVE" if plateau else "NO_PLATEAU_DETECTED",
+        "plateau_detected_descriptively": plateau,
+        "economic_edge_proven": False,
+        "decision_eligible": False,
+        "promotion": "DISABLED_UNTIL_INDEPENDENT_VALIDATION",
+        "reason": "parameter_surface_does_not_verify_out_of_sample_economic_edge",
+        "best_metric": best,
+        "near_best_points": len(near),
+        "neighbor_pairs": neighbor_pairs,
+        "tolerance": tolerance_value,
+        "paper_read_only": True,
+        "real_execution": False,
     }

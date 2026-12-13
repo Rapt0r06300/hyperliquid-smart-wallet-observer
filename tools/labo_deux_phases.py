@@ -563,45 +563,54 @@ class LotCerveauIncomplet(RuntimeError):
     """Le labo doit s'arrêter plutôt que jouer un lot non attribuable."""
 
 
-def lot_du_cerveau(workspace: Path, espace: Path, taille: int) -> dict[str, Any]:
+def lot_du_cerveau(workspace: Path, espace: Path, taille: int, *, pivot_train: bool = False) -> dict[str, Any]:
     """Un moteur IA absent permet le repli, un registre incohérent interdit le lot."""
     try:
         import labo_cerveau
 
         try:
-            plan = labo_cerveau.preparer(workspace, espace, taille=taille)
+            plan = labo_cerveau.preparer(workspace, espace, taille=taille,
+                                         **({"pivot_train": True} if pivot_train else {}))
         except getattr(labo_cerveau, "LotNonMesurable", ()) as exc:
             raise LotCerveauIncomplet(str(exc)) from exc
         indices = sorted({int(choix["indice"]) for choix in (plan or {}).get("choix") or []})
+        if plan is not None and plan.get("repris"):
+            indices = plan["indices_restants"]
+        if not indices:
+            raise LotCerveauIncomplet("aucun essai restant dans un plan attribuable")
         if plan is None:
-            print("[IA] Aucun lot guide disponible ; suite du moteur.", flush=True)
+            raise LotCerveauIncomplet("le cerveau n'a pas produit de plan attribuable")
         else:
             etat = (plan.get("ia") or {}).get("etat") or "NON_DOCUMENTE"
             origine = "lot repris, aucun nouvel appel" if plan.get("repris") else "lot prepare"
             print(f"[IA] {origine} ; etat Ollama : {etat}.", flush=True)
     except LotCerveauIncomplet:
         raise
-    except Exception as erreur:  # noqa: BLE001 - jamais une raison de ne pas chercher
-        print(f"[cerveau] indisponible ({type(erreur).__name__}: {erreur}) : ce lot suit la suite du moteur, comme avant.",
+    except Exception as erreur:  # noqa: BLE001 - préserver attribution et mémoire scientifiques
+        print(f"[REFUS] préparation du cerveau refusée ({type(erreur).__name__}: {erreur}) : aucun lot non attribué ne sera lancé.",
               flush=True)
-        return {}
-    return {"indices_choisis": indices} if indices else {}
+        raise LotCerveauIncomplet("préparation du lot impossible") from erreur
+    return {"indices_choisis": indices, "limite_du_plan": len(indices)}
 
 
-def conclusion_du_cerveau(workspace: Path, espace: Path) -> None:
-    """Apres le lot : le cerveau rend chaque essai a sa source et ecrit son carnet. Une panne ici ne perd aucun essai."""
+def conclusion_du_cerveau(workspace: Path, espace: Path) -> dict[str, Any]:
+    """Conclut chaque essai à sa source ; une panne reste récupérable et interdit un faux succès de cycle."""
     try:
         import labo_cerveau
 
-        labo_cerveau.conclure(workspace, espace)
+        bilan = labo_cerveau.conclure(workspace, espace)
+        if bilan is None:
+            raise ValueError("le lot est incomplet ou ne possède pas de reçu de conclusion")
+        return bilan
     except Exception as erreur:  # noqa: BLE001 - les essais sont deja enregistres par le moteur
-        print(f"[cerveau] bilan du lot non ecrit ({type(erreur).__name__}: {erreur}) : les essais sont gardes, "
-              "la suite du moteur n'est pas touchee.", flush=True)
+        print(f"[REFUS] conclusion du cerveau impossible ({type(erreur).__name__}: {erreur}) : les essais restent "
+              "dans leur journal et seront repris avant tout nouveau lot.", flush=True)
+        raise LotCerveauIncomplet("conclusion du lot impossible") from erreur
 
 
 def phase_2(
     workspace: Path, corpus: Path, *, max_trials: int, continu: bool = False,
-    journal_des_essais: Path | None = None, indices_choisis: Any = None,
+    journal_des_essais: Path | None = None, indices_choisis: Any = None, borne_du_plan: int | None = None,
 ) -> dict[str, Any]:
     """Explore UNE FOIS sur le corpus fusionne. Tout verdict appartient au labo.
 
@@ -637,6 +646,7 @@ def phase_2(
             # est finie » : sans le mode continu, on s'arrete apres `max_trials` essais sans jamais
             # rendre de verdict economique.
             continuous=continu,
+            **({"last_sequence_index": borne_du_plan} if borne_du_plan is not None else {}),
         )
     finally:
         copy_vault_local_lab._candidate_parameters = tirage_du_moteur
@@ -705,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     parseur.add_argument("--cerveau", action="store_true",
                          help="le cerveau du labo compose le lot d'apres les essais passes (IA locale allumee a la demande), "
                               "puis ecrit ce qu'il a appris (phase 2)")
+    parseur.add_argument("--pivot-train", action="store_true", help="exiger quatre bras apparies, sans repli")
     parseur.add_argument("--indices-choisis", type=Path, default=None,
                          help="fichier du cerveau du labo : les points de la suite a essayer dans ce lot (phase 2)")
     parseur.add_argument("--journal", type=Path, default=None,
@@ -911,18 +922,21 @@ def _conduire(args: argparse.Namespace) -> int:
         # Sans --indices-choisis, l'appel est EXACTEMENT celui d'avant le 2/12 (aucune option en plus).
         if args.cerveau:
             try:
-                lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials)
+                lot_choisi = lot_du_cerveau(workspace, espace, args.max_trials,
+                                            **({"pivot_train": True} if getattr(args, "pivot_train", False) else {}))
             except LotCerveauIncomplet as exc:
                 print(f"[REFUS] Lot du cerveau non mesurable : {exc}", flush=True)
                 return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         else:
             print("[IA] Pilotage Ollama desactive pour cet essai.", flush=True)
             lot_choisi = {"indices_choisis": indices_explicites} if indices_explicites else {}
-        resultat = phase_2(espace, sortie, max_trials=args.max_trials, continu=args.continu,
+        limite_plan = lot_choisi.pop("limite_du_plan", None)
+        if limite_plan is not None:
+            lot_choisi["borne_du_plan"] = max(lot_choisi["indices_choisis"])
+        resultat = phase_2(espace, sortie, max_trials=limite_plan if limite_plan is not None else args.max_trials,
+                           continu=args.continu and limite_plan is None,
                            journal_des_essais=(workspace / "runtime" / "codex_research" / "copy_vault_continuous_lab"
                                                / str(digest) / "TRIALS.jsonl") if digest else None, **lot_choisi)
-        if args.cerveau:
-            conclusion_du_cerveau(workspace, espace)
         if args.resultats is not None:
             _garder_resultat(args.resultats, {
                 "schema": "hypersmart.labo_deux_phases.resultat.v1",
@@ -932,6 +946,11 @@ def _conduire(args: argparse.Namespace) -> int:
                 "max_trials": args.max_trials, "continu": bool(args.continu),
                 "resultat": resultat,
             })
+        if args.cerveau:
+            try:
+                conclusion_du_cerveau(workspace, espace)
+            except LotCerveauIncomplet:
+                return LAB_NON_MESURABLE if args.contrat_lanceur else 2
         print(f"    statut            : {resultat.get('status')}")
         print(f"    raison            : {resultat.get('reason')}")
         print(f"    candidats essayes : {resultat.get('candidates_tested')}")

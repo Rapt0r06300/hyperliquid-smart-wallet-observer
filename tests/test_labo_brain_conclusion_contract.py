@@ -1,9 +1,11 @@
 """Offline regression for complete and resumable lab lots."""
 import ast
+import contextlib
 import hashlib
 import json
-from pathlib import Path
+import os
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,8 +14,12 @@ SOURCE = Path(__file__).resolve().parents[1] / "tools/labo_cerveau.py"
 
 def _isolated():
     selected = {"_essais_plannifies", "_signature_lot", "_memoire_pour_conclusion",
-                "_projeter_conclusion", "_ecrire_json", "_conclure_sous_verrou"}
-    state = {"Path": Path, "Any": Any, "hashlib": hashlib, "json": json,
+                "_projeter_conclusion", "_ecrire_json", "_conclure_sous_verrou",
+                "_lire_etat_dict", "_lots_conclus"}       # 12/12/2026 : lecture stricte du bilan (labo_cerveau)
+    # 12/12/2026 : _ecrire_json ecrit desormais par un fichier temporaire unique force sur le disque (tempfile, os,
+    # contextlib) ; l'espace isole recoit les memes modules que labo_cerveau.
+    state = {"Path": Path, "Any": Any, "hashlib": hashlib, "json": json, "tempfile": tempfile, "os": os,
+             "contextlib": contextlib, "LotNonMesurable": type("LotNonMesurable", (ValueError,), {}),
              "Mapping": dict, "Sequence": list, "Callable": __import__("collections").abc.Callable,
              "BILAN": "bilan.json", "CARNET": Path("carnet.md"), "MEMOIRE": Path("memoire.json"),
              "textes": SimpleNamespace(ENTETE="# Carnet\n<!-- lot -->\n", MARQUE="<!-- lot -->")}

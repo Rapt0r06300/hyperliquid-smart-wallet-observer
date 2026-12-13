@@ -27,14 +27,15 @@ def regime_persistence_receipt(
     *,
     min_samples: int = 30,
 ) -> dict[str, object]:
-    """Assess persistence without treating missing regimes as positive evidence."""
+    """Report regime-level PnL descriptively; aggregate counts cannot prove persistence."""
     if isinstance(min_samples, bool) or not isinstance(min_samples, int) or min_samples <= 0:
         return {"status": "UNMEASURABLE", "reason": "min_samples_must_be_positive_integer"}
     if not isinstance(regime_results, Mapping) or not regime_results:
         return {"status": "MORE_DATA", "reason": "regime_results_missing"}
     per_regime: dict[str, dict[str, object]] = {}
     missing = False
-    rejected = False
+    insufficient = False
+    observed_net_pnls: list[float] = []
     for name, result in regime_results.items():
         if not isinstance(result, Mapping):
             return {"status": "UNMEASURABLE", "reason": "regime_result_must_be_mapping"}
@@ -46,25 +47,28 @@ def regime_persistence_receipt(
             per_regime[str(name)] = {"status": "MORE_DATA", "reason": "net_pnl_missing", "sample_count": samples}
             missing = True
             continue
-        regime_status = "PROVEN" if samples >= min_samples and net_pnl > 0 else "MORE_DATA" if samples < min_samples else "REJECTED"
+        pnl = float(net_pnl)
+        observed_net_pnls.append(pnl)
+        regime_status = "MORE_DATA" if samples < min_samples else "UNMEASURABLE"
         per_regime[str(name)] = {
             "status": regime_status,
             "sample_count": samples,
-            "net_pnl_usdc": float(net_pnl),
+            "net_pnl_usdc": pnl,
+            "positive_net_pnl_descriptive_only": pnl > 0.0,
         }
-        missing = missing or samples < min_samples
-        rejected = rejected or regime_status == "REJECTED"
-    if rejected:
-        status = "REJECTED"
-    elif missing:
-        status = "MORE_DATA"
-    else:
-        status = "PROVEN"
+        insufficient = insufficient or samples < min_samples
+    status = "MORE_DATA" if missing or insufficient else "UNMEASURABLE"
     return {
         "status": status,
         "min_samples": min_samples,
         "regimes": per_regime,
-        "stable_across_regimes": status == "PROVEN",
+        "descriptive_positive_net_pnl_each_regime": (
+            all(pnl > 0.0 for pnl in observed_net_pnls) if len(observed_net_pnls) == len(regime_results) else None
+        ),
+        "stable_across_regimes": None,
+        "economic_edge_proven": False,
+        "decision_eligible": False,
+        "reason": "aggregate_counts_and_pnl_lack_independent_returns_provenance_and_selection_history",
     }
 
 

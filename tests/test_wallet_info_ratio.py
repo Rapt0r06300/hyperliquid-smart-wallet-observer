@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from hl_observer.research.wallet_info_ratio import compare_markout_to_pnl_score
+from hl_observer.research.wallet_info_ratio import (
+    compare_markout_to_pnl_score,
+    markout_predictive_value_receipt,
+)
 
 
 def _row(ts: int, episode: str, markout: float, pnl_score: float, outcome: float) -> dict:
@@ -49,3 +52,27 @@ def test_markout_pnl_comparison_rejects_future_train_or_small_buckets() -> None:
     result = compare_markout_to_pnl_score(train, oos, cutoff_ms=1_000, min_rows_per_bucket=3)
     assert result["status"] == "UNMEASURABLE"
     assert result["reason"] == "INSUFFICIENT_OOS_BUCKET_SAMPLE"
+
+
+def test_comparable_bucket_counts_do_not_prove_predictive_value() -> None:
+    train = [
+        _row(100, "tr-1", 1.0, 1.0, 0.0),
+        _row(110, "tr-2", 2.0, 2.0, 0.0),
+        _row(120, "tr-3", 3.0, 3.0, 0.0),
+        _row(130, "tr-4", 4.0, 4.0, 0.0),
+    ]
+    # Even a visually large split is descriptive only: the API has no
+    # clustered uncertainty estimate or predeclared predictive-value test.
+    oos = [
+        _row(2_000 + i, f"oos-{i}", float(i), float(i), float(i))
+        for i in range(8)
+    ]
+
+    receipt = markout_predictive_value_receipt(
+        train, oos, cutoff_ms=1_000, min_rows_per_bucket=2
+    )
+
+    assert receipt["status"] == "COMPARABLE"
+    assert receipt["verdict"] == "UNMEASURABLE"
+    assert receipt["verdict_reason"] == "DESCRIPTIVE_BUCKET_COMPARISON_ONLY"
+    assert receipt["predictive_value_proven"] is False

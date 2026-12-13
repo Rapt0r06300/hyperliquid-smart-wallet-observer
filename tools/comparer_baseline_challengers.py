@@ -32,6 +32,8 @@ import statistics
 import sys
 from collections import Counter
 from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +64,73 @@ _ACCEPTED_CHECKPOINT_STATES = {
 
 def _sha256_value(value: object) -> bool:
     return isinstance(value, str) and _SHA256_RE.fullmatch(value) is not None
+
+
+def comparer_temoins_oos(
+    bras: Mapping[str, Any], *, jours_attendus: list[str], fin_train: str,
+) -> dict[str, Any]:
+    """Compare trois recus sur les jours fixes. En amont, verifier la certification et
+    le gel du seuil, des regles et des couts : cette fonction ne les certifie pas.
+    Les couts sont signes et deja decomptes une fois du brut par le producteur.
+    """
+    def jour_utc(valeur: str) -> date:
+        if not isinstance(valeur, str):
+            raise ValueError("jour UTC attendu")
+        jour = date.fromisoformat(valeur)
+        if jour.isoformat() != valeur:
+            raise ValueError("jour UTC non canonique")
+        return jour
+
+    def montant(valeur: Any) -> Decimal:
+        if type(valeur) not in (str, int, float) or not re.fullmatch(r"[+-]?[0-9]{1,9}(?:[.][0-9]{1,12})?", str(valeur)):
+            raise ValueError("montant USD absent ou invalide")
+        return Decimal(str(valeur))
+
+    noms = ("copie", "filtre", "abstention")
+    if set(bras) != set(noms) or not jours_attendus:
+        raise ValueError("trois bras et calendrier attendus")
+    cutoff = jour_utc(fin_train)
+    if len(set(jours_attendus)) != len(jours_attendus) or any(jour_utc(j) <= cutoff for j in jours_attendus):
+        raise ValueError("jours repetes ou non posterieurs a TRAIN")
+    calend = sorted(jours_attendus)
+    protocole = None
+    variantes = {}
+    champs = ("brut_usd", "couts_usd", "net_usd")
+    for nom in noms:
+        recu = bras[nom]
+        if not isinstance(recu, Mapping) or montant(recu.get("capital_usd")) != Decimal(100):
+            raise ValueError(f"{nom}: capital papier de 100 USD requis")
+        preuve = recu.get("preuve_protocole_sha256")
+        if not _sha256_value(preuve) or (protocole is not None and preuve != protocole):
+            raise ValueError(f"{nom}: protocole fige absent ou distinct")
+        protocole = preuve
+        jours = recu.get("jours")
+        if not isinstance(jours, Mapping) or set(jours) != set(calend):
+            raise ValueError(f"{nom}: calendrier non conforme")
+        totaux = [Decimal(0)] * 3
+        executions = 0
+        par_jour = {}
+        for j in calend:
+            ligne = jours[j]
+            if not isinstance(ligne, Mapping) or ligne.get("complet") is not True:
+                raise ValueError(f"{nom} {j}: jour sans couverture complete")
+            brut, couts, net = (montant(ligne.get(k)) for k in champs)
+            n = ligne.get("executions")
+            if type(n) is not int or n < 0 or brut - couts != net:
+                raise ValueError(f"{nom} {j}: journal net ou compteur incoherent")
+            if nom == "abstention" and (n or brut or couts or net):
+                raise ValueError(f"{j}: le temoin sans trade doit rester a zero")
+            totaux = [x + y for x, y in zip(totaux, (brut, couts, net))]
+            executions += n
+            par_jour[j] = {**{k: format(v, "f") for k, v in zip(champs, (brut, couts, net))}, "executions": n}
+        variantes[nom] = {**{k: format(v, "f") for k, v in zip(champs, totaux)},
+                          "executions": executions, "jours": par_jour}
+    copie = variantes["copie"]
+    brut, net = Decimal(copie["brut_usd"]), Decimal(copie["net_usd"])
+    diagnostic = ("NET_POSITIF_A_CONFIRMER" if net > 0 else
+                  "GAIN_BRUT_MANGE_PAR_LES_COUTS" if brut > 0 else "AVANTAGE_BRUT_NON_OBSERVE")
+    return {"statut": "COMPARABLE_RECHERCHE_PAPER", "diagnostic_copie": diagnostic,
+            "rentabilite_prouvee": False, "protocole_sha256": protocole, "variantes": variantes}
 
 
 def _strict_int(value: object) -> bool:

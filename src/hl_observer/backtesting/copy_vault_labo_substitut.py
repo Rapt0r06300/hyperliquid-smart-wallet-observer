@@ -255,9 +255,26 @@ class Substitut:
             raise ValueError("prédiction du substitut refusée: résultat numérique non fini") from exc
 
 
+def _amelioration_attendue(mu: np.ndarray, sigma: np.ndarray, seuil: float) -> np.ndarray:
+    """E[max(X - seuil, 0)] pour un posterior gaussien, y compris sigma nul."""
+    marge = mu - seuil
+    resultats = np.maximum(marge, 0.0)
+    incertains = sigma > 1e-12
+    s = sigma[incertains]
+    delta = marge[incertains]
+    # En dehors de douze ecarts-types, les queues sont sous la precision utile.
+    with np.errstate(over="ignore", under="ignore"):
+        z = np.clip(delta / s, -12.0, 12.0)
+        cdf = np.fromiter((0.5 * math.erfc(-float(x) / math.sqrt(2.0)) for x in z),
+                          dtype=float, count=len(z))
+        densite = np.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+        resultats[incertains] = np.maximum(delta * cdf + s * densite, 0.0)
+    return resultats
+
+
 def choisir_avec_le_substitut(candidats: Iterable[tuple[int, Mapping[str, Any]]], modele: Substitut, *, combien: int,
                               part_du_hasard: float, graine: int, deja_essayes: Iterable[str] = (),
-                              kappa: float = KAPPA) -> list[dict[str, Any]]:
+                              kappa: float = KAPPA, seuil_ei_pb: float | None = None) -> list[dict[str, Any]]:
     """Sélection déterministe, avec validation stricte des points projetés et sans doublon de réglage."""
     vus = set(deja_essayes)
     bassin: list[tuple[int, Mapping[str, Any]]] = []
@@ -278,6 +295,9 @@ def choisir_avec_le_substitut(candidats: Iterable[tuple[int, Mapping[str, Any]]]
     au_hasard = min(combien, round(combien * float(part_du_hasard)))
     moyennes, variances, v, xt = modele._posterieur([reglages for _indice, reglages in bassin])
     bruit, longueur = modele.reglage["bruit"], modele.reglage["longueur"]
+    if seuil_ei_pb is not None and not _finie(seuil_ei_pb):
+        raise ValueError("seuil d'acquisition non fini")
+    seuil = (float(seuil_ei_pb) - modele._moyenne) / modele._echelle if seuil_ei_pb is not None else None
     pris: list[int] = []
     covariances = np.zeros((len(bassin), 0))
     for _ in range(combien - au_hasard):
@@ -287,7 +307,10 @@ def choisir_avec_le_substitut(candidats: Iterable[tuple[int, Mapping[str, Any]]]
             conditionnelles = np.clip(variances - reduction, 0.0, None)
         else:
             conditionnelles = variances
-        score = moyennes + float(kappa) * np.sqrt(conditionnelles)
+        sigma = np.sqrt(conditionnelles)
+        # Garde une faible part de recherche d'information lorsque le meilleur gain predit stagne.
+        score = (moyennes + float(kappa) * sigma if seuil is None else
+                 _amelioration_attendue(moyennes, sigma, seuil) + 0.15 * sigma)
         score[pris] = -np.inf
         j = int(np.argmax(score))
         pris.append(j)

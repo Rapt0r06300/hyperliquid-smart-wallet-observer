@@ -34,6 +34,8 @@ import gzip
 import hashlib
 import json
 import tempfile
+from array import array
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -210,6 +212,44 @@ _CACHE_SHA: dict[tuple[str, int, int], str] = {}
 #: Au-delà, le cache est vidé : une fouille très longue ne doit pas fuir en mémoire.
 MAX_CACHE_SHA = 20_000
 
+#: 12/12/2026 — RELEVÉ DES LIGNES D'UN MORCEAU DÉJÀ LU EN ENTIER. Mesure sur une tranche de 3 h de la
+#: phase 1 : 9,7 millions de lignes décodées en JSON (70 s sur 146) pour en garder 550 000, parce qu'un
+#: morceau ``fills_forward`` de rattrapage couvre 63 heures (484 Mo compressés) et que chacune des ~21
+#: tranches de ces 63 heures le décodait en entier. Après une lecture COMPLÈTE d'un morceau ENTIÈREMENT
+#: valide (chaque ligne : objet JSON, marché nommé, horloge de la famille), on retient pour chaque ligne
+#: non vide son instant et son marché. Une lecture suivante du même fichier -- même signature disque
+#: (périphérique, inode, taille, date à la nanoseconde), même famille -- ne décode plus que les lignes
+#: qu'elle garde : pour un morceau entièrement valide, le sort d'une ligne ne dépend QUE de ces deux
+#: valeurs. Lignes rendues, ordre, compteurs et refus restent ceux de la lecture sans relevé
+#: (tests/test_coffre_tranches_releve.py) ; le SHA-256 reste vérifié comme avant. Un morceau qui porte
+#: une seule ligne douteuse n'est jamais relevé : il se relit toujours en entier, avec ses refus.
+_RELEVES: OrderedDict[tuple[str, int, int, int, int, str], _Releve] = OrderedDict()
+
+#: Budget des relevés (8 octets d'instant + 4 octets de marché par ligne) : ~22 millions de lignes. Le plus
+#: ancien est oublié d'abord ; un morceau oublié se relit simplement en entier.
+MAX_OCTETS_RELEVES = 256 * 1024 * 1024
+
+
+class _Releve:
+    __slots__ = ("instants", "marches", "noms", "octets")
+
+    def __init__(self, instants: array, marches: array, noms: list[str]) -> None:
+        self.instants = instants
+        self.marches = marches
+        self.noms = noms
+        self.octets = len(instants) * instants.itemsize + len(marches) * marches.itemsize
+
+
+def _garder_releve(cle: tuple[str, int, int, int, int, str], releve: _Releve) -> None:
+    if releve.octets > MAX_OCTETS_RELEVES:
+        return
+    _RELEVES.pop(cle, None)
+    _RELEVES[cle] = releve
+    total = sum(r.octets for r in _RELEVES.values())
+    while total > MAX_OCTETS_RELEVES and _RELEVES:
+        _ancienne, oubliee = _RELEVES.popitem(last=False)
+        total -= oubliee.octets
+
 
 class TrancheInvalide(RuntimeError):
     """Au moins une entrée sélectionnée ne permet pas de terminer une lecture complète."""
@@ -244,6 +284,41 @@ def _sha256(chemin: Path) -> str:
             _CACHE_SHA.clear()
         _CACHE_SHA[cle] = empreinte
     return empreinte
+
+
+def _lire_par_le_releve(fh: Any, releve: _Releve, stage: Any, voulus: set[str] | None,
+                        debut_ms: int | None, fin_ms: int | None) -> tuple[int, int, bool]:
+    """Relit un morceau ENTIÈREMENT valide en ne décodant que les lignes gardées.
+
+    Mêmes tests, dans le même ordre, que la lecture complète de ``flux`` : marché voulu, puis fenêtre. Rend
+    ``(hors_coin, hors_fenetre, coherent)`` ; ``coherent`` est faux si le fichier n'a pas le nombre de lignes
+    relevé (impossible à signature égale : l'appelant refuse alors le morceau au lieu de deviner).
+    """
+    instants = releve.instants
+    marches = releve.marches
+    total = len(instants)
+    garde_marche = None if voulus is None else bytes(1 if nom in voulus else 0 for nom in releve.noms)
+    debut = None if debut_ms is None else int(debut_ms)
+    fin = None if fin_ms is None else int(fin_ms)
+    hors_coin = hors_fenetre = 0
+    rang = 0
+    for brut in fh:
+        if not brut.strip():
+            continue
+        if rang >= total:
+            return hors_coin, hors_fenetre, False
+        if garde_marche is not None and not garde_marche[marches[rang]]:
+            hors_coin += 1
+            rang += 1
+            continue
+        instant = instants[rang]
+        rang += 1
+        if (debut is not None and instant < debut) or (fin is not None and instant > fin):
+            hors_fenetre += 1
+            continue
+        ligne = json.loads(brut)
+        stage.write(json.dumps(ligne, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return hors_coin, hors_fenetre, rang == total
 
 
 def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
@@ -315,11 +390,30 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
         rejets: dict[str, dict[str, int]] = {}
         try:
             signature_avant_lecture = _signature_fichier(chemin)
+            cle_releve = (str(chemin), *signature_avant_lecture, str(famille))
+            releve = _RELEVES.get(cle_releve)
+            if releve is not None:
+                _RELEVES.move_to_end(cle_releve)
+            # Relevé en cours de construction (lecture complète sans relevé) : abandonné dès qu'une ligne
+            # n'est pas entièrement valide ou que le budget serait dépassé.
+            instants_vus: array | None = array("q") if releve is None else None
+            marches_vus: array | None = array("I") if releve is None else None
+            numeros_marche: dict[str, int] = {}
+            plafond_lignes = MAX_OCTETS_RELEVES // 12
             # Un shard n'est publiable qu'après sa lecture complète. Le spool reste en RAM jusqu'à
             # 8 MiB puis déborde sur le disque temporaire; aucune ligne préfixe ne s'échappe.
             with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+t", encoding="utf-8") as stage:
                 with ouvrir(chemin, "rt", encoding="utf-8") as fh:
-                    for numero, brut in enumerate(fh, start=1):
+                    if releve is not None:
+                        hors_coin, hors_fenetre, coherent = _lire_par_le_releve(
+                            fh, releve, stage, voulus, debut_ms, fin_ms)
+                        c["lignes_hors_coin"] += hors_coin
+                        c["lignes_hors_fenetre"] += hors_fenetre
+                        if not coherent:
+                            # Impossible pour un fichier de même signature : on refuse plutôt que deviner.
+                            _RELEVES.pop(cle_releve, None)
+                            rejets["RELEVE_INCOHERENT"] = {"n": 1, "premiere_ligne": 0, "derniere_ligne": 0}
+                    for numero, brut in enumerate(fh if releve is None else (), start=1):
                         if not brut.strip():
                             continue
                         try:
@@ -342,10 +436,19 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                             rejet["n"] += 1
                             rejet["derniere_ligne"] = numero
                             continue
+                        instant = instant_de(ligne, famille)
+                        if instants_vus is not None and marches_vus is not None:
+                            if instant is None or len(instants_vus) >= plafond_lignes:
+                                instants_vus = marches_vus = None
+                            else:
+                                numero_marche = numeros_marche.get(coin)
+                                if numero_marche is None:
+                                    numero_marche = numeros_marche[coin] = len(numeros_marche)
+                                instants_vus.append(instant)
+                                marches_vus.append(numero_marche)
                         if voulus is not None and coin not in voulus:
                             c["lignes_hors_coin"] += 1
                             continue
-                        instant = instant_de(ligne, famille)
                         if instant is None:
                             c["lignes_sans_horloge"] += 1
                             rejet = rejets.setdefault("HORLOGE_NON_ATTRIBUABLE", {"n": 0, "premiere_ligne": numero, "derniere_ligne": numero})
@@ -367,6 +470,9 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
                         _refus(c, rel, motif, **details)
                     echec_tranche = True
                     continue
+                if instants_vus is not None and marches_vus is not None:
+                    # Lecture complète, aucune ligne douteuse, fichier inchangé : le relevé est sûr.
+                    _garder_releve(cle_releve, _Releve(instants_vus, marches_vus, list(numeros_marche)))
                 stage.seek(0)
                 c["shards_lus"] += 1
                 for brute in stage:

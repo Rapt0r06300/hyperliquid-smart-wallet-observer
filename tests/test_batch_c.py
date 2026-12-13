@@ -72,8 +72,35 @@ def test_nonlinear_challenger_verdict():
 
 def test_metaorder_hazard():
     assert MH.flux_residuel(1000.0, 0.3) == 700.0
-    r = MH.remaining_flow_probability(stade="FIRST_SLICE", executed_fraction=0.1, crowding=0.1)
-    assert r["p_continuation"] > 0.5 and r["favorable_EARLY_LARGE_RESIDUAL_LOW_CROWDING"] is True
+    r = MH.remaining_flow_probability(
+        stade="FIRST_SLICE",
+        executed_fraction=0.1,
+        cadence_reguliere=True,
+        crowding=0.1,
+    )
+    assert r["p_continuation"] == MH.UNMEASURABLE
+    assert r["calibration_status"] == "NOT_CALIBRATED"
+    assert r["economic_decision_eligible"] is False
+    assert 0.0 <= r["heuristic_score"] <= 1.0
+    assert r["favorable_EARLY_LARGE_RESIDUAL_LOW_CROWDING"] is True
+
+
+def test_metaorder_hazard_does_not_replace_missing_features_with_defaults():
+    result = MH.remaining_flow_probability(stade="FIRST_SLICE", executed_fraction=0.1)
+    assert result["schema_version"] == 2
+    assert result["reason"] == "NO_CALIBRATED_PROBABILITY_MODEL"
+    assert result["p_continuation"] == MH.UNMEASURABLE
+    assert result["heuristic_score"] == MH.UNMEASURABLE
+    assert result["favorable_EARLY_LARGE_RESIDUAL_LOW_CROWDING"] is None
+    assert result["economic_decision_eligible"] is False
+
+
+def test_metaorder_hazard_rejects_invalid_fraction():
+    for invalid_fraction in (True, -0.1, 1.01, float("nan")):
+        result = MH.remaining_flow_probability(stade="FIRST_SLICE", executed_fraction=invalid_fraction)
+        assert result["status"] == "UNMEASURABLE"
+        assert result["reason"] == "INVALID_EXECUTED_FRACTION"
+        assert result["p_continuation"] == MH.UNMEASURABLE
 
 
 def test_liquidation_cascade():

@@ -38,9 +38,13 @@ ZONES_APPRISES = (
     (".fallow", "ENVIRONNEMENT", "cache d'un outil d'analyse du code"),
     ("runtime/archives", "DOC", "copies du code (Projet_invest_clean_*.zip, lues le 6/12/2026 : sans données de "
                                 "marché ; la dernière, du 31/10 15:22, est illisible)"),
+    # 12/12/2026 : comparaison d'index du 9/12 (sorties de phase 1 du labo : carnets, méta-ordres, bilans), recalculées
+    # depuis le coffre comme dans les tranches runtime/labo_* : un espace de travail dérivé, jamais une observation
+    ("runtime/comparatif_index_labo_*", "DERIVE", "espace de travail du labo : comparaison d'index du 9/12/2026, "
+                                                  "sorties de phase 1 recalculées depuis le coffre"),
 )
-_FLUX = (".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz", ".jsonl.zst")
-_DOCUMENTS = (".json", ".json.gz", ".json.zst")
+_FLUX = (".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz", ".jsonl.zst")  # zstd-ok: extensions reconnues, la forme zstd comprise
+_DOCUMENTS = (".json", ".json.gz", ".json.zst")  # zstd-ok: extensions reconnues, la forme zstd comprise
 
 
 def _horodate(record: Any) -> bool:

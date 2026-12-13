@@ -45,6 +45,9 @@ from hl_observer.collection.okx_market_data import OkxMarketState, OkxPublicClie
 from hl_observer.markets.ccxt_universe import load_native_collection_candidates
 
 SCHEMA_VERSION = "alina.native_venue_coordinator.v1"
+
+#: 11/12/2026 — ordre fixe des places pour décaler leurs fins de session (voir _duree_de_session_s).
+ORDRE_DES_SESSIONS = ("bybit", "okx", "gate", "bitget")
 HOT_STREAM_YIELD_EVERY_MESSAGES = 128
 
 
@@ -622,6 +625,24 @@ class NativeVenueCoordinator:
             "real_execution": False,
         }
 
+    def _duree_de_session_s(self, venue: str, now_s: float | None = None) -> float:
+        """Durée de la session à ouvrir : elle finit à la phase de l'horloge propre à cette place.
+
+        11/12/2026 22:46 — mesuré en direct : les quatre places renouvelaient leur connexion à la même seconde ;
+        ~1 000 partitions fermaient alors leur morceau ensemble et l'écrivain restait occupé 50 à 80 s (30 à 57 %
+        des ticks de cette minute jetés). Bybit finit à la phase 0, OKX au quart, Gate à la moitié et Bitget aux
+        trois quarts de la période : les fermetures arrivent par quarts. Une session dure entre 10 % et 110 % de la
+        période ; une fois calée, chaque session suivante finit à la même phase.
+        """
+        periode = float(self.venue_session_s)
+        rang = ORDRE_DES_SESSIONS.index(venue) if venue in ORDRE_DES_SESSIONS else 0
+        phase = periode * rang / len(ORDRE_DES_SESSIONS)
+        maintenant = time.time() if now_s is None else float(now_s)
+        restant = (phase - maintenant) % periode
+        if restant < periode * 0.1:
+            restant += periode
+        return restant
+
     async def run_bybit(self) -> None:
         symbols = self.symbols_for("bybit")
         if not symbols:
@@ -630,7 +651,7 @@ class NativeVenueCoordinator:
         self._configure_capture_profile("bybit", symbols)
         messages_since_yield = 0
         try:
-            async with asyncio.timeout(self.venue_session_s):
+            async with asyncio.timeout(self._duree_de_session_s("bybit")):
                 async for payload in self.bybit_client.messages(symbols):
                     now = int(time.time() * 1000)
                     self.ingest_bybit(self._with_clock_sync(payload, "bybit"), now_ms=now)
@@ -651,7 +672,7 @@ class NativeVenueCoordinator:
         self._configure_capture_profile("okx", symbols)
         messages_since_yield = 0
         try:
-            async with asyncio.timeout(self.venue_session_s):
+            async with asyncio.timeout(self._duree_de_session_s("okx")):
                 async for payload in self.okx_client.messages(symbols):
                     now = int(time.time() * 1000)
                     self.ingest_okx(self._with_clock_sync(payload, "okx"), now_ms=now)
@@ -740,7 +761,7 @@ class NativeVenueCoordinator:
         anchor_last_attempt = {contract: time.monotonic() for contract in symbols}
         messages_since_yield = 0
         try:
-            async with asyncio.timeout(self.venue_session_s):
+            async with asyncio.timeout(self._duree_de_session_s("gate")):
                 async for payload in self.gate_client.messages(symbols):
                     now = int(time.time() * 1000)
                     enriched = self._with_clock_sync(payload, "gate")
@@ -807,7 +828,7 @@ class NativeVenueCoordinator:
         self._configure_capture_profile("bitget", symbols)
         messages_since_yield = 0
         try:
-            async with asyncio.timeout(self.venue_session_s):
+            async with asyncio.timeout(self._duree_de_session_s("bitget")):
                 async for payload in self.bitget_client.messages(symbols):
                     now = int(time.time() * 1000)
                     self.ingest_bitget(

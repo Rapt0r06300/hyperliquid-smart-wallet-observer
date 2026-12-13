@@ -6,7 +6,7 @@
 > Les verdicts de mesure sont historiques; l'autorité `active_scope` décide de l'exécution.
 > Carry et les autres familles désactivées restent `DISABLED_BY_SCOPE` ici.
 
-## 🔴 Réfuté par la mesure (32)
+## 🔴 Réfuté par la mesure (34)
 
 ### Lead-lag cross-venue Binance→HL en TAKER scalp : aucun edge (le choc ne précède pas HL) — `cross_venue_leadlag_taker_no_edge`
 
@@ -231,6 +231,20 @@
 - **mesuré le** : 2026-12-11
 - **pour rouvrir** : des jours jamais regardés (collecteurs rallumés) où l'écart moyen redevient positif sur l'ensemble des pièces ; nouveau pré-enregistrement
 - **où vérifier** : `tools/piste_funding_entre_places.py + tools/piste_libre.py (runtime/research_lab/banc_hypotheses/pistes_libres/funding_entre_places.trades.jsonl) ; RESULTAT_PORTAGE_ENTRE_PLACES_LONG (PORTAGE_ENTRE_PLACES_LONG.json)`
+
+### Remplacer le preneur par un ordre POSÉ (file d'attente lue dans le carnet, avance par les seules transactions) pour faire tomber le coût d'un aller-retour sous 2 ou 5 pb — `cout_aller_retour_pose_file_observee`
+
+- **le chiffre** : pré-enregistré le 12/12/2026 à 19:07:32 avant toute mesure, mesuré UNE fois ; carnets à 5 niveaux et transactions du coffre, 20/11 → 8/12/2026, 179 cryptos et 111 marchés à frais réduits ; décisions à heures fixes dans les deux sens, 350 USD, tenue 30 min, latence 300 ms, fin de file à la taille affichée, avance par les seules transactions (jamais par une annulation), reste au preneur ; coût contre le milieu des décisions, frais compris. **Cryptos : posé 12,1 à 16,0 pb en découverte selon l'attente (preneur 16,3) ; confirmation, attente de 300 s retenue d'avance, 14,7 pb (borne haute 34,6 ; preneur 16,9). Frais réduits : posé 5,5 à 6,8 pb en découverte (preneur 4,6) ; confirmation, 10 s, 5,0 pb (borne haute 6,6 ; preneur 4,4). 0 case sur 10 sous 5 pb, ni sous 2 pb**, même sur les marchés les plus serrés (écart ≤ 1 pb : cryptos 10,8 posé contre 10,4 au preneur ; frais réduits 3,5 contre 2,7). L'ordre posé est servi quand le prix vient contre lui ; quand il ne l'est pas, le prix est parti et la reprise au preneur coûte cher : ce que l'écart fait gagner, la sélection le reprend. Piste libre n° 2005 (tenue de marché, attente 60 s) : −13,1 pb par trade en découverte, −14,0 en confirmation. Limites : file prudente (les annulations devant ne font pas avancer) ; la moitié des simulations écartées faute d'un carnet de moins de 10 s ; confirmation sur 4 jours (transactions absentes du 2 au 4/12)
+- **mesuré le** : 2026-12-12
+- **pour rouvrir** : un ordre SEUL à son prix (améliorer l'écart d'un cran : file vide, observée) ou la vraie place dans la file (données ordre par ordre), mesuré sur des jours jamais regardés (après le 11/12) ; ou un rabais de frais pour l'ordre posé
+- **où vérifier** : `tools/cout_passif_file_observee.py + src/hl_observer/research/file_passive.py (runtime/reports/copy_vault_quant_lab/cout_passif_file_observee/RESULTAT.json)`
+
+### Après un mouvement rapide, poser un ordre CONTRE le mouvement (file d'attente observée) pour capter le retour sur les marchés à frais réduits — `contre_mouvement_pose_file_observee`
+
+- **le chiffre** : pré-enregistré le 12/12/2026 à 23:54 avant toute mesure, déclaré au banc (piste libre n° 2006), mesuré UNE fois ; 121 marchés au multiplicateur de frais ≤ 0,25, carnets à 5 niveaux et transactions du coffre, 20/11 → 8/12/2026 ; décision à la minute pleine après un mouvement ≥ 20 pb en 5 min (écart ≤ 3 pb, ≥ 1 000 USD échangés la minute d'avant), 350 USD posés contre le mouvement, reste au preneur après 60 s, sortie posée 30 min après, aucun chevauchement par marché. **Découverte −5,8 pb par trade (5 429 trades, médiane −2,4, part posée 0,55 ; la même décision au preneur −1,6) ; confirmation −7,7 pb (1 139 trades, médiane −4,8 ; preneur −3,9)** ; 47,7 % de trades gagnants ; verdict du banc TROP_PEU. Le retour existe (+1,7 pb de milieu dans le sens du trade en 30 min) mais il est plus petit que l'écart et les frais, et l'ordre posé est servi surtout quand le prix continue contre lui. Limites : ordre posé une fois (pas recoté chaque seconde) ; annulations devant lui jamais comptées ; 4 943 décisions sur 11 511 écartées faute d'un carnet de moins de 10 s
+- **mesuré le** : 2026-12-13
+- **pour rouvrir** : un ordre recoté chaque seconde au meilleur prix, ou la vraie place dans la file (données ordre par ordre), montrant un net positif sur des jours jamais regardés (après le 8/12) ; ou un rabais de frais pour l'ordre posé
+- **où vérifier** : `tools/contre_mouvement_pose.py + tools/piste_libre.py (runtime/reports/copy_vault_quant_lab/contre_mouvement_pose/RESULTAT.json, CONTRE_MOUVEMENT_POSE_TRADES.jsonl)`
 
 ## 🟠 Réel mais insuffisant en l'état (12)
 

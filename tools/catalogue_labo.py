@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+from hl_observer.datasets.index_local import shards_de_l_index
 from hl_observer.ops import remplacement_patient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +50,7 @@ def rendre_lisez_moi(catalogue: dict) -> str:
          f"`{CATALOGUE.as_posix()}` (même contenu, en JSON). Les preuves d'intégrité (SHA-256) sont dans les index du "
          "coffre, pas ici.", "",
          "## Comment lire une donnée", "",
-         "- Tout fichier du coffre est compressé SANS PERTE (gzip `.jsonl.gz` ou zstd `.jsonl.zst`), une ligne JSON par "
+         "- Tout fichier du coffre est compressé SANS PERTE (gzip `.jsonl.gz` ou zstd `.jsonl.zst`), une ligne JSON par "  # zstd-ok: texte d'aide, cite les deux formes
          "enregistrement. Toujours l'ouvrir par la porte commune : "
          "`from hl_observer.datasets.flux_compresse import ouvrir_lecture` puis "
          "`with ouvrir_lecture(chemin, \"rt\", encoding=\"utf-8\") as f: for ligne in f: ...`.",
@@ -101,9 +102,12 @@ def _jour(ms) -> str | None:
 def familles_locales(root: Path) -> dict[tuple[str, bool], dict]:
     """Tiroir LOCAL, d'apres ``LOCAL_INDEX.json`` : par (famille, externe ?) le nombre de shards, octets, lignes,
     coins et la periode. Un shard externe (IRONFLOW...) n'est jamais compte avec ceux d'Alina."""
-    index = _lire(Path(root) / COFFRE / "LOCAL_INDEX.json") or {}
+    try:    # 12/12/2026 : la seule liste des shards (l'index pèse 2,7 Go, dont 37 Mo de shards)
+        shards = shards_de_l_index(Path(root) / COFFRE / "LOCAL_INDEX.json")
+    except (OSError, ValueError):
+        shards = []
     sortie: dict[tuple[str, bool], dict] = {}
-    for s in index.get("shards", []):
+    for s in shards:
         nom = str(s.get("shard") or "").lower()
         cle = (str(s.get("famille")), "externe" in nom or "ironflow" in nom)
         f = sortie.setdefault(cle, {"shards": 0, "octets": 0, "lignes": 0, "coins": set(), "ts_min": None, "ts_max": None})

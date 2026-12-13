@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from math import isfinite, sqrt
+from math import sqrt
 
 
 def wilson_lower_bound(wins: int, total: int, z: float = 1.96) -> float:
@@ -48,15 +48,21 @@ def compare_skill_vs_luck(
     leader_lower = wilson_lower_bound(leader_wins, leader_total)
     baseline_lower = wilson_lower_bound(baseline_wins, baseline_total)
     return {
-        "status": "PROVEN",
+        "status": "UNMEASURABLE",
+        "reason": "paired_episode_provenance_and_dependence_missing",
         "leader_win_rate": round(leader_rate, 8),
         "baseline_win_rate": round(baseline_rate, 8),
         "leader_wilson_lower": round(leader_lower, 8),
         "baseline_wilson_lower": round(baseline_lower, 8),
+        "uncertainty_method": "MARGINAL_WILSON_BOUNDS_DESCRIPTIVE_ONLY",
         "skill_excess": round(leader_lower - baseline_lower, 8),
-        "skill_supported": leader_lower > baseline_lower,
-        "activity_matched": True,
-        "exposure_matched": True,
+        "skill_excess_is_descriptive": True,
+        "skill_supported": None,
+        "activity_matched": activity_matched,
+        "exposure_matched": exposure_matched,
+        "matching_verified": False,
+        "economic_edge_proven": False,
+        "decision_eligible": False,
     }
 
 

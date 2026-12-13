@@ -1,8 +1,7 @@
 """ALPHA P27 — METAORDER HAZARD : P(prochaine slice | état) et FLUX RÉSIDUEL attendu.
 
-But : prédire le flux RÉSIDUEL d'un métaordre (ce qu'il reste à exécuter, qui poussera le prix), pas copier
-une slice déjà publique. Features : stade (EARLY/MIDDLE/LATE), cadence régulière, fraction exécutée, résidu,
-catch-up, reconstitution de profondeur, crowding. Sorties : remaining_flow_probability, expected_remaining_notional.
+But : mesurer le flux RÉSIDUEL observé d'un métaordre, pas copier une slice déjà publique. Une probabilité de
+continuation reste UNMEASURABLE tant qu'elle n'est pas calibrée sur des séquences horodatées et validée OOS.
 Pur, 0 réseau, 0 ordre réel.
 """
 from __future__ import annotations
@@ -48,6 +47,8 @@ def compare_metaorders_to_isolated_fills(
         raise ValueError("tolerance must be finite and non-negative")
 
     aggregate: dict[str, float] = {}
+    seen_metaorder_ids: set[str] = set()
+    ambiguous_metaorder_ids: set[str] = set()
     duplicate_metaorders = 0
     invalid_metaorders = 0
     for raw in metaorders or ():
@@ -59,10 +60,12 @@ def compare_metaorders_to_isolated_fills(
         if not identifier or value is None:
             invalid_metaorders += 1
             continue
-        if identifier in aggregate:
+        if identifier in seen_metaorder_ids:
             duplicate_metaorders += 1
             aggregate.pop(identifier, None)
+            ambiguous_metaorder_ids.add(identifier)
             continue
+        seen_metaorder_ids.add(identifier)
         aggregate[identifier] = value
 
     grouped: defaultdict[str, list[tuple[float, float]]] = defaultdict(list)
@@ -82,7 +85,7 @@ def compare_metaorders_to_isolated_fills(
     comparisons: list[dict[str, Any]] = []
     unmatched_fills = 0
     for identifier, rows in sorted(grouped.items()):
-        if identifier not in aggregate:
+        if identifier not in aggregate or identifier in ambiguous_metaorder_ids:
             unmatched_fills += len(rows)
             continue
         total_weight = sum(weight for _value, weight in rows)
@@ -102,8 +105,18 @@ def compare_metaorders_to_isolated_fills(
         )
 
     mismatches = sum(row["status"] == "MISMATCH" for row in comparisons)
+    unmatched_metaorders = max(0, len(aggregate) - len(comparisons))
+    all_matched = (
+        bool(comparisons)
+        and mismatches == 0
+        and unmatched_metaorders == 0
+        and unmatched_fills == 0
+        and invalid_metaorders == 0
+        and duplicate_metaorders == 0
+        and invalid_fills == 0
+    )
     return {
-        "status": "COMPARABLE" if comparisons else UNMEASURABLE,
+        "status": "COMPARABLE" if all_matched else UNMEASURABLE,
         "value_field": value_field,
         "weight_field": weight_field,
         "tolerance": tol,
@@ -111,13 +124,15 @@ def compare_metaorders_to_isolated_fills(
         "valid_metaorders": len(aggregate),
         "invalid_metaorders_rejected": invalid_metaorders,
         "duplicate_metaorders_rejected": duplicate_metaorders,
+        "ambiguous_metaorder_ids_rejected": len(ambiguous_metaorder_ids),
         "fills_input": len(fills),
         "valid_fills": sum(len(rows) for rows in grouped.values()),
         "invalid_fills_rejected": invalid_fills,
         "unmatched_fills": unmatched_fills,
+        "unmatched_metaorders": unmatched_metaorders,
         "matched_metaorders": len(comparisons),
         "mismatched_metaorders": mismatches,
-        "all_matched": bool(comparisons) and mismatches == 0,
+        "all_matched": all_matched,
         "comparisons": comparisons,
         "paper_read_only": True,
         "real_execution": False,
@@ -131,27 +146,101 @@ def flux_residuel(total_size: Any, executed_fraction: Any) -> Any:
     return round(float(total_size) * max(0.0, 1.0 - float(executed_fraction)), 6)
 
 
-def remaining_flow_probability(*, stade: str, executed_fraction: Any, cadence_reguliere: bool = True,
-                               crowding: Any = 0.0, depth_replenishment: Any = 0.5) -> dict[str, Any]:
-    """P(continuation du métaordre) ∈ [0,1] : haute si EARLY + faible fraction + cadence + peu de crowding."""
-    if not isinstance(executed_fraction, (int, float)):
-        return {"p_continuation": UNMEASURABLE}
-    base = {"FIRST_SLICE": 0.85, "EARLY": 0.8, "MIDDLE": 0.5, "CONTINUATION": 0.55, "LATE": 0.2}.get(str(stade).upper(), 0.5)
-    p = base * (1.0 - float(executed_fraction))
-    if not cadence_reguliere:
-        p *= 0.7
-    if isinstance(crowding, (int, float)):
-        p *= (1.0 - 0.5 * max(0.0, min(1.0, crowding)))     # crowding réduit notre part du résidu
-    p = max(0.0, min(1.0, p))
-    favorable = bool(str(stade).upper() in ("FIRST_SLICE", "EARLY") and float(executed_fraction) < 0.4
-                     and (isinstance(crowding, (int, float)) and crowding < 0.3))
-    return {"p_continuation": round(p, 4), "favorable_EARLY_LARGE_RESIDUAL_LOW_CROWDING": favorable}
+def _remaining_flow_receipt(
+    *,
+    reason: str,
+    heuristic_score: float | str = UNMEASURABLE,
+    heuristic_score_status: str = UNMEASURABLE,
+    missing_context: Sequence[str] = (),
+    favorable: bool | None = None,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 2,
+        "status": UNMEASURABLE,
+        "reason": reason,
+        "p_continuation": UNMEASURABLE,
+        "heuristic_score": heuristic_score,
+        "heuristic_score_status": heuristic_score_status,
+        "calibration_status": "NOT_CALIBRATED",
+        "missing_context": list(missing_context),
+        "depth_replenishment_used": False,
+        "probability_valid_for_economic_decisions": False,
+        "economic_decision_eligible": False,
+        "favorable_EARLY_LARGE_RESIDUAL_LOW_CROWDING": favorable,
+        "favorable_status": "HEURISTIC_ONLY" if favorable is not None else UNMEASURABLE,
+        "promotion": "DISABLED",
+    }
+
+
+def remaining_flow_probability(
+    *,
+    stade: str,
+    executed_fraction: Any,
+    cadence_reguliere: Any = None,
+    crowding: Any = None,
+    depth_replenishment: Any = None,
+) -> dict[str, Any]:
+    """Return no probability until continuation has a calibrated, OOS-tested model.
+
+    A bounded heuristic score is included only when its required context is
+    observed. It is not a probability and is disabled for economic decisions.
+    ``depth_replenishment`` is retained as an input for compatibility but is
+    not modeled by this heuristic.
+    """
+    fraction = _finite(executed_fraction)
+    if fraction is None or not 0.0 <= fraction <= 1.0:
+        return _remaining_flow_receipt(reason="INVALID_EXECUTED_FRACTION")
+
+    stage = str(stade).upper() if isinstance(stade, str) else ""
+    stage_base = {
+        "FIRST_SLICE": 0.85,
+        "EARLY": 0.8,
+        "MIDDLE": 0.5,
+        "CONTINUATION": 0.55,
+        "LATE": 0.2,
+    }.get(stage)
+    crowd = _finite(crowding) if crowding is not None else None
+    if crowding is not None and (crowd is None or not 0.0 <= crowd <= 1.0):
+        return _remaining_flow_receipt(reason="INVALID_CROWDING")
+    if cadence_reguliere is not None and not isinstance(cadence_reguliere, bool):
+        return _remaining_flow_receipt(reason="INVALID_CADENCE_FLAG")
+
+    missing_context = []
+    if stage_base is None:
+        missing_context.append("stade")
+    if cadence_reguliere is None:
+        missing_context.append("cadence_reguliere")
+    if crowd is None:
+        missing_context.append("crowding")
+
+    score: float | None = None
+    favorable: bool | None = None
+    if not missing_context:
+        score = stage_base * (1.0 - fraction)
+        if not cadence_reguliere:
+            score *= 0.7
+        score *= 1.0 - 0.5 * crowd
+        score = max(0.0, min(1.0, score))
+        favorable = stage in ("FIRST_SLICE", "EARLY") and fraction < 0.4 and crowd < 0.3
+
+    return _remaining_flow_receipt(
+        reason="NO_CALIBRATED_PROBABILITY_MODEL",
+        heuristic_score=round(score, 4) if score is not None else UNMEASURABLE,
+        heuristic_score_status="UNCALIBRATED" if score is not None else "REQUIRED_CONTEXT_MISSING",
+        missing_context=missing_context,
+        favorable=favorable,
+    )
 
 
 def markout_by_signal_age_receipt(
     train_rows: Sequence[Mapping[str, Any]], oos_rows: Sequence[Mapping[str, Any]], *, min_rows: int = 3
 ) -> dict[str, Any]:
-    """Summarize markout by signal age on disjoint TRAIN/OOS observations."""
+    """Describe markout by signal age without claiming an unverified TRAIN/OOS split.
+
+    This input contract has no episode identities or cutoff timestamps, so the
+    caller-provided row groups cannot establish disjointness or causal OOS
+    availability. Adequate bucket counts are descriptive only.
+    """
     if isinstance(min_rows, bool) or not isinstance(min_rows, int) or min_rows < 1:
         return {"status": UNMEASURABLE, "reason": "invalid_min_rows"}
     bands = ((0, 100), (100, 500), (500, 1000), (1000, None))
@@ -175,8 +264,18 @@ def markout_by_signal_age_receipt(
     if train_error or oos_error:
         return {"status": UNMEASURABLE, "reason": train_error or oos_error}
     enough = all(bucket["count"] >= min_rows for split in (train, oos) for bucket in split.values())
-    return {"status": "PROVEN" if enough else "MORE_DATA", "train": train, "oos": oos,
-            "min_rows": min_rows, "lookahead_free": True}
+    return {
+        "status": UNMEASURABLE if enough else "MORE_DATA",
+        "reason": "TRAIN_OOS_SEPARATION_NOT_VERIFIED" if enough else "INSUFFICIENT_BUCKET_SAMPLE",
+        "train": train,
+        "oos": oos,
+        "min_rows": min_rows,
+        "split_integrity": "NOT_VERIFIED",
+        "lookahead_free": None,
+        "predictive_value_proven": False,
+        "economic_edge_proven": False,
+        "promotion": "DISABLED",
+    }
 
 
 def metaorder_aggregation_receipt(
@@ -196,8 +295,12 @@ def metaorder_aggregation_receipt(
     comparable = result.get("status") == "COMPARABLE" and result.get("all_matched") is True
     return {
         **result,
-        "verdict": "PROVEN" if comparable else "UNMEASURABLE",
-        "aggregation_is_causal": True,
+        "status": "COMPARABLE" if comparable else UNMEASURABLE,
+        "verdict": "COMPARABLE" if comparable else "UNMEASURABLE",
+        "aggregation_is_causal": None,
+        "causal_order_verified": False,
+        "economic_edge_proven": False,
+        "promotion": "DISABLED",
         "paper_read_only": True,
         "real_execution": False,
     }

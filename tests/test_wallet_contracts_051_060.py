@@ -19,9 +19,23 @@ def test_051_skill_uses_matched_wilson_bounds() -> None:
         baseline_wins=55,
         baseline_total=100,
     )
-    assert result["status"] == "PROVEN"
-    assert result["skill_supported"] is True
+    assert result["status"] == "UNMEASURABLE"
+    assert result["skill_supported"] is None
+    assert result["economic_edge_proven"] is False
+    assert result["matching_verified"] is False
     assert result["leader_wilson_lower"] > result["baseline_wilson_lower"]
+
+
+def test_051b_aggregate_win_counts_never_prove_skill_even_with_extreme_gap() -> None:
+    result = compare_skill_vs_luck(
+        leader_wins=1000,
+        leader_total=1000,
+        baseline_wins=0,
+        baseline_total=1000,
+    )
+    assert result["status"] == "UNMEASURABLE"
+    assert result["skill_supported"] is None
+    assert result["reason"] == "paired_episode_provenance_and_dependence_missing"
 
 
 def test_052_survivorship_requires_delisted_observations() -> None:
@@ -93,6 +107,9 @@ def test_060_regime_persistence_requires_each_regime() -> None:
         },
         min_samples=30,
     )
-    assert result["status"] == "PROVEN"
-    assert result["stable_across_regimes"] is True
+    assert result["status"] == "UNMEASURABLE"
+    assert result["descriptive_positive_net_pnl_each_regime"] is True
+    assert result["stable_across_regimes"] is None
+    assert result["economic_edge_proven"] is False
+    assert result["decision_eligible"] is False
     assert regime_persistence_receipt({"range": {"sample_count": 2, "net_pnl_usdc": 1.0}})["status"] == "MORE_DATA"

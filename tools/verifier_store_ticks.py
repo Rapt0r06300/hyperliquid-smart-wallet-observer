@@ -70,6 +70,7 @@ SHA_CHANGED_DURING_READ = "SHA_CHANGED_DURING_READ"
 COPIE_EN_TETE_DU_SUIVANT = "COPIE_EN_TETE_DU_SUIVANT"
 STATUTS_SANS_ANOMALIE = frozenset({OK, COPIE_EN_TETE_DU_SUIVANT})
 _SQL_SANS_ANOMALIE = "('OK','COPIE_EN_TETE_DU_SUIVANT')"
+_PREDICAT_SQL_ANOMALIES = "present=1 AND COALESCE(statut, '') NOT IN " + _SQL_SANS_ANOMALIE
 TICK_RECORD_SCHEMA = "hypersmart.tick.v1"
 VALIDATION_MAX_S = 2.0
 #: 8/12/2026 — version des règles de vérification d'un morceau (`verifier_shard`, `_sha256_et_stats_ticks`).
@@ -164,11 +165,28 @@ def _connexion(path: Path) -> sqlite3.Connection:
     # avec concordance exacte entre manifeste et fichiers observés.
     cnx.execute(
         "CREATE TABLE IF NOT EXISTS generations (chemin TEXT PRIMARY KEY, manifeste_sha256 TEXT NOT NULL, "
-        "repertoire_fingerprint TEXT NOT NULL, inventaire_sha256 TEXT NOT NULL, preuve_ms INTEGER NOT NULL)"
+        "repertoire_fingerprint TEXT NOT NULL, inventaire_sha256 TEXT NOT NULL, "
+        "regles_verification TEXT NOT NULL DEFAULT '', preuve_ms INTEGER NOT NULL)"
     )
+    colonnes_generations = {ligne[1] for ligne in cnx.execute("PRAGMA table_info(generations)")}
+    if "regles_verification" not in colonnes_generations:
+        # Une génération attestée sous d'anciennes règles ne peut pas autoriser le raccourci.
+        # La valeur vide invalide ces anciennes lignes sans les supprimer ni réécrire l'historique.
+        cnx.execute("ALTER TABLE generations ADD COLUMN regles_verification TEXT NOT NULL DEFAULT ''")
     cnx.execute("CREATE INDEX IF NOT EXISTS shards_flux ON shards (source, canal)")
-    cnx.execute("CREATE INDEX IF NOT EXISTS shards_anomalies "
-                "ON shards (chemin) WHERE present=1 AND statut IS NOT 'OK'")
+    index_anomalies = cnx.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='shards_anomalies'"
+    ).fetchone()
+    definition_index_anomalies = (
+        "CREATE INDEX shards_anomalies ON shards (chemin) WHERE " + _PREDICAT_SQL_ANOMALIES
+    )
+    if index_anomalies and " ".join(index_anomalies[0].lower().split()) != " ".join(
+        definition_index_anomalies.lower().split()
+    ):
+        # Migration d'index seulement : le prédicat précédent ne couvrait pas exactement le
+        # filtre du bilan et SQLite balayait toute la clé primaire pour afficher les anomalies.
+        cnx.execute("DROP INDEX shards_anomalies")
+    cnx.execute(definition_index_anomalies.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
     cnx.execute("CREATE INDEX IF NOT EXISTS shards_absents_stock "
                 "ON shards (octets) WHERE present=0")
     return cnx
@@ -381,7 +399,7 @@ def _sha256_et_stats_ticks(
     try:
         with shard.open("rb") as source:
             lecteur = _LecteurHachant(source, digest, mesures_locales)
-            with gzip.GzipFile(fileobj=lecteur, mode="rb") as contenu:
+            with gzip.GzipFile(fileobj=lecteur, mode="rb") as contenu:  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                 for numero, ligne in enumerate(contenu, 1):
                     if not ligne.endswith(b"\n"):
                         raise ValueError(f"ligne JSONL sans terminateur à la ligne {numero}")
@@ -786,7 +804,7 @@ def _reprise_prouvee(issues: list[str], declares: Any, premier: Any, dernier: An
             and compteurs.get("apres_bornes") == 0 and compteurs.get("avant_bornes") == lus - declares)
 
 
-_NOM_DE_LOT = re.compile(r"ticks\.[^.]+\.(\d+)\.jsonl\.gz")
+_NOM_DE_LOT = re.compile(r"ticks\.[^.]+\.(\d+)\.jsonl\.gz")  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
 
 
 def _copie_en_tete_du_suivant(shard: Path) -> dict[str, Any] | None:
@@ -921,7 +939,7 @@ def _liste_shards_manifestee(meta: Any) -> list[str] | None:
         return None
     noms = meta.get("immutable_shards")
     if not isinstance(noms, list) or any(
-        not isinstance(nom, str) or not nom.endswith(".jsonl.gz") or Path(nom).name != nom
+        not isinstance(nom, str) or not nom.endswith(".jsonl.gz") or Path(nom).name != nom  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
         or nom in {".", ".."} for nom in noms
     ):
         return None
@@ -1107,7 +1125,8 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         else:
             dir_fp_avant = None
         generation = cnx.execute(
-            "SELECT manifeste_sha256,repertoire_fingerprint,inventaire_sha256 FROM generations WHERE chemin = ?",
+            "SELECT manifeste_sha256,repertoire_fingerprint,inventaire_sha256,regles_verification "
+            "FROM generations WHERE chemin = ?",
             (relatif,),
         ).fetchone()
         inventaire_sha256 = (
@@ -1117,13 +1136,13 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         generation_reutilisable = bool(
             manifeste_lisible and manifeste_sha256 and dir_fp_avant and inventaire_sha256 and generation
             and generation[0] == manifeste_sha256 and generation[1] == dir_fp_avant
-            and generation[2] == inventaire_sha256
+            and generation[2] == inventaire_sha256 and generation[3] == REGLES_VERIFICATION
         )
         shards_lisibles = shards_dir_usable and (snapshot_stable if snapshot_ntfs is not None else True)
         shards: list[tuple[str, Path]] = []
         if snapshot_ntfs is not None:
             for nom, (est_dossier, est_reparse, _fingerprint, _size, _mtime_ns) in metadonnees_fichiers.items():
-                if nom.endswith(".jsonl.gz"):
+                if nom.endswith(".jsonl.gz"):  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                     if est_dossier or est_reparse:
                         shards_lisibles = False
                         erreurs_inventaire.append({
@@ -1138,7 +1157,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                 with os.scandir(shards_dir) as iterator:
                     entrees = list(iterator)
                 for entree in entrees:
-                    if not (entree.name.endswith(".jsonl.gz") or entree.name.endswith(".jsonl.gz.manifest.json")):
+                    if not (entree.name.endswith(".jsonl.gz") or entree.name.endswith(".jsonl.gz.manifest.json")):  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                         continue
                     try:
                         st_entree = entree.stat(follow_symlinks=False)
@@ -1149,8 +1168,8 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                             est_dossier, est_reparse, fingerprint, st_entree.st_size, st_entree.st_mtime_ns
                         )
                         if (
-                            entree.name.endswith(".jsonl.gz")
-                            or entree.name.endswith(".jsonl.gz.manifest.json")
+                            entree.name.endswith(".jsonl.gz")  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
+                            or entree.name.endswith(".jsonl.gz.manifest.json")  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                         ) and (est_reparse or not stat.S_ISREG(st_entree.st_mode)):
                             shards_lisibles = False
                             erreurs_inventaire.append({
@@ -1160,7 +1179,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                             })
                             continue
                     except OSError as exc:
-                        if entree.name.endswith(".jsonl.gz"):
+                        if entree.name.endswith(".jsonl.gz"):  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                             shards_lisibles = False
                         erreurs_inventaire.append({
                             "chemin": Path(entree.path).relative_to(root).as_posix(), "phase": "shard_type",
@@ -1168,7 +1187,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                             "dossier_scan": relatif,
                         })
                         continue
-                    if entree.name.endswith(".jsonl.gz"):
+                    if entree.name.endswith(".jsonl.gz"):  # zstd-ok: magasin des collecteurs (market_ticks), vérifié en place, jamais converti
                         shards.append((entree.name, Path(entree.path)))
                 shards.sort(key=lambda item: item[0])
                 scannes.add(shards_dir_rel)
@@ -1232,6 +1251,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                 preuve and preuve[2] == OK and shard_fp is not None
                 and preuve[3] == shard_fp
                 and sidecar_fp is not None and preuve[4] == sidecar_fp
+                and len(preuve) > 5 and preuve[5] == REGLES_VERIFICATION
             ):
                 continue  # Le SHA reste prouvé pour cette génération de fichier et ce sidecar immuables.
             if (
@@ -1368,8 +1388,11 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
                 cnx.execute("INSERT OR REPLACE INTO dossiers VALUES (?,?,?,1)", (relatif, empreinte[0], empreinte[1]))
                 if manifeste_lisible and manifeste_sha256 and inventaire_sha256 and dir_fp_apres:
                     cnx.execute(
-                        "INSERT OR REPLACE INTO generations VALUES (?,?,?,?,?)",
-                        (relatif, manifeste_sha256, dir_fp_apres, inventaire_sha256, int(time.time() * 1000)),
+                        "INSERT OR REPLACE INTO generations "
+                        "(chemin,manifeste_sha256,repertoire_fingerprint,inventaire_sha256,"
+                        "regles_verification,preuve_ms) VALUES (?,?,?,?,?,?)",
+                        (relatif, manifeste_sha256, dir_fp_apres, inventaire_sha256,
+                         REGLES_VERIFICATION, int(time.time() * 1000)),
                     )
                 else:
                     cnx.execute("DELETE FROM generations WHERE chemin = ?", (relatif,))
@@ -1489,7 +1512,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         }
         for ligne in cnx.execute(
             "SELECT chemin,statut,integrite_sha256,integrite_taille,sha256,sha256_actuel,metadata_issues_json "
-            "FROM shards WHERE present=1 AND COALESCE(statut, '') NOT IN " + _SQL_SANS_ANOMALIE + " ORDER BY chemin LIMIT 200"
+            "FROM shards WHERE " + _PREDICAT_SQL_ANOMALIES + " ORDER BY chemin LIMIT 200"
         )
     ]
     historique = cnx.execute(

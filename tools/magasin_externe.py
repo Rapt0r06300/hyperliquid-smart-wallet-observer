@@ -180,12 +180,13 @@ def funding_horaire(racine: Path) -> dict[str, tuple[np.ndarray, np.ndarray, np.
     """Funding RÉEL de chaque heure et prime (en pb), par marché, depuis la famille ``funding_history`` du coffre (nos
     relevés, pas l'externe). La valeur d'une heure est rangée à la MINUTE de l'heure pile ; un doublon est écarté."""
     from hl_observer.datasets.flux_compresse import cle_d_origine, ouvrir_lecture
+    from hl_observer.datasets.index_local import shards_de_l_index
 
-    try:
-        index = json.loads((racine / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
+    try:    # 12/12/2026 : la seule liste des shards (l'index pèse 2,7 Go, dont 37 Mo de shards)
+        tous = shards_de_l_index(racine / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json")
     except (OSError, ValueError):
         return {}
-    shards = sorted((s for s in index.get("shards", []) if s.get("famille") == "funding_history"), key=lambda s: s["shard"])
+    shards = sorted((s for s in tous if s.get("famille") == "funding_history"), key=lambda s: s["shard"])
     cles = [cle_d_origine(s) for s in shards]
     cache = racine / FUNDING
     try:

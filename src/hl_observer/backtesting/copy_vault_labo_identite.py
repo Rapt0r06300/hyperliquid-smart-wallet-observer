@@ -63,7 +63,9 @@ def index_du_rejeu(espace: str | Path, inventaire_sha256: str, index_actuel_sha2
     try:
         with SingleWriterFileLock(fichier.with_suffix(".lock")):
             memorises: dict[str, str] = {}
-            try:
+            # 13/12/2026 : premier relevé = aucun fichier, rien à relire. On le teste sous le verrou au lieu d'avaler
+            # FileNotFoundError (cliquet `test_AUCUN_except_pass_ne_revient`) ; toute autre erreur remonte comme avant.
+            if fichier.exists():
                 with fichier.open(encoding="utf-8") as flux:
                     for numero, ligne in enumerate(flux, 1):
                         if not ligne.strip():
@@ -77,8 +79,6 @@ def index_du_rejeu(espace: str | Path, inventaire_sha256: str, index_actuel_sha2
                             raise IdentiteRejeuInvalide(f"RELEVE_INDEX_EMPREINTE_INVALIDE:{numero}")
                         if memorises.setdefault(cle, ancien) != ancien:
                             raise IdentiteRejeuInvalide(f"RELEVE_INDEX_CONTRADICTOIRE:{numero}")
-            except FileNotFoundError:
-                pass
             if inventaire in memorises:
                 return memorises[inventaire]
             instant = float(horloge())
@@ -148,6 +148,15 @@ def _processus_actif(pid: int) -> bool:
         finally:
             fermer(handle)
 
+    return _processus_actif_posix(pid)
+
+
+def _processus_actif_posix(pid: int) -> bool:
+    """POSIX SEULEMENT (12/12/2026). Sous Windows, le signal 0 est CTRL_C_EVENT : un vrai Ctrl-C envoyé à toute
+    la console. Le refus en tête rend l'appel inexécutable ici, comme l'exige l'invariant
+    `test_aucun_ctrl_c_deguise_en_test_d_existence` ; le comportement POSIX est inchangé."""
+    if os.name == "nt":
+        raise RuntimeError("os.kill(pid, 0) est interdit sous Windows : signal 0 == CTRL_C_EVENT")
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

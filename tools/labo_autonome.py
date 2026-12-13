@@ -277,6 +277,20 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
         return patiente
     if a_preparer and plein is not None:
         return plein
+    if exploration is not None and not a_preparer and not remplissage:
+        cerveau = exploration.get("cerveau") or {}
+        sans_progres = cerveau.get("lots_sans_progres")
+        lots = int(exploration.get("lots") or 0)
+        if (exploration.get("pivot_train") in (None, "en_cours")
+                and not exploration.get("echecs_de_suite") and LOTS_SANS_GAIN <= lots < LOTS_MAX
+                and type(sans_progres) is int and sans_progres >= 3 and cerveau.get("progresse") is False):
+            return plein or memoire or {"action": "EXPLORER", "pivot_train": True,
+                                       "pourquoi": "stagnation : comparer une nouvelle hypothese a son temoin (4 essais TRAIN)"}
+        if (exploration.get("pivot_train") == "termine" and lots < LOTS_MAX
+                and int(exploration.get("echecs_de_suite") or 0) < ECHECS_MAX
+                and type(sans_progres) is int and sans_progres >= 3 and cerveau.get("progresse") is False):
+            return plein or memoire or {"action": "EXPLORER", "diversifier": True,
+                                       "pourquoi": "stagnation : essayer des regions nouvelles mesurees par le modele statistique"}
     def chercher_ailleurs(pourquoi: str) -> dict[str, Any]:
         repos = etat.get("banc_repos_jusqu_a")
         if isinstance(repos, (int, float)) and isinstance(maintenant, (int, float)) and maintenant < repos:
@@ -293,7 +307,9 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
 
     if a_preparer:
         return chercher_ailleurs("le coffre se remplit encore : je prépare le corpus neuf dès qu'il a fini")
-    return chercher_ailleurs("tout ce corpus est exploré, j'attends des jours neufs dans le coffre")
+    nb_essais = int((exploration or {}).get("essais") or 0)
+    return chercher_ailleurs(f"recherche suspendue apres {nb_essais} essais sur ce corpus, sans exploration exhaustive ; "
+                            "j'attends des jours neufs dans le coffre")
 
 
 def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | None:
@@ -721,7 +737,7 @@ class Pilote:
         return contexte
 
     # ---------------------------------------------------------------- les trois actions
-    def _explorer(self, etat: dict[str, Any]) -> dict[str, Any]:
+    def _explorer(self, etat: dict[str, Any], *, pivot_train: bool = False) -> dict[str, Any]:
         expl = etat["exploration"]
         espace, corpus = self._chemin(expl["espace"]), self._chemin(expl["corpus"])
         # --cerveau (2/12/2026) : l'outil compose le lot d'apres les essais passes (IA locale allumee le temps d'une
@@ -729,7 +745,8 @@ class Pilote:
         lot = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "2", "--plan",
                                         corpus.parent / "plan_tranches.json", "--sortie", corpus, "--espace", espace,
                                        "--budget-memoire", "auto", "--resultats", espace / "RESULTATS_PHASE2.jsonl",
-                                       "--journal", espace / "phase2.log", "--max-trials", TAILLE_DU_LOT, "--cerveau"), lourd=True)
+                                       "--journal", espace / "phase2.log", "--max-trials", 4 if pivot_train else TAILLE_DU_LOT, "--cerveau",
+                                       *(("--pivot-train",) if pivot_train else ())), lourd=True)
         stats = jugement = cerveau = None
         if lot["code"] == 0:
             self.lancer(self._python("replication_region_essais.py", "--espace", espace), lourd=False,
@@ -931,7 +948,13 @@ class Pilote:
         self._attente = None
         self.dire(_en_ce_moment(etat, action))
         if action["action"] == "EXPLORER":
-            resultat = self._explorer(etat)
+            if action.get("pivot_train"):
+                etat["exploration"]["pivot_train"] = "en_cours"
+                self.ecrire_l_etat(etat)
+                resultat = self._explorer(etat, pivot_train=True)
+                etat["exploration"]["pivot_train"] = "termine"
+            else:
+                resultat = self._explorer(etat)
         elif action["action"] == "JUGER_EN_AVANT":
             resultat = self._juger_en_avant(etat, contexte)
         elif action["action"] == "BANC_DES_HYPOTHESES":

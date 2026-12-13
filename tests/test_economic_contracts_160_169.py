@@ -95,7 +95,8 @@ def test_eco165_placebo_requires_activity_and_exposure_matching() -> None:
         activity_matched=True,
         exposure_matched=True,
     )
-    assert result["status"] == "PROVEN"
+    assert result["status"] == "UNMEASURABLE"
+    assert result["skill_supported"] is None
     assert result["placebo_group_required"] is True
 
 
@@ -113,7 +114,13 @@ def test_eco167_requires_one_immutable_dataset_and_cutoff() -> None:
         [{"dataset_hash": "abc", "cutoff_ms": 100}],
         [{"dataset_hash": "abc", "cutoff_ms": 100}],
     )
-    assert result["status"] == "PROVEN"
+    assert result["status"] == "COMPARABLE"
+    assert result["dataset_content_integrity_verified"] is False
+    assert result["economic_edge_proven"] is False
+    assert frozen_dataset_ablation_receipt(
+        [{"dataset_hash": "abc", "cutoff_ms": None}],
+        [{"dataset_hash": "abc", "cutoff_ms": None}],
+    )["status"] == "UNMEASURABLE"
     assert frozen_dataset_ablation_receipt(
         [{"dataset_hash": "abc", "cutoff_ms": 100}],
         [{"dataset_hash": "def", "cutoff_ms": 100}],
@@ -130,8 +137,20 @@ def test_eco168_parameter_neighbors_form_a_plateau() -> None:
         parameter_fields=("lookback", "threshold"),
         tolerance=0.05,
     )
-    assert result["status"] == "PROVEN"
+    assert result["status"] == "UNMEASURABLE"
+    assert result["plateau_detected_descriptively"] is True
+    assert result["economic_edge_proven"] is False
     assert result["neighbor_pairs"] >= 2
+    duplicate = neighbor_parameter_plateau_receipt(
+        [
+            {"lookback": 1, "net_pnl_bps": 1.0},
+            {"lookback": 1, "net_pnl_bps": 1.0},
+            {"lookback": 2, "net_pnl_bps": 1.0},
+        ],
+        parameter_fields=("lookback",),
+    )
+    assert duplicate["status"] == "UNMEASURABLE"
+    assert duplicate["reason"] == "duplicate_parameter_configuration"
 
 
 def test_eco169_resamples_vault_and_regime_strata_deterministically() -> None:
@@ -143,4 +162,6 @@ def test_eco169_resamples_vault_and_regime_strata_deterministically() -> None:
     first = vault_regime_resample_receipt(rows, n_resamples=20)
     second = vault_regime_resample_receipt(rows, n_resamples=20)
     assert first == second
-    assert first["status"] == "PROVEN"
+    assert first["status"] == "UNMEASURABLE"
+    assert first["resampling_executed"] is True
+    assert first["economic_edge_proven"] is False

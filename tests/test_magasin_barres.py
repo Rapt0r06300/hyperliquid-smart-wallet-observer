@@ -410,3 +410,47 @@ def test_chaque_producteur_du_certificateur_emet_un_recu_et_reutilise_une_sortie
     assert bilan["deja_faits"] == 1 and bilan["nouveaux"] == 0
     assert M._recu_derivatif_valide(tmp_path, cible, M._shards(tmp_path, famille)[0], identite_producteur,
                                     M._empreinte_producteur(identite_producteur)) == (True, "valide")
+
+
+# 12/12/2026 — LOCAL_INDEX.json pèse 2,7 Go, dont 37 Mo de « shards » : le reste est l'historique du dédoublonnage.
+# Chacun des 9 producteurs de l'étape 3ter le relisait en entier (plusieurs Go de mémoire à chaque fois) pour n'en
+# garder que la liste des shards. Seule cette liste est lue désormais ; le résultat ne change pas.
+def _index_local(tmp_path, contenu, *, indent=2):
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    coffre.mkdir(parents=True, exist_ok=True)
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps(contenu, indent=indent), encoding="utf-8")
+    return coffre / "LOCAL_INDEX.json"
+
+
+_SHARDS_TEST = [{"famille": "bbo", "shard": "s/bbo/20261203T0_a__bbo_tape.jsonl.gz", "sha256": "b1", "fichiers": ["x", "y"],
+                 "meta": {"coins": ["BTC", "ETH"], "texte": "ligne 1\n  ]\n  \"shards\": ["}},
+                {"famille": "trades_marche", "shard": "s/t/20261108__copy_vault_trades_lane.jsonl.gz", "sha256": "t1"},
+                {"famille": "bbo", "shard": "s/bbo/20261101T0_b__bbo_tape.jsonl.gz", "sha256": "b2"}]
+
+
+@pytest.mark.parametrize("ordre", ["shards_d_abord", "historique_d_abord"])
+def test_la_liste_des_shards_est_la_meme_sans_lire_tout_l_index(tmp_path, ordre):
+    historique = {"historique_dedoublonnage": [{"lot": i, "doublons": [f"h{i}-{k}" for k in range(5)]} for i in range(300)]}
+    debut = {"schema": "hypersmart.coffre_certifie.local_index.v1", "tier": "LOCAL", "lots": [{"batch_id": "b", "total": {}}]}
+    milieu = {"shards": _SHARDS_TEST, "shards_remplaces": [{"shard": "vieux"}]}
+    contenu = {**debut, **milieu, **historique} if ordre == "shards_d_abord" else {**debut, **historique, **milieu}
+    _index_local(tmp_path, contenu)
+    assert [s["sha256"] for s in M._shards(tmp_path, "bbo")] == ["b2", "b1"]
+    assert M._shards(tmp_path, "bbo") == sorted((s for s in _SHARDS_TEST if s["famille"] == "bbo"), key=lambda s: s["shard"])
+
+
+def test_la_liste_des_shards_ne_lit_rien_au_dela_d_elle_meme(tmp_path):
+    chemin = _index_local(tmp_path, {"schema": "v1", "shards": _SHARDS_TEST, "historique_dedoublonnage": [{"lot": 1}]})
+    texte = chemin.read_bytes()
+    coupe = texte.index(b'"historique_dedoublonnage"')
+    chemin.write_bytes(texte[:coupe] + b"\x00" * 64)              # la suite illisible : jamais lue
+    assert [s["sha256"] for s in M._shards(tmp_path, "trades_marche")] == ["t1"]
+
+
+@pytest.mark.parametrize("contenu", [{"shards": _SHARDS_TEST}, {"shards": []}, {"autre": 1}])
+def test_un_index_sans_mise_en_page_ou_sans_shards_se_lit_comme_avant(tmp_path, contenu):
+    _index_local(tmp_path, contenu, indent=None)
+    attendu = sorted((s for s in contenu.get("shards", []) if s["famille"] == "bbo"), key=lambda s: s["shard"])
+    assert M._shards(tmp_path, "bbo") == attendu
+    _index_local(tmp_path, contenu, indent=2)
+    assert M._shards(tmp_path, "bbo") == attendu

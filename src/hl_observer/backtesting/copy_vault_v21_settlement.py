@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import bisect
+
 from hl_observer.backtesting import copy_vault_v21_frozen as _core
 from hl_observer.backtesting.copy_vault_v21_frozen import (
     FROZEN_COPY_DELAY_MS,
@@ -79,6 +81,17 @@ def _settle(
     scenario_params["core_notional_usd"] = float(params["core_notional_usd"]) * sizing_scale
     scenario_params["probe_notional_usd"] = float(params["probe_notional_usd"]) * sizing_scale
     scenario_params["daily_profit_lock_usd"] = float(params["daily_profit_lock_usd"]) * sizing_scale
+    raw_vol_target = scenario_params.get("vol_target_move_frac")
+    vol_target_value: float | None = None
+    if raw_vol_target is not None:
+        if isinstance(raw_vol_target, bool):
+            raise ValueError("COPY_V21_VOL_TARGET_INVALID")
+        try:
+            vol_target_value = float(raw_vol_target)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("COPY_V21_VOL_TARGET_INVALID") from exc
+        if not math.isfinite(vol_target_value) or vol_target_value < 0.0:
+            raise ValueError("COPY_V21_VOL_TARGET_INVALID")
     raw_daily_loss_cap = params.get("daily_loss_cap_usd")
     if raw_daily_loss_cap is not None:
         if isinstance(raw_daily_loss_cap, bool):
@@ -118,12 +131,118 @@ def _settle(
     # `_apply_risk_exit`). Pur, ne change aucun résultat.
     ts_by_coin: dict[str, list[int]] = {}
 
+    def realized_net_at(timestamp_ms: int, utc_day: int):
+        """Exact execution net already closed by an observable UTC decision time."""
+        values = []
+        for prior_trade in trades:
+            exit_ts_ms = prior_trade.get("exit_ts_ms")
+            if type(exit_ts_ms) is not int or exit_ts_ms <= 0:
+                return None
+            if exit_ts_ms <= timestamp_ms and exit_ts_ms // UTC_DAY_MS == utc_day:
+                net = cv.decimal_value(prior_trade.get("net_pnl_usd"))
+                if net is None:
+                    return None
+                values.append(net)
+        return cv.decimal_sum(values)
+
+    def execute_with_pre_horizon_risk_seed(
+        metaorder: Mapping[str, Any],
+        books: list[dict[str, Any]],
+        *,
+        direction_multiplier: int,
+        notional_usd: float,
+    ) -> tuple[dict[str, Any] | None, str, bool, str | None]:
+        """Recover a real early stop/target when only the fixed fallback is absent.
+
+        The provisional close is never counted as a trade. It only supplies the
+        already validated entry state to `_apply_risk_exit`; settlement accepts
+        it only when that routine reconstructs an executable stop/target close.
+        """
+        common_execution = {
+            "direction_multiplier": direction_multiplier,
+            "copy_delay_ms": execution_delay_ms,
+            "max_reference_lag_ms": int(max_reference_lag_ms),
+            "max_target_lag_ms": FROZEN_MAX_TARGET_LAG_MS,
+            "notional_usd": notional_usd,
+            "fee_bps": fee_bps,
+            "require_causal_books": True,
+        }
+        trade, reason = cv.execute_metaorder(
+            metaorder,
+            books,
+            horizon_ms=int(scenario_params["horizon_ms"]),
+            **common_execution,
+        )
+        if trade is not None or reason != "STALE_OR_MISSING_EXIT_BOOK":
+            return trade, reason, False, None
+        fixed_horizon_refusal = reason
+
+        # Only the unambiguous missing fixed-horizon exit is recoverable here.
+        # Invalid provenance, discontinuity, funding, or execution failures keep
+        # their original fail-closed result.
+        source_index = cv.index_des_carnets(books)
+        continuous, continuity_refusal = source_index.continus()
+        if continuity_refusal is not None:
+            return None, continuity_refusal, False, fixed_horizon_refusal
+        continuous_index = cv.index_des_carnets(continuous)
+        timestamps = continuous_index.horodatages_exacts()
+        if timestamps is None:
+            return None, "INVALID_OBSERVED_BOOK", False, fixed_horizon_refusal
+        signal_ts_ms = int(metaorder["signal_ts_ms"])
+        reference, _ = cv._last_at_or_before(
+            continuous,
+            signal_ts_ms,
+            int(max_reference_lag_ms),
+            continuous_index,
+        )
+        if reference is None:
+            return None, "STALE_OR_MISSING_REFERENCE_BOOK", False, fixed_horizon_refusal
+        entry, _ = cv._first_at_or_after(
+            continuous,
+            signal_ts_ms + int(execution_delay_ms),
+            FROZEN_MAX_TARGET_LAG_MS,
+            continuous_index,
+        )
+        if entry is None:
+            return None, "STALE_OR_MISSING_ENTRY_BOOK", False, fixed_horizon_refusal
+
+        entry_ts_ms = int(entry["ts_ms"])
+        horizon_end_ms = entry_ts_ms + int(scenario_params["horizon_ms"])
+        start = bisect.bisect_right(timestamps, entry_ts_ms)
+        stop = bisect.bisect_left(timestamps, horizon_end_ms)
+        last_refusal = "NO_OBSERVED_PRE_HORIZON_EXIT_BOOK"
+        for index in range(stop - 1, start - 1, -1):
+            candidate_ts_ms = timestamps[index]
+            if candidate_ts_ms <= entry_ts_ms:
+                continue
+            provisional, provisional_reason = cv.execute_metaorder(
+                metaorder,
+                books,
+                horizon_ms=candidate_ts_ms - entry_ts_ms,
+                **common_execution,
+            )
+            if provisional is not None:
+                provisional["pre_horizon_risk_exit_seed"] = True
+                provisional["configured_horizon_ms"] = int(
+                    scenario_params["horizon_ms"]
+                )
+                return (
+                    provisional,
+                    "PRE_HORIZON_RISK_EXIT_SEED",
+                    True,
+                    fixed_horizon_refusal,
+                )
+            last_refusal = provisional_reason
+            # Candidate failures can be specific to that exit book. Keep looking
+            # backward; the executor revalidates the same causal entry each time.
+        return None, last_refusal, False, fixed_horizon_refusal
+
     for metaorder in sorted(
         candidates,
         key=lambda row: (int(row["signal_ts_ms"]), str(row["metaorder_id"])),
     ):
         signal_ms = int(metaorder["signal_ts_ms"])
-        day = signal_ms // 86_400_000
+        day = signal_ms // UTC_DAY_MS
         vault_key = (str(metaorder["vault"]), day)
         coin_key = (str(metaorder["coin"]), day)
         if vault_day[vault_key] >= int(scenario_params["vault_daily_limit"]):
@@ -138,43 +257,69 @@ def _settle(
         if horloge_ms is not None and signal_ms + int(execution_delay_ms) < horloge_ms:
             audit["ORDER_IN_FLIGHT_REJECTED"] += 1
             continue
-        realized_today = sum(
-            float(trade["net_pnl_usd"])
-            for trade in trades
-            if int(trade["exit_ts_ms"]) <= signal_ms
-            and int(trade["exit_ts_ms"]) // 86_400_000 == day
-        )
-        # Plafond de perte journalière : une fois -X USD réalisés dans la journée,
-        # on cesse d'ouvrir (écrête les pires jours). Causal : ne compte que les
-        # trades déjà clôturés au plus tard au signal.
+        realized_today_exact = realized_net_at(signal_ms, day)
+        if realized_today_exact is None:
+            audit["DAILY_PNL_UNMEASURABLE_REJECTED"] += 1
+            continue
+        realized_today = float(realized_today_exact)
+        if not math.isfinite(realized_today):
+            audit["DAILY_PNL_UNMEASURABLE_REJECTED"] += 1
+            continue
+        # Le plafond est contrôlé au signal puis à l'entrée simulée : une perte
+        # qui se réalise pendant le délai de copie doit aussi bloquer l'entrée.
         loss_cap_value = scenario_params["daily_loss_cap_usd"]
-        if loss_cap_value is not None and realized_today <= -loss_cap_value:
+        loss_cap_decimal = (
+            cv.decimal_value(loss_cap_value)
+            if loss_cap_value is not None
+            else None
+        )
+        if loss_cap_value is not None and (
+            loss_cap_decimal is None
+            or realized_today_exact <= loss_cap_decimal.copy_negate()
+        ):
             audit["DAILY_LOSS_CAP_REJECTED"] += 1
             continue
-        locked = profit_ceiling_active and realized_today >= float(
+        profit_lock_decimal = cv.decimal_value(
             scenario_params["daily_profit_lock_usd"]
+        )
+        locked = profit_ceiling_active and (
+            profit_lock_decimal is not None
+            and realized_today_exact >= profit_lock_decimal
         )
         notional_usd = (
             float(scenario_params["probe_notional_usd"])
             if locked
             else float(scenario_params["core_notional_usd"])
         )
-        # Sizing ciblé-volatilité (optionnel) : réduit la taille quand la
-        # volatilité réalisée causale récente dépasse la cible (et inversement),
-        # borné [0.5, 1.5]. Homogénéise le PnL quotidien -> σ plus bas.
-        vol_target = scenario_params.get("vol_target_move_frac")
-        if vol_target is not None:
-            try:
-                vol_target_value = float(vol_target)
-            except (TypeError, ValueError, OverflowError):
-                vol_target_value = 0.0
-            if math.isfinite(vol_target_value) and vol_target_value > 0.0:
-                realized = _causal_realized_move_frac(
-                    books_by_coin.get(str(metaorder["coin"]), []), signal_ms
+        # Expose la decision de sizing, y compris les cas ou la regle ne peut
+        # pas s'appliquer. Une valeur inconnue n'est jamais presentee comme une
+        # mesure nulle ; les compteurs distinguent signaux traites et admis.
+        vol_target_base_notional_usd = notional_usd
+        vol_target_realized: float | None = None
+        vol_target_scale = 1.0
+        if vol_target_value is None or vol_target_value == 0.0:
+            vol_target_state = "DISABLED"
+        else:
+            vol_target_realized = _causal_realized_move_frac(
+                books_by_coin.get(str(metaorder["coin"]), []), signal_ms
+            )
+            if vol_target_realized is None:
+                vol_target_state = "INSUFFICIENT_OBSERVATIONS"
+            elif (
+                not math.isfinite(vol_target_realized)
+                or vol_target_realized < 0.0
+            ):
+                audit["VOL_TARGET_INVALID_OBSERVATION_REJECTED"] += 1
+                continue
+            elif vol_target_realized == 0.0:
+                vol_target_state = "MEASURED_ZERO"
+            else:
+                vol_target_scale = max(
+                    0.5, min(1.5, vol_target_value / vol_target_realized)
                 )
-                if realized is not None and realized > 0.0:
-                    vol_scale = max(0.5, min(1.5, vol_target_value / realized))
-                    notional_usd = notional_usd * vol_scale
+                notional_usd *= vol_target_scale
+                vol_target_state = "APPLIED"
+        audit[f"VOL_TARGET_SIZING_{vol_target_state}"] += 1
         if not math.isfinite(notional_usd) or notional_usd <= 0.0:
             audit["PAPER_GROSS_EXPOSURE_REJECTED"] += 1
             continue
@@ -186,34 +331,46 @@ def _settle(
         if _coin_ts is None:
             _coin_ts = [int(row["ts_ms"]) for row in _coin_books]
             ts_by_coin[_coin_name] = _coin_ts
-        actual, actual_reason = cv.execute_metaorder(
+        (
+            actual,
+            actual_reason,
+            actual_pre_horizon_seed,
+            actual_horizon_refusal,
+        ) = execute_with_pre_horizon_risk_seed(
             metaorder,
             books,
-            horizon_ms=int(scenario_params["horizon_ms"]),
             direction_multiplier=1,
-            copy_delay_ms=execution_delay_ms,
-            max_reference_lag_ms=int(max_reference_lag_ms),
-            max_target_lag_ms=FROZEN_MAX_TARGET_LAG_MS,
             notional_usd=notional_usd,
-            fee_bps=fee_bps,
-            require_causal_books=True,
         )
-        placebo, placebo_reason = cv.execute_metaorder(
+        (
+            placebo,
+            placebo_reason,
+            placebo_pre_horizon_seed,
+            placebo_horizon_refusal,
+        ) = execute_with_pre_horizon_risk_seed(
             metaorder,
             books,
-            horizon_ms=int(scenario_params["horizon_ms"]),
             direction_multiplier=-1,
-            copy_delay_ms=execution_delay_ms,
-            max_reference_lag_ms=int(max_reference_lag_ms),
-            max_target_lag_ms=FROZEN_MAX_TARGET_LAG_MS,
             notional_usd=notional_usd,
-            fee_bps=fee_bps,
-            require_causal_books=True,
         )
-        if actual is None or placebo is None:
+        if actual_pre_horizon_seed:
+            audit["ACTUAL_PRE_HORIZON_RISK_SEED_USED"] += 1
+        elif actual_horizon_refusal is not None:
+            audit["ACTUAL_FIXED_HORIZON_EXIT_UNAVAILABLE"] += 1
             if actual is None:
-                audit[f"ACTUAL_PROVENANCE_REFUSAL_{actual_reason}"] += 1
+                audit[f"ACTUAL_PROVENANCE_REFUSAL_{actual_horizon_refusal}"] += 1
+                audit[f"ACTUAL_PRE_HORIZON_SEED_REFUSAL_{actual_reason}"] += 1
+        if placebo_pre_horizon_seed:
+            audit["PLACEBO_PRE_HORIZON_RISK_SEED_USED"] += 1
+        elif placebo_horizon_refusal is not None:
+            audit["PLACEBO_FIXED_HORIZON_EXIT_UNAVAILABLE"] += 1
             if placebo is None:
+                audit[f"PLACEBO_PROVENANCE_REFUSAL_{placebo_horizon_refusal}"] += 1
+                audit[f"PLACEBO_PRE_HORIZON_SEED_REFUSAL_{placebo_reason}"] += 1
+        if actual is None or placebo is None:
+            if actual is None and actual_horizon_refusal is None:
+                audit[f"ACTUAL_PROVENANCE_REFUSAL_{actual_reason}"] += 1
+            if placebo is None and placebo_horizon_refusal is None:
                 audit[f"PLACEBO_PROVENANCE_REFUSAL_{placebo_reason}"] += 1
             audit["INCOMPLETE_EPISODE_REJECTED"] += 1
             continue
@@ -240,6 +397,24 @@ def _settle(
             book_timestamps=_coin_ts,
             max_reference_lag_ms=int(max_reference_lag_ms),
         )
+        actual_early_close_valid = not actual_pre_horizon_seed or actual_trigger in {
+            "EXECUTABLE_NET_STOP",
+            "EXECUTABLE_NET_TAKE_PROFIT",
+        }
+        placebo_early_close_valid = not placebo_pre_horizon_seed or placebo_trigger in {
+            "EXECUTABLE_NET_STOP",
+            "EXECUTABLE_NET_TAKE_PROFIT",
+        }
+        if not actual_early_close_valid:
+            audit[f"ACTUAL_PRE_HORIZON_CLOSE_UNRESOLVED_{actual_trigger}"] += 1
+        if not placebo_early_close_valid:
+            audit[f"PLACEBO_PRE_HORIZON_CLOSE_UNRESOLVED_{placebo_trigger}"] += 1
+        if not actual_early_close_valid or not placebo_early_close_valid:
+            # A valid side is retained only as diagnostic evidence; an incomplete
+            # counterfactual pair never enters PnL or the portfolio ledger.
+            audit["PAIRED_PRE_HORIZON_EPISODE_REJECTED"] += 1
+            audit["INCOMPLETE_EPISODE_REJECTED"] += 1
+            continue
         common = {
             "mechanism": "copy_v21_entry_capacity_daily_lock",
             "walk_forward_segment": segment,
@@ -248,11 +423,22 @@ def _settle(
             "signed_reference_depth_imbalance": float(metaorder["signed_reference_depth_imbalance"]),
             "reference_two_sided_capacity_usd": float(metaorder["reference_two_sided_capacity_usd"]),
             "sizing_state": sizing_state,
-            "realized_daily_pnl_before_entry_usd": realized_today,
+            "vol_target_sizing_state": vol_target_state,
+            "vol_target_target_move_frac": vol_target_value,
+            "vol_target_realized_move_frac": vol_target_realized,
+            "vol_target_scale": vol_target_scale,
+            "vol_target_base_notional_usd": vol_target_base_notional_usd,
+            "vol_target_requested_notional_usd": notional_usd,
+            "realized_daily_pnl_at_signal_usd": realized_today,
+            "realized_daily_pnl_at_signal_exact_decimal": format(
+                realized_today_exact, "f"
+            ),
+            "realized_daily_pnl_before_entry_usd": None,
             "daily_profit_lock_usd": float(scenario_params["daily_profit_lock_usd"]),
             "daily_profit_lock_active": profit_ceiling_active,
-            "risk_exit_trigger": actual_trigger,
             "placebo_risk_exit_trigger": placebo_trigger,
+            "actual_pre_horizon_risk_seed_used": actual_pre_horizon_seed,
+            "placebo_pre_horizon_risk_seed_used": placebo_pre_horizon_seed,
             "frozen_policy": True,
             "retuned_on_heldout": False,
             "paper_read_only": True,
@@ -275,6 +461,34 @@ def _settle(
         ):
             audit["PAPER_CAPITAL_ACCOUNTING_UNMEASURABLE"] += 1
             continue
+        entry_utc_day = entry_ms // UTC_DAY_MS
+        realized_at_entry_exact = realized_net_at(entry_ms, entry_utc_day)
+        realized_at_entry = None
+        if realized_at_entry_exact is not None:
+            realized_at_entry = float(realized_at_entry_exact)
+            if not math.isfinite(realized_at_entry):
+                realized_at_entry = None
+        if loss_cap_value is not None:
+            if (
+                loss_cap_decimal is None
+                or realized_at_entry_exact is None
+                or realized_at_entry is None
+            ):
+                audit["DAILY_LOSS_CAP_ENTRY_RECHECK_UNMEASURABLE_REJECTED"] += 1
+                continue
+            if realized_at_entry_exact <= loss_cap_decimal.copy_negate():
+                audit["DAILY_LOSS_CAP_ENTRY_RECHECK_REJECTED"] += 1
+                continue
+        common["realized_daily_pnl_before_entry_usd"] = realized_at_entry
+        common["realized_daily_pnl_before_entry_exact_decimal"] = (
+            format(realized_at_entry_exact, "f")
+            if realized_at_entry_exact is not None
+            else None
+        )
+        common["daily_loss_cap_rechecked_at_entry"] = loss_cap_value is not None
+        common["daily_loss_cap_entry_utc_day_start_ms"] = (
+            entry_utc_day * UTC_DAY_MS
+        )
         cost_values = [
             cv.decimal_value(actual.get(key))
             for key in (
@@ -350,6 +564,10 @@ def _settle(
             }:
                 return [], [], dict(audit)
             continue
+        actual_admitted_notional = cv.decimal_value(actual.get("notional_usd"))
+        if actual_admitted_notional is None or actual_admitted_notional <= 0:
+            audit["VOL_TARGET_ADMITTED_SIZE_UNMEASURABLE"] += 1
+            return [], [], dict(audit)
         common.update({
             "paper_equity_usd": float(admission["equity_usd"]),
             "paper_equity_before_entry_usd": float(admission["equity_usd"]),
@@ -383,11 +601,27 @@ def _settle(
             "available_notional_before_entry_usd": float(admission["available_notional_usd"]),
             "financeable_under_paper_policy": True,
         })
-        trades.append({**actual, **common})
-        placebos.append({**placebo, **common})
+        trades.append({
+            **actual,
+            **common,
+            "vol_target_admitted_notional_usd": float(actual_admitted_notional),
+            "risk_exit_trigger": actual_trigger,
+        })
+        placebo_notional = cv.decimal_value(placebo.get("notional_usd"))
+        placebos.append({
+            **placebo,
+            **common,
+            "vol_target_counterfactual_notional_usd": (
+                float(placebo_notional)
+                if placebo_notional is not None and placebo_notional > 0
+                else None
+            ),
+            "risk_exit_trigger": placebo_trigger,
+        })
         vault_day[vault_key] += 1
         coin_day[coin_key] += 1
         audit["ADMITTED_CLOSED_POSITION"] += 1
+        audit[f"VOL_TARGET_ADMITTED_{vol_target_state}"] += 1
 
     finalization = portfolio.finalize()
     if finalization.get("valid") is not True:

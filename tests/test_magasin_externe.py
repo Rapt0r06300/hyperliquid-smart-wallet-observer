@@ -84,3 +84,19 @@ def test_le_funding_horaire_vient_du_coffre_sans_doublon(tmp_path: Path) -> None
     heures, taux, prime = f["SOL"]
     assert list(heures) == [600, 660] and list(taux) == [1e-5, 2e-5], "une valeur par heure (minute de l'heure pile)"
     assert list(prime) == [-6.0, 4.0], "prime en pb"
+
+
+def test_le_funding_horaire_ne_lit_de_l_index_que_la_liste_des_shards(tmp_path: Path) -> None:
+    """12/12/2026 : LOCAL_INDEX.json pèse 2,7 Go, dont 37 Mo de shards ; la suite (historique du dédoublonnage) n'est
+    jamais lue : ici elle est illisible, le résultat ne change pas."""
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    (coffre / "local").mkdir(parents=True)
+    lignes = [{"coin": "SOL", "ts_ms": 3_600_000 * 10 + 37, "funding": 1e-5, "premium": -0.0006}]
+    (coffre / "local" / "f.jsonl.gz").write_bytes(gzip.compress("\n".join(json.dumps(x) for x in lignes).encode()))
+    texte = json.dumps({"schema": "v1", "shards": [
+        {"famille": "funding_history", "shard": "runtime/coffre_certifie/local/f.jsonl.gz", "sha256": "a" * 64}],
+        "historique_dedoublonnage": [{"lot": 1}]}, indent=2).encode()
+    coupe = texte.index(b'"historique_dedoublonnage"')
+    (coffre / "LOCAL_INDEX.json").write_bytes(texte[:coupe] + b"\x00" * 32)
+    heures, taux, _prime = X.funding_horaire(tmp_path)["SOL"]
+    assert list(heures) == [600] and list(taux) == [1e-5]
