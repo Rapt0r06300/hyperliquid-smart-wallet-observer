@@ -1,11 +1,11 @@
 {
   "analysis_stage": null,
-  "attempts": 0,
+  "attempts": 1,
   "campaign_id": "archives-binance-btc-e8-20261213-v4",
   "checkpoint_lineage": [],
   "chunk_index": 0,
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-  "code_sha": "b8ad2c9a650758b49479f4fc7f9f58d082ea3035",
+  "code_sha": "1d9dde5ef535e3a761d9c290338cff85941e35d2",
   "collection_cutoff_at_utc": null,
   "completed_units": {},
   "config_sha256": "2d331d9cd9023c6913d25b9df046c548edeaa19cd5cf9fe7df6acc044396d8d3",
@@ -28,6 +28,15 @@
     {
       "event": "operator_request",
       "request_id": "867683cb3364809801cc1ca4b2028333b805257062249941185bc8ead53cac39"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/archives-binance-btc-e8-20261213-v4.pending.b8ad2c9a6507.67bd367e6ae97b130da8214ade6bbeef9a1393ee5c08f092448ad30f9e0a7686.json",
+      "archived_manifest_sha256": "67bd367e6ae97b130da8214ade6bbeef9a1393ee5c08f092448ad30f9e0a7686",
+      "at": "2026-12-13T21:20:52.225921Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "b8ad2c9a650758b49479f4fc7f9f58d082ea3035",
+      "prior_status": "PENDING",
+      "prior_status_reason": "created"
     }
   ],
   "kind": "official_archive_collection",
@@ -50,8 +59,8 @@
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
   "status": "PENDING",
-  "status_reason": "created",
+  "status_reason": "refresh_collect_after_code_fix",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-13T13:11:54.260497Z",
+  "updated_at": "2026-12-13T21:20:52.225935Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
