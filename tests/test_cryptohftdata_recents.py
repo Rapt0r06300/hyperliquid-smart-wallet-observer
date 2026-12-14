@@ -352,3 +352,19 @@ def test_le_telechargement_peut_se_borner_aux_prix_de_marque(tmp_path):
     r = CR.executer(root, lire=_lecteur(appels), catalogue=CATALOGUE, couverts=_tout_couvert(), debut="2026-12-12",
                     maintenant=MIDI, types=("mark_price",), compacter=False)
     assert r["plan"] == 1 and appels and all("mark_price" in c for c in appels)
+
+
+def test_le_telechargement_lit_le_site_au_rythme_commun_du_labo(tmp_path, monkeypatch):
+    """14/12/2026 : le pont du labo lit le même site en même temps ; le rythme est COMMUN (cryptohftdata_rythme)."""
+    import cryptohftdata_rythme as RY
+
+    class Client:
+        def __init__(self, *_a, **_k):
+            self.lire = lambda cle: b"x"
+
+    monkeypatch.setattr(CR, "ClientCHD", Client)
+    dormis: list[float] = []
+    monkeypatch.setattr(RY.time, "sleep", dormis.append)
+    lire = CR.lecteur_du_site(tmp_path, tmp_path / "journal")
+    assert lire("a") == b"x" and lire("b") == b"x"
+    assert (tmp_path / RY.FICHIER).is_file() and len(dormis) == 1

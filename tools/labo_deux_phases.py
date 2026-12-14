@@ -564,8 +564,12 @@ def lecteur_des_telechargements(workspace: Path) -> Any:
     vaults = adresses_du_labo(workspace)
     if not vaults:
         raise SystemExit("[REFUS] aucun compte du labo (config/, runtime/data/, photo des vaults) : rien a lire")
+    from cryptohftdata_rythme import au_rythme_commun
+
     client = ClientCHD(None, regulateur=Regulateur(depart=1, maximum=1, minimum=1))
-    return LecteurTelechargements(workspace, vaults=vaults, lire_chd=client.lire)
+    # 14/12/2026 : rythme COMMUN avec le téléchargement des prix de marque (détaché, toutes les 6 h), au lieu d'une pause
+    # propre au pont : chacun à son rythme, ils doublaient la limite publique du site (60 fichiers par minute).
+    return LecteurTelechargements(workspace, vaults=vaults, lire_chd=au_rythme_commun(client.lire, workspace), pause_s=0.0)
 
 
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:

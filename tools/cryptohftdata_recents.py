@@ -362,6 +362,15 @@ def _compacter(zip_: Path, root: Path, etiquette: str) -> dict[str, Any]:
                           "raison": f"{type(x).__name__}: {str(x)[:300]}"}, "certification": {}}
 
 
+def lecteur_du_site(root: Path, journal: Path) -> Callable[[str], Any]:
+    """Le site, sans clé, au rythme COMMUN de tous les programmes du labo (14/12/2026 : le pont du labo le lit en même
+    temps ; chacun à son rythme, ils doublaient la limite publique). Voir ``cryptohftdata_rythme``."""
+    import cryptohftdata_rythme as RY
+
+    client = ClientCHD(None, regulateur=Regulateur(depart=1, maximum=1, minimum=1), journal=journal)
+    return RY.au_rythme_commun(client.lire, root)
+
+
 def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue: dict[str, list[str]] | None = None,
              couverts: dict[str, set[str]] | None = None, debut: str = DEBUT, maintenant: dt.datetime | None = None,
              budget_s: float = BUDGET_S, horloge: Callable[[], float] = time.monotonic,
@@ -388,9 +397,7 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
     compte["plan"] = len(taches)
     print(f"  {len(taches)} (jour, type) à demander, les plus récents d'abord ; {compte['deja_faits']} déjà faits", flush=True)
     if lire is None:
-        client = ClientCHD(None, regulateur=Regulateur(depart=1, maximum=1, minimum=1),
-                           journal=dossier / "ERREURS_RESEAU.ndjson")
-        lire = au_rythme(client.lire)
+        lire = lecteur_du_site(root, dossier / "ERREURS_RESEAU.ndjson")
     garde = MAX.garde(dossier, reserve_go)
     fills = fills_du_labo(root)
     jour = type_ = ""

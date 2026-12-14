@@ -169,3 +169,33 @@ def test_les_juges_8h_preparent_sans_carnets_depuis_les_telechargements(tmp_path
     assert (dossier / outil.MARQUE_SANS_CARNETS).exists() and (dossier / outil.PROVENANCE_TELECHARGEMENTS).exists()
     (ligne,) = [json.loads(x) for x in (dossier / "metaordres.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     assert ligne.get("coin") == "BTC"
+
+
+def test_le_pont_lit_le_site_au_rythme_commun_du_labo(tmp_path, monkeypatch):
+    """14/12/2026 : le téléchargement des prix de marque lit le même site en même temps ; le pont prend son tour dans
+    le rythme COMMUN (cryptohftdata_rythme) au lieu de sa pause à lui."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    racine = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("outil_ldp_pont_rythme", racine / "tools" / "labo_deux_phases.py")
+    outil = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(outil)
+    import cryptohftdata_reseau
+    import cryptohftdata_rythme as RY
+    import hydromancer_fills
+
+    class Client:
+        def __init__(self, *_a, **_k):
+            self.lire = lambda cle: b"x"
+
+    monkeypatch.setattr(cryptohftdata_reseau, "ClientCHD", Client)
+    monkeypatch.setattr(hydromancer_fills, "adresses_du_labo", lambda _w: ["0xabc"])
+    dormis: list[float] = []
+    monkeypatch.setattr(RY.time, "sleep", dormis.append)
+    lecteur = outil.lecteur_des_telechargements(tmp_path)
+    assert lecteur.pause_s == 0.0
+    assert lecteur.lire_chd("a") == b"x" and lecteur.lire_chd("b") == b"x"
+    assert (tmp_path / RY.FICHIER).is_file() and len(dormis) == 1
+    assert "cryptohftdata_rythme" in sys.modules
