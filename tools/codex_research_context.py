@@ -42,7 +42,7 @@ def main() -> int:
             process_memory_path=args.process_memory,
         )
     except ValueError as exc:
-        print(json.dumps({"status": "BLOCKED", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        print(json.dumps({"status": "BLOCKED", "error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 2
     if args.task:
         from hl_observer.agent_tools.efficiency.context_bundle import ContextRequest, compile_context
@@ -63,7 +63,10 @@ def main() -> int:
         ).to_dict()
     encoded = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     if args.out is None:
-        print(encoded)
+        # stdout may use the active Windows code page (for example cp1252).
+        # ASCII JSON escapes preserve the payload while remaining printable on
+        # legacy consoles; file output below deliberately remains UTF-8.
+        print(json.dumps(context, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
         return 0
     output = (
         args.out

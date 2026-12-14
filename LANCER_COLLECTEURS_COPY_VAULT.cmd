@@ -1,5 +1,50 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
+rem 13/12/2026 - Florent : « je ne veux plus qu'on collecte manuellement », « quand on va ouvrir lancer
+rem   collecteur, ca va telecharger ». Par defaut ce lanceur TELECHARGE donc les donnees du labo :
+rem   TELECHARGER_DONNEES.cmd (sources publiques verifiees, positions prouvees par les fills, couverture,
+rem   puis admission au coffre par le Certificateur). La collecte en direct (ancien comportement) ne
+rem   demarre qu'avec --direct, ou avec une option propre a la collecte (--once, --duration,
+rem   --copyvault-seul). --stop, --arreter, --status et --help gardent leur sens.
+set "CV_DIRECT="
+if /I "%~1"=="--direct" set "CV_DIRECT=1"
+if /I "%~1"=="--once" set "CV_DIRECT=1"
+if /I "%~1"=="--duration" set "CV_DIRECT=1"
+if /I "%~1"=="--copyvault-seul" set "CV_DIRECT=1"
+if /I "%~1"=="--stop" set "CV_DIRECT=1"
+if /I "%~1"=="--arreter" set "CV_DIRECT=1"
+if /I "%~1"=="--status" set "CV_DIRECT=1"
+if /I "%~1"=="--help" set "CV_DIRECT=1"
+if /I "%~1"=="-h" set "CV_DIRECT=1"
+if not defined CV_DIRECT goto :cv_telecharger
+if /I "%~1"=="--direct" shift
+goto :cv_suite_collecte
+:cv_telecharger
+rem 13/12/2026 23:4x - Florent : « Lancer collecteurs cmd lancera les telechargements ». La fenetre reste
+rem   ouverte comme la collecte : un passage complet, puis un nouveau toutes les 6 h (30 min si un autre
+rem   telechargement tient deja le verrou, code 2). La fermer arrete : rien n est perdu (temporaires retires
+rem   et verrous repris au lancement suivant). Sans pause entre deux passages (CV_NO_PAUSE). CV_TOURS_MAX :
+rem   nombre de passages (tests) ; CV_PAUSE_S / CV_PAUSE_OCCUPE_S : attentes en secondes.
+set "CV_NO_PAUSE=1"
+if not defined CV_PAUSE_S set "CV_PAUSE_S=21600"
+if not defined CV_PAUSE_OCCUPE_S set "CV_PAUSE_OCCUPE_S=1800"
+set "CV_TOUR=0"
+:cv_tour
+set /a CV_TOUR+=1
+call "%~dp0TELECHARGER_DONNEES.cmd" %*
+set "CV_RC_TD=!ERRORLEVEL!"
+if defined CV_TOURS_MAX if !CV_TOUR! GEQ !CV_TOURS_MAX! exit /b !CV_RC_TD!
+set "CV_ATTENTE=!CV_PAUSE_S!"
+if "!CV_RC_TD!"=="2" set "CV_ATTENTE=!CV_PAUSE_OCCUPE_S!"
+echo.
+echo   ============================================================
+echo     Passage !CV_TOUR! termine (code !CV_RC_TD!). Les donnees du labo restent a jour tant que
+echo     cette fenetre est ouverte. Fermez-la pour arreter : rien n est perdu.
+echo   ============================================================
+powershell -NoProfile -Command "$f = (Get-Date).AddSeconds(!CV_ATTENTE!); Write-Host ('  Prochain telechargement a ' + $f.ToString('HH:mm') + ' le ' + $f.ToString('dd/MM')); Start-Sleep -Seconds !CV_ATTENTE!"
+if errorlevel 1 ping -n !CV_ATTENTE! 127.0.0.1 >nul
+goto :cv_tour
+:cv_suite_collecte
 call "%~dp0tools\launcher_lifecycle.cmd" --scope "LANCER_COLLECTEURS_COPY_VAULT" --launcher "%~f0" --stop-file "%~dp0runtime\data\stop_collecteurs.flag"
 rem 22/11/2026 : ce lanceur n ecrivait plus rien dans runtime\logs\launchers depuis le 12/11 ; on ne
 rem   pouvait donc pas savoir si un lancement avait ete tente. Meme journal que LANCER_HYPERSMART.
@@ -411,7 +456,13 @@ goto :end
 echo.
 echo Usage : LANCER_COLLECTEURS_COPY_VAULT.cmd [options]
 echo.
-echo  (defaut)         Collecte continue + ECRAN UNIQUE temps reel ; auto-recovery.
+echo  (defaut, double-clic)  TELECHARGE les donnees du labo : TELECHARGER_DONNEES.cmd, puis toutes les 6 h
+echo                         tant que la fenetre est ouverte ^(30 min si un autre telechargement tourne^)
+echo                         ^(options passees telles quelles, ex. --jobs sqd positions^)
+echo  --direct [options]     Collecte EN DIRECT ^(ancien comportement^), options ci-dessous
+echo.
+echo Options de la collecte en direct :
+echo  --direct         Collecte continue + ECRAN UNIQUE temps reel ; auto-recovery.
 echo  --once           Une seule campagne, pas de boucle de recovery
 echo  --duration N     Duree de chaque campagne en secondes (defaut: 518400 = 6 jours)
 echo  --status         Afficher l'etat des collecteurs sans lancer

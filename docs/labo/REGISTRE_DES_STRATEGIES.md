@@ -1,6 +1,6 @@
 # Registre des stratégies du labo (PAPER)
 
-Réécrit par le labo le 13/12/2026 à 18:13. Rien n'est activé : c'est de la recherche sur données réelles. Une stratégie n'est **prouvée** que par les jours qui suivent son gel (colonne « en avant ») ; la découverte et la confirmation servent à choisir, ce n'est **pas une preuve** de gain.
+Réécrit par le labo le 14/12/2026 à 06:15. Rien n'est activé : c'est de la recherche sur données réelles. Une stratégie n'est **prouvée** que par les jours qui suivent son gel (colonne « en avant ») ; la découverte et la confirmation servent à choisir, ce n'est **pas une preuve** de gain.
 
 Le même contenu, une ligne par stratégie, s'ouvre dans Excel : `docs/labo/REGISTRE_DES_STRATEGIES.csv`.
 

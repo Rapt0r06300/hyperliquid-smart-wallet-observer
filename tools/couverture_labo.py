@@ -71,7 +71,9 @@ BESOINS: dict[str, list[tuple[str, str, str, str]]] = {
         ("alina_externe:trades_marche", "alina_externe", "trades_marche", ""),
         ("cryptohftdata:hyperliquid_futures/trades", "cryptohftdata", "hyperliquid_futures/trades", ""),
         ("telechargement:cryptohftdata_sans_cle/trades", "telechargement", "cryptohftdata_sans_cle",
-         "hyperliquid_futures/trades/")],
+         "hyperliquid_futures/trades/"),
+        # 14/12/2026 : trades de tout le marché dérivés EXACTEMENT des fills de tous les comptes (ProbioticFarmer, MIT)
+        ("telechargement:trades_depuis_fills", "telechargement", "trades_depuis_fills", "trades/")],
     "funding": [
         ("alina:funding_history", "alina", "funding_history", ""),
         ("alina_externe:funding_history", "alina_externe", "funding_history", ""),

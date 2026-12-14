@@ -319,6 +319,11 @@ def summarize_train_rows(
         "schema_version": SCHEMA_VERSION,
         "sample_count": len(clean),
         "distinct_days": len(daily_exact),
+        # Preserve the exact UTC buckets behind the daily statistics.  A count
+        # alone cannot be audited or bound to downstream research memory.
+        "observed_utc_day_starts_ms": [
+            day * UTC_DAY_MS for day in sorted(by_day)
+        ],
         "lcb_status": (
             "NO_VALID_OBSERVATIONS"
             if not clean

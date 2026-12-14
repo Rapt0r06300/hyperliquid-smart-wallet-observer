@@ -73,7 +73,10 @@ REGISTRE: list[tuple[str, str, list[str], float, str]] = [
     # COLLECTEURS apres le test, ce qui couperait une collecte en cours pour un
     # travail qui n a rien d un service. D ou `lourd`.
     ("ALINA_SYNC_preflight",  "ALINA_SYNC_COMPLETE.cmd", ["--preflight-only"], 14400,  "lourd"),
-    ("COLLECTEUR",            "LANCER_COLLECTEURS_COPY_VAULT.cmd", [],          1800,   "long"),
+    # 13/12/2026 — double-clic de LANCER_COLLECTEURS = TÉLÉCHARGER (TELECHARGER_DONNEES.cmd, réseau + écritures) :
+    # `danger`, jamais lancé par le harnais. La collecte en direct se teste avec `--direct`, comme avant.
+    ("COLLECTEUR",            "LANCER_COLLECTEURS_COPY_VAULT.cmd", ["--direct"], 1800,  "long"),
+    ("COLLECTEUR_telecharge", "LANCER_COLLECTEURS_COPY_VAULT.cmd", [],             0,   "danger"),
     ("LABO",                  "LANCER_LAB_QUANT_COPY_VAULT.cmd",   ["once"],    1800,   "long"),
     ("MOTEUR_HYPERSMART",     "LANCER_HYPERSMART.cmd",             [],          1800,   "long"),
     # 16/11/2026 — ajoutes : ils existaient a la racine sans etre testes par personne.

@@ -71,9 +71,13 @@ def test_les_lanceurs_a_effet_EXTERNE_restent_en_danger():
 def test_les_services_CONTINUS_ne_sont_pas_dans_la_passe_sure():
     """Les relancer pendant une campagne la tuerait : le harnais arrête les collecteurs à la fin."""
     harnais = _harnais()
-    par_fichier = {e[1]: e[4] for e in harnais.REGISTRE}
+    # 13/12/2026 : un lanceur peut avoir plusieurs entrées (LANCER_COLLECTEURS : --direct = collecte `long`,
+    # double-clic = téléchargement `danger`) : AUCUNE ne doit être `sur`, et la collecte reste `long`.
+    par_fichier: dict[str, set[str]] = {}
+    for e in harnais.REGISTRE:
+        par_fichier.setdefault(e[1], set()).add(e[4])
     for fichier in ("LANCER_COLLECTEURS_COPY_VAULT.cmd", "LANCER_HYPERSMART.cmd"):
-        assert par_fichier.get(fichier) == "long", (
+        assert "long" in par_fichier.get(fichier, set()) and "sur" not in par_fichier[fichier], (
             f"{fichier} est un service continu : en categorie 'sur' il serait lance pendant une "
             "campagne, et le harnais arreterait les collecteurs en partant")
 

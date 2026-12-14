@@ -108,6 +108,9 @@ def test_bonferroni_lcb_reste_strictement_train_et_positif_sur_jours_stables() -
 
     assert result["sample_count"] == 5
     assert result["distinct_days"] == 5
+    assert result["observed_utc_day_starts_ms"] == [
+        day * index for index in range(1, 6)
+    ]
     assert result["bonferroni_trial_count"] == 10
     assert result["adjusted_one_sided_alpha"] < 0.005
     assert result["adjusted_one_sided_alpha_exact_decimal"] == "0.005"

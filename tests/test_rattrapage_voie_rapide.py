@@ -21,9 +21,13 @@ import pytest
 RACINE = Path(__file__).resolve().parents[1]
 RATTRAPAGE = RACINE / "RATTRAPAGE.cmd"
 
+# 14/12/2026 (Florent : « tu me confirmes que rattrapage télécharge toutes les données manquantes ? ») : NON jusque-là,
+# il n'admettait que ce que TELECHARGER_DONNEES.cmd avait DÉJÀ téléchargé. L'étape 7 télécharge maintenant elle-même
+# (telecharger_donnees.py : SQD, Hydromancer, ProbioticFarmer, CryptoHFTData, gionuibk, photo et reconstruction des
+# positions...), APRÈS les scellements du labo (le labo n'attend pas ces heures de réseau), AVANT l'admission au coffre.
 ORDRE = ["coffre_a_jour_automatique.py", "garde_morcellement.py", "sceller_coffre_local.py", "rattrapage_complet.py", "coffre_donnees_externes.py",
-         "sceller_coffre_local.py", "sceller_coffre_local.py", "cryptohftdata_compacteur.py", "coffre_derives.py",
-         "catalogue_labo.py"]
+         "sceller_coffre_local.py", "sceller_coffre_local.py", "telecharger_donnees.py", "cryptohftdata_compacteur.py",
+         "coffre_externe_telechargements.py", "coffre_derives.py", "catalogue_labo.py"]
 REMIS_AU_PASSAGE_COMPLET = ("reparer_quarantaine.py", "prouver_scellement.py", "archiver_tapes.py", "coffre_zstd.py",
                             "certif_publication.py")
 
@@ -78,7 +82,10 @@ def test_par_defaut_la_voie_rapide_rattrape_puis_scelle_d_abord_le_labo_sans_les
         for option in ("--tout", "--archives", "--recensement", "--reset-affichage",
                        "--vider-flux-vivants-apres-scellage-verifie"):
             assert option not in scellement, f"{option} : pas dans la voie rapide (passage complet seulement)"
-    assert "--jusqu-au-bout" in appels[8], "les magasins du labo sont mis à jour en entier"
+    telechargement = appels[7]
+    assert telechargement[1:] == ["--racine", str(tmp_path) + os.sep + "."], "tous les jobs, budgets par défaut"
+    assert appels[9][0] == "coffre_externe_telechargements.py", "ce qui vient d'être téléchargé entre au coffre"
+    assert "--jusqu-au-bout" in appels[10], "les magasins du labo sont mis à jour en entier"
     assert not {a[0] for a in appels} & set(REMIS_AU_PASSAGE_COMPLET)
     assert "[OK]" in r.stdout and "passage complet" in r.stdout, "il dit ce qui reste pour le passage complet"
 
@@ -101,6 +108,23 @@ def test_un_rattrapage_incomplet_n_empeche_pas_de_sceller_mais_n_est_jamais_anno
     r, appels = _lancer(tmp_path, codes={"rattrapage_complet.py": 4})
     assert [a[0] for a in appels] == ORDRE
     assert r.returncode == 4 and "[INCOMPLET]" in r.stdout and "[OK] Termine" not in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_un_telechargement_deja_en_cours_ailleurs_n_est_pas_une_erreur(tmp_path):
+    # code 2 = une fenêtre TELECHARGER_DONNEES (ou LANCER_COLLECTEURS) tient déjà le verrou : elle télécharge ces
+    # mêmes données ; ce qu'elle a déjà vérifié entre quand même au coffre, ici.
+    r, appels = _lancer(tmp_path, codes={"telecharger_donnees.py": 2})
+    assert [a[0] for a in appels] == ORDRE
+    assert r.returncode == 0 and "[OK] Termine" in r.stdout, r.stdout[-1500:]
+    assert "tient deja le verrou" in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_une_source_telechargee_en_echec_n_empeche_pas_l_admission_mais_n_est_jamais_annoncee_ok(tmp_path):
+    r, appels = _lancer(tmp_path, codes={"telecharger_donnees.py": 1})
+    assert [a[0] for a in appels] == ORDRE, "les autres sources et l'admission continuent"
+    assert r.returncode == 1 and "[INCOMPLET]" in r.stdout and "[OK] Termine" not in r.stdout
 
 
 @pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")

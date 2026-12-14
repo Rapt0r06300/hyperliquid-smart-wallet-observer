@@ -868,6 +868,9 @@ def evaluate_feature_rows(
         "train_row_count": len(train),
         "feature_row_count": len(feature_rows),
         "distinct_days": int(stats.get("distinct_days") or 0),
+        "observed_utc_day_starts_ms": list(
+            stats.get("observed_utc_day_starts_ms") or []
+        ),
         "net_usd": round(sum(net_values), 8),
         "daily_net_usd": round(daily_net, 8) if daily_net is not None else None,
         "gross_usd": round(gross, 8),

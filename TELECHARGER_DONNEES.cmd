@@ -20,6 +20,14 @@ rem           - Hydromancer : carnets, bougies, photos des comptes, liquidations
 rem           - Hydromancer : fills de TOUS les comptes -> comptes suivis gardes entiers + resume
 rem             de chaque compte (recoupe ligne a ligne le 17/11 : 100 %% de nos fills, 0 ecart)
 rem           - Hydromancer : fills spot, HIP-4, TWAP et journee du krach, gardes entiers
+rem           - SQD Portal : fills complets des comptes suivis APRES Hydromancer (sans cle)
+rem           - ProbioticFarmer : photos QUOTIDIENNES des positions, fills d'avant Hydromancer,
+rem             contextes de marche (asset_ctxs), liquidations
+rem           - CryptoHFTData sans compte : carnets, trades, prix mark, interet ouvert manquants
+rem           - gionuibk : carnets L2 officiels du 28/07 au 28/09/2025, recompresses, relus identiques
+rem           - photo des positions de tous les comptes par l'API publique (une par jour, lecture seule)
+rem           - positions des jours sans photo : PROUVEES par la chaine des fills entre deux photos
+rem           - couverture du labo jour par jour (runtime\history\telechargements\COUVERTURE_LABO.json)
 rem     2/3 admission au coffre par le Certificateur (tools\coffre_externe_telechargements.py) :
 rem         empreinte recalculee, lien dans runtime\coffre_certifie\externe, tiroir EXTERNE.
 rem         Si un passage du Certificateur tourne deja, l'admission attend : elle est refaite
@@ -29,7 +37,10 @@ rem  Le registre des sources, avec un secours pour chaque famille : config\sourc
 rem  Un verrou interdit deux telechargements simultanes. Relancer reprend la ou on s'est arrete.
 rem
 rem  Options (passees au telechargeur) :
-rem     --jobs stats contexte binance chainticks hydromancer fills fills_entiers   (defaut : tout)
+rem     --jobs stats contexte binance chainticks hydromancer sqd cryptohftdata fills fills_entiers
+rem            probioticfarmer trades positions_api positions gionuibk   (defaut : tout)
+rem     --max-heures-chd N / --max-heures-gionuibk N : budget en heures (defaut 3)
+rem     --max-go-trades N : trades de tout le marche des jours troues, depuis les fills (defaut 30 Go lus)
 rem     --max-go-fills 60   --max-go-entiers 25   --max-go-hf 15   (plafonds par lancement)
 rem  PAPER / LECTURE SEULE : aucun ordre, aucune cle, aucune signature, rien de payant.
 rem ===================================================================================
@@ -136,4 +147,9 @@ echo TELECHARGER_DONNEES.cmd [--jobs ...] [--max-go-fills N] [--max-go-entiers N
 echo   Telecharge les copies publiques verifiees, les admet au coffre par le Certificateur, puis
 echo   met a jour le catalogue du labo. Sans option : toutes les sources du registre.
 echo   Sources et secours : config\sources_donnees.json
+echo   --jobs : stats contexte binance chainticks hydromancer sqd cryptohftdata fills fills_entiers
+echo            probioticfarmer trades positions_api positions gionuibk ^(defaut : tous^)
+echo   --max-heures-chd N, --max-heures-gionuibk N : budget en heures ^(defaut 3^)
+echo   --max-go-trades N : trades des jours troues, deduits des fills ^(defaut 30 Go lus^)
+echo   Couverture jour par jour : runtime\history\telechargements\COUVERTURE_LABO.json
 endlocal & exit /b 0

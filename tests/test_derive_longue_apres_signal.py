@@ -166,3 +166,32 @@ def test_la_lecture_des_bougies_du_coffre_peut_ne_garder_que_certains_instants(t
     grille = outil._lire_les_bougies(tmp_path, outil.TOUS_LES_COINS, T0, T0 + 3 * CINQ_MIN, muet,
                                      garder_instant=lambda instant: (instant - T0) % (2 * CINQ_MIN) == 0)
     assert sorted(grille) == ["ETH", "SOL"] and list(grille["SOL"].instants) == [T0, T0 + 2 * CINQ_MIN]
+
+
+def test_apres_la_fin_du_coffre_les_bougies_viennent_du_ruban_du_meme_outil(tmp_path: Path) -> None:
+    """14/12/2026 : le coffre est figé (place disque). Ses bougies de 5 minutes venaient d'un ruban écrit par
+    ``backfill_candles_vaults`` (source REST_BACKFILL_5M) ; ce même ruban continue. Il n'est lu qu'APRÈS la dernière
+    bougie du coffre : sur les jours du coffre, rien ne change, même si le ruban porte une autre version."""
+    import gzip
+    import json
+
+    coffre = tmp_path / "runtime" / "coffre_certifie"
+    (coffre / "candle").mkdir(parents=True)
+    with gzip.open(coffre / "candle" / "candles_5m_a.jsonl.gz", "wt", encoding="utf-8") as flux:
+        flux.writelines(json.dumps({"coin": "ETH", "interval": "5m", "t_ms": T0 + r * CINQ_MIN, "o": 100.0 + r,
+                                    "recv_ms": 1}) + "\n" for r in range(2))
+    (coffre / "LOCAL_INDEX.json").write_text(json.dumps({"shards": [
+        {"famille": "candle", "shard": "runtime/coffre_certifie/candle/candles_5m_a.jsonl.gz",
+         "ts_min_ms": T0, "ts_max_ms": T0 + CINQ_MIN}]}), encoding="utf-8")
+    ruban = tmp_path / outil.RUBAN_DES_BOUGIES_5M
+    ruban.parent.mkdir(parents=True)
+    ruban.write_text("".join(json.dumps(ligne) + "\n" for ligne in [
+        {"coin": "ETH", "interval": "5m", "t_ms": T0 + CINQ_MIN, "o": 999.0, "recv_ms": 50},       # jour du coffre
+        {"coin": "ETH", "interval": "5m", "t_ms": T0 + 2 * CINQ_MIN, "o": 102.0, "recv_ms": 50},
+        {"coin": "ETH", "interval": "1h", "t_ms": T0 + 3 * CINQ_MIN, "o": 7.0, "recv_ms": 50},       # autre pas
+        {"coin": "SOL", "interval": "5m", "t_ms": T0 + 3 * CINQ_MIN, "o": 30.0, "recv_ms": 50}]), encoding="utf-8")
+    messages: list[str] = []
+    lues = outil._lire_les_bougies(tmp_path, {"ETH", "SOL"}, T0, T0 + 3 * CINQ_MIN, messages.append)
+    assert list(lues["ETH"].ouvertures) == [100.0, 101.0, 102.0], "le coffre fait foi sur ses jours"
+    assert list(lues["SOL"].instants) == [T0 + 3 * CINQ_MIN]
+    assert any("ruban" in m for m in messages)

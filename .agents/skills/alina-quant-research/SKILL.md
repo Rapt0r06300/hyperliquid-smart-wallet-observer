@@ -9,6 +9,8 @@ description: Use for Alina SmartFlow Copy-Vault-only quantitative discovery, bac
 
 Run first: `python tools/codex_research_context.py --auto`.
 Treat its compact JSON as the default resume state. **Ne pas rescanner** Git complet, les 775 optimisations scellées, tout le dépôt ou de gros logs pour reconstruire le contexte. Si HEAD change, inspecter uniquement le delta pertinent depuis `base_sha`.
+Inspect `process_memory_followup` on every resume. It reports eligible,
+unbound, stale, and evidence-blocked Copy-Vault lessons; it never writes memory.
 
 `HYPOTHESIS_LEDGER.jsonl` et `PROCESS_MEMORY.jsonl` sont append-only. Historical memory is guidance only, never certification.
 
@@ -52,6 +54,31 @@ Escalate complexity only if simple baselines survive and each layer adds OOS eco
 ## REDISCOVERY / challenger
 
 After each material result record signatures, experiment IDs, `trial_count`, economic progress and one action: `IMPROVE`, `COMBINE`, `PIVOT`, `STOP`.
+
+After appending a final ledger result, inspect `process_memory_followup` from
+`python tools/codex_research_context.py --auto` or run
+`python tools/codex_process_memory.py --ledger runtime/codex_research/HYPOTHESIS_LEDGER.jsonl --memory runtime/codex_research/PROCESS_MEMORY.jsonl status`.
+The status command is read-only. Add a lesson only when it captures a reusable,
+falsifiable Copy-Vault mechanism and the exact source row is eligible; do not
+write a placeholder merely to make every cycle appear to learn.
+
+When recording a measured result, preserve the exact day keys from
+`statistics.observed_utc_day_starts_ms`; never reconstruct them from
+`distinct_days`. These are observed UTC buckets, not proof that daily outcomes
+are statistically independent. For `learn`, provide a JSON payload with
+`source_record_id`, the exact `source_experiment_ids` and exact
+`source_independent_utc_days` recorded in the ledger row, plus a
+`process_memory` object containing the mechanism, context, motif, outcome,
+confidence, and evidence text. Use `FAILURE` only for an actually rejected
+result with experiment IDs and independent UTC days. Use `SUCCESS` only for
+`PROMISING`/`PROVEN` `EXPLOIT` or `FREEZE` evidence. Use `BLOCKED` only for
+`MORE_DATA`/`UNMEASURABLE` or `NO_GO_MORE_DATA`/`NO_GO_UNMEASURABLE` rows with
+no experiment IDs, no independent days, and zero evidence count. The writer
+derives the count from unique days,
+binds a SHA-256 of the normalized source row, rejects duplicate or stale links,
+and appends under the shared writer lock. `BLOCKED`, provisional, TRAIN-only,
+and unmeasurable results never count as negative or positive economic evidence.
+Process memory is advisory guidance, never a PnL receipt or certification.
 
 Run `needs-rediscovery`: two comparable `PARAMETER_ONLY` retunes without positive progress, or two rejected/non-positive-headroom evaluations, force PIVOT.
 Run `needs-challenger`: after 3 consecutive `IMPROVE` decisions without FREEZE, test >=4 orthogonal challengers before a fourth local improve.

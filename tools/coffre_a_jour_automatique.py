@@ -33,7 +33,7 @@ import os
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -202,16 +202,16 @@ def rendre_discret(processus: Iterable[psutil.Process], *, fils_deja: set[int]) 
 
 
 # --- état -----------------------------------------------------------------------------------------------------------
-def _lire_etat(racine: Path) -> dict[str, Any]:
+def _lire_etat(racine: Path, etat_rel: Path = ETAT) -> dict[str, Any]:
     try:
-        d = json.loads((racine / ETAT).read_text(encoding="utf-8"))
+        d = json.loads((racine / etat_rel).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def _ecrire_etat(racine: Path, etat: Mapping[str, Any]) -> None:
-    chemin = racine / ETAT
+def _ecrire_etat(racine: Path, etat: Mapping[str, Any], etat_rel: Path = ETAT) -> None:
+    chemin = racine / etat_rel
     chemin.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=chemin.name + ".", suffix=".tmp", dir=chemin.parent)
     try:
@@ -234,12 +234,13 @@ def _maintenant_ms() -> int:
 
 
 def lancer_et_garder(racine: Path, *, pas_s: float = 5.0, etat: dict[str, Any],
-                     nom_lanceur: str = LANCEUR) -> dict[str, Any]:
+                     nom_lanceur: str = LANCEUR, etat_rel: Path = ETAT,
+                     journaux_rel: Path = JOURNAUX) -> dict[str, Any]:
     """Lance le passage complet (IDLE, sans fenêtre), le garde discret jusqu'à sa fin, rend son bilan."""
     lanceur = racine / nom_lanceur
     if not lanceur.is_file():
         raise FileNotFoundError(lanceur)
-    journaux = racine / JOURNAUX
+    journaux = racine / journaux_rel
     journaux.mkdir(parents=True, exist_ok=True)
     journal = journaux / f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.log"
     passage: dict[str, Any] = {"debut_ms": _maintenant_ms(), "journal": str(journal), "code": None, "fin_ms": None}
@@ -252,7 +253,7 @@ def lancer_et_garder(racine: Path, *, pas_s: float = 5.0, etat: dict[str, Any],
         passage["pid"] = proc.pid
         etat["dernier_passage"] = passage
         etat["en_cours"] = True
-        _ecrire_etat(racine, etat)
+        _ecrire_etat(racine, etat, etat_rel)
         fils_deja: set[int] = set()
         cumul = {"processus_vus": 0, "fils_abaisses": 0, "refus": 0}
         racine_proc = psutil.Process(proc.pid)
@@ -276,30 +277,40 @@ def lancer_et_garder(racine: Path, *, pas_s: float = 5.0, etat: dict[str, Any],
 
 def passage(racine: Path, *, processus: Sequence[tuple[str, str]] | None = None,
             memoire_disponible_o: int | None = None, seuil_o: int = SEUIL_MEMOIRE_O,
-            pas_s: float = 5.0, nom_lanceur: str = LANCEUR) -> dict[str, Any]:
+            pas_s: float = 5.0, nom_lanceur: str = LANCEUR,
+            en_cours: Callable[[Sequence[tuple[str, str]]], bool] = certificateur_en_cours,
+            etat_rel: Path = ETAT, journaux_rel: Path = JOURNAUX, schema: str = SCHEMA) -> dict[str, Any]:
+    """``en_cours``, ``etat_rel``, ``journaux_rel``, ``schema`` : 13/12/2026, réutilisé par
+    ``telechargements_a_jour_automatique`` (TELECHARGER_DONNEES.cmd, son propre état et ses propres journaux)."""
     racine = Path(racine)
     vus = list(processus) if processus is not None else _processus_du_systeme()
     memoire = int(psutil.virtual_memory().available if memoire_disponible_o is None else memoire_disponible_o)
-    lancer, raison = decider(en_cours=certificateur_en_cours(vus), memoire_disponible_o=memoire, seuil_o=seuil_o)
-    etat = _lire_etat(racine)
-    etat["schema"] = SCHEMA
+    lancer, raison = decider(en_cours=en_cours(vus), memoire_disponible_o=memoire, seuil_o=seuil_o)
+    etat = _lire_etat(racine, etat_rel)
+    etat["schema"] = schema
     etat["derniere_decision"] = {"ms": _maintenant_ms(), "raison": raison, "memoire_disponible_o": memoire,
                                  "seuil_memoire_o": int(seuil_o)}
     if not lancer:
-        _ecrire_etat(racine, etat)
+        _ecrire_etat(racine, etat, etat_rel)
         return etat
-    etat["dernier_passage"] = lancer_et_garder(racine, pas_s=pas_s, etat=etat, nom_lanceur=nom_lanceur)
-    _ecrire_etat(racine, etat)
+    etat["dernier_passage"] = lancer_et_garder(racine, pas_s=pas_s, etat=etat, nom_lanceur=nom_lanceur,
+                                               etat_rel=etat_rel, journaux_rel=journaux_rel)
+    _ecrire_etat(racine, etat, etat_rel)
     return etat
 
 
 # --- tâche planifiée --------------------------------------------------------------------------------------------------
-def xml_tache(*, pythonw: Path, script: Path, racine: Path, heures: int, debut: str) -> str:
+def xml_tache(*, pythonw: Path, script: Path, racine: Path, heures: int, debut: str,
+              description: str | None = None) -> str:
     arguments = f'"{script}" --root "{racine}"'
+    if description is None:
+        description = (f"Coffre toujours a jour pour le labo (Florent, 12/12/2026) : toutes les {heures} h, un passage "
+                       "complet du Certificateur, discret (priorite inactive, disque et memoire tres bas), jamais deux "
+                       f"a la fois, reporte si la memoire manque. Etat : {ETAT}")
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>{escape(f"Coffre toujours a jour pour le labo (Florent, 12/12/2026) : toutes les {heures} h, un passage complet du Certificateur, discret (priorite inactive, disque et memoire tres bas), jamais deux a la fois, reporte si la memoire manque. Etat : {ETAT}")}</Description>
+    <Description>{escape(description)}</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
@@ -350,24 +361,27 @@ def xml_tache(*, pythonw: Path, script: Path, racine: Path, heures: int, debut: 
 """
 
 
-def _prochain_creneau(heures: int, *, maintenant: dt.datetime | None = None) -> str:
-    """Premier créneau à XX:30 au moins 10 minutes dans le futur, aligné sur des multiples de ``heures`` depuis 00:30."""
+def _prochain_creneau(heures: int, *, maintenant: dt.datetime | None = None, decalage_h: int = 0) -> str:
+    """Premier créneau à XX:30 au moins 10 minutes dans le futur, aligné sur des multiples de ``heures`` depuis 00:30
+    (+ ``decalage_h`` : 13/12/2026, les téléchargements tombent ENTRE deux passages du Certificateur)."""
     t = maintenant or dt.datetime.now()
-    jour = t.replace(hour=0, minute=30, second=0, microsecond=0)
+    jour = t.replace(hour=0, minute=30, second=0, microsecond=0) + dt.timedelta(hours=int(decalage_h))
     while jour < t + dt.timedelta(minutes=10):
         jour += dt.timedelta(hours=int(heures))
     return jour.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def installer(racine: Path, *, heures: int) -> int:
+def installer(racine: Path, *, heures: int, nom_tache: str = NOM_TACHE, script: Path | None = None,
+             description: str | None = None, decalage_h: int = 0) -> int:
     pythonw = racine / "tools" / "python" / "pythonw.exe"
-    script = racine / "tools" / Path(__file__).name
-    texte = xml_tache(pythonw=pythonw, script=script, racine=racine, heures=heures, debut=_prochain_creneau(heures))
+    script = script or racine / "tools" / Path(__file__).name
+    texte = xml_tache(pythonw=pythonw, script=script, racine=racine, heures=heures,
+                      debut=_prochain_creneau(heures, decalage_h=decalage_h), description=description)
     fd, tmp = tempfile.mkstemp(suffix=".xml")
     os.close(fd)
     try:
         Path(tmp).write_text(texte, encoding="utf-16")
-        r = subprocess.run(["schtasks", "/Create", "/TN", NOM_TACHE, "/XML", tmp, "/F"], capture_output=True, text=True,
+        r = subprocess.run(["schtasks", "/Create", "/TN", nom_tache, "/XML", tmp, "/F"], capture_output=True, text=True,
                        encoding=_SORTIE_CONSOLE, errors="replace")
     finally:
         with contextlib.suppress(OSError):
@@ -376,22 +390,22 @@ def installer(racine: Path, *, heures: int) -> int:
     return r.returncode
 
 
-def retirer() -> int:
-    r = subprocess.run(["schtasks", "/Delete", "/TN", NOM_TACHE, "/F"], capture_output=True, text=True,
+def retirer(nom_tache: str = NOM_TACHE) -> int:
+    r = subprocess.run(["schtasks", "/Delete", "/TN", nom_tache, "/F"], capture_output=True, text=True,
                        encoding=_SORTIE_CONSOLE, errors="replace")
     print((r.stdout or "") + (r.stderr or ""), end="")
     return r.returncode
 
 
-def afficher_etat(racine: Path) -> int:
-    r = subprocess.run(["schtasks", "/Query", "/TN", NOM_TACHE, "/V", "/FO", "LIST"], capture_output=True, text=True,
+def afficher_etat(racine: Path, nom_tache: str = NOM_TACHE, etat_rel: Path = ETAT) -> int:
+    r = subprocess.run(["schtasks", "/Query", "/TN", nom_tache, "/V", "/FO", "LIST"], capture_output=True, text=True,
                        encoding=_SORTIE_CONSOLE, errors="replace")
     lignes = [ligne for ligne in (r.stdout or "").splitlines()
               if ligne.split(":", 1)[0].strip() in {"Nom de la tâche", "TaskName", "Prochaine exécution",
                                                     "Next Run Time", "Statut", "Status", "Dernier résultat",
                                                     "Last Result", "Heure de la dernière exécution", "Last Run Time"}]
     print("\n".join(lignes) if lignes else "Tâche planifiée absente.")
-    print(json.dumps(_lire_etat(racine), ensure_ascii=False, indent=2))
+    print(json.dumps(_lire_etat(racine, etat_rel), ensure_ascii=False, indent=2))
     return 0
 
 

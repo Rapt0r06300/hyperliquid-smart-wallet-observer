@@ -33,6 +33,7 @@ RÈGLES (outil de Florent ``telecharger_cryptohftdata_max`` réutilisé, son dos
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import os
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -64,6 +65,10 @@ TYPES = {"orderbook": "carnets_l2", "trades": "trades_marche", "mark_price": "co
          "open_interest": "contexte_actif"}
 DEBUT = MAX.DEBUT_ARCHIVE.isoformat()           # 29/09/2025 : premier jour publié par le site
 ARRET_COLLECTE = "2026-12-13"                   # collecte en direct arrêtée ce jour-là (accord de Florent)
+#: 14/12/2026 : types que des juges EN AVANT lisent AU SITE seulement (protocole écrit d'avance) : depuis leur premier
+#: jour, ils sont demandés même quand le coffre couvre le jour par sa propre source. Prix de marque : juges du portage
+#: (règle gelée, marge de portefeuille ; ``etude_portage_elargi``, « CryptoHFTData, EXTERNE »), fenêtre du 3/12.
+JUGES_EXTERNES = {"mark_price": "2026-12-03"}
 DELAI_PUBLICATION_H = 2                         # le site publie chaque heure ~1 h après ; marge d'une heure
 PAUSE_S = C.PAUSE_S                             # 60 fichiers par minute sans compte
 BUDGET_S = 3 * 3600.0
@@ -146,7 +151,8 @@ def plan(root: Path, *, debut: str, maintenant: dt.datetime, couverts: dict[str,
                 if compte is not None:
                     compte["deja_faits"] = compte.get("deja_faits", 0) + 1
                 continue
-            if jour >= ARRET_COLLECTE or jour not in couverts.get(besoin, set()):
+            if (jour >= ARRET_COLLECTE or jour >= JUGES_EXTERNES.get(type_, "9999-12-31")
+                    or jour not in couverts.get(besoin, set())):
                 sortie.append((jour, type_))
         d -= dt.timedelta(days=1)
     return sortie
@@ -232,18 +238,109 @@ def _a_compacter(root: Path) -> list[str]:
     return sortie
 
 
+def _marquer_compacte(m: dict[str, Any], ligne: dict[str, Any]) -> None:
+    m.update(statut=COMPACTE_AU_COFFRE, parquet=(COMP.CERTIFIE / ligne["parquet"]).as_posix(),
+             parquet_sha256=ligne["parquet_sha256"], octets_parquet=ligne["octets_parquet"], compaction="COMPACTE",
+             config_compaction=ligne.get("config") or COMP.CONFIG, lignes=ligne.get("lignes"),
+             compacte_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+
+
+def _retirer_zip_si_meme_empreinte(zip_: Path, sha256: str | None) -> bool:
+    """Le ZIP du transit n'est retiré qu'une fois le jour INSCRIT (index du coffre + manifeste du transit), et
+    seulement s'il est bien celui qui a été compacté (même empreinte)."""
+    if not sha256 or not zip_.is_file() or TD.sha256_fichier(zip_) != sha256:
+        return False
+    zip_.unlink()
+    return True
+
+
+def _reprendre_compactions(root: Path, compte: dict[str, Any]) -> None:
+    """13/12 23:20, mesuré sur le vrai 10/12 : le fil de compaction relit le Parquet identique, mais l'inscription
+    attend le tour suivant de la boucle (après le jour suivant, ~75 min). Un arrêt dans cet intervalle laissait un jour
+    VÉRIFIÉ invisible au labo et jamais redemandé. Au relancement, un jour encore « validé » dont le Parquet est au
+    coffre est inscrit SANS rien recompacter, seulement si :
+      - le manifeste gardé à côté du Parquet (écrit APRÈS la relecture identique, AVANT le renommage final) porte
+        l'empreinte du ZIP validé, et
+      - le Parquet a EXACTEMENT l'empreinte relue.
+    Une ligne d'index déjà écrite (arrêt juste après l'inscription) est reprise telle quelle : jamais de doublon. Un
+    Parquet d'une autre empreinte n'est jamais inscrit : compté refusé (refait depuis le ZIP s'il est encore là)."""
+    dossier = root / TD.DOSSIER / SOURCE
+    man = TD.manifeste(root, SOURCE)
+    fichiers = man.get("fichiers") or {}
+    inscrits: dict[str, dict[str, Any]] = {}
+    p_index = root / COMP.CERTIFIE / COMP.INDEX
+    if p_index.is_file():
+        for x in p_index.read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(x)
+            except ValueError:
+                continue
+            if d.get("verdict") == "COMPACTE" and d.get("zip_sha256"):
+                inscrits[d["zip_sha256"]] = d
+    a_retirer: list[tuple[Path, str]] = []
+    change = False
+    for rel, m in sorted(fichiers.items()):
+        if not rel.endswith(".zip") or not m.get("sha256"):
+            continue
+        if m.get("statut") == COMPACTE_AU_COFFRE:                 # arrêt entre le manifeste et le retrait du ZIP
+            a_retirer.append((dossier / rel, m["sha256"]))
+            continue
+        if m.get("statut") != TD.VALIDE or not (m.get("marche") and m.get("type") and m.get("jour")):
+            continue
+        cible = COMP.chemin_compacte(root, m["marche"], m["type"], m["jour"])
+        p_garde = COMP.chemin_manifeste(root, m["marche"], m["type"], m["jour"])
+        if not cible.is_file() or not p_garde.is_file():
+            continue
+        try:
+            garde = json.loads(gzip.decompress(p_garde.read_bytes()))  # zstd-ok: manifeste du tiroir EXTERNE (gzip du compacteur)
+        except (OSError, ValueError):
+            continue
+        if garde.get("zip_sha256") != m["sha256"]:
+            continue                                               # un autre ZIP : la voie normale le juge
+        sha_pq = TD.sha256_fichier(cible)
+        if sha_pq != garde.get("parquet_sha256"):
+            compte["reprises_refusees"] += 1
+            print(f"    REPRISE REFUSÉE : {rel} : le Parquet au coffre n'a pas l'empreinte de sa relecture", flush=True)
+            continue
+        ligne = inscrits.get(m["sha256"])
+        if ligne is None or ligne.get("parquet_sha256") != sha_pq:
+            meta = pq.ParquetFile(cible).metadata
+            origine = garde.get("manifeste_d_origine") or {}
+            certif = dict(garde.get("certification") or {})
+            ligne = {"zip": f"{SOURCE}/{rel}", "zip_sha256": m["sha256"], "octets_zip": garde.get("octets_zip"),
+                     "palier": "EXTERNE", "jamais_safe": True, "a": time.time(), "marche": m["marche"],
+                     "type": m["type"], "jour": m["jour"], "fichiers": len(origine.get("fichiers") or []),
+                     "config": garde.get("config"), "couverture": garde.get("couverture"),
+                     "octets_parquet": cible.stat().st_size, "niveau_zstd": garde.get("niveau_zstd"),
+                     "lignes": meta.num_rows, "groupes": meta.num_row_groups,
+                     "anomalies": certif.get("anomalies") or {}, "verifie": True, "verdict": "COMPACTE",
+                     "parquet": cible.relative_to(root / COMP.CERTIFIE).as_posix(), "parquet_sha256": sha_pq,
+                     "gain_octets": int(garde.get("octets_zip") or 0) - cible.stat().st_size,
+                     "brut_retire": not (dossier / rel).is_file(),
+                     "reprise": "inscrit au relancement depuis le manifeste gardé à côté du Parquet (relecture "
+                                "identique faite avant l'arrêt ; empreintes du ZIP et du Parquet contrôlées)"}
+            ligne = COMP.consigner(root, {"index": ligne, "certification": certif})
+        _marquer_compacte(m, ligne)
+        a_retirer.append((dossier / rel, m["sha256"]))
+        compte["reprises"] += 1
+        change = True
+        print(f"    repris au relancement, relu identique avant l'arrêt : {rel}", flush=True)
+    if change:
+        TD._ecrire_manifeste(root, SOURCE, man)                    # inscrit AVANT tout retrait de ZIP
+    for zip_, sha in a_retirer:
+        _retirer_zip_si_meme_empreinte(zip_, sha)
+
+
 def _apres_compaction(root: Path, rel: str, r: dict[str, Any], compte: dict[str, Any]) -> None:
-    """Consigne le verdict (index et certification EXTERNE) et met l'entrée du transit à jour (fil principal)."""
+    """Consigne le verdict (index et certification EXTERNE), met l'entrée du transit à jour (fil principal), et
+    SEULEMENT ENSUITE retire le ZIP compacté (13/12 23:20 : il était retiré dans le fil, avant l'inscription)."""
     ligne = COMP.consigner(root, r)
     man = TD.manifeste(root, SOURCE)
     m = man["fichiers"].get(rel)
     if m is None:
         return
     if ligne.get("verdict") == "COMPACTE":
-        m.update(statut=COMPACTE_AU_COFFRE, parquet=(COMP.CERTIFIE / ligne["parquet"]).as_posix(),
-                 parquet_sha256=ligne["parquet_sha256"], octets_parquet=ligne["octets_parquet"], compaction="COMPACTE",
-                 config_compaction=COMP.CONFIG, lignes=ligne.get("lignes"),
-                 compacte_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        _marquer_compacte(m, ligne)
         compte["compactes"] += 1
         compte["octets_gagnes"] += int(ligne.get("gain_octets") or 0)
         print(f"    compacté au coffre, relu identique : {rel}  {ligne['octets_zip'] / 1e6:,.0f} -> "
@@ -253,11 +350,13 @@ def _apres_compaction(root: Path, rel: str, r: dict[str, Any], compte: dict[str,
         compte["non_compactes"] += 1
         print(f"    gardé tel quel (VALIDÉ) : {rel} : {ligne.get('verdict')} {ligne.get('raison') or ''}"[:220], flush=True)
     TD._ecrire_manifeste(root, SOURCE, man)
+    if ligne.get("verdict") == "COMPACTE":
+        _retirer_zip_si_meme_empreinte(root / TD.DOSSIER / SOURCE / rel, ligne.get("zip_sha256"))
 
 
 def _compacter(zip_: Path, root: Path, etiquette: str) -> dict[str, Any]:
     try:
-        return COMP.compacter_zip(zip_, root, etiquette=etiquette, niveau=NIVEAU_COMPACTION)
+        return COMP.compacter_zip(zip_, root, etiquette=etiquette, niveau=NIVEAU_COMPACTION, retirer_brut=False)
     except Exception as x:  # noqa: BLE001 -- jamais d'arrêt du téléchargement : le ZIP reste VALIDÉ, retenté
         return {"index": {"zip": etiquette, "verdict": "PERTE_DETECTEE_RIEN_RETIRE",
                           "raison": f"{type(x).__name__}: {str(x)[:300]}"}, "certification": {}}
@@ -266,7 +365,9 @@ def _compacter(zip_: Path, root: Path, etiquette: str) -> dict[str, Any]:
 def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue: dict[str, list[str]] | None = None,
              couverts: dict[str, set[str]] | None = None, debut: str = DEBUT, maintenant: dt.datetime | None = None,
              budget_s: float = BUDGET_S, horloge: Callable[[], float] = time.monotonic,
-             reserve_go: float = RESERVE_GO, compacter: bool = True) -> dict[str, Any]:
+             reserve_go: float = RESERVE_GO, compacter: bool = True, types: Any = None) -> dict[str, Any]:
+    """Un passage. ``types`` borne les types demandés (14/12 : le labo ne prend que les prix de marque, les carnets et
+    les trades étant lus à la demande par le pont)."""
     root = Path(root)
     dossier = root / TD.DOSSIER / SOURCE
     dossier.mkdir(parents=True, exist_ok=True)
@@ -274,10 +375,13 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
     t0 = horloge()
     compte: dict[str, Any] = {"jours_ecrits": 0, "deja_faits": 0, "a_reparer": 0, "vides": 0, "rejetes": 0,
                               "fichiers": 0, "octets": 0, "temporaires_retires": MAX.nettoyer_temporaires(dossier),
-                              "compactes": 0, "non_compactes": 0, "octets_gagnes": 0}
+                              "compactes": 0, "non_compactes": 0, "octets_gagnes": 0, "reprises": 0,
+                              "reprises_refusees": 0}
     if compacter:
         compte["temporaires_retires"] += COMP.nettoyer_temporaires(root)
     cat = catalogue if catalogue is not None else charger_catalogue(root)
+    if types is not None:
+        cat = {k: v for k, v in cat.items() if k in set(types)}
     if couverts is None:
         couverts = couverts_par_besoin(root, debut, maintenant)
     taches = plan(root, debut=debut, maintenant=maintenant, couverts=couverts, types=cat, compte=compte)
@@ -304,6 +408,8 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
 
     try:
         with TD.lot(root, SOURCE):
+            if compacter:
+                _reprendre_compactions(root, compte)
             for rel in (_a_compacter(root) if compacter else []):
                 lancer(rel)
             for jour, type_ in taches:
@@ -332,7 +438,7 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
         recolter(True)                             # toujours consigné, même sur arrêt (disque, refus, budget)
         if pool is not None:
             pool.shutdown(wait=True)
-    if compte["compactes"]:
+    if compte["compactes"] or compte["reprises"]:
         try:
             COMP.ecrire_index_externe(root)             # le coffre et le labo savent ce qui est rangé
         except (OSError, ValueError) as x:

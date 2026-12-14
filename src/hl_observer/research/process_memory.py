@@ -9,14 +9,17 @@ import hashlib
 import itertools
 import json
 import math
+import os
+import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from hl_observer.research.hypothesis_ledger import FAMILIES
+from hl_observer.alerts.durability import SingleWriterFileLock, WriterBusy
+from hl_observer.research.hypothesis_ledger import FAMILIES, validate_record
 
 SCHEMA_VERSION = 1
 OUTCOMES = frozenset({"SUCCESS", "FAILURE", "NEUTRAL", "BLOCKED"})
@@ -38,6 +41,14 @@ _CONSTRAINT_FIELDS = frozenset(
     }
 )
 _SEMANTIC_GRID_FIELDS = ("event", "data_surface", "target", "execution")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SOURCE_BINDING_FIELDS = (
+    "source_record_id",
+    "source_experiment_ids",
+    "source_independent_utc_days",
+    "source_record_sha256",
+)
+_TERMINAL_LEDGER_STAGES = frozenset({"BLOCKED", "REJECTED", "EXPLOIT", "FREEZE"})
 
 
 class ProcessMemoryValidationError(ValueError):
@@ -147,7 +158,7 @@ def validate_process_record(payload: Mapping[str, Any]) -> dict[str, Any]:
     if outcome == "SUCCESS" and success_evidence is None:
         raise ProcessMemoryValidationError("success_evidence is required for SUCCESS outcomes")
 
-    return {
+    normalized = {
         "schema_version": SCHEMA_VERSION,
         "record_id": record_id,
         "created_at_utc": _timestamp(payload.get("created_at_utc")),
@@ -166,6 +177,57 @@ def validate_process_record(payload: Mapping[str, Any]) -> dict[str, Any]:
             payload.get("retest_condition"), "retest_condition", optional=True
         ),
     }
+    binding_present = [payload.get(name) is not None for name in _SOURCE_BINDING_FIELDS]
+    if any(binding_present) and not all(binding_present):
+        raise ProcessMemoryValidationError("source record binding fields must be provided together")
+    if all(binding_present):
+        source_record_id = _text(payload["source_record_id"], "source_record_id", max_len=160)
+        source_experiment_ids = _strings(payload["source_experiment_ids"], "source_experiment_ids")
+        source_days = _utc_days(payload["source_independent_utc_days"], "source_independent_utc_days")
+        digest = payload["source_record_sha256"]
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise ProcessMemoryValidationError("source_record_sha256 must be a lowercase SHA-256 digest")
+        if provenance != "runtime" or family != "copy_vault":
+            raise ProcessMemoryValidationError("ledger-bound learning must be runtime Copy-Vault memory")
+        if evidence_count != len(source_days):
+            raise ProcessMemoryValidationError("evidence_count must equal distinct bound UTC days")
+        if outcome == "BLOCKED":
+            if source_experiment_ids or source_days or evidence_count != 0:
+                raise ProcessMemoryValidationError("BLOCKED learning must have zero experiment and day evidence")
+        elif outcome in {"SUCCESS", "FAILURE"} and (
+            not source_experiment_ids or not source_days
+        ):
+            raise ProcessMemoryValidationError(
+                "SUCCESS/FAILURE learning requires experiment and UTC day evidence"
+            )
+        normalized.update(
+            {
+                "source_record_id": source_record_id,
+                "source_experiment_ids": source_experiment_ids,
+                "source_independent_utc_days": source_days,
+                "source_record_sha256": digest,
+            }
+        )
+    return normalized
+
+
+def _utc_days(value: Any, name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ProcessMemoryValidationError(f"{name} must be a list of ISO UTC dates")
+    output: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ProcessMemoryValidationError(f"{name} must contain ISO UTC dates")
+        try:
+            parsed = date.fromisoformat(item)
+        except ValueError as exc:
+            raise ProcessMemoryValidationError(f"{name} must contain ISO UTC dates") from exc
+        if parsed.isoformat() != item:
+            raise ProcessMemoryValidationError(f"{name} must contain canonical YYYY-MM-DD dates")
+        output.append(item)
+    if len(set(output)) != len(output):
+        raise ProcessMemoryValidationError(f"{name} must not contain duplicate UTC dates")
+    return sorted(output)
 
 
 def load_process_records(path: str | Path, family: str | None = None) -> list[dict[str, Any]]:
@@ -215,33 +277,316 @@ def combine_process_records(
 
 
 def append_process_record(path: str | Path, payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate and append one record without rewriting prior history."""
+    """Validate and durably append one record under the shared writer lock."""
     record = validate_process_record(payload)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    existing = {item["record_id"] for item in load_process_records(target)}
-    if record["record_id"] in existing:
-        raise ProcessMemoryValidationError(f"record_id already exists: {record['record_id']}")
-
-    needs_separator = False
-    if target.exists() and target.stat().st_size > 0:
-        with target.open("rb") as existing_handle:
-            existing_handle.seek(-1, 2)
-            needs_separator = existing_handle.read(1) not in {b"\n", b"\r"}
-
     encoded = json.dumps(
         record,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
         allow_nan=False,
-    )
-    with target.open("a", encoding="utf-8", newline="\n") as handle:
-        if needs_separator:
-            handle.write("\n")
-        handle.write(encoded + "\n")
-        handle.flush()
+    ).encode("utf-8")
+    lock_path = target.with_name(f".{target.name}.lock")
+    try:
+        with SingleWriterFileLock(lock_path):
+            existing_records = load_process_records(target)
+            existing_ids = {item["record_id"] for item in existing_records}
+            if record["record_id"] in existing_ids:
+                raise ProcessMemoryValidationError(
+                    f"record_id already exists: {record['record_id']}"
+                )
+            source_id = record.get("source_record_id")
+            if source_id is not None and any(
+                item.get("source_record_id") == source_id for item in existing_records
+            ):
+                raise ProcessMemoryValidationError(
+                    f"source record already has a runtime memory binding: {source_id}"
+                )
+            separator = b""
+            if target.exists() and target.stat().st_size > 0:
+                with target.open("rb") as existing_handle:
+                    existing_handle.seek(-1, os.SEEK_END)
+                    if existing_handle.read(1) not in {b"\n", b"\r"}:
+                        separator = b"\n"
+            descriptor = os.open(target, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o666)
+            try:
+                pending = memoryview(separator + encoded + b"\n")
+                while pending:
+                    written = os.write(descriptor, pending)
+                    if written <= 0:
+                        raise OSError("short write while appending process memory")
+                    pending = pending[written:]
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    except WriterBusy as exc:
+        raise ProcessMemoryValidationError("process-memory writer lock is already held") from exc
     return record
+
+
+def source_record_sha256(source_record: Mapping[str, Any]) -> str:
+    """Hash the canonical, validated ledger representation used for a lesson."""
+    normalized = validate_record(source_record)
+    canonical = json.dumps(
+        normalized,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _learning_eligibility(source_record: Mapping[str, Any], outcome: str) -> tuple[bool, str]:
+    stage = source_record["stage"]
+    verdict = (source_record.get("verdict") or "").strip().upper()
+    experiment_ids = source_record["experiment_ids"]
+    progress = source_record["economic_progress"]
+    days = progress.get("independent_utc_days", [])
+    if not isinstance(days, list):
+        return False, "INVALID_INDEPENDENT_UTC_DAYS"
+    try:
+        normalized_days = _utc_days(days, "economic_progress.independent_utc_days")
+    except ProcessMemoryValidationError:
+        return False, "INVALID_INDEPENDENT_UTC_DAYS"
+
+    if source_record["family"] != "copy_vault":
+        return False, "DISABLED_FAMILY"
+    if outcome == "BLOCKED":
+        if stage != "BLOCKED":
+            return False, "BLOCKED_REQUIRES_BLOCKED_STAGE"
+        if verdict not in {
+            "MORE_DATA",
+            "UNMEASURABLE",
+            "NO_GO_MORE_DATA",
+            "NO_GO_UNMEASURABLE",
+        }:
+            return False, "BLOCKED_REQUIRES_MORE_DATA_OR_UNMEASURABLE_VERDICT"
+        if experiment_ids:
+            return False, "BLOCKED_SOURCE_HAS_EXPERIMENT_IDS"
+        if normalized_days:
+            return False, "BLOCKED_SOURCE_HAS_INDEPENDENT_UTC_DAYS"
+        return True, "ELIGIBLE_BLOCKED"
+    if outcome == "FAILURE":
+        if stage != "REJECTED":
+            return False, "FAILURE_REQUIRES_REJECTED_STAGE"
+        if not verdict:
+            return False, "FAILURE_REQUIRES_REJECTION_VERDICT"
+        unresolved_verdict = any(
+            marker in verdict
+            for marker in (
+                "INSUFFICIENT",
+                "MORE_DATA",
+                "UNMEASURABLE",
+                "LOW_SAMPLE",
+                "PENDING",
+                "NO_GO",
+                "PROMISING",
+                "PROVEN",
+                "TRAIN_ELIGIBLE",
+            )
+        )
+        if unresolved_verdict:
+            return False, "FAILURE_VERDICT_IS_PROVISIONAL_OR_INSUFFICIENT"
+        if not experiment_ids:
+            return False, "FAILURE_REQUIRES_EXPERIMENT_IDS"
+        if not normalized_days:
+            return False, "FAILURE_REQUIRES_INDEPENDENT_UTC_DAYS"
+        return True, "ELIGIBLE_FAILURE"
+    if outcome == "SUCCESS":
+        if stage not in {"EXPLOIT", "FREEZE"}:
+            return False, "SUCCESS_REQUIRES_EXPLOIT_OR_FREEZE_STAGE"
+        if verdict not in {"PROMISING", "PROVEN"}:
+            return False, "SUCCESS_REQUIRES_PROMISING_OR_PROVEN_VERDICT"
+        if not experiment_ids:
+            return False, "SUCCESS_REQUIRES_EXPERIMENT_IDS"
+        if not normalized_days:
+            return False, "SUCCESS_REQUIRES_INDEPENDENT_UTC_DAYS"
+        return True, "ELIGIBLE_SUCCESS"
+    return False, "UNSUPPORTED_LEARNING_OUTCOME"
+
+
+def bind_process_memory_to_source(
+    source_record: Mapping[str, Any], payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Build a runtime lesson bound exactly to eligible ledger evidence."""
+    source = validate_record(source_record)
+    if not isinstance(payload, Mapping):
+        raise ProcessMemoryValidationError("learning payload must be a JSON object")
+    process_payload = payload.get("process_memory")
+    if not isinstance(process_payload, Mapping):
+        raise ProcessMemoryValidationError("process_memory must be a JSON object")
+    outcome = process_payload.get("outcome")
+    if outcome not in {"SUCCESS", "FAILURE", "BLOCKED"}:
+        raise ProcessMemoryValidationError("learning outcome must be SUCCESS, FAILURE, or BLOCKED")
+    eligible, reason = _learning_eligibility(source, outcome)
+    if not eligible:
+        raise ProcessMemoryValidationError(f"source record is not eligible: {reason}")
+    source_id = _text(payload.get("source_record_id"), "source_record_id", max_len=160)
+    if source_id != source["record_id"]:
+        raise ProcessMemoryValidationError("source_record_id does not match the selected ledger record")
+
+    source_experiment_ids = _strings(payload.get("source_experiment_ids"), "source_experiment_ids")
+    if source_experiment_ids != source["experiment_ids"]:
+        raise ProcessMemoryValidationError("source_experiment_ids must exactly match the ledger record")
+    ledger_days = _utc_days(
+        source["economic_progress"].get("independent_utc_days", []),
+        "economic_progress.independent_utc_days",
+    )
+    supplied_days = _utc_days(
+        payload.get("source_independent_utc_days"), "source_independent_utc_days"
+    )
+    if supplied_days != ledger_days:
+        raise ProcessMemoryValidationError("source_independent_utc_days must exactly match the ledger record")
+
+    evidence_count = len(ledger_days)
+    supplied_count = process_payload.get("evidence_count", evidence_count)
+    if supplied_count != evidence_count or isinstance(supplied_count, bool):
+        raise ProcessMemoryValidationError("evidence_count must equal distinct bound UTC days")
+    candidate = dict(process_payload)
+    candidate.update(
+        {
+            "family": "copy_vault",
+            "provenance": "runtime",
+            "certifying": False,
+            "evidence_count": evidence_count,
+            "source_record_id": source["record_id"],
+            "source_experiment_ids": source_experiment_ids,
+            "source_independent_utc_days": supplied_days,
+            "source_record_sha256": source_record_sha256(source),
+        }
+    )
+    return validate_process_record(candidate)
+
+
+def process_memory_followup(
+    ledger_records: Iterable[Mapping[str, Any]],
+    runtime_memory_records: Iterable[Mapping[str, Any]],
+    *,
+    family: str = "copy_vault",
+    example_limit: int = 5,
+) -> dict[str, Any]:
+    """Report eligible ledger lessons not yet bound to runtime memory; never writes."""
+    if family not in FAMILIES:
+        raise ProcessMemoryValidationError(f"family must be one of {sorted(FAMILIES)}")
+    if (
+        not isinstance(example_limit, int)
+        or isinstance(example_limit, bool)
+        or not 0 <= example_limit <= 20
+    ):
+        raise ProcessMemoryValidationError("example_limit must be an integer between 0 and 20")
+    sources: dict[str, dict[str, Any]] = {}
+    all_family_source_ids: set[str] = set()
+    for raw in ledger_records:
+        source = validate_record(raw)
+        if source["family"] == family:
+            all_family_source_ids.add(source["record_id"])
+            if source["stage"] in _TERMINAL_LEDGER_STAGES:
+                sources[source["record_id"]] = source
+    memory = [validate_process_record(item) for item in runtime_memory_records]
+    links: dict[str, list[dict[str, Any]]] = {}
+    orphaned = 0
+    nonterminal_bindings: list[str] = []
+    for item in memory:
+        source_id = item.get("source_record_id")
+        if source_id is None:
+            continue
+        links.setdefault(source_id, []).append(item)
+        if source_id not in all_family_source_ids:
+            orphaned += 1
+        elif source_id not in sources:
+            nonterminal_bindings.append(source_id)
+
+    counts = {
+        "eligible_unbound": 0,
+        "eligible_bound": 0,
+        "stale_bindings": len(nonterminal_bindings) + orphaned,
+        "ineligible_terminal": 0,
+    }
+    examples: list[dict[str, str]] = []
+    for source_id in sorted(set(nonterminal_bindings)):
+        examples.append(
+            {
+                "source_record_id": source_id,
+                "stage": "NONTERMINAL",
+                "verdict": "UNKNOWN",
+                "status": "STALE",
+                "reason": "SOURCE_NO_LONGER_TERMINAL",
+            }
+        )
+    for source_id, source in sources.items():
+        attached = links.get(source_id, [])
+        possible_outcomes = ("SUCCESS", "FAILURE", "BLOCKED")
+        eligible_outcome = next(
+            (outcome for outcome in possible_outcomes if _learning_eligibility(source, outcome)[0]),
+            None,
+        )
+        if eligible_outcome is None:
+            counts["ineligible_terminal"] += 1
+            fallback_outcome = {
+                "BLOCKED": "BLOCKED",
+                "REJECTED": "FAILURE",
+            }.get(source["stage"], "SUCCESS")
+            reason = _learning_eligibility(source, fallback_outcome)[1]
+            state = "INELIGIBLE"
+        elif not attached:
+            counts["eligible_unbound"] += 1
+            reason = "AWAITING_EXPLICIT_LEARNING"
+            state = "UNBOUND"
+        elif len(attached) != 1:
+            counts["stale_bindings"] += 1
+            reason = "DUPLICATE_SOURCE_BINDINGS"
+            state = "STALE"
+        else:
+            item = attached[0]
+            expected_days = _utc_days(
+                source["economic_progress"].get("independent_utc_days", []),
+                "economic_progress.independent_utc_days",
+            )
+            exact = (
+                item["outcome"] == eligible_outcome
+                and item.get("source_record_sha256") == source_record_sha256(source)
+                and item.get("source_experiment_ids") == source["experiment_ids"]
+                and item.get("source_independent_utc_days") == expected_days
+            )
+            if exact:
+                counts["eligible_bound"] += 1
+                state = "BOUND"
+                reason = "CURRENT_SOURCE_BINDING"
+            else:
+                counts["stale_bindings"] += 1
+                state = "STALE"
+                reason = "SOURCE_OR_EVIDENCE_BINDING_MISMATCH"
+        examples.append(
+            {
+                "source_record_id": source_id,
+                "stage": source["stage"],
+                "verdict": source.get("verdict") or "UNKNOWN",
+                "status": state,
+                "reason": reason,
+            }
+        )
+    priority = {"STALE": 0, "UNBOUND": 1, "INELIGIBLE": 2}
+    examples.sort(key=lambda item: (priority.get(item["status"], 3), item["source_record_id"]))
+    next_action = (
+        "REVIEW_STALE_BINDINGS"
+        if counts["stale_bindings"]
+        else "REVIEW_ELIGIBLE_LESSONS"
+        if counts["eligible_unbound"]
+        else "NO_LEARNABLE_EVIDENCE"
+    )
+    return {
+        "schema_version": 1,
+        "family": family,
+        "terminal_records": len(sources),
+        **counts,
+        "orphaned_bindings": orphaned,
+        "examples": examples[:example_limit],
+        "next_action": next_action,
+        "auto_write": False,
+    }
 
 
 def _normalized_candidate(candidate: Mapping[str, Any]) -> tuple[str, str, set[str], set[str]]:
@@ -380,7 +725,7 @@ def candidate_memory_effect(
     failures = [
         item
         for item in matching
-        if item["outcome"] in {"FAILURE", "BLOCKED"}
+        if item["outcome"] == "FAILURE"
         and item["confidence"] >= _HIGH_CONFIDENCE
         and item["evidence_count"] >= _HIGH_EVIDENCE
     ]
@@ -428,7 +773,7 @@ def process_memory_summary(
     high_failure_records = [
         item
         for item in normalized
-        if item["outcome"] in {"FAILURE", "BLOCKED"}
+        if item["outcome"] == "FAILURE"
         and item["confidence"] >= _HIGH_CONFIDENCE
         and item["evidence_count"] >= _HIGH_EVIDENCE
     ]
@@ -452,7 +797,8 @@ def process_memory_summary(
             "confidence": item["confidence"],
         }
         for item in normalized
-        if item["outcome"] == "SUCCESS" or item["confidence"] >= _HIGH_CONFIDENCE
+        if item["outcome"] == "SUCCESS"
+        or (item["outcome"] == "FAILURE" and item["confidence"] >= _HIGH_CONFIDENCE)
     ][-5:]
     return {
         "schema_version": SCHEMA_VERSION,
@@ -506,10 +852,13 @@ __all__ = [
     "ProcessMemoryValidationError",
     "SCHEMA_VERSION",
     "append_process_record",
+    "bind_process_memory_to_source",
     "candidate_memory_effect",
     "combine_process_records",
     "load_process_records",
+    "process_memory_followup",
     "process_memory_summary",
     "pivot_on_headroom_stagnation",
+    "source_record_sha256",
     "validate_process_record",
 ]

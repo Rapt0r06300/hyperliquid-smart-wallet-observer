@@ -238,6 +238,10 @@ def inscrire(root: Path, source: str, rel: str, sha: str, octets: int, meta: dic
     """Inscrit un fichier déjà écrit (atomiquement) au manifeste de sa source ; REJETÉ dès qu'un motif est donné."""
     man = manifeste(root, source)
     motifs = list(meta.get("motifs") or [])
+    preuve = (man["fichiers"].get(rel) or {}).get("a_la_demande")
+    if preuve and preuve.get("sha256") != sha:      # 14/12 : un fichier revenu doit être celui qui était parti
+        motifs.append(f"différent du fichier retiré le {preuve.get('retire_le')} (preuve {str(preuve.get('sha256'))[:12]}, "
+                      f"reçu {sha[:12]}) : rien de modifié ne se fait passer pour l'original")
     m = {**meta, "jeu": rel.split("/")[0], "sha256": sha, "octets": octets, "motifs": motifs,
          "statut": REJETE if motifs else VALIDE,
          "recupere_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
@@ -263,6 +267,9 @@ def deja_la(root: Path, source: str, jeu: str, nom: str) -> bool:
     """Vrai si le fichier est au manifeste, VALIDÉ, et toujours intact sur le disque (taille et empreinte)."""
     m = manifeste(root, source)["fichiers"].get(f"{jeu}/{nom}")
     f = Path(root) / DOSSIER / source / jeu / nom
+    if m and m.get("statut") == VALIDE and m.get("a_la_demande") and not f.exists():
+        import donnees_a_la_demande as AD          # 14/12 : rangé hors du disque, il ne revient que si le labo le demande
+        return not AD.voulu(root, m)
     return bool(m and m.get("statut") == VALIDE and f.is_file() and f.stat().st_size == m.get("octets")
                 and sha256_fichier(f) == m.get("sha256"))
 
@@ -534,6 +541,9 @@ def _job_hugging_face(root: Path, client: httpx.Client, source: str, depot: str,
                 if oid is None or ancien.get("sha256") == oid:
                     c["DEJA_LA"] += 1
                     continue
+                if ancien.get("a_la_demande") and not (Path(root) / DOSSIER / source / jeu / nom).exists():
+                    c["REPUBLIE_PENDANT_L_ABSENCE"] += 1     # la preuve reste : s'il est demandé, il sera rejeté et dit
+                    continue
                 _ranger_version(root, source, jeu, nom, ancien)   # republié (mois en cours) : rien n'est perdu
                 c["REPUBLIE"] += 1
             taille = int((e.get("lfs") or {}).get("size") or e.get("size") or 0)
@@ -607,14 +617,27 @@ def _prendre_verrou(verrou: Path) -> dict[str, Any] | None:
     return None
 
 
+JOBS_CONNUS = ("stats", "contexte", "binance", "chainticks", "hydromancer", "sqd", "bougies", "cryptohftdata", "fills",
+               "fills_entiers", "probioticfarmer", "trades", "positions_api", "positions", "gionuibk")
+#: 14/12/2026 : durée d'un passage des bougies de 5 minutes (incrémental : quelques minutes suffisent toutes les 6 h)
+BUDGET_BOUGIES_S = 1_200
+
+
+def commande_des_bougies(root: Path) -> list[str]:
+    """Le passage des bougies de 5 minutes : le MÊME outil que celles du coffre (``backfill_candles_vaults``, source
+    REST_BACKFILL_5M), qui allonge son ruban ``runtime/history/candles_5m.jsonl``. Le coffre est figé depuis le 14/12 :
+    les juges « gros ordres 8 h » lisent ce ruban après sa fin. Lecture publique (``candleSnapshot``), aucune clé."""
+    return [sys.executable, "-X", "utf8", str(RACINE / "tools" / "backfill_candles_vaults.py"), "--root", str(root),
+            "--intervalles", "5m", "--sans-funding", "--budget-s", str(BUDGET_BOUGIES_S)]
+
+
 def main(argv: list[str] | None = None) -> int:
     for flux in (sys.stdout, sys.stderr):
         try:  # noqa: SIM105
             flux.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-    jobs_connus = ("stats", "contexte", "binance", "chainticks", "hydromancer", "sqd", "cryptohftdata", "fills",
-                   "fills_entiers", "probioticfarmer", "positions_api", "positions", "gionuibk")
+    jobs_connus = JOBS_CONNUS
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--racine", default=str(RACINE))
     p.add_argument("--jobs", nargs="+", default=list(jobs_connus), choices=jobs_connus)
@@ -622,10 +645,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-go-fills", type=float, default=60.0, help="plafond des fills Hydromancer lus par lancement")
     p.add_argument("--max-go-entiers", type=float, default=30.0,
                    help="plafond des jeux gardés entiers (fills Hydromancer, photos ProbioticFarmer), par jeu de jobs")
+    p.add_argument("--types-chd", nargs="+", default=None, choices=("orderbook", "trades", "mark_price", "open_interest"),
+                   help="types CryptoHFTData demandés (défaut : tous) ; le labo autonome ne prend que mark_price")
     p.add_argument("--max-heures-chd", type=float, default=3.0,
                    help="durée maximale du téléchargement CryptoHFTData sans clé par lancement (60 fichiers par minute)")
     p.add_argument("--max-heures-gionuibk", type=float, default=3.0,
                    help="durée maximale des carnets officiels du 28/07 au 28/09/2025 (gionuibk) par lancement")
+    p.add_argument("--max-go-trades", type=float, default=30.0,
+                   help="plafond des fills de tous les comptes lus pour en déduire les trades du marché, par lancement")
     a = p.parse_args(argv)
     root = Path(a.racine)
     # 13/12 : CryptoHFTData sans clé (60 fichiers par minute, des jours de téléchargement) et les carnets gionuibk
@@ -713,10 +740,15 @@ def _main(root: Path, a: argparse.Namespace) -> int:
                 import sqd_fills as SQ
                 return SQ.executer(root, client, depuis=SQ.DEBUT)
             etape("sqd", "SQD Portal : fills complets des comptes du labo, chaque jour entier depuis le 18/11/2026", sqd)
+        if "bougies" in a.jobs:         # 14/12/2026 : bougies de 5 minutes (juges en avant), coffre figé
+            def bougies() -> dict[str, Any]:
+                import subprocess
+                return {"code": subprocess.run(commande_des_bougies(root), check=False).returncode}
+            etape("bougies", "Bougies de 5 minutes (API publique d'Hyperliquid, même outil que le coffre)", bougies)
         if "cryptohftdata" in a.jobs:   # 13/12/2026 : carnets, trades et contexte des jours sans collecte
             def chd() -> dict[str, Any]:
                 import cryptohftdata_recents as CR
-                return CR.executer(root, budget_s=a.max_heures_chd * 3600)
+                return CR.executer(root, budget_s=a.max_heures_chd * 3600, types=a.types_chd)
             etape("cryptohftdata", "CryptoHFTData sans clé : carnets, trades, prix de marque et intérêt ouvert des jours "
                   "qui manquent au labo (les plus récents d'abord)", chd)
         if "probioticfarmer" in a.jobs:
@@ -730,6 +762,12 @@ def _main(root: Path, a: argparse.Namespace) -> int:
                 return {"fills_avant_hydromancer": fills, "entiers": {k: dict(v) for k, v in entiers.items()}}
             etape("probioticfarmer", "ProbioticFarmer : fills d'avant Hydromancer, positions et comptes de CHAQUE jour",
                   probiotic)
+        if "trades" in a.jobs:          # 14/12/2026 : trades du marché des jours troués, dérivés exactement des fills
+            def trades() -> dict[str, Any]:
+                import trades_depuis_fills as TF
+                return TF.executer(root, client, budget_octets=a.max_go_trades * 1e9)
+            etape("trades", "Trades de tout le marché des jours troués : un par paire de fills (ProbioticFarmer), "
+                  "jour rejeté si la règle ne tient pas", trades)
         if "positions_api" in a.jobs:   # 13/12/2026 : sans collecte, la photo du jour = l'ancre de fin des positions
             def photo_api() -> dict[str, Any]:
                 import photo_positions_api as PA

@@ -333,31 +333,47 @@ class _ToutContient:
 TOUS_LES_COINS = _ToutContient()
 
 
+#: 14/12/2026 : le ruban que ``backfill_candles_vaults`` (source REST_BACKFILL_5M) allonge à chaque passage, et que le
+#: Certificateur faisait entrer au coffre. Le coffre est figé depuis (place disque) : ce même ruban sert APRÈS sa fin.
+RUBAN_DES_BOUGIES_5M = Path("runtime") / "history" / "candles_5m.jsonl"
+
+
 def _lire_les_bougies(racine: Path, coins: Any, debut_ms: int, fin_ms: int, dire, *,
                       garder_instant: Any = None) -> dict[str, Bougies]:
+    """Les bougies de 5 minutes du coffre ; après sa dernière bougie (14/12/2026, coffre figé), celles du ruban écrit par
+    le même outil. Sur les jours du coffre, le ruban n'est jamais lu : le coffre fait foi."""
     index = json.loads((racine / "runtime" / "coffre_certifie" / "LOCAL_INDEX.json").read_text(encoding="utf-8"))
-    shards = sorted((s for s in index.get("shards", [])
-                     if s.get("famille") == "candle" and "candles_5m" in s["shard"] and "externe" not in s["shard"]
-                     and s["ts_max_ms"] >= debut_ms and s["ts_min_ms"] <= fin_ms), key=lambda s: s["shard"])
+    du_5m = [s for s in index.get("shards", [])
+             if s.get("famille") == "candle" and "candles_5m" in s["shard"] and "externe" not in s["shard"]]
+    fin_du_coffre = max((int(s["ts_max_ms"]) for s in du_5m), default=-1)
+    shards = sorted((s for s in du_5m if s["ts_max_ms"] >= debut_ms and s["ts_min_ms"] <= fin_ms), key=lambda s: s["shard"])
     par_coin: dict[str, Bougies] = {}
-    lues = 0
-    for shard in shards:
-        with ouvrir_lecture(racine / shard["shard"], "rt", encoding="utf-8") as flux:
+
+    def lire(chemin: Path, apres_ms: int) -> int:
+        lues = 0
+        with ouvrir_lecture(chemin, "rt", encoding="utf-8") as flux:
             for texte in flux:
                 if not texte.strip():
                     continue
                 ligne = json.loads(texte)
                 coin, instant = ligne.get("coin"), ligne.get("t_ms", ligne.get("open_ts_ms"))
                 if (ligne.get("interval") != "5m" or type(coin) is not str or coin not in coins or type(instant) is not int
-                        or not debut_ms <= instant <= fin_ms or (garder_instant is not None and not garder_instant(instant))):
+                        or not debut_ms <= instant <= fin_ms or instant <= apres_ms
+                        or (garder_instant is not None and not garder_instant(instant))):
                     continue
                 recu = ligne.get("recv_ms")
                 par_coin.setdefault(coin, Bougies()).ajouter(instant, ligne.get("o", ligne.get("open")),
                                                              recu_ms=recu if type(recu) is int else 0)
                 lues += 1
+        return lues
+
+    lues = sum(lire(racine / shard["shard"], -1) for shard in shards)
+    ruban = racine / RUBAN_DES_BOUGIES_5M
+    du_ruban = lire(ruban, fin_du_coffre) if fin_ms > fin_du_coffre and ruban.is_file() else 0
     for bougies in par_coin.values():
         bougies.trier()
-    dire(f"bougies de 5 minutes : {len(shards)} shards du coffre, {lues:,} lignes lues, "
+    dire(f"bougies de 5 minutes : {len(shards)} shards du coffre, {lues:,} lignes lues"
+         + (f", puis {du_ruban:,} du ruban apres la fin du coffre" if du_ruban else "") + ", "
          f"{sum(len(b.instants) for b in par_coin.values()):,} bougies distinctes sur {len(par_coin)} coins")
     return par_coin
 

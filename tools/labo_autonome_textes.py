@@ -99,7 +99,9 @@ def _en_ce_moment(etat: Mapping[str, Any], action: Mapping[str, Any]) -> str:
     if action["action"] == "JUGER_EN_AVANT":
         return "Je passe les juges des tests en avant (une fois par jour ; ils répondent « trop tôt » tant que leurs jours manquent)."
     if action["action"] == "PREPARER_CORPUS":
-        return ("Je prépare un corpus neuf à partir du coffre (plusieurs heures, tranche par tranche ; ce qui est fait est "
+        origine = ("des jours téléchargés (fills complets ; réception et carnets lus au site, sans clé, au fur et à mesure)"
+                   if action.get("source") == "TELECHARGEMENTS" else "du coffre")
+        return (f"Je prépare un corpus neuf à partir {origine} (plusieurs heures, tranche par tranche ; ce qui est fait est "
                 "gardé si la fenêtre se ferme).")
     if action["action"] == "BANC_DES_HYPOTHESES":
         return ("Je cherche ailleurs : passage du banc des hypothèses (l'IA choisit les stratégies à mesurer ; chaque résultat "
@@ -120,7 +122,9 @@ def _ce_qui_depend_de_florent(contexte: Mapping[str, Any]) -> list[str]:
 
     lignes: list[str] = []
     coffre = contexte.get("coffre_jusqu_au")
-    if coffre and (retard(coffre) or 0) >= 2:
+    # 14/12/2026 : en mode téléchargements, le coffre est une archive figée ; les tests en avant lisent les jours
+    # téléchargés (voir labo_autonome.ESPACE_DES_JUGES_8H_TELECHARGEMENTS) : rien à demander à Florent.
+    if coffre and (retard(coffre) or 0) >= 2 and contexte.get("source_du_corpus") != "TELECHARGEMENTS":
         lignes.append(f"  - Le coffre s'arrête au {court(coffre)} ({retard(coffre)} jours) : les tests en avant se jugent sur le coffre, et "
                       "seul le certificateur y fait entrer des jours.")
     return lignes
@@ -313,7 +317,12 @@ def bilan_en_clair(etat: Mapping[str, Any], action: Mapping[str, Any], *, heure:
     fait = contexte.get("coffre_pct")
     avancement = f" (remplissage fait à {_fr(float(fait))} %)" if remplissage and isinstance(fait, (int, float)) else ""
     stable, scelle_a = contexte.get("coffre_utile_stable"), contexte.get("coffre_utile_scelle_a")
-    if remplissage or neufs:
+    if contexte.get("source_du_corpus") == "TELECHARGEMENTS" and neufs is not None:
+        # 14/12/2026 : le coffre est figé ; les jours neufs viennent des téléchargements du labo lui-même.
+        lignes += ["", "LES JOURS TÉLÉCHARGÉS (le labo les télécharge lui-même, au plus toutes les 6 heures)",
+                   f"  Ils portent {_fr(neufs)} jour(s) de plus que le corpus ; à partir de {JOURS_NEUFS_MIN:.0f}, "
+                   "je prépare un corpus neuf."]
+    elif remplissage or neufs:
         lignes += ["", "LE COFFRE"]
         if remplissage and stable:
             depuis = (f" depuis le {time.strftime('%d/%m à %H:%M', time.localtime(float(scelle_a)))}"

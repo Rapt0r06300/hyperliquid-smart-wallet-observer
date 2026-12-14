@@ -11,6 +11,7 @@ from hl_observer.research.hypothesis_ledger import FAMILIES, compact_status, loa
 from hl_observer.research.process_memory import (
     combine_process_records,
     load_process_records,
+    process_memory_followup,
     process_memory_summary,
 )
 from hl_observer.strategies.active_scope import (
@@ -483,6 +484,11 @@ def build_research_context(
     historical_memory = load_process_records(historical_target) if historical_target.exists() else []
     combined_memory = combine_process_records(historical_memory, runtime_memory)
     memory = process_memory_summary(combined_memory, family=selected_family)
+    memory_followup = process_memory_followup(
+        ledger_records,
+        runtime_memory,
+        family="copy_vault",
+    )
 
     all_status = compact_status(ledger_records)
     parameter_only = all_status["change_class_counts"].get("PARAMETER_ONLY", 0)
@@ -496,6 +502,13 @@ def build_research_context(
         ledger_path=ledger_target,
         process_memory_path=process_target,
     )
+    next_actions = _next_actions(selected_status)
+    memory_action = {
+        "REVIEW_STALE_BINDINGS": "inspect_stale_process_memory_bindings",
+        "REVIEW_ELIGIBLE_LESSONS": "review_and_bind_eligible_process_memory_lessons",
+        "NO_LEARNABLE_EVIDENCE": "review_process_memory_followup",
+    }[memory_followup["next_action"]]
+    next_actions.insert(0, memory_action)
 
     return {
         "schema_version": 1,
@@ -511,6 +524,7 @@ def build_research_context(
         },
         "ledger": selected_status,
         "process_memory": memory,
+        "process_memory_followup": memory_followup,
         "trial_accounting": {
             "ledger_trials": all_status["trial_count"],
             "unique_hypotheses": all_status["unique_hypotheses"],
@@ -524,7 +538,7 @@ def build_research_context(
             "runtime_records": len(runtime_memory),
         },
         "data_surface_hints": _data_surface_hints(root),
-        "next_actions": _next_actions(selected_status),
+        "next_actions": next_actions,
     }
 
 

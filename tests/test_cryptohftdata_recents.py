@@ -51,10 +51,12 @@ def test_plan_jours_recents_d_abord_seulement_les_trous_et_tout_apres_l_arret_de
                 "contexte_actif": {"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"}}
     plan = CR.plan(root, debut="2026-12-09", maintenant=dt.datetime(2026, 12, 14, 3, 0, tzinfo=dt.timezone.utc),
                    couverts=couverts, types=CATALOGUE)
-    # le 13/12 (collecte arrêtée en cours de journée) est TOUJOURS demandé ; ensuite les seuls trous, récents d'abord
+    # le 13/12 (collecte arrêtée en cours de journée) est TOUJOURS demandé ; ensuite les seuls trous, récents d'abord.
+    # 14/12 : et les prix de marque depuis le 3/12 (juges du portage, voir JUGES_EXTERNES), même couverts par le coffre.
     assert plan == [("2026-12-13", "orderbook"), ("2026-12-13", "trades"), ("2026-12-13", "mark_price"),
-                    ("2026-12-13", "open_interest"), ("2026-12-10", "orderbook"), ("2026-12-09", "orderbook"),
-                    ("2026-12-09", "trades")]
+                    ("2026-12-13", "open_interest"), ("2026-12-12", "mark_price"), ("2026-12-11", "mark_price"),
+                    ("2026-12-10", "orderbook"), ("2026-12-10", "mark_price"), ("2026-12-09", "orderbook"),
+                    ("2026-12-09", "trades"), ("2026-12-09", "mark_price")]
 
 
 def test_un_jour_n_est_demande_que_publie_en_entier(tmp_path):
@@ -239,3 +241,114 @@ def test_admission_compte_les_jours_deja_compactes_au_coffre_a_part(tmp_path):
                 debut="2026-12-12", maintenant=MIDI)
     c, _ = CE.admettre_source(root, CR.SOURCE, TD.DOSSIER / CR.SOURCE)
     assert c["DEJA_AU_COFFRE"] == 1 and c["REJETE_A_LA_SOURCE"] == 0 and c["REFUSE"] == 0
+
+
+# --------------------------------------------------------------------------- 13/12 23:20 : arrêt en pleine compaction
+# Mesuré sur le vrai 10/12 (3 141 Mo) : le fil de compaction a relu le Parquet identique et retiré le ZIP ; l'inscription
+# (index du coffre, manifeste du transit) n'arrive qu'au tour suivant de la boucle, après le jour suivant (~75 min). Un
+# arrêt dans cet intervalle laissait un jour vérifié INVISIBLE au labo (pas de ligne d'index) et jamais redemandé.
+
+def _jour_valide_non_compacte(root: Path) -> str:
+    CR.executer(root, lire=_vrai_horaire, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                debut="2026-12-12", maintenant=MIDI, compacter=False)
+    return "hyperliquid_futures/orderbook/2026-12-12.zip"
+
+
+def _lignes_index(root: Path) -> list[dict]:
+    p = root / COMP.CERTIFIE / COMP.INDEX
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.is_file() else []
+
+
+def _jamais(*_a, **_k):
+    raise AssertionError("rien à recompacter ni à redemander")
+
+
+def test_arret_entre_la_compaction_relue_identique_et_l_inscription_repris_au_relancement(tmp_path, monkeypatch):
+    root = _racine(tmp_path)
+    rel = _jour_valide_non_compacte(root)
+    zip_ = root / TD.DOSSIER / CR.SOURCE / rel
+    sha_zip = TD.sha256_fichier(zip_)
+    COMP.compacter_zip(zip_, root, etiquette=f"{CR.SOURCE}/{rel}")       # relu identique, ZIP retiré...
+    assert not zip_.exists() and _lignes_index(root) == []               # ... puis arrêt avant l'inscription
+    monkeypatch.setattr(COMP, "compacter_zip", _jamais)
+    r = CR.executer(root, lire=_jamais, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-12", maintenant=MIDI)
+    assert r["reprises"] == 1 and r["reprises_refusees"] == 0
+    cible = COMP.chemin_compacte(root, "hyperliquid_futures", "orderbook", "2026-12-12")
+    m = TD.manifeste(root, CR.SOURCE)["fichiers"][rel]
+    assert m["statut"] == CR.COMPACTE_AU_COFFRE and m["sha256"] == sha_zip
+    assert m["parquet_sha256"] == TD.sha256_fichier(cible)
+    lignes = [x for x in _lignes_index(root) if x.get("jour") == "2026-12-12"]
+    assert len(lignes) == 1 and lignes[0]["verdict"] == "COMPACTE" and lignes[0]["zip_sha256"] == sha_zip
+    assert lignes[0]["verifie"] is True and lignes[0]["reprise"]
+    assert lignes[0]["lignes"] == pq.ParquetFile(cible).metadata.num_rows == 3 * 24
+    certif = (root / COMP.BRUT / "CERTIFICATION_EXTERNE.ndjson").read_text(encoding="utf-8")
+    assert sha_zip in certif                                             # la certification EXTERNE aussi
+    assert COMP.charger(root, "hyperliquid_futures", "orderbook").num_rows == 3 * 24
+
+
+def test_arret_apres_l_inscription_ni_doublon_d_index_ni_zip_oublie(tmp_path, monkeypatch):
+    root = _racine(tmp_path)
+    rel = _jour_valide_non_compacte(root)
+    zip_ = root / TD.DOSSIER / CR.SOURCE / rel
+    COMP.consigner(root, COMP.compacter_zip(zip_, root, etiquette=f"{CR.SOURCE}/{rel}", retirer_brut=False))
+    assert zip_.is_file() and len(_lignes_index(root)) == 1              # inscrit, puis arrêt avant le manifeste
+    monkeypatch.setattr(COMP, "compacter_zip", _jamais)
+    r = CR.executer(root, lire=_jamais, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-12", maintenant=MIDI)
+    assert r["reprises"] == 1
+    assert len(_lignes_index(root)) == 1
+    assert TD.manifeste(root, CR.SOURCE)["fichiers"][rel]["statut"] == CR.COMPACTE_AU_COFFRE
+    assert not zip_.exists()                                             # même empreinte que le manifeste du Parquet
+
+
+def test_le_zip_n_est_retire_qu_apres_l_inscription(tmp_path, monkeypatch):
+    root = _racine(tmp_path)
+    rel = "hyperliquid_futures/orderbook/2026-12-12.zip"
+    present_a_l_inscription: list[bool] = []
+    vrai = COMP.consigner
+
+    def consigner(racine, r):
+        present_a_l_inscription.append((root / TD.DOSSIER / CR.SOURCE / rel).is_file())
+        return vrai(racine, r)
+
+    monkeypatch.setattr(COMP, "consigner", consigner)
+    r = CR.executer(root, lire=_vrai_horaire, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-12", maintenant=MIDI)
+    assert r["compactes"] == 1 and present_a_l_inscription == [True]
+    assert not (root / TD.DOSSIER / CR.SOURCE / rel).exists()
+
+
+def test_parquet_abime_jamais_inscrit_par_la_reprise_il_est_refait_depuis_le_zip(tmp_path):
+    root = _racine(tmp_path)
+    rel = _jour_valide_non_compacte(root)
+    zip_ = root / TD.DOSSIER / CR.SOURCE / rel
+    COMP.compacter_zip(zip_, root, etiquette=f"{CR.SOURCE}/{rel}", retirer_brut=False)
+    cible = COMP.chemin_compacte(root, "hyperliquid_futures", "orderbook", "2026-12-12")
+    cible.write_bytes(cible.read_bytes()[:-12] + b"abime-abime!")
+    r = CR.executer(root, lire=_vrai_horaire, catalogue={"orderbook": ["BTC"]}, couverts=_tout_couvert(),
+                    debut="2026-12-12", maintenant=MIDI)
+    assert r["reprises"] == 0 and r["reprises_refusees"] == 1 and r["compactes"] == 1
+    lignes = [x for x in _lignes_index(root) if x.get("verdict") == "COMPACTE"]
+    assert [x["parquet_sha256"] for x in lignes] == [TD.sha256_fichier(cible)]
+    assert COMP.charger(root, "hyperliquid_futures", "orderbook").num_rows == 3 * 24
+
+
+# 14/12/2026 : les juges EN AVANT du portage (règle gelée, marge de portefeuille) ne lisent que les PRIX DE MARQUE du
+# site (protocole écrit d'avance : « CryptoHFTData, EXTERNE »). Le coffre couvrait ces jours-là par son propre contexte :
+# le site n'était donc jamais interrogé, et ces juges attendaient sans fin. Depuis leur premier jour, toujours demandés.
+def test_les_prix_de_marque_des_juges_du_portage_sont_demandes_meme_quand_le_coffre_couvre_le_jour(tmp_path):
+    root = _racine(tmp_path)
+    couverts = _tout_couvert("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05")
+    plan = CR.plan(root, debut="2026-12-01", maintenant=dt.datetime(2026, 12, 6, 3, 0, tzinfo=dt.timezone.utc),
+                   couverts=couverts, types=CATALOGUE)
+    assert plan == [("2026-12-05", "mark_price"), ("2026-12-04", "mark_price"), ("2026-12-03", "mark_price")]
+    assert CR.JUGES_EXTERNES == {"mark_price": "2026-12-03"}
+
+
+def test_le_telechargement_peut_se_borner_aux_prix_de_marque(tmp_path):
+    root = _racine(tmp_path)
+    appels: list[str] = []
+    r = CR.executer(root, lire=_lecteur(appels), catalogue=CATALOGUE, couverts=_tout_couvert(), debut="2026-12-12",
+                    maintenant=MIDI, types=("mark_price",), compacter=False)
+    assert r["plan"] == 1 and appels and all("mark_price" in c for c in appels)

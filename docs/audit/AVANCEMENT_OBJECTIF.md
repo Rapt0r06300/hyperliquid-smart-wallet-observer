@@ -4598,3 +4598,466 @@ Question de Florent : « Je crois qu'on garde les originaux et les compressés �
 - **Nouveau test (rouge puis vert) :** `test_le_vrai_depot_n_a_aucun_lecteur_pas_pret` lance l'audit sur le VRAI dépôt. Un nouveau lecteur gzip du coffre rougira la suite au lieu de bloquer la conversion en silence.
 - Audit : « Tous les lecteurs du coffre savent lire le zstd. » La conversion reprendra au prochain passage du Certificateur (étape 3bis, 6 fils, jusqu'au bout) : 20 353 fragments, 100,6 Go en gzip ; −16 % mesuré au niveau 9.
 - Tests : 110 verts, 2 sautés, **1 rouge ANTÉRIEUR** (même rouge avec le fichier d'avant mes commentaires) : `test_verifier_store_ticks_rapide.py::test_un_morceau_immuable_deja_juge_invalide_n_est_plus_relu` (le morceau relu après changement de règles est `ticks.1-2.001` au lieu de `ticks.0-0.002`). À réparer à part.
+
+## 13/12/2026 23:06 — Décision de Florent : pas d'originaux gardés si le compressé est complet et sans perte
+
+- Florent, 13/12 : « Non je ne veux pas garder les originaux si nous avons toutes les données en compresse et sans perte ».
+- C'est déjà la règle du code : l'original est retiré SEULEMENT après relecture identique de sa version compressée (compacteur CryptoHFTData, extraction gionuibk avec l'empreinte de chaque objet d'origine gardée, conversion zstd du coffre). Si la relecture diffère, l'original reste.
+- Rien à changer dans le code. Pas de disque externe de 500 Go nécessaire pour garder les originaux. Le besoin reste d'environ 200 Go contre environ 135 Go utiles ; il sera remesuré après la première compaction des carnets (le 10/12 fait déjà 3,1 Go en brut, plus que prévu).
+- Les documents (feuille de route, mémoire, docs WOOD) restent sous la règle « on n'efface rien ».
+
+## 13/12/2026 23:14 — « Finis tout » : ce qui est fini, ce qui attend une fenêtre fermée
+
+### Fini
+
+- **Rouge antérieur réparé :** `test_verifier_store_ticks_rapide.py::test_un_morceau_immuable_deja_juge_invalide_n_est_plus_relu`. Il contredisait le test de contrat `test_verifier_store_ticks.py::test_changement_des_regles_invalide_les_preuves_et_la_generation` : depuis le 9/12, des règles de vérification changées font relire TOUT morceau (un morceau valide peut devenir invalide sous une règle nouvelle). Le test attend maintenant les deux morceaux relus ; code inchangé. 39 verts, 2 sautés ; mutation « l'invalide n'est jamais relu » -> rouge.
+- **Patch du lanceur LANCER_COLLECTEURS (double-clic = télécharger)** revalidé sur une copie isolée (tous les .cmd de la racine, le harnais, son filtre) : 21 tests verts, dont le lanceur exécuté pour de vrai par cmd.exe avec un faux téléchargeur.
+- **Patch de l'aide de TELECHARGER_DONNEES.cmd** complété (jobs `positions_api` et `gionuibk`, budgets `--max-heures-chd` / `--max-heures-gionuibk`) et revalidé sur une copie : fins de ligne CRLF gardées, `--help` exécuté par cmd.exe, code 0.
+
+### Attend une fenêtre fermée (règle : jamais modifier un .cmd qui tourne)
+
+- `appliquer_quand_43536_ferme.py` : la fenêtre LANCER_COLLECTEURS 43536 (ouverte le 11/12 20:27) n'a plus que son écran d'affichage (`affichage_temps_reel.py`, 6 Mo, figé à 16:07 : la collecte est arrêtée). À fermer par Florent.
+- `appliquer_quand_36160_ferme.py` : il faut qu'AUCUNE fenêtre TELECHARGER_DONNEES ne tourne. 36160 est finie (« Fermez cette fenêtre ») ; A (carnets CryptoHFTData, budget 240 h), B (fills, SQD, positions) et C (gionuibk, 24 h) tournent encore.
+
+### En cours
+
+- Compaction du 10/12 (carnets CryptoHFTData) : zip 3 141 Mo validé (8 616 fichiers, 359 coins, 4 533 s) ; Parquet en écriture.
+- Certificateur (39248, depuis le 12/12 14:19) à l'étape 3/3 (magasin de ticks) ; l'étape 3bis (zstd, débloquée) suit.
+
+## 13/12/2026 23:24 — Carnets CryptoHFTData : compaction du 10/12 mesurée, et un trou de robustesse fermé
+
+- **Mesure réelle** (carnets du 10/12, 359 coins, 8 616 fichiers horaires) : zip validé 3 141 Mo -> Parquet 2 308 Mo au coffre (zstd 15, −26,5 %), relu identique ; zip retiré. Compaction ≈ 81 min contre ≈ 75 min de téléchargement du jour suivant : les deux tournent côte à côte, presque à l'équilibre.
+- **Trou trouvé en la regardant :** le fil de compaction retirait le zip AVANT l'inscription (ligne d'index du coffre + manifeste du transit), qui n'arrive qu'au tour suivant de la boucle. Un arrêt dans cet intervalle (PC redémarré, fenêtre fermée) laissait un jour VÉRIFIÉ invisible au labo et jamais redemandé (le Parquet présent fait sauter le jour).
+- **Corrigé dans `tools/cryptohftdata_recents.py`** (la fenêtre A garde l'ancien code en mémoire ; le prochain lancement prend le nouveau) :
+  1. le zip n'est retiré qu'après l'inscription, et seulement s'il a l'empreinte du zip compacté ;
+  2. au relancement, une compaction non inscrite est reprise SANS rien recompacter, seulement si le manifeste gardé à côté du Parquet (écrit après la relecture identique) porte l'empreinte du zip validé ET si le Parquet a exactement l'empreinte relue ; une ligne d'index déjà écrite est reprise telle quelle (jamais de doublon) ; un Parquet d'une autre empreinte n'est jamais inscrit (refait depuis le zip s'il est encore là).
+- **Preuves :** 4 tests nouveaux d'abord rouges, puis 84 verts (téléchargeur récent, compacteur, audit zstd du vrai dépôt, téléchargements externes) ; 3 mutations détectées. Contrôle en lecture seule sur le vrai 10/12 : empreinte du zip au manifeste gardé = zip validé, empreinte du Parquet = relue : il serait repris.
+
+## 13/12/2026 23:38 — Téléchargements automatiques : outil prêt (pas installé), et un rouge d'invariant laissé à Codex
+
+### Pourquoi
+
+Florent : « je ne veux plus qu'on collecte manuellement… couvrir 100 % des données nécessaires au labo en les téléchargeant ». Or rien ne relançait les téléchargements chaque jour : seul le coffre a sa tâche planifiée (`\Alina\Coffre a jour`, toutes les 6 h). Sans lancement quotidien, pas de photo API des positions chaque jour (l'ancre de la reconstruction exacte), et le labo n'a de jours neufs que sur un double-clic.
+
+### Ce qui est prêt
+
+- `tools/telechargements_a_jour_automatique.py` : lance `TELECHARGER_DONNEES.cmd` en entier, sans fenêtre ni pause, en priorité inactive, gardé discret jusqu'à sa fin. Il réutilise la mécanique du coffre automatique, avec son propre état (`runtime/data/telechargements_a_jour_automatique.json`), ses propres journaux et sa propre tâche (`\Alina\Telechargements a jour`).
+- Créneaux 03:30, 09:30, 15:30, 21:30 : décalés de 3 h sur le Certificateur (00:30, 06:30…). Chaque passage du coffre trouve des jours neufs ; les deux ne démarrent jamais ensemble.
+- Il ne s'efface pas devant un passage du Certificateur : le .cmd reporte lui-même l'admission. Rien n'est lancé deux fois : verrou par source longue, et un téléchargement général en cours fait sortir le .cmd aussitôt (code 2, écrit dans l'état). Il reporte si la mémoire manque.
+- `tools/coffre_a_jour_automatique.py` rendu paramétrable (état, journaux, test « en cours », nom de tâche, décalage) ; valeurs par défaut inchangées, ses 11 tests restent verts.
+- Preuves : 7 tests nouveaux, d'abord rouges (module absent), puis verts ; 3 mutations détectées (s'effacer devant le Certificateur ; mêmes créneaux que le coffre ; journaux du coffre) ; `--etat` exécuté en ligne de commande (« tâche planifiée absente », attendu).
+- **Pas installé** : une tâche planifiée est une configuration durable du PC. J'attends le « oui » de Florent (`tools\python\python.exe tools\telechargements_a_jour_automatique.py --installer`).
+
+### Rouge d'invariant, pas à moi
+
+`test_invariants_architecture.py::test_pas_de_nouveau_fichier_geant` : `backtesting/copy_vault_executable_execution.py` 786 -> 844 lignes et `backtesting/copy_vault_v21_settlement.py` 711 -> 945 lignes. Ils ont grossi aujourd'hui entre le commit de 19:12 et le commit automatique de 21:58. Je ne les ai pas touchés : c'est le travail de Codex, à qui revient le découpage. Le reste des invariants du dépôt est vert (213 sur 214).
+
+## 13/12/2026 23:50 — Choix de Florent : LANCER_COLLECTEURS lance les téléchargements (pas de tâche planifiée)
+
+- Florent, en réponse à « installer la tâche planifiée des téléchargements ? » : « Lancer collecteurs cmd lancera les téléchargements ». La tâche `\Alina\Telechargements a jour` n'est donc PAS installée (l'outil `tools/telechargements_a_jour_automatique.py` reste disponible, inutilisé).
+- Pour que ce soit vraiment sans rien faire à la main, le patch du lanceur (`docs/audit/a_appliquer/`) ne lance plus un passage unique. Comme la collecte avant lui, sa fenêtre reste ouverte : un passage complet de TELECHARGER_DONNEES.cmd, puis un nouveau toutes les 6 h. Si un autre téléchargement tient déjà le verrou (code 2), il réessaie au bout de 30 min. Il n'y a pas de pause entre deux passages, et l'écran affiche le bilan du passage, « Fermez-la pour arrêter : rien n'est perdu » et l'heure du prochain passage. Les fichiers temporaires sont retirés et les verrous repris au lancement suivant.
+- Preuves : 5 tests nouveaux d'abord rouges contre l'ancien patch, puis 26 verts sur une copie neuve (dont 3 passages réels de la boucle par cmd.exe) ; mutation « sans la règle des 30 min » détectée.
+- Incident de test corrigé : la première mutation attendait 3 600 s. La console tuée par le délai du test laissait une veille PowerShell orpheline (retirée aussitôt). Le test attend maintenant 90 s au plus : une régression échoue en 90 s sans rien laisser derrière elle (vérifié : 0 veille restante).
+- Il reste à fermer la fenêtre LANCER_COLLECTEURS 43536, ouverte depuis le 11/12 et figée à 16:07. Ma fermeture a été refusée par le contrôle automatique : c'est Florent qui doit le faire. Ensuite : `tools\python\python.exe -I docs\audit\a_appliquer\appliquer_lanceur_collecteurs_telecharge.py .`
+
+## 14/12/2026 00:11 — Point de nuit : Certificateur, fenêtre A, garde du patch d'aide
+
+- Certificateur : « VÉRIFICATION FINALE » = relecture de TOUT le magasin des ticks, puisque les règles ont changé. 3 562 dossiers sur 5 849 faits, 0 anomalie, environ 8 dossiers par 45 s : il reste ~3 h 30 au rythme mesuré, dont dépend l'heure de fin. La conversion zstd (étape 3bis) ne démarrera qu'après ; elle n'a donc pas encore pu être vérifiée.
+- Fenêtre A (CryptoHFTData) :
+  - les carnets du 10/12 sont compressés et relus identiques à 23:17 ; ils restent « EXTERNAL_VALIDATED » au manifeste jusqu'au prochain tour de boucle ;
+  - ce tour vient après les trades du 10/12, en cours : 108 Mo à 00:10 ;
+  - un arrêt avant ce tour est sans perte : le correctif de reprise inscrit le jour au prochain lancement, empreintes vérifiées.
+- La garde de `appliquer_aide_telecharger_donnees.py` est élargie. Une fois patché, LANCER_COLLECTEURS appelle TELECHARGER_DONNEES.cmd dans son propre cmd.exe, dont la ligne de commande ne nomme pas TELECHARGER_DONNEES. Le script refuse donc aussi tant que LANCER_COLLECTEURS est ouvert ; vérifié : il refuse et liste bien 43536. LISEZ-MOI mis à jour.
+- Le guetteur de la fenêtre 43536 passe d'un sondage toutes les 30 s à `Wait-Process`. Le patch du lanceur tombe à l'instant de la fermeture, avant qu'un nouveau double-clic puisse relancer l'ancienne collecte en direct.
+
+## 14/12/2026 01:05 — RATTRAPAGE.cmd télécharge maintenant aussi (question de Florent)
+
+- Florent : « tu me confirmes que rattrapage télécharge toutes les données manquantes ? ». Réponse vérifiée dans le fichier : **NON** jusque-là.
+  - La voie rapide rattrapait l'API publique Hyperliquid, scellait, puis admettait au coffre ce que TELECHARGER_DONNEES.cmd avait **déjà** téléchargé.
+  - Les gros téléchargements n'étaient lancés que par TELECHARGER_DONNEES : fills SQD et Hydromancer, ProbioticFarmer, carnets et trades CryptoHFTData, carnets gionuibk, photo et reconstruction des positions.
+  - Cela contredisait sa demande du 13/12 : « rattrape absolument toutes les données qu'on a besoin pour le labo ».
+- Réparé :
+  - l'étape 7 s'appelle maintenant « téléchargements et historique externe » ;
+  - elle lance `tools/telecharger_donnees.py --racine <racine>` (tous les jobs, budgets par défaut), APRÈS les scellements du labo, pour que le labo n'attende pas ces heures de réseau, et AVANT le compacteur et l'admission au coffre ;
+  - code 2 (une fenêtre TELECHARGER_DONNEES ou LANCER_COLLECTEURS tient déjà le verrou) : « [DEJA EN COURS] », pas une erreur ;
+  - tout autre code : avertissement, les autres sources et l'admission continuent, mais la fin dit « [INCOMPLET] », jamais « [OK] ».
+- Preuves :
+  - le test d'ordre est d'abord rouge (5 échecs), puis 12/12 verts ;
+  - 3 mutations détectées (code 2 compté comme erreur, échec annoncé OK, appel retiré) ;
+  - `--help` en code 0 comme un double-clic ;
+  - 312 tests verts sur les 16 fichiers qui touchent RATTRAPAGE ;
+  - fins de ligne CRLF gardées.
+- Trou de test fermé au passage : l'admission des téléchargements (`coffre_externe_telechargements.py`) n'était pas dans l'ordre attendu par le test. Son faux outil manquait, le lanceur tolérait l'échec, et le test passait sans la voir.
+- Couverture du labo au 13/12 18:50 (`COUVERTURE_LABO.json`) : 303 jours complets sur 503 pour le cœur (fills, positions, carnets L2, funding). Les fenêtres A, B et C en cours comblent une partie des trous ; on n'est PAS à 100 %.
+
+### 14/12/2026 01:26 — « Il faut que le labo soit 100 % couvert, cherche partout sur internet » : recherche et preuves
+
+Recherche faite avec Exa et TinyFish, sur 41 jeux Hugging Face, Zenodo, Kaggle, SonarX, SQD et le wiki Hyperliquid. Tout est en lecture seule, sans rien de payant.
+
+**Trous mesurés** (`couverture_labo`, cœur 362/504 jours) :
+
+| Donnée | Trous |
+|---|---|
+| carnets | 28/07→14/12/2025, 09/12/2026 |
+| positions | 28/07/2025, 25/10→14/12/2025, 09-10/12/2026 |
+| trades | 28/07/2025→31/01/2026, 02-04/12/2026, 09/12/2026 |
+| contexte | 09-10/12/2026 |
+| liquidations | 20/11/2026, 09-11/12/2026 |
+
+**1. Trades : rattrapables EXACTEMENT, source déjà acceptée.**
+- `ProbioticFarmer/hyperliquid-augmented-copytrading` (MIT, déjà branché pour les fills de nos comptes) contient `perp_fills_all` : tous les fills perps de TOUS les comptes.
+- Couverture : 443 jours, du 28/07/2025 au 13/10/2026, 0,45 à 1,06 Go par jour.
+- Preuve sur la journée entière du 10/10/2025 (17 629 682 fills, fichier du krach déjà chez nous) : 8 814 841 `trade_id`. TOUS ont exactement 2 fills, dont un seul preneur (`crossed`). Le fill preneur EST donc le trade, et l'autre fill donne le teneur.
+- Taille mesurée sur ce jour, le plus chargé : 116 Mo sans adresses, 258 Mo avec le preneur et le hash (zstd).
+
+**2. Secours des trades : Zenodo « An Open Book »** (Albers, Cucuringu, Howison, Shestopaloff, Oxford, CC BY 4.0, sans clé).
+- Trades de tous les perps d'octobre 2025 à janvier 2026 : 29,4 Go, 13 heures manquantes au total.
+- Diffs de carnet L4 de BTC, ETH et SOL en décembre 2025 : 50 Go.
+
+**3. Carnets : panne de l'archive officielle.**
+- L'archive officielle n'a AUCUNE photo L2 du 17 au 22/10/2025 ni du 18 au 25/11/2025 (panne relevée par deux publications). gionuibk, qui en est une copie, ne les aura donc pas.
+- CryptoHFTData, qui commence le 29/09/2025, les a.
+- SonarX publie des carnets CC0 (20 niveaux, tous les 20 blocs), mais sur un S3 « le demandeur paie » : pas sans le « oui » de Florent.
+
+**4. Liquidations : aucune source gratuite sans clé pour le 20/11 et les 09-11/12/2026.**
+- Hugging Face Hydromancer est figé depuis le 19/11/2026 (dernier fichier : `liquidations_2026-11`).
+- ProbioticFarmer s'arrête au 13/10/2026.
+- SQD ne donne pas le champ liquidation. Deux voies testées puis écartées :
+  - la règle « hash nul = liquidation », testée sur le 10/10/2025, est FAUSSE : 394 452 liquidations ont un hash non nul et 664 394 non-liquidations ont un hash nul ;
+  - les directions « Liquidated… » ne marquent que les reprises par le coffre de liquidation : 185 fills le 10/11/2026, contre 34 910 lignes chez Hydromancer.
+- Restent le S3 Hydromancer « le demandeur paie » (quelques centimes, mais un compte AWS) ou un compte gratuit sur une API (0xArchive, Femtos, Dune) : décision de Florent.
+
+**5. Pistes écartées.**
+- Chainticks trades : la liste mesurée ne compte que 25 jours (du 09/05 au 02/06/2026), sans rapport avec les trous.
+- gionuibk node-trades et node-fills : licence non indiquée, et inutiles si le point 1 est branché.
+
+**LE MUR : le DISQUE.**
+- Un jour de carnet CryptoHFTData compacté pèse 2,31 Go (mesuré sur le 10/12/2026). Les 77 jours du 29/09 au 14/12/2025 font donc ≈ 178 Go.
+- gionuibk en est à 31 Go sur ≈ 104 Go : il lui reste ≈ 73 Go.
+- C: est le seul disque, avec 126 Go libres, et chaque téléchargeur garde une réserve de 30 Go.
+- Bilan : les carnets 2025 à 100 % demandent ≈ 125 à 150 Go de plus que la place libre. Le choix revient à Florent (disque externe ou ménage). Sans place, les gardes arrêtent proprement, sans rien perdre.
+
+**Ce qui comble seul, sans décision** :
+- positions : la fenêtre B, job `positions` ;
+- contexte des 09-10/12/2026, carnets du 09/12/2026, trades de 2026 puis remontée vers le 29/09/2025 : la boucle CryptoHFTData de la fenêtre A, au fil de l'eau.
+
+### 14/12/2026 01:43 — Trades de tout le marché : rattrapage EXACT branché (job `trades`), preuve contre Tardis
+
+Suite de la recherche de 01:26. Source : `ProbioticFarmer/hyperliquid-augmented-copytrading`, `perp_fills_all` (MIT, déjà acceptée), 28/07/2025→13/10/2026.
+
+**Règle**, appliquée à chaque `trade_id` :
+- exactement 2 fills, dont un seul preneur (`crossed`) ;
+- même coin, même place, même prix, même taille, même horodatage ;
+- un acheteur et un vendeur.
+
+Le fill preneur donne le trade, avec le côté de l'agresseur ; l'autre donne le teneur. Les colonnes gardent leur type, rien n'est arrondi. Si un seul fill sort de la règle, il est écarté avec son motif et le jour est REJETÉ : jamais compté, jamais admis au coffre.
+
+**Preuves :**
+- 10/10/2025 : 17 629 682 fills, 8 814 841 trade_id, tous conformes.
+- 01/10/2026 : 7 535 512 fills donnent 3 767 756 trades, 0 écarté, relecture conforme.
+- Les 796 759 trades Tardis du coffre (BTC, ETH, HYPE) sont TOUS retrouvés, avec 0 écart de prix, de taille, de côté ou d'heure.
+- 158 trades déduits sont absents de Tardis. Ils arrivent en rafales (112 vers 12 h UTC) : ce sont des pertes du flux de Tardis.
+
+**Code :**
+- `tools/trades_depuis_fills.py` : `trades_du_jour` lit d'abord la seule colonne `trade_id` du jour, puis les fills groupe par groupe ; une paire coupée entre deux groupes attend son second fill. `executer` traite les jours troués, du plus récent au plus ancien, avec l'empreinte LFS vérifiée. Le brut est retiré après inscription et la reprise est exacte.
+- Job `trades` dans `tools/telecharger_donnees.py` (`--max-go-trades`, 30 par défaut). RATTRAPAGE (étape 7) et la boucle de LANCER_COLLECTEURS le lancent donc d'office.
+- Source `telechargement:trades_depuis_fills` comptée pour `trades_marche` (`couverture_labo`).
+- Description dans l'admission au coffre (« DÉRIVÉE EXACTE »).
+- Registre `config/sources_donnees.json` (insertion textuelle, rien d'autre ne bouge) :
+  - la source BRANCHE avec sa preuve, plus Zenodo « An Open Book » en CANDIDAT ;
+  - deux constats datés du 14/12 : liquidations et carnets.
+
+**Disque : les carnets du cœur d'abord.** Un jour de trades n'est téléchargé que s'il reste au moins 30 Go + 2,4 Go par jour de carnets encore manquant. Sur le vrai projet à 01:4x : 136 jours de carnets manquent, il faut donc garder 357 Go, pour 132 Go libres. Le job s'arrête proprement sans rien écrire, et attend la décision de Florent sur le disque.
+
+**Tests :**
+- `tests/test_trades_depuis_fills.py` : d'abord rouge (module absent), puis 8 sur 8 verts.
+- 4 mutations attrapées : preneur et teneur inversés, prix non comparé, carnets ignorés au disque, trades à 3 fills acceptés. Le fichier est restauré à l'identique.
+- 157 verts sur les 11 fichiers qui touchent le téléchargeur, la couverture et le rattrapage.
+- Invariants : 120 verts et 1 rouge, `test_pas_de_nouveau_fichier_geant`. Ce rouge est la dette de Codex : `backtesting/copy_vault_executable_execution.py` fait 844 lignes et `copy_vault_v21_settlement.py` 945, pour un plafond de 800. Ce n'est pas ce changement.
+
+### 14/12/2026 01:45 — Point de nuit (« Finis tout ») : fenêtre A, Certificateur, guetteur
+
+1. **Fenêtre A (CryptoHFTData)** : les carnets du 10/12/2026 sont COMPACTE_AU_COFFRE au manifeste `cryptohftdata_sans_cle` et inscrits à `EXTERNE_INDEX.json` (`hyperliquid_futures/orderbook`) : 1 jour, 2,31 Go, 1 482 830 289 lignes, 359 symboles complets sur 24 h, 0 heure absente chez le site. Les trades du 10/12 sont validés au manifeste ; ils entrent au coffre au tour suivant.
+2. **Certificateur** :
+   - ticks finis (5 919 dossiers faits pour 5 849 connus au départ : des dossiers se sont ajoutés pendant la passe), 5 514 331 contrôles, 0 anomalie ;
+   - l'étape zstd 3bis tourne (`tools/coffre_zstd.py --jusqu-au-bout --travailleurs 6`). Dans le code, `_inscrire` réécrit d'abord l'index de façon atomique, puis le journal, puis retire le gzip après contrôle de son empreinte ;
+   - contrôle sur le disque, en lecture seule : 20 570 fragments à `LOCAL_INDEX` (517 zstd, 20 053 gzip), AUCUN ne pointe vers un fichier absent. Les 517 remplacements ont tous leur remplaçant à l'index et sur le disque, et les 517 gzip remplacés sont retirés. Aucun gzip n'a donc été retiré avant son inscription.
+3. **Guetteur bv2xruuxt** : rien à lire, la fenêtre LANCER_COLLECTEURS (43536) est toujours ouverte. Son correctif s'appliquera tout seul quand Florent la fermera.
+
+### 14/12/2026 02:00 — Guetteur de la fenêtre LANCER_COLLECTEURS arrêté par manque de mémoire (rien appliqué)
+
+Claude Code a arrêté le guetteur `bv2xruuxt`, faute de mémoire. Il attendait la fermeture de la fenêtre LANCER_COLLECTEURS (43536) pour appliquer le correctif « LANCER_COLLECTEURS lance les téléchargements ».
+
+Constat à 01:59, en lecture seule :
+- sa sortie est vide : il n'a rien appliqué ;
+- la fenêtre 43536 est toujours ouverte, donc `LANCER_COLLECTEURS_COPY_VAULT.cmd` n'est pas modifié ;
+- il ne reste aucun processus du guetteur, donc aucun orphelin ;
+- 8,4 Go de RAM libres sur 31,9.
+
+Il n'est PAS relancé tout seul. Le correctif, déjà validé en bac à sable, s'appliquera à la main quand Florent aura fermé la fenêtre.
+
+### 14/12/2026 11:50 — Fenêtre LANCER_COLLECTEURS fermée et correctif appliqué ; écran --status 261 s → 22 s ; TOUT arrêté (nouveau disque)
+
+**Fermeture et correctif** (Florent : « Fais le ») :
+- La fenêtre 43536 ne faisait plus qu'afficher l'écran temps réel. Elle est fermée avec ses enfants, comme un clic sur la croix ; il ne restait ni verrou ni fichier PID.
+- Correctif « double-clic = télécharger » appliqué : `docs/audit/a_appliquer/appliquer_lanceur_collecteurs_telecharge.py`. Les fichiers d'avant sont copiés dans le dossier du job, et le .cmd reste en CRLF.
+- 26 tests verts.
+- `--status` rend « collecte : ARRÊTÉE », code 0.
+
+**Écran --status figé 261 s** (« Aucun écran ne doit bug ») :
+- Cause : `tools/avancement_rattrapage.py` relisait à chaque appel tous les rubans du coffre (869 de bougies, 141 de funding), deux fois chacun.
+- Correctif : un résumé par ruban, gardé en cache (taille + date) dans `runtime/data/avancement_rattrapage_cache.json`, une lecture par famille, orjson avec repli sur json.
+- `tests/test_avancement_rattrapage.py` : d'abord rouge, puis 6 verts. 4 mutations attrapées.
+- Vrai coffre, chiffres IDENTIQUES à l'ancien code (383 coins, 27 063 h de funding, 6 151 h de bougies en 1 h, 2 306 jours de bougies en 1 j) :
+  - ancien code 300 s ;
+  - nouveau 92 s au premier appel, 0,5 s ensuite.
+- `--status` : 22 s au lieu de 261, avec un bloc d'avancement identique à l'écran d'avant.
+- Seul rouge : la dette de Codex (`backtesting/` 844 et 945 lignes pour un plafond de 800).
+
+**11:4x — TOUT ARRÊTÉ à la demande de Florent** (« Arrête tout… il faut que je mette un nouveau disque dur pour les données ») :
+- Fenêtres fermées avec leurs enfants : Certificateur (39248, étape zstd), TELECHARGER_DONNEES ×3 (36160, 5240 CHD, 38008 gionuibk), LANCER_LAB_QUANT (44116, labo autonome + garde mémoire).
+- Aucun python du projet ne reste, aucun verrou EN_COURS.
+- Tout reprend de lui-même : les manifestes et les fichiers temporaires ne sont renommés qu'à la fin, l'index du coffre est écrit avant tout retrait de gzip, et le labo ne fait que lire.
+- C: avait 67,2 Go libres à l'arrêt.
+
+**À la reprise :**
+1. Faire écrire les téléchargements sur le nouveau disque : CHD, gionuibk, trades.
+2. Relancer le Certificateur ; l'étape zstd reprendra où elle en était.
+3. Relancer les 3 téléchargements, puis le labo.
+
+### 14/12/2026 13:19 — Place disque : carte de C: et solution (le nouveau disque n'a pas pu être monté)
+
+Florent : le PC ne démarre pas avec le nouveau disque (court-circuit), « trouver une solution pour la place ». C: = un SSD de 2 To, 1,74 To utilisés, 122,8 Go libres. Mesure en lecture seule (scripts dans le scratchpad de la session).
+
+**Où sont les 1,74 To :**
+
+| Dossier | Taille |
+|---|---|
+| `runtime/history/telechargements` | 256 Go (gionuibk 104, fills Hydromancer 67 + 17, ProbioticFarmer 36 + 11, SQD 9,5, Chainticks 9,5) |
+| Coffre | 192 Go (local 93, externe 82, dérivés 9) |
+| `.git` | 156 Go et plus |
+| `runtime/reports/copy_vault_quant_lab` | 146 Go (zips CryptoHFTData 67 ; environ 75 Go d'espaces de travail matérialisés des séances du labo du 8 au 27/11) |
+| `runtime/research_lab` | 69 Go (`copiabilite_cache` 49) |
+| `runtime/recovery` | plus de 55 Go (corpus SAFE lu par le labo : à garder) |
+| `catalog/data-index-parts` | 30,5 Go |
+| `runtime/archive` | 30 Go |
+| `runtime/labo_tranches_20261121` | 17,5 Go |
+
+Hors projet (à Florent) : `.gemini` 39 Go (enregistrements du navigateur Antigravity 37), Codex 33 (worktree 12), Claude-Data 21, Ollama 14,5, RetroBat 17, cache NVIDIA 9.
+
+**Solution trouvée : le `.git`.**
+- 1 890 paquets (146 Go) pour 80,9 M d'objets, dont seulement **3,36 M distincts : 96 % de doublons** (des paquets de 7,9 Go en trois exemplaires identiques).
+- 5 Go de paquets temporaires abandonnés depuis le 18/11.
+- Le dépôt est un clone partiel (blob:none, 1 882 paquets « promisor ») et superficiel ; `gc.auto 0`.
+- Regrouper en un seul paquet, en gardant TOUS les objets, ramènerait le `.git` à environ 10 Go : environ **130 Go libérés**.
+- Ce ménage avait été proposé et « non retenu par Florent pour l'instant » (fiche CryptoHFTData) : il est reproposé avec ces chiffres. Rien n'est fait sans son « oui ».
+
+Autres pistes, plus petites :
+- les zips CryptoHFTData mieux compressés (le réglage delta ne gagne que 11 %, environ 7 Go) ;
+- finir le zstd du coffre (environ 4 Go) ;
+- les espaces de travail des séances de novembre (environ 75 Go, recréables depuis leur SAFE_INPUT_MANIFEST) ;
+- `copiabilite_cache` (49 Go, cache d'étude recalculable).
+
+### 14/12/2026 13:34 — Données périmées mesurées ; le labo devra télécharger lui-même
+
+Florent : « je veux que le labo fasse tout seul, même le téléchargement des données dont il a besoin » ; « ça nous éviterait de garder toutes les données dans notre dossier et sur mon PC » ; « il doit aussi y avoir des données périmées ». Il a refusé au dernier moment le lancement du regroupement du `.git`, qui n'est donc PAS fait. Seuls les fichiers temporaires abandonnés de git (5,04 Go, du 18 au 28/11) ont été retirés. La photo des objets (5 354 253) et des références (5 737) est gardée pour une vérification ultérieure.
+
+**Données périmées (lecture seule) :**
+
+| Données | Taille | Raison | Action proposée |
+|---|---|---|---|
+| Espaces de travail des 82 séances du labo du 8 au 27/11 | 78,6 Go | copies des entrées de l'époque, en JSON en clair | compresser |
+| `runtime/labo_tranches_20261121` | 17,5 Go | même nature | compresser |
+| `.bak` et `.tmp` des fusions du 7/11 et du 26/11 dans `runtime/data` | 6,3 Go | sauvegardes de fusions terminées | retirer avec son « oui » |
+| `copiabilite_cache` | 31 Go de pickle | cache d'études recalculé tout seul, dont environ 17 Go de plus de 10 jours | retirer avec son « oui » |
+| Anciennes passes du labo (`labo_deux_phases_*`, `labo_phase1*`, comparatif, sauvegardes du 19/11) | environ 12 Go | anciennes passes | compresser |
+
+Pour les espaces de travail et les tranches, zstd est mesuré à **0,086** du clair (3,8 s pour 150 Mo) : 96 Go deviennent environ 8 Go, sans retirer une seule ligne.
+
+**Pas périmé :** `catalog/data-index-parts` (3 647 fichiers, tous suivis par git), `runtime/recovery`, le coffre, les sources à risque (gionuibk, Hydromancer).
+
+**Plus gros levier ensuite : le labo qui télécharge lui-même.** Une fois que le labo sait télécharger ce qui lui manque, le re-téléchargeable peut quitter le disque :
+- SQD, ProbioticFarmer, Chainticks, les zips CryptoHFTData : environ 130 Go.
+- Il reste à vérifier, source par source, que le re-téléchargement est gratuit et rend un contenu identique (empreinte).
+
+### 14/12/2026 13:44 — Ménage du labo construit (tests verts) ; regroupement du `.git` en cours
+
+Florent : « Regroupe le git » ; « oui » au ménage, « et que ça soit resupprimé aussi quand on n'en a plus besoin » ; « on ne doit pas dégrader les résultats. Et l'IA doit toujours faire son travail » ; « le but final, ça serait de ne plus avoir aucune donnée sur l'ordinateur et que le labo télécharge précisément ce qu'il a besoin à chaque fois qu'il en a besoin » ; « fais tout le nécessaire ».
+
+**Regroupement du `.git`** : lancé avec `git repack -a -d --cruft` (git 2.54). Les précautions :
+- `GIT_NO_LAZY_FETCH=1` : rien n'est téléchargé, et un objet absent fait échouer au lieu de télécharger.
+- `--cruft` : les objets non référencés sont gardés dans un paquet à part (4 worktrees, dont celui de Codex).
+- Les 3 `.keep` (récupérations interrompues fin octobre, 75 Mo) sont laissés tels quels.
+- Photo d'avant : 5 354 253 objets, 5 737 références (`<job>/tmp/git_avant.*`), comparée après le regroupement par `objets_git_photo.py --comparer`.
+
+**Ménage du labo** : `tools/labo_menage.py` (nouveau), tests `tests/test_labo_menage.py` (16 tests).
+- Compresse en zstd, sans perte, ce qui est périmé :
+  - les copies d'entrée des séances finies (`copy_vault_quant_lab/<séance>/workspace`, `labo_tranches_*`) : rien de modifié depuis 7 jours ;
+  - les sauvegardes de fusions terminées (`.avant-fusion.bak`, `.polluted.bak`, `.fusion.tmp`).
+- Retire l'original seulement APRÈS une relecture identique par `flux_compresse.convertir_en_zstd` et son inscription au registre `runtime/reports/labo_menage/MENAGE.ndjson`.
+- Retire le cache mort de `copiabilite_cache` : version du lecteur dépassée, ancien format, ou fragment qui n'est plus dans `LOCAL_INDEX.json`. L'étude le recalculerait à l'identique. Sans empreinte du lecteur ou sans index lisible, rien n'est retiré.
+- Mutations attrapées : 4 sur 4 dans le module, 2 sur 2 dans le branchement.
+- **Branché sur le pilote du labo**, sur le modèle du passage quotidien :
+  - le pilote le demande à chaque tour ;
+  - le ménage passe au plus une fois par 20 h, avec un plafond de 25 Go ;
+  - une panne est dite à l'écran et n'arrête jamais la recherche ;
+  - `tests/test_labo_autonome.py` : 3 tests de plus, 91 verts avec le lanceur.
+- Plan sur le vrai projet (lecture seule) :
+  - à compresser : 230 fichiers, 99,9 Go (séances 76,1, tranches 17,5, sauvegardes 6,3), soit environ 8,6 Go à l'arrivée ;
+  - à retirer : 4 028 entrées de cache mortes, 18 Go.
+  - Lancé à la main APRÈS le git (une tâche lourde à la fois).
+- Piège de test : avec `--basetemp <job>/tmp/pt_base`, certains chemins dépassent 260 caractères (FileNotFoundError). `test_le_bilan_dit_la_combinaison…` était rouge pour cette seule raison ; il passe avec un dossier court (`C:/ptx/b`).
+
+La tâche « Coffre a jour » (toutes les 6 h) est installée : prochain passage à 18:30, c'est elle qui relancera le Certificateur.
+
+### 14/12/2026 13:53 — Données à la demande, version 1 (tests verts) ; le labo n'a plus de jours neufs depuis le 13/12
+
+**`tools/donnees_a_la_demande.py` (nouveau)** : un téléchargement re-téléchargeable quitte le disque AVEC SA PREUVE et ne revient que si le labo le demande, identique à cette preuve.
+
+Un fichier ne part que si toutes ces conditions sont remplies :
+- il est VALIDÉ au manifeste, avec son url et son SHA-256 ;
+- il est relu intact juste avant ;
+- il n'est pas lié au coffre ;
+- son jour n'est pas voulu (les 45 derniers jours toujours, plus les jours demandés par `demander`, valables 7 jours).
+
+La preuve est écrite au manifeste (`a_la_demande`) AVANT le retrait, puis au registre `runtime/history/telechargements/A_LA_DEMANDE.ndjson`.
+
+Les points de passage modifiés :
+- `telecharger_donnees.deja_la` ne redemande un fichier retiré que s'il est voulu.
+- `inscrire` REJETTE un fichier revenu qui diffère de sa preuve.
+- `_job_hugging_face` ne range pas en « version » un fichier republié pendant son absence (`REPUBLIE_PENDANT_L_ABSENCE`).
+- `coffre_externe_telechargements.admettre_source` le compte `A_LA_DEMANDE`, jamais `REFUSE`.
+
+Branché dans le ménage quotidien du labo (`labo_menage.faire_le_menage_si_du`).
+
+**Périmètre v1** : des fichiers bruts de Hugging Face (empreinte LFS officielle) qu'AUCUN outil du labo ni aucune dérivation ne lit : Chainticks, `hydromancer_fills_entiers`, `probioticfarmer/account_values`. Plan sur le vrai projet : 1 898 fichiers, **39,8 Go**, aucun refus.
+
+Restent sur le disque, avec la raison :
+- gionuibk : sans licence, à risque.
+- `hydromancer_fills`, `probioticfarmer_fills`, `sqd_fills`, photos `snapshots_perp` : relus par `positions_depuis_fills` et `trades_depuis_fills`.
+- `hydromancer/orderbooks_perps` : lu par `backtesting/carnets_externes_hydromancer.py`.
+- CryptoHFTData : lu par le banc et les facteurs.
+
+**Tests** :
+- `tests/test_donnees_a_la_demande.py` : 14 tests ; 4 mutations attrapées sur 4 (jamais re-téléchargé, preuve ignorée au retour, lien au coffre ignoré, relecture avant retrait ignorée).
+- 22 fichiers de tests des téléchargements et du labo : 313 verts.
+- Ménage, à la demande et pilote : 102 verts.
+
+**CONSTAT pour « l'IA doit toujours faire son travail »** : le labo écrit (11:49) « tout ce corpus est exploré, j'attends des jours neufs dans le coffre ».
+- Son corpus s'arrête au 13/12, date de l'arrêt de la collecte.
+- Les fills téléchargés (SQD jusqu'au 12/12, puis chaque jour), les positions reconstruites et les carnets CryptoHFTData ne sont lus par AUCUN outil du corpus (`coffre_tranches`, `labo_deux_phases`). Celui-ci ne lit que `fills_forward`, `position` et `book_l2` du coffre LOCAL, c'est-à-dire notre collecte.
+- Pour que le labo ait des jours neufs sans collecte, il faut que son corpus apprenne à lire les fills, positions et carnets téléchargés. C'est le domaine de Codex : ses fichiers ne sont pas à moi.
+- Règle à garder : une source externe ne se fait jamais passer pour une donnée reçue par Alina. Il faut donc une famille à part, avec un délai de réception modélisé et dit.
+- À décider par Florent : faire faire ce pont par Codex, m'autoriser à le faire, ou rallumer une collecte légère.
+
+### 14/12/2026 14:06 — Décision : on garde le coffre (archive figée), le Certificateur cesse ses passages réguliers ; les sites vérifiés
+
+Florent : « Je me demande si on garde le certificateur et le coffre-fort. Je te laisse décider. […] On n'aura plus besoin du certificateur ni du coffre-fort » ; « tu dois vérifier que tous les sites nous donnent absolument toutes les données nécessaires ».
+
+**Décision (déléguée) :**
+- **Coffre GARDÉ**, comme archive figée, compressée et en lecture seule de ce qu'AUCUN site ne redonne : nos heures de réception (délai réel), le meilleur prix à chaque changement, les ordres posés et annulés des leaders, les liquidations des 20/11 et 9-11/12/2026. C'est aussi, aujourd'hui, la SEULE source que le corpus du labo sait lire.
+- **Certificateur : plus de passage régulier.** La tâche `\Alina\Coffre a jour` (passage COMPLET toutes les 6 h) est **désactivée** à 14:06, pas supprimée (`Enable-ScheduledTask -TaskPath "\Alina\" -TaskName "Coffre a jour"` la rallume). Raisons :
+  - collecte arrêtée le 13/12 : plus rien de neuf à sceller ;
+  - l'admission des téléchargements n'est pas dans ce passage ;
+  - il ralentissait le PC pour rien.
+- La vérification des téléchargements reste là où elle est utile, dans les téléchargeurs : empreinte LFS officielle, manifeste VALIDÉ/REJETÉ, contrôles de lignes, et preuve rejouée au retour d'un fichier « à la demande ».
+- Le coffre ne cessera de servir que quand le corpus du labo lira directement les téléchargements (le pont, dans les fichiers de Codex).
+
+**Les sites, vérifiés à 13:05 UTC** (`scratchpad/sonde_sources.py`, lecture seule, sans clé) :
+
+| Source | Donnée | Résultat |
+|---|---|---|
+| SQD Portal | fills de tous les comptes | répond pour hier 23:59 et pour il y a 10 min |
+| CryptoHFTData sans clé | carnets L2, trades, prix de marque BTC | 13/12 23 h et 14/12 11 h présents |
+| API Hyperliquid | positions (clearinghouseState), funding | jusqu'à 13:00 UTC |
+| stats-data | classement des comptes | HTTP 200 |
+
+**Couverture de l'historique (`couverture_labo.py`, 28/07/2025 → 13/12/2026, 504 jours) :**
+
+| Besoin | Couverture | Trous |
+|---|---|---|
+| fills | 100 % | — |
+| funding | 100 % | — |
+| bougies | 100 % | — |
+| contexte | 99,8 % | 09/12 |
+| positions | 99,4 % | 28/07/2025, 09-10/12/2026 |
+| liquidations | 99,2 % | 20/11, 09-11/12/2026 |
+| carnets L2 | 81,3 % | surtout 29/09 → 14/12/2025 (CryptoHFTData les a : à télécharger À LA DEMANDE au lieu de 178 Go stockés) |
+| trades du marché | 62,1 % | 28/07/2025 → 31/01/2026, 02-04/12/2026 |
+
+408 jours complets sur 504 pour le cœur du labo.
+
+**Ce qu'aucun site gratuit ne donne :**
+- notre heure de réception ;
+- le meilleur prix à chaque changement ;
+- les ordres posés et annulés au-delà de 2 000 ;
+- les liquidations depuis le 20/11/2026 (Hydromancer figé au 19/11, SQD sans champ liquidation), ce qui fait un trou **chaque jour** à venir.
+
+Aucune de ces familles n'est dans le cœur du labo (fills, positions, carnets, funding).
+
+## 14/12/2026 15:37 — LE PONT : le corpus du labo lit DIRECTEMENT les données téléchargées (Florent : « fait tout le nécessaire »)
+
+**Pourquoi.** Le coffre est figé (tâche « Coffre a jour » désactivée ce midi) : sans pont, le labo n'aurait plus jamais de jour neuf.
+
+**Ce qui est branché (tests : 29 du pont + 6 du plan + 5 du pilote ; 11 mutations sur 11 attrapées) :**
+- `src/hl_observer/backtesting/copy_vault_telechargements_vers_labo.py` : un fill SQD devient une ligne du labo ; son heure de RÉCEPTION est celle OBSERVÉE par le collecteur en direct de CryptoHFTData pour le MÊME trade (même `tid`, même coin, même instant), plus une marge. Sans réception observée : écarté (motif compté), jamais une heure estimée.
+- `src/hl_observer/backtesting/lecteur_telechargements.py` : lit les fills SQD du jour (seulement la fenêtre), les trades CHD (jour compacté, puis cache, puis site SANS clé) et les carnets CHD seulement autour des signaux.
+- `forward_poll_fills.is_causal_live_source` accepte `TELECHARGE_RECU_EXTERNE` (nom honnête, docstring mise à jour) ; les mêmes portes causales s'appliquent.
+- `tools/labo_deux_phases.py --telechargements` ; `tools/plan_jours_telecharges.py` (plan des jours VALIDÉS et consécutifs) ; le pilote (`source_du_corpus`, téléchargement SQD au plus toutes les 6 h).
+
+**Marges mesurées (pas devinées) :**
+- fills : (notre WS − CHD) sur 16 451 fills, 8 h de 6 jours : médiane −0,2 s, p95 +6,9 s, p99 +19,2 s → `MARGE_FILL_MS = 20 000` (couvre le p99 ; un signal plus tard = une entrée plus tard = prudent).
+- carnets : (nous − CHD) p1 −0,9 s → `MARGE_CARNET_MS = 1 000` (petite exprès : un carnet plus ancien flatterait les entrées).
+
+**Hypothèse de latence, dite en clair :** une réception à « CHD + 20 s » suppose un suivi en direct par le canal `trades` du WS (qui porte les deux comptes de chaque trade, sans limite de comptes suivis). C'est plus rapide que notre ancien poll REST (retard médian 151 s) ; c'est au niveau de notre propre WS (médiane 0,08 s, p99 19,5 s). À ne pas oublier si un jour le papier passe en direct.
+
+**Premier constat (25/11, 12 h, même heure, 140 comptes du coffre) :** coffre 37 727 fills rendus (65 538 jetés « position inconnue ») → 346 métaordres copiables ; téléchargements 155 291 fills rendus, 0 position inconnue (SQD porte `startPosition`) → 20 082 copiables. C'est la cause racine « labo sur 0,85 % du signal » (fiche du 19/11) qui disparaît.
+
+**Honnêteté du manifeste :** `manifeste_de_provenance_locale` disait « préparé depuis le coffre local » pour tout corpus ; il dit maintenant `source_du_corpus` (COFFRE / TELECHARGEMENTS / MIXTE) et « depuis les TÉLÉCHARGEMENTS (n/n tranches : fills SQD, réception et carnets CryptoHFTData) ». Toujours `exploratory_only: True`, `champion_eligible: False`.
+
+**Fins de ligne :** `tools/labo_autonome.py` est en CRLF dans Git ; mon ajout du ménage (plus tôt ce 14/12) l'avait passé en LF (diff de 2 145 lignes pour 25 utiles). Remis en CRLF ; aucun autre fichier touché n'a changé de fins de ligne (vérifié fichier par fichier, avec et sans `--ignore-cr-at-eol`).
+
+**PREUVES DE QUALITÉ (Florent, 14/12 : « tout ce qu'on fait ne doit pas baisser la qualité des données, ni la qualité des backtests et des replays du labo ») — 25/11/2026, 12 h UTC, mêmes 140 comptes :**
+- **Fills, champ par champ** (même compte + tid) : les 74 103 fills uniques du coffre sont TOUS dans SQD (0 manquant) ; SQD en a 93 369 de plus. Écarts réels : **0**. Les 171 « startPosition différents » sont l'arrondi flottant du coffre (`1642729.1000000001` contre `1642729.1` exact chez SQD) ; 146 lignes TWAP du coffre n'avaient pas side/time/dir/fee.
+- **Carnets, au même instant d'échange** (5 553 paires, écart d'instant médian 0 ms) : milieu |Δ| médiane 0,00 pb, p99 1,22 pb ; fourchette Δ 0,00 pb (p5 et p95) ; capacité téléchargée/coffre 1,00 (p5 et p95). Ce sont les MÊMES carnets d'Hyperliquid.
+- **Réception** : (téléchargé − coffre) sur 71 068 fills LIVE_POLL : médiane −130,8 s (le poll du coffre était lent) ; sur 146 TWAP : +20,4 s. Contre notre propre WS (16 451 fills, mesuré plus tôt) : la réception téléchargée est plus TARDIVE dans ≥ 99 % des cas. L'hypothèse « suivi en direct par le canal WS `trades` » est réaliste : ce canal porte les deux comptes de chaque trade et notre code le lit déjà (`src/hl_observer/wallets/public_trades_live.py`, champ `users`).
+- **Corpus préparé** : 342 des 346 métaordres copiables du coffre se retrouvent (même compte, coin, sens) ; 20 082 au total ; carnets retenus 112 720 sur 278 coins (coffre : 6 843 sur 53 coins).
+
+**PERTE TROUVÉE ET CORRIGÉE :** le site range sous `KPEPE`, `KBONK`, `KSHIB`, `KFLOKI`, `KLUNC`, `KNEIRO` les coins que Hyperliquid nomme `kPEPE`… : leurs fills étaient écartés « sans réception observée » et leurs carnets manquaient (kPEPE était dans le coffre). Le lecteur essaie maintenant le nom Hyperliquid PUIS les majuscules, lit le jour compacté sans tenir compte de la casse, range le cache sous le nom Hyperliquid (Windows confond KPEPE et kPEPE) et ne marque « introuvable » qu'après TOUS les noms. 5 tests + 4 mutations attrapées (16 mutations au total, 15 attrapées ; la survivante est l'élagage de lecture, sans effet sur le résultat par construction).
+
+**Reste écarté, honnêtement :** les fills sans trade observé chez CryptoHFTData (marchés HIP-4 `#…`, spot `PURR/USDC`, et les trades que leur collecteur a manqués) : jamais une heure inventée.
+
+**Après correction des noms (même heure) :** 20 324 métaordres copiables (contre 20 082), carnets sur 284 coins (contre 278), 960 fills de plus avec leur réception ; 345 des 346 métaordres du coffre retrouvés. Sur TOUS les comptes du labo (232 397 fills de l'heure) : écartés = 6 227 spot + 4 843 issues HIP-4 (marchés que le site n'a pas ; le spot était déjà « libellé inconnu » pour le labo) + 22 perps (ACE) ; HIP-3 : 0 écarté sur 139 514.
+
+**Pilote basculé (preuves faites avant) :** `LANCER_LAB_QUANT_COPY_VAULT.cmd` → `Pilote(source_du_corpus=TELECHARGEMENTS, telechargement=…)`. Un corpus venu du coffre est remplacé sans attendre deux jours neufs (exploration notée avec sa `source`). Le bilan dit « à partir des jours téléchargés » et « LES JOURS TÉLÉCHARGÉS ».
+
+**Juges « gros ordres 8 h » : NE CHANGENT PAS de source** (protocole écrit d'avance, un seul regard) : ils lisent toujours le coffre, et sont maintenant bornés à la fin du COFFRE (`_fin_du_coffre`), pas à celle des téléchargements : sinon des jours absents du coffre auraient été préparés à vide et comptés comme observés sans signal. Conséquence assumée : coffre figé → ces juges n'ont plus de jours neufs (décision à prendre par Florent : les passer aux téléchargements pour les créneaux neufs, en le notant dans leur protocole).
+
+Tests : pont 43, plan 7, pilote 162 (tous les fichiers de tests qui touchent `labo_autonome`), 110 tests des modules du labo modifiés, `test_forward_poll_fills`, `test_outil_labo_deux_phases`, `test_labo_deux_phases` : verts. Architecture : seul rouge = `test_pas_de_nouveau_fichier_geant` sur 3 fichiers de Codex (`copy_vault_executable_execution.py` 844, `copy_vault_v21_settlement.py` 945, `research/process_memory.py` 864), sans lien avec ce travail.
+
+## 14/12/2026 16:39 — PLACE FAITE SANS NOUVEAU DISQUE (git regroupé, ménage, données à la demande)
+
+Le nouveau disque n'a pas pu être monté (court-circuit). C: reste le seul disque. Ce qui a été fait, une tâche lourde à la fois :
+
+1. **Regroupement git** (13:34 → 16:10, code 0) : 1 892 paquets (150,6 Go) → 6 paquets (18,9 Go). Vérifié objet par objet contre une photo prise avant : 5 354 253 présents sur 5 354 253, 0 manquant, références identiques.
+2. **Ménage du labo** (`tools/labo_menage.py --faire`, 16:10 → 16:35, code 0) : 230 fichiers périmés compressés (99,9 Go → 8,5 Go), chacun relu identique AVANT le retrait de l'original ; 4 028 entrées de cache mortes retirées (18,0 Go). Registre : `runtime/reports/labo_menage/MENAGE.ndjson`.
+3. **Données à la demande** (`tools/donnees_a_la_demande.py --faire`) : (16:36 → 16:37, code 0) : 1 898 téléchargements re-téléchargeables (39,8 Go) retirés du disque, empreinte gardée : ils reviennent identiques si le labo les demande.
+
+**Bilan disque :** 110 Go libres au départ du regroupement → **399 Go libres** à 16:37 (sans rien perdre : chaque retrait est soit relu identique, soit re-téléchargeable avec son empreinte).
+
+**Le ménage range aussi le cache du pont** (`runtime/labo_a_la_demande`) : un fichier intouché depuis 2 jours part (les tranches préparées gardent ce qui sert ; le site le redonnerait), inscrit au registre (`RETIRE_TELECHARGEMENT_A_LA_DEMANDE`). Test : `test_le_cache_des_telechargements_a_la_demande_part_apres_deux_jours`.
+
+## 14/12/2026 17:52 — TESTS EN AVANT : PLUS AUCUN NE DÉPEND DU COFFRE FIGÉ (décision déléguée : « je te laisse décider le meilleur pour nous »)
+
+Le coffre est figé depuis ce matin (place disque). Trois juges en avant n'auraient plus jamais reçu de jour :
+
+1. **Portage, règle gelée** et **portage, marge de portefeuille** (candidat PAPER officiel) : ils ne lisent que les PRIX DE MARQUE de CryptoHFTData (protocole). Le téléchargement du site les sautait parce que le coffre « couvrait » ces jours par son propre contexte. Correction : `cryptohftdata_recents.JUGES_EXTERNES = {"mark_price": "2026-12-03"}` (toujours demandés depuis le premier jour des juges) ; `--types-chd` borne le téléchargement aux prix de marque ; le téléchargement automatique du labo (toutes les 6 h) les prend après les fills SQD. **Les carnets ne sont PAS pris en masse** (le pont les lit à la demande). Coût : 8 616 fichiers par jour (359 symboles × 24 h), soit environ 2 h 24 par jour au rythme public. Lancé à 17:24.
+2. **Gros ordres 8 h (28 et 90 jours)** : ils n'avaient RIEN mesuré (« TROP TOT », 6 jours sur 28). Leurs signaux viennent désormais des jours TÉLÉCHARGÉS pour TOUTE la fenêtre depuis le 3/12 (une seule source), dans un dossier neuf `runtime/labo_autonome/juges_gros_ordres_8h_telechargements`. Protocoles et 120 leaders gelés recopiés à l'octet ; **avenant** `AVENANT_SOURCE_TELECHARGEMENTS.json` écrit une fois, avant toute mesure, avec les empreintes. L'ancien dossier reste tel quel. Un juge qui aurait déjà rendu son verdict sur le coffre y reste (un seul regard). Vérifié : les 120 leaders gelés sont tous dans les 9 848 comptes téléchargés (99 ont tradé le 9/12). Les juges ne filtrent pas les signaux par source.
+   - **Prix** : bougies 5 min du coffre jusqu'à sa dernière (13/12 07:30 UTC), puis le ruban `runtime/history/candles_5m.jsonl`, écrit par le MÊME outil (`backfill_candles_vaults`, REST_BACKFILL_5M). Sur les jours du coffre, le ruban n'est jamais lu. Le téléchargement automatique tient ce ruban à jour (job `bougies`, 20 min au plus). Un créneau n'est préparé que si le ruban couvre sa fin + 8 h (`FRAICHEUR_DES_BOUGIES_MS` = 39 h).
+3. Le bilan du pilote ne demande plus de lancer le Certificateur en mode téléchargements.
+
+**Défaut de ma règle de ménage, corrigé avant qu'il ne serve :** le cache à la demande partait après 2 jours sans écriture. Or une lecture ne change pas cette date, et chaque nouveau corpus relit 21 jours au rythme de 60 fichiers par minute. Désormais, c'est le JOUR inscrit dans le chemin qui décide : un fichier part quand son jour a plus de 24 jours (`GARDE_A_LA_DEMANDE_JOURS`, test lié à `FENETRE_DU_MOTEUR_JOURS`). Le ménage de 16:10 n'avait retiré aucun de ces fichiers (registre : 230 + 4 028 lignes).
+
+**À savoir (débit) :** le site public donne 60 fichiers par minute. Un jour de corpus coûte environ 284 coins × 24 h × (carnet + trades), soit environ 3 h 50 de téléchargement. Le premier corpus de 21 jours demandera donc environ 2 à 3 jours, puis environ 4 h par jour neuf, plus environ 2 h 24 pour les prix de marque.
+
+**Tests :** 283 verts sur tous les fichiers touchés. Seul rouge : `test_pas_de_nouveau_fichier_geant` (3 fichiers de Codex, inchangé).

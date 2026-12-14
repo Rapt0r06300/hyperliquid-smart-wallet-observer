@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -414,3 +415,48 @@ def test_context_cli_runs_from_clean_isolated_interpreter():
     assert payload["family"] == "copy_vault"
     assert payload["network_io"] is False
     assert payload["quota_policy"]["resume_source"] == "compact_context_only"
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_context_cli_json_is_safe_for_legacy_windows_code_page(monkeypatch, blocked):
+    from tools import codex_research_context
+
+    expected = (
+        {"status": "BLOCKED", "error": "unavailable −"}
+        if blocked
+        else {"family": "copy_vault", "label": "− leader markout"}
+    )
+
+    def build_context(*args, **kwargs):
+        if blocked:
+            raise ValueError("unavailable −")
+        return expected
+
+    monkeypatch.setattr(codex_research_context, "build_research_context", build_context)
+    monkeypatch.setattr(sys, "argv", ["codex_research_context.py", "--auto"])
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+    stderr = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+
+    assert codex_research_context.main() == (2 if blocked else 0)
+    selected_stream = stderr if blocked else stdout
+    selected_stream.flush()
+
+    payload = json.loads(selected_stream.buffer.getvalue().decode("cp1252"))
+    assert payload == expected
+
+
+def test_context_cli_file_output_preserves_unicode_as_utf8(monkeypatch, tmp_path):
+    from tools import codex_research_context
+
+    expected = {"family": "copy_vault", "label": "− leader markout"}
+    output = tmp_path / "context.json"
+    monkeypatch.setattr(codex_research_context, "build_research_context", lambda *args, **kwargs: expected)
+    monkeypatch.setattr(sys, "argv", ["codex_research_context.py", "--auto", "--out", str(output)])
+
+    assert codex_research_context.main() == 0
+
+    raw = output.read_bytes()
+    assert "−".encode() in raw
+    assert json.loads(raw.decode("utf-8")) == expected

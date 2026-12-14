@@ -22,7 +22,8 @@ rem     4/9 sources externes gratuites
 rem     5/9 scellement des familles du labo avec ce que le rattrapage a rendu
 rem     6/9 scellement du reste de la collecte (cotations bbo, contextes, trades...), dans les dossiers de
 rem         collecte seulement (runtime\data, runtime\history, runtime\research_lab\data), pas tout le projet
-rem     7/9 historique externe   8/9 magasins du labo (derives)   9/9 catalogue du labo
+rem     7/9 telechargements (TELECHARGER_DONNEES, ajoute le 14/12/2026) et historique externe
+rem     8/9 magasins du labo (derives)   9/9 catalogue du labo
 rem  REMIS au passage complet du Certificateur (automatique, ou double-clic), jamais saute : reparation
 rem  de la quarantaine, preuves, recensement de tout le projet, archives, archivage et compression.
 rem  Le scelleur reste le seul juge : memes regles, memes identites, rien n'est scelle deux fois. Si le
@@ -124,6 +125,7 @@ rem (fills_backfill, vault_ledger, position_rattrapee), prix et portage (candle,
 rem photos des vaults et ordres des leaders (snapshot, leader_orders : magasins positions_vaults, ordres_leaders).
 set "LABO_D_ABORD=fills_forward,position,book_l2,fills_backfill,vault_ledger,position_rattrapee,candle,candle_comptant,funding_history,snapshot,leader_orders"
 set "RC_RATT=0"
+set "RC_TEL=0"
 set "RC_LABO=0"
 set "RC_RESTE=0"
 set "RC_DERIVES=0"
@@ -212,7 +214,26 @@ call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-reste "sce
 if not "!RC_RESTE!"=="0" echo [ARRET] Scellement du reste de la collecte : code !RC_RESTE!.
 echo.
 
-echo === 7/9 : historique externe ===
+echo === 7/9 : telechargements et historique externe ===
+rem 14/12/2026 - Florent : « tu me confirmes que rattrapage telecharge toutes les donnees manquantes ? ». Jusque-la
+rem   NON : ce lanceur n'admettait que ce que TELECHARGER_DONNEES.cmd avait DEJA telecharge. Il telecharge maintenant
+rem   lui-meme (tools\telecharger_donnees.py, tous les jobs, budgets par defaut : fills SQD et Hydromancer,
+rem   ProbioticFarmer, carnets et trades CryptoHFTData, carnets gionuibk, photo des positions et positions prouvees
+rem   par les fills, stats, contexte, Binance, Chainticks), APRES les scellements du labo (le labo n'attend pas ces
+rem   heures de reseau) et AVANT l'admission au coffre ci-dessous. Code 2 = une fenetre TELECHARGER_DONNEES ou
+rem   LANCER_COLLECTEURS tient deja le verrou : elle telecharge ces memes donnees, pas une deuxieme fois ici.
+echo   Telechargements publics verifies - lecture seule, aucune cle : fills SQD et Hydromancer, ProbioticFarmer,
+echo   carnets et trades CryptoHFTData, carnets gionuibk, photo et reconstruction des positions, contexte.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\telecharger_donnees.py" --racine "%CV_ROOT%."
+set "RC_TEL=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT telechargements "telecharger_donnees.py" "!RC_TEL!"
+if "!RC_TEL!"=="2" (
+  echo [DEJA EN COURS] Une fenetre de telechargement tient deja le verrou : elle telecharge ces memes donnees.
+  echo                 Ce qu'elle a deja verifie entre au coffre juste apres.
+  set "RC_TEL=0"
+) else if not "!RC_TEL!"=="0" (
+  echo [AVERTISSEMENT] Telechargements : code !RC_TEL! - les sources en echec sont nommees ci-dessus ; les autres continuent.
+)
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\cryptohftdata_compacteur.py" --root "%CV_ROOT%."
 set "RC_X=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT externes "cryptohftdata_compacteur.py" "!RC_X!"
@@ -243,6 +264,7 @@ if not "!RC_CAT!"=="0" echo [ERREUR] Catalogue du labo : code !RC_CAT!.
 echo.
 
 set "RC=0"
+if not "!RC_TEL!"=="0" set "RC=!RC_TEL!"
 if not "!RC_RATT!"=="0" set "RC=!RC_RATT!"
 if not "!RC_DERIVES!"=="0" set "RC=!RC_DERIVES!"
 if not "!RC_CAT!"=="0" set "RC=!RC_CAT!"
@@ -292,6 +314,8 @@ echo Usage : RATTRAPAGE.cmd [--complet] [--plan] [--court] [--long]
 echo   (defaut)  13/12/2026 : VOIE RAPIDE DU LABO - rattrapage complet, puis scellement des familles du labo
 echo             d'abord, puis du reste de la collecte, magasins et catalogue du labo. Quarantaine, preuves,
 echo             recensement, archivage et compression : au passage complet du Certificateur.
+echo             14/12/2026 : l'etape 7 TELECHARGE aussi ^(TELECHARGER_DONNEES : fills SQD et Hydromancer,
+echo             CryptoHFTData, gionuibk, positions...^), puis fait entrer au coffre ce qui est verifie.
 echo   Les options ci-dessous renvoient au Certificateur Coffre Fort.cmd entier, comme avant :
 echo   --complet 6 h de rattrapage, puis certification du projet entier - l'ancien defaut
 echo   --plan    affiche ce qui manque et ce que ca couterait, puis s'arrete (0 requete, rien de scelle)

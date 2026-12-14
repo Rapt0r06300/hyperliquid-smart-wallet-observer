@@ -19,6 +19,7 @@ Ce qui est verifie ici : la DECISION (pure), l'apprentissage, la conduite d'un t
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import labo_autonome as pilote  # noqa: E402
+import labo_autonome_textes as textes  # noqa: E402
 
 AUJOURD_HUI = "2026-12-02"
 
@@ -1134,3 +1136,257 @@ def test_recherche_diversifiee_apres_pivot_ne_s_arrete_pas_sur_un_lot_negatif():
     assert action["action"] == "EXPLORER" and action.get("diversifier") is True
     etat["exploration"]["lots"] = pilote.LOTS_MAX
     assert pilote.prochaine_action(etat, _contexte())["action"] == "BANC_DES_HYPOTHESES"
+
+
+def test_le_pilote_fait_le_menage_du_labo_et_le_dit(tmp_path: Path) -> None:
+    """14/12/2026, Florent : « que ça soit resupprimé aussi quand on n'en a plus besoin ». Le pilote demande le ménage
+    (``tools/labo_menage.py``) à chaque tour ; l'outil garde sa règle (une fois par 20 heures) et dit ce qu'il a fait."""
+    outils, demandes, dit = _Outils(tmp_path), [], []
+
+    def menage(racine: Path) -> str | None:
+        demandes.append(Path(racine))
+        return "Ménage du labo : 2 fichiers périmés compressés" if len(demandes) == 1 else None
+
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, observer=lambda _e: _contexte(poussee_en_cours=True),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dit.append,
+                               heure=lambda: "15:00", candidats=lambda _r: [], menage=menage)
+    conducteur.ecrire_l_etat(_etat(_expl(1)))
+    conducteur.un_tour()
+    conducteur.un_tour()
+    assert demandes == [tmp_path.resolve(), tmp_path.resolve()]
+    assert any("Ménage du labo" in t for t in dit)
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["MENAGE", "ATTENDRE"], "note une fois, quand il a vraiment fait quelque chose"
+
+
+def test_sans_menage_branche_le_pilote_ne_touche_a_aucun_fichier(tmp_path: Path) -> None:
+    conducteur = _pilote(tmp_path, _Outils(tmp_path), _contexte(poussee_en_cours=True))
+    assert conducteur.menage is None
+
+
+def test_un_menage_qui_casse_n_arrete_jamais_la_recherche(monkeypatch, capsys) -> None:
+    import types
+
+    faux = types.ModuleType("labo_menage")
+
+    def faire_le_menage_si_du(_racine):
+        raise OSError("disque plein")
+
+    faux.faire_le_menage_si_du = faire_le_menage_si_du
+    monkeypatch.setitem(sys.modules, "labo_menage", faux)
+    assert pilote.lancer_le_menage(Path(".")) is None
+    sortie = capsys.readouterr()
+    assert "ménage" in (sortie.out + sortie.err) and "disque plein" in (sortie.out + sortie.err)
+
+
+# 14/12/2026 : le coffre est figé (Certificateur arrêté) ; le corpus neuf vient des JOURS TÉLÉCHARGÉS.
+def _lancer_telechargements(outils: _Outils, dossier: Path):
+    def lancer(commande, *, lourd=False, sortie=None):
+        resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+        if "--dossier-du-rejeu" in commande:
+            Path(commande[commande.index("--dossier-du-rejeu") + 1]).write_text(str(dossier), encoding="utf-8")
+            dossier.mkdir(parents=True)
+        if any(str(c).endswith("plan_jours_telecharges.py") for c in commande):
+            Path(commande[commande.index("--sortie") + 1]).write_text(json.dumps(
+                {"tranches": [[1_795_046_400_000, 1_795_053_599_999]],
+                 "couverture": {"premier_ms": 1_795_046_400_000, "dernier_ms": 1_796_169_599_999}}), encoding="utf-8")
+        return resultat
+    return lancer
+
+
+def test_en_mode_telechargements_le_corpus_neuf_vient_des_jours_telecharges(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    dossier = tmp_path / "runtime" / "labo_deux_phases_20261214_150000"
+    conducteur = pilote.Pilote(tmp_path, lancer=_lancer_telechargements(outils, dossier),
+                               observer=lambda _e: _contexte(jours_neufs=2.4), lire_les_essais=lambda _e: None,
+                               lire_le_jugement=lambda _e: None, dire=lambda _t: None, heure=lambda: "15:00",
+                               candidats=lambda _r: [], source_du_corpus=pilote.TELECHARGEMENTS)
+    ancien = _expl(4, ouverte=False)
+    ancien["depuis_utc"] = "2026-11-19"
+    conducteur.ecrire_l_etat(_etat(ancien))
+    assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
+    assert [a[0] for a in outils.appels] == ["labo_deux_phases.py", "plan_jours_telecharges.py", "labo_deux_phases.py"]
+    _choix, plan, tranches = (a[1] for a in outils.appels)
+    assert plan[plan.index("--depuis-utc") + 1] == "2026-11-19" and "--depuis-le-coffre" not in plan
+    assert "--telechargements" in tranches and tranches[tranches.index("--phase") + 1] == "1"
+    assert Path(conducteur.lire_l_etat()["exploration"]["corpus"]) == dossier / "phase1"
+    assert conducteur.lire_l_etat()["exploration"]["source"] == pilote.TELECHARGEMENTS
+
+
+def test_en_mode_coffre_rien_ne_change(tmp_path: Path) -> None:
+    assert pilote.Pilote(tmp_path).source_du_corpus == pilote.COFFRE
+
+
+def test_en_mode_telechargements_le_plan_candidat_compte_les_jours_telecharges(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path)
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, source_du_corpus=pilote.TELECHARGEMENTS)
+    conducteur._plan_du_coffre("2026-11-19")
+    ((nom, commande, lourd),) = outils.appels
+    assert nom == "plan_jours_telecharges.py" and lourd is False
+    assert commande[commande.index("--depuis-utc") + 1] == "2026-11-19"
+    assert Path(commande[commande.index("--sortie") + 1]) == tmp_path.resolve() / pilote.DOSSIER / "plan_candidat.json"
+
+
+def test_le_telechargement_des_jours_neufs_est_demande_a_chaque_tour_et_dit_quand_il_part(tmp_path: Path) -> None:
+    dits, demandes = [], []
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(poussee_en_cours=True),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dits.append,
+                               heure=lambda: "15:00", candidats=lambda _r: [],
+                               telechargement=lambda r: demandes.append(r) or True)
+    conducteur.un_tour()
+    assert demandes == [tmp_path.resolve()]
+    assert any("télécharg" in d.lower() for d in dits)
+
+
+def test_un_telechargement_qui_casse_n_arrete_jamais_la_recherche(monkeypatch, capsys) -> None:
+    import types
+
+    faux = types.ModuleType("plan_jours_telecharges")
+
+    def telecharger_si_du(_racine):
+        raise OSError("réseau coupé")
+
+    faux.telecharger_si_du = telecharger_si_du
+    monkeypatch.setitem(sys.modules, "plan_jours_telecharges", faux)
+    assert pilote.lancer_les_telechargements(Path(".")) is False
+    sortie = capsys.readouterr()
+    assert "réseau coupé" in (sortie.out + sortie.err)
+
+
+def test_le_pilote_lance_a_la_main_prepare_ses_corpus_depuis_les_telechargements(monkeypatch) -> None:
+    import pytest
+
+    vus = {}
+
+    class Capture(Exception):
+        pass
+
+    def faux_pilote(racine, **options):
+        vus.update(options)
+        raise Capture
+
+    monkeypatch.setattr(pilote, "Pilote", faux_pilote)
+    with pytest.raises(Capture):
+        pilote.main([".", "--une-passe"])
+    assert vus["source_du_corpus"] == pilote.TELECHARGEMENTS and vus["telechargement"] is pilote.lancer_les_telechargements
+    vus.clear()
+    with pytest.raises(Capture):
+        pilote.main([".", "--etat"])
+    assert vus["source_du_corpus"] == pilote.TELECHARGEMENTS and vus["telechargement"] is None, "--etat ne lance rien"
+
+
+def test_un_corpus_d_une_autre_source_est_remplace_sans_attendre_deux_jours_neufs() -> None:
+    action = pilote.prochaine_action(_etat(_expl(4, ouverte=True)), _contexte(jours_neufs=-0.4, corpus_d_une_autre_source=True))
+    assert action["action"] == "PREPARER_CORPUS" and "téléchargements" in action["pourquoi"]
+    assert pilote.prochaine_action(_etat(_expl(4, ouverte=True)), _contexte(jours_neufs=-0.4))["action"] == "EXPLORER"
+
+
+def test_le_pilote_reconnait_un_corpus_venu_d_une_autre_source(tmp_path: Path) -> None:
+    ancien = _expl()                                      # préparé avant le 14/12 : sans source notée, donc le coffre
+    assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(ancien)) is True
+    assert pilote.Pilote(tmp_path)._corpus_d_une_autre_source(_etat(ancien)) is False
+    neuf = {**_expl(), "source": pilote.TELECHARGEMENTS}
+    assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(neuf)) is False
+    assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(None)) is False
+
+
+def test_le_bilan_dit_que_le_corpus_vient_des_jours_telecharges() -> None:
+    import labo_autonome_textes as textes
+
+    contexte = _contexte(jours_neufs=-0.4, corpus_d_une_autre_source=True, source_du_corpus=pilote.TELECHARGEMENTS)
+    action = pilote.prochaine_action(_etat(_expl(4)), contexte)
+    assert action["action"] == "PREPARER_CORPUS" and action["source"] == pilote.TELECHARGEMENTS
+    bilan = pilote.bilan_en_clair(_etat(_expl(4)), action, heure="15:40", contexte=contexte, candidats=[])
+    assert "à partir des jours téléchargés" in bilan and "LES JOURS TÉLÉCHARGÉS" in bilan and "LE COFFRE" not in bilan
+    assert textes is not None
+
+
+def _origine_des_preenregistrements(racine: Path) -> None:
+    origine = racine / pilote.ORIGINE_DES_PREENREGISTREMENTS
+    origine.mkdir(parents=True, exist_ok=True)
+    for nom in pilote.PREENREGISTREMENTS:
+        (origine / nom).write_text(json.dumps({"nom": nom, "leaders_geles": ["0xa", "0xb"]}), encoding="utf-8")
+
+
+def _ruban_des_bougies(racine: Path, ecrit_le_ms: int) -> None:
+    ruban = racine / pilote.RUBAN_DES_BOUGIES_5M
+    ruban.parent.mkdir(parents=True, exist_ok=True)
+    ruban.write_text("{}\n", encoding="utf-8")
+    os.utime(ruban, (ecrit_le_ms / 1000, ecrit_le_ms / 1000))
+
+
+def test_en_mode_telechargements_les_juges_8h_lisent_les_jours_telecharges_sous_un_avenant(tmp_path: Path) -> None:
+    """14/12/2026 : coffre figé. Les juges « gros ordres 8 h » n'avaient encore rien mesuré (TROP TOT) : leurs signaux
+    viennent désormais des jours téléchargés, pour TOUTE leur fenêtre (une seule source), dans un dossier neuf ; la règle
+    (protocoles, leaders gelés) est recopiée à l'octet et un avenant dit ce qui change, écrit avant toute mesure."""
+    import hashlib
+    outils = _Outils(tmp_path)
+    _origine_des_preenregistrements(tmp_path)
+    _plan_candidat(tmp_path, "2026-12-10")                       # fin des jours téléchargés
+    _ruban_des_bougies(tmp_path, _ms("2026-12-14"))
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, source_du_corpus=pilote.TELECHARGEMENTS)
+    assert conducteur._preparer_les_signaux_des_juges()["pret"] is True
+    espace = tmp_path / pilote.ESPACE_DES_JUGES_8H_TELECHARGEMENTS
+    plan = json.loads((espace / "plan_tranches.json").read_text(encoding="utf-8"))
+    assert plan["source"] == pilote.TELECHARGEMENTS and len(plan["tranches"]) == 5 * 8, "du 3/12 au 8/12 (10/12 - 48 h)"
+    phase1 = [a[1] for a in outils.appels if a[0] == "labo_deux_phases.py"][-1]
+    assert "--telechargements" in phase1 and "--sans-carnets" in phase1
+    assert phase1[phase1.index("--sortie") + 1] == str(espace / "phase1")
+    origine = tmp_path / pilote.ORIGINE_DES_PREENREGISTREMENTS
+    avenant = json.loads((espace / pilote.AVENANT_DES_JUGES_8H).read_text(encoding="utf-8"))
+    for nom in pilote.PREENREGISTREMENTS_DES_JUGES_8H:
+        assert (espace / nom).read_bytes() == (origine / nom).read_bytes(), "la règle gelée est recopiée à l'octet"
+        assert avenant["preenregistrements_inchanges"][nom] == hashlib.sha256((origine / nom).read_bytes()).hexdigest()
+    assert avenant["avant_toute_mesure"] is True and avenant["paper_read_only"] is True
+    assert not (tmp_path / pilote.ESPACE_DES_JUGES_8H).exists(), "l'ancien dossier n'est pas touché"
+    ecrit = (espace / pilote.AVENANT_DES_JUGES_8H).read_bytes()
+    conducteur._preparer_les_signaux_des_juges()
+    assert (espace / pilote.AVENANT_DES_JUGES_8H).read_bytes() == ecrit, "l'avenant s'écrit une seule fois"
+
+
+def test_un_juge_8h_qui_a_deja_mesure_sur_le_coffre_y_reste(tmp_path: Path) -> None:
+    """Un seul regard : un verdict déjà écrit sur le coffre ne se refait pas sur une autre source."""
+    outils = _Outils(tmp_path)
+    ancien = tmp_path / pilote.ESPACE_DES_JUGES_8H
+    ancien.mkdir(parents=True)
+    (ancien / "GROS_ORDRES_8H_EN_AVANT_RESULTAT.json").write_text("{}", encoding="utf-8")
+
+    def lancer(commande, *, lourd=False, sortie=None):
+        resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+        if "--depuis-le-coffre" in commande:
+            Path(commande[commande.index("--sortie") + 1]).write_text(json.dumps(
+                {"tranches": [[1, 2]], "couverture": {"dernier_ms": _ms("2026-12-10")}}), encoding="utf-8")
+        return resultat
+
+    _plan_candidat(tmp_path, "2026-12-28")
+    _ruban_des_bougies(tmp_path, _ms("2026-12-29"))
+    conducteur = pilote.Pilote(tmp_path, lancer=lancer, source_du_corpus=pilote.TELECHARGEMENTS)
+    conducteur._preparer_les_signaux_des_juges()
+    plan = json.loads((ancien / "plan_tranches.json").read_text(encoding="utf-8"))
+    assert plan["source"] == pilote.COFFRE and max(f for _d, f in plan["tranches"]) <= _ms("2026-12-08")
+    phase1 = [a[1] for a in outils.appels if a[0] == "labo_deux_phases.py"][-1]
+    assert "--telechargements" not in phase1
+    assert not (tmp_path / pilote.ESPACE_DES_JUGES_8H_TELECHARGEMENTS).exists()
+
+
+def test_sans_bougies_fraiches_les_creneaux_neufs_des_juges_8h_attendent(tmp_path: Path) -> None:
+    """Un créneau n'est préparé que si les bougies couvrent sa fin et les 8 heures qui suivent : sinon ses signaux
+    seraient comptés sans prix de sortie."""
+    outils = _Outils(tmp_path)
+    _plan_candidat(tmp_path, "2026-12-10")
+    _ruban_des_bougies(tmp_path, _ms("2026-12-05"))               # dernier passage des bougies : 5/12 00:00
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, source_du_corpus=pilote.TELECHARGEMENTS)
+    conducteur._preparer_les_signaux_des_juges()
+    plan = json.loads((tmp_path / pilote.ESPACE_DES_JUGES_8H_TELECHARGEMENTS / "plan_tranches.json").read_text(encoding="utf-8"))
+    assert max(f for _d, f in plan["tranches"]) <= _ms("2026-12-05") - 8 * 3_600_000
+    sans_ruban = tmp_path / "sans_ruban"
+    _plan_candidat(sans_ruban, "2026-12-10")
+    rendu = pilote.Pilote(sans_ruban, lancer=_Outils(sans_ruban).lancer,
+                          source_du_corpus=pilote.TELECHARGEMENTS)._preparer_les_signaux_des_juges()
+    assert rendu["pret"] is False and "bougies" in rendu["pourquoi"]
+
+
+def test_en_mode_telechargements_le_bilan_ne_demande_plus_le_certificateur() -> None:
+    contexte = {"aujourd_hui": "2026-12-20", "coffre_jusqu_au": "2026-12-13"}
+    assert any("certificateur" in ligne for ligne in textes._ce_qui_depend_de_florent(contexte))
+    assert textes._ce_qui_depend_de_florent(dict(contexte, source_du_corpus="TELECHARGEMENTS")) == []

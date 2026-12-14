@@ -50,6 +50,7 @@ DESCRIPTIONS = {
     "probioticfarmer_fills": "ProbioticFarmer (Hugging Face, MIT) : fills complets des comptes du labo d'avant Hydromancer (28/07 -> 17/11/2025)",
     "sqd_fills": "SQD Portal (offre publique, sans clé) : fills complets des comptes du labo après Hydromancer, recoupés ligne à ligne",
     "cryptohftdata_sans_cle": "CryptoHFTData (offre publique sans compte) : carnets, trades, prix de marque et intérêt ouvert des jours qui manquaient au labo",
+    "trades_depuis_fills": "DÉRIVÉE EXACTE : trades de tout le marché (perps), un par paire de fills (preneur et teneur) des fills de tous les comptes de ProbioticFarmer (MIT) ; jour rejeté si un seul fill sort de la règle (tools/trades_depuis_fills.py)",
     "positions_depuis_fills": "DÉRIVÉE EXACTE : positions des jours sans photo, prouvées par la chaîne des fills entre deux photos téléchargées (tools/positions_depuis_fills.py)",
     "photo_positions_api": "API publique d'Hyperliquid (clearinghouseState, lecture seule) : photo des positions de tous les comptes du labo, un instant PAR compte, réponse entière gardée (tools/photo_positions_api.py)",
     "gionuibk_carnets": "gionuibk/hyperliquidL2Book-v2 (Hugging Face, licence non indiquée, accord de Florent le 13/12) : carnets L2 officiels du 28/07 au 28/09/2025, recompressés zstd, relus identiques",
@@ -100,7 +101,7 @@ def admettre_source(root: Path, source: str, transit: Path) -> tuple[Counter, di
         admis = json.loads(p_adm.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         admis = {"source": source, "fichiers": {}}
-    c: Counter = Counter(ADMIS=0, DEJA_ADMIS=0, REFUSE=0, REJETE_A_LA_SOURCE=0, DEJA_AU_COFFRE=0)
+    c: Counter = Counter(ADMIS=0, DEJA_ADMIS=0, REFUSE=0, REJETE_A_LA_SOURCE=0, DEJA_AU_COFFRE=0, A_LA_DEMANDE=0)
     for rel, m in sorted(man.get("fichiers", {}).items()):
         if m.get("statut") == TD.COMPACTE_AU_COFFRE:   # 13/12 : deja range (compacte, relu identique) au coffre
             c["DEJA_AU_COFFRE"] += 1
@@ -109,6 +110,9 @@ def admettre_source(root: Path, source: str, transit: Path) -> tuple[Counter, di
             c["REJETE_A_LA_SOURCE"] += 1
             continue
         origine, cible = root / transit / rel, chemin(root, source, rel)
+        if m.get("a_la_demande") and not origine.is_file():    # 14/12 : rangé hors du disque avec sa preuve, pas refusé
+            c["A_LA_DEMANDE"] += 1
+            continue
         deja = admis["fichiers"].get(rel)
         if (deja and deja.get("sha256") == m.get("sha256") and cible.is_file()
                 and cible.stat().st_size == deja.get("octets") and cible.stat().st_mtime_ns == deja.get("mtime_ns")):

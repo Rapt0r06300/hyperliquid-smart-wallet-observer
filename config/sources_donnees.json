@@ -29,6 +29,7 @@
    ]
   },
   "carnets_l2": {
+   "constat_14_12_2026": "L'archive officielle (donc gionuibk) n'a AUCUNE photo L2 du 17 au 22/10/2025 ni du 18 au 25/11/2025 (panne publiee) : CryptoHFTData seul les a. SonarX (CC0, 20 niveaux tous les 20 blocs) = S3 paye-par-le-demandeur. Le vrai mur est le DISQUE : 2,31 Go par jour de carnet compacte ; 29/09 -> 14/12/2025 ~ 178 Go pour 126 Go libres",
    "role": "carnet 20 niveaux (famille book_l2 du labo)",
    "principale": {"id": "cryptohftdata_carnets", "statut": "BRANCHE", "acces": "cryptohftdata.com, 60 fichiers par minute sans compte, sans limite avec le compte gratuit de Florent", "couverture": "depuis le 29/09/2025 ; 1 photo toutes les ~12 s depuis le 14/11/2026 (Hyperliquid a ralenti son flux)", "delai": "~1 h"},
    "secours": [
@@ -55,6 +56,8 @@
    "role": "toutes les transactions du marche",
    "principale": {"id": "cryptohftdata_trades", "statut": "BRANCHE", "acces": "cryptohftdata.com", "couverture": "depuis 2026-02-01", "delai": "~1 h"},
    "secours": [
+    {"id": "probioticfarmer_trades_depuis_fills", "statut": "BRANCHE", "acces": "Hugging Face ProbioticFarmer/hyperliquid-augmented-copytrading, perp_fills_all (MIT, tous les fills perps de tous les comptes) ; job trades de tools/telecharger_donnees.py (tools/trades_depuis_fills.py) : un trade par paire de fills (preneur + teneur), jour REJETE si un seul fill sort de la regle", "couverture": "28/07/2025 -> 13/10/2026 (443 jours, 0,45 a 1,06 Go de fills par jour)", "delai": "copie figee (derniere mise a jour 15/10/2026)", "preuve": "14/12/2026 : 10/10/2025 (17 629 682 fills) : 8 814 841 trade_id, tous a 2 fills et 1 seul preneur ; 01/10/2026 : 3 767 756 trades, 0 ecarte, et les 796 759 trades Tardis (BTC, ETH, HYPE) TOUS retrouves, 0 ecart de prix, taille, cote ou heure (158 trades en plus, en rafales : pertes du flux de Tardis)", "disque": "les carnets du coeur d'abord : ne telecharge que si 30 Go + 2,4 Go par jour de carnets manquant restent libres"},
+    {"id": "zenodo_an_open_book", "statut": "CANDIDAT", "acces": "Zenodo 10.5281/zenodo.18184441 (Albers, Cucuringu, Howison, Shestopaloff, Oxford, CC BY 4.0, sans cle) : trades de tous les perps avec les deux contreparties, JSON gzip par heure (29,4 Go)", "couverture": "01/10/2025 -> 31/01/2026 (13 heures manquantes)", "delai": "depot fige"},
     {"id": "hydromancer_hf_fills", "statut": "A_BRANCHER", "corrige_le": "13/12/2026 : le téléchargement ne garde que les fills des comptes du labo (brut non conservé) : les trades de TOUT le marché ne sont pas couverts tant qu'on ne garde pas les fills crossed de tous les comptes (statut précédent BRANCHE, inexact)", "acces": "crossed = vrai : chaque trade une fois", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
     {"id": "chainticks_hf", "statut": "A_BRANCHER", "acces": "Hugging Face Chainticks/perp-data, trades (80 Go)", "couverture": "09/05/2026 -> 11/08/2026", "delai": "arrete"},
     {"id": "tardis_premier_du_mois", "statut": "BRANCHE", "acces": "Tardis", "couverture": "1er du mois", "delai": "mensuel"},
@@ -91,6 +94,7 @@
    ]
   },
   "liquidations": {
+   "constat_14_12_2026": "Hugging Face Hydromancer fige le 19/11/2026 (liquidations_2026-11 = dernier fichier) et ProbioticFarmer au 13/10/2026 : AUCUNE source gratuite sans cle pour le 20/11 et les 09-11/12/2026. SQD ne donne pas le champ liquidation ; la regle 'hash nul' est FAUSSE (10/10/2025 : 394 452 liquidations a hash non nul). Restent : S3 Hydromancer paye-par-le-demandeur (compte AWS) ou un compte gratuit d'API (0xArchive, Femtos, Dune) = decision de Florent",
    "role": "liquidations, avec le compte",
    "principale": {"id": "hydromancer_hf_liquidations", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face, liquidations", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
    "secours": [

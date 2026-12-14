@@ -180,6 +180,7 @@ def carnets_du_coffre(
     instants_par_coin: Mapping[str, Sequence[int]] | None = None,
     par_ancre: int = 1,
     lire_flux: Any = None,
+    lire_lignes: Any = None,   # 14/12/2026 : (coins, debut_ms, fin_ms) -> carnets téléchargés, au lieu du coffre
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Lit les carnets du COFFRE en flux, et ne garde que ceux a portee d'un signal.
 
@@ -205,10 +206,11 @@ def carnets_du_coffre(
 
     racine = Path(racine)
     index = racine / "runtime/coffre_certifie/LOCAL_INDEX.json"
-    if not index.exists():
+    if lire_lignes is None and not index.exists():
         return {}, {"status": "COFFRE_ABSENT", "chemin": str(index)}
-
-    brut = json.loads(index.read_text(encoding="utf-8"))
+    if lire_lignes is not None:      # une seule famille, sans index : chaque ligne passe les mêmes portes ci-dessous
+        familles, lire_flux = ("book_l2",), lambda _r, _s, *, coins, debut_ms, fin_ms, **_k: lire_lignes(coins, debut_ms, fin_ms)
+    brut = json.loads(index.read_text(encoding="utf-8")) if lire_lignes is None else {}
     shards_tous = brut.get("shards") or brut.get("entrees") or []
     if isinstance(shards_tous, dict):
         shards_tous = list(shards_tous.values())
@@ -261,7 +263,7 @@ def carnets_du_coffre(
             return {}, {"status": "SHARDS_REFUSES", "famille": famille,
                         "shards": len(shards) + len(refus), "shards_lus": 0,
                         "lignes_lues": 0, "shards_refuses": refus}
-        if not shards:
+        if not shards and lire_lignes is None:
             par_famille[famille] = {"shards": 0, "lus": 0, "gardes": 0}
             continue
         horloge = coffre_tranches.horloge_de(famille)
@@ -630,6 +632,7 @@ def fills_du_coffre(
     fin_ms: int,
     familles: Sequence[str] = FAMILLES_DE_FILLS,
     positions: Mapping[tuple[str, str], Sequence[tuple[int, float]]] | None = None,
+    lire_lignes: Any = None,   # 14/12/2026 : (debut_ms, fin_ms) -> fills téléchargés, au lieu du coffre
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Lit les fills du COFFRE et les met au format que `cluster_metaorders` attend.
 
@@ -650,10 +653,10 @@ def fills_du_coffre(
 
     racine = Path(racine)
     index = racine / "runtime/coffre_certifie/LOCAL_INDEX.json"
-    if not index.exists():
+    if lire_lignes is None and not index.exists():
         return [], {"status": "COFFRE_ABSENT", "chemin": str(index)}
-
-    brut = json.loads(index.read_text(encoding="utf-8"))
+    familles = familles if lire_lignes is None else ("telechargements",)
+    brut = json.loads(index.read_text(encoding="utf-8")) if lire_lignes is None else {}
     tous = brut.get("shards") or brut.get("entrees") or []
     if isinstance(tous, dict):
         tous = list(tous.values())
@@ -687,7 +690,7 @@ def fills_du_coffre(
             }}
         lus = rendus = 0
         compteurs_flux: dict[str, Any] = {}
-        for ligne in coffre_tranches.flux(
+        for ligne in lire_lignes(debut_ms, fin_ms) if lire_lignes is not None else coffre_tranches.flux(
             racine, shards, famille=famille,
             debut_ms=debut_ms, fin_ms=fin_ms, verifier_sha=True,
             compteurs=compteurs_flux,

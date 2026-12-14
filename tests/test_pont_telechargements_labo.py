@@ -1,0 +1,171 @@
+"""Le pont branché sur le CHEMIN RÉEL de la phase 1 : `fills_du_coffre` / `carnets_du_coffre` / `cluster_metaorders`.
+
+Sans `lire_lignes`, rien ne change (le coffre reste lu comme avant) ; avec, les lignes téléchargées passent EXACTEMENT
+les mêmes portes que celles du coffre : libellé, position déclarée, doublons, ancres, réception, identité de connexion.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from hl_observer.backtesting import copy_vault_executable as cv
+from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+from hl_observer.backtesting.copy_vault_coffre_vers_labo import carnets_du_coffre, fills_du_coffre
+
+NS = 1_000_000
+T0 = 1_795_608_000_000
+LEADER = "0x" + "1" * 40
+
+
+def _ligne(tid, t, sp, cote="B", libelle="Open Long", sz="1"):
+    f = {"user": LEADER, "coin": "BTC", "px": Decimal("100"), "sz": Decimal(sz), "side": cote, "time": t,
+         "startPosition": Decimal(sp), "dir": libelle, "closedPnl": Decimal("0"), "hash": f"0x{tid:064x}", "oid": tid,
+         "crossed": True, "fee": Decimal("0"), "tid": tid, "feeToken": "USDC", "twapId": None}
+    ligne, motif = TL.ligne_de_fill(f, {tid: ("BTC", t, (t + 400) * NS)})
+    assert motif is None
+    return ligne
+
+
+def test_sans_lecteur_le_coffre_absent_reste_dit(tmp_path):
+    entrees, audit = fills_du_coffre(tmp_path, debut_ms=T0, fin_ms=T0 + 1)
+    assert entrees == [] and audit["status"] == "COFFRE_ABSENT"
+    carnets, audit = carnets_du_coffre(tmp_path, coins=["BTC"], debut_ms=T0, fin_ms=T0 + 1)
+    assert carnets == {} and audit["status"] == "COFFRE_ABSENT"
+
+
+def test_les_fills_telecharges_passent_les_portes_du_coffre_et_deviennent_des_renforcements(tmp_path):
+    lignes = [_ligne(1, T0 + 1_000, "0"), _ligne(2, T0 + 2_000, "1"), _ligne(3, T0 + 3_000, "2", "A", "Close Long")]
+    vu = []
+    entrees, audit = fills_du_coffre(tmp_path, debut_ms=T0, fin_ms=T0 + 10_000,
+                                     lire_lignes=lambda a, b: vu.append((a, b)) or iter(lignes))
+    assert vu == [(T0, T0 + 10_000)]
+    assert [e["action"] for e in entrees] == ["OPEN", "ADD", "CLOSE"]
+    assert all(e["received_at_ms"] == e["ts_ms"] + 400 + TL.MARGE_FILL_MS for e in entrees)
+    assert audit["familles"] == {"telechargements": {"shards": 0, "lus": 3, "rendus": 3}}
+
+
+def test_un_renforcement_telecharge_est_un_signal_causal_date_par_sa_reception(tmp_path):
+    lignes = [_ligne(1, T0 + 1_000, "1"), _ligne(2, T0 + 1_500, "2")]
+    entrees, _ = fills_du_coffre(tmp_path, debut_ms=T0, fin_ms=T0 + 10_000, lire_lignes=lambda a, b: iter(lignes))
+    metaordres, _ = cv.cluster_metaorders(entrees)
+    assert len(metaordres) == 1
+    m = metaordres[0]
+    assert m["causal_forward_eligible"] is True
+    # le métaordre est daté par la réception (observée + marge) de son PREMIER fill, jamais avant
+    assert m["signal_ts_ms"] == T0 + 1_000 + 400 + TL.MARGE_FILL_MS
+
+
+def _carnets_btc(debut, n, pas=12_400):
+    rendus = []
+    for k in range(n):
+        evt = debut + k * pas
+        lignes = [{"received_time": (evt + 900) * NS, "event_time": evt, "symbol": "BTC", "side": c,
+                   "price": p, "quantity": "5"} for c, p in (("bid", "100"), ("ask", "101"))]
+        rendus.append(lignes)
+    carnets, _ = TL.carnets_depuis_instantanes([x for lot in rendus for x in lot], coin="BTC")
+    return carnets
+
+
+def test_les_carnets_telecharges_sont_gardes_autour_des_signaux(tmp_path):
+    carnets = _carnets_btc(T0, 600)                       # ~2 h de carnets
+    demandes = []
+
+    def lire(coins, a, b):
+        demandes.append((tuple(coins), a, b))
+        return iter([c for c in carnets if a - 60_000 <= c["exchange_ts_ms"] <= b])
+
+    signal = T0 + 600_000
+    gardes, audit = carnets_du_coffre(tmp_path, coins=["BTC"], debut_ms=T0, fin_ms=T0 + 3_600_000,
+                                      instants_par_coin={"BTC": [signal]}, lire_lignes=lire)
+    assert len(demandes) == 1 and demandes[0][0] == ("BTC",)
+    assert audit["familles"]["book_l2"]["lus"] > 0 and audit["carnets_gardes"] > 0
+    assert audit["non_explique"] == 0
+    btc = gardes["BTC"]
+    assert all(c["connection_id"] == "cryptohftdata-l2:BTC" and c["causal_observation"] is True for c in btc)
+    assert all(c["ts_ms"] == c["received_at_ms"] for c in btc)  # le rejeu date un carnet par sa réception
+    assert min(c["ts_ms"] for c in btc) <= signal               # un carnet de référence avant le signal
+
+
+def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(tmp_path, monkeypatch, capsys):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    racine = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("outil_ldp_pont", racine / "tools" / "labo_deux_phases.py")
+    outil = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(outil)
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+
+    def interdit(*_a, **_k):
+        raise AssertionError("le coffre ne doit pas être lu pour un jour téléchargé")
+
+    monkeypatch.setattr(outil, "positions_du_coffre", interdit)
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", interdit)
+    carnets = _carnets_btc(T0, 600)
+
+    class Lecteur:
+        audit = {"fichiers": {"telecharges": 2}, "fills": {}}
+
+        def lignes_fills(self, a, b):
+            return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])
+
+        def lignes_carnets(self, coins, a, b, *, instants_par_coin=None):
+            assert instants_par_coin == {"BTC": [T0 + 600_000 + 400 + TL.MARGE_FILL_MS]}
+            return iter([c for c in carnets if a - 60_000 <= c["exchange_ts_ms"] <= b])
+
+    sortie = tmp_path / "phase1"
+    bilan = outil.phase_1(tmp_path, [(T0, T0 + 3_600_000 - 1)], sortie, lecteur_telechargements=Lecteur())
+    assert bilan["tranches_preparees"] == 1 and bilan["metaordres"] == 1 and bilan["carnets_gardes"] > 0
+    (dossier,) = list(sortie.iterdir())
+    provenance = json.loads((dossier / outil.PROVENANCE_TELECHARGEMENTS).read_text(encoding="utf-8"))
+    assert provenance["schema"] == "hypersmart.tranche_telechargee.v1"
+    assert "[TELECHARGEMENTS]" in capsys.readouterr().out
+
+
+def test_le_manifeste_d_un_corpus_telecharge_dit_d_ou_il_vient(tmp_path, monkeypatch, capsys):
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import manifeste_de_provenance_locale
+
+    test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(tmp_path, monkeypatch, capsys)
+    espace = tmp_path / "espace"
+    espace.mkdir()
+    m = manifeste_de_provenance_locale(tmp_path, corpus=tmp_path / "phase1", sortie=espace / "SAFE_INPUT_MANIFEST.json")
+    assert m["source_du_corpus"] == "TELECHARGEMENTS" and m["champion_eligible"] is False and m["exploratory_only"] is True
+    note = m["provenance_note"]
+    assert "TÉLÉCHARGEMENTS" in note and "depuis le coffre" not in note and "EXPLORATOIRE" in note
+
+
+def test_les_juges_8h_preparent_sans_carnets_depuis_les_telechargements(tmp_path, monkeypatch, capsys):
+    """14/12/2026 : les juges « gros ordres 8 h » (coffre figé) préparent leurs signaux depuis les jours téléchargés,
+    SANS carnets : aucun carnet n'est demandé au site, les signaux restent datés par leur réception."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    racine = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("outil_ldp_pont_juges", racine / "tools" / "labo_deux_phases.py")
+    outil = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(outil)
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 32.0)
+
+    def interdit(*_a, **_k):
+        raise AssertionError("ni le coffre ni les carnets ne sont lus pour les juges 8 h")
+
+    monkeypatch.setattr(outil, "positions_du_coffre", interdit)
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", interdit)
+
+    class Lecteur:
+        audit = {"fichiers": {"telecharges": 1}, "fills": {}}
+
+        def lignes_fills(self, a, b):
+            return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])
+
+        lignes_carnets = interdit
+
+    sortie = tmp_path / "phase1"
+    bilan = outil.phase_1(tmp_path, [(T0, T0 + 3 * 3_600_000 - 1)], sortie, lecteur_telechargements=Lecteur(),
+                          sans_carnets=True)
+    assert bilan["tranches_preparees"] == 1 and bilan["metaordres"] == 1
+    (dossier,) = list(sortie.iterdir())
+    assert (dossier / outil.MARQUE_SANS_CARNETS).exists() and (dossier / outil.PROVENANCE_TELECHARGEMENTS).exists()
+    (ligne,) = [json.loads(x) for x in (dossier / "metaordres.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    assert ligne.get("coin") == "BTC"

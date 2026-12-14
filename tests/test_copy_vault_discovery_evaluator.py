@@ -504,6 +504,15 @@ def test_tournament_expose_headroom_et_concentration_sans_certifier() -> None:
 
     assert result["sample_count"] == 9
     assert result["distinct_days"] == 9
+    selected_ids = set(result["selected_trade_ids"])
+    expected_day_starts = sorted(
+        {
+            (int(row["exit_ts_ms"]) // 86_400_000) * 86_400_000
+            for row in _enrich(_rows())
+            if row["trade_id"] in selected_ids
+        }
+    )
+    assert result["observed_utc_day_starts_ms"] == expected_day_starts
     assert result["net_usd"] > 0.0
     assert result["daily_net_usd"] is not None
     assert result["family_trial_count"] == 24

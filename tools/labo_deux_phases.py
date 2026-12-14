@@ -175,6 +175,9 @@ def _tranches_du_plan(chemin: Path, *, verifier_coffre: Path | None = None,
     return tranches
 
 
+#: Écrit à côté du manifeste d'une tranche préparée depuis les TÉLÉCHARGEMENTS (14/12/2026).
+PROVENANCE_TELECHARGEMENTS = "PROVENANCE_TELECHARGEMENTS.json"
+
 #: Un rejeu vit dans `runtime/labo_deux_phases_<date>` : sa demande, son plan, son corpus, ses journaux, son resultat.
 PREFIXE_REJEU = "labo_deux_phases_"
 DEMANDE = "DEMANDE.json"
@@ -328,9 +331,12 @@ def mettre_de_cote(dossier: Path) -> Path:
 def phase_1(
     workspace: Path, tranches: list[tuple[int, int]], sortie: Path, *, reprendre: bool = True,
     min_notionnel: float | None = None, premier_rang: int = 1, sans_carnets: bool = False,
-    index_carnets: bool = False,
+    index_carnets: bool = False, lecteur_telechargements: Any = None,
 ) -> dict[str, Any]:
     """Prepare chaque tranche sur disque. Reprend ou elle s'est arretee.
+
+    `lecteur_telechargements` (14/12/2026, `hl_observer.backtesting.lecteur_telechargements`) : lire les fills et les
+    carnets TÉLÉCHARGÉS (SQD + CryptoHFTData, réception observée) au lieu du coffre ; mêmes portes, même format.
 
     `premier_rang` est le rang, DANS LE PLAN ENTIER, de la premiere tranche recue : deux fenetres qui se partagent
     le plan (`--rangs`) ecrivent ainsi exactement les dossiers qu'une seule aurait ecrits."""
@@ -368,28 +374,34 @@ def phase_1(
             break
 
         print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
-        positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
-        if arret := _refus_source("positions", positions_audit):
-            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
-            print(f"   [ARRET] {arret}", flush=True)
-            break
-        if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
-            print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
-                  f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
-        derivees, audit_derivees = positions_depuis_les_fills(
-            workspace, debut_ms=debut, fin_ms=fin)
-        if arret := _refus_source("positions derivees", audit_derivees):
-            motif_arret = "SOURCE_COFFRE_INCOMPLETE"
-            print(f"   [ARRET] {arret}", flush=True)
-            break
-        if audit_derivees.get("observations_gardees"):
-            avant_fusion = len(positions)
-            positions = fusionner_positions(positions, derivees)
-            print(f"        positions derivees : {audit_derivees['observations_gardees']} "
-                  f"observation(s) sur {audit_derivees['couples_vault_coin']} couple(s) "
-                  f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
+        if lecteur_telechargements is not None:
+            # 14/12/2026 : jours TÉLÉCHARGÉS. Chaque fill porte sa position de départ (`startPosition` de la
+            # plateforme), donc OPEN/ADD se lisent sur le fill lui-même : aucune position à reconstruire.
+            positions = {}
+        else:
+            positions, positions_audit = positions_du_coffre(workspace, debut_ms=debut, fin_ms=fin)
+            if arret := _refus_source("positions", positions_audit):
+                motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+                print(f"   [ARRET] {arret}", flush=True)
+                break
+            if positions_audit.get("status") == "LU_DEPUIS_LE_COFFRE":
+                print(f"        positions : {positions_audit['observations_gardees']} observation(s) "
+                      f"sur {positions_audit['couples_vault_coin']} couple(s) leader/coin", flush=True)
+            derivees, audit_derivees = positions_depuis_les_fills(
+                workspace, debut_ms=debut, fin_ms=fin)
+            if arret := _refus_source("positions derivees", audit_derivees):
+                motif_arret = "SOURCE_COFFRE_INCOMPLETE"
+                print(f"   [ARRET] {arret}", flush=True)
+                break
+            if audit_derivees.get("observations_gardees"):
+                avant_fusion = len(positions)
+                positions = fusionner_positions(positions, derivees)
+                print(f"        positions derivees : {audit_derivees['observations_gardees']} "
+                      f"observation(s) sur {audit_derivees['couples_vault_coin']} couple(s) "
+                      f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
         entrees, fills_audit = fills_du_coffre(
-            workspace, debut_ms=debut, fin_ms=fin, positions=positions or None)
+            workspace, debut_ms=debut, fin_ms=fin, positions=positions or None,
+            **({"lire_lignes": lecteur_telechargements.lignes_fills} if lecteur_telechargements is not None else {}))
         if arret := _refus_source("transactions", fills_audit):
             motif_arret = "SOURCE_COFFRE_INCOMPLETE"
             print(f"   [ARRET] {arret}", flush=True)
@@ -451,7 +463,9 @@ def phase_1(
             carnets, carnets_audit = carnets_du_coffre(
                 workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
                 instants_par_coin=instants,
-                **({"lire_flux": lecteur.flux} if lecteur is not None else {}))
+                **({"lire_flux": lecteur.flux} if lecteur is not None else {}),
+                **({"lire_lignes": lambda c, a, b, _i=instants: lecteur_telechargements.lignes_carnets(
+                    c, a, b, instants_par_coin=_i)} if lecteur_telechargements is not None else {}))
         if arret := _refus_source("carnets", carnets_audit):
             motif_arret = "SOURCE_COFFRE_INCOMPLETE"
             print(f"   [ARRET] {arret}", flush=True)
@@ -475,6 +489,16 @@ def phase_1(
         manifeste = preparer_tranche(
             metaordres=metaordres, carnets=carnets, sortie=dossier,
             tranche=(debut, fin), identite=nom)
+        if lecteur_telechargements is not None:
+            # La provenance DITE à côté du manifeste (qui garde son format) : d'où viennent fills et carnets.
+            (dossier / PROVENANCE_TELECHARGEMENTS).write_text(json.dumps({
+                "schema": "hypersmart.tranche_telechargee.v1", "tranche": [debut, fin],
+                "fills": "SQD Portal (comptes du labo), réception = trade vu par CryptoHFTData + marge",
+                "carnets": "CryptoHFTData l2Book, réception observée + marge",
+                "audit_lecteur": lecteur_telechargements.audit, "audit_fills": fills_audit,
+                "audit_carnets": carnets_audit}, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+            print(f"        [TELECHARGEMENTS] fichiers {lecteur_telechargements.audit['fichiers']} ; fills écartés "
+                  f"{lecteur_telechargements.audit['fills']}", flush=True)
         if not sans_carnets:
             (dossier / MARQUE_SANS_CARNETS).unlink(missing_ok=True)
         audit = manifeste["audit_carnets"]
@@ -522,6 +546,26 @@ def phase_1(
         "arret": arret,
         "motif_arret": motif_arret,
     }
+
+
+def lecteur_des_telechargements(workspace: Path) -> Any:
+    """Le lecteur des jours téléchargés ; le site est lu SANS clé, au rythme permis.
+
+    Comptes lus = EXACTEMENT ceux que le téléchargement SQD a demandés (`hydromancer_fills.adresses_du_labo` : config,
+    comptes des collecteurs, tous les vaults de la dernière photo). Pas les seuls 56 vaults suivis : le 25/11/2026 à 12 h,
+    le coffre portait des fills de 140 comptes, et le corpus téléchargé ne doit en perdre aucun.
+    """
+    from hl_observer.backtesting.lecteur_telechargements import LecteurTelechargements
+
+    sys.path.insert(0, str(RACINE / "tools"))
+    from cryptohftdata_reseau import ClientCHD, Regulateur
+    from hydromancer_fills import adresses_du_labo
+
+    vaults = adresses_du_labo(workspace)
+    if not vaults:
+        raise SystemExit("[REFUS] aucun compte du labo (config/, runtime/data/, photo des vaults) : rien a lire")
+    client = ClientCHD(None, regulateur=Regulateur(depart=1, maximum=1, minimum=1))
+    return LecteurTelechargements(workspace, vaults=vaults, lire_chd=client.lire)
 
 
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
@@ -692,6 +736,9 @@ def main(argv: list[str] | None = None) -> int:
                          help="phase 1 : signaux seuls, sans carnets L2 (dossier des juges en avant ; le moteur le refuse)")
     parseur.add_argument("--index-carnets", action="store_true",
                          help="index experimental book_l2, limite a la phase 1")
+    parseur.add_argument("--telechargements", action="store_true",
+                         help="phase 1 : lire les jours TELECHARGES (SQD + CryptoHFTData, reception observee) au "
+                              "lieu du coffre ; ce qui manque est telecharge a la demande, sans cle")
     parseur.add_argument("--sans-reprise", action="store_true",
                          help="refait les tranches deja preparees")
     parseur.add_argument("--rangs", default="",
@@ -811,7 +858,9 @@ def _conduire(args: argparse.Namespace) -> int:
         bilan = phase_1(workspace, tranches, sortie, reprendre=not args.sans_reprise,
                         min_notionnel=args.min_notionnel, premier_rang=premier_rang,
                         **({"sans_carnets": True} if args.sans_carnets else {}),
-                        **({"index_carnets": True} if getattr(args, "index_carnets", False) else {}))
+                        **({"index_carnets": True} if getattr(args, "index_carnets", False) else {}),
+                        **({"lecteur_telechargements": lecteur_des_telechargements(workspace)}
+                           if getattr(args, "telechargements", False) else {}))
         allegement = bilan["allegement"]
         print(f"=== PHASE 1 terminee : {bilan['tranches_preparees']} preparee(s), "
               f"{bilan['tranches_deja_faites']} deja faite(s) ===")

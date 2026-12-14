@@ -81,6 +81,9 @@ from labo_autonome_textes import (  # noqa: E402
 
 RACINE = Path(__file__).resolve().parents[1]
 DOSSIER = Path("runtime") / "labo_autonome"
+#: D'où vient un corpus neuf. 14/12/2026 : le Certificateur est arrêté, le coffre figé ; le labo lit les JOURS
+#: TÉLÉCHARGÉS (fills SQD validés + réception et carnets CryptoHFTData lus à la demande, `--telechargements`).
+COFFRE, TELECHARGEMENTS = "COFFRE", "TELECHARGEMENTS"
 ETAT, JOURNAL, BILAN, ARRET, VERROU = "ETAT.json", "JOURNAL.ndjson", "OU_EN_EST_LE_LABO.txt", "ARRET.txt", "VERROU.json"
 #: Ce que le garde memoire ecrit quand il met le labo en pause ou le reprend (``garde_memoire_labo.JOURNAL``).
 JOURNAL_DU_GARDE = Path("runtime") / "reports" / "copy_vault_quant_lab" / "GARDE_MEMOIRE_LABO.ndjson"
@@ -133,6 +136,17 @@ PAS_DES_TRANCHES_DES_JUGES_MS = 3 * 3_600_000
 #: Un creneau n'est prepare qu'une fois clos depuis 48 h : un rattrapage du coffre peut encore arriver apres coup, et un
 #: creneau prepare trop tot resterait incomplet (la reprise ne refait jamais une tranche deja preparee).
 MARGE_DES_JUGES_MS = 48 * 3_600_000
+#: 14/12/2026 — COFFRE FIGÉ (place disque ; décision déléguée par Florent : « je te laisse décider le meilleur pour
+#: nous »). Les deux juges 8 h n'avaient encore RIEN mesuré (« TROP TOT », 6 jours sur 28) : leurs signaux viennent des
+#: jours TÉLÉCHARGÉS, pour toute leur fenêtre depuis le 3/12 (une seule source), dans ce dossier neuf ; protocoles et
+#: leaders gelés recopiés à l'octet, avenant écrit avant toute mesure. L'ancien dossier reste tel quel (preuve). Un juge
+#: qui aurait déjà écrit son verdict sur le coffre y reste (un seul regard).
+ESPACE_DES_JUGES_8H_TELECHARGEMENTS = Path("runtime") / "labo_autonome" / "juges_gros_ordres_8h_telechargements"
+AVENANT_DES_JUGES_8H = "AVENANT_SOURCE_TELECHARGEMENTS.json"
+#: le ruban des bougies de 5 minutes (même outil que celles du coffre), lu par les juges après la fin du coffre
+RUBAN_DES_BOUGIES_5M = Path("runtime") / "history" / "candles_5m.jsonl"
+#: un créneau clos depuis 48 h n'est préparé que si les bougies couvrent sa fin + 8 h + 10 min : 48 - 8,2 = 39 h
+FRAICHEUR_DES_BOUGIES_MS = 39 * 3_600_000
 
 
 def _ms_du_jour(jour: str) -> int:
@@ -257,20 +271,28 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
                          f"(il en faut {DISQUE_MIN_GO:.0f})")
     if preparation:
         return plein or memoire or {"action": "PREPARER_CORPUS", "dossier": preparation.get("dossier"),
-                                    "pourquoi": "je reprends la préparation du corpus neuf là où elle s'est arrêtée"}
+                                    "pourquoi": "je reprends la préparation du corpus neuf là où elle s'est arrêtée",
+                                    **({"source": contexte["source_du_corpus"]} if "source_du_corpus" in contexte else {})}
     # Le certificateur ne bloque un corpus neuf que s'il scelle encore ce que le corpus lit.
     neufs = contexte.get("jours_neufs")
     remplissage = bool(contexte.get("coffre_en_remplissage")) and not contexte.get("coffre_utile_stable")
-    a_preparer = exploration is None or (neufs is not None and neufs >= JOURS_NEUFS_MIN)
+    # 14/12/2026 : un corpus venu d'une AUTRE source que celle du pilote (le coffre, quand le pilote lit les
+    # téléchargements) est remplacé sans attendre deux jours neufs : il ne voyait que 0,85 % des renforcements.
+    autre_source = bool(contexte.get("corpus_d_une_autre_source")) and exploration is not None
+    a_preparer = exploration is None or (neufs is not None and neufs >= JOURS_NEUFS_MIN) or autre_source
     abandon, maintenant = etat.get("preparation_abandonnee_a"), contexte.get("maintenant")
     patiente = None
     if isinstance(abandon, (int, float)) and isinstance(maintenant, (int, float)) and maintenant - abandon < DELAI_APRES_ABANDON_S:
         patiente = attendre("la préparation d'un corpus a échoué trois fois de suite : je réessaie à "
                             f"{time.strftime('%H:%M', time.localtime(abandon + DELAI_APRES_ABANDON_S))} (détail au journal)")
     if a_preparer and not remplissage and plein is None and patiente is None:
-        return memoire or {"action": "PREPARER_CORPUS", "dossier": None, "pourquoi": (
-            "aucun corpus prêt : j'en prépare un depuis le coffre" if exploration is None
-            else f"le coffre porte {_fr(neufs)} jours de plus que le corpus : j'en prépare un neuf")}
+        return memoire or {"action": "PREPARER_CORPUS", "dossier": None,
+                           **({"source": contexte["source_du_corpus"]} if "source_du_corpus" in contexte else {}), "pourquoi": (
+            "aucun corpus prêt : j'en prépare un" if exploration is None
+            else ("le corpus courant ne vient pas de la source du labo ("
+                  + ("le coffre" if contexte.get("source_du_corpus") == COFFRE else "les téléchargements")
+                  + ") : j'en prépare un neuf") if autre_source
+            else f"la source porte {_fr(neufs)} jours de plus que le corpus : j'en prépare un neuf")}
     if exploration is not None and exploration.get("ouverte"):
         return memoire or {"action": "EXPLORER", "pourquoi": "lot suivant du moteur sur le corpus courant"}
     if a_preparer and patiente is not None:
@@ -331,9 +353,10 @@ def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | No
     return pause
 
 
-def nouvelle_exploration(corpus: Path, espace: Path, *, plan: Mapping[str, Any] | None, depuis_utc: str) -> dict[str, Any]:
+def nouvelle_exploration(corpus: Path, espace: Path, *, plan: Mapping[str, Any] | None, depuis_utc: str,
+                        source: str = COFFRE) -> dict[str, Any]:
     couverture = (plan or {}).get("couverture") or {}
-    return {"corpus": str(corpus), "espace": str(espace), "depuis_utc": depuis_utc,
+    return {"corpus": str(corpus), "espace": str(espace), "depuis_utc": depuis_utc, "source": source,
             "du": _jour(couverture.get("premier_ms")), "au": _jour(couverture.get("dernier_ms")),
             "lots": 0, "essais": 0, "comptes": 0, "positifs": 0, "prometteurs": 0, "meilleur": None, "jours_actifs_max": None,
             "verdict_R": None, "essais_R": None, "ouverte": True, "raison": None, "echecs_de_suite": 0,
@@ -534,7 +557,10 @@ class Pilote:
                  candidats: Callable[[Path], list[str]] | None = None,
                  titrer: Callable[[str], None] | None = None,
                  suivi_quotidien: Callable[[Path], bool] | None = None,
-                 horloge: Callable[[], float] | None = None) -> None:
+                 menage: Callable[[Path], str | None] | None = None,
+                 horloge: Callable[[], float] | None = None,
+                 telechargement: Callable[[Path], bool] | None = None,
+                 source_du_corpus: str = COFFRE) -> None:
         self.racine = Path(racine).resolve()
         self.dossier = self.racine / DOSSIER
         self.lancer = lancer or (lambda commande, **options: lancer_un_outil(commande, racine=self.racine,
@@ -548,6 +574,14 @@ class Pilote:
         self.titrer = titrer
         #: Le passage quotidien du labo (compte papier de 100 USD, suivis geles). ``None`` : rien n'est lance (tests).
         self.suivi_quotidien = suivi_quotidien
+        #: Le ménage du labo (14/12/2026, ``tools/labo_menage.py``) : le périmé compressé sans perte, le cache mort retiré.
+        #: ``None`` : rien n'est touché (tests, lecture seule).
+        self.menage = menage
+        #: Le téléchargement des jours neufs (14/12/2026, ``plan_jours_telecharges.telecharger_si_du``). ``None`` : rien.
+        self.telechargement = telechargement
+        if source_du_corpus not in (COFFRE, TELECHARGEMENTS):
+            raise ValueError(f"source du corpus inconnue : {source_du_corpus!r}")
+        self.source_du_corpus = source_du_corpus
         self.horloge = horloge or time.time
         self._attente: str | None = None
         self._fraicheur: tuple[float, dict[str, str | None]] | None = None
@@ -701,10 +735,22 @@ class Pilote:
         except OSError:
             frais = False
         if not frais:
-            self.lancer(self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc", depuis_utc,
-                                     "--sortie", fichier), lourd=False, sortie=self.dossier / "juges" / "plan_du_coffre.txt")
+            self.lancer(self._commande_du_plan(depuis_utc, fichier), lourd=False,
+                        sortie=self.dossier / "juges" / "plan_du_coffre.txt")
         plan = _lire_json(fichier)
         return plan if isinstance(plan, dict) else None
+
+    def _commande_du_plan(self, depuis_utc: str, sortie: Path) -> list[str]:
+        """Le plan des tranches : lu dans l'index du coffre, ou (14/12/2026) dans les jours téléchargés et validés."""
+        if self.source_du_corpus == TELECHARGEMENTS:
+            return self._python("plan_jours_telecharges.py", self.racine, "--depuis-utc", depuis_utc, "--sortie", sortie)
+        return self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc", depuis_utc,
+                            "--sortie", sortie)
+
+    def _corpus_d_une_autre_source(self, etat: Mapping[str, Any]) -> bool:
+        """Vrai si le corpus courant vient d'une autre source que celle du pilote (sans source notée : le coffre)."""
+        expl = etat.get("exploration")
+        return bool(expl) and (expl.get("source") or COFFRE) != self.source_du_corpus
 
     def _observer_la_machine(self, etat: Mapping[str, Any]) -> dict[str, Any]:
         import garde_memoire_labo as garde
@@ -713,6 +759,8 @@ class Pilote:
         contexte: dict[str, Any] = {"aujourd_hui": time.strftime("%Y-%m-%d"), **classer_les_processus(_processus(), les_miens=miens)}
         expl = etat.get("exploration")
         contexte["jours_neufs"] = None
+        contexte["source_du_corpus"] = self.source_du_corpus
+        contexte["corpus_d_une_autre_source"] = self._corpus_d_une_autre_source(etat)
         if expl:
             contexte["jours_neufs"] = jours_neufs(_lire_json(self._chemin(expl["corpus"]).parent / "plan_tranches.json"),
                                                   self._plan_du_coffre(str(expl.get("depuis_utc") or "")))
@@ -813,7 +861,7 @@ class Pilote:
                                                         "--espace", dossier)))
         signaux = self._preparer_les_signaux_des_juges()
         if signaux["pret"]:
-            juges8 = self.racine / ESPACE_DES_JUGES_8H
+            juges8 = self._espace_des_juges_8h()
             juges += [
                 ("gros_ordres_8h", self._python("derive_longue_apres_signal.py", "--mesurer", "--variante", "en_avant", "--espace", juges8)),
                 ("gros_ordres_8h_90_jours", self._python("gros_ordres_tenus_8_heures.py", "--mesurer", "--variante", "second_regard",
@@ -839,29 +887,106 @@ class Pilote:
         """Ou le verdict du juge « leaders 5 min » est garde, hors de tout corpus (4/12/2026, n° 308)."""
         return self.dossier / "juges" / "resultats" / RESULTAT_DU_JUGE_DES_LEADERS
 
+    def _fin_du_coffre(self) -> Any:
+        """La fin des données du COFFRE, où les juges 8 h lisent leurs signaux (protocole écrit d'avance).
+
+        14/12/2026 : quand le pilote lit les téléchargements, `plan_candidat.json` dit la fin des TÉLÉCHARGEMENTS ; y borner
+        les juges ferait préparer à vide des jours que le coffre n'a pas. Le plan du coffre est alors lu à part (2 s, lecture
+        seule), refait au plus toutes les 30 minutes."""
+        if self.source_du_corpus == COFFRE:
+            fichier = self.dossier / "plan_candidat.json"
+        else:
+            fichier = self.dossier / "plan_du_coffre_des_juges.json"
+            try:
+                frais = time.time() - fichier.stat().st_mtime < PLAN_VALABLE_S
+            except OSError:
+                frais = False
+            if not frais:
+                self.lancer(self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc",
+                                         DEBUT_DES_JUGES_8H, "--sortie", fichier), lourd=False,
+                            sortie=self.dossier / "juges" / "plan_du_coffre_des_juges.txt")
+        plan = _lire_json(fichier)
+        return (plan.get("couverture") or {}).get("dernier_ms") if isinstance(plan, dict) else None
+
+    def _juges_8h_sur_les_telechargements(self) -> bool:
+        """Vrai quand les juges 8 h lisent les jours téléchargés : pilote en mode téléchargements, et aucun verdict
+        déjà écrit sur le coffre (un seul regard)."""
+        if self.source_du_corpus == COFFRE:
+            return False
+        return not any((self.racine / ESPACE_DES_JUGES_8H).glob("*RESULTAT*.json"))
+
+    def _espace_des_juges_8h(self) -> Path:
+        return self.racine / (ESPACE_DES_JUGES_8H_TELECHARGEMENTS if self._juges_8h_sur_les_telechargements()
+                              else ESPACE_DES_JUGES_8H)
+
+    def _ecrire_l_avenant_des_juges_8h(self, espace: Path) -> None:
+        """L'avenant des juges 8 h, écrit UNE fois, avant toute mesure : ce qui change (la source) et ce qui ne change
+        pas (protocoles et leaders gelés, recopiés à l'octet : leurs empreintes y sont)."""
+        chemin = espace / AVENANT_DES_JUGES_8H
+        if chemin.exists():
+            return
+        contenu = {
+            "schema": "hypersmart.avenant_juges_gros_ordres_8h.v1",
+            "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "avant_toute_mesure": True,
+            "preuve_avant_toute_mesure": (f"aucun verdict dans {ESPACE_DES_JUGES_8H.as_posix()} ; les deux juges répondaient "
+                                          "TROP TOT (6 jours sur 28) : rien mesuré, rien écrit"),
+            "preenregistrements_inchanges": {nom: hashlib.sha256((espace / nom).read_bytes()).hexdigest()
+                                             for nom in PREENREGISTREMENTS_DES_JUGES_8H if (espace / nom).is_file()},
+            "regle": "inchangée : mêmes leaders gelés, même protocole, même graine, même code de mesure",
+            "signaux": ("fills TÉLÉCHARGÉS (SQD Portal, tous les fills des comptes du labo) pour TOUTE la fenêtre depuis le "
+                        "3/12 : une seule source ; réception = heure observée par CryptoHFTData pour le même trade + 20 s "
+                        "(au-delà du p99 de notre propre retard) ; prouvés identiques au coffre sur le recouvrement "
+                        "(25/11, 74 103 fills sur 74 103) et plus complets"),
+            "prix": ("bougies de 5 minutes du coffre jusqu'à sa dernière, puis le ruban runtime/history/candles_5m.jsonl "
+                     "écrit par le MÊME outil (backfill_candles_vaults, REST_BACKFILL_5M) que le coffre recevait"),
+            "pourquoi": "coffre figé le 14/12/2026 (place disque) : il n'aurait plus reçu aucun jour",
+            "ancien_dossier": f"{ESPACE_DES_JUGES_8H.as_posix()} (gardé tel quel)",
+            "paper_read_only": True, "real_execution": False}
+        with chemin.open("x", encoding="utf-8", newline="\n") as flux:
+            flux.write(json.dumps(contenu, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+
     def _preparer_les_signaux_des_juges(self) -> dict[str, Any]:
         """Prolonge le dossier des juges « gros ordres 8 h » : creneaux fixes de 3 h depuis le 3/12, clos depuis 48 h,
-        prepares SANS carnets ; seuls les creneaux neufs sont faits (la phase 1 reprend les autres)."""
-        espace = self.racine / ESPACE_DES_JUGES_8H
+        prepares SANS carnets ; seuls les creneaux neufs sont faits (la phase 1 reprend les autres).
+        14/12/2026 : en mode téléchargements, dossier neuf lu sur les jours téléchargés (voir ESPACE_DES_JUGES_8H_...)."""
+        telecharges = self._juges_8h_sur_les_telechargements()
+        espace = self._espace_des_juges_8h()
         espace.mkdir(parents=True, exist_ok=True)
         origine = self.racine / ORIGINE_DES_PREENREGISTREMENTS
         for nom in PREENREGISTREMENTS_DES_JUGES_8H:
             if not (espace / nom).exists() and (origine / nom).is_file():
                 shutil.copy2(origine / nom, espace / nom)
-        plan_du_coffre = _lire_json(self.dossier / "plan_candidat.json")
-        dernier = ((plan_du_coffre.get("couverture") or {}).get("dernier_ms")
-                   if isinstance(plan_du_coffre, dict) else None)
+        if telecharges:
+            self._ecrire_l_avenant_des_juges_8h(espace)
+            plan_des_jours = _lire_json(self.dossier / "plan_candidat.json")
+            dernier = ((plan_des_jours.get("couverture") or {}).get("dernier_ms")
+                       if isinstance(plan_des_jours, dict) else None)
+            try:
+                bougies_ms = (self.racine / RUBAN_DES_BOUGIES_5M).stat().st_mtime * 1000
+            except OSError:
+                return {"pret": False, "code": None, "tranches": 0,
+                        "pourquoi": "bougies de 5 minutes absentes (runtime/history/candles_5m.jsonl)"}
+            try:
+                dernier = min(float(dernier), bougies_ms + FRAICHEUR_DES_BOUGIES_MS)
+            except (TypeError, ValueError):
+                dernier = None
+        else:
+            dernier = self._fin_du_coffre()
         tranches = tranches_des_juges(_ms_du_jour(DEBUT_DES_JUGES_8H), dernier)
         if not tranches:
-            return {"pret": False, "code": None, "tranches": 0, "pourquoi": "aucun créneau clos depuis 48 h dans le coffre"}
+            return {"pret": False, "code": None, "tranches": 0,
+                    "pourquoi": "aucun créneau clos depuis 48 h (et couvert par les bougies)" if telecharges
+                    else "aucun créneau clos depuis 48 h dans le coffre"}
         plan = espace / "plan_tranches.json"
         plan.write_text(json.dumps({
             "schema": "hypersmart.plan_tranches_juges.v1", "debut_utc": DEBUT_DES_JUGES_8H,
-            "pas_ms": PAS_DES_TRANCHES_DES_JUGES_MS, "marge_ms": MARGE_DES_JUGES_MS, "fin_du_coffre_ms": dernier,
+            "pas_ms": PAS_DES_TRANCHES_DES_JUGES_MS, "marge_ms": MARGE_DES_JUGES_MS, "fin_des_donnees_ms": dernier,
+            "source": TELECHARGEMENTS if telecharges else COFFRE,
             "tranches": [list(t) for t in tranches], "sans_carnets": True,
             "paper_read_only": True, "real_execution": False}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         passe = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "1", "--plan", plan,
-                                         "--sortie", espace / "phase1", "--sans-carnets", "--journal", espace / "phase1.log"),
+                                         "--sortie", espace / "phase1", "--sans-carnets", "--journal", espace / "phase1.log",
+                                         *(["--telechargements"] if telecharges else [])),
                             lourd=True, sortie=self.dossier / "juges" / "signaux_des_juges.txt")
         pret = passe["code"] == 0
         return {"pret": pret, "code": passe["code"], "tranches": len(tranches),
@@ -905,13 +1030,14 @@ class Pilote:
             self.ecrire_l_etat(etat)                 # garde avant l'etape longue : une fenetre fermee reprendra ici
         dossier, plan = Path(preparation["dossier"]), Path(preparation["dossier"]) / "plan_tranches.json"
         if not plan.exists():
-            passe = self.lancer(self._python("conduire_labo_par_tranches.py", self.racine, "--depuis-le-coffre", "--depuis-utc",
-                                             preparation["depuis_utc"], "--sortie", plan), lourd=False,
+            passe = self.lancer(self._commande_du_plan(preparation["depuis_utc"], plan), lourd=False,
                                 sortie=self.dossier / "juges" / "plan_du_corpus.txt")
             if passe["code"] != 0 or not plan.exists():
                 return echec("plan des tranches", passe["code"] or 2)
         tranches = self.lancer(self._python("labo_deux_phases.py", self.racine, "--phase", "1", "--plan", plan, "--sortie", dossier / "phase1",
-                                            "--journal", dossier / "phase1.log", "--contrat-lanceur"), lourd=True)
+                                            "--journal", dossier / "phase1.log", "--contrat-lanceur",
+                                            *(["--telechargements"] if self.source_du_corpus == TELECHARGEMENTS else [])),
+                               lourd=True)
         # La preparation s'est arretee d'elle-meme faute de memoire : pas un echec. Tout autre arret (PHASE_1_NON_MESURABLE :
         # source du coffre refusee, plan illisible) en est un : trois, puis le pilote patiente.
         if tranches["code"] in (3, PHASE_1_REPRISE_MEMOIRE):
@@ -922,7 +1048,8 @@ class Pilote:
         if ancienne:
             etat.setdefault("historique", []).append({cle: ancienne.get(cle) for cle in
                                                       ("du", "au", "corpus", "espace", "lots", "essais", "positifs", "meilleur", "raison")})
-        etat["exploration"] = nouvelle_exploration(dossier / "phase1", dossier, plan=_lire_json(plan), depuis_utc=preparation["depuis_utc"])
+        etat["exploration"] = nouvelle_exploration(dossier / "phase1", dossier, plan=_lire_json(plan), depuis_utc=preparation["depuis_utc"],
+                                                   source=self.source_du_corpus)
         etat["preparation"], etat["echecs_de_preparation"] = None, 0
         etat.pop("preparation_abandonnee_a", None)
         return {**tranches, "etape": "corpus prêt", "corpus": str(dossier / "phase1")}
@@ -932,6 +1059,14 @@ class Pilote:
         if self.suivi_quotidien is not None and self.suivi_quotidien(self.racine):
             self.dire("Passage quotidien du labo lancé en arrière-plan (compte papier de 100 $, suivis gelés).")
             self._journal({"action": "SUIVI_QUOTIDIEN_LANCE"})
+        if self.menage is not None:
+            fait = self.menage(self.racine)
+            if fait:
+                self.dire(fait)
+                self._journal({"action": "MENAGE", "bilan": fait})
+        if self.telechargement is not None and self.telechargement(self.racine):
+            self.dire("Téléchargement des jours neufs lancé en arrière-plan (fills complets des comptes du labo, sans clé).")
+            self._journal({"action": "TELECHARGEMENT_LANCE"})
         etat = self.lire_l_etat()
         contexte = self.observer(etat)
         action = prochaine_action(etat, contexte)
@@ -1018,6 +1153,32 @@ def lancer_le_suivi_quotidien(racine: Path) -> bool:
         return False
 
 
+def lancer_le_menage(racine: Path) -> str | None:
+    """Le ménage du labo s'il est dû (sa règle : au plus une fois par 20 heures, 25 Go au plus). Rend la phrase à dire.
+    Une panne ici n'arrête jamais la recherche, mais elle est dite à l'écran."""
+    try:
+        import labo_menage
+
+        return labo_menage.faire_le_menage_si_du(Path(racine))
+    except Exception as erreur:  # noqa: BLE001 - le ménage est un service rendu, jamais une raison d'arrêter la recherche
+        print(f"[{time.strftime('%H:%M:%S')}] Le ménage du labo n'a pas pu se faire ({type(erreur).__name__}: {erreur}) : "
+              "la recherche continue, il sera retenté au prochain tour.", flush=True)
+        return None
+
+
+def lancer_les_telechargements(racine: Path) -> bool:
+    """Le téléchargement des jours neufs s'il est dû (au plus toutes les 6 heures, en arrière-plan). Vrai s'il vient de
+    partir. Une panne ici n'arrête jamais la recherche, mais elle est dite à l'écran."""
+    try:
+        import plan_jours_telecharges
+
+        return bool(plan_jours_telecharges.telecharger_si_du(Path(racine)))
+    except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison d'arrêter la recherche
+        print(f"[{time.strftime('%H:%M:%S')}] Le téléchargement des jours neufs n'a pas pu partir ({type(erreur).__name__}: "
+              f"{erreur}) : la recherche continue, il sera retenté au prochain tour.", flush=True)
+        return False
+
+
 lire_les_essais_ = lire_les_essais
 lire_le_jugement_ = lire_le_jugement
 
@@ -1031,8 +1192,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--etat", action="store_true", help="dit ou il en est et ce qu'il ferait, sans rien lancer")
     ap.add_argument("--une-passe", action="store_true", help="fait un seul tour puis s'arrete")
     a = ap.parse_args(argv)
+    # 14/12/2026 : corpus depuis les TÉLÉCHARGEMENTS (coffre figé). Preuves du 25/11 12 h avant la bascule : fills SQD
+    # identiques à ceux du coffre (74 103/74 103, 0 écart) et 93 369 de plus ; carnets identiques au même instant
+    # (milieu, fourchette, capacité) ; 345 des 346 métaordres copiables du coffre retrouvés, 20 324 au total.
     pilote = Pilote(a.racine, titrer=None if a.etat else meilleure_strategie._titrer,
-                    suivi_quotidien=None if a.etat else lancer_le_suivi_quotidien)
+                    suivi_quotidien=None if a.etat else lancer_le_suivi_quotidien,
+                    menage=None if a.etat else lancer_le_menage,
+                    telechargement=None if a.etat else lancer_les_telechargements,
+                    source_du_corpus=TELECHARGEMENTS)
     if a.etat:
         etat = pilote.lire_l_etat()
         contexte = pilote.observer(etat)

@@ -338,8 +338,10 @@ def manifeste_de_provenance_locale(
 
     empreintes: list[str] = []
     fills = livres = 0
-    tranches = 0
+    tranches = telechargees = 0
     for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        # 14/12/2026 : une tranche préparée depuis les TÉLÉCHARGEMENTS porte ce fichier (`tools/labo_deux_phases.py`).
+        telechargees += (dossier / "PROVENANCE_TELECHARGEMENTS.json").is_file()
         chemin = dossier / MANIFESTE
         manifeste = _manifeste_de_tranche(chemin)
         empreintes.append(str(manifeste.get("sha256_metaordres", "")))
@@ -397,9 +399,14 @@ def manifeste_de_provenance_locale(
         # et pourquoi, donc il est lisible et refusable.
         **({"min_notionnel_leader_usd": float(min_notionnel_leader)}
            if min_notionnel_leader else {}),
+        "source_du_corpus": ("TELECHARGEMENTS" if telechargees == tranches and tranches
+                             else "MIXTE" if telechargees else "COFFRE"),
         "provenance_note": (
-            f"Corpus LOCAL prepare en deux phases depuis le coffre local (index {index_sha[:12]}). "
-            "PAS passe par la chaine SAFE cloud : tout resultat est EXPLORATOIRE et ne "
+            (f"Corpus LOCAL prepare en deux phases depuis le coffre local (index {index_sha[:12]}). "
+             if not telechargees else
+             f"Corpus LOCAL prepare en deux phases depuis les TÉLÉCHARGEMENTS ({telechargees}/{tranches} tranches : "
+             f"fills SQD, réception et carnets CryptoHFTData ; index du coffre {index_sha[:12]}). ")
+            + "PAS passe par la chaine SAFE cloud : tout resultat est EXPLORATOIRE et ne "
             "peut pas devenir champion."
         ),
         "tranches": tranches,

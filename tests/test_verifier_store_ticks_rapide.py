@@ -143,4 +143,7 @@ def test_un_morceau_immuable_deja_juge_invalide_n_est_plus_relu(tmp_path: Path, 
     assert second["anomalies"] == 1, "toujours compté comme anomalie"
     monkeypatch.setattr(V, "REGLES_VERIFICATION", V.REGLES_VERIFICATION + "-nouvelles")
     V.verifier_store(tmp_path, budget_s=1e9)
-    assert relus == ["ticks.0-0.002.jsonl.gz"], "règles changées : le morceau invalide est relu"
+    # 13/12/2026 : règles changées -> TOUT est relu, le morceau invalide comme le valide (contrat :
+    # test_verifier_store_ticks.py::test_changement_des_regles_invalide_les_preuves_et_la_generation ; une règle
+    # nouvelle peut invalider un morceau jugé bon). Ce test vérifie que l'invalide en fait partie.
+    assert sorted(relus) == ["ticks.0-0.002.jsonl.gz", "ticks.1-2.001.jsonl.gz"], "règles changées : tout est relu"

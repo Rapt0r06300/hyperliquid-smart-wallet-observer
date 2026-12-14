@@ -31,6 +31,11 @@ from typing import Any
 # causale au même titre que LIVE_WS *grâce à* la discipline high-water ci-dessous.
 LIVE_POLL_SOURCE = "LIVE_POLL"
 
+# 14/12/2026 : fill TÉLÉCHARGÉ (SQD) dont l'heure de réception est celle, OBSERVÉE, d'un collecteur en direct externe
+# (CryptoHFTData, même tid) plus une marge mesurée : voir `copy_vault_telechargements_vers_labo`. Provenance distincte,
+# jamais confondue avec notre collecte ; causale parce que son heure de réception est une vraie observation.
+TELECHARGE_RECU_EXTERNE_SOURCE = "TELECHARGE_RECU_EXTERNE"
+
 
 def _fill_identity(fill: Mapping[str, Any]) -> str | None:
     """Identité stable d'un fill pour dédupliquer à l'intérieur d'un même ms."""
@@ -351,8 +356,11 @@ def is_causal_live_source(source: object) -> bool:
 
     Point unique de vérité partagé par les portes causales du pipeline, pour que
     ``LIVE_POLL`` soit traité exactement comme ``LIVE_WS`` — ni plus, ni moins.
+    14/12/2026 : ``TELECHARGE_RECU_EXTERNE`` aussi — fill téléchargé dont l'heure de
+    réception est celle, OBSERVÉE, d'un collecteur en direct externe (même tid) plus une
+    marge au-delà du p99 de notre propre retard mesuré ; jamais une heure estimée.
     """
-    return source in {"LIVE_WS", LIVE_POLL_SOURCE}
+    return source in {"LIVE_WS", LIVE_POLL_SOURCE, TELECHARGE_RECU_EXTERNE_SOURCE}
 
 
 # ---------------------------------------------------------------------------
