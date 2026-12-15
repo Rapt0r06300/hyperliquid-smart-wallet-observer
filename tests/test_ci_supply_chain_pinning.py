@@ -39,6 +39,8 @@ MUTATING_WORKFLOWS = frozenset({
     "campaign-resilience-receipt.yml",
     "campaign-watchdog.yml",
     "collect-and-publish-v2.yml",
+    # 15/12/2026 : copie les artefacts des collectes cloud (effaces apres 14 jours) dans des releases permanentes.
+    "collectes-cloud-vers-releases.yml",
     "collect-copy-vault-v2.yml",
     "collect-event-intelligence-v2.yml",
     "collect-official-archives-v2.yml",

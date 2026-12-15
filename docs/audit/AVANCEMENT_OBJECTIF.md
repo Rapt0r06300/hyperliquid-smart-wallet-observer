@@ -5102,3 +5102,128 @@ Le coffre est figé depuis ce matin (place disque). Trois juges en avant n'aurai
 **Correction d'une estimation donnée hier** : une tranche prend environ 25 min (22 à 30), pas 10. Le premier corpus demandera environ 4 jours.
 
 **Tests.** 399 verts sur les fichiers touchés. Seul rouge : `test_pas_de_nouveau_fichier_geant`, avec les 3 fichiers de Codex, inchangé.
+
+## 15/12/2026 13:43 — LE « GROS MORCEAU » DU DISQUE : INVENTAIRE, CONTRE-AUDIT DE GROK BOT, RIEN RETIRÉ SANS LE « OUI » DE FLORENT
+
+**Fait avant :** ancienne préparation périmée `runtime/labo_deux_phases_20261214_183709/phase1` (46 tranches avec la marge de 20 s, ~15 Go) supprimée avec l'accord de Florent. Une note `SUPPRIME_LE_15_12.txt` reste dans le dossier. C: : 366 → 381 Go libres.
+
+**Inventaire mesuré (Go), avec qui le lit :**
+- ⭐ `runtime/recovery/full/usable` **143** (1,79 M fragments). Copie locale, restaurée par AlinaSync, de 21 407 pièces des releases GitHub du dépôt (la collecte cloud SAFE). Exclue par le Certificateur, plus lue par le pipeline du labo.
+  - La carte du 14/12, tronquée à 600 000 fichiers, la donnait à 46 Go : faux.
+  - **Vérifié à 13:3x :** les 21 407 pièces existent toujours sur GitHub, même taille, même sha256 publié par GitHub (`digest`), 0 écart.
+  - Preuve gardée : `runtime/recovery/full/recovery_pieces.json` et `verif_releases.json`.
+- `gionuibk_carnets` 104,1 : seule source gratuite des carnets du 28/07 au 28/09/2025, sans licence → GARDÉ.
+- Coffre LOCAL 92,8, détail de l'index : bbo 47,4 ; micro_bbo 10,6 ; trades_marche 7,2 ; asset_ctx 5,2 ; fills_forward 4,4 ; book_l2 3,6 ; explorer_tx 3,1 ; le reste < 2.
+- `hydromancer_fills/comptes_du_labo` 65,7 : positions reconstruites → GARDÉ.
+- Zips bruts CryptoHFTData (`reports/.../facteurs_marche/externe_cryptohftdata/brut`) 66,9 :
+  - mark_price du comptant 46,2 et open_interest des perpétuels 20,7 ;
+  - seule copie (verdict `BRUT_PLUS_PETIT`) ;
+  - seul lecteur : la piste close « facteurs de marché ».
+- CryptoHFTData compacté du coffre externe 79,6. Le lecteur du labo lit les trades et carnets des perpétuels ; le comptant (22,2) n'est lu par personne.
+- `research_lab` : copiabilite_cache 34,9 et decouverte_cache 5,7 (études de Codex, dérivées du coffre). `runtime/archive` 30.
+- `runtime/data/market_ticks` ≥ 33 : nos ticks natifs, ni dans git ni dans le cloud. `catalog/data-index-parts` 30,5 (suivi par git).
+- Hors données : pas de `hiberfil.sys`, cache pip 0,1 Go. Les points de restauration demandent les droits administrateur.
+
+**Contre-audit de Grok Bot (13:3x, `origin/main` au commit 2f330c2, lecture seule) :**
+1. **Mal rangés :**
+   - `market_ticks` : la partie Hyperliquid contient nos heures de réception, donc GARDER. OKX et Gate pourraient partir (ce sont nos données, non retéléchargeables : décision de Florent).
+   - `catalog` : GARDER. C'est l'index qui certifie toute restauration ; l'effacer pousserait la suppression sur `main`.
+2. **Retirables avec preuve, du moins risqué au plus risqué :**
+   - b. comptant compacté (22,2) : aucun juge préenregistré ne cite mark_price, open_interest ni asset_ctx ;
+   - f. archive (30) : après avoir vérifié qu'aucun rapport ne cite `runtime/archive` ;
+   - a. zips bruts (66,9) : après avoir retéléchargé 3 heures au hasard (même sha256, ou empreinte du contenu décompressé) ;
+   - c. perpétuels compactés (32,7) : garder le dernier jour (le pilote lit son nom) ;
+   - d. caches (40,6) : JAMAIS avant le coffre, sinon les études de Codex deviennent irreproductibles ;
+   - e. orderbooks Hydromancer (21,1) : seulement en notant le commit exact du jeu Hugging Face.
+3. **Coffre LOCAL :** preuve sur TOUS les jours du 1/11 au 13/12, avec ces seuils proposés :
+   - fills retrouvés à au moins 99,5 % par jour et par vault ;
+   - au plus 0,1 % des fills où le pont devance notre réception, et aucun jour au-dessus de 1 % ;
+   - âge des carnets mesuré ;
+   - juges rejoués sur les deux sources : mêmes décisions, PnL à moins de 1 % du capital papier.
+   - Extrait à garder : fills_forward, position, book_l2 et liquidations (~8,2 Go).
+4. **gionuibk :** garder (irremplaçable, sans licence donc pas de republication).
+5. **recovery :** « faisable, et c'est le meilleur gain ». Quatre contrôles :
+   - inventaire `--preflight-only` ;
+   - aucune pièce sans `digest` ;
+   - retéléchargement de ~1 % au hasard, haché ;
+   - garder SAFE_SHARDS.sqlite3, les rapports et un JSON figé (release, pièce, nom, taille, sha).
+   - Risque qui reste : GitHub devient la seule copie.
+6. **Pièges :**
+   - suppression définitive, pas la Corbeille ;
+   - ne jamais effacer un fichier suivi par git ;
+   - les caches avant le coffre ;
+   - retéléchargement d'essai juste avant chaque retrait.
+
+**État :** rien d'autre n'est retiré. Chaque retrait attend le « oui » de Florent. Pour recovery, deux contrôles sur quatre sont faits par l'API GitHub (existence + sha publié, 0 écart) ; l'échantillon de 1 % reste à retélécharger.
+
+## 15/12/2026 — VERS « AUCUNE DONNÉE GARDÉE SUR LE PC » : recovery prêt à retirer, plan pour le reste
+
+Florent : « Il faut réussir à tout télécharger, même les tics […] sans les garder définitivement pour la place du disque. Il faut trouver une solution parfaite. »
+
+**recovery (143 Go) : les quatre contrôles de Grok Bot sont faits.**
+1. Les 21 407 pièces existent sur GitHub, avec la même taille et le même sha256 publié (`digest`) : 0 écart.
+2. Aucune pièce n'est sans empreinte.
+3. Échantillon de 1 % (graine 20261215, 214 pièces, 1,68 Go) retéléchargé et haché : 214/214 identiques. Les 8 « erreurs » du premier passage venaient d'un chemin de plus de 260 caractères dans le dossier d'essai ; relues avec `\\?\`, elles sont identiques.
+4. Preuves gardées à côté : `recovery_pieces.json`, `verif_releases.json`, `echantillon_recovery.json`.
+
+Le code du labo ne lit pas recovery quand il reçoit un corpus préparé (phase 2 avec `corpus_prepare`). Le retrait attend le « oui » de Florent.
+
+**Le plan « rien de permanent sur le disque » :**
+- Sur le disque ne restent que le code, les preuves (empreintes) et un cache de travail plafonné.
+- **Données publiques** (CryptoHFTData, SQD, Hugging Face) : le labo les télécharge à la demande, puis le ménage les retire. C'est déjà fait pour CryptoHFTData et SQD. Reste à l'étendre aux jeux Hugging Face, en notant la version exacte du jeu.
+- **Nos propres données** (ticks, coffre, heures de réception), qui n'existent nulle part ailleurs :
+  - les envoyer une fois dans les releases GitHub du projet, comme la collecte cloud qui y est déjà ;
+  - les vérifier en les retéléchargeant, puis les retirer ;
+  - le labo les retélécharge par jour quand il en a besoin.
+  - ⚠ Le dépôt est PUBLIC : ces données deviendraient publiques. Il faut le « oui » de Florent.
+- **Dérivés** (caches, corpus) : le labo les recrée quand il en a besoin.
+- **Exception** : gionuibk (sans licence) ne peut pas être republié. Soit on le garde, soit le labo le retélécharge de Hugging Face tant qu'il y est.
+
+### 15/12/2026 14:23 — DONNÉES SUR GITHUB : COLLECTES CLOUD SAUVÉES, COFFRE EN ROUTE, LE LABO PEUT TOUT RELIRE
+
+**Demandes de Florent.**
+- « 2 » : oui à « J'envoie nos ticks et notre coffre dans les releases publiques du dépôt GitHub, avant de les retirer du disque une fois vérifiés ».
+- « le labo doit pouvoir avoir accès aux données github, même celles des collectes en cours ».
+- Le point 1 (effacer `runtime/recovery`) n'est PAS approuvé : recovery n'est pas touché.
+
+**Constat.**
+- Les collectes cloud (`*-lanes`) rangent leurs données en ARTEFACTS, que GitHub efface après 14 jours.
+- 905 artefacts de données sont vivants (645 Mo) ; la première expiration tombe le 16/12.
+- Aucune release de données n'a été publiée depuis le 30/10.
+- Les collectes cloud ne couvrent qu'environ 70 min par jour (essai du 10/12 : de 10:00 à 11:10 UTC).
+
+**Fait.**
+
+1. **`tools/collectes_cloud_vers_releases.py`** (13 tests) et le workflow `collectes-cloud-vers-releases.yml` (toutes les 6 h, dans le cloud, ajouté aux workflows qui écrivent dans `test_ci_supply_chain_pinning`).
+   - Chaque artefact de données est copié tel quel dans la release `collecte-cloud-<workflow>-<AAAA-MM>`.
+   - L'empreinte sha256 est vérifiée avant et après l'envoi.
+   - Une pause de 10 s sépare deux envois, car GitHub refuse au-delà d'environ 500 créations par heure. Mon premier essai, à 12 par minute, a été arrêté par moi, sans orphelin.
+   - Tout s'arrête net au premier refus pour rythme.
+   - `--rapatrier <workflow> --depuis --jusqu-a` donne au labo une période : la copie archivée, sinon l'artefact encore vivant (collecte en cours), vérifié puis déballé. Les fusions existantes (`fusionner_carnets`, `fusionner_bbo`) lisent ce dossier tel quel.
+   - Essai réel (L2 du 10/12) : 6 morceaux, 123 400 lignes, 180 coins.
+
+2. **`tools/donnees_vers_releases.py`** (23 tests).
+   - Le coffre LOCAL part en tar reproductibles, par (famille, jour UTC) : 825 paquets, 87,8 Go, 30 releases `coffre-local-<famille>`.
+   - Les ticks partent par (place/canal, jour) : `ticks-locaux-<place>`.
+   - Au-delà de 1,9 Go, une pièce part en morceaux, parce que deux fichiers du coffre dépassent 2 Gio (3,21 et 2,93 Go).
+   - L'index `runtime/donnees_en_ligne/EN_LIGNE.ndjson` est publié lui aussi (release `donnees-en-ligne-index`).
+   - Essai réel sur `spot_ctx` : envoyé, repris dans un autre dossier, identique.
+
+3. **Retrait et retour.**
+   - Un fichier ne part qu'à ces conditions :
+     - un échantillon d'au moins 1 % des pièces a été retéléchargé entier, sans écart (`--verifier-echantillon`) ;
+     - l'empreinte de sa pièce sur GitHub est revérifiée au moment du retrait ;
+     - le fichier est relu identique ;
+     - la preuve est écrite AVANT, dans `RETIRES.ndjson`.
+   - `fills_forward`, `position`, `book_l2` et `liquidation` restent sur le disque par défaut (environ 8 Go).
+   - Retour : `--ramener coffre:bbo:2026-11-18`.
+   - Le lecteur `coffre_tranches` refuse une tranche dont un fichier est absent (`ABSENT_DU_DISQUE`) : il n'y a pas de perte silencieuse.
+
+**En cours.**
+- Copie des 905 artefacts.
+- Envoi du coffre, en commençant par les 4 familles du labo.
+
+**Reste.**
+- Les ticks, après le coffre (plus de 3 millions de fichiers à recenser).
+- L'échantillon, puis le retrait.
+- Pousser le workflow avec POUSSER-GITHUB, labo fermé.
