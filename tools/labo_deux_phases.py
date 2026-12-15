@@ -399,6 +399,8 @@ def phase_1(
                 print(f"        positions derivees : {audit_derivees['observations_gardees']} "
                       f"observation(s) sur {audit_derivees['couples_vault_coin']} couple(s) "
                       f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
+        if lecteur_telechargements is not None:
+            lecteur_telechargements.prendre_les_empreintes()      # 15/12/2026 : les empreintes de CETTE tranche seulement
         entrees, fills_audit = fills_du_coffre(
             workspace, debut_ms=debut, fin_ms=fin, positions=positions or None,
             **({"lire_lignes": lecteur_telechargements.lignes_fills} if lecteur_telechargements is not None else {}))
@@ -490,12 +492,17 @@ def phase_1(
             metaordres=metaordres, carnets=carnets, sortie=dossier,
             tranche=(debut, fin), identite=nom)
         if lecteur_telechargements is not None:
+            from hl_observer.backtesting.copy_vault_telechargements_vers_labo import REGLES_DU_PONT
+
             # La provenance DITE à côté du manifeste (qui garde son format) : d'où viennent fills et carnets.
             (dossier / PROVENANCE_TELECHARGEMENTS).write_text(json.dumps({
                 "schema": "hypersmart.tranche_telechargee.v1", "tranche": [debut, fin],
                 "fills": "SQD Portal (comptes du labo), réception = trade vu par CryptoHFTData + marge",
                 "carnets": "CryptoHFTData l2Book, réception observée + marge",
                 "audit_lecteur": lecteur_telechargements.audit, "audit_fills": fills_audit,
+                # 15/12/2026 (contre-audit de Grok Bot, n° 7) : sha256 de chaque fichier lu, et les règles du pont.
+                "empreintes": lecteur_telechargements.prendre_les_empreintes(),
+                "regles_du_pont": dict(REGLES_DU_PONT),
                 "audit_carnets": carnets_audit}, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
             print(f"        [TELECHARGEMENTS] fichiers {lecteur_telechargements.audit['fichiers']} ; fills écartés "
                   f"{lecteur_telechargements.audit['fills']}", flush=True)

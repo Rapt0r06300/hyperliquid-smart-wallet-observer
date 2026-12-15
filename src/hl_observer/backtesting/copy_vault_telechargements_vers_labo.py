@@ -19,9 +19,10 @@ laquelle SON collecteur, branché en direct sur Hyperliquid, a reçu chaque trad
 
 On prend donc son heure PLUS une marge, DIFFÉRENTE selon ce qu'elle protège :
 
-* fills (le SIGNAL) : `MARGE_FILL_MS` = 20 s, au-delà du p99 mesuré. Un signal connu plus tard = une entrée plus tard
-  (signal + 60 s) : c'est le sens PRUDENT ; le labo ne voit un trade de leader avant notre propre collecte que dans
-  moins de 1 % des cas mesurés ;
+* fills (le SIGNAL) : `MARGE_FILL_MS` = 40 s, au-delà du p99,9 mesuré (+38,7 s). Un signal connu plus tard = une
+  entrée plus tard (signal + 60 s) : c'est le sens PRUDENT. 15/12/2026, contre-audit de Grok Bot : la marge de 20 s
+  (au-delà du seul p99) laissait le labo voir 0,1 à 1 % des signaux AVANT notre propre collecte : une petite fuite
+  temporelle, corrigée. Il reste au plus ~0,1 % de cas au-delà du p99,9 mesuré ;
 * carnets (le PRIX) : `MARGE_CARNET_MS` = 1 s, juste au-delà du plus grand écart où il nous devançait (p1 -0,9 s).
   Surtout PAS plus : un carnet daté plus tard est un prix plus VIEUX, et un prix d'entrée vieux de 20 s flatterait une
   stratégie qui suit le leader (on entrerait au prix d'avant le mouvement). Le contenu reste celui qu'il a reçu. Rien n'est estimé : un fill dont le trade n'a pas été VU
@@ -48,7 +49,7 @@ SOURCE_L2 = "CRYPTOHFTDATA_L2_WS"
 ORIGINE = "REAL_OBSERVED_EXTERNAL"
 
 #: Marges ajoutées à l'heure de réception du collecteur externe (mesures du 14/12/2026, voir plus haut).
-MARGE_FILL_MS = 20_000
+MARGE_FILL_MS = 40_000
 MARGE_CARNET_MS = 1_000
 
 #: Au-delà, le flux d'un coin a un trou : nouvelle époque. Hyperliquid publie un carnet toutes les ~12,4 s depuis le
@@ -57,6 +58,10 @@ TROU_MAX_MS = 30_000
 #: Un carnet reçu plus de 30 s après sa date ne sert pas (même borne que le collecteur, `MAX_TARGET_LAG_MS`).
 RETARD_MAX_MS = 30_000
 NIVEAUX = 5
+#: Les règles qui fixent CE QUE le pont rend (15/12/2026). Un corpus préparé sous d'autres règles n'est jamais repris ni
+#: complété avec celles-ci : le pilote le déclare périmé et en recommence un (l'ancien reste sur le disque).
+REGLES_DU_PONT = {"version": "pont.2026-12-15", "marge_fill_ms": MARGE_FILL_MS, "marge_carnet_ms": MARGE_CARNET_MS,
+                  "trou_max_ms": TROU_MAX_MS, "retard_max_ms": RETARD_MAX_MS, "niveaux": NIVEAUX}
 _NS_PAR_MS = 1_000_000
 
 
@@ -200,5 +205,5 @@ def carnets_depuis_instantanes(lignes: Iterable[Mapping[str, Any]], *, coin: str
                      "epoques": (epoque + 1) if carnets else 0}
 
 
-__all__ = ["MARGE_CARNET_MS", "MARGE_FILL_MS", "SOURCE_FILL", "SOURCE_L2", "TROU_MAX_MS", "carnets_depuis_instantanes",
+__all__ = ["MARGE_CARNET_MS", "MARGE_FILL_MS", "REGLES_DU_PONT", "SOURCE_FILL", "SOURCE_L2", "TROU_MAX_MS", "carnets_depuis_instantanes",
            "ligne_de_fill", "reception_ms"]

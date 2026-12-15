@@ -109,6 +109,12 @@ ERREURS_MAX = 5
 #: Un corpus pese environ 1 Go pour dix jours et rien n'est jamais efface : en dessous, le pilote n'en ecrit pas.
 DISQUE_MIN_GO = 20.0
 PLAN_VALABLE_S = 1_800.0
+#: 15/12/2026 : pendant un calcul lourd (une préparation de corpus dure des jours), le pilote redemande ses services de
+#: fond au plus une fois par cette période ; c'est chaque outil qui sait s'il est dû (téléchargement 6 h, suivi 20 h).
+SERVICES_PENDANT_UN_CALCUL_S = 600.0
+#: 15/12/2026 : posé dans un dossier de préparation fait sous d'autres règles du pont (marges de réception) : il n'est
+#: plus repris ni complété ; il reste sur le disque, tel quel.
+PERIME_REGLES_DU_PONT = "PERIME_REGLES_DU_PONT.txt"
 #: Les protocoles des tests en avant ont ete ecrits une fois, dans ce dossier ; un corpus neuf en recoit la copie.
 ORIGINE_DES_PREENREGISTREMENTS = Path("runtime") / "labo_deux_phases_20261201_230653"
 PREENREGISTREMENTS = ("TALENT_DES_LEADERS_EN_AVANT_PREENREGISTREMENT.json", "GROS_ORDRES_8H_EN_AVANT_PREENREGISTREMENT.json",
@@ -588,6 +594,7 @@ class Pilote:
         self._en_cours: tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]] | None = None
         self._pause: dict[str, Any] | None = None
         self._revision_verifiee: tuple[Path, str] | None = None
+        self._services_a: float | None = None
 
     # ---------------------------------------------------------------- l'etat, le journal, le bilan
     def lire_l_etat(self) -> dict[str, Any]:
@@ -691,7 +698,22 @@ class Pilote:
 
     def battement_memoire(self, pid: int) -> None:
         """Appele pendant un calcul lourd : dit, une seule fois, que le garde a mis le labo en pause faute de memoire, puis
-        qu'il l'a repris ; le bilan le montre tant que la pause dure. Lecture seule du journal du garde."""
+        qu'il l'a repris ; le bilan le montre tant que la pause dure. Lecture seule du journal du garde.
+
+        15/12/2026 : redemande aussi le suivi quotidien et le téléchargement des jours neufs (au plus une fois par
+        ``SERVICES_PENDANT_UN_CALCUL_S``) : une préparation de corpus est UNE étape de plusieurs jours, et ils ne partaient
+        qu'entre deux étapes. Le ménage, lourd, reste entre deux étapes."""
+        maintenant = self.horloge()
+        if self._services_a is None or maintenant - self._services_a >= SERVICES_PENDANT_UN_CALCUL_S:
+            self._services_a = maintenant
+            for demander in (self._demander_le_suivi_quotidien, self._demander_le_telechargement):
+                try:
+                    demander(pendant="calcul en cours")
+                except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison de taire la pause ni d'arreter
+                    self.dire(f"Un service de fond n'a pas pu partir ({type(erreur).__name__}: {erreur}) : le calcul continue.")
+                    with contextlib.suppress(OSError):           # le battement avale les erreurs : le journal les garde
+                        self._journal({"action": "SERVICE_EN_PANNE", "erreur": f"{type(erreur).__name__}: {erreur}",
+                                       "pendant": "calcul en cours"})
         try:
             with (self.racine / JOURNAL_DU_GARDE).open("rb") as flux:
                 flux.seek(0, os.SEEK_END)
@@ -748,9 +770,23 @@ class Pilote:
                             "--sortie", sortie)
 
     def _corpus_d_une_autre_source(self, etat: Mapping[str, Any]) -> bool:
-        """Vrai si le corpus courant vient d'une autre source que celle du pilote (sans source notée : le coffre)."""
+        """Vrai si le corpus courant vient d'une autre source que celle du pilote (sans source notée : le coffre).
+        15/12/2026 : en mode téléchargements, un corpus fait sous d'autres règles du pont compte aussi comme tel."""
         expl = etat.get("exploration")
-        return bool(expl) and (expl.get("source") or COFFRE) != self.source_du_corpus
+        if not expl:
+            return False
+        if (expl.get("source") or COFFRE) != self.source_du_corpus:
+            return True
+        regles = self._regles_du_pont()
+        return regles is not None and expl.get("regles_du_pont") != regles
+
+    def _regles_du_pont(self) -> dict[str, Any] | None:
+        """Les règles du pont téléchargements -> labo (marges de réception...) ; ``None`` en mode coffre."""
+        if self.source_du_corpus != TELECHARGEMENTS:
+            return None
+        from hl_observer.backtesting.copy_vault_telechargements_vers_labo import REGLES_DU_PONT
+
+        return dict(REGLES_DU_PONT)
 
     def _observer_la_machine(self, etat: Mapping[str, Any]) -> dict[str, Any]:
         import garde_memoire_labo as garde
@@ -925,6 +961,8 @@ class Pilote:
         chemin = espace / AVENANT_DES_JUGES_8H
         if chemin.exists():
             return
+        from hl_observer.backtesting.copy_vault_telechargements_vers_labo import MARGE_FILL_MS, REGLES_DU_PONT
+
         contenu = {
             "schema": "hypersmart.avenant_juges_gros_ordres_8h.v1",
             "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "avant_toute_mesure": True,
@@ -932,11 +970,22 @@ class Pilote:
                                           "TROP TOT (6 jours sur 28) : rien mesuré, rien écrit"),
             "preenregistrements_inchanges": {nom: hashlib.sha256((espace / nom).read_bytes()).hexdigest()
                                              for nom in PREENREGISTREMENTS_DES_JUGES_8H if (espace / nom).is_file()},
-            "regle": "inchangée : mêmes leaders gelés, même protocole, même graine, même code de mesure",
+            # 15/12/2026, contre-audit de Grok Bot (n° 1) : ce qui change, c'est aussi la LATENCE du signal.
+            "regle": ("mêmes leaders gelés, même protocole, même graine, même code de mesure ; CE QUI CHANGE : la source, "
+                      "et avec elle la latence du signal (voir latence_du_signal) ; les verdicts sur le coffre et sur les "
+                      "téléchargements sont jamais mélangés (dossiers séparés, jamais comparés comme une seule série)"),
+            "latence_du_signal": {
+                "coffre_mediane_s": 151, "coffre": "97 % des fills reçus par sondage REST, 151 s après en médiane",
+                "telechargements": "trade vu par CryptoHFTData (~0,4 s en médiane) + marge_fill_ms",
+                "marge_fill_ms": MARGE_FILL_MS,
+                "consequence": ("le signal arrive ~1 à 2 minutes plus tôt que dans le coffre, comme pour un suiveur branché "
+                                "en direct ; c'est plus favorable au suiveur, donc ces verdicts ne se lisent pas comme ceux "
+                                "du coffre")},
+            "regles_du_pont": dict(REGLES_DU_PONT),
             "signaux": ("fills TÉLÉCHARGÉS (SQD Portal, tous les fills des comptes du labo) pour TOUTE la fenêtre depuis le "
-                        "3/12 : une seule source ; réception = heure observée par CryptoHFTData pour le même trade + 20 s "
-                        "(au-delà du p99 de notre propre retard) ; prouvés identiques au coffre sur le recouvrement "
-                        "(25/11, 74 103 fills sur 74 103) et plus complets"),
+                        f"3/12 : une seule source ; réception = heure observée par CryptoHFTData pour le même trade "
+                        f"+ {MARGE_FILL_MS // 1000} s (au-delà du p99,9 de notre propre retard WS, +38,7 s) ; prouvés "
+                        "identiques au coffre sur le recouvrement (25/11, 74 103 fills sur 74 103) et plus complets"),
             "prix": ("bougies de 5 minutes du coffre jusqu'à sa dernière, puis le ruban runtime/history/candles_5m.jsonl "
                      "écrit par le MÊME outil (backfill_candles_vaults, REST_BACKFILL_5M) que le coffre recevait"),
             "pourquoi": "coffre figé le 14/12/2026 (place disque) : il n'aurait plus reçu aucun jour",
@@ -994,6 +1043,22 @@ class Pilote:
 
     def _preparer_corpus(self, etat: dict[str, Any]) -> dict[str, Any]:
         preparation = etat.get("preparation")
+        regles = self._regles_du_pont()
+        if preparation and regles is not None and preparation.get("regles_du_pont") != regles:
+            # 15/12/2026 : des tranches faites sous d'autres règles du pont ne se complètent jamais avec celles-ci.
+            ancien = Path(preparation["dossier"])
+            with contextlib.suppress(OSError):
+                (ancien / PERIME_REGLES_DU_PONT).write_text(
+                    "PÉRIMÉ : préparé sous d'autres règles du pont téléchargements -> labo.\n"
+                    f"Notées : {json.dumps(preparation.get('regles_du_pont'), ensure_ascii=False)}\n"
+                    f"Actuelles : {json.dumps(regles, ensure_ascii=False)}\n"
+                    "Ce dossier n'est plus repris ni complété ; il reste tel quel (rien n'est effacé).\n", encoding="utf-8")
+            self.dire(f"Préparation en cours faite sous d'autres règles du pont : {ancien.name} est déclaré périmé "
+                      "(gardé tel quel), je recommence un corpus neuf.")
+            self._journal({"action": "PREPARATION_PERIMEE", "dossier": str(ancien),
+                           "regles_notees": preparation.get("regles_du_pont"), "regles": regles})
+            etat["preparation"] = preparation = None
+            etat["echecs_de_preparation"] = 0
 
         def echec(etape: str, code: int) -> dict[str, Any]:
             """Un echec de plus ; au troisieme, CE dossier est abandonne (il reste sur le disque) et le pilote patiente."""
@@ -1025,7 +1090,8 @@ class Pilote:
                 dossier = ""
             if choix["code"] != 0 or not dossier:
                 return echec("choix du dossier", choix["code"] or 2)
-            preparation = {"dossier": dossier, "depuis_utc": depuis, "echecs": 0, "commencee_le": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            preparation = {"dossier": dossier, "depuis_utc": depuis, "echecs": 0, "commencee_le": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                           **({"regles_du_pont": regles} if regles is not None else {})}
             etat["preparation"] = preparation
             self.ecrire_l_etat(etat)                 # garde avant l'etape longue : une fenetre fermee reprendra ici
         dossier, plan = Path(preparation["dossier"]), Path(preparation["dossier"]) / "plan_tranches.json"
@@ -1050,23 +1116,31 @@ class Pilote:
                                                       ("du", "au", "corpus", "espace", "lots", "essais", "positifs", "meilleur", "raison")})
         etat["exploration"] = nouvelle_exploration(dossier / "phase1", dossier, plan=_lire_json(plan), depuis_utc=preparation["depuis_utc"],
                                                    source=self.source_du_corpus)
+        if preparation.get("regles_du_pont") is not None:
+            etat["exploration"]["regles_du_pont"] = preparation["regles_du_pont"]
         etat["preparation"], etat["echecs_de_preparation"] = None, 0
         etat.pop("preparation_abandonnee_a", None)
         return {**tranches, "etape": "corpus prêt", "corpus": str(dossier / "phase1")}
 
     # ---------------------------------------------------------------- un tour, puis la boucle
-    def un_tour(self) -> dict[str, Any]:
+    def _demander_le_suivi_quotidien(self, **note: Any) -> None:
         if self.suivi_quotidien is not None and self.suivi_quotidien(self.racine):
             self.dire("Passage quotidien du labo lancé en arrière-plan (compte papier de 100 $, suivis gelés).")
-            self._journal({"action": "SUIVI_QUOTIDIEN_LANCE"})
+            self._journal({"action": "SUIVI_QUOTIDIEN_LANCE", **note})
+
+    def _demander_le_telechargement(self, **note: Any) -> None:
+        if self.telechargement is not None and self.telechargement(self.racine):
+            self.dire("Téléchargement des jours neufs lancé en arrière-plan (fills complets des comptes du labo, sans clé).")
+            self._journal({"action": "TELECHARGEMENT_LANCE", **note})
+
+    def un_tour(self) -> dict[str, Any]:
+        self._demander_le_suivi_quotidien()
         if self.menage is not None:
             fait = self.menage(self.racine)
             if fait:
                 self.dire(fait)
                 self._journal({"action": "MENAGE", "bilan": fait})
-        if self.telechargement is not None and self.telechargement(self.racine):
-            self.dire("Téléchargement des jours neufs lancé en arrière-plan (fills complets des comptes du labo, sans clé).")
-            self._journal({"action": "TELECHARGEMENT_LANCE"})
+        self._demander_le_telechargement()
         etat = self.lire_l_etat()
         contexte = self.observer(etat)
         action = prochaine_action(etat, contexte)

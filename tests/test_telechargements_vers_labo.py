@@ -34,8 +34,9 @@ def test_la_reception_est_celle_du_collecteur_plus_la_marge_arrondie_vers_le_hau
 
 
 def test_les_marges_mesurees_protegent_chacune_dans_le_sens_prudent():
-    # signal : au-delà du p99 mesuré de notre retard WS sur le collecteur externe (+19,2 s)
-    assert TL.MARGE_FILL_MS >= 19_200
+    # signal : au-delà du p99,9 mesuré de notre retard WS sur le collecteur externe (+38,7 s). 15/12/2026, contre-audit
+    # de Grok Bot : avec 20 s (au-delà du seul p99), le labo voyait 0,1 à 1 % des signaux avant notre propre collecte.
+    assert TL.MARGE_FILL_MS >= 38_700
     # prix : au-delà de son plus grand avantage sur nous (0,9 s), mais un carnet vieilli flatterait l'entrée
     assert 901 <= TL.MARGE_CARNET_MS <= 2_000
 
@@ -155,3 +156,10 @@ def test_apres_un_trou_les_carnets_suivants_restent_dans_la_meme_nouvelle_epoque
 def test_le_nom_du_site_en_majuscules_est_le_meme_coin():
     carnets, _ = TL.carnets_depuis_instantanes(_niveaux(T0 + 900, T0, BIDS, ASKS, coin="KPEPE"), coin="kPEPE")
     assert [c["coin"] for c in carnets] == ["kPEPE"] and carnets[0]["connection_id"] == "cryptohftdata-l2:kPEPE"
+
+
+def test_les_regles_du_pont_sont_publiees_pour_qu_un_corpus_ne_les_melange_jamais():
+    """Un corpus préparé avec d'autres marges ne doit jamais être repris ni complété avec les nouvelles."""
+    assert TL.REGLES_DU_PONT["marge_fill_ms"] == TL.MARGE_FILL_MS
+    assert TL.REGLES_DU_PONT["marge_carnet_ms"] == TL.MARGE_CARNET_MS
+    assert TL.REGLES_DU_PONT["version"].startswith("pont.")

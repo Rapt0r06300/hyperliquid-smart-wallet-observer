@@ -1285,7 +1285,10 @@ def test_le_pilote_reconnait_un_corpus_venu_d_une_autre_source(tmp_path: Path) -
     ancien = _expl()                                      # préparé avant le 14/12 : sans source notée, donc le coffre
     assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(ancien)) is True
     assert pilote.Pilote(tmp_path)._corpus_d_une_autre_source(_etat(ancien)) is False
-    neuf = {**_expl(), "source": pilote.TELECHARGEMENTS}
+    from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+
+    # 15/12/2026 : un corpus téléchargé note aussi les règles du pont sous lesquelles il a été fait.
+    neuf = {**_expl(), "source": pilote.TELECHARGEMENTS, "regles_du_pont": dict(TL.REGLES_DU_PONT)}
     assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(neuf)) is False
     assert pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)._corpus_d_une_autre_source(_etat(None)) is False
 
@@ -1338,6 +1341,13 @@ def test_en_mode_telechargements_les_juges_8h_lisent_les_jours_telecharges_sous_
         assert (espace / nom).read_bytes() == (origine / nom).read_bytes(), "la règle gelée est recopiée à l'octet"
         assert avenant["preenregistrements_inchanges"][nom] == hashlib.sha256((origine / nom).read_bytes()).hexdigest()
     assert avenant["avant_toute_mesure"] is True and avenant["paper_read_only"] is True
+    # 15/12/2026, contre-audit de Grok Bot (n° 1) : l'avenant ne dit plus « règle inchangée » ; il dit que la LATENCE
+    # du signal change (sondage du coffre ~151 s ; ici réception externe + marge) et que les verdicts ne se mélangent pas.
+    from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+    assert "inchangée :" not in avenant["regle"] and "latence" in avenant["regle"] and "jamais mélangés" in avenant["regle"]
+    assert avenant["latence_du_signal"]["marge_fill_ms"] == TL.MARGE_FILL_MS
+    assert avenant["latence_du_signal"]["coffre_mediane_s"] == 151 and avenant["regles_du_pont"] == TL.REGLES_DU_PONT
+    assert f"+ {TL.MARGE_FILL_MS // 1000} s" in avenant["signaux"]
     assert not (tmp_path / pilote.ESPACE_DES_JUGES_8H).exists(), "l'ancien dossier n'est pas touché"
     ecrit = (espace / pilote.AVENANT_DES_JUGES_8H).read_bytes()
     conducteur._preparer_les_signaux_des_juges()
@@ -1390,3 +1400,118 @@ def test_en_mode_telechargements_le_bilan_ne_demande_plus_le_certificateur() -> 
     contexte = {"aujourd_hui": "2026-12-20", "coffre_jusqu_au": "2026-12-13"}
     assert any("certificateur" in ligne for ligne in textes._ce_qui_depend_de_florent(contexte))
     assert textes._ce_qui_depend_de_florent(dict(contexte, source_du_corpus="TELECHARGEMENTS")) == []
+
+
+def test_pendant_une_longue_etape_le_pilote_lance_encore_le_telechargement_et_le_suivi_quotidien(tmp_path: Path) -> None:
+    """15/12/2026, mesuré : la préparation du corpus (264 tranches de 2 h, ~25 min chacune) est UNE étape de ~4 jours.
+    Les services n'étaient demandés qu'entre deux étapes : rien retéléchargé depuis le 14/12 18:32 (jours neufs, prix de
+    marque des juges, bougies) et le compte papier non suivi. Pendant l'attente d'un calcul, le pilote les redemande
+    (au plus une fois par période ; c'est chaque outil qui sait s'il est dû). Le ménage, lourd, reste entre deux étapes."""
+    appels: list[str] = []
+    t = [1_796_300_000.0]
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "12:00", candidats=lambda _r: [],
+                               suivi_quotidien=lambda _r: appels.append("suivi") is None,
+                               menage=lambda _r: appels.append("menage"),
+                               telechargement=lambda _r: appels.append("telechargement") is None,
+                               horloge=lambda: t[0])
+    conducteur.battement_memoire(77)
+    conducteur.battement_memoire(77)
+    t[0] += pilote.SERVICES_PENDANT_UN_CALCUL_S - 1
+    conducteur.battement_memoire(77)
+    assert appels == ["suivi", "telechargement"], "pas de rafale : au plus une fois par période"
+    t[0] += 2
+    conducteur.battement_memoire(77)
+    assert appels == ["suivi", "telechargement"] * 2 and "menage" not in appels
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["SUIVI_QUOTIDIEN_LANCE", "TELECHARGEMENT_LANCE"] * 2
+    assert all(j.get("pendant") == "calcul en cours" for j in journal)
+
+
+def test_un_service_en_panne_n_empeche_pas_de_dire_la_pause_memoire(tmp_path: Path) -> None:
+    dits: list[str] = []
+
+    def en_panne(_r: Path) -> bool:
+        raise OSError("disque")
+
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dits.append,
+                               heure=lambda: "12:00", candidats=lambda _r: [], telechargement=en_panne)
+    garde = tmp_path / pilote.JOURNAL_DU_GARDE
+    garde.parent.mkdir(parents=True)
+    garde.write_text(json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.7, "en_pause": [77], "reprise_a_go": 3.71,
+                                 "a": 1_796_230_000.0}) + chr(10), encoding="utf-8")
+    conducteur.battement_memoire(77)
+    assert any("pause" in d for d in dits)
+
+
+def test_une_panne_de_service_pendant_un_calcul_est_notee_au_journal(tmp_path: Path) -> None:
+    """15/12/2026, contre-audit de Grok Bot : le battement avale les erreurs (labo_autonome_machine) ; une panne de
+    service doit donc se lire au journal du pilote, pas seulement à l'écran."""
+    def en_panne(_r: Path) -> bool:
+        raise OSError("disque")
+
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "12:00", candidats=lambda _r: [], telechargement=en_panne)
+    conducteur.battement_memoire(77)
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["SERVICE_EN_PANNE"]
+    assert "OSError: disque" in journal[0]["erreur"] and journal[0]["pendant"] == "calcul en cours"
+
+
+def test_une_preparation_faite_sous_d_autres_regles_du_pont_est_perimee_et_recommencee(tmp_path: Path) -> None:
+    """15/12/2026 : la marge du signal passe de 20 à 40 s (contre-audit de Grok Bot). Les tranches déjà préparées
+    avec 20 s ne doivent ni être reprises ni être complétées avec 40 s : le dossier est déclaré PÉRIMÉ (gardé sur le
+    disque, rien n'est effacé) et un corpus neuf commence, qui note ses règles."""
+    from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+
+    outils = _Outils(tmp_path)
+    ancien = tmp_path / "runtime" / "labo_deux_phases_20261214_183709"
+    (ancien / "phase1" / "t001").mkdir(parents=True)
+    neuf = tmp_path / "runtime" / "labo_deux_phases_20261215_120000"
+    conducteur = pilote.Pilote(tmp_path, lancer=_lancer_telechargements(outils, neuf),
+                               observer=lambda _e: _contexte(jours_neufs=2.4), lire_les_essais=lambda _e: None,
+                               lire_le_jugement=lambda _e: None, dire=lambda _t: None, heure=lambda: "12:00",
+                               candidats=lambda _r: [], source_du_corpus=pilote.TELECHARGEMENTS)
+    etat = _etat(None)
+    etat["preparation"] = {"dossier": str(ancien), "depuis_utc": "2026-11-22", "echecs": 0,
+                           "commencee_le": "2026-12-14T18:37:09+0100"}
+    conducteur._preparer_corpus(etat)
+    assert (ancien / "phase1" / "t001").is_dir(), "rien n'est effacé"
+    assert "PÉRIMÉ" in (ancien / pilote.PERIME_REGLES_DU_PONT).read_text(encoding="utf-8")
+    assert [a[0] for a in outils.appels][0] == "labo_deux_phases.py" and "--neuf" in outils.appels[0][1]
+    assert etat["exploration"]["regles_du_pont"] == TL.REGLES_DU_PONT
+    assert Path(etat["exploration"]["corpus"]) == neuf / "phase1"
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert journal[0]["action"] == "PREPARATION_PERIMEE" and journal[0]["dossier"] == str(ancien)
+
+
+def test_une_preparation_sous_les_memes_regles_reprend_dans_son_dossier(tmp_path: Path) -> None:
+    from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+
+    outils = _Outils(tmp_path)
+    dossier = tmp_path / "runtime" / "labo_deux_phases_20261215_120000"
+    (dossier / "phase1").mkdir(parents=True)
+    (dossier / "plan_tranches.json").write_text(json.dumps({"tranches": [[1, 2]]}), encoding="utf-8")
+    conducteur = pilote.Pilote(tmp_path, lancer=outils.lancer, observer=lambda _e: _contexte(jours_neufs=2.4),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=lambda _t: None,
+                               heure=lambda: "12:00", candidats=lambda _r: [], source_du_corpus=pilote.TELECHARGEMENTS)
+    etat = _etat(None)
+    etat["preparation"] = {"dossier": str(dossier), "depuis_utc": "2026-11-22", "echecs": 0,
+                           "commencee_le": "2026-12-15T12:00:00+0100", "regles_du_pont": dict(TL.REGLES_DU_PONT)}
+    conducteur._preparer_corpus(etat)
+    assert [a[0] for a in outils.appels] == ["labo_deux_phases.py"] and "--phase" in outils.appels[0][1]
+    assert not (dossier / pilote.PERIME_REGLES_DU_PONT).exists()
+
+
+def test_un_corpus_fini_sous_d_autres_regles_du_pont_compte_comme_une_autre_source(tmp_path: Path) -> None:
+    from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
+
+    conducteur = pilote.Pilote(tmp_path, source_du_corpus=pilote.TELECHARGEMENTS)
+    vieux = _expl(4)
+    vieux["source"] = pilote.TELECHARGEMENTS
+    assert conducteur._corpus_d_une_autre_source(_etat(vieux)) is True, "sans règles notées : d'avant le 15/12"
+    vieux["regles_du_pont"] = dict(TL.REGLES_DU_PONT)
+    assert conducteur._corpus_d_une_autre_source(_etat(vieux)) is False

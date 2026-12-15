@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
+import os
 from decimal import Decimal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
-from hl_observer.backtesting.lecteur_telechargements import LecteurTelechargements
+from hl_observer.backtesting.lecteur_telechargements import CACHE, SQD, LecteurTelechargements
 
 NS = 1_000_000
 T0 = 1_795_608_000_000  # 25/11/2026 12:00 UTC
@@ -202,3 +204,65 @@ def test_un_coin_trouve_sous_son_nom_hyperliquid_n_est_pas_redemande_sous_un_aut
     site = FauxSite({f"hyperliquid_futures/{JOUR}/12/kPEPE_trades.parquet": _trades("kPEPE", [(5, T0 + 1_000, T0 + 1_400)])})
     lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0)
     assert [x["tid"] for x in lecteur.lignes_fills(T0, T0 + 3_600_000 - 1)] == [5] and len(site.demandes) == 1
+
+
+# 15/12/2026 — contre-audit de Grok Bot -------------------------------------------------------------------------------
+FIN_DE_L_HEURE_S = (T0 + 3_600_000) / 1000
+CLE_BTC = f"hyperliquid_futures/{JOUR}/12/BTC_trades.parquet"
+
+
+def test_une_heure_recente_absente_du_site_est_redemandee_plus_tard(tmp_path):
+    """n° 4 : un 404 sur une heure récente peut venir d'une publication en retard. Pas de témoin « introuvable »
+    avant 48 h après la fin de l'heure : sinon ses fills tombaient pour toujours en SANS_RECEPTION_OBSERVEE."""
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    site = FauxSite({})
+    for _ in range(2):
+        lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0,
+                                         horloge=lambda: FIN_DE_L_HEURE_S + 3_600)
+        assert list(lecteur.lignes_fills(T0, T0 + 3_600_000 - 1)) == []
+    assert len(site.demandes) == 2 and lecteur.audit["fichiers"]["pas_encore_publies"] == 1
+    site.fichiers[CLE_BTC] = _trades("BTC", [(5, T0 + 1_000, T0 + 1_400)])
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0,
+                                     horloge=lambda: FIN_DE_L_HEURE_S + 3 * 3_600)
+    assert [x["tid"] for x in lecteur.lignes_fills(T0, T0 + 3_600_000 - 1)] == [5]
+
+
+def test_un_temoin_introuvable_pose_trop_tot_n_est_pas_cru(tmp_path):
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    dossier = tmp_path / CACHE / "trades" / JOUR / "12"
+    dossier.mkdir(parents=True)
+    temoin = dossier / "BTC.introuvable"
+    temoin.write_text("ancien témoin\n", encoding="utf-8")
+    os.utime(temoin, (FIN_DE_L_HEURE_S + 60, FIN_DE_L_HEURE_S + 60))
+    site = FauxSite({CLE_BTC: _trades("BTC", [(5, T0 + 1_000, T0 + 1_400)])})
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0,
+                                     horloge=lambda: FIN_DE_L_HEURE_S + 72 * 3_600)
+    assert [x["tid"] for x in lecteur.lignes_fills(T0, T0 + 3_600_000 - 1)] == [5] and site.demandes == [CLE_BTC]
+
+
+def test_chaque_fichier_lu_laisse_son_empreinte_pour_rejouer_a_l_identique(tmp_path):
+    """n° 7 : le cache est retiré après 24 jours et le site peut corriger un fichier : sans empreinte, un rejeu
+    donnerait un autre résultat sans que personne le voie."""
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    brut = _trades("BTC", [(5, T0 + 1_000, T0 + 1_400)])
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=FauxSite({CLE_BTC: brut}), pause_s=0)
+    list(lecteur.lignes_fills(T0, T0 + 3_600_000 - 1))
+    empreintes = lecteur.prendre_les_empreintes()
+    jour_sqd = tmp_path / SQD / f"{JOUR}.parquet"
+    assert empreintes == {f"cryptohftdata/trades/{JOUR}/12/BTC": hashlib.sha256(brut).hexdigest(),
+                          f"sqd/{JOUR}.parquet": hashlib.sha256(jour_sqd.read_bytes()).hexdigest()}
+    assert lecteur.prendre_les_empreintes() == {}, "une tranche à la fois"
+    list(lecteur.lignes_fills(T0, T0 + 3_600_000 - 1))                     # relu depuis le cache : même empreinte
+    assert lecteur.prendre_les_empreintes() == empreintes
+
+
+def test_les_fills_ecartes_sont_comptes_par_coin_et_par_vault(tmp_path):
+    """n° 5 : ~3 % des fills sans trade vu, probablement pas au hasard : la répartition doit se lire."""
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5},
+                    {"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 2_000, "tid": 6}])
+    site = FauxSite({CLE_BTC: _trades("BTC", [(5, T0 + 1_000, T0 + 1_400)])})
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0)
+    list(lecteur.lignes_fills(T0, T0 + 3_600_000 - 1))
+    assert lecteur.audit["fills_ecartes_par_coin"] == {"BTC": {"SANS_RECEPTION_OBSERVEE": 1}}
+    assert lecteur.audit["fills_ecartes_par_vault"] == {LEADER: {"SANS_RECEPTION_OBSERVEE": 1}}
+    assert lecteur.audit["fills_rendus_par_coin"] == {"BTC": 1}

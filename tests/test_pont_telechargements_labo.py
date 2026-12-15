@@ -105,6 +105,11 @@ def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_
 
     class Lecteur:
         audit = {"fichiers": {"telecharges": 2}, "fills": {}}
+        appels = [0]
+
+        def prendre_les_empreintes(self):                 # 1er appel : remise à zéro avant la tranche
+            self.appels[0] += 1
+            return {"sqd/2026-11-25.parquet": "ab" * 32} if self.appels[0] == 2 else {}
 
         def lignes_fills(self, a, b):
             return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])
@@ -119,6 +124,10 @@ def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_
     (dossier,) = list(sortie.iterdir())
     provenance = json.loads((dossier / outil.PROVENANCE_TELECHARGEMENTS).read_text(encoding="utf-8"))
     assert provenance["schema"] == "hypersmart.tranche_telechargee.v1"
+    # 15/12/2026, contre-audit de Grok Bot (n° 7) : chaque tranche garde l'empreinte des fichiers lus et les règles du
+    # pont sous lesquelles elle a été faite, pour rejouer à l'identique ou voir qu'un fichier a changé.
+    assert provenance["empreintes"] == {"sqd/2026-11-25.parquet": "ab" * 32}
+    assert provenance["regles_du_pont"] == TL.REGLES_DU_PONT
     assert "[TELECHARGEMENTS]" in capsys.readouterr().out
 
 
@@ -155,6 +164,9 @@ def test_les_juges_8h_preparent_sans_carnets_depuis_les_telechargements(tmp_path
 
     class Lecteur:
         audit = {"fichiers": {"telecharges": 1}, "fills": {}}
+
+        def prendre_les_empreintes(self):
+            return {}
 
         def lignes_fills(self, a, b):
             return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])

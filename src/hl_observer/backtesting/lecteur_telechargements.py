@@ -18,6 +18,7 @@ PAPER / LECTURE SEULE : aucun ordre ; le seul réseau est la lecture sans clé d
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
 import os
 import time
@@ -42,6 +43,9 @@ AVANT_SIGNAL_MS = 60_000
 APRES_SIGNAL_MS = 3_690_000
 #: Un fill de la dernière minute d'une heure peut avoir son trade reçu dans le fichier de l'heure suivante.
 BORD_D_HEURE_MS = 60_000
+#: 15/12/2026 (contre-audit de Grok Bot, n° 4) : un 404 sur une heure récente peut venir d'une publication en retard.
+#: Le témoin « introuvable » n'est posé, et cru, que 48 h après la fin de l'heure ; avant, l'heure est redemandée.
+PUBLICATION_MAX_S = 48 * 3_600
 
 
 def _jour(ms: int) -> str:
@@ -65,13 +69,39 @@ def noms_du_site(coin: str) -> list[str]:
 class LecteurTelechargements:
     def __init__(self, racine: str | Path, *, vaults: Iterable[str],
                  lire_chd: Callable[[str], bytes | None] | None = None, pause_s: float = 1.05,
-                 dormir: Callable[[float], None] = time.sleep) -> None:
+                 dormir: Callable[[float], None] = time.sleep, horloge: Callable[[], float] = time.time) -> None:
         self.racine = Path(racine)
         self.vaults = {str(v).strip().lower() for v in vaults if str(v).strip()}
-        self.lire_chd, self.pause_s, self.dormir = lire_chd, float(pause_s), dormir
+        self.lire_chd, self.pause_s, self.dormir, self.horloge = lire_chd, float(pause_s), dormir, horloge
         self.audit: dict[str, Any] = {"fills": {}, "fills_rendus": 0, "jours_sans_fills": [],
-                                      "fichiers": {"compacte": 0, "cache": 0, "telecharges": 0, "absents": 0},
+                                      "fills_ecartes_par_coin": {}, "fills_ecartes_par_vault": {}, "fills_rendus_par_coin": {},
+                                      "fichiers": {"compacte": 0, "cache": 0, "telecharges": 0, "absents": 0,
+                                                   "pas_encore_publies": 0},
                                       "carnets": {"rendus": 0, "doublons": 0, "ecartes": {}, "coins": 0}}
+        # 15/12/2026 (contre-audit de Grok Bot, n° 7) : l'empreinte sha256 de chaque fichier lu, pour qu'un rejeu
+        # puisse prouver qu'il relit les mêmes octets (cache retiré après 24 jours, fichier corrigé par le site).
+        self._empreintes: dict[str, str] = {}
+        self._empreintes_des_gros: dict[tuple[str, int, int], str] = {}
+
+    def _empreinte(self, cle: str, brut: bytes) -> None:
+        self._empreintes[cle] = hashlib.sha256(brut).hexdigest()
+
+    def _empreinte_d_un_gros_fichier(self, cle: str, chemin: Path) -> None:
+        """Un gros fichier (jour SQD ~470 Mo, jour compacté) n'est haché qu'une fois tant qu'il ne change pas."""
+        st = chemin.stat()
+        repere = (str(chemin), st.st_size, st.st_mtime_ns)
+        if repere not in self._empreintes_des_gros:
+            h = hashlib.sha256()
+            with chemin.open("rb") as flux:
+                for morceau in iter(lambda: flux.read(1 << 20), b""):
+                    h.update(morceau)
+            self._empreintes_des_gros[repere] = h.hexdigest()
+        self._empreintes[cle] = self._empreintes_des_gros[repere]
+
+    def prendre_les_empreintes(self) -> dict[str, str]:
+        """Les empreintes des fichiers lus depuis le dernier appel (une tranche à la fois), puis remise à zéro."""
+        empreintes, self._empreintes = self._empreintes, {}
+        return empreintes
 
     # ------------------------------------------------------------------ fichiers horaires CryptoHFTData
     def _depuis_le_compacte(self, type_: str, heure: int, symbole: str) -> pa.Table | None:
@@ -82,7 +112,10 @@ class LecteurTelechargements:
                                    .timestamp() * 1000)) // HEURE_MS
         noms = sorted({*noms_du_site(symbole), symbole.lower()})          # KPEPE = kPEPE, XYZ:TSLA = xyz:TSLA
         t = pq.read_table(chemin, filters=[("symbol", "in", noms), ("heure_fichier", "==", int(h))])
-        return t if t.num_rows else None
+        if not t.num_rows:
+            return None
+        self._empreinte_d_un_gros_fichier(f"cryptohftdata_compacte/{type_}/{chemin.name}", chemin)
+        return t
 
     def fichier(self, type_: str, heure: int, symbole: str) -> pa.Table | None:
         """Le fichier horaire (heure = ms // 3 600 000) de ce symbole, ou None si le site ne l'a pas."""
@@ -98,10 +131,14 @@ class LecteurTelechargements:
         # nom essayé, n'est plus lu.)
         chemin = dossier / f"{_nom_local(symbole)}.parquet"
         absent = chemin.with_suffix(".introuvable")
+        cle = f"cryptohftdata/{type_}/{jour}/{hh:02d}/{_nom_local(symbole)}"
         if chemin.is_file():
             self.audit["fichiers"]["cache"] += 1
-            return pq.read_table(chemin)
-        if absent.is_file():
+            brut = chemin.read_bytes()
+            self._empreinte(cle, brut)
+            return pq.read_table(io.BytesIO(brut))
+        publiable_s = (heure + 1) * HEURE_MS / 1000 + PUBLICATION_MAX_S
+        if absent.is_file() and absent.stat().st_mtime >= publiable_s:     # un témoin posé trop tôt n'est pas cru
             self.audit["fichiers"]["absents"] += 1
             return None
         if self.lire_chd is None:
@@ -113,6 +150,9 @@ class LecteurTelechargements:
                 self.dormir(self.pause_s)
             if brut is not None:
                 break
+        if brut is None and self.horloge() < publiable_s:
+            self.audit["fichiers"]["pas_encore_publies"] += 1
+            return None
         dossier.mkdir(parents=True, exist_ok=True)
         if brut is None:
             absent.write_text(f"le site n'a pas ce fichier horaire (noms essayés : {', '.join(noms_du_site(symbole))})\n",
@@ -120,6 +160,7 @@ class LecteurTelechargements:
             self.audit["fichiers"]["absents"] += 1
             return None
         t = pq.read_table(io.BytesIO(brut))           # un contenu illisible lève ici : rien n'est écrit
+        self._empreinte(cle, brut)
         tmp = chemin.with_suffix(".tmp")
         tmp.write_bytes(brut)
         os.replace(tmp, chemin)
@@ -134,6 +175,7 @@ class LecteurTelechargements:
             return []
         # Seuls les groupes de lignes de la fenêtre sont lus (un jour SQD pèse ~470 Mo, groupes de ~40 min) ; le
         # filtre exact sur l'instant suit plus bas, donc l'élagage ne change rien au résultat.
+        self._empreinte_d_un_gros_fichier(f"sqd/{jour}.parquet", chemin)
         typ = pq.read_schema(chemin).field("time").type
         t = pq.read_table(chemin, filters=[("time", ">=", pa.scalar(debut_ms, typ)), ("time", "<=", pa.scalar(fin_ms, typ))])
         if not self.vaults or not t.num_rows:
@@ -176,9 +218,16 @@ class LecteurTelechargements:
         rendus = []
         for f in fills:
             ligne, motif = TL.ligne_de_fill(f, trades)
+            coin = str(f.get("coin") or "?")
             if ligne is None:
                 self.audit["fills"][motif] = self.audit["fills"].get(motif, 0) + 1
+                # 15/12/2026 (contre-audit de Grok Bot, n° 5) : écarter n'est neutre que si c'est au hasard ; la
+                # répartition par coin et par vault permet de le vérifier.
+                for cle, nom in (("fills_ecartes_par_coin", coin), ("fills_ecartes_par_vault", str(f.get("user") or "?").lower())):
+                    par = self.audit[cle].setdefault(nom, {})
+                    par[motif] = par.get(motif, 0) + 1
                 continue
+            self.audit["fills_rendus_par_coin"][coin] = self.audit["fills_rendus_par_coin"].get(coin, 0) + 1
             rendus.append(ligne)
         rendus.sort(key=lambda x: (x["ts_ms"], x.get("sqd_bloc") or 0, x.get("sqd_fill_index") or 0))
         self.audit["fills_rendus"] += len(rendus)

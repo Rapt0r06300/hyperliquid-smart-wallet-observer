@@ -9,6 +9,7 @@ COMMENT. Un petit fichier ``runtime/locks/cryptohftdata_rythme.json`` porte l'in
 lecture, sous un verrou du système (relâché par Windows si le programme meurt), prend ce créneau et repousse le suivant
 d'un pas, puis attend son tour HORS du verrou. Les créneaux se suivent donc, quel que soit le nombre de programmes. Un
 créneau noté plus d'une minute dans le futur (horloge changée, fichier illisible) est ignoré : rien ne bloque sans fin.
+Sans le verrou (15/12/2026) : on attend, puis erreur ; jamais de lecture hors du rythme commun.
 
 Lecture seule du site, sans clé, sans compte. Aucun ordre.
 """
@@ -25,11 +26,13 @@ FICHIER = Path("runtime") / "locks" / "cryptohftdata_rythme.json"
 PAS_S = 1.05
 #: au-delà, le créneau noté n'est pas cru (57 programmes en file d'attente seraient nécessaires pour l'atteindre)
 AVANCE_MAX_S = 60.0
-ATTENTE_DU_VERROU_S = 30.0
+#: 15/12/2026 (contre-audit de Grok Bot, n° 9) : sans verrou, on ATTEND (il n'est tenu que le temps de lire et d'écrire
+#: quelques octets, et Windows le relâche si son programme meurt) ; au-delà, erreur : jamais de lecture hors rythme.
+ATTENTE_DU_VERROU_S = 600.0
 
 
 def _verrouiller(fd: int) -> bool:
-    """Verrou exclusif du premier octet ; ``False`` s'il n'a pas pu être pris à temps (on continue sans, au rythme seul)."""
+    """Verrou exclusif du premier octet. ``TimeoutError`` s'il n'a pas pu être pris à temps : rien n'est lu alors."""
     limite = time.monotonic() + ATTENTE_DU_VERROU_S
     while True:
         try:
@@ -43,7 +46,8 @@ def _verrouiller(fd: int) -> bool:
             return True
         except OSError:
             if time.monotonic() > limite:
-                return False
+                raise TimeoutError(f"rythme commun du site : verrou non obtenu en {ATTENTE_DU_VERROU_S:.0f} s, "
+                                   "aucune lecture faite") from None
             time.sleep(0.01)
 
 
@@ -66,7 +70,7 @@ def reserver(racine: str | Path, *, pas_s: float = PAS_S, maintenant: float | No
     chemin.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(chemin, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
     try:
-        tenu = _verrouiller(fd)
+        _verrouiller(fd)
         try:
             os.lseek(fd, 0, os.SEEK_SET)
             brut = os.read(fd, 4096)
@@ -82,8 +86,7 @@ def reserver(racine: str | Path, *, pas_s: float = PAS_S, maintenant: float | No
             os.ftruncate(fd, 0)
             os.write(fd, json.dumps({"prochain": round(debut + pas_s, 6)}).encode("utf-8"))
         finally:
-            if tenu:
-                _deverrouiller(fd)
+            _deverrouiller(fd)
     finally:
         os.close(fd)
     return debut - t

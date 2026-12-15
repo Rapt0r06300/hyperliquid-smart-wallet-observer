@@ -104,5 +104,35 @@ def test_les_bougies_de_5_minutes_viennent_du_meme_outil_que_celles_du_coffre(tm
     assert commande[1:3] == ["-X", "utf8"] and commande[3].endswith("backfill_candles_vaults.py")
     assert commande[commande.index("--root") + 1] == str(tmp_path)
     assert commande[commande.index("--intervalles") + 1] == "5m" and "--sans-funding" in commande
-    assert float(commande[commande.index("--budget-s") + 1]) <= 1800
+    # 14/12 18:37, mesuré : ~4,3 coins par minute (débit de l'API ménagé par l'outil), 326 coins -> ~77 min. Un passage
+    # doit les faire TOUS : sinon un coin n'est rafraîchi qu'une fois par jour et les derniers créneaux des juges
+    # manqueraient de prix de sortie.
+    assert 326 / 4.3 * 60 <= float(commande[commande.index("--budget-s") + 1]) <= 2 * 3600
     assert "bougies" in TD.JOBS_CONNUS
+
+
+def test_le_temoin_du_lancement_n_est_ecrit_qu_apres_un_lancement_reussi(tmp_path):
+    """15/12/2026, contre-audit de Grok Bot : témoin écrit AVANT -> un lancement raté bloquait tout pendant 6 h."""
+    import pytest
+
+    def en_panne(_commande, **_options):
+        raise OSError("lancement impossible")
+
+    with pytest.raises(OSError):
+        P.telecharger_si_du(tmp_path, popen=en_panne, maintenant=1_000_000.0)
+    assert not (tmp_path / P.LANCEMENT).exists()
+    assert P.telecharger_si_du(tmp_path, popen=lambda *_a, **_k: None, maintenant=1_000_060.0) is True
+    assert (tmp_path / P.LANCEMENT).exists()
+
+
+def test_sans_place_sur_le_disque_le_telechargement_ne_part_pas_et_le_dit(tmp_path):
+    """15/12/2026, contre-audit de Grok Bot : disque plein (un jour SQD pèse ~470 Mo) -> vérifier la place d'abord."""
+    lances = []
+    assert P.telecharger_si_du(tmp_path, popen=lambda *a, **_k: lances.append(a), maintenant=1_000_000.0,
+                               espace_libre=lambda _r: (P.ESPACE_LIBRE_MIN_GO - 1) * 1e9) is False
+    assert lances == [] and not (tmp_path / P.LANCEMENT).exists()
+    refus = json.loads((tmp_path / P.REFUS).read_text(encoding="utf-8"))
+    assert refus["raison"] == "PLACE_INSUFFISANTE" and refus["libre_go"] == P.ESPACE_LIBRE_MIN_GO - 1
+    assert P.telecharger_si_du(tmp_path, popen=lambda *a, **_k: lances.append(a), maintenant=1_000_000.0,
+                               espace_libre=lambda _r: (P.ESPACE_LIBRE_MIN_GO + 1) * 1e9) is True
+    assert len(lances) == 1

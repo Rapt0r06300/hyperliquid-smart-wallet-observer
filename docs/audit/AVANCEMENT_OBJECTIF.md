@@ -5061,3 +5061,44 @@ Le coffre est figé depuis ce matin (place disque). Trois juges en avant n'aurai
 **À savoir (débit) :** le site public donne 60 fichiers par minute. Un jour de corpus coûte environ 284 coins × 24 h × (carnet + trades), soit environ 3 h 50 de téléchargement. Le premier corpus de 21 jours demandera donc environ 2 à 3 jours, puis environ 4 h par jour neuf, plus environ 2 h 24 pour les prix de marque.
 
 **Tests :** 283 verts sur tous les fichiers touchés. Seul rouge : `test_pas_de_nouveau_fichier_geant` (3 fichiers de Codex, inchangé).
+
+## 14/12/2026 18:37 — RYTHME COMMUN DU SITE, DEUX POUSSÉES, LABO LANCÉ (« Fais le nécessaire »)
+
+- **Défaut trouvé avant de lancer le labo :** le pont du labo (lecture à la demande) et le téléchargement détaché des prix de marque (toutes les 6 h) lisaient CryptoHFTData en même temps, chacun à 60 fichiers par minute. Ensemble, ils doublaient la limite publique. Or le pont ne rattrape pas un fichier refusé six fois : la tranche s'arrête, et le pilote s'arrête après cinq erreurs de suite. **Correction :** `tools/cryptohftdata_rythme.py`, un rythme COMMUN à tous les programmes (fichier `runtime/locks/cryptohftdata_rythme.json` sous verrou du système, relâché si le programme meurt ; chaque lecture prend le créneau suivant, à un pas de 1,05 s ; un créneau noté à plus de 60 s dans le futur est ignoré). Branché dans `cryptohftdata_recents.lecteur_du_site` et dans `labo_deux_phases.lecteur_des_telechargements` (pause propre du pont mise à 0). Test réel à deux processus : jamais deux lectures à moins du pas.
+- **Poussées :** 18:19 `29af9a3cab77` (59 chemins), puis 18:36 `4918496b1b2a` (6 chemins, rythme commun). Les deux en SYNCHRONIZED, parité SHA OUI.
+- Le téléchargement de 17:24, qui utilisait l'ancien code, a été arrêté (c'était le mien). Il a été relancé à 18:33 avec le nouveau code : le jour de prix de marque en cours sera redemandé.
+- **Labo lancé à 18:36:56** comme un double-clic (`LANCER_LAB_QUANT_COPY_VAULT.cmd`, 17,6 Go de RAM libre). 18:37 : « Je prépare un corpus neuf à partir des jours téléchargés » ; le ménage n'a rien trouvé de périmé.
+- **Bougies de 5 minutes, mesure du passage de 18:33 :** environ 4,3 coins par minute (l'outil ménage le débit de l'API), soit environ 77 min pour 326 coins. Le budget passe de 20 à 90 min (`BUDGET_BOUGIES_S = 5 400`), pour que chaque passage les fasse TOUS. Sinon un coin n'aurait été rafraîchi qu'une fois par jour, et les derniers créneaux des juges 8 h auraient manqué de prix de sortie. Pris en compte au prochain téléchargement ; pas encore poussé (le labo tourne).
+- Tests : 385 verts sur tous les fichiers touchés. Seul rouge : `test_pas_de_nouveau_fichier_geant` (3 fichiers de Codex, inchangé).
+
+## 15/12/2026 12:24 — CONTRE-AUDIT DE GROK BOT SUR LE PONT DES TÉLÉCHARGEMENTS, ET LABO PLUS INDÉPENDANT
+
+**Défaut trouvé ce matin.** Depuis le 14/12 à 18:32, plus rien n'avait été retéléchargé. Le pilote ne lançait ses services (téléchargement toutes les 6 h, suivi quotidien du compte papier) qu'entre deux étapes. Or la préparation du corpus (264 tranches de 2 h, environ 25 min chacune) forme une seule étape de 4 jours.
+
+**Correctif.** Pendant l'attente d'un calcul lourd, le battement redemande le téléchargement et le suivi quotidien, au plus une fois toutes les 10 min ; c'est chaque outil qui sait s'il est dû. Le ménage, lourd, reste entre deux étapes. Le labo télécharge ainsi lui-même ce dont il a besoin, même pendant une préparation de plusieurs jours.
+
+**Contre-audit demandé à Grok Bot** (à la demande de Florent), sur les commits 29af9a3cab77 et 4918496b1b2a, lus en lecture seule sur GitHub. Ses points, et ce qui en est fait :
+
+1. **Latence du signal.** L'avenant des juges disait « règle inchangée ». Or le coffre recevait 97 % des fills par sondage, 151 s après en médiane ; les téléchargements les datent ~0,4 s + marge. → **CORRIGÉ** : l'avenant dit ce qui change (`latence_du_signal`, `regles_du_pont`) et précise que les verdicts coffre / téléchargements ne se mélangent jamais. Il n'avait pas encore été écrit (dossier des juges sur téléchargements inexistant), donc il a été corrigé avant toute mesure.
+2. **Petite fuite temporelle.** La marge de 20 s couvrait le p99 (19,2 s) mais pas le p99,9 (38,7 s) de notre propre retard WS : le labo voyait 0,1 à 1 % des signaux avant notre collecte. → **CORRIGÉ** : `MARGE_FILL_MS` = 40 s. Il reste au plus ~0,1 % de cas au-delà du p99,9 mesuré.
+3. **Âge des prix des carnets.** → **VÉRIFIÉ, pas de défaut.** Le rejeu prend le PREMIER carnet APRÈS la cible (`_first_at_or_after`), recalé sur sa réception + 1 s (`_heure_rejeu`). Le prix d'entrée n'a donc que ~2 à 3 s de retard sur sa propre heure, pas 10 à 30 s. Une mesure de l'âge réel du carnet à l'entrée reste une amélioration possible.
+4. **Heure marquée absente pour toujours.** → **CORRIGÉ** : pas de témoin « introuvable » avant 48 h après la fin de l'heure (heure redemandée). Un témoin posé trop tôt n'est pas cru.
+5. **Fills écartés peut-être pas au hasard (~3 %).** → **CORRIGÉ** : l'audit les compte par coin et par vault (`fills_ecartes_par_coin`, `fills_ecartes_par_vault`, `fills_rendus_par_coin`), dans la provenance de chaque tranche. Analyse à faire une fois le corpus prêt.
+6. **Preuve sur une seule heure.** → **À FAIRE** : au moins 6 heures sur 3 jours (dont un jour agité et un week-end), en comparant aussi les heures de réception, à partir des fichiers déjà en cache (sans réseau).
+7. **Rejeux non reproductibles** (cache retiré après 24 jours, fichier corrigé par le site). → **CORRIGÉ** : sha256 de chaque fichier lu (heure CryptoHFTData, jour compacté, jour SQD) et règles du pont dans `PROVENANCE_TELECHARGEMENTS.json`, tranche par tranche.
+8. **« Avant toute mesure » non vérifiable de l'extérieur.** → **À FAIRE** : publier l'avenant sur GitHub, avec son empreinte, avant la première mesure. Les juges répondent TROP TÔT, donc il reste des jours pour le faire.
+9. **Le rythme commun lisait sans verrou après 30 s.** → **CORRIGÉ** : on attend ; au-delà de 10 min, erreur, rien n'est lu hors rythme.
+
+**Ses garde-fous sur le correctif du pilote** (tous appliqués) :
+- ménage jamais pendant un calcul ;
+- panne d'un service notée au journal (`SERVICE_EN_PANNE`) ;
+- témoin du téléchargement écrit APRÈS un lancement réussi ;
+- rien ne part sous 20 Go libres (`TELECHARGEMENT_REFUSE.json`).
+
+**Solution qu'il proposait à la place**, la tâche planifiée Windows : écartée. Florent veut que le labo fasse tout seul, sans système parallèle. De plus, cette tâche était calée sur le Certificateur, désormais arrêté.
+
+**Corpus recommencé.** Les 46 tranches préparées avec 20 s ne se complètent pas avec 40 s. Nouvelle règle durable : chaque préparation et chaque corpus notent `regles_du_pont`. Si les règles changent, l'ancien dossier reçoit `PERIME_REGLES_DU_PONT.txt` (gardé tel quel, rien n'est effacé) et un corpus neuf commence. Les fichiers déjà en cache ne sont pas retéléchargés : refaire ces tranches ira bien plus vite.
+
+**Correction d'une estimation donnée hier** : une tranche prend environ 25 min (22 à 30), pas 10. Le premier corpus demandera environ 4 jours.
+
+**Tests.** 399 verts sur les fichiers touchés. Seul rouge : `test_pas_de_nouveau_fichier_geant`, avec les 3 fichiers de Codex, inchangé.

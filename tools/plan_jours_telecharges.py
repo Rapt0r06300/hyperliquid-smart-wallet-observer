@@ -19,6 +19,7 @@ import datetime as dt
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,10 @@ HEURES_PAR_TRANCHE = 2
 JOUR_MS = 86_400_000
 LANCEMENT = Path("runtime") / "labo_autonome" / "TELECHARGEMENT_LANCE.json"
 JOURNAL = Path("runtime") / "logs" / "labo-telechargement-fills.log"
+#: 15/12/2026 : écrit quand le téléchargement ne part pas faute de place (retiré au premier lancement réussi).
+REFUS = Path("runtime") / "labo_autonome" / "TELECHARGEMENT_REFUSE.json"
+#: Un jour SQD pèse ~470 Mo, un jour de prix de marque ~37 Mo : 20 Go laissent des semaines de marge au reste du PC.
+ESPACE_LIBRE_MIN_GO = 20.0
 #: Un jour SQD n'est entier qu'après minuit UTC : six heures suffisent à le prendre le jour même, sans relancer en
 #: rafale un téléchargement en cours (un jour pèse ~470 Mo).
 AGE_MIN_H = 6.0
@@ -83,16 +88,18 @@ def plan(jours: list[str], *, depuis_utc: str = "", heures: int = HEURES_PAR_TRA
     }
 
 
-def telecharger_si_du(root: Path, *, popen: Any = None, maintenant: float | None = None) -> bool:
+def telecharger_si_du(root: Path, *, popen: Any = None, maintenant: float | None = None,
+                      espace_libre: Any = None) -> bool:
     """Lance le téléchargement des fills des jours neufs (détaché, priorité basse, sans fenêtre) si le dernier lancement a
-    au moins `AGE_MIN_H` heures. Le témoin est écrit AVANT : quoi qu'il arrive, pas de second lancement avant 6 heures.
+    au moins `AGE_MIN_H` heures. 15/12/2026 (contre-audit de Grok Bot) : le témoin est écrit APRÈS un lancement réussi
+    (écrit avant, un lancement raté bloquait tout 6 h ; un second téléchargement simultané est refusé par ses verrous
+    ``EN_COURS_*``), et rien ne part sous `ESPACE_LIBRE_MIN_GO` Go libres (refus écrit dans `REFUS`).
     Le téléchargement reprend exactement où il s'est arrêté et ne redemande jamais un jour déjà validé.
 
     14/12/2026 : puis les bougies de 5 minutes (juges « gros ordres 8 h », coffre figé), puis les PRIX DE MARQUE du site (CryptoHFTData sans clé), que les juges en avant du portage lisent seuls
     (3 h au plus par lancement, 60 fichiers par minute). Les carnets et les trades ne sont PAS pris en masse : le pont
     les lit à la demande, heure par heure, pour les seules tranches préparées."""
     import subprocess
-    import time
 
     root = Path(root)
     t = time.time() if maintenant is None else maintenant
@@ -102,8 +109,17 @@ def telecharger_si_du(root: Path, *, popen: Any = None, maintenant: float | None
         dernier = None
     if dernier is not None and t - dernier < AGE_MIN_H * 3600:
         return False
-    (root / LANCEMENT).parent.mkdir(parents=True, exist_ok=True)
-    (root / LANCEMENT).write_text(json.dumps({"ts": t}), encoding="utf-8")
+    import shutil
+
+    libre_go = float((espace_libre or (lambda r: shutil.disk_usage(r).free))(root)) / 1e9
+    (root / REFUS).parent.mkdir(parents=True, exist_ok=True)
+    if libre_go < ESPACE_LIBRE_MIN_GO:
+        (root / REFUS).write_text(json.dumps({"ts": t, "raison": "PLACE_INSUFFISANTE", "libre_go": round(libre_go, 1),
+                                              "minimum_go": ESPACE_LIBRE_MIN_GO}), encoding="utf-8")
+        print(f"[{time.strftime('%H:%M:%S')}] Téléchargement des jours neufs NON lancé : {libre_go:.1f} Go libres, il en faut "
+              f"{ESPACE_LIBRE_MIN_GO}. Rien n'est perdu : il repartira dès que la place sera revenue.", flush=True)
+        return False
+    (root / REFUS).unlink(missing_ok=True)
     (root / JOURNAL).parent.mkdir(parents=True, exist_ok=True)
     drapeaux = 0
     for nom in ("BELOW_NORMAL_PRIORITY_CLASS", "CREATE_NO_WINDOW", "CREATE_NEW_PROCESS_GROUP"):
@@ -113,6 +129,8 @@ def telecharger_si_du(root: Path, *, popen: Any = None, maintenant: float | None
                                      "--racine", str(root),
                                      "--jobs", "sqd", "bougies", "cryptohftdata", "--types-chd", "mark_price"], stdout=sortie, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     creationflags=drapeaux, cwd=str(root))
+    (root / LANCEMENT).parent.mkdir(parents=True, exist_ok=True)
+    (root / LANCEMENT).write_text(json.dumps({"ts": t}), encoding="utf-8")
     return True
 
 

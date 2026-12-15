@@ -619,8 +619,9 @@ def _prendre_verrou(verrou: Path) -> dict[str, Any] | None:
 
 JOBS_CONNUS = ("stats", "contexte", "binance", "chainticks", "hydromancer", "sqd", "bougies", "cryptohftdata", "fills",
                "fills_entiers", "probioticfarmer", "trades", "positions_api", "positions", "gionuibk")
-#: 14/12/2026 : durée d'un passage des bougies de 5 minutes (incrémental : quelques minutes suffisent toutes les 6 h)
-BUDGET_BOUGIES_S = 1_200
+#: 14/12/2026 : durée d'un passage des bougies de 5 minutes. Mesuré le 14/12 à 18:37 : ~4,3 coins par minute (l'outil
+#: ménage le débit de l'API), 326 coins -> ~77 min ; un passage doit les faire TOUS (fraîcheur des juges 8 h).
+BUDGET_BOUGIES_S = 5_400
 
 
 def commande_des_bougies(root: Path) -> list[str]:
