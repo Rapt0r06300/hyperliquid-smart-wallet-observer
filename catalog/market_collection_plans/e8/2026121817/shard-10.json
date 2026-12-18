@@ -1,0 +1,1620 @@
+{
+  "coins": [
+    {
+      "coin": "ABNB",
+      "liquidity_24h_usd_observed": 5626.4164,
+      "liquidity_by_venue": {
+        "bitget": 5519.4164,
+        "gate": 107.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ABNBUSDT",
+        "gate": "ABNB_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "AGLD",
+      "liquidity_24h_usd_observed": 421235.54163,
+      "liquidity_by_venue": {
+        "bitget": 21825.21103,
+        "okx": 399410.3306
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "AGLDUSDT",
+        "okx": "AGLD-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "ANET",
+      "liquidity_24h_usd_observed": 101853.3769,
+      "liquidity_by_venue": {
+        "bitget": 94523.3769,
+        "gate": 7330.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ANETUSDT",
+        "gate": "ANET_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "APR",
+      "liquidity_24h_usd_observed": 4626531.21305,
+      "liquidity_by_venue": {
+        "bitget": 718629.74405,
+        "gate": 142449.0,
+        "okx": 3765452.469
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "APRUSDT",
+        "gate": "APR_USDT",
+        "okx": "APR-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "ARB",
+      "liquidity_24h_usd_observed": 23587740.64429,
+      "liquidity_by_venue": {
+        "bitget": 3231902.0292125,
+        "gate": 3040585.0,
+        "hyperliquid": 1722377.107597,
+        "okx": 15592876.50748
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "ARBUSDT",
+        "gate": "ARB_USDT",
+        "hyperliquid": "ARB",
+        "okx": "ARB-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "B200",
+      "liquidity_24h_usd_observed": 3524.85,
+      "liquidity_by_venue": {
+        "bitget": 3524.85
+      },
+      "liquidity_venue_count": 1,
+      "symbols": {
+        "bitget": "B200USDT",
+        "gate": "B200_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "BARD",
+      "liquidity_24h_usd_observed": 3033596.92025,
+      "liquidity_by_venue": {
+        "bitget": 578786.87,
+        "gate": 323699.0,
+        "okx": 2131111.0502500003
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "BARDUSDT",
+        "gate": "BARD_USDT",
+        "okx": "BARD-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "BLESS",
+      "liquidity_24h_usd_observed": 81638826.728893,
+      "liquidity_by_venue": {
+        "bitget": 18975870.728893,
+        "gate": 62662956.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "BLESSUSDT",
+        "gate": "BLESS_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CAKE",
+      "liquidity_24h_usd_observed": 246193.43035,
+      "liquidity_by_venue": {
+        "bitget": 113506.35217,
+        "gate": 59792.0,
+        "hyperliquid": 72895.07818
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CAKEUSDT",
+        "gate": "CAKE_USDT",
+        "hyperliquid": "CAKE"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CAP",
+      "liquidity_24h_usd_observed": 46647746.16702,
+      "liquidity_by_venue": {
+        "bitget": 10670586.20702,
+        "gate": 5038756.0,
+        "okx": 30938403.959999997
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CAPUSDT",
+        "gate": "CAP_USDT",
+        "okx": "CAP-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CARV",
+      "liquidity_24h_usd_observed": 67629.93967,
+      "liquidity_by_venue": {
+        "bitget": 50025.93967,
+        "gate": 17604.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "CARVUSDT",
+        "gate": "CARV_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CAT",
+      "liquidity_24h_usd_observed": 80645.3727,
+      "liquidity_by_venue": {
+        "bitget": 75016.3727,
+        "gate": 5629.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "CATUSDT",
+        "gate": "CAT_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CHZ",
+      "liquidity_24h_usd_observed": 912681.31595,
+      "liquidity_by_venue": {
+        "bitget": 113808.63015,
+        "gate": 11574.0,
+        "okx": 787298.6858
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CHZUSDT",
+        "gate": "CHZ_USDT",
+        "okx": "CHZ-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CNPY",
+      "liquidity_24h_usd_observed": 1360880.2786,
+      "liquidity_by_venue": {
+        "gate": 134689.0,
+        "okx": 1226191.2786
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "gate": "CNPY_USDT",
+        "okx": "CNPY-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "COHR",
+      "liquidity_24h_usd_observed": 6516822.9533,
+      "liquidity_by_venue": {
+        "bitget": 2607543.3525,
+        "gate": 657324.0,
+        "okx": 3251955.6008
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "COHRUSDT",
+        "gate": "COHR_USDT",
+        "okx": "COHR-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "COOKIE",
+      "liquidity_24h_usd_observed": 317059.955441,
+      "liquidity_by_venue": {
+        "bitget": 271386.955441,
+        "gate": 45673.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "COOKIEUSDT",
+        "gate": "COOKIE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CVX",
+      "liquidity_24h_usd_observed": 224456.94711,
+      "liquidity_by_venue": {
+        "bitget": 33916.14911,
+        "gate": 492.0,
+        "okx": 190048.798
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CVXUSDT",
+        "gate": "CVX_USDT",
+        "okx": "CVX-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "DEEP",
+      "liquidity_24h_usd_observed": 144112.782,
+      "liquidity_by_venue": {
+        "bitget": 115154.782,
+        "gate": 28958.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "DEEPUSDT",
+        "gate": "DEEP_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "DRAM",
+      "liquidity_24h_usd_observed": 70405290.0682,
+      "liquidity_by_venue": {
+        "bitget": 32867237.7432,
+        "gate": 25014293.0,
+        "okx": 12523759.325
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "DRAMUSDT",
+        "gate": "DRAM_USDT",
+        "okx": "DRAM-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "GENIUS",
+      "liquidity_24h_usd_observed": 566966.55115,
+      "liquidity_by_venue": {
+        "bitget": 492856.55115,
+        "gate": 74110.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "GENIUSUSDT",
+        "gate": "GENIUS_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "GNRC",
+      "liquidity_24h_usd_observed": 71237.9124,
+      "liquidity_by_venue": {
+        "bitget": 61849.9124,
+        "gate": 9388.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "GNRCUSDT",
+        "gate": "GNRC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "HIVE",
+      "liquidity_24h_usd_observed": 101967.64371,
+      "liquidity_by_venue": {
+        "bitget": 84214.64371,
+        "gate": 17753.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "HIVEUSDT",
+        "gate": "HIVE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "IO",
+      "liquidity_24h_usd_observed": 807420.849226,
+      "liquidity_by_venue": {
+        "bitget": 286820.1921,
+        "gate": 237341.0,
+        "hyperliquid": 283259.657126
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "IOUSDT",
+        "gate": "IO_USDT",
+        "hyperliquid": "IO"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "IWM",
+      "liquidity_24h_usd_observed": 152388.7244,
+      "liquidity_by_venue": {
+        "bitget": 125153.172,
+        "gate": 386.0,
+        "okx": 26849.5524
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "IWMUSDT",
+        "gate": "IWM_USDT",
+        "okx": "IWM-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KGEN",
+      "liquidity_24h_usd_observed": 377526.83837,
+      "liquidity_by_venue": {
+        "bitget": 164539.27197,
+        "gate": 40793.0,
+        "okx": 172194.5664
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KGENUSDT",
+        "gate": "KGEN_USDT",
+        "okx": "KGEN-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KNC",
+      "liquidity_24h_usd_observed": 63562.21894,
+      "liquidity_by_venue": {
+        "bitget": 59251.21894,
+        "gate": 4311.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "KNCUSDT",
+        "gate": "KNC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "KO",
+      "liquidity_24h_usd_observed": 308941.6272,
+      "liquidity_by_venue": {
+        "bitget": 58506.1292,
+        "gate": 49540.0,
+        "okx": 200895.498
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KOUSDT",
+        "gate": "KO_USDT",
+        "okx": "KO-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KWEB",
+      "liquidity_24h_usd_observed": 127591.59934,
+      "liquidity_by_venue": {
+        "bitget": 118226.55414,
+        "gate": 238.0,
+        "okx": 9127.045199999999
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KWEBUSDT",
+        "gate": "KWEB_USDT",
+        "okx": "KWEB-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "LA",
+      "liquidity_24h_usd_observed": 956929.77854,
+      "liquidity_by_venue": {
+        "bitget": 95690.66804,
+        "gate": 21091.0,
+        "okx": 840148.1105
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "LAUSDT",
+        "gate": "LA_USDT",
+        "okx": "LA-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "MANTRA",
+      "liquidity_24h_usd_observed": 758692.952592,
+      "liquidity_by_venue": {
+        "bitget": 482855.952592,
+        "gate": 275837.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "MANTRAUSDT",
+        "gate": "MANTRA_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "MEME",
+      "liquidity_24h_usd_observed": 4383609.156948,
+      "liquidity_by_venue": {
+        "bitget": 504180.4284345,
+        "gate": 878675.0,
+        "hyperliquid": 356869.0962639999,
+        "okx": 2643884.63225
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "MEMEUSDT",
+        "gate": "MEME_USDT",
+        "hyperliquid": "MEME",
+        "okx": "MEME-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "MERL",
+      "liquidity_24h_usd_observed": 802087.796893,
+      "liquidity_by_venue": {
+        "bitget": 64068.911608,
+        "gate": 11267.0,
+        "hyperliquid": 47870.519185,
+        "okx": 678881.3661
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "MERLUSDT",
+        "gate": "MERL_USDT",
+        "hyperliquid": "MERL",
+        "okx": "MERL-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "MSCI",
+      "liquidity_24h_usd_observed": 7540.1542,
+      "liquidity_by_venue": {
+        "bitget": 7174.1542,
+        "gate": 366.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "MSCIUSDT",
+        "gate": "MSCI_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "MVLL",
+      "liquidity_24h_usd_observed": 3316348.4169,
+      "liquidity_by_venue": {
+        "bitget": 889457.9941,
+        "gate": 231737.0,
+        "okx": 2195153.4228000003
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "MVLLUSDT",
+        "gate": "MVLL_USDT",
+        "okx": "MVLL-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "NOC",
+      "liquidity_24h_usd_observed": 16426.4601,
+      "liquidity_by_venue": {
+        "bitget": 14936.4601,
+        "gate": 1490.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "NOCUSDT",
+        "gate": "NOC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "NVO",
+      "liquidity_24h_usd_observed": 196314.78576,
+      "liquidity_by_venue": {
+        "bitget": 38863.51576,
+        "gate": 43119.0,
+        "okx": 114332.27
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "NVOUSDT",
+        "gate": "NVO_USDT",
+        "okx": "NVO-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "OGN",
+      "liquidity_24h_usd_observed": 59549.97306,
+      "liquidity_by_venue": {
+        "bitget": 49491.97306,
+        "gate": 10058.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "OGNUSDT",
+        "gate": "OGN_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "PATH",
+      "liquidity_24h_usd_observed": 21799.7437,
+      "liquidity_by_venue": {
+        "bitget": 21488.7437,
+        "gate": 311.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "PATHUSDT",
+        "gate": "PATH_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "PEOPLE",
+      "liquidity_24h_usd_observed": 1826749.803765,
+      "liquidity_by_venue": {
+        "bitget": 192591.092321,
+        "gate": 50891.0,
+        "hyperliquid": 31370.140244,
+        "okx": 1551897.5712000001
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "PEOPLEUSDT",
+        "gate": "PEOPLE_USDT",
+        "hyperliquid": "PEOPLE",
+        "okx": "PEOPLE-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "PEPE",
+      "liquidity_24h_usd_observed": 220147509.331756,
+      "liquidity_by_venue": {
+        "bitget": 19387664.5153563,
+        "gate": 66918962.0,
+        "okx": 133840882.81639999
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "PEPEUSDT",
+        "gate": "PEPE_USDT",
+        "okx": "PEPE-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "RARE",
+      "liquidity_24h_usd_observed": 160533.41334,
+      "liquidity_by_venue": {
+        "bitget": 98509.41334,
+        "gate": 62024.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "RAREUSDT",
+        "gate": "RARE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SHELL",
+      "liquidity_24h_usd_observed": 1086526.784596,
+      "liquidity_by_venue": {
+        "bitget": 371007.075696,
+        "gate": 89443.0,
+        "okx": 626076.7089
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SHELLUSDT",
+        "gate": "SHELL_USDT",
+        "okx": "SHELL-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "SIMO",
+      "liquidity_24h_usd_observed": 296569.3967,
+      "liquidity_by_venue": {
+        "bitget": 280644.6781,
+        "okx": 15924.718600000002
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "SIMOUSDT",
+        "okx": "SIMO-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SMH",
+      "liquidity_24h_usd_observed": 356178.6132,
+      "liquidity_by_venue": {
+        "bitget": 176820.0756,
+        "gate": 60851.0,
+        "okx": 118507.5376
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SMHUSDT",
+        "gate": "SMH_USDT",
+        "okx": "SMH-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "SOFI",
+      "liquidity_24h_usd_observed": 115901.2624,
+      "liquidity_by_venue": {
+        "bitget": 70555.2814,
+        "gate": 1005.0,
+        "okx": 44340.981
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SOFIUSDT",
+        "gate": "SOFI_USDT",
+        "okx": "SOFI-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "STONK",
+      "liquidity_24h_usd_observed": 306021.31787,
+      "liquidity_by_venue": {
+        "bitget": 218138.31787,
+        "gate": 87883.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "STONKUSDT",
+        "gate": "STONK_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SUI",
+      "liquidity_24h_usd_observed": 106063638.947467,
+      "liquidity_by_venue": {
+        "bitget": 8802658.92065,
+        "gate": 57498757.0,
+        "hyperliquid": 3900826.2998170014,
+        "okx": 35861396.727000006
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "SUIUSDT",
+        "gate": "SUI_USDT",
+        "hyperliquid": "SUI",
+        "okx": "SUI-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "SUN",
+      "liquidity_24h_usd_observed": 63193.02048,
+      "liquidity_by_venue": {
+        "bitget": 56748.02048,
+        "gate": 6445.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "SUNUSDT",
+        "gate": "SUN_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "XAU",
+      "liquidity_24h_usd_observed": 864766817.738,
+      "liquidity_by_venue": {
+        "bitget": 282258491.0532,
+        "gate": 321378650.0,
+        "okx": 261129676.6848
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "XAUUSDT",
+        "gate": "XAU_USDT",
+        "okx": "XAU-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "XPT",
+      "liquidity_24h_usd_observed": 2715888.10409,
+      "liquidity_by_venue": {
+        "bitget": 791489.26729,
+        "gate": 1393195.0,
+        "okx": 531203.8368
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "XPTUSDT",
+        "gate": "XPT_USDT",
+        "okx": "XPT-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "XRP",
+      "liquidity_24h_usd_observed": 598348146.12855,
+      "liquidity_by_venue": {
+        "bitget": 91673439.4879,
+        "gate": 265274696.0,
+        "hyperliquid": 41241093.34524998,
+        "okx": 200158917.29540002
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "XRPUSDT",
+        "gate": "XRP_USDT",
+        "hyperliquid": "XRP",
+        "okx": "XRP-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "ZEST",
+      "liquidity_24h_usd_observed": 486971.94016,
+      "liquidity_by_venue": {
+        "bitget": 256385.94016,
+        "gate": 230586.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ZESTUSDT",
+        "gate": "ZEST_USDT"
+      },
+      "venue_count": 2
+    }
+  ],
+  "errors": {
+    "binance": "HTTPStatusError",
+    "bybit": "RuntimeError"
+  },
+  "full_selected_coin_count": 835,
+  "market_shard_assignment": "sha256_coin_mod",
+  "market_shard_count": 16,
+  "market_shard_index": 10,
+  "min_venues": 2,
+  "plan_role": "replay_grade_market_shard",
+  "read_only": true,
+  "real_execution": false,
+  "schema": "alina.cloud_collection_plan.v1",
+  "selected": [
+    {
+      "coin": "ABNB",
+      "liquidity_24h_usd_observed": 5626.4164,
+      "liquidity_by_venue": {
+        "bitget": 5519.4164,
+        "gate": 107.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ABNBUSDT",
+        "gate": "ABNB_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "AGLD",
+      "liquidity_24h_usd_observed": 421235.54163,
+      "liquidity_by_venue": {
+        "bitget": 21825.21103,
+        "okx": 399410.3306
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "AGLDUSDT",
+        "okx": "AGLD-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "ANET",
+      "liquidity_24h_usd_observed": 101853.3769,
+      "liquidity_by_venue": {
+        "bitget": 94523.3769,
+        "gate": 7330.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ANETUSDT",
+        "gate": "ANET_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "APR",
+      "liquidity_24h_usd_observed": 4626531.21305,
+      "liquidity_by_venue": {
+        "bitget": 718629.74405,
+        "gate": 142449.0,
+        "okx": 3765452.469
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "APRUSDT",
+        "gate": "APR_USDT",
+        "okx": "APR-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "ARB",
+      "liquidity_24h_usd_observed": 23587740.64429,
+      "liquidity_by_venue": {
+        "bitget": 3231902.0292125,
+        "gate": 3040585.0,
+        "hyperliquid": 1722377.107597,
+        "okx": 15592876.50748
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "ARBUSDT",
+        "gate": "ARB_USDT",
+        "hyperliquid": "ARB",
+        "okx": "ARB-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "B200",
+      "liquidity_24h_usd_observed": 3524.85,
+      "liquidity_by_venue": {
+        "bitget": 3524.85
+      },
+      "liquidity_venue_count": 1,
+      "symbols": {
+        "bitget": "B200USDT",
+        "gate": "B200_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "BARD",
+      "liquidity_24h_usd_observed": 3033596.92025,
+      "liquidity_by_venue": {
+        "bitget": 578786.87,
+        "gate": 323699.0,
+        "okx": 2131111.0502500003
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "BARDUSDT",
+        "gate": "BARD_USDT",
+        "okx": "BARD-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "BLESS",
+      "liquidity_24h_usd_observed": 81638826.728893,
+      "liquidity_by_venue": {
+        "bitget": 18975870.728893,
+        "gate": 62662956.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "BLESSUSDT",
+        "gate": "BLESS_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CAKE",
+      "liquidity_24h_usd_observed": 246193.43035,
+      "liquidity_by_venue": {
+        "bitget": 113506.35217,
+        "gate": 59792.0,
+        "hyperliquid": 72895.07818
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CAKEUSDT",
+        "gate": "CAKE_USDT",
+        "hyperliquid": "CAKE"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CAP",
+      "liquidity_24h_usd_observed": 46647746.16702,
+      "liquidity_by_venue": {
+        "bitget": 10670586.20702,
+        "gate": 5038756.0,
+        "okx": 30938403.959999997
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CAPUSDT",
+        "gate": "CAP_USDT",
+        "okx": "CAP-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CARV",
+      "liquidity_24h_usd_observed": 67629.93967,
+      "liquidity_by_venue": {
+        "bitget": 50025.93967,
+        "gate": 17604.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "CARVUSDT",
+        "gate": "CARV_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CAT",
+      "liquidity_24h_usd_observed": 80645.3727,
+      "liquidity_by_venue": {
+        "bitget": 75016.3727,
+        "gate": 5629.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "CATUSDT",
+        "gate": "CAT_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CHZ",
+      "liquidity_24h_usd_observed": 912681.31595,
+      "liquidity_by_venue": {
+        "bitget": 113808.63015,
+        "gate": 11574.0,
+        "okx": 787298.6858
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CHZUSDT",
+        "gate": "CHZ_USDT",
+        "okx": "CHZ-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "CNPY",
+      "liquidity_24h_usd_observed": 1360880.2786,
+      "liquidity_by_venue": {
+        "gate": 134689.0,
+        "okx": 1226191.2786
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "gate": "CNPY_USDT",
+        "okx": "CNPY-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "COHR",
+      "liquidity_24h_usd_observed": 6516822.9533,
+      "liquidity_by_venue": {
+        "bitget": 2607543.3525,
+        "gate": 657324.0,
+        "okx": 3251955.6008
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "COHRUSDT",
+        "gate": "COHR_USDT",
+        "okx": "COHR-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "COOKIE",
+      "liquidity_24h_usd_observed": 317059.955441,
+      "liquidity_by_venue": {
+        "bitget": 271386.955441,
+        "gate": 45673.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "COOKIEUSDT",
+        "gate": "COOKIE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "CVX",
+      "liquidity_24h_usd_observed": 224456.94711,
+      "liquidity_by_venue": {
+        "bitget": 33916.14911,
+        "gate": 492.0,
+        "okx": 190048.798
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "CVXUSDT",
+        "gate": "CVX_USDT",
+        "okx": "CVX-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "DEEP",
+      "liquidity_24h_usd_observed": 144112.782,
+      "liquidity_by_venue": {
+        "bitget": 115154.782,
+        "gate": 28958.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "DEEPUSDT",
+        "gate": "DEEP_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "DRAM",
+      "liquidity_24h_usd_observed": 70405290.0682,
+      "liquidity_by_venue": {
+        "bitget": 32867237.7432,
+        "gate": 25014293.0,
+        "okx": 12523759.325
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "DRAMUSDT",
+        "gate": "DRAM_USDT",
+        "okx": "DRAM-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "GENIUS",
+      "liquidity_24h_usd_observed": 566966.55115,
+      "liquidity_by_venue": {
+        "bitget": 492856.55115,
+        "gate": 74110.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "GENIUSUSDT",
+        "gate": "GENIUS_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "GNRC",
+      "liquidity_24h_usd_observed": 71237.9124,
+      "liquidity_by_venue": {
+        "bitget": 61849.9124,
+        "gate": 9388.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "GNRCUSDT",
+        "gate": "GNRC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "HIVE",
+      "liquidity_24h_usd_observed": 101967.64371,
+      "liquidity_by_venue": {
+        "bitget": 84214.64371,
+        "gate": 17753.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "HIVEUSDT",
+        "gate": "HIVE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "IO",
+      "liquidity_24h_usd_observed": 807420.849226,
+      "liquidity_by_venue": {
+        "bitget": 286820.1921,
+        "gate": 237341.0,
+        "hyperliquid": 283259.657126
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "IOUSDT",
+        "gate": "IO_USDT",
+        "hyperliquid": "IO"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "IWM",
+      "liquidity_24h_usd_observed": 152388.7244,
+      "liquidity_by_venue": {
+        "bitget": 125153.172,
+        "gate": 386.0,
+        "okx": 26849.5524
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "IWMUSDT",
+        "gate": "IWM_USDT",
+        "okx": "IWM-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KGEN",
+      "liquidity_24h_usd_observed": 377526.83837,
+      "liquidity_by_venue": {
+        "bitget": 164539.27197,
+        "gate": 40793.0,
+        "okx": 172194.5664
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KGENUSDT",
+        "gate": "KGEN_USDT",
+        "okx": "KGEN-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KNC",
+      "liquidity_24h_usd_observed": 63562.21894,
+      "liquidity_by_venue": {
+        "bitget": 59251.21894,
+        "gate": 4311.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "KNCUSDT",
+        "gate": "KNC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "KO",
+      "liquidity_24h_usd_observed": 308941.6272,
+      "liquidity_by_venue": {
+        "bitget": 58506.1292,
+        "gate": 49540.0,
+        "okx": 200895.498
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KOUSDT",
+        "gate": "KO_USDT",
+        "okx": "KO-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "KWEB",
+      "liquidity_24h_usd_observed": 127591.59934,
+      "liquidity_by_venue": {
+        "bitget": 118226.55414,
+        "gate": 238.0,
+        "okx": 9127.045199999999
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "KWEBUSDT",
+        "gate": "KWEB_USDT",
+        "okx": "KWEB-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "LA",
+      "liquidity_24h_usd_observed": 956929.77854,
+      "liquidity_by_venue": {
+        "bitget": 95690.66804,
+        "gate": 21091.0,
+        "okx": 840148.1105
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "LAUSDT",
+        "gate": "LA_USDT",
+        "okx": "LA-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "MANTRA",
+      "liquidity_24h_usd_observed": 758692.952592,
+      "liquidity_by_venue": {
+        "bitget": 482855.952592,
+        "gate": 275837.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "MANTRAUSDT",
+        "gate": "MANTRA_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "MEME",
+      "liquidity_24h_usd_observed": 4383609.156948,
+      "liquidity_by_venue": {
+        "bitget": 504180.4284345,
+        "gate": 878675.0,
+        "hyperliquid": 356869.0962639999,
+        "okx": 2643884.63225
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "MEMEUSDT",
+        "gate": "MEME_USDT",
+        "hyperliquid": "MEME",
+        "okx": "MEME-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "MERL",
+      "liquidity_24h_usd_observed": 802087.796893,
+      "liquidity_by_venue": {
+        "bitget": 64068.911608,
+        "gate": 11267.0,
+        "hyperliquid": 47870.519185,
+        "okx": 678881.3661
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "MERLUSDT",
+        "gate": "MERL_USDT",
+        "hyperliquid": "MERL",
+        "okx": "MERL-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "MSCI",
+      "liquidity_24h_usd_observed": 7540.1542,
+      "liquidity_by_venue": {
+        "bitget": 7174.1542,
+        "gate": 366.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "MSCIUSDT",
+        "gate": "MSCI_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "MVLL",
+      "liquidity_24h_usd_observed": 3316348.4169,
+      "liquidity_by_venue": {
+        "bitget": 889457.9941,
+        "gate": 231737.0,
+        "okx": 2195153.4228000003
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "MVLLUSDT",
+        "gate": "MVLL_USDT",
+        "okx": "MVLL-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "NOC",
+      "liquidity_24h_usd_observed": 16426.4601,
+      "liquidity_by_venue": {
+        "bitget": 14936.4601,
+        "gate": 1490.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "NOCUSDT",
+        "gate": "NOC_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "NVO",
+      "liquidity_24h_usd_observed": 196314.78576,
+      "liquidity_by_venue": {
+        "bitget": 38863.51576,
+        "gate": 43119.0,
+        "okx": 114332.27
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "NVOUSDT",
+        "gate": "NVO_USDT",
+        "okx": "NVO-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "OGN",
+      "liquidity_24h_usd_observed": 59549.97306,
+      "liquidity_by_venue": {
+        "bitget": 49491.97306,
+        "gate": 10058.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "OGNUSDT",
+        "gate": "OGN_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "PATH",
+      "liquidity_24h_usd_observed": 21799.7437,
+      "liquidity_by_venue": {
+        "bitget": 21488.7437,
+        "gate": 311.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "PATHUSDT",
+        "gate": "PATH_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "PEOPLE",
+      "liquidity_24h_usd_observed": 1826749.803765,
+      "liquidity_by_venue": {
+        "bitget": 192591.092321,
+        "gate": 50891.0,
+        "hyperliquid": 31370.140244,
+        "okx": 1551897.5712000001
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "PEOPLEUSDT",
+        "gate": "PEOPLE_USDT",
+        "hyperliquid": "PEOPLE",
+        "okx": "PEOPLE-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "PEPE",
+      "liquidity_24h_usd_observed": 220147509.331756,
+      "liquidity_by_venue": {
+        "bitget": 19387664.5153563,
+        "gate": 66918962.0,
+        "okx": 133840882.81639999
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "PEPEUSDT",
+        "gate": "PEPE_USDT",
+        "okx": "PEPE-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "RARE",
+      "liquidity_24h_usd_observed": 160533.41334,
+      "liquidity_by_venue": {
+        "bitget": 98509.41334,
+        "gate": 62024.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "RAREUSDT",
+        "gate": "RARE_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SHELL",
+      "liquidity_24h_usd_observed": 1086526.784596,
+      "liquidity_by_venue": {
+        "bitget": 371007.075696,
+        "gate": 89443.0,
+        "okx": 626076.7089
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SHELLUSDT",
+        "gate": "SHELL_USDT",
+        "okx": "SHELL-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "SIMO",
+      "liquidity_24h_usd_observed": 296569.3967,
+      "liquidity_by_venue": {
+        "bitget": 280644.6781,
+        "okx": 15924.718600000002
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "SIMOUSDT",
+        "okx": "SIMO-USDT-SWAP"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SMH",
+      "liquidity_24h_usd_observed": 356178.6132,
+      "liquidity_by_venue": {
+        "bitget": 176820.0756,
+        "gate": 60851.0,
+        "okx": 118507.5376
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SMHUSDT",
+        "gate": "SMH_USDT",
+        "okx": "SMH-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "SOFI",
+      "liquidity_24h_usd_observed": 115901.2624,
+      "liquidity_by_venue": {
+        "bitget": 70555.2814,
+        "gate": 1005.0,
+        "okx": 44340.981
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "SOFIUSDT",
+        "gate": "SOFI_USDT",
+        "okx": "SOFI-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "STONK",
+      "liquidity_24h_usd_observed": 306021.31787,
+      "liquidity_by_venue": {
+        "bitget": 218138.31787,
+        "gate": 87883.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "STONKUSDT",
+        "gate": "STONK_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "SUI",
+      "liquidity_24h_usd_observed": 106063638.947467,
+      "liquidity_by_venue": {
+        "bitget": 8802658.92065,
+        "gate": 57498757.0,
+        "hyperliquid": 3900826.2998170014,
+        "okx": 35861396.727000006
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "SUIUSDT",
+        "gate": "SUI_USDT",
+        "hyperliquid": "SUI",
+        "okx": "SUI-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "SUN",
+      "liquidity_24h_usd_observed": 63193.02048,
+      "liquidity_by_venue": {
+        "bitget": 56748.02048,
+        "gate": 6445.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "SUNUSDT",
+        "gate": "SUN_USDT"
+      },
+      "venue_count": 2
+    },
+    {
+      "coin": "XAU",
+      "liquidity_24h_usd_observed": 864766817.738,
+      "liquidity_by_venue": {
+        "bitget": 282258491.0532,
+        "gate": 321378650.0,
+        "okx": 261129676.6848
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "XAUUSDT",
+        "gate": "XAU_USDT",
+        "okx": "XAU-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "XPT",
+      "liquidity_24h_usd_observed": 2715888.10409,
+      "liquidity_by_venue": {
+        "bitget": 791489.26729,
+        "gate": 1393195.0,
+        "okx": 531203.8368
+      },
+      "liquidity_venue_count": 3,
+      "symbols": {
+        "bitget": "XPTUSDT",
+        "gate": "XPT_USDT",
+        "okx": "XPT-USDT-SWAP"
+      },
+      "venue_count": 3
+    },
+    {
+      "coin": "XRP",
+      "liquidity_24h_usd_observed": 598348146.12855,
+      "liquidity_by_venue": {
+        "bitget": 91673439.4879,
+        "gate": 265274696.0,
+        "hyperliquid": 41241093.34524998,
+        "okx": 200158917.29540002
+      },
+      "liquidity_venue_count": 4,
+      "symbols": {
+        "bitget": "XRPUSDT",
+        "gate": "XRP_USDT",
+        "hyperliquid": "XRP",
+        "okx": "XRP-USDT-SWAP"
+      },
+      "venue_count": 4
+    },
+    {
+      "coin": "ZEST",
+      "liquidity_24h_usd_observed": 486971.94016,
+      "liquidity_by_venue": {
+        "bitget": 256385.94016,
+        "gate": 230586.0
+      },
+      "liquidity_venue_count": 2,
+      "symbols": {
+        "bitget": "ZESTUSDT",
+        "gate": "ZEST_USDT"
+      },
+      "venue_count": 2
+    }
+  ],
+  "selected_coin_count": 52,
+  "source_schema": "alina.cloud_collection_plan.v1",
+  "universe_digest": "a3a0d0aaa60c20ca7710ab1057540be2bd4375014882951bde2a8218c410ac18",
+  "venue_market_counts": {
+    "binance": 0,
+    "bitget": 922,
+    "bybit": 0,
+    "gate": 1036,
+    "hyperliquid": 178,
+    "okx": 556
+  }
+}
