@@ -1,0 +1,109 @@
+{
+  "full_selected_coin_count": 835,
+  "market_shard_assignment": "sha256_coin_mod",
+  "market_shard_count": 16,
+  "non_empty_shard_count": 16,
+  "read_only": true,
+  "real_execution": false,
+  "schema": "alina.market_shard_index.v1",
+  "shards": [
+    {
+      "market_shard_index": 0,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-00.json",
+      "plan_sha256": "ec47942c50eb82de1fd5c0beb979e016f179ffdc38a89d32ba8c1664c18fe919",
+      "selected_coin_count": 60
+    },
+    {
+      "market_shard_index": 1,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-01.json",
+      "plan_sha256": "f28309c1c4a2abce07eea0fb2d0795370d7cd76d70766ca51e22147e2e99f13f",
+      "selected_coin_count": 57
+    },
+    {
+      "market_shard_index": 2,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-02.json",
+      "plan_sha256": "d988ea271adcd9a32525057b5237260f6a03acdb82dac683838c6b47568374f9",
+      "selected_coin_count": 53
+    },
+    {
+      "market_shard_index": 3,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-03.json",
+      "plan_sha256": "9715da4d92b2b919a6270d423ff09cf7812527a4d6753871b3790e7eacb2158c",
+      "selected_coin_count": 40
+    },
+    {
+      "market_shard_index": 4,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-04.json",
+      "plan_sha256": "8b424d831cd4f81fa0542607748597fc2d9ff123dd8ee68e5c67121063e27f73",
+      "selected_coin_count": 47
+    },
+    {
+      "market_shard_index": 5,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-05.json",
+      "plan_sha256": "e16e8359c7b9e59ee728166d52e2ce5a8bf1cac99364eb2999fad8b6dfa1e934",
+      "selected_coin_count": 50
+    },
+    {
+      "market_shard_index": 6,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-06.json",
+      "plan_sha256": "3ce4868d6fe3cc706ae905b2525c06fdd491f02e3d0416daa1e55731a9575aa1",
+      "selected_coin_count": 54
+    },
+    {
+      "market_shard_index": 7,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-07.json",
+      "plan_sha256": "200419895408f32e475b961839be621b073a4605e19a77221ac5ee89b5d0c73d",
+      "selected_coin_count": 59
+    },
+    {
+      "market_shard_index": 8,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-08.json",
+      "plan_sha256": "8e011c9e6d7e335d86fe46b9b5612ee863d81edbbe5254d490cca8d6a481eb50",
+      "selected_coin_count": 61
+    },
+    {
+      "market_shard_index": 9,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-09.json",
+      "plan_sha256": "5979e7762dc453bfe2fcb23ceef17fe47e46c37c9c9c7f415516db7b355f5299",
+      "selected_coin_count": 54
+    },
+    {
+      "market_shard_index": 10,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-10.json",
+      "plan_sha256": "8ebc4e6746a605ac2ae4e9294d714a60c84f0540921b0c6f2564469f1954eb09",
+      "selected_coin_count": 52
+    },
+    {
+      "market_shard_index": 11,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-11.json",
+      "plan_sha256": "93d96b3442946f318564e16495187a3b62113d1858d590bb0fe292f3096dd8ab",
+      "selected_coin_count": 51
+    },
+    {
+      "market_shard_index": 12,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-12.json",
+      "plan_sha256": "ae436add95e5d8f9a3b4ea71bd8b365ba89b9e245345bb8f7d0ea769952a2403",
+      "selected_coin_count": 44
+    },
+    {
+      "market_shard_index": 13,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-13.json",
+      "plan_sha256": "60cba1e42ee52a639d90e02693fbd7eafb3a7ff6bc7f6c8aa84763fabf1f3522",
+      "selected_coin_count": 47
+    },
+    {
+      "market_shard_index": 14,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-14.json",
+      "plan_sha256": "4695415d1fa675d3629b7b653f6b39720de4e965dc34da9a942fb481d4756927",
+      "selected_coin_count": 56
+    },
+    {
+      "market_shard_index": 15,
+      "plan_file": "catalog/market_collection_plans/e8/2026121907/shard-15.json",
+      "plan_sha256": "4403a7554f43ac55eac4668bc0379a83af749b1ed602d97b85d74db80a043262",
+      "selected_coin_count": 50
+    }
+  ],
+  "source_plan_file": "catalog/market_collection_plans/e8/2026121907/full.json",
+  "universe_digest": "a4a7d814af957a630ee8d8f8ac9ac6e2a4dc08e1b848d3a6c7dffcd28dd03c8c"
+}
