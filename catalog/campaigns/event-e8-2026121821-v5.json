@@ -7,12 +7,84 @@
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
   "code_sha": "6fa5dd22efc94fbc3bccd6e734a2e9e543d8b399",
   "collection_cutoff_at_utc": null,
-  "completed_units": {},
+  "completed_units": {
+    "0": {
+      "result": {
+        "command": [
+          "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+          "/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py",
+          "--output",
+          "/home/runner/work/_temp/campaign-output/event-e8-2026121821-v5/copy_vault/0"
+        ],
+        "counts": {
+          "completed_count": null,
+          "published_count": null,
+          "safe_qualified_count": null,
+          "selected_count": null
+        },
+        "failure_category": "QUALITY",
+        "last_durable_checkpoint": null,
+        "phase": "unit",
+        "phases": [
+          {
+            "analysis_stage": null,
+            "command": [
+              "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+              "/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py",
+              "--output",
+              "/home/runner/work/_temp/campaign-output/event-e8-2026121821-v5/copy_vault/0"
+            ],
+            "name": "unit",
+            "returncode": 1,
+            "stderr": "Traceback (most recent call last):\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py\", line 29, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py\", line 19, in main\n    result = build_public_event_bundle(\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/event_intelligence/dataset_v2.py\", line 198, in build_public_event_bundle\n    raise RuntimeError(\"NO_EVENT_INTELLIGENCE_DATA\")\nRuntimeError: NO_EVENT_INTELLIGENCE_DATA\n",
+            "stdout": ""
+          }
+        ],
+        "reason": "adapter_failed",
+        "returncode": 1,
+        "status": "FAILED",
+        "stderr": "Traceback (most recent call last):\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py\", line 29, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/tools/collect_event_intelligence_v2.py\", line 19, in main\n    result = build_public_event_bundle(\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/runner/work/hyperliquid-smart-wallet-observer/hyperliquid-smart-wallet-observer/alina/src/hl_observer/event_intelligence/dataset_v2.py\", line 198, in build_public_event_bundle\n    raise RuntimeError(\"NO_EVENT_INTELLIGENCE_DATA\")\nRuntimeError: NO_EVENT_INTELLIGENCE_DATA\n",
+        "stdout": "",
+        "unit_diagnostic": {
+          "attempt": null,
+          "campaign_id": "event-e8-2026121821-v5",
+          "counts": {
+            "completed_count": null,
+            "published_count": null,
+            "safe_qualified_count": null,
+            "selected_count": null
+          },
+          "deadline_epoch_ms": 1797671128203,
+          "deadline_exceeded": false,
+          "duration_ms": 52982,
+          "ended_at_epoch_ms": 1797652281185,
+          "kind": "event_intelligence_collection",
+          "last_durable_checkpoint": null,
+          "reason": "adapter_failed",
+          "safe_publication_allowed": false,
+          "schema": "alina.copy_vault.adapter_unit_diagnostic.v1",
+          "started_at_epoch_ms": 1797652228203,
+          "state": "FAILED",
+          "status": "FAILED",
+          "unit_id": "0"
+        }
+      },
+      "sha256": "997d2000bff69d6a14935b74e70b0934addd04afb7c038d5e3eb632b2279e158"
+    }
+  },
   "config_sha256": "dd35ebf6332244b5890c47cc9d000e3bb6ba7006ecb9b4efe08aeda14fe370d0",
   "consecutive_failures": 0,
   "created_at": "2026-12-18T22:03:39.002053+00:00",
   "creation_phase": "COLLECT",
-  "cursor": {},
+  "cursor": {
+    "checkpoint_id": "997d2000bff69d6a14935b74e70b0934addd04afb7c038d5e3eb632b2279e158",
+    "generation": 0,
+    "handoff_generation": null,
+    "handoff_phase_epoch": 8,
+    "last_run_id": "50432971310",
+    "predecessor_run_id": null,
+    "requested_handoff_at_utc": null
+  },
   "dataset_generation": "V2_FRESH",
   "dataset_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
   "dataset_selection_id": null,
@@ -27,15 +99,16 @@
       "from": "PENDING",
       "reason": "worker_started",
       "to": "RUNNING"
+    },
+    {
+      "at": "2026-12-19T03:51:47.375015Z",
+      "from": "RUNNING",
+      "reason": "adapter_failed",
+      "to": "FAILED"
     }
   ],
   "kind": "event_intelligence_collection",
-  "lease": {
-    "acquired_at": "2026-12-19T03:50:16.780122Z",
-    "expires_at": "2026-12-19T09:35:16.780122Z",
-    "lease_token_sha256": "6de4e0cc36104e172e74d3cb43692f0a030edf1022cbe14c8d30327462dc4ad3",
-    "owner_run_id": "50432971310"
-  },
+  "lease": null,
   "limits": {
     "max_attempts": 12,
     "max_chunks": 24,
@@ -53,9 +126,9 @@
   "real_execution": false,
   "schema_version": "alina.resumable_campaign.v2",
   "source_collection_epoch": null,
-  "status": "RUNNING",
-  "status_reason": "worker_started",
-  "terminal_evidence_digest": null,
-  "updated_at": "2026-12-19T03:50:16.780170Z",
+  "status": "FAILED",
+  "status_reason": "adapter_failed",
+  "terminal_evidence_digest": "d2307ed8896b73ee8db92b0eaa3b44fb3d7a52d86ea68d7f70ceeaf45f50ac1c",
+  "updated_at": "2026-12-19T03:51:47.375015Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
