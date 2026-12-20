@@ -12,6 +12,7 @@ def _metaorder(signal_ts_ms: int, name: str) -> dict[str, object]:
     return {
         "causal_forward_eligible": True,
         "signal_source": "LIVE_WS",
+        "signal_time_basis": "LOCAL_RECEIPT",
         "signal_ts_ms": signal_ts_ms,
         "metaorder_id": name,
         "coin": "BTC",
@@ -33,6 +34,19 @@ def test_cutoff_rejete_signaux_et_books_futurs():
     assert audit["cutoff_ms"] == 2_000
     assert audit["post_cutoff_metaorders_rejected"] == 1
     assert audit["post_cutoff_book_rows_rejected"] == 1
+
+
+@pytest.mark.parametrize("changes", [
+    {"signal_source": "TELECHARGE_RECU_EXTERNE"},
+    {"signal_time_basis": "EXCHANGE_EVENT_TIME_REPLAY_ONLY"},
+    {"signal_time_basis": None},
+])
+def test_forward_exige_reception_locale_explicitement_identifiee(changes):
+    signal = {**_metaorder(1_000, "non-local"), **changes}
+    selected, books, _ = select_causal_protocol_inputs(
+        [signal], {"BTC": [{"causal_observation": True, "ts_ms": 1_500}]}
+    )
+    assert selected == [] and books == {}
 
 
 @pytest.mark.parametrize("cutoff", [True, 0, -1, 1.5, "future"])

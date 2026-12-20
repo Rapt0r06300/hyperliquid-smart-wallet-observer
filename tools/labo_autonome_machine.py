@@ -19,6 +19,9 @@ import psutil
 
 RACINE = Path(__file__).resolve().parents[1]
 DUREE_MAX_LEGER_S = 3_600.0
+#: 15/12/2026 (tache F) : une etape qui depasse ce temps affiche une ligne de vie a l'ecran (etape, avancement, RAM),
+#: puis une par periode. Un juge leger ecrit dans un fichier : sans elle, l'ecran restait muet 5 minutes.
+LIGNE_DE_VIE_S = 20.0
 PAPIER = {"HL_ENABLE_MAINNET_EXECUTION": "0", "HL_ENABLE_TESTNET_EXECUTION": "0", "REAL_MAINNET_TRADING": "false",
           "TESTNET_ONLY": "true", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 MOTEURS = ("labo_deux_phases.py", "alina_quant_lab_console.py", "conduire_labo_par_tranches.py")
@@ -71,6 +74,10 @@ def _ceder_le_disque(arbre: list[psutil.Process]) -> None:
         return
     for p in arbre:
         with contextlib.suppress(psutil.Error, OSError, ValueError, AttributeError):
+            # 19/12/2026 : sauf ``compact`` (compression sans perte d'une tranche publiée) : Windows compresse avec SA
+            # priorité ; en très basse elle restait bloquée derrière les collecteurs (7 s en normale, 0 tick jeté).
+            if p.name().lower() == "compact.exe":
+                continue
             if p.ionice() != psutil.IOPRIO_VERYLOW:
                 p.ionice(psutil.IOPRIO_VERYLOW)
 
@@ -107,6 +114,7 @@ def lancer_un_outil(commande: list[str], *, lourd: bool = False, sortie: Path | 
         flux = open(sortie, "w", encoding="utf-8", errors="replace")  # noqa: SIM115 - ferme dans le finally
         options.update(stdout=flux, stderr=subprocess.STDOUT)
     debut, pic, tours, en_pause, enfant = time.time(), 0.0, 0, [], None
+    vie_a, etape = time.time(), _nom_de_l_etape(commande)
     try:
         enfant = subprocess.Popen([str(c) for c in commande], **options)
         if lourd:
@@ -120,8 +128,16 @@ def lancer_un_outil(commande: list[str], *, lourd: bool = False, sortie: Path | 
             arbre = _arbre(enfant.pid)
             if lourd:
                 _ceder_le_disque(arbre)
+            ram = None
             with contextlib.suppress(psutil.Error):
-                pic = max(pic, sum(p.memory_info().rss for p in arbre) / 1e9)
+                ram = sum(p.memory_info().rss for p in arbre) / 1e9
+                pic = max(pic, ram)
+            # Seulement pour une étape qui écrit dans un fichier (muette à l'écran) ; la phase 1 et la phase 2 écrivent
+            # déjà dans la fenêtre (Claude, 15/12/2026, en appliquant la tâche F de Grok Bot).
+            if sortie is not None and time.time() - vie_a >= LIGNE_DE_VIE_S:
+                vie_a = time.time()
+                with contextlib.suppress(Exception):          # une ligne de vie n'arrete jamais le calcul
+                    print(ligne_de_vie(etape, time.time() - debut, ram, sortie), flush=True)
             tours += 1
             if lourd and battement is not None:
                 with contextlib.suppress(Exception):             # dire une pause n'arrete jamais le calcul
@@ -144,6 +160,36 @@ def lancer_un_outil(commande: list[str], *, lourd: bool = False, sortie: Path | 
         if flux is not None:
             flux.close()
     return {"code": enfant.returncode if enfant is not None else -1, "duree_s": round(time.time() - debut, 1), "pic_go": round(pic, 2)}
+
+
+def _nom_de_l_etape(commande: list[str]) -> str:
+    """Le script lance et ses deux premiers arguments : ce que l'ecran doit nommer."""
+    textes = [str(c) for c in commande]
+    script = next((i for i, t in enumerate(textes) if t.endswith(".py")), None)
+    if script is None:
+        return " ".join(Path(t).name for t in textes[:3])
+    return " ".join([Path(textes[script]).name, *textes[script + 1:script + 3]])
+
+
+def _derniere_ligne_ecrite(sortie: Path | None, octets: int = 4_096) -> str:
+    """La derniere ligne non vide que l'outil a ecrite dans son fichier (son avancement), lue sans le bloquer."""
+    if sortie is None:
+        return ""
+    try:
+        with open(sortie, "rb") as flux:
+            flux.seek(0, os.SEEK_END)
+            flux.seek(max(0, flux.tell() - octets))
+            lignes = [x.strip() for x in flux.read().decode("utf-8", errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return ""
+    return lignes[-1][:160] if lignes else ""
+
+
+def ligne_de_vie(etape: str, duree_s: float, ram_go: float | None, sortie: Path | None) -> str:
+    """« etape, avancement, RAM » : l'avancement est la derniere ligne ecrite par l'outil (vide s'il n'ecrit rien)."""
+    avancement = _derniere_ligne_ecrite(sortie) or "(rien d'ecrit encore)"
+    return (f"   [vie {time.strftime('%H:%M:%S')}] {etape} | {duree_s:.0f} s | RAM {'?' if ram_go is None else f'{ram_go:.2f} Go'}"
+            f" | {avancement}")
 
 
 def _mettre_en_pause(arbre: list[psutil.Process]) -> list[psutil.Process]:

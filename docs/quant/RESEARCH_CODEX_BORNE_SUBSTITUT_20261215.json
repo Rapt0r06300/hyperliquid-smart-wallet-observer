@@ -1,0 +1,21 @@
+{
+  "sha256_journal": "b88f41a16b6234663a26089a4d51c40c7db932871d36f53f5fe0d473c3356e58",
+  "lignes_train": 512,
+  "lignes_test": 192,
+  "test_mesurable": 180,
+  "mesures": {
+    "complet": {
+      "notes_utilisees": 450,
+      "temps_median_s": 0.1562,
+      "rang": 0.31436155436896196,
+      "quart": 0.26666666666666666
+    },
+    "borne": {
+      "notes_utilisees": 384,
+      "temps_median_s": 0.1275,
+      "rang": 0.337263495786907,
+      "quart": 0.26666666666666666
+    }
+  },
+  "portee": "COMPARAISON_PREDICTIVE_EXPLORATOIRE_UNE_CAMPAGNE"
+}

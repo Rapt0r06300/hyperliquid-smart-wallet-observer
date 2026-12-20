@@ -38,7 +38,8 @@ def test_la_meilleure_est_celle_qui_gagne_le_plus_par_jour_parmi_celles_qui_trad
                                _essai(4, -1.0, borne=None)])
     assert solides["positifs"] == 2 and solides["prometteurs"] == 1
     assert resume["meilleur"] == {"numero": 2, "usd_par_jour": -0.3, "estimation_prudente": None, "trades": 42,
-                                  "jours": 5, "duree_ms": 900_000, "mise_usd": 50.0}, "a egalite : le premier trouve"
+                                  "jours": 5, "duree_ms": 900_000, "mise_usd": 50.0,
+                                  "pnl_par_jour_usd": None}, "a egalite : le premier trouve"
 
 
 def test_ne_rien_faire_n_est_pas_une_strategie() -> None:
@@ -168,3 +169,26 @@ def test_le_classement_distingue_zero_et_ignore_les_metriques_invalides() -> Non
     texte = outil.phrase(resume)
     assert "jour actif TRAIN" in texte and "Aucun gain mesuré" in texte
     assert "perdent" not in texte
+
+
+def test_la_phrase_montre_aussi_la_croissance_composee_par_paliers() -> None:
+    """20/12/2026, Florent : « une genre de technique de croissance exponentielle avec le pnl, petit à petit vers le
+    max ». Les dollars de la meilleure stratégie sont aussi rejoués gains réinvestis, mise montée par paliers."""
+    from hl_observer.research import croissance_composee as cc
+
+    serie = [2.0, 1.0, 3.0, 2.0, 1.5] * 4
+    essai = {**_essai(1, +1.9, jours=20), "daily_net_pnl_usd": serie}
+    resume = outil.meilleure([essai])
+    assert resume["meilleur"]["pnl_par_jour_usd"] == serie
+    attendu = cc.simuler(serie, capital_reference_usd=100.0, capital_depart_usd=100.0)
+    texte = outil.phrase(resume)
+    assert "Gains réinvestis, mise montée par paliers" in texte
+    assert f"{attendu.capital_final_usd:.2f}".replace(".", ",") + " $" in texte
+    assert f"{attendu.capital_mise_fixe_usd:.2f}".replace(".", ",") + " $" in texte and "20 jours actifs" in texte
+
+
+def test_une_serie_quotidienne_invalide_n_affiche_pas_de_croissance_composee() -> None:
+    for serie in ([1.0, float("nan")], "1,2", [True], None, []):
+        resume = outil.meilleure([{**_essai(1, +1.0), "daily_net_pnl_usd": serie}])
+        assert resume["meilleur"]["pnl_par_jour_usd"] is None
+        assert "Gains réinvestis" not in outil.phrase(resume)

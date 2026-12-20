@@ -194,6 +194,8 @@ def validate_process_record(payload: Mapping[str, Any]) -> dict[str, Any]:
         if outcome == "BLOCKED":
             if source_experiment_ids or source_days or evidence_count != 0:
                 raise ProcessMemoryValidationError("BLOCKED learning must have zero experiment and day evidence")
+            if "source_attempt_ids" in payload:
+                normalized["source_attempt_ids"] = _strings(payload["source_attempt_ids"], "source_attempt_ids")
         elif outcome in {"SUCCESS", "FAILURE"} and (
             not source_experiment_ids or not source_days
         ):
@@ -230,6 +232,21 @@ def _utc_days(value: Any, name: str) -> list[str]:
     return sorted(output)
 
 
+def _check_record_identity(
+    record: Mapping[str, Any], record_ids: set[str], source_ids: set[str]
+) -> None:
+    """Reject duplicate lessons before they can influence research ranking."""
+    record_id = record["record_id"]
+    if record_id in record_ids:
+        raise ProcessMemoryValidationError(f"duplicate record_id {record_id}")
+    source_id = record.get("source_record_id")
+    if source_id is not None and source_id in source_ids:
+        raise ProcessMemoryValidationError(f"duplicate source_record_id {source_id}")
+    record_ids.add(record_id)
+    if source_id is not None:
+        source_ids.add(source_id)
+
+
 def load_process_records(path: str | Path, family: str | None = None) -> list[dict[str, Any]]:
     """Load validated JSONL process memory, optionally filtering by canonical family."""
     if family is not None and family not in FAMILIES:
@@ -239,6 +256,7 @@ def load_process_records(path: str | Path, family: str | None = None) -> list[di
         return []
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
+    sources: set[str] = set()
     for line_number, line in enumerate(target.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
@@ -249,11 +267,10 @@ def load_process_records(path: str | Path, family: str | None = None) -> list[di
                 f"invalid JSON at process-memory line {line_number}"
             ) from exc
         record = validate_process_record(payload)
-        if record["record_id"] in seen:
-            raise ProcessMemoryValidationError(
-                f"duplicate record_id {record['record_id']} at line {line_number}"
-            )
-        seen.add(record["record_id"])
+        try:
+            _check_record_identity(record, seen, sources)
+        except ProcessMemoryValidationError as exc:
+            raise ProcessMemoryValidationError(f"{exc} at line {line_number}") from exc
         if family is None or record["family"] == family:
             records.append(record)
     return records
@@ -262,16 +279,14 @@ def load_process_records(path: str | Path, family: str | None = None) -> list[di
 def combine_process_records(
     *sources: Iterable[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Combine validated sources while rejecting cross-source duplicate record IDs."""
+    """Combine validated sources while rejecting duplicate lesson and source IDs."""
     output: list[dict[str, Any]] = []
     seen: set[str] = set()
+    source_ids: set[str] = set()
     for source in sources:
         for raw in source:
             record = validate_process_record(raw)
-            record_id = record["record_id"]
-            if record_id in seen:
-                raise ProcessMemoryValidationError(f"duplicate record_id {record_id} across sources")
-            seen.add(record_id)
+            _check_record_identity(record, seen, source_ids)
             output.append(record)
     return output
 
@@ -364,8 +379,6 @@ def _learning_eligibility(source_record: Mapping[str, Any], outcome: str) -> tup
             "NO_GO_UNMEASURABLE",
         }:
             return False, "BLOCKED_REQUIRES_MORE_DATA_OR_UNMEASURABLE_VERDICT"
-        if experiment_ids:
-            return False, "BLOCKED_SOURCE_HAS_EXPERIMENT_IDS"
         if normalized_days:
             return False, "BLOCKED_SOURCE_HAS_INDEPENDENT_UTC_DAYS"
         return True, "ELIGIBLE_BLOCKED"
@@ -429,7 +442,15 @@ def bind_process_memory_to_source(
         raise ProcessMemoryValidationError("source_record_id does not match the selected ledger record")
 
     source_experiment_ids = _strings(payload.get("source_experiment_ids"), "source_experiment_ids")
-    if source_experiment_ids != source["experiment_ids"]:
+    attempt_ids: list[str] | None = None
+    if outcome == "BLOCKED":
+        # Attempts are provenance, never independent economic evidence.
+        if source_experiment_ids:
+            raise ProcessMemoryValidationError("BLOCKED learning must have zero experiment evidence")
+        attempt_ids = _strings(payload.get("source_attempt_ids"), "source_attempt_ids")
+        if attempt_ids != source["experiment_ids"]:
+            raise ProcessMemoryValidationError("source_attempt_ids must exactly match the ledger record")
+    elif source_experiment_ids != source["experiment_ids"]:
         raise ProcessMemoryValidationError("source_experiment_ids must exactly match the ledger record")
     ledger_days = _utc_days(
         source["economic_progress"].get("independent_utc_days", []),
@@ -458,6 +479,8 @@ def bind_process_memory_to_source(
             "source_record_sha256": source_record_sha256(source),
         }
     )
+    if attempt_ids is not None:
+        candidate["source_attempt_ids"] = attempt_ids
     return validate_process_record(candidate)
 
 
@@ -548,7 +571,12 @@ def process_memory_followup(
             exact = (
                 item["outcome"] == eligible_outcome
                 and item.get("source_record_sha256") == source_record_sha256(source)
-                and item.get("source_experiment_ids") == source["experiment_ids"]
+                and (
+                    item.get("source_experiment_ids") == []
+                    and item.get("source_attempt_ids", []) == source["experiment_ids"]
+                    if eligible_outcome == "BLOCKED"
+                    else item.get("source_experiment_ids") == source["experiment_ids"]
+                )
                 and item.get("source_independent_utc_days") == expected_days
             )
             if exact:
@@ -699,14 +727,45 @@ def _semantic_grid_signature_matches(signature: str, candidate: Mapping[str, Any
     return False
 
 
+def _shared_experiment_groups(records: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group lessons connected by a known shared experiment.
+
+    Legacy lessons without experiment IDs remain separate scheduling hints.
+    Disjoint IDs do not establish statistical independence.
+    """
+    parents = list(range(len(records)))
+
+    def root(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    owners: dict[str, int] = {}
+    for index, record in enumerate(records):
+        for experiment in record.get("source_experiment_ids", []):
+            key = experiment.casefold()
+            if key in owners:
+                parents[root(index)] = root(owners[key])
+            else:
+                owners[key] = index
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for index, record in enumerate(records):
+        groups.setdefault(root(index), []).append(record)
+    return list(groups.values())
+
+
 def candidate_memory_effect(
     candidate: Mapping[str, Any], records: Iterable[Mapping[str, Any]]
 ) -> dict[str, Any]:
     """Return asymmetric negative-veto and bounded positive-prior effects."""
     family, mechanism, context, retest_evidence = _normalized_candidate(candidate)
     matching: list[dict[str, Any]] = []
+    record_ids: set[str] = set()
+    source_ids: set[str] = set()
     for raw in records:
         record = validate_process_record(raw)
+        _check_record_identity(record, record_ids, source_ids)
         record_context = {item.casefold() for item in record["context"]}
         if record["family"] != family:
             continue
@@ -732,8 +791,6 @@ def candidate_memory_effect(
     retest_override = any(
         _retest_satisfied(item["retest_condition"], retest_evidence) for item in failures
     )
-    veto = len(failures) >= 2 and not retest_override
-
     positive = [
         item
         for item in matching
@@ -741,9 +798,39 @@ def candidate_memory_effect(
         and item["confidence"] >= 0.60
         and item["evidence_count"] > 0
     ]
+    # A positive summary must not join two otherwise distinct failure groups.
+    failed_groups = _shared_experiment_groups(failures)
+    positive_groups = _shared_experiment_groups(positive)
+    failed_experiments = {
+        experiment.casefold()
+        for item in failures
+        for experiment in item.get("source_experiment_ids", [])
+    }
+    conflicting_groups = []
+    usable_positive_groups = []
+    for group in positive_groups:
+        conflicts = any(
+            experiment.casefold() in failed_experiments
+            for item in group
+            for experiment in item.get("source_experiment_ids", [])
+        )
+        (conflicting_groups if conflicts else usable_positive_groups).append(group)
+    failure_groups = len(failed_groups)
+    unresolved_failure_groups = sum(
+        any(
+            not _retest_satisfied(item["retest_condition"], retest_evidence)
+            for item in group
+        )
+        for group in failed_groups
+    )
+    veto = unresolved_failure_groups >= 2
+    # A shared experiment contributes at most once. Conflicting lessons never boost.
     boost = sum(
-        min(0.10, 0.10 * item["confidence"] * min(1.0, item["evidence_count"] / 10.0))
-        for item in positive
+        max(
+            min(0.10, 0.10 * item["confidence"] * min(1.0, item["evidence_count"] / 10.0))
+            for item in group
+        )
+        for group in usable_positive_groups
     )
     boost = round(min(_POSITIVE_BOOST_CAP, boost), 6)
     return {
@@ -752,6 +839,10 @@ def candidate_memory_effect(
         "matching_records": len(matching),
         "high_confidence_failures": len(failures),
         "positive_records": len(positive),
+        "failure_evidence_groups": failure_groups,
+        "unresolved_failure_evidence_groups": unresolved_failure_groups,
+        "success_evidence_groups": len(usable_positive_groups),
+        "conflicting_evidence_groups": len(conflicting_groups),
         "retest_override": retest_override,
         "failure_reasons": sorted(
             {item["failure_reason"] for item in failures if item["failure_reason"]}

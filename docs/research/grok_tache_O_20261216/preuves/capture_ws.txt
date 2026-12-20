@@ -1,0 +1,11 @@
+subscriptionResponse n= 3 ecart_moy_s= 0.07 dernier= None
+l2Book n= 3 ecart_moy_s= 13.97 dernier= (20, 20)
+l2Book_fast n= 83 ecart_moy_s= 0.54 dernier= (5, 5)
+error n= 1 ecart_moy_s= None dernier= None
+bbo n= 184 ecart_moy_s= 0.24 dernier= None
+--- subscriptionResponse {"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"l2Book","coin":"BTC","nSigFigs":null,"mantissa":null,"fast":false}}}
+--- l2Book {"channel":"l2Book","data":{"coin":"BTC","time":1797375487533,"levels":[[{"px":"45064.0","sz":"12.35125","n":30},{"px":"45063.0","sz":"0.48637","n":5},{"px":"45062.0","sz":"2.35869","n":10},{"px":"45061.0","sz":"0.33269","n":4},{"px":"45060.0","sz":"5.23339","n":12},{"px":"45059.0","sz":"0.48872","n":6},{"px":"45058.0","sz":"11.32184","n":11},{"px":"45057.0","sz":"3.31528","n":12},{"px":"45056.0","sz":"2.87659","n":12},{"px":"45055.0","sz":"0.46211","n":6},{"px":"45054.0","sz":"1.6549","n":9},{"
+--- l2Book_fast {"channel":"l2Book","data":{"coin":"BTC","time":1797375488070,"levels":[[{"px":"45064.0","sz":"11.9026","n":29},{"px":"45063.0","sz":"0.93018","n":6},{"px":"45062.0","sz":"0.73595","n":8},{"px":"45061.0","sz":"1.95247","n":5},{"px":"45060.0","sz":"3.42422","n":11}],[{"px":"45065.0","sz":"1.0772","n":11},{"px":"45066.0","sz":"1.21734","n":4},{"px":"45067.0","sz":"0.12461","n":3},{"px":"45068.0","sz":"0.85151","n":6},{"px":"45069.0","sz":"3.75719","n":9}]],"fast":true}}
+--- error {"channel":"error","data":"Error parsing JSON into valid websocket request: {\"method\": \"subscribe\", \"subscription\": {\"type\": \"l2\", \"coin\": \"BTC\"}}"}
+--- bbo {"channel":"bbo","data":{"coin":"BTC","time":1797375488338,"bbo":[{"px":"45064.0","sz":"12.34641","n":30},{"px":"45065.0","sz":"1.0669","n":10}]}}
+capture UTC 2026-12-15T22:58:53Z

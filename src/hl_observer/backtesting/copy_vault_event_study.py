@@ -88,6 +88,13 @@ class EventStudyConfig:
 
 # --------------------------------------------------------------------------- réunion des fills
 
+def observations_directes(obs, temps) -> np.ndarray:
+    """Masque les réceptions incompatibles avec une observation directe."""
+    obs, temps = np.asarray(obs), np.asarray(temps)
+    delai = obs - temps
+    return (temps >= 0) & (delai >= 0) & (delai <= MAX_DELAI_OBSERVATION_DIRECTE_MS)
+
+
 def assembler_fills(observes: pd.DataFrame, reconstruits: pd.DataFrame, *, assumed_lag_ms: int) -> pd.DataFrame:
     """Réunit les fills OBSERVÉS par nos collecteurs et les fills RECONSTRUITS (backfill), déjà préparés.
 
@@ -98,8 +105,10 @@ def assembler_fills(observes: pd.DataFrame, reconstruits: pd.DataFrame, *, assum
     # 25/11/2026 -- MEMOIRE. Les deux ``.copy()`` (22 M + 3,5 M lignes) ne servaient qu'a poser la colonne ``post``
     # avant la reunion : elle est calculee a part et posee sur le tableau reuni (memes colonnes, meme ordre, memes
     # types) ; ``ignore_index`` remplace ``reset_index`` (une copie au lieu de deux). Pic de l'etude : 18 Go.
+    if isinstance(assumed_lag_ms, bool) or not isinstance(assumed_lag_ms, int) or assumed_lag_ms < 0:
+        raise ValueError("assumed_lag_ms doit être un entier positif ou nul")
     post = np.concatenate([
-        ((observes["obs"] - observes["time"]) <= MAX_DELAI_OBSERVATION_DIRECTE_MS).to_numpy(dtype=bool),
+        observations_directes(observes["obs"], observes["time"]),
         np.zeros(len(reconstruits), dtype=bool)])
     reunis = pd.concat([observes, reconstruits], ignore_index=True)
     reunis["post"] = post
@@ -130,7 +139,8 @@ def build_events(fills: pd.DataFrame, units: Mapping[str, str], config: EventStu
     segment = np.select(
         [(crossed == 1.0) & ouverture, (crossed == 0.0) & ouverture, (crossed == 1.0) & ~ouverture],
         [0, 1, 2], default=-1)
-    garde = segment >= 0
+    # Une observation antérieure au temps exchange ne peut déclencher une décision.
+    garde = (segment >= 0) & (fills["time"].to_numpy() >= 0) & (fills["obs"].to_numpy() >= fills["time"].to_numpy())
     if not garde.any():
         return pd.DataFrame(columns=colonnes)
     unit = fills["vault"].map(units).fillna(fills["vault"]).astype(str).to_numpy()[garde]
@@ -141,6 +151,7 @@ def build_events(fills: pd.DataFrame, units: Mapping[str, str], config: EventStu
     notionnel = fills["notional"].to_numpy().astype(float)[garde]
     post = (fills["post"].to_numpy().astype(bool)[garde] if "post" in fills.columns
             else np.zeros(int(garde.sum()), dtype=bool))
+    post &= (obs - temps) <= MAX_DELAI_OBSERVATION_DIRECTE_MS
     segment = segment[garde]
     code_unit, noms_unit = pd.factorize(unit)
     code_coin, noms_coin = pd.factorize(coin)
@@ -276,7 +287,10 @@ def event_returns(events: pd.DataFrame, panel: Any, half_spread_bps: Mapping[str
         table["temoin_bps"] = np.where(connus > 0, np.nansum(empile, axis=0) / np.maximum(connus, 1), np.nan)
     table["timing_bps"] = table["brut_bps"] - table["temoin_bps"]
     table["jour"] = entree // DAY_MS
-    return table.reset_index(drop=True), rejets
+    table = table.reset_index(drop=True)
+    # Les sorties absentes ne doivent pas disparaître de la preuve de portefeuille.
+    table.attrs["sorties_non_mesurables"] = rejets["sortie_inconnue"]
+    return table, rejets
 
 
 # --------------------------------------------------------------------------- synthèse
@@ -340,6 +354,9 @@ def simulate_capital(table: pd.DataFrame, *, horizon_h: int, config: EventStudyC
     config = config or EventStudyConfig()
     taille = config.capital_usd / max(1, config.slots)
     base = {"capital_usd": config.capital_usd, "lignes": config.slots, "taille_ligne_usd": taille}
+    if table.attrs.get("sorties_non_mesurables", 0):
+        return {**base, "status": "UNMEASURABLE", "reason": "SORTIES_INCONNUES_DANS_LE_CORPUS",
+                "sorties_non_mesurables": int(table.attrs["sorties_non_mesurables"])}
     if (type(config.slots) is not int or config.slots <= 0 or type(horizon_h) is not int or horizon_h <= 0
             or not np.isfinite(config.capital_usd) or config.capital_usd <= 0.0
             or config.capital_usd > PAPER_EQUITY_USD
@@ -512,6 +529,9 @@ def walk_forward_selection(table: pd.DataFrame, *, horizon_h: int, niveau: float
             "ecartes": summarize_events(table.iloc[:0], horizon_h=horizon_h, niveau=niveau, config=config),
             "ecart_retenus_moins_eligibles": {"jours": 0, "moyenne_bps": None, "intervalle_bps": None},
             "compte_paper": {"status": "UNMEASURABLE", "reason": "aucune décision retenue"}}
+    if table.attrs.get("sorties_non_mesurables", 0):
+        vide["compte_paper"]["reason"] = "SORTIES_INCONNUES_DANS_LE_CORPUS"
+        return vide
     if not len(table):
         return vide
     duree = int(horizon_h) * HOUR_MS
@@ -641,6 +661,9 @@ def etudier_evenements(evenements: pd.DataFrame, n_fills: int, panels: Mapping[s
                         selections.append({"prix": nom_panel, "periode": periode, "primaire": est_primaire, **choix})
                         if est_primaire:
                             selection_primaire = choix
+    verdicts = [verdict_ouvertures(primaire, config), verdict_selection(selection_primaire, config)]
+    if rejets_totaux.get("sortie_inconnue", 0):
+        verdicts = [{"status": "UNMEASURABLE", "reason": "SORTIES_INCONNUES_DANS_LE_CORPUS"} for _ in verdicts]
     return {
         "schema_version": SCHEMA_VERSION, "mechanism": "copy_vault_aggressive_open_event_study_v1",
         "config": config.as_dict(),
@@ -654,14 +677,14 @@ def etudier_evenements(evenements: pd.DataFrame, n_fills: int, panels: Mapping[s
                                 "decisions_nulles_a_priori": config.selection_prior_events,
                                 "segment": config.segments[0], "horizon_h": config.horizons_h[0]},
                       "primaire": selection_primaire, "cellules": selections},
-        "verdicts": [verdict_ouvertures(primaire, config), verdict_selection(selection_primaire, config)],
+        "verdicts": verdicts,
         "caveats": [
             "Prix = clôtures de bougies récupérées après coup ; l'entrée attend la première clôture publiée après "
             "l'observation, ce qui retarde la copie (jusqu'à une bougie) sans jamais l'avancer.",
             "Demi-écarts mesurés sur la période récente et appliqués à tout l'historique ; funding non compté.",
             "Décisions reconstruites (backfill, relevés tardifs) : instant d'observation SUPPOSÉ et leaders choisis "
             "après coup sur leurs résultats, donc flatteuses ; elles sont rapportées mais ne comptent pas pour le verdict.",
-            "Le parcours du compte de 350 USD ne retient que les décisions tombées sur une place libre ; sur peu de "
+            "Le parcours PAPER utilise le capital du contrat et ne retient que les décisions avec une place libre ; sur peu de "
             "trades il est surtout du hasard : lire l'espérance au débit du compte.",
             "Tier LOCAL, exploratoire : aucune rentabilité n'est prouvée par une étude d'événements.",
         ],

@@ -460,3 +460,70 @@ def test_un_seul_telechargement_a_la_fois_et_les_tests_ne_comptent_pas(monkeypat
     assert X.autre_telechargement_en_cours() is None
     procs.append(P(13, "python.exe", [r"C:\p\python.exe", "-I", r"C:\Projet\tools\telecharger_cryptohftdata_max.py", "--root", "."]))
     assert X.autre_telechargement_en_cours() == 13
+
+
+# --------------------------------------------------------------------------- 16/12 : les ticks de nos autres places
+
+PLACE_JOURS = ("2026-12-13", "2026-12-14")
+
+
+def _site_place(monkeypatch, publies):
+    """``publies`` : {(marche, symbole, type)} publiés chaque heure des jours ``PLACE_JOURS``."""
+    def existe(cle):
+        marche, jour, _h, reste = cle.split("/")
+        return jour in PLACE_JOURS and any(reste == f"{s}_{t}.parquet" and m == marche for m, s, t in publies)
+
+    site = _Site(existe)
+    monkeypatch.setattr(X.C, "Acces", lambda _chemin: _Acces())
+    monkeypatch.setattr(X.ClientCHD, "_nouvelle_session", staticmethod(site.session))
+    return site
+
+
+def _main_place(root, *options):
+    cle = root / "cle.txt"
+    cle.write_text("cle-de-test", encoding="utf-8")
+    return X.main(["--root", str(root), "--fichier-cle", str(cle), "--debut", PLACE_JOURS[0], "--fin", PLACE_JOURS[-1],
+                   "--reserve-go", "0", "--parallele", "8", "--sans-compression", *options])
+
+
+def test_la_liste_publique_ne_lit_que_hyperliquid():
+    """Le .cmd (sans --marches) ne doit jamais se mettre à prendre les ~3 800 symboles de Binance, Bybit et Bitget."""
+    lus = []
+
+    def lire(url):
+        lus.append(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["exchange"][0])
+        return {"symbols": ["X"]}
+
+    cat = X.catalogue(lire)
+    assert set(cat) == {"hyperliquid_futures", "hyperliquid_spot"}
+    assert set(lus) == {"hyperliquid_futures", "hyperliquid_spot"}
+
+
+def test_une_place_exige_ses_symboles_et_ne_se_melange_pas_a_hyperliquid(tmp_path, monkeypatch):
+    site = _site_place(monkeypatch, {("bybit", "BTCUSDT", "trades")})
+    assert _main_place(tmp_path, "--marches", "bybit", "--types", "trades") == 2           # jamais toute une place
+    assert _main_place(tmp_path, "--marches", "bybit", "--symboles", "BTCUSDT") == 2        # types obligatoires
+    assert _main_place(tmp_path, "--marches", "bybit", "hyperliquid_futures", "--types", "trades",
+                       "--symboles", "BTCUSDT") == 2
+    assert _main_place(tmp_path, "--marches", "bybit", "--types", "trades", "--symboles", "../x") == 2
+    assert site.vus_api == []
+
+
+def test_les_ticks_d_une_place_pour_les_seuls_symboles_demandes(tmp_path, monkeypatch):
+    def interdit(*_a, **_k):
+        raise AssertionError("la liste publique d'Hyperliquid n'a rien à faire ici")
+
+    monkeypatch.setattr(X, "catalogue", interdit)
+    publies = {("bybit", s, t) for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") for t in ("trades", "mark_price")}
+    site = _site_place(monkeypatch, publies | {("binance_futures", "BTCUSDT", "trades")})
+    assert _main_place(tmp_path, "--marches", "bybit", "--types", "trades", "mark_price",
+                       "--symboles", "BTCUSDT", "ETHUSDT") == 0
+    brut = tmp_path / X.BRUT
+    for jour in PLACE_JOURS:
+        for type_ in ("trades", "mark_price"):
+            with zipfile.ZipFile(brut / "bybit" / type_ / f"{jour}.zip") as z:
+                m = json.loads(z.read("MANIFESTE.json"))
+            assert sorted({f["symbole"] for f in m["fichiers"]}) == ["BTCUSDT", "ETHUSDT"] and len(m["fichiers"]) == 48
+    assert not any("SOLUSDT" in c or c.startswith("binance_futures/") for c in site.vus_api)
+    assert not (brut / "CATALOGUE_SYMBOLES.json").exists()        # le catalogue d'Hyperliquid n'est pas touché
+    assert set(json.loads((brut / "FENETRES.json").read_text(encoding="utf-8"))) == {"bybit|BTCUSDT", "bybit|ETHUSDT"}

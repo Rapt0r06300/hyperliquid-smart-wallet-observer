@@ -97,7 +97,7 @@ class GardeOvershootLive:
 
 
 _INERTE = GardeOvershootLive(seuil_bps=None, index={})
-# cache module-level : racine_resolue -> (expire_monotonic_s, garde)
+# Seul l'index de tape est mis en cache. Le champion est revalidé avant chaque usage.
 _cache: dict[str, tuple[float, GardeOvershootLive]] = {}
 
 
@@ -191,17 +191,17 @@ def charger_garde(
     except Exception:
         return _INERTE
     now = time.monotonic() if maintenant_s is None else float(maintenant_s)
-    hit = _cache.get(cle)
-    if hit is not None and now < hit[0]:
-        return hit[1]
-
-    # 1) Seuil du champion déployé (déjà gardé par HL_APPLY_CHAMPION dans le loader).
+    # L'opt-in et la preuve peuvent changer pendant le TTL. Un cache de tape ne
+    # doit jamais maintenir un seuil révoqué ni masquer une nouvelle autorisation.
     seuil = seuil_overshoot_champion(racine, respecter_opt_in=respecter_opt_in)
     if seuil is None:
-        _cache[cle] = (now + TTL_S, _INERTE)  # inerte : aucune lecture de tape
+        _cache.pop(cle, None)
         return _INERTE
+    hit = _cache.get(cle)
+    if hit is not None and now < hit[0] and hit[1].seuil_bps == seuil:
+        return hit[1]
 
-    # 2) Opt-in + champion avec seuil actif -> on lit le flux live et on indexe.
+    # Champion courant et seuil actif confirmés, lire la tape bornée et l'indexer.
     rows = _lire_tail_jsonl(racine.joinpath(*TAPE_REL), DERNIERES_LIGNES)
     diagnostic: dict[str, Any] = {}
     index = build_overshoot_index(rows, timestamp_field="received_at_ms", diagnostics=diagnostic)

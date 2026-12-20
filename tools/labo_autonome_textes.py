@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import meilleure_strategie  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
+
 from hl_observer.contrat_paper import PAPER_EQUITY_USD  # noqa: E402
 
 #: Un corpus neuf coute plusieurs heures de preparation : il en faut au moins deux jours de plus.
@@ -101,6 +102,10 @@ def _en_ce_moment(etat: Mapping[str, Any], action: Mapping[str, Any]) -> str:
     if action["action"] == "PREPARER_CORPUS":
         origine = ("des jours téléchargés (fills complets ; réception et carnets lus au site, sans clé, au fur et à mesure)"
                    if action.get("source") == "TELECHARGEMENTS" else "du coffre")
+        if action.get("dossier"):                    # 16/12/2026 : une reprise n'est pas un corpus neuf
+            return (f"Je reprends la préparation du corpus (dossier {Path(str(action['dossier'])).name}, à partir {origine}) "
+                    "là où elle s'est arrêtée : les tranches déjà faites sont revérifiées puis gardées, la suite continue "
+                    "tranche par tranche.")
         return (f"Je prépare un corpus neuf à partir {origine} (plusieurs heures, tranche par tranche ; ce qui est fait est "
                 "gardé si la fenêtre se ferme).")
     if action["action"] == "BANC_DES_HYPOTHESES":

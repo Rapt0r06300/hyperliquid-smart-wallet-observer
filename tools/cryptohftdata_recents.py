@@ -36,11 +36,11 @@ import datetime as dt
 import gzip
 import json
 import os
-from concurrent.futures import Future, ThreadPoolExecutor
 import threading
 import time
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +134,11 @@ def _valides(root: Path) -> set[str]:
             if m.get("statut") == TD.VALIDE and (dossier / rel).is_file()}
 
 
+def _compacte_en_ligne(root: Path, type_: str, jour: str) -> bool:
+    import presence_en_ligne as PEL
+    return PEL.en_ligne(root, COMP.chemin_compacte(root, MARCHE, type_, jour))
+
+
 def plan(root: Path, *, debut: str, maintenant: dt.datetime, couverts: dict[str, set[str]],
          types: dict[str, list[str]], compte: dict[str, Any] | None = None) -> list[tuple[str, str]]:
     """(jour, type) à demander : jours récents d'abord, types dans l'ordre de priorité."""
@@ -147,7 +152,8 @@ def plan(root: Path, *, debut: str, maintenant: dt.datetime, couverts: dict[str,
         for type_, besoin in TYPES.items():
             if not types.get(type_):
                 continue
-            if f"{MARCHE}/{type_}/{jour}.zip" in faits or COMP.chemin_compacte(root, MARCHE, type_, jour).is_file():
+            if (f"{MARCHE}/{type_}/{jour}.zip" in faits or COMP.chemin_compacte(root, MARCHE, type_, jour).is_file()
+                    or _compacte_en_ligne(root, type_, jour)):          # mesure AI : retiré du disque, pas perdu
                 if compte is not None:
                     compte["deja_faits"] = compte.get("deja_faits", 0) + 1
                 continue
@@ -413,6 +419,12 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
             if attendre or f.done():
                 _apres_compaction(root, en_cours.pop(f), f.result(), compte)
 
+    def garder_et_inscrire() -> None:
+        """16/12/2026 (Y) : appelé par ecrire_jour tous les 1 000 fichiers. Un jour compacté pendant le
+        téléchargement du suivant est inscrit à l'index tout de suite, pas ~2 h 30 plus tard entre deux jours."""
+        garde()
+        recolter(False)
+
     try:
         with TD.lot(root, SOURCE):
             if compacter:
@@ -429,7 +441,7 @@ def executer(root: Path, *, lire: Callable[[str], Any] | None = None, catalogue:
                     continue
                 garde()
                 debut_s = time.monotonic()
-                ligne = MAX.ecrire_jour(dossier, MARCHE, type_, jour, coins, lire, en_parallele=1, garde_disque=garde)
+                ligne = MAX.ecrire_jour(dossier, MARCHE, type_, jour, coins, lire, en_parallele=1, garde_disque=garder_et_inscrire)
                 etat = _conclure(root, dossier, jour, type_, ligne, coins, hors, compte)
                 if etat == "validé":
                     lancer(f"{MARCHE}/{type_}/{jour}.zip")

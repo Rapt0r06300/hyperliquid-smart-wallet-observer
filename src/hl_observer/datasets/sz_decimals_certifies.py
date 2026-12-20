@@ -34,24 +34,76 @@ def _provenance_conforme(p: Any) -> bool:
             and p.get("authenticated") is False)
 
 
-def lire(racine: Path) -> tuple[dict[str, int], dict[str, Any]]:
-    """``({marché: szDecimals}, rapport)`` depuis les seuls lots certifiés et intacts."""
+def _lots_presents_ou_en_ligne(racine: Path, lignes: list) -> list[tuple[str, str]]:
+    """Audit E (tache M) : un lot retire du disque apres sa mise en ligne (``present=0`` au Certificateur) reste un lot
+    certifie. On le RAMENE par la porte des ticks avant de le lire ; si la porte ne peut pas le ramener, elle leve
+    ``TicksIncomplets`` (jamais une table amputee en silence). Sans index en ligne : exactement ``present=1``."""
+    absents = [chemin for chemin, _empreinte, present in lignes if present != 1]
+    en_ligne: set[str] = set()
+    if absents:
+        from hl_observer.datasets.porte_ticks import ramener_si_ticks, ticks_inscrits
+
+        inscrits = set(ticks_inscrits(racine, dossier=DOSSIER.as_posix()))
+        en_ligne = {c for c in absents if str(c).replace("\\", "/") in inscrits}
+        if en_ligne:
+            ramener_si_ticks(racine, sorted(en_ligne))
+    return [(chemin, empreinte) for chemin, empreinte, present in lignes if present == 1 or chemin in en_ligne]
+
+
+def lire(racine: Path, *, disponible_avant_ms: int | None = None) -> tuple[dict[str, int], dict[str, Any]]:
+    """Lit les lots certifiés, éventuellement limités aux réceptions déjà observées.
+
+    Le mode avec cutoff exclut les réponses sans réception locale prouvée. Il ne
+    prouve pas qu'une règle est restée inchangée depuis sa dernière observation.
+    """
+    table, rapport, _ = _lire(racine, disponible_avant_ms=disponible_avant_ms)
+    return table, rapport
+
+
+def lire_historique(racine: Path) -> tuple[dict[str, tuple[tuple[int, int], ...]], dict[str, Any]]:
+    """Retourne les observations certifiées (réception locale, précision) par marché."""
+    _, rapport, observations = _lire(racine, historique=True)
+    return observations, rapport
+
+
+def precision_a(observations: dict[str, tuple[tuple[int, int], ...]], marche: str, instant_ms: int) -> int | None:
+    """Précision connue à cet instant, absente si les observations alors connues divergent."""
+    if type(instant_ms) is not int or instant_ms <= 0:
+        return None
+    valeurs = {sz for reception, sz in observations.get(marche, ()) if reception <= instant_ms}
+    return next(iter(valeurs)) if len(valeurs) == 1 else None
+
+
+def _lire(racine: Path, *, disponible_avant_ms: int | None = None, historique: bool = False
+          ) -> tuple[dict[str, int], dict[str, Any], dict[str, tuple[tuple[int, int], ...]]]:
+    if disponible_avant_ms is not None and (type(disponible_avant_ms) is not int or disponible_avant_ms <= 0):
+        raise ValueError("cutoff de réception invalide")
     rapport: dict[str, Any] = {"base_absente": False, "lots_certifies": 0, "lots_lus": 0, "lots_refuses": {},
                                "releves": 0, "releves_refuses": {}, "marches_contradictoires": {}}
+    if disponible_avant_ms is not None:
+        rapport["disponible_avant_ms"] = disponible_avant_ms
     base = Path(racine) / ETAT
     if not base.is_file():
         rapport["base_absente"] = True
-        return {}, rapport
+        return {}, rapport, {}
     cnx = sqlite3.connect(f"file:{base.as_posix()}?mode=ro", uri=True)
     try:
-        lots = cnx.execute("SELECT chemin, sha256 FROM shards WHERE source='hyperliquid_public_rest' "
-                           "AND canal='instrument_metadata' AND present=1 AND statut='OK' ORDER BY chemin").fetchall()
+        lignes = cnx.execute("SELECT chemin, sha256, present FROM shards WHERE source='hyperliquid_public_rest' "
+                             "AND canal='instrument_metadata' AND statut='OK' ORDER BY chemin").fetchall()
     finally:
         cnx.close()
+    lots = _lots_presents_ou_en_ligne(Path(racine), lignes)
     rapport["lots_certifies"] = len(lots)
+    # 15/12/2026 (audit D de Grok Bot, D4) : un lot de ticks parti sur GitHub n'est plus sur le disque ; il était compté
+    # « FICHIER_ILLISIBLE » et la table perdait le marché. La porte des ticks le ramène d'abord, identique à son
+    # empreinte, ou refuse (TicksIncomplets). Jamais mis en ligne : refusé comme avant.
+    from hl_observer.datasets.porte_ticks import ramener_si_ticks
+
+    ramener_si_ticks(racine, [chemin for chemin, _ in lots])
     refus_lots: Counter = Counter()
     refus: Counter = Counter()
     vus: dict[str, set[int]] = defaultdict(set)
+    observations: dict[str, set[tuple[int, int]]] = defaultdict(set)
     for chemin, empreinte in lots:
         fichier = Path(racine) / chemin
         try:
@@ -79,6 +131,23 @@ def lire(racine: Path) -> tuple[dict[str, int], dict[str, Any]]:
             except (ValueError, KeyError, TypeError):
                 refus["RELEVE_ILLISIBLE"] += 1
                 continue
+            if not isinstance(x, dict) or not isinstance(brut, dict):
+                refus["RELEVE_ILLISIBLE"] += 1
+                continue
+            if disponible_avant_ms is not None or historique:
+                reception = x.get("received_ts_ms")
+                if type(reception) is not int or reception <= 0:
+                    refus["RECEPTION_NON_PROUVEE"] += 1
+                    continue
+                if disponible_avant_ms is not None and reception > disponible_avant_ms:
+                    refus["RECEPTION_POSTERIEURE_AU_CUTOFF"] += 1
+                    continue
+                provenance = x.get("provenance")
+                if (not _provenance_conforme(provenance) or provenance.get("network") != "mainnet"
+                        or provenance.get("transport") != "https"
+                        or provenance.get("url") != "https://api.hyperliquid.xyz/info"):
+                    refus["PROVENANCE_CAUSALE_NON_CONFORME"] += 1
+                    continue
             if x.get("channel") != "instrument_metadata" or x.get("instrument") != marche:
                 refus["CANAL_OU_MARCHE_INATTENDU"] += 1
             elif not _provenance_conforme(x.get("provenance")):
@@ -87,17 +156,20 @@ def lire(racine: Path) -> tuple[dict[str, int], dict[str, Any]]:
                 refus["NOM_DIFFERENT_DU_MARCHE"] += 1
             elif type(sz) is not int or not 0 <= sz <= MAX_DECIMALS:
                 refus["PRECISION_INVALIDE"] += 1
-            elif (x.get("parsed_summary") or {}).get("sz_decimals") != sz:
+            elif (not isinstance(x.get("parsed_summary"), dict)
+                  or x["parsed_summary"].get("sz_decimals") != sz):
                 refus["RESUME_DIFFERENT_DE_LA_REPONSE"] += 1
             else:
                 rapport["releves"] += 1
                 vus[marche].add(sz)
+                if historique:
+                    observations[marche].add((reception, sz))
     table = {m: next(iter(v)) for m, v in sorted(vus.items()) if len(v) == 1}
     rapport["marches_contradictoires"] = {m: sorted(v) for m, v in sorted(vus.items()) if len(v) > 1}
     rapport["lots_refuses"] = dict(refus_lots)
     rapport["releves_refuses"] = dict(refus)
     rapport["marches"] = len(table)
-    return table, rapport
+    return table, rapport, {m: tuple(sorted(v)) for m, v in sorted(observations.items())}
 
 
 MAX_DECIMALS_PERP = 6          # plafond de la plateforme pour un contrat perpétuel (execution_constraints)

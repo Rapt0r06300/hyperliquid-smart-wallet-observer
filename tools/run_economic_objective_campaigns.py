@@ -20,6 +20,11 @@ from hl_observer.backtesting import copy_vault_executable, lead_lag_shadow  # no
 from hl_observer.backtesting.copy_vault_generalization import (  # noqa: E402
     derive_heldout_vault_generalization,
 )
+from hl_observer.backtesting.copy_vault_replay_coverage import (  # noqa: E402
+    filtrer_preuve_replay,
+    filtrer_selection_train,
+    preuve_temporelle_couverte,
+)
 from hl_observer.backtesting.copy_vault_v4_train import (  # noqa: E402
     explore_copy_vault_v4_train,
 )
@@ -484,8 +489,10 @@ def run_campaigns(
     )
     copy_calibration = None
     if copy_freeze is None:
-        copy_calibration = copy_vault_executable.calibrate_train_only(
-            copy_metaorders, copy_books, require_causal_observation=True
+        copy_calibration = filtrer_selection_train(
+            copy_vault_executable.calibrate_train_only(
+                copy_metaorders, copy_books, require_causal_observation=True
+            )
         )
         copy_parameters = {
             **copy_protocol,
@@ -506,7 +513,7 @@ def run_campaigns(
     provisional_cutoff_ms = max(
         (int(row["signal_ts_ms"]) for row in copy_metaorders), default=0
     )
-    copy_walk_forward = copy_vault_executable.evaluate_frozen(
+    copy_walk_forward = filtrer_preuve_replay(copy_vault_executable.evaluate_frozen(
         copy_metaorders,
         copy_books,
         frozen_parameters=copy_parameters,
@@ -515,7 +522,7 @@ def run_campaigns(
             else provisional_cutoff_ms
         ),
         economic_mode=EconomicRunMode.CERTIFIABLE,
-    )
+    ))
     copy_segment_trades = copy_walk_forward.get("trades", {})
     copy_trades = [
         {**trade, "walk_forward_segment": name}
@@ -539,14 +546,15 @@ def run_campaigns(
         "params": copy_parameters,
         "calibration": copy_calibration,
         "walk_forward": {
-            key: value for key, value in copy_walk_forward.items() if key != "trades"
+            key: value for key, value in copy_walk_forward.items()
+            if key not in {"trades", "exploratory_partial_trades"}
         },
         "economic_contract": copy_walk_forward.get("economic_contract"),
         "assumption_snapshot_hash": copy_walk_forward.get(
             "assumption_snapshot_hash"
         ),
         "summary": copy_walk_forward.get("combined_summary"),
-        "temporal_evidence": copy_vault_executable.temporal_evidence(copy_walk_forward),
+        "temporal_evidence": preuve_temporelle_couverte(copy_walk_forward),
         "vault_generalization": copy_generalization,
         "trades": copy_trades,
         **_copy_report_identity(copy_data, copy_protocol_audit),

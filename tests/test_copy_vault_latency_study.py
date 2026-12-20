@@ -141,6 +141,21 @@ def test_effet_de_latence_appaire_uniquement_les_signaux_communs(monkeypatch):
     assert res["gain_bps_en_copiant_plus_vite"] == pytest.approx(0.1 / NOTIONAL_USD * 1e4)
 
 
+def test_une_seule_photographie_par_marche_pour_tous_les_delais(monkeypatch):
+    original = L.figer_carnets
+    appels = []
+
+    def figer(rows):
+        appels.append(rows)
+        return original(rows)
+
+    monkeypatch.setattr(L, "figer_carnets", figer)
+    monkeypatch.setattr(L, "execute_metaorder", lambda *a, **k: (None, "NO_EXECUTION"))
+    rows = [_carnet(T0, 100.0, ligne=1)]
+    L.etude_latence([{"coin": "ETH"}, {"coin": "ETH"}], {"ETH": rows}, delais_ms=(5_000, 60_000))
+    assert appels == [rows]
+
+
 def test_etude_refuse_parametres_de_delai_ambigus():
     with pytest.raises(ValueError, match="doublons"):
         L.etude_latence([], {}, delais_ms=(5_000, 5_000))

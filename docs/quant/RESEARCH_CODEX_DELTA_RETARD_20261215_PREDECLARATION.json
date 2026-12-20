@@ -1,0 +1,16 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-retard-apparie",
+  "family": "copy_vault",
+  "mechanism": "Un délai supplémentaire peut réduire ou accroître le coût du mouvement après le signal. Comparer les mêmes signaux avec le moteur de replay existant.",
+  "sources": ["https://arxiv.org/abs/1412.0217", "https://arxiv.org/abs/1011.6402"],
+  "scope": "Exploration locale rétrospective, sans promotion ni preuve de rentabilité. Les articles portent sur d'autres marchés.",
+  "tranche_indices_zero_based": [8, 40, 72],
+  "delays_ms": [60000, 65000, 75000],
+  "holding_ms_after_entry": 120000,
+  "notional_usd": 50,
+  "reference_lag_ms": 30000,
+  "target_lag_ms": 30000,
+  "comparison": "Différence appariée de PnL de replay par signal admis pour tous les délais. Comptabiliser tous les refus. Aucun test de significativité ni promotion.",
+  "invalidation": "Refuser toute conclusion économique en cas de couverture insuffisante, provenance locale, coûts ou dépendances non validés. Une validation SAFE indépendante serait nécessaire."
+}

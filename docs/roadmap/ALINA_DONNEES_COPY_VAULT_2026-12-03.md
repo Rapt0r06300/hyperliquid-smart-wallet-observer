@@ -1662,3 +1662,1652 @@ Validation ciblée hors CI : `python -m pytest -q tests/test_collecter_userfills
 
 Limite de portée : le rattachement PnL/Ollama à la génération exacte du Coffre-Fort et le refus global des corpus incomplets restent à traiter dans les fichiers du laboratoire modifiés en parallèle ; ils ne sont pas déclarés résolus par ce lot. Aucun benchmark long ni résultat économique n’a été produit. Prochaine reprise : réconcilier sans écraser ces changements parallèles, puis tester le verrou de génération de bout en bout sur entrées figées.
 
+
+
+## 17 décembre 2026 — Programme de travail de Dot : Ollama, recherche quantitative Copy-Vault
+
+Responsable du code et des preuves : **Dot**. Cette section organise les travaux IA de la feuille de route existante ; les références D159–D185, D220 et D467–D487 restent en vigueur et ne sont ni renumérotées ni cochées par cet ajout. Alina reste **simulation à 100 USD, lecture seule et refus par défaut** : Ollama conseille le labo, sans clé, ordre, accès au compte, promotion automatique ni participation au chemin critique. Le moteur effectue les calculs ; l'IA ne les certifie pas. Pas de relance du labo, de changement dans les composants de Claude sans nécessité vérifiée, de push ou de suppression de données pour ce point de départ.
+
+**Point de départ vérifié.** Sur le PC, le moteur a déjà ses reçus par essai et peut reprendre un groupe avec les essais manquants. Le rapport TRAIN lié au tour suivant est branché localement : il retient les réglages réellement joués, le net, le périmètre et les motifs de refus ; pas d'effet attribué à un groupe incomplet, ni de coût inventé si le brut n'est pas disponible. Le modèle doit citer une observation exacte du rapport et fournir une hypothèse et un critère d'invalidation ; refus s'il n'exploite pas le rapport, repli déterministe là où le plan le permet. Suite cerveau/rapport : 74 tests passés sur le premier montage ; 9 contrôles ciblés passés sur le dernier durcissement. Aucun appel Ollama réel ni preuve de gain hors apprentissage dans cette passe. Le cache horaire des carnets est intégré localement et les fichiers comparés restent identiques sur les extraits ; le gain sur une tranche complète tous marchés n'est pas établi. Le checkpoint 145 est local et le labo est fermé. L'archivage des données brutes est une opération distincte ; il ne sauvegarde pas à lui seul le point de reprise.
+
+### A — Mémoire et discipline de chaque essai
+
+- [ ] **LIA-01 — Relier les reçus au corpus exact.** Empreintes du corpus et du plan, période, marché, coûts, capital, version moteur, modèle/profil et réglages réellement joués. Refuser toute divergence et distinguer un vide prouvé d'une entrée manquante.
+- [ ] **LIA-02 — Rendre le journal lisible essai par essai.** Montrer planifié, commencé, joué, refusé, incomplet et terminé ; distinguer essai voisin et proposition exacte. Après arrêt/reprise, chaque reçu est compté une seule fois.
+- [ ] **LIA-03 — Fermer les groupes avant de leur faire dire quoi que ce soit.** Témoin et variantes à période, mise et hypothèses d'exécution égales. Rejouer uniquement les bras manquants ; sans reçu exact exploitable, aucune conclusion de groupe ni crédit à l'IA. Tester arrêt, doublon identique, conflit et trou derrière le curseur.
+- [ ] **LIA-04 — Rapprocher brut, coûts et net au niveau d'un même essai.** Prix exécutables, quantité, sens, frais, spread, glissement, latence, financement et échantillon de jours identiques. Une absence reste « non mesuré », pas zéro. Comparer aux reçus et expliquer toute différence avant d'attribuer une perte aux frais. Premier diagnostic PnL : sur exactement les mêmes signaux et jours, afficher brut, puis effet de chaque coût et net. Brut négatif robuste : reprendre le signal ; brut positif mais net négatif : cibler les coûts et le filtre d'exécution.
+- [ ] **LIA-05 — Chaîner les rapports de recherche.** Rapport local versionné, lié aux reçus, modèle et plan du tour ; conserver hypothèse, témoin, mesures, contre-exemples, piste écartée, piste ouverte et prochain test. Réparer un rapport absent/altéré depuis les reçus, sans changer les résultats. Vérifier deux tours réels de suite et une interruption.
+
+### B — Compétences de chercheur quantitatif pour le 14B
+
+- [ ] **LIA-06 — Écrire le manuel Alina versionné.** Glossaire Copy-Vault, conventions temporelles, sens brut/net, capital et contrôles, règles de simulation, sources admissibles et exemples d'abstention. L'IA cite faits et limites, jamais une promesse.
+- [ ] **LIA-07 — Créer les cas corrigés.** Exemples vérifiés : prix devenu inaccessible, spread qui annule un signal, carnet manquant ou périmé, financement inconnu, taille non finançable, trop peu de trades, faux positif par fuite temporelle. Pour chaque cas : diagnostic, preuve, témoin et test qui peut le contredire.
+- [ ] **LIA-08 — Donner les bonnes références au bon tour.** Injecter un petit contexte local et traçable : manuel, rapport obligatoire et cas similaires du même type de corpus. Les anciennes notes sont des indices, pas des faits ; aucun résultat de validation tenue à l'écart ne rentre dans le contexte. Donner à Ollama trois requêtes locales en lecture seule : nombre de trades avant/après filtre, résultat sans le meilleur jour, décomposition brut/coûts/net. Le labo calcule et retourne périmètre, empreinte et statut « non mesurable » si une preuve manque. Aucun accès libre au système ni aux jours réservés.
+- [ ] **LIA-09 — Faire passer un examen hors entraînement.** Mesurer diagnostic juste, citation exacte, hypothèse falsifiable, usage du témoin et abstention face à un manque de preuve. Tester texte plausible mais faux, rapport périmé, modèle différent et citations inventées. Ajouter un examen de correction : consigner le pronostic avant résultat, puis mesurer révisions justifiées, erreurs répétées sous paraphrase et calibration de la confiance. Comparer à un sélecteur déterministe sur des cas TRAIN réservés à l'examen.
+- [ ] **LIA-10 — Comparer la formation avant d'envisager un réentraînement.** Modèle identique avec/sans manuel et cas corrigés sur les mêmes questions et budgets. N'envisager une adaptation de poids que si le contexte versionné plafonne et qu'un corpus séparé d'exemples fiables et un examen réservé existent. Ne pas réentraîner après chaque essai.
+
+### C — Recherche adaptative, sans boucle stérile
+
+- [ ] **LIA-11 — Lier le nouveau plan au résultat lu.** Vérifier l'empreinte du rapport, l'observation citée et son périmètre, la question différente, le témoin et le résultat falsificateur. Contrôler que les réglages joués testent effectivement le facteur annoncé ; une réponse bien écrite ne vaut pas exécution. Avant de réserver un essai, faire formuler deux explications concurrentes, leurs résultats attendus et le témoin qui les départage. Le plan cite les identifiants des mesures et explique quel résultat ferait changer d'avis ; refuser une hypothèse non testable. Compiler chaque proposition en essai exact avant réservation : corpus, métrique, unités, témoin, seuil et facteur doivent être réalisables. Interdire les substitutions silencieuses, et garder un état DONNEE_MANQUANTE avec le reçu attendu plutôt que lancer un test approchant.
+- [ ] **LIA-12 — Dédupliquer au bon niveau.** Détecter le même jeu complet de paramètres réellement joués dans le même corpus, ainsi que les redites d'hypothèse ; autoriser seulement une réplication volontaire et explicitement étiquetée sur de nouveaux jours. Ne jamais casser un groupe pour remplir le budget.
+- [ ] **LIA-13 — Changer de piste quand ça stagne.** Se servir du diagnostic : problème de signal brut, de coûts, de couverture, de volume ou de risque. Comparer une hypothèse nouvelle avec un témoin ; laisser le sélecteur quantitatif continuer dans les budgets sûrs si l'IA est indisponible ou non conforme. En attente, afficher pourquoi et sous quelle condition le lot repart. Si le brut est négatif sur une mesure fiable, changer de signal ; si le brut est positif mais le net ne l'est pas, tester les conditions d'abstention. Si le diagnostic ne tranche pas, choisir le test qui différencie le mieux les causes possibles. Noter les leaders sur le résultat net effectivement copiable par Alina après délai, pas sur leur propre PnL. Exiger un minimum de trades et de jours, traiter l'incertitude et figer la sélection avant les jours inédits. Réserver le 14B aux contradictions, arbitrages de budget et stagnations ; laisser les calculs répétitifs au labo. Comparer à budget temps/calcul égal, avec journal des appels, décisions changées et essais valides par heure. Une abstention doit demander une mesure précise ou reconnaître une limite, pas clore une piste productive.
+- [ ] **LIA-14 — Tester les interactions utiles avant le volume.** Mettre en concurrence un témoin et des variations contrôlées de deux facteurs ; explorer des hypothèses diverses puis approfondir celles qui survivent. À budget fixe, mesurer apprentissage, redondance, couverture et coût du calcul, pas seulement le nombre théorique de combinaisons. Faire un premier tri court sur des jours TRAIN représentatifs à budget égal, rejouer à couverture complète les pistes retenues, puis réserver les jours inédits à la validation. Le tri court ne valide jamais le PnL.
+- [ ] **LIA-15 — Premier lot économique mesurable.** Comparer copie actuelle, filtre d'abstention quand le mouvement attendu ne couvre pas les coûts, et abstention totale. Ajouter un témoin à taux de sélection comparable si le filtre retient moins de signaux. Tester les variations de frais, spread, profondeur, latence et financement ; ne pas optimiser sur les jours réservés. Isoler l'effet d'un prix déjà parti, d'un carnet trop mince et d'une marge attendue inférieure aux coûts, avec 100 USD et des règles causales identiques. Comparer à des témoins sans filtre gardant autant de transactions, idéalement par régime, afin de mesurer la sélection plutôt que le seul effet de réduire le nombre de trades.
+
+### D — Prouver l'apport, la qualité des données et la reprise
+
+- [ ] **LIA-16 — Épreuve avec et sans Ollama.** Même moteur, données causales et certifiées, capital, coûts, budget d'essais et règles de gel. Geler les candidats avant lecture des jours inédits ; comparer la version statistique seule, la version avec Ollama et l'abstention. Ne pas assimiler la part IA dans le meilleur quart TRAIN à un gain économique. Seuil de réussite fixé avant le test : résultat net positif et supérieur à la copie actuelle et à zéro trade sur jours réservés, puis refait sous scénario d'exécution dégradée. Si l'avantage disparaît ou reste trop incertain, ne pas retenir la variante.
+- [ ] **LIA-17 — Scorecard et verdict honnêtes.** Publier dollars nets par jour calendaire couvert, jours sans transaction, brut/coûts, trades, incertitude, drawdown et concentration. Répéter sur jours/régimes séparés et publier les échecs. Un lot ou une variante non mesurable n'est ni gagnante ni nulle par défaut. Chercher où l'effet casse : marché calme ou agité, carnet mince ou profond, et latence dégradée. Publier chaque régime avec sa couverture ; ne pas masquer un échec derrière la moyenne. Publier par régime le brut, le net, l'incertitude et le nombre de trades retenus ou refusés ; comparer au témoin à taux de sélection égal pour chaque régime exploitable, et signaler les régimes sans preuve.
+- [ ] **LIA-18 — Sceller et restaurer sans dépendre d'un stock local permanent.** Télécharger à la demande depuis GitHub et sources alternatives compatibles ; le Certificateur répare les trous récupérables et marque le reste à reprendre. Vérifier dans un espace isolé une journée des ticks propres d'Alina depuis une archive, un repli fournisseur valide, les empreintes, la consommation réelle et la libération du cache. Ne retirer aucun original unique avant preuve de restauration et accord sur la portée. File de rattrapage pour chaque demande du 14B : champ, source attendue, période UTC, marché, sens des horodatages et test bloqué. Si la donnée figure déjà dans les reçus, recalculer la mesure en lecture seule. Sinon restaurer les fichiers attendus depuis GitHub ou une source autorisée à couverture et définition équivalentes ; le Certificateur vérifie empreinte, continuité et pertinence. Si aucune source ne peut fournir la preuve, programmer la collecte prospective quand elle est possible ; conserver le statut « non mesurable » et poursuivre les autres tests. Aucun droit réseau ou disque direct pour le modèle, aucune fuite de jours réservés. Clé de demande stable et reprise unique. Tester source tardive, archive altérée, repli incompatible, réparation réussie et absence irrécupérable. Inventorier les dépendances avant le rejeu par jour/marché/type dans de petits manifestes datés, sans rescanner l'index global. Précharger les fichiers de la seule tranche suivante pendant le calcul courant, limiter les téléchargements parallèles selon réseau/RAM/disque, et réutiliser un cache temporaire vérifié par empreinte. Choisir la source admissible la plus rapide mesurée (GitHub ou fournisseur), basculer sans doublon avec délai borné si elle ne répond pas, et consommer seulement après validation. Les données uniques non archivées sont protégées du ménage ; seules les copies temporaires restaurables sont libérées. Catalogue unifié, extensible à toutes les sources admissibles et marchés du périmètre : ticks de transactions, fills et changements de position, BBO (meilleur achat/vente), L2 (instantanés et mises à jour, numéro de séquence et profondeur), prix de marque et funding. Pour chaque famille/coin/place/intervalle : index léger, heure de réception vs heure d'échange, couverture, trous, provenance, accès, intégrité, délai observé et consommateurs. Lister même les morceaux absents ou à reprendre ; un BBO ne remplace jamais le L2 pour une mesure qui exige la profondeur, ni une archive basée sur l'heure d'échange une observation de réception. Tester que la recherche cible directement le bon fichier et que des données disponibles mais inadéquates ne sont pas choisies à la place. Profondeur maximale réellement disponible : référencer aussi le carnet ordre par ordre (L4 chez Hyperliquid), avec une photo de départ, les changements ordonnés et une continuité vérifiée. Candidats : documentation officielle https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/l1-data-schemas ; exemple officiel https://github.com/hyperliquid-dex/order_book_server ; archive publique de changements BTC/ETH/SOL de décembre 2025 https://zenodo.org/records/18184441. Premier essai : une petite fenêtre, vérifier point de départ, trous, ordre, horloges, reconstruire le BBO/L2 et comparer à une source indépendante. Une archive de changements sans état de départ ne suffit pas, et le L4 historique ne prouve pas la réception live ou la place en file. Pas de nœud local, abonnement ou téléchargement massif décidé par cet ajout.
+  - Couverture maximale des marchés et wallets publics : inventorier les instruments, places et wallets actifs accessibles en lecture seule, sans rechercher l'identité des personnes. Prioriser ce que Copy-Vault utilise, faire tourner les fenêtres et les requêtes selon quotas et capacité, puis rattraper les manquants sans écraser les reçus. Afficher les dénominateurs : marchés et wallets découverts, effectivement surveillés, avec historique exploitable et causalement rejouables, dernière réception, taux de couverture et trous. Relier chaque instantané de debug ou de replay aux fichiers/empreintes et au niveau de profondeur réellement utilisé. Ne jamais prétendre couvrir tous les marchés ou wallets quand une source ne donne pas cette preuve.
+- [ ] **LIA-19 — Vérifier le gain du cache et l'arrêt propre.** Comparer deux tranches complètes tous marchés, cache activé/désactivé, mêmes carnets, ordre, ruptures, compteurs, empreintes et signaux. Relever temps et pic mémoire. Prévoir un arrêt à la fin de la tranche validée et une reprise sans recalcul inutile ni perte ; vérifier sur une copie de travail avant relance du labo. Pour les entrées, mesurer séparément temps de recherche, délai jusqu'au premier fichier vérifié, vitesse de téléchargement, temps d'attente subi par le rejeu, taux de cache et délai de reprise après panne. Comparer à froid et à chaud, avec budget disque/RAM, sans baisser la couverture ni compter une heure incomplète comme prête.
+- [ ] **LIA-20 — Recette de bout en bout sur Windows.** Lancer seulement quand prévu : reprendre le corpus, passer en phase 2, vérifier un appel réel au 14B et deux tours avec rapports reliés, simuler un arrêt et un refus, et empêcher toute promotion hors validation. Le panneau affiche source, raison d'attente et prochaine action. Aucun ordre réel, aucun secret, aucun PnL déclaré prouvé sans les résultats requis.
+
+**Ordre de reprise pour Dot.** D'abord les preuves courtes qui peuvent infirmer le branchement (LIA-01 à 05 et LIA-11), puis le manuel et son examen (LIA-06 à 10), ensuite le pilote expérimental (LIA-12 à 15), et enfin la comparaison hors apprentissage (LIA-16 à 20). Les vérifications de données et de vitesse peuvent avancer en parallèle sans relancer le labo principal.
+
+
+## 17 décembre 2026 — Lot SIG : 20 causes majeures à départager et corriger
+
+**Responsable : Dot. But : réparer les défauts confirmés et remplacer les signaux sans avantage, pas maquiller la mesure.** Les cinq pistes signal évoquées à l'oral sont SIG-04, SIG-07, SIG-08, SIG-09 et SIG-13. Les tâches D et LIA liées restent ouvertes selon leur preuve propre ; ce lot ne renumérote rien. Une observation historique n'établit pas à elle seule une cause sur le corpus du 15 décembre. Chaque correction doit reproduire le défaut sur les entrées concernées, prouver le correctif avant/après, préserver les entrées et les reçus, et passer en simulation sans ordre réel.
+
+**Base vérifiée en lecture seule.** D67, ancienne sonde t045–t048 à 50 USD/épisode : 2 256 allers-retours, -11,74 USD brut puis -192,03 net ; frais -101,54, spread -21,28, glissement -1,70, latence imputée -55,77. Ce n'est pas le PnL d'un portefeuille à 100 USD et des références tardives restaient dans la population. Campagne 19/11–01/12 : un seul essai positif sur 649 moyennes chiffrées par jour actif, aucune des 648 bornes prudentes positive, 360 reçus `PLACEBO_NOT_BEATEN`, 62 rejets pour concentration et 634 reçus touchés par la couverture UTC (motifs non exclusifs). La tranche locale 145 du corpus du 15/12 reste une préparation sans PnL : 4 773 OPEN et 454 711 ADD classés dans les fills lus, 78 042 fills signalés sans réception observée. Le -7,97 bps est un chiffre historique dont D319 demande de reconstruire le dénominateur, pas une mesure du paper actuel.
+
+### P0 — Tester l'avantage du signal avant d'optimiser
+
+- [ ] **SIG-01 — Signal brut négatif (observé sur l'ancienne sonde, D67/LIA-04).** Refaire sur population figée, cette fois avec heures causales et couverture prouvée. Si le brut reste négatif, abandonner ou remplacer la famille de signaux ; ne pas essayer de sauver un mauvais signal en baissant artificiellement les frais.
+- [ ] **SIG-02 — La copie ne bat pas une entrée neutre (historique : 360 reçus).** Témoin défini avant le test, apparié par marché, jour, horizon, direction/risque y compris exposition directionnelle, taille et cadence. Comparer à l'abstention et au placebo. Si le gain vient seulement du marché haussier/baissier, rejeter le signal comme non distinct. Premier sous-test : comparer au témoin à exposition au marché crypto équivalente, exposition estimée sur TRAIN et figée avant OOS. Rapporter le net résiduel attribuable au signal, sans faire d'une hausse générale un edge du leader. Méthode : https://www.nber.org/papers/w25882
+- [ ] **SIG-03 — Le leader et son copieur n'ont pas le même rendement.** Classer les leaders sur le net exécutable par Alina après délai, avec minimum de trades et de jours et incertitude sur le rendement ; geler le classement et contrôler le biais de sélection/survie. S'abstenir si un leader n'est pas démontrablement copiable.
+- [ ] **SIG-04 — Confusion entre nouvelle conviction et ajustement de position (fort déséquilibre ADD/OPEN observé, effet à mesurer).** Reconstituer la variation nette de position dans l'ordre des fills : ouverture, ajout, réduction, inversion, fractionnement ou rééquilibrage. Comparer les classes séparément à population appariée ; corriger les étiquettes, pas seulement le seuil. Vérification locale sur six tranches terminées t140–t145 : 2 967 058 ADD, 36 548 OPEN (98,78 % d'ADD parmi ADD+OPEN), et 390 210 métaordres retenus par la politique ADD. Le filtre de phase 1 écarte explicitement les ouvertures ; aucun résultat économique dans ces comptes. Comparer une branche d'évaluation OPEN/ADD/inversion isolée, sans modifier l'admission du labo actuel.
+- [ ] **SIG-05 — Détection trop tardive après le leader.** Tracer prix leader, réception, décision, premier prix exécutable et mouvement restant. Comparer la référence à un délai idéal (diagnostic seulement), empirique et dégradé. Si la marge est déjà consommée à réception, ajouter un refus causal « mouvement passé », sans simuler un prix antérieur.
+
+### P0/P1 — Réparer la sélection et la chaîne d'exécution
+
+- [ ] **SIG-06 — Faux signal faute de chronologie fiable (absence de réception observée constatée).** L'heure d'échange et l'heure reconstruite ne prouvent pas la réception. Rejouer sans fuite autour des égalités d'horloge, reconnexions, événements en retard et positions reconstruites ; enlever des verdicts les épisodes non prouvés et faire rattraper les trous possibles.
+- [ ] **SIG-07 — Un carnet statique valide la mauvaise direction (D162).** Tester séparément la profondeur instantanée et la pression dynamique bid/ask connue avant décision, puis combiner avec SIG-04. Comparer aux mêmes signaux et à un témoin au même taux de rétention ; ne jamais combler un trou du flux par une pression nulle.
+- [ ] **SIG-08 — Faux accord entre leaders liés.** Détecter portefeuilles apparentés et copiage mutuel seulement avec des relations connues avant décision ; les regrouper sans fusion rétroactive. Comparer signal seul et accord indépendant à même fréquence ; refuser le crédit d'un double comptage.
+- [ ] **SIG-09 — Confirmation inter-places sans valeur temporelle.** Un autre marché peut montrer un mouvement déjà fait et non le prédire. Vérifier réception, horloges, carnet et continuité sur les deux places. Comparer signal seul et signal filtré, sans faire d'un horodatage historique un signal live ni introduire un nouveau moteur hors Copy-Vault.
+- [ ] **SIG-10 — Coûts mal rapprochés ou double comptés (fort coût mesuré historiquement).** Déduire frais aller-retour, spread, glissement, latence et financement sur les mêmes fills ; réconcilier totaux et traces et séparer coût mesuré, simulé et inconnu. Vérifier prix de référence et prix exécuté pour ne pas déduire deux fois le spread. Faire un scénario de stress.
+- [ ] **SIG-11 — Prix exécutable ou profondeur irréaliste à 100 USD.** Partir du côté réellement exécutable, consommer la profondeur niveau par niveau à l'heure causale, inclure remplissage partiel et seuil minimal. Refuser BBO sans taille, carnet périmé ou taille non finançable au lieu de créditer un fill fictif. Sur les mêmes signaux et à décision causale, opposer entrée immédiate et prix limite à délai de vie fixé. Compter exécution partielle, non-exécution, prix défavorable après remplissage et expiration ; sans preuve ou bornes défendables sur la file, verdict non mesurable. Méthode : https://arxiv.org/abs/2403.02572
+- [ ] **SIG-12 — Sortie inadaptée à l'avantage d'entrée.** Mesurer à population fixe l'évolution brute/net par horizon et par type de signal ; comparer sorties figées, perte d'avantage et sortie copiée, chacune calculée sans information future. Vérifier la faisabilité de la fermeture et les positions qui ne ferment pas.
+
+### P1 — Débusquer les mauvais agrégats et le surapprentissage
+
+- [ ] **SIG-13 — Un réglage moyen mélange des régimes opposés.** Tester marchés calmes/agités, carnets minces/profonds et différentes conditions de latence ; définir les régimes sur TRAIN avant validation, mesurer fréquence, net et incertitude. Apprendre à s'abstenir dans un régime non mesurable, pas à optimiser une grille sur le futur.
+- [ ] **SIG-14 — Gains concentrés sur un coin, un leader ou un jour (62 rejets historiques).** Publier poids des meilleurs épisodes, refaire le verdict sans le meilleur jour/coin/leader et contrôler l'exposition commune. Écarter une règle dont tout le gain tient à une poignée de trades.
+- [ ] **SIG-15 — Le rendement par trade récompense le mauvais réglage (D70).** Comparer le classement en pb par trade au net/jour calendaire avec portefeuille à 100 USD, jours complets sans trade inclus, risque et borne prudente. Mesurer aussi la baisse de fréquence ; ne pas sélectionner un bon ratio qui rapporte moins au portefeuille.
+- [ ] **SIG-16 — Données manquantes confondues avec absence de trade (634 reçus historiques touchés).** Rapprocher couverture UTC, sorties à minuit, bornes du corpus et fichiers retardés. Réparer la source ou la tranche concernée avant le verdict. Fixer la même population de jours couverts pour candidats et témoins ; ne jamais transformer un trou en zéro.
+- [ ] **SIG-17 — Transferts, funding et capitale immobilisée changent les trades admissibles.** Séparer PnL d'exécution et portage ; vérifier frais/réserves, pertes précédentes, capital engagé, minimum de taille, refus simultanés et funding effectivement traversé. Si le financement est inconnu, isoler les épisodes plutôt que le mettre à zéro ou lui attribuer la perte. Quand des signaux se disputent les mêmes 100 USD, opposer l'ordre d'arrivée au classement par net attendu et exposition existante, règle fixée sur TRAIN. Mesurer occasions acceptées et écartées, capital-temps, rotation, frais et net du portefeuille ; ne jamais dépenser le capital de sorties futures. Méthode : https://web.stanford.edu/~boyd/papers/cvx_portfolio.html
+- [ ] **SIG-18 — On sélectionne le meilleur chiffre après trop d'essais.** Geler critères, univers et candidat avant jours inédits, compter réellement le nombre d'essais et publier l'incertitude par blocs de jours. Exiger battement de la base et de zéro après coûts et sous stress ; ne pas promouvoir le seul +0,2216 historique.
+- [ ] **SIG-19 — Les choix d'Ollama ne sont pas les réglages réellement joués (21 écarts sur 22 essais IA historiques, D73).** Exiger concordance des paramètres et preuve des groupes complets, reprendre les bras manquants sans remplacement, puis comparer IA/statistique à budget égal. Un voisin n'est pas une preuve sur l'hypothèse ; la boucle doit orienter le test suivant à partir du diagnostic.
+- [ ] **SIG-20 — Le comportement Paper diverge du rejeu pourtant positif.** Faire porter l'identité du candidat, la chronologie, les contrôles de risque et les prix retenus jusqu'aux décisions et reçus Paper ; rapprocher chaque refus/fill simulé et son PnL. Si le moteur ne joue pas le bon candidat ou ne prouve pas ses prix, bloquer la validation, sans aucun ordre réel.
+
+**Ordre de correction :** d'abord SIG-01/02/06/10/16 sur une même fenêtre contrôlée pour savoir si l'avantage brut existe et si la mesure tient. Ensuite, **test prioritaire SIG-04** : rejeu isolé des ouvertures et des renforcements sur les mêmes jours complets, appariés par marché, sens, leader et fenêtre d'exécution lorsque l'échantillon le permet. Comparer les deux bras et un placebo à fréquence égale sur le brut puis le net, à 100 USD simulés, sans toucher à la politique ADD actuelle. S'il manque des ouvertures ou une couverture comparable, signaler « non mesurable ». Puis tester SIG-07 seul et avec le meilleur bras mesurable, face à la copie actuelle et à zéro trade. Les autres corrections suivent les preuves ; une piste non démontrée reste ouverte.
+
+
+## 17 décembre 2026 — Sources LIA-18 : couverture maximale, budget strict 0 €
+
+**Règle d'exploitation :** aucun abonnement, aucun service facturé à l'usage, aucun compte de facturation ni transfert « requester pays », aucun nœud ou nouvel hébergement payant. Une offre « gratuite » avec quota est admissible seulement si l'exécution peut refuser toute facturation et respecter le quota. Ne pas multiplier comptes, IP ou connexions pour contourner les limites. Aucun téléchargement massif durant cet audit. Les sources ci-dessous sont documentées ou des candidats à tester, pas une preuve de couverture locale complète.
+
+| Besoin | Sources à coût zéro à tester dans cet ordre | Limites et contrôle d'acceptation |
+|---|---|---|
+| Ticks propres, continuité de la réception d'Alina | Archives GitHub existantes et index datés ; puis collecte prospective sur les flux publics autorisés. [Abonnements Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions) : trades, BBO, L2 et flux ciblés. | Une source tierce ne peut pas recréer l'heure réellement observée par Alina avant sa collecte. Récupérer et vérifier un vrai jour de ticks sans cache ; ne pas effacer de copie unique. Stocker l'alternative en provenance distincte ; surveiller trous, reconnexions, comptes et quotas du support gratuit. |
+| Fills historiques par wallet et position de départ | [SQD Portal — fills historiques](https://sqd.dev/learn/hyperliquid-perps-data/) par blocs et wallet, uniquement dans les limites à zéro coût. [Copie publique Hydromancer sur Hugging Face](https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir) pour les familles et dates effectivement présentes. [Hyperliquid Info](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint) en rattrapage récent. | `userFillsByTime` : 2 000 lignes par réponse, 10 000 fills les plus récents selon la doc ; limite [WebSocket](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits) de 10 utilisateurs uniques pour les abonnements spécifiques. Ne pas tourner les connexions pour esquiver les quotas. Dédupliquer identité/coin/bloc/événement et vérifier position initiale et couverture. La copie Hugging Face est datée, pas le flux brut S3 complet ; vérifier colonnes par famille. |
+| Trades tick par tick et carnets L2 historiques avec heure de réception du fournisseur | [CryptoHFTData — trades](https://www.cryptohftdata.com/docs/rest-trades) et [L2 horaire](https://www.cryptohftdata.com/docs/rest-orderbook). Restaurer en priorité l'exact paquet GitHub déjà vérifié ; sinon le fournisseur si son accès reste à coût zéro. | `received_time` est celui du collecteur tiers, pas d'Alina. Des [corrections peuvent remplacer les octets sous le même chemin](https://www.cryptohftdata.com/docs/data-gaps-and-corrections) : version/empreinte, ordre, date de publication, trous et horloge doivent être suivis. Une heure absente ou pas publiée reste à rattraper, pas une heure vide. |
+| L4 historique et ordre par ordre | [Zenodo, Albers et al.](https://zenodo.org/records/18184441) : événements d'ordres et changements du carnet pour BTC/ETH/SOL, décembre 2025. [Schéma du nœud Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/l1-data-schemas) et [serveur officiel](https://github.com/hyperliquid-dex/order_book_server) comme références de reconstruction, pas comme service public gratuit branché à Alina. | Démarrer par une petite fenêtre. Exiger état initial, diffs continus et contrôle BBO/L2 indépendant ; historique ≠ réception live. L'archive ne couvre pas décembre 2026 ni tout le marché. Si on ne trouve aucune source live L4 compatible à 0 €, garder le L2 comme meilleure source prouvée, pas comme faux L4. Ne provisionner ni nœud ni prestataire. |
+| Contexte multi-places et prix de référence | [Binance Public Data](https://github.com/binance/binance-public-data/) pour trades et agrégats officiels ; [Bybit – trades publics et archive](https://bybit-exchange.github.io/docs/v5/market/recent-trade) ; [OKX – historiques](https://www.okx.com/historical-data) pour les familles publiquement téléchargeables ; CryptoHFTData en complément L2 quand compatible. | Ne pas confondre trade, agrégat, ticker, BBO, snapshot et deltas. Un carnet VIP/avec compte facturé est exclu. Ne pas substituer un prix Binance/Bybit/OKX à un fill Hyperliquid. Rejouer spot/perp et symbole normalisé dans la bonne place. |
+| Funding, mark, index et liquidations | Flux publics officiels par place et familles disponibles dans le [catalogue CryptoHFTData](https://www.cryptohftdata.com/docs), plus archive libre de la période quand elle existe et est compatible. | Taux du marché distinct d'un paiement wallet ; ne calculer le financement que si l'intervalle de règlement, le notional et la provenance sont connus. Liquidations et contexte ne remplacent ni trades ni carnet. |
+
+**Exclus du chemin automatique à 0 € :** [S3 officiel Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/historical-data) et [S3 Reservoir Hydromancer](https://hydromancer.xyz/docs/reservoir) facturent le transfert au demandeur ; ne pas les confondre avec la copie Hugging Face publique. Aucun endpoint premium ou mise à niveau de plugin ne fait partie du plan.
+
+**Tests de mise en service :** 1) exporter le petit manifeste public par jour/place/marché/famille plutôt que le gros index global ; 2) pour chaque route, joindre un petit fichier réellement accessible à 0 € et son empreinte, puis valider le schéma, la fenêtre et la continuité ; 3) exercer source principale indisponible, bascule autorisée, arrêt avant écriture, quota atteint, absence de réception et fichier corrigé ; 4) faire lire le résultat par le lecteur normal du labo, mesurer attente/débit/mémoire et libérer le cache temporaire ; 5) publier les dénominateurs et manquants de couverture des wallets et marchés. Aucun statut SAFE ni résultat de PnL pour un simple lien ou fichier trouvé.
+
+
+## 17 décembre 2026 - Règle LIA-18 : GitHub d'abord, zéro euro
+
+**Archive de référence :** conserver dans les Releases GitHub les données propres d'Alina et les copies dont l'archivage est autorisé. Garder les données tierces autorisées dans le dépôt privé prévu, sans publication publique. Cataloguer par jour UTC, place, marché et famille (fills de wallets publics, ticks, BBO, L2 et profondeur maximale réellement disponible). Le manifeste daté pointe vers une version exacte, avec source, droits, taille, SHA-256, couverture et trous. Séparer « envoyé », « restauré » et « rejouable » ; un compteur d'envoi ne vaut pas preuve de couverture.
+
+**Lecture du labo :** restaurer seulement les fichiers nécessaires, d'abord depuis GitHub, sinon depuis une source équivalente à 0 € dans ses quotas, sans abonnement, transfert facturé ni dépassement payant. Documenter toute bascule : une autre horloge ou profondeur n'est pas un remplacement à l'identique. En cas de trou, préparer la réparation de la tranche concernée ; bloquer son verdict, pas les travaux indépendants. Précharger la tranche suivante dans un cache temporaire borné, sans dépendance à un stock permanent sur le PC.
+
+**Jalon de preuve avant nettoyage :** dans un espace isolé sans cache, restaurer une journée UTC complète depuis les Releases GitHub, contrôler manifeste, SHA-256, schéma et continuité, puis faire lire et rejouer cette journée par le lecteur normal du labo ; comparer les sorties et compteurs à la référence et mesurer le temps. Un jour validé prouve le chemin, pas tout le stock : aucune suppression des originaux sans preuve de restauration du lot concerné et autorisation. Ne pas relancer le labo principal pour ce test.
+
+
+## 17 décembre 2026 - Ordre des preuves avant déploiement complet du labo
+
+- [ ] **P0 - Déploiement démontré.** LIA-18 : depuis un dossier vide, lancer le lecteur normal sur une journée UTC complète restaurée depuis GitHub à 0 € ; comparer données, carnets et compteurs à la référence. Produire un reçu désignant la version exacte du code et du corpus. Un paquet envoyé ou une configuration présente ne prouvent pas le déploiement.
+- [ ] **P0 - Reprise sans perte.** Exercer l'arrêt en cours de tranche, une heure manquante puis disponible et un groupe IA incomplet. Vérifier la reprise exacte du seul travail manquant, sans doublon ni remplacement et sans score sur un résultat partiel. Afficher l'étape, le blocage, le volume restant et le débit mesuré ; pas d'ETA quand la mesure manque.
+- [ ] **P1 - Recherche qui apprend.** LIA : exécuter deux vrais tours en simulation. Le second doit lire le reçu du premier, justifier une hypothèse différente et faire jouer exactement son témoin et ses variantes. Comparer ensuite avec et sans Ollama à budget égal.
+- [ ] **P1 - Rentabilité prouvée séparément.** SIG-01/02/04 : comparer sur jours inédits les ouvertures, les renforcements et des témoins, dont l'abstention et un placebo comparable. À 100 USD simulés, publier brut, coûts, net et incertitude. Ne pas confondre labo fiable avec stratégie rentable.
+- [ ] **P1 - Vitesse réelle.** Mesurer une tranche complète tous marchés, cache activé et désactivé : durée totale, mémoire et espace disque maximaux, mêmes carnets, même ordre, mêmes compteurs, même couverture. Le gain déjà mesuré sur un extrait ne valide pas toute la chaîne.
+
+Premier jalon : une journée complète restaurée et rejouée, sans relancer le labo principal ni modifier le travail de Claude.
+
+
+## 17 décembre 2026 - RATTRAPAGE sur GitHub, indépendant du labo
+
+- [ ] **P0 - Déporter le Rattrapage, pas le Certificateur ni le labo.** Réutiliser la logique de RATTRAPAGE.cmd via une entrée non interactive sur des runners standards hébergés par GitHub. Aucun runner sur le PC. Vérifier les workflows et dépendances existants avant d'en ajouter ; le .cmd local reste intact.
+- [ ] **Audit complet du catalogue, réparation ciblée par lots.** Lire les manifestes des Releases, identifier les journées et marchés incomplets, restaurer seulement les fichiers nécessaires puis corriger via les sources gratuites équivalentes. Conserver un point de reprise durable, empêcher les écritures concurrentes sur le même lot et ne pas remplacer l'original avant validation. Un trou irréparable reste visible, jamais comblé par une donnée inventée.
+- [ ] **Résultat vérifiable et zéro euro.** Premier essai manuel sur une journée avec un trou connu : inventaire, réparation, contrôle SHA-256 et continuité, reçu, puis restauration sans cache par le lecteur normal du labo. Le labo ne consomme que des lots validés, sans attendre tout le rattrapage. Données privées, journaux et sorties sensibles restent privés ; pour un dépôt privé, exiger un blocage effectif de tout dépassement facturable avant lancement. [GitHub Actions : facturation et usage](https://docs.github.com/en/actions/concepts/billing-and-usage).
+
+
+### Périmètre du pilote : réparation à la seconde, sans lancer le labo
+
+- [ ] Réutiliser la phase de réparation existante (`rattrapage_complet.py:phase_trous`, `carte_des_trous.py`, `rattrapage_trous.py`), pas la chaîne interactive du CMD. La phase renvoie actuellement `COFFRE_VIDE` sans `runtime/coffre_certifie/LOCAL_INDEX.json` : restaurer le lot et reconstruire son index depuis un manifeste GitHub vérifié ; considérer un index absent ou vide pour un jour attendu comme un échec.
+- [ ] Pilote : un marché, une journée UTC, une fenêtre de trou connue. Publier les secondes couvertes, réparées et encore manquantes avant/après, séparément par famille. Pour les trades, distinguer seconde vérifiée sans trade et seconde sans preuve. Pour BBO/L2, exiger un état initial et la continuité ; conserver l'heure et la provenance réelles. Aucun remplissage inventé ni conversion d'une heure de réception tierce en mesure Alina.
+- [ ] Lancer uniquement dans le dépôt privé de données après vérification d'un arrêt de facturation effectif ; écrire les réparations en sortie versionnée seulement après validation, sans écrasement, et sans déployer ni relancer le labo.
+
+
+**Déploiement pilote (17 décembre) :** workflow manuel publié sur `main` du dépôt privé `donnees-privees-labo` (`55d0e1d`). Le premier passage restaure une journée certifiée, refuse un lot incomplet et produit un plan de trous ; il ne publie ni réparation ni données. 24 tests locaux passés (amorçage et contrôles carte). Job verrouillé tant que le blocage des dépassements GitHub Actions n'est pas vérifié. Réparation à la seconde, publication versionnée et restauration de la réparation restent à valider.
+
+
+**Essai GitHub Actions :** exécution `50084709936` lancée manuellement après confirmation par Florent de l'absence de carte enregistrée et vérification de la règle GitHub de blocage sans moyen de paiement. Lot `micro_l2` du 13 décembre 2026, 5,6 Mo. Diagnostic uniquement ; aucune réparation ni modification du labo à ce stade.
+
+
+**Critère de fin : réparation effective, pas simple diagnostic.** Réutiliser `carnets_externes.executer` pour les heures-marchés manquantes détectées ; produire un lot privé versionné avec données, empreintes et provenance, sans écraser les originaux. Relire le lot et comparer la couverture seconde par seconde avant/après ; une photo externe à cadence plus lente et une heure de réception d'Alina absente restent non équivalentes. Ne compter comme réparées que les secondes dont la continuité est prouvée. Le pilote de diagnostic `50084709936` ne valide pas cette étape.
+
+
+**Couverture historique étendue (jusqu'à deux mois si nécessaire).** Inventorier jour UTC × place × marché × famille pour toute la période demandée. Utiliser les archives GitHub vérifiées, envoyer une seule fois les copies encore uniquement sur le PC, puis télécharger sur GitHub Actions les heures ou jours manquants via CryptoHFTData pour carnets/ticks, SQD pour fills, et replis gratuits autorisés. Traiter par lots bornés et reprenables, sans redemander les fichiers déjà vérifiés, sans stockage permanent sur le PC et sans coût. Publier chaque lot et son reçu dans le dépôt approprié, privé pour les tiers dont la licence autorise le stockage privé ; ne rien répliquer sans droit. Distinguer une source indisponible, une vraie absence d'événements et une couverture vérifiée ; rendre visibles les heures encore non couvertes.
+
+
+### Compléments SIG : trois tests qui peuvent renverser le verdict
+
+- [ ] **SIG-01/03 — Où disparaît l'avantage ?** Pour exactement les mêmes événements, comparer le brut théorique au prix du leader, le brut au premier prix accessible après réception, puis le net à taille et coût réalistes ; garder aussi le nombre d'événements refusés à chaque étape. Fixer la fenêtre de markout et publier par OPEN/ADD et par classe de délai. Si le brut du leader est déjà négatif, privilégier la recherche de signal plutôt que l'exécution. Si seul le brut accessible tombe, isoler la sélection/timing. Un prix théorique n'est jamais un fill. Référence de mesure, sans transposer la règle actions aux cryptos : https://www.sec.gov/rules-regulations/staff-guidance/trading-markets-frequently-asked-questions/frequently-asked-questions-rule-605-regulation-nms
+- [ ] **SIG-06/16 — Les réparations peuvent changer le verdict sans rendre l'exécution prouvable.** Rejouer le même candidat avec données causalement observées seulement, puis avec complément historique étiqueté en diagnostic, sans donner au modèle les heures de découverte futures. Comparer les résultats et le taux de refus par régime. Si le signe dépend de l'archive tierce, verdict d'exécution non prouvé.
+- [ ] **SIG-16/18 — L'échantillon certifié peut sélectionner les jours les plus faciles.** Mesurer les refus par marché, mouvement, heure et volatilité, puis publier le seuil de perte par journée manquante qui effacerait le gain apparent, en explicitant les hypothèses, sans assigner de PnL aux journées inconnues. Tester le candidat sur un bloc complet différent et interdire la promotion si la conclusion est fragile aux trous plausibles. Référence méthodologique : https://doi.org/10.1016/j.ijar.2004.10.006
+
+
+**Résultat du pilote `50084709936` :** échec de préparation sur le runner GitHub, annotation `No space left on device`. L'étape de restauration n'a pas démarré ; zéro fragment vérifié ou réparé. Prochain correctif : mesurer l'espace libre avant téléchargement, récupérer uniquement les fichiers du code nécessaires et désactiver le cache pip pour limiter l'espace transitoire.
+
+
+**Passage à plusieurs centaines de Go :** limiter l'espace maximal d'un job indépendamment du volume total. Indexer par jour UTC/place/marché/famille ; mettre les données en petits paquets versionnés téléchargeables séparément (éviter de recharger un TAR de 1,5 Go pour une seule heure). Calculer avant le départ la taille des pièces, l'espace de décompression et la marge ; valider puis publier un reçu de reprise par lot, avec empreinte, état et manquants, sans effacer les originaux. Les gros volumes doivent être validés par montée progressive et par un test de reprise, sans quota facturable ni promesse de débit. Correctif du pilote publié en `0de9005` : copie partielle du code, espace libre minimal et pas de cache pip.
+
+
+### Rattrapage GitHub : tests de reprise avant le passage à l'échelle
+
+- [ ] **Une coupure ne doit pas faire recommencer le lot.** Donner à chaque unité une identité stable (jour, place, marché, famille et empreinte source). Couper le job juste après l'envoi d'une pièce : au redémarrage, la retrouver par son empreinte et ne retourner chercher que le reste. Sérialiser la publication d'un même lot.
+- [ ] **Une réparation ne doit pas devenir visible à moitié.** Envoyer les pièces sous des noms immuables, puis retélécharger et vérifier ; publier le manifeste de la version en dernier. Simuler un fichier absent ou une source corrigée sous la même URL : la dernière version validée reste lisible et le lot en chantier n'est pas consommé par le labo.
+- [ ] **Faire passer en premier les données qui débloquent le labo.** Prioriser l'heure/marché qui empêche un rejeu, regrouper les demandes identiques, et mettre les sources en retard en attente avec une date de nouvelle tentative. Distinguer quota atteint, espace disque, vraie absence et fichier incorrect ; afficher volume traité, volume vérifié et heures encore manquantes.
+
+
+**Résultat du deuxième pilote `50086989131` :** préparation disque et dépendances passée, index GitHub téléchargé puis taille et SHA-256 acceptés. Ensuite `lire_index()` de la révision GitHub épinglée n'accepte qu'un argument, contre deux sur le PC. Restaurer l'interface compatible et tester contre cette révision exacte. Aucun fragment restauré, aucun trou mesuré ou réparé. Verdict communiqué pendant l'appel.
+
+
+### LIA : recherche continue au fil des données, pas au jour
+
+- [ ] **Traiter chaque événement.** Chaque tick, mise à jour de carnet, fill, décision et trade simulé entre dans l'analyse incrémentale ou reçoit un motif de refus. Prouver la réconciliation (reçus, traités, refusés et en attente), sans perte ni doublon après reprise, et garder les événements sources consultables par Ollama. Pas de lot silencieusement échantillonné.
+- [ ] **Apprendre à chaque essai, sans faire attendre le lecteur.** Mettre les compteurs et preuves à jour à chaque événement ; à la clôture d'un trade simulé ou d'un essai, transmettre le nouveau résultat au chercheur IA avec référence vérifiable. Ollama peut approfondir n'importe quel événement et doit s'appuyer sur la dernière comparaison complète pour proposer le prochain test. Aucun appel 14B bloquant par tick, aucune décision d'exécution ou ordre confiés au modèle. S'il prend du retard, conserver la file et l'afficher au lieu de sauter des données.
+- [ ] **Pas d'arrêt sur stagnation.** Tester d'autres hypothèses ou familles ; laisser une piste bloquée en attente documentée et avancer sur les autres. Si aucune piste n'est exploitable, garder le pilote actif et afficher ce qui manque, sans boucler à vide. Ctrl+C sert à Florent pour arrêter proprement et reprendre au dernier point vérifié. Les sécurités disque, intégrité, quotas et simulation stricte restent actives.
+- [ ] **Mesurer le progrès, ne pas le décréter.** Journaliser à chaque passage la preuve nouvelle, la piste écartée et le prochain test. Comparer à budget égal avec et sans Ollama sur des jours inédits, net après frais, 100 USD simulés. Le résultat financier peut baisser sur un essai informatif ; aucun gain garanti.
+
+
+### Affichage temps réel des lanceurs Copy-Vault
+
+- [ ] **Inventorier et auditer chaque lanceur.** Commencer par le labo, puis reprendre la liste existante des sept points d'entrée et vérifier le périmètre des autres lanceurs Copy-Vault sur le PC. Vérifier ce qu'un utilisateur voit réellement, du démarrage jusqu'à la fin, sans démarrer la collecte ni le labo pour le seul audit.
+- [ ] **Un résumé stable en français simple.** Afficher dès le lancement le rôle du lanceur et le travail prévu. Pendant le traitement : étape précise, compteur réel avec son unité (lots, marchés, heures ou fichiers), durée écoulée, débit mesuré, dernier signe de vie, blocage éventuel et prochaine action. Distinguer « avance », « attend une donnée », « réessaie », « bloqué », « arrêté » et « terminé ». Montrer un signe de vie même si la sous-étape est longue, sans transformer un signe de vie en progression. Garder les détails techniques dans le journal.
+- [ ] **Une estimation honnête.** Calculer l'ETA à partir du débit observé et d'un total connu. Distinguer fin de l'étape et fin totale ; si le total est inconnu, le débit instable, ou le traitement continu, afficher « estimation indisponible » et expliquer pourquoi. Après Ctrl+C, afficher ce qui est validé, sauvegardé et repris ; afficher séparément les refus et les échecs.
+- [ ] **Valider les cas pénibles.** Tester la console Windows avec une phase longue silencieuse, une donnée manquante, du réseau qui ralentit, une erreur d'un sous-processus et un arrêt/reprise. Aucun zéro trompeur, aucun message de succès si une étape indispensable a échoué et aucun impact mesurable sur le labo.
+
+
+### LIA : mémoire révisable, critique et visibilité
+
+- [ ] **Savoir désapprendre.** Relier chaque conclusion à ses essais, à la version des données, au code et aux paramètres. Si une archive corrigée invalide une preuve, suspendre uniquement les leçons qui en dépendent, rejouer les essais concernés puis conserver la trace avant/après. Test : une donnée corrigée inverse un résultat ; la conclusion périmée ne peut plus être citée, les autres survivent.
+- [ ] **Faire relire l'idée avant de payer le coût d'un rejeu complet.** Une passe critique, distincte de la proposition, vérifie les données réellement disponibles, le prix exécutable et le témoin. Exiger une explication concurrente et un test court qui peut départager les deux ; contrôler les paramètres au moment du lancement. Mesurer par comparaison à budget identique si la passe critique évite du calcul sans écarter de bonnes pistes, plutôt que multiplier les réponses d'IA.
+- [ ] **Afficher et mesurer la contribution propre d'Ollama.** Dans le statut en français : dernier essai analysé, leçon retenue ou corrigée, prochain test et raison, essai effectivement joué, et retard de la file IA. Distinguer proposition IA, décision statistique et repli. Dans le comparatif avec/sans IA, publier le temps nécessaire jusqu'au premier candidat validé, le net sur jours inédits et le calcul consommé ; si Ollama est indisponible, poursuivre les tests déterministes et y revenir sans perdre les reçus.
+
+
+### LIA : recherche orientée vers le PnL net, pas vers le nombre d'essais
+
+- [ ] **Prioriser la contrainte qui coûte vraiment de l'argent.** Donner à Ollama le même signal mesuré au prix du leader, au premier prix accessible, puis net. Si le signal perd déjà en brut, exiger une hypothèse économique différente (ex. vraie ouverture contre renforcement), pas un nouveau réglage d'exécution. Si l'avantage disparaît seulement après exécution, tester dans quelles conditions il devient inaccessible ou trop coûteux.
+- [ ] **Laisser l'IA proposer la zone où ne pas copier.** Sur les mêmes périodes et avec 100 USD simulés, opposer la copie actuelle à une règle simple et causalement observable : s'abstenir si le mouvement a déjà eu lieu ou si le gain prévu ne couvre pas le coût avec marge. Ajouter zéro trade et un témoin de fréquence/exposition comparables. Apprendre les seuils sur TRAIN, puis les geler ; vérifier si le gain vient réellement du filtre, pas juste de la baisse de volume.
+- [ ] **Demander une prédiction chiffrée avant chaque test.** Ollama annonce le segment, le mécanisme attendu, le signe et la fourchette de gain net, la perte maximale plausible et le résultat qui ferait abandonner la piste. Le labo calcule ces chiffres et rapproche prévisions/résultats ; il réduit la priorité des familles d'idées qui déçoivent régulièrement, en gardant un budget d'exploration. Départager IA et moteur statistique à mêmes jours, mêmes coûts, mêmes 100 USD et même budget de recherche ; seule une preuve hors échantillon peut promouvoir un candidat.
+
+
+### Copy-Vault — 1 000 hypothèses de recherche en simulation
+
+50 comparaisons de fond, chacune déclinée sur cinq contextes et quatre tests. Ce sont 1 000 hypothèses opérationnelles, pas 1 000 mécanismes indépendants ni 1 000 stratégies validées. Préenregistrer seuils, délais, coûts, jours et taille ; 100 USD simulés, pas d’ordre réel. TRAIN pour présélectionner ; candidats gelés avant validation chronologique ; tenir compte des essais multiples. Un événement non observable au moment du signal est exclu. Journée incomplète ≠ journée sans trade. À égalité exacte aux médianes, fixer la convention avant essai. Les hypothèses proches partagent la même preuve ; ne pas relancer quatre fois un même rejeu si un seul reçu suffit. Si un groupe, un témoin ou une mesure manque : non testable et à compléter.
+
+**Les 1 000 hypothèses ne constituent pas une file à dérouler.** Ce catalogue fournit des exemples et des témoins, pas un plafond ni une liste obligatoire. À chaque résultat exploitable, Ollama peut recombiner les idées et surtout proposer un mécanisme nouveau à partir d'une anomalie mesurée ou d'une question non tranchée. Il décrit la preuve utilisée, ce qui distingue sa proposition des essais connus, le résultat prédit, un témoin et ce qui l'invaliderait. Le moteur du labo valide le périmètre, refuse les doublons, lance le rejeu en simulation et renvoie le reçu exact à Ollama pour la suite. Prouver la boucle par deux tours : un résultat inattendu fait naître une hypothèse absente du catalogue, puis le labo la teste et retourne un verdict. Juger l'apport sur le net après frais sur des jours inédits, avec 100 USD simulés.
+
+**Premier lot :** tester d'abord les ouvertures/renforcements et le mouvement déjà consommé. N'élargir que si le brut, le net et des témoins solides rendent la piste informative. Les variantes d'exécution ou de sélection sont évaluées en remplaçant seulement le facteur annoncé, à scénario apparié, avec les frais, le spread, le glissement, le financement et les refus réconciliés.
+
+#### Nature du signal
+
+**Famille 01 : Première ouverture contre renforcement.**
+
+- [ ] **HCV-0001** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0002** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0003** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0004** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0005** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0006** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0007** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0008** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0009** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0010** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0011** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0012** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0013** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0014** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0015** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0016** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0017** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0018** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0019** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0020** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 02 : Réouverture après position nulle contre véritable première entrée.**
+
+- [ ] **HCV-0021** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0022** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0023** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0024** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0025** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0026** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0027** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0028** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0029** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0030** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0031** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0032** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0033** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0034** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0035** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0036** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0037** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0038** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0039** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0040** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 03 : Renforcement d'une position gagnante contre renforcement d'une position perdante.**
+
+- [ ] **HCV-0041** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0042** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0043** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0044** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0045** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0046** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0047** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0048** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0049** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0050** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0051** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0052** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0053** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0054** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0055** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0056** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0057** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0058** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0059** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0060** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 04 : Inversion nette de sens contre simple réduction.**
+
+- [ ] **HCV-0061** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0062** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0063** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0064** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0065** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0066** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0067** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0068** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0069** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0070** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0071** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0072** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0073** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0074** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0075** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0076** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0077** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0078** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0079** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0080** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 05 : Premier fill d'un ordre fractionné contre les suivants.**
+
+- [ ] **HCV-0081** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0082** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0083** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0084** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0085** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0086** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0087** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0088** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0089** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0090** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0091** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0092** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0093** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0094** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0095** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0096** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0097** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0098** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0099** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0100** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 06 : Hausse rapide d'exposition contre hausse graduelle.**
+
+- [ ] **HCV-0101** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0102** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0103** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0104** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0105** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0106** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0107** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0108** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0109** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0110** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0111** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0112** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0113** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0114** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0115** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0116** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0117** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0118** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0119** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0120** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 07 : Entrée après réduction partielle contre entrée sans réduction récente.**
+
+- [ ] **HCV-0121** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0122** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0123** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0124** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0125** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0126** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0127** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0128** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0129** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0130** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0131** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0132** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0133** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0134** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0135** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0136** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0137** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0138** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0139** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0140** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 08 : Taille relative au portefeuille du leader contre taille absolue.**
+
+- [ ] **HCV-0141** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0142** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0143** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0144** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0145** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0146** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0147** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0148** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0149** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0150** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0151** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0152** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0153** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0154** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0155** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0156** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0157** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0158** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0159** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0160** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 09 : Entrée isolée contre rafale d'entrées du même leader.**
+
+- [ ] **HCV-0161** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0162** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0163** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0164** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0165** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0166** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0167** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0168** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0169** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0170** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0171** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0172** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0173** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0174** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0175** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0176** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0177** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0178** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0179** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0180** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 10 : Entrée hors routine du leader contre entrée dans sa routine.**
+
+- [ ] **HCV-0181** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0182** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0183** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0184** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0185** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0186** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0187** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0188** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0189** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0190** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0191** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0192** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0193** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0194** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0195** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0196** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0197** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0198** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0199** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0200** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+#### Qualité du leader
+
+**Famille 11 : Classement par net historiquement copiable contre PnL brut du leader.**
+
+- [ ] **HCV-0201** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0202** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0203** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0204** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0205** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0206** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0207** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0208** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0209** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0210** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0211** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0212** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0213** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0214** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0215** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0216** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0217** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0218** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0219** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0220** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 12 : Régularité des tailles contre tailles très variables.**
+
+- [ ] **HCV-0221** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0222** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0223** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0224** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0225** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0226** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0227** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0228** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0229** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0230** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0231** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0232** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0233** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0234** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0235** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0236** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0237** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0238** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0239** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0240** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 13 : Régularité des horizons de détention contre horizons dispersés.**
+
+- [ ] **HCV-0241** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0242** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0243** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0244** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0245** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0246** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0247** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0248** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0249** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0250** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0251** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0252** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0253** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0254** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0255** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0256** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0257** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0258** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0259** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0260** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 14 : Score par marché contre score global du leader.**
+
+- [ ] **HCV-0261** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0262** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0263** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0264** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0265** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0266** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0267** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0268** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0269** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0270** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0271** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0272** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0273** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0274** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0275** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0276** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0277** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0278** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0279** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0280** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 15 : Score récent décroissant contre historique pondéré uniformément.**
+
+- [ ] **HCV-0281** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0282** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0283** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0284** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0285** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0286** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0287** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0288** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0289** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0290** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0291** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0292** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0293** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0294** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0295** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0296** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0297** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0298** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0299** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0300** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 16 : Historique minimal et rétraction vers la moyenne contre classement par moyenne brute.**
+
+- [ ] **HCV-0301** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0302** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0303** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0304** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0305** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0306** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0307** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0308** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0309** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0310** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0311** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0312** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0313** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0314** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0315** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0316** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0317** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0318** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0319** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0320** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 17 : Score stable après retrait du meilleur jour contre score non corrigé.**
+
+- [ ] **HCV-0321** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0322** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0323** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0324** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0325** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0326** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0327** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0328** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0329** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0330** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0331** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0332** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0333** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0334** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0335** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0336** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0337** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0338** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0339** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0340** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 18 : Rendement du leader net du facteur de marché contre rendement nominal.**
+
+- [ ] **HCV-0341** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0342** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0343** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0344** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0345** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0346** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0347** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0348** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0349** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0350** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0351** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0352** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0353** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0354** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0355** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0356** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0357** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0358** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0359** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0360** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 19 : Consensus de leaders indépendants contre consensus de leaders corrélés.**
+
+- [ ] **HCV-0361** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0362** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0363** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0364** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0365** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0366** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0367** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0368** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0369** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0370** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0371** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0372** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0373** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0374** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0375** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0376** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0377** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0378** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0379** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0380** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 20 : Nouveaux leaders évalués en observation contre anciens leaders déjà sélectionnés.**
+
+- [ ] **HCV-0381** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0382** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0383** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0384** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0385** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0386** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0387** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0388** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0389** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0390** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0391** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0392** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0393** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0394** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0395** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0396** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0397** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0398** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0399** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0400** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+#### Timing et prix
+
+**Famille 21 : Attente maximale depuis réception contre copie sans limite de fraîcheur.**
+
+- [ ] **HCV-0401** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0402** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0403** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0404** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0405** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0406** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0407** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0408** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0409** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0410** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0411** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0412** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0413** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0414** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0415** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0416** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0417** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0418** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0419** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0420** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 22 : Filtre de mouvement déjà réalisé contre un délai fixe seul.**
+
+- [ ] **HCV-0421** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0422** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0423** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0424** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0425** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0426** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0427** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0428** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0429** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0430** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0431** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0432** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0433** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0434** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0435** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0436** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0437** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0438** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0439** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0440** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 23 : Attendre une stabilisation mesurée du spread contre entrer dès réception.**
+
+- [ ] **HCV-0441** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0442** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0443** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0444** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0445** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0446** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0447** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0448** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0449** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0450** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0451** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0452** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0453** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0454** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0455** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0456** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0457** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0458** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0459** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0460** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 24 : Entrer après confirmation par débit acheteur ou vendeur contre signal leader seul.**
+
+- [ ] **HCV-0461** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0462** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0463** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0464** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0465** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0466** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0467** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0468** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0469** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0470** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0471** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0472** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0473** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0474** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0475** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0476** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0477** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0478** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0479** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0480** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 25 : Éviter un déséquilibre de carnet opposé contre l'ignorer.**
+
+- [ ] **HCV-0481** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0482** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0483** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0484** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0485** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0486** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0487** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0488** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0489** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0490** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0491** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0492** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0493** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0494** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0495** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0496** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0497** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0498** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0499** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0500** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 26 : Confirmation sur la même place contre confirmation d'une autre place horodatée à réception.**
+
+- [ ] **HCV-0501** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0502** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0503** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0504** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0505** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0506** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0507** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0508** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0509** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0510** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0511** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0512** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0513** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0514** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0515** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0516** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0517** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0518** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0519** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0520** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 27 : Fenêtre horaire apprises sur entraînement contre toutes les heures.**
+
+- [ ] **HCV-0521** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0522** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0523** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0524** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0525** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0526** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0527** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0528** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0529** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0530** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0531** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0532** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0533** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0534** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0535** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0536** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0537** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0538** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0539** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0540** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 28 : Éviter les secondes qui suivent une rupture du flux contre reprise immédiate.**
+
+- [ ] **HCV-0541** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0542** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0543** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0544** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0545** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0546** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0547** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0548** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0549** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0550** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0551** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0552** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0553** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0554** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0555** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0556** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0557** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0558** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0559** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0560** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 29 : Limite passive avec preuve de remplissage contre ordre simulé agressif.**
+
+- [ ] **HCV-0561** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0562** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0563** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0564** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0565** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0566** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0567** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0568** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0569** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0570** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0571** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0572** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0573** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0574** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0575** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0576** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0577** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0578** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0579** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0580** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 30 : Annulation simulée si la profondeur baisse contre maintien jusqu'à expiration.**
+
+- [ ] **HCV-0581** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0582** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0583** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0584** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0585** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0586** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0587** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0588** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0589** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0590** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0591** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0592** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0593** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0594** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0595** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0596** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0597** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0598** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0599** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0600** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+#### Sortie et portefeuille
+
+**Famille 31 : Sortie sur réduction du leader contre horizon fixe.**
+
+- [ ] **HCV-0601** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0602** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0603** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0604** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0605** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0606** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0607** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0608** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0609** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0610** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0611** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0612** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0613** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0614** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0615** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0616** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0617** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0618** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0619** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0620** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 32 : Sortie quand le signal leader se retourne contre conservation jusqu'à durée maximale.**
+
+- [ ] **HCV-0621** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0622** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0623** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0624** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0625** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0626** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0627** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0628** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0629** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0630** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0631** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0632** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0633** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0634** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0635** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0636** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0637** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0638** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0639** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0640** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 33 : Sortie déclenchée par perte de profondeur contre sortie indépendante du carnet.**
+
+- [ ] **HCV-0641** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0642** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0643** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0644** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0645** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0646** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0647** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0648** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0649** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0650** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0651** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0652** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0653** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0654** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0655** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0656** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0657** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0658** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0659** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0660** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 34 : Prise de bénéfice liée au coût d'aller-retour contre seuil fixe.**
+
+- [ ] **HCV-0661** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0662** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0663** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0664** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0665** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0666** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0667** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0668** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0669** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0670** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0671** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0672** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0673** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0674** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0675** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0676** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0677** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0678** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0679** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0680** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 35 : Sortie progressive contre sortie unique pour une même taille totale.**
+
+- [ ] **HCV-0681** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0682** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0683** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0684** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0685** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0686** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0687** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0688** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0689** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0690** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0691** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0692** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0693** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0694** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0695** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0696** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0697** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0698** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0699** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0700** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 36 : Abstention si une sortie réaliste manque contre entrée sans test de liquidité de sortie.**
+
+- [ ] **HCV-0701** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0702** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0703** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0704** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0705** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0706** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0707** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0708** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0709** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0710** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0711** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0712** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0713** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0714** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0715** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0716** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0717** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0718** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0719** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0720** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 37 : Priorité au gain net attendu par capital immobilisé contre ordre d'arrivée.**
+
+- [ ] **HCV-0721** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0722** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0723** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0724** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0725** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0726** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0727** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0728** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0729** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0730** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0731** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0732** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0733** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0734** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0735** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0736** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0737** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0738** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0739** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0740** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 38 : Plafond d'exposition aux marchés corrélés contre plafond par marché uniquement.**
+
+- [ ] **HCV-0741** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0742** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0743** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0744** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0745** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0746** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0747** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0748** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0749** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0750** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0751** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0752** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0753** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0754** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0755** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0756** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0757** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0758** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0759** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0760** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 39 : Réserver du capital pour un signal concurrent contre emploi immédiat du solde disponible.**
+
+- [ ] **HCV-0761** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0762** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0763** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0764** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0765** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0766** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0767** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0768** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0769** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0770** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0771** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0772** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0773** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0774** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0775** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0776** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0777** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0778** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0779** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0780** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 40 : Taille adaptée au carnet et au minimum de négociation contre taille fixe.**
+
+- [ ] **HCV-0781** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0782** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0783** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0784** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0785** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0786** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0787** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0788** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0789** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0790** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0791** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0792** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0793** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0794** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0795** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0796** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0797** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0798** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0799** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0800** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+#### Contexte et robustesse
+
+**Famille 41 : Filtre de coût net avec marge contre gain brut estimé seul.**
+
+- [ ] **HCV-0801** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0802** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0803** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0804** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0805** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0806** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0807** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0808** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0809** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0810** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0811** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0812** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0813** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0814** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0815** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0816** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0817** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0818** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0819** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0820** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 42 : Filtre de financement si une échéance est traversée contre coût moyen uniforme.**
+
+- [ ] **HCV-0821** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0822** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0823** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0824** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0825** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0826** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0827** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0828** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0829** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0830** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0831** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0832** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0833** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0834** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0835** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0836** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0837** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0838** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0839** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0840** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 43 : Abstention après forte accélération du prix contre suivi systématique du mouvement.**
+
+- [ ] **HCV-0841** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0842** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0843** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0844** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0845** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0846** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0847** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0848** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0849** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0850** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0851** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0852** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0853** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0854** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0855** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0856** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0857** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0858** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0859** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0860** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 44 : Alignement au mouvement du marché contre signal autonome du leader.**
+
+- [ ] **HCV-0861** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0862** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0863** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0864** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0865** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0866** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0867** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0868** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0869** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0870** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0871** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0872** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0873** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0874** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0875** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0876** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0877** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0878** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0879** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0880** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 45 : Signal en écart au marché contre signal fondé sur variation brute.**
+
+- [ ] **HCV-0881** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0882** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0883** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0884** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0885** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0886** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0887** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0888** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0889** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0890** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0891** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0892** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0893** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0894** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0895** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0896** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0897** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0898** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0899** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0900** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 46 : Seuil de liquidité mesuré à la taille envisagée contre seuil fondé sur le spread seul.**
+
+- [ ] **HCV-0901** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0902** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0903** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0904** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0905** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0906** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0907** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0908** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0909** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0910** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0911** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0912** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0913** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0914** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0915** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0916** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0917** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0918** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0919** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0920** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 47 : Abstention quand frais ou horodatage sont incertains contre barème moyen imputé.**
+
+- [ ] **HCV-0921** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0922** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0923** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0924** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0925** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0926** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0927** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0928** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0929** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0930** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0931** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0932** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0933** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0934** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0935** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0936** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0937** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0938** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0939** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0940** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 48 : Filtre de confiance sur l'information disponible en direct contre filtre fondé sur des données reconstruites.**
+
+- [ ] **HCV-0941** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0942** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0943** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0944** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0945** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0946** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0947** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0948** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0949** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0950** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0951** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0952** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0953** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0954** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0955** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0956** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0957** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0958** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0959** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0960** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 49 : Règle simple stable contre variante à interactions proposée par Ollama.**
+
+- [ ] **HCV-0961** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0962** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0963** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0964** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0965** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0966** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0967** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0968** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0969** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0970** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0971** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0972** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0973** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0974** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0975** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0976** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0977** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0978** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0979** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0980** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+**Famille 50 : Rotation de familles quand les signaux stagnent contre poursuite du réglage local.**
+
+- [ ] **HCV-0981** (G/B) : tous les jours complets, avec pondération calendaire ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0982** (G/Z) : tous les jours complets, avec pondération calendaire ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0983** (G/T) : tous les jours complets, avec pondération calendaire ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0984** (G/S) : tous les jours complets, avec pondération calendaire ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0985** (C/B) : marché calme, volatilité passée sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0986** (C/Z) : marché calme, volatilité passée sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0987** (C/T) : marché calme, volatilité passée sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0988** (C/S) : marché calme, volatilité passée sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0989** (V/B) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0990** (V/Z) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0991** (V/T) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0992** (V/S) : marché agité, volatilité passée au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0993** (L/B) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0994** (L/Z) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0995** (L/T) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-0996** (L/S) : liquidité haute, profondeur accessible au-dessus de la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+- [ ] **HCV-0997** (M/B) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre copie actuelle : écart de PnL net/jour calendaire, même capital et coûts.
+- [ ] **HCV-0998** (M/Z) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre abstention : net supérieur à zéro et emprunt de risque déclaré.
+- [ ] **HCV-0999** (M/T) : liquidité basse, profondeur accessible sous la médiane TRAIN ; contre placebo apparié en marché, sens, horaire et fréquence : surplus net à exposition comparable.
+- [ ] **HCV-1000** (M/S) : liquidité basse, profondeur accessible sous la médiane TRAIN ; sous délais et coûts majorés fixés sur TRAIN : avantage net qui tient face à la copie actuelle.
+
+
+
+**Implémentation en cours, priorité réparation des trous (17 décembre).** Diagnostic GitHub `50092708511` réussi : 1 fragment de 5,6 Mo vérifié, 23 216 lignes relues, 975 secondes observées tous marchés confondus, 97 secondes dans les trous intérieurs au seuil ; pas une journée entière. Contrôle séparé par horloge d'échange : ATOM, BTC, ETH et SOL ont une cible à 05 h UTC, 101 / 97 / 97 / 98 secondes non observées dans les fenêtres détectées. Pilote ciblé ATOM `50093941570` sur `bd078c2`, dépôt privé : télécharger au plus une heure, quantifier le recouvrement, ne conserver que comme complément historique, vérifier par relecture avant publication. 16 tests du pilote passés ; l'ingestion de la réparation par le labo reste à vérifier. En parallèle, 78 tests locaux du rapport Ollama passent (un écart doit être prouvé par les reçus, même hypothèse reponctuée refusée) ; 6 tests du suivi français et de son ETA passent ; 3 tests du lecteur valident les 1 000 hypothèses. Le lecteur du catalogue et le suivi clair sont des composants préparés, pas encore intégrés à tous les lanceurs, et aucun rejeu principal n'a été relancé.
+
+
+**Réparation ATOM, premier essai `50093941570` :** fichier tiers récupéré mais refusé avant publication car des lignes portaient une heure d'échange hors de la partition horaire. Aucun complément publié. Correctif `1d8dfed` : exclure du calcul les lignes hors heure, vérifier que l'unité d'horodatage est cohérente et refuser un fichier majoritairement hors cible (garde 90 %). La version d'entrée est aussi liée à l'identifiant des lots ; un lot n'est sauté que sur un reçu privé déjà relu. 19 tests du pilote passent ; validation de la réparation sur GitHub en cours.
+
+
+**Première réparation historique partielle vérifiée :** exécution GitHub `50094433754`, release privée `rattrapage-atom-2026-12-13-05-50094433754`. ATOM 13 décembre 05:02:00–05:03:40 UTC : 74 secondes nouvellement observées sur 101, 27 restent non observées. Parquet 107 960 octets, SHA-256 `ac0d283cd64e9cc62c89d9cc9427c69e5785e2634eecc771fcde4215c1026970`, relu octet pour octet avant publication. 40 lignes hors heure exclues du calcul. Pas de continuité certifiée, pas d'heure de réception d'Alina reconstruite, pas encore de lecture par le labo. Étendre ensuite le même contrôle à BTC, ETH et SOL pour le créneau déjà cartographié.
+
+
+**Preuves parallèles, sans relancer le labo principal.** Relecture à froid d'ATOM depuis la Release privée, SHA concordant, avec `LecteurTelechargements.lignes_carnets` et sans accès réseau de secours : 2 002 carnets reconstruits sur l'heure, 113 dans le trou, 74 secondes uniques sur 101. Provenance `REAL_OBSERVED_EXTERNAL`, pas une réception locale Alina ni une continuité complète. Boucle Ollama simulée en deux tours : 6 tests PASS (preuve liée, proposition nouvelle, témoin incomplet refusé) ; ajout des paramètres effectivement joués dans la consigne et 9 tests ciblés PASS. SIG-04 : précontrôle isolé ajouté, 5 tests PASS ; t075 contrôlée (27 098 ADD, 0 OPEN, jour partiel), donc verdict refusé avec `pnl_calcule=false`. Avant de comparer les gestes, construire un challenger hors du filtre ADD de phase 1 et de la barrière du moteur gelé ; ne pas modifier le témoin. Lot GitHub BTC-ETH-SOL prêt : la création de variable Actions a répondu HTTP 500 ; le garde-fou de coût reste obligatoire mais l'attestation du propriétaire sera limitée à l'exécution manuelle, sans variable permanente.
+
+
+**Lot BTC/ETH/SOL, essai `50095573037` :** 292 secondes-marchés retrouvées et mesurées (BTC 97/97, ETH 97/97, SOL 98/98 sur les fenêtres ciblées), mais publication interrompue par HTTP 500 avant envoi et relecture : ne pas compter comme sauvegardé. Correctif `7e57702`, 23 tests ciblés : identité de publication liée au contenu et aux fragments réellement utilisés, reprise du même brouillon sans écraser une pièce, relecture intégrale avant publication, sauvegarde temporaire privée d'un jour en cas de panne. Le lot ATOM déjà publié reste intact.
+
+
+**Réparation multipliée : lot BTC/ETH/SOL `50095966688`.** Release privée publiée `rattrapage-2026-12-13-05-c2cca104bbdd10dd8e98d945`, fichier et reçu de chaque marché retransférés et comparés octet pour octet après deux erreurs GitHub transitoires. Fenêtres intérieures ciblées : BTC 97/97, ETH 97/97, SOL 98/98. Ce sont 292 secondes-marchés retrouvées, pas une journée continue ou une réception Alina. Date UTC 13 décembre 2026 à 05 h. Prochaine action prioritaire : relire ce lot à froid avec le lecteur normal du labo, ensuite généraliser la sélection bornée par jour/heure/marché et la reprise par reçu. En parallèle, la fenêtre technique t075 du 29 novembre 04:15–04:30 contient BTC 2 OPEN + 58 ADD et ETH 2 OPEN + 54 ADD : carnets reconstruits (BTC 478, ETH 426), sans téléchargement ; le moteur gelé rejette toujours OPEN, donc voie expérimentale requise avant tout PnL.
+
+
+**Relecture labo à froid confirmée des trois compléments privés :** BTC 97/97 secondes (180 carnets), ETH 97/97 (180), SOL 98/98 (181), sans repli réseau. SHA des reçus et des Parquets contrôlés. Les 27 secondes ATOM restent isolées dans 12 intervalles exacts, sans source gratuite équivalente confirmée. Prochaine action : généraliser la réparation à une date/heure et un groupe de marchés explicites, par lots reprenables ; mesurer le débit sur un lot plus large plutôt qu'extrapoler le petit pilote. Compte rendu communiqué pendant l'appel.
+
+
+**Rattrapage GitHub, extension bornée (`b85639d`).** 29 tests passent. Date UTC, heures et marchés explicites, jusqu’à six couples marché-heure par exécution, publication séparée puis relue. Essai `50097533510` déclenché sur 8 marchés demandés et trois heures du 13 décembre ; aucun gain déclaré avant relecture. Prochain verrou : reprise sans retéléchargement via reçus privés vérifiés et mesure réelle du débit.
+
+**SIG-04, challenger isolé.** Huit tests passent. Fenêtre technique BTC/ETH du 29 novembre 04:15–04:30 UTC, même filtre pour les deux bras, sans réseau : 2 OPEN admissibles sur 5 et 52 ADD sur 114. Aucun PnL calculé, témoin gelé intact. Étape suivante : protocole économique sur les mêmes jours complets et 100 $ simulés.
+
+
+**Six trous reparés et relus a froid (50097533510, 13 dec. 05 h UTC).** BNB 101/101, LTC 101/101, SUI 100/100, DOGE 99/99, XRP 99/99, AVAX 98/98 : 598 secondes-marches et 1 106 carnets dans les fenetres. Release privee rattrapage-2026-12-13-027db01e4d3281be09288e51 publiee ; 13 assets retéléchargés et SHA conformes, lecteur labo normal hors ligne, pas de repli. Duree GitHub 85 s, pas une preuve de couverture de la journee. Un couple hors lot et HYPE sans observation dans le fragment. Prochaine action : brancher la reprise par recus relus sur la meme version avant extension.
+
+
+**Reprise prouvee sur GitHub puis relecture du labo (50100666991, bd38244).** 31 tests du pilote passent ; un recu incomplet, une autre version, un brouillon ou une empreinte modifiee ne suffit pas a sauter un trou. La reprise a reconnu et saute les six cibles deja publiees et relues, sans retélécharger leurs complements ; seul LINK a ete traite. Release privee rattrapage-2026-12-13-2927ac8ba07d57583b27066f : 3 actifs retelecharges, SHA conformes, lecteur labo a froid sans repli. LINK : 98/98 secondes recuperees, 181 carnets dans le trou, aucun reste cible. GitHub : 66 s. Bilan cumule sur les cibles testees : 1062/1089 secondes-marche ; 27 ATOM restantes. HYPE reste non evalue (aucune observation dans le fragment, pas zero trou). Pas de preuve pour une journee entiere. Prochaine action : etendre le ciblage a d autres dates et traiter les 27 secondes ATOM sans fabriquer de donnees. Resultat traite dans l appel.
+
+
+**Extension a une autre date et ATOM (50101625129).** Index GitHub verifies : fragments micro_l2 sur 30 dates recentes listees, sans preuve de journee complete. Deux archives des 11/12 decembre relues avec SHA : aucune des 27 secondes residuelles ATOM du 13 a 05 h ; candidats observes le 12 a 08 h (123 a 127 secondes manquantes selon le marche). Lot prive de six cibles lance sur ce creneau, resume bd38244. 0xArchive publie un catalogue ATOM L2/L4 et une offre gratuite de 30 jours : https://0xarchive.io/markets/atom et https://0xarchive.io/pricing ; acces authentifie, aucune preuve sur les 27 secondes, aucune donnee substituee. Ne pas traiter les agrégats minute comme remplacement.
+
+
+**12 dec. 08 h UTC, lot 50101625129 relu a froid.** Release privee rattrapage-2026-12-12-26a54913634557487e4bf6ce ; 13 actifs verification SHA, 6 carnets lus par le lecteur normal sans repli. Recuperation partielle : ATOM 1/127, BNB 3/127, DOGE 3/125, XRP 3/125, BTC 3/123, ETH 3/123. Total 16/750 secondes-marche et 734 restantes, 2 cibles hors lot (SOL, LINK) ; aucun creneau declare complet. Duree Github 89 s. Les 27 secondes ATOM manquantes du 13 restent distinctes. Priorite : source independante, pas refaire la meme source a l identique. Resultat traite dans l appel.
+
+
+**ATOM : 27 secondes retrouvees chez 0xArchive.** Acces authentifie existant, requete de lecture historique bornee : 207 carnets source dont 55 valides dans les 27 secondes cibles du 13 decembre a 05 h UTC. SHA source 7d5f8a4813d106dd746174fa3c31ca9809b146a248776b03c60738ffa843bbae. Aucun secret en sortie ; aucun envoi des donnees tierces. Le complement reste a admettre et relire par le labo sous sa vraie provenance, sans imiter une reception Alina ou CryptoHFTData.
+
+
+**ATOM, 101/101 secondes historiques du trou cible (13 decembre, 05 UTC).** 74 CryptoHFTData deja relues, 27/27 relues via adaptateur 0xArchive et index natif des carnets du labo (55 carnets), depuis copie locale hors Git restauree et empreinte source verifiee. 4 tests cibles passent. Provenance source preservee ; aucune heure de reception Alina ajoutee, chemin causal refuse explicitement, couverture integrale de la journee non prouvee. Aucun push ou relancement ; complement 0xArchive garde local, pas de redistribution brute. Le lot du 12 reste incomplet.
+
+
+**12 decembre 08 UTC, huit trous historiques integres au controle de l index natif : 996/996.** Complement interne 0xArchive, relecture locale avec SHA par marche : ATOM 126, BNB 124, DOGE 122, XRP 122, BTC 120, ETH 120, LINK 123, SOL 123, soit 980 nouvelles secondes-marches et 1 952 carnets indexes ; ajoute aux 16 secondes deja relues, zero seconde restante dans ces huit fenetres. LINK et SOL recalcules depuis le fragment original SHA verifie, au lieu de supposer leurs bornes. Aucun transfert 0xArchive, aucun redemarrage, aucune heure de reception fictive, aucune validation causale, pas une preuve de couverture de la journee. Prochaine action : inventorier les autres dates et separer trous reparables de vraies heures sans observation.
+
+
+**Passerelle reutilisable GitHub vers 0xArchive local.** tools/rattrapage_0xarchive_dot.py lit le BILAN du pilote ou un plan borne, prend les intervalles non observes, conserve les copies internes et relit leur SHA et l index natif avant de les sauter. Cle locale facultative si hors ligne ; aucune publication ni modification du lanceur historique. 8 tests cibles passent ; execution reelle hors ligne sur le BILAN du 12 : six reprises DEJA_RELU, 734 secondes, zero manquante, aucun acces reseau. La source 0xArchive n est pas declenchee automatiquement par GitHub et ne fournit pas de preuve causale.
+
+
+**13 decembre 00 UTC, huit trous supplementaires : 565/565 secondes historiques.** Cibles deduites du fragment date du 12 dont les horodatages debordent sur le 13, SHA du tar verifie. Rattrapage 0xArchive reutilisable lance sur plan derive, huit preuves VERIFIE_HISTORIQUE, zero seconde residuelle dans ces fenetres sur ATOM, BNB, BTC, DOGE, ETH, LINK, SOL et XRP. Aucun transfert des donnees tierces, ni preuve causale.
+
+**Inventaire automatique GitHub, premier essai 50107177531 (a8b7f15).** 33 tests pilote passent, archive du 12 relue localement : 3 fragments, 127154 lignes, 24 marches. Le pilote GitHub a termine le scan mais a bute sur la resolution d une release encore en brouillon. Correctif en validation par identifiant de release. Le cron reste verrouille ; aucune cle 0xArchive n est sur GitHub. Les 300 Go complets ne sont pas encore inventories.
+
+
+**Cron inventaire L2 active, 3d16122, essai GitHub 50107478813.** Premier recu prive publie puis confirme : piece du 13, 5 632 000 octets, 23 216 lignes, 24 marches. 2 executions par jour, plafond 64 Mio/8 minutes par piece, reprise par SHA publie. Regle sans moyen de paiement indiquee par Florent, verrou de depot confirme ; aucune modification billing. Source couverte : pieces coffre-local micro_l2 inscrites a l index courant, non les 300 Go complets ou toutes familles. Premier declenchement horaire encore a verifier. 0xArchive reste local, non appele par GitHub et sans copie brute externe.
+
+
+**Inventaire massif GitHub v2, 50108299578, cd2cd69.** 35 tests passent ; 8 jobs disjoints par SHA, au plus 5 morceaux par job et 64 Mio par morceau, essais sans moyen de paiement conforme a l attestation existante. Le scan signale maintenant une seconde sans observation, publie bornes et nombre d observations par marche, jamais un jour entier complet. Index courant : environ 87,8 Go (30 familles), dont 1,60 Go micro-L2 en 34 morceaux ; 24 morceaux eligibles au plafond de ce passage, 10 trop gros. Premier lot en cours. Les bornes non vues, les seaux entierement absents et les autres familles ne sont pas couverts par ce pilote. Prochain raccord : consolider les observations entre morceaux et automatiser les reparations relues pour les sources autorisees. La cle et les donnees 0xArchive restent locales.
+
+
+**Perimetre de rattrapage : toutes les entrees requises par le labo.** Declarer explicitement l univers et la periode attendus par famille : carnets L2/BBO, ticks et fills, bougies par marche/UT, taux et prix de financement/reglement et tout intrant exige par les essais. Distinguer une seconde sans observation, un tick manquant selon sequence/identifiant demonstrable, une heure entiere non observee et une bougie non fermee. Pas de trou declare comble sans relecture et provenance ; pas de reconstruction a partir de ticks incomplets. Pipeline courant limite au micro-L2, bougies et autres familles non declarees en production.
+
+**Correctif Zstandard GitHub b054350.** 36 tests passent et une piece Zstandard du 8 decembre a ete relue sur donnees reelles : deux fragments, 61 261 lignes, 24 marches. Le lot 50108920535 a permis d identifier un deuxieme obstacle, la taille du recu a la seconde. Remplacement du plafond bloquant par des intervalles complets groupes et compresses, l apercu pouvant etre tronque sans perdre les intervalles sources.
+
+
+**Lot massif Github micro-L2 v3 valide : 50109245776.** 8 jobs reussis ; 24 pieces uniques, 721 070 080 octets, 3 125 700 lignes ; 24 recus gzip publies et relus. Intervalles par morceau non dedupliques entre archives et jamais declares reparations. Dix morceaux depassent le plafond de ce parcours ; autres familles, bords et heures entierement absentes hors preuve.
+
+**Ticks et bougies : preuves distinctes.** Comparateur Binance USD-M aggTrade par identifiant de marche, contenu, horodatage et conflits (pas de numerotation fictive), 3 tests ; vrai lot BTCUSDT, SHA du fragment local conforme, 100/100 identifiants et champs economiques concordants avec 100 aggTrades publics Binance. 88 763 identifiants locaux echantillonnes sans candidat borne sur ce fragment ; pas de reparation declaree, aucun export tiers. Controle Hyperliquid BTC: 3 fragments verifies, 26 627 enveloppes, compteurs de trous croissants ; pas de sequence exchange cote BBO/L2. Bougies: 5 tests et 20/20 barres officielles closes relues sur BTC/ETH (17 dec. 16:51-17:01 UTC), 3 versions WS divergentes sans trou local confirme. Prochaine action: faire passer chaque famille par sa preuve de couverture et la relire avant admission.
+
+### 2026-12-17 · Rattrapage L2 : couverture croisée et preuve réelle
+- Nouveau contrôle isolé : recoupe le catalogue et les reçus SHA-256, fusionne les observations par marché, repère les bords, les secondes isolées et les heures sans observation. Reçu absent, version contradictoire ou budget insuffisant : couverture non certifiée.
+- Entrée GitHub en lecture seule : 48 tests du pilote passent ; épreuve réelle du 2 décembre à 00 h UTC, BTC et ATOM, un reçu et le catalogue relus par empreinte. Pour chacun : 96 secondes observées, 3 504 non observées dans cet inventaire. Ce résultat n'est ni une preuve de perte de ticks ni une réparation.
+- Inventaire des gros morceaux : GitHub 50110762447, huit jobs réussis. Restent ouverts : exécution planifiée de la couverture, téléchargement ciblé des compléments, relecture labo, contrôle au tick strict et autres familles. Aucun changement de code Claude/Codex ni publication de ce lot.
+- Audit ciblé indépendant du dossier Codex : 25 tests de reprise de l'arriéré passent. Ils ne valident pas la feuille de route entière et le dernier commit de ce dossier est antérieur à la session du 17 décembre.\r\n
+### 2026-12-17 · De la couverture L2 au rattrapage relu
+- Couverture GitHub vers plan borne : refuse les recus incomplets, cible aussi la seconde isolee et l'heure silencieuse, ne saute que les reparations integralement relues de la meme version. 54 tests.
+- Mode local optionnel sans ecrasement ni publication. Essai CryptoHFTData du 02/12 a 00 h UTC, empreintes revues et relecture a froid par le lecteur normal du labo : BTC 3 504/3 504 secondes cible, 6 638 carnets ; ATOM 2 380/3 504, 3 660 carnets, reste 1 124. Aucun horodatage de reception Alina restitue, aucune preuve au tick.
+- Restent ouverts : source gratuite equivalente pour ATOM, deploiement automatique prudent, validation historique par jour/lieu/famille et validation causale distincte. Lot non pousse, aucun complement tiers envoye.\r\n
+### 2026-12-17 · ATOM 02/12 00 UTC : complement historique complet
+- 1 124 secondes encore absentes recuperees par REST 0xArchive en 30 requetes bornees, empreintes et relecture index natif pour chaque lot : aucun manque sur les secondes ciblees. Avec le premier complement : 3 504/3 504. Ni heure de reception Alina ni continuite au tick prouvees.
+- Donnees REST brutes et cle hors GitHub : conserver la provenance et verifier les droits avant toute redistribution. Seulement le code de couverture L2 publie dans le depot prive, revision 3372d4a. Essai heberge 50138102539 declenche en lecture seule ; resultat a confirmer. Pas de preuve de couverture de la journee ni de fermeture globale.\r\n
+### 2026-12-17 · Depot prive : restauration ATOM verifiee
+- Licence 0xArchive, section 2 : copie et stockage internes autorises. Depot de donnees prive et proprietaire seul, sans invitation ni fork. Pas de redistribution ni cle dans GitHub.
+- Complement de 1 124 secondes archive et relu apres publication depuis GitHub, SHA-256 6d82114b561e6bba85f634f3955cf29e15a85480675e9f954e0d3a4fd783573c. Usage historique seulement.
+- Workflow de couverture 50138102539 reussi en lecture seule. La couverture globale doit etre prouvee separement pour les secondes, ticks natifs, bougies par intervalle, BBO et profondeur reelle L2/L4 quand disponible. Les trous restants ne sont pas remplaces par des donnees fabriquees.\r\n
+### 2026-12-17 · Perimetre historique confirme par Florent
+- Objectif de rattrapage : du 01/10/2026 au 17/12/2026 inclus, jours de marche UTC. Le 17 est en cours : verifier jusqu'a la derniere observation disponible et laisser la fin ouverte. Ne pas s'arreter au 01/12 ni prendre novembre comme debut.
+- Coffre-fort GitHub prive, zero euro : inventaire par date, lieu, marche, niveau de profondeur et famille. Traiter separement ticks natifs, bougies par intervalle, BBO, L2 et profondeur native maximale (L4 si disponible), plus fills des wallets publics necessaires au labo. Pour chaque lot, conserver provenance, empreinte, relecture a froid et trous restants. Une presence au catalogue n'est pas une preuve.
+- API 0xArchive gratuite : fenetre glissante de 30 jours. Pour les dates plus anciennes, rechercher fichiers deja acquis ou sources gratuites equivalentes. Ne pas acheter d'acces et ne pas inventer d'observation ou de chronologie.\r\n
+- Premiere preuve sur la borne du 1er octobre, 00 h UTC : CryptoHFTData a fourni un fichier BTC et un fichier ATOM d'empreintes differentes, 671 secondes relues chacun par le lecteur natif a froid. Ce sont des complements historiques partiels, non publies, pas une preuve de l'heure entiere. Controle GH 50138930928 : 7 novembre, 16 fenetres, en attente de son resultat.\r\n
+### 2026-12-17 · Bougies horaires officielles sur toute la periode
+- Hyperliquid candleSnapshot : BTC, ETH, SOL et ATOM, 1 867 bougies fermees par marche entre le 01/10 00 h et le 17/12 19 h UTC exclue, zero trou, 7 468 bougies totales. Release privee bougies-hyperliquid-1h-20261001-20261217-19z, cinq fichiers relus par SHA-256 avant publication.
+- Univers natif perp : 235 identifiants dont 57 retires. Collecte publique bornee lancee sur chacun sans ecraser les sources ; une heure hors periode de cotation n'est pas presumee une bougie manquante. Comptes finaux, autres intervalles, spot, autres lieux, ticks et profondeur restent ouverts.\r\n
+### 2026-12-17 · RATTRAPAGE.cmd : entree historique privee
+- Mode --coffre-github et plan sans reseau --plan-coffre-github ajoutes au lanceur existant, ancienne voie et code Claude conserves. Sauvegarde du CMD initial. Les 12 tests de la voie existante passent.
+- Premier vrai lot du 07/11 lance par le CMD : BTC ETH SOL ATOM a 00/06 UTC, huit fenetres examinees, six cibles traitees dans la limite. Bilan local; envoi existant detecte et non double. Relecture native et publication du lot a confirmer. Pas de preuve pour les 78 jours ni pour les autres familles.\r\n
+- Rectification Florent : RATTRAPAGE.cmd est responsable du telechargement, de la relecture et de la publication privee; le labo est uniquement lecteur, pas emetteur de ce lot. Mode --reprise-coffre-github ajoute. Test reel : 2 680 secondes L2 relues par lecteur natif a froid; l'envoi est reporte parce que le verrou de l'archivage anterieur est actif. Trois essais d'envoi simules verifies : relecture avant/apres, idempotence, contenu corrompu refuse. Aucune publication distante de ce lot n'est encore prouvee. Aucun fichier d'origine efface, pas de relance du labo.\r\n
+### 2026-12-17 · Campagne d'un mois, tous les marches natifs
+- Florent a demande un premier mois de rattrapage complet : 18/11 au 17/12 (dernier jour partiel), sans retirer l'objectif global qui remonte au 01/10.
+- RATTRAPAGE.cmd --initialiser-coffre-github lit la liste officielle des 235 perp natifs dont 57 retires. File durable : 7 050 couples marche-jour par famille, 56 400 cases sur huit familles. Cases a verifier et non donnees acquises; les periodes hors cotation et les marches spot/externes restent distincts.
+- RATTRAPAGE.cmd --lot-campagne-coffre-github selectionne le premier lot L2 dans la file et le traite sans limiter d'avance a BTC/ETH/SOL/ATOM. Verification obligatoire avant de clore une case. Quatre controles de file passent. Les autres familles n'ont pas encore leur boucle d'execution dans ce mode.\r\n\r\n- Cloture 50138930928 : verification GitHub des recus L2 le 07/11, quatre marches et quatre heures, reussie en lecture seule. Pas de publication ni de reparation dans ce workflow. Lot independant du CMD : six autres marches le 18/11 a 00 h UTC, prises dans la file du mois.\r\n
+- Le premier passage de la file (18/11 00 UTC, 0G, 2Z, AAVE, ACE, ADA, AERO) a relu 1 466 secondes L2. Publication en attente de l'envoi precedent; aucune case journee declaree complete.\r\n
+### 2026-12-17 · Nouvelles voies du CMD et vague L2
+- RATTRAPAGE.cmd --bougies-coffre-github relit les fichiers 1h et leurs empreintes, nourrit la campagne, et archive en prive seulement quand le verrou le permet, sans valider les autres intervalles. Collecte officielle terminee : 235 marches examines, 176 fenetres completes, 3 partielles, 56 historiques vides; 333 554 bougies. Relecture integrale par le CMD et sauvegarde globale a confirmer.
+- --ticks-coffre-github : 49 identifiants natifs BTC du 29/11 04:15 UTC relus par empreinte et perimetre. Ruban independant absent : aucune reparation reelle ni continuite prouvee.
+- --profondeur-coffre-github : instantane historique L4 BTC Hyperliquid, 40 ordres verifices, pas de continuite ni profondeur integrale. L3 Lighter a refuse l'instantane ancien et tronque ; ne pas le substituer aux donnees demandees.
+- --vague-coffre-github : 4 lots L2 bornes par vague, journal separant tentative et preuve de couverture. Vague lancee sur le PC, premier lot connu relu : 1 466 secondes, pas de nouveau paquet GitHub encore confirme.\r\n
+### 2026-12-17 · Validation depuis le PC
+- 333 554 bougies 1h relues par SHA et bornes pour 235 marches. Sur le mois prioritaire : 5 191 couples marche-jour avec 24 bougies, 179 partiels, 1 680 non evalues (dont marches retires). Les 56 marches sans retour sont tous retires dans l'univers officiel actuel; ne pas en deduire leur periode de cotation historique.
+- Quatre lots du 18/11 a 00 h : 21 complements L2 distincts, 5 274 secondes relues, 69 463 encore non observees dans les cibles correspondantes. Publication distante non confirmee.
+- Lighter L3 au creneau BTC 13/12 05:02 UTC : routes historiques 1s et tick sans observation sur le creneau teste. Ne pas substituer l'instantane tronque de 04:58:04. Source alternative ou autre creneau requis; pas de preuve de couverture locale ou distante pour ce trou.\r\n
+### 2026-12-17 · Secours par secondes exactes
+- RATTRAPAGE.cmd --secours-coffre-github verifie le complement deja acquis puis demande seulement les secondes residuelles a 0xArchive par fenetres bornees. ATOM 18/11 00 UTC : 3 307/3 307 secondes residuelles recuperees et relues via index natif, 30 requetes gratuites. Complement sur PC, non publie; ni preuve au tick ni reception Alina.
+- Bougies de bord HMSTR (1 h) et PNUT (8 h) : source alternative 0xArchive ne renvoie aucune bougie sur ces heures, PNUT indique retire dans le meta actuel. Ne conclure ni perte ni couverture sans periode de cotation historique prouvee. Pour Lighter, archive gratuite CryptoHFTData ne remplace pas un carnet L3 ordre par ordre.\r\n
+### 2026-12-17 · Premier vrai rattrapage de ticks Hyperliquid
+- RATTRAPAGE.cmd --ticks-coffre-github compare le ruban WS local et le Parquet CryptoHFTData du meme marche/heure, avec identifiant natif et correspondance exacte des valeurs. BTC 12/12 08 h UTC : 7 824 identifiants locaux communs, 4 absents du ruban examine recuperes et relus, 7 828 identifiants de la reference retrouves apres complement; aucun conflit.
+- Archive source SHA-256 a488e77bbef1b4447e19e956f4560d5281450fa1a93136ed914d4c7a56e8a1d5. Complement isole, sans modification du ruban d'origine. Quinze minutes de marge de reception au test; la complétude absolue de la source et les heures de reception originales ne sont pas prouvees. Publication distante non effectuee: verrou d'envoi anterieur actif. Travail a etendre par marche et heure.\r\n
+### 2026-12-17 · Verification des familles oubliees par le nouveau CMD
+- La file initiale (bougies, ticks, secondes, BBO, L2/L3/L4, fills) ne distingue pas taux de funding, funding regle par wallet, prix mark/oracle, interet ouvert, liquidations, ordres et positions des leaders, ni frais et regles du marche dates. Le code executif refuse une couverture funding insuffisante et utilise les frais canoniques; traiter ces donnees avant de certifier un PnL.
+- Le manifeste de la tranche 145 distingue SQD, CryptoHFTData carnet et trades; il ne constitue pas un recu de funding complet. L'ancien index de base recense des paquets funding_history sur 22 dates et 30 paquets asset_ctx; cette presence n'est ni couverture globale ni verification d'une execution.
+- La preuve de l'heure de reception est une dimension independante, pas remplaçable par l'heure de l'echange. Chaque famille doit indiquer lieu, marche ou wallet selon l'identite native, version, couverture et admissibilite. Ne pas traiter des lignes historiques secourues comme observables a la decision.\r\n
+### 2026-12-17 · Funding branche au RATTRAPAGE.cmd
+- --funding-coffre-github interroge separément fundingHistory (taux) et userFunding (paiements) en lecture seule. Pagination bornée, champs invalides et doublons contradictoires refuses, relecture locale par SHA.
+- BTC, ETH, SOL et ATOM : 715 heures de taux par marche (2 860 au total), zero heure manquante du 18/11 au 17/12 19 h UTC exclue. Wallet suivi : 384 paiements le 12/12, resultats identiques entre requete journee et deux demi-journees. Pas de calcul de PnL ni d'heure de reception deduite; non publie sur GitHub.
+- Reste : tous les autres marches, wallets et jours; prix mark/oracle et frais dates; admission et relecture depuis le coffre-fort prive.\r\n
+- Extension : --funding-mois-coffre-github lance sur le PC. Cibles : 235 marches natifs et les 120 wallets Copy-Vault actifs sur le mois prioritaire. Lots bornes par passage, journal repris par empreinte, quatre series du pilote reutilisees sans requete. Taux, paiements et sources vides restent distincts. Aucune couverture globale ni publication annoncee avant preuve.\r\n
+### 2026-12-17 · Univers de wallets publics a observer
+- RATTRAPAGE.cmd --leaders-coffre-github a relu 48 276 lignes du classement officiel Hyperliquid. Top 250 PnL declare sur 30 jours et top 250 cumule, filtres valeurs positives/invalides et vaults explicitement marques; union 442 candidats, 435 nouveaux, 555 wallets avec les 120 deja suivis. Pas de modification de la configuration active de copie.
+- La prochaine vague funding consomme l'univers d'observation et priorise les candidats classes sans retirer les wallets deja suivis ni reinitialiser les recus. Instantane observe le 17/12 : pas de preuve du PnL copiable, pas de test retroactif OOS ni de classement mondial exhaustif; seules les donnees publiques sont observables.\r\n
+### 2026-12-17 - Wallets: apprentissage et candidats au signal PAPER
+- 555 wallets relus dans les cohortes locales; 120 de reference, 435 nouveaux. Apprentissage historique exploratoire distinct des signaux; aucun signal retroactif avant le 18/12 UTC pour cet instantane, aucune substitution de l'heure du marche a la reception observee. Comparer reference, nouveaux, elargi et abstention sur les memes fenetres, avec 100 USD papier et couts complets. Quatre tests passent. Admission a froid depuis GitHub et simulation effective encore ouvertes; aucun changement au moteur actif.
+
+- Funding, controle du 17/12 vers 21 h 20 Paris : 44/235 marches sans trou (31 460 taux), 19 jours-wallet avec 3 263 paiements relus, 5 jours-wallet sans retour de la source. Reprise bornee lancee avec la liste elargie. Preuves locales uniquement, rien publie.
+
+- Funding, controle du 17/12 a 21 h 50 Paris : 84/235 marches sans trou (60 060 taux), 32 jours-wallet avec 3 986 paiements relus, 16 jours-wallet sans retour. Perimetre confirme : 555 wallets sur 30 jours. Preuves locales uniquement, rien publie.
+
+- 17/12, 22 h 13 Paris : 119/235 marches de funding sans trou (85 085 taux), 43 jours-wallet avec 4 131 paiements relus, 29 dont la source est vide. Arret temporaire HTTP 429; intervalle porte a 5 secondes, pause persistante d'au moins 30 minutes et respect de Retry-After si plus long. Deux tests prouvent la pause et la conservation du travail. Pas de publication ni de couverture globale. Les 4 678 secondes L2 du lot precedent sont relues localement uniquement; publication via CMD en attente du transfert initial.
+
+- 17/12, suite du chantier archive : correction du CMD bougies 1h qui appelait la publication avec un recu vide et aurait echoue apres liberation du verrou. L'envoi controle maintenant l'empreinte associee au recu. Deux tests de publication simulee et 37 regressions passent. Relecture hors ligne du vrai lot : 333 554 bougies, 235 marches verifies, ZIP 9 277 592 octets (SHA256 3c0f30d849ecc1acf38a035117b3a99711e96752c916de8b8d3c70ea15ed5ec8), deux relectures simulees et pas d'envoi reel. Nouvelle vague L2 : 4 827 secondes relues sur quatre lots partiels distincts, tous en attente du transfert initial. Ni validation GitHub ni couverture au tick.
+
+- 17/12, publication L2 : l'empreinte distante seule ne suffit plus. Le CMD relit avec le lecteur natif des copies GitHub dans un dossier vide, avant et apres publication, et exige les memes preuves locales. Essai hors ligne sur 10 fichiers reels du 7/11 : 2 680 secondes relues; transfert GitHub simule, aucune publication. 14 lots disposent de complements en attente du transfert initial.
+
+- 17/12, 22 h 50 Paris : reprise d'une vague funding apres expiration du delai 429 et controle du verrou. Point de reprise local conserve : 119/235 marches verifies, 85 085 taux, 43 jours-wallet avec 4 131 paiements relus et 29 sans donnees. La nouvelle vague est en cours; aucune publication confirmee.
+
+- 17/12, 23 h 20 Paris : reprise funding terminee sans erreur, 159/235 marches sans trou (113 685 taux), 59 jours-wallet avec 4 381 paiements relus, 37 sans retour. Vague suivante lancee sans chevauchement. Preuves locales uniquement.
+
+- 17/12, 23 h 50 Paris : vague terminee sans erreur, 199/235 marches de funding sans trou (142 285 taux), 67 jours-wallet avec 4 647 paiements relus, 53 sans retour. Nouvelle vague locale lancee sans chevauchement ni publication.
+
+- 18/12, 00 h 20 Paris : les 235/235 marches cibles ont chacun 715 taux horaires sans trou (168 025 taux), verifies localement. Paiements : 4 876 lignes relues sur 77 jours-wallet, 67 jours-wallet sans retour, sur 16 650 cibles. Vague paiements suivante lancee. Aucun fichier publie; couverture des paiements et relecture GitHub restent ouvertes.
+
+- 18/12, 00 h 50 Paris : 5 072 paiements relus sur 87 jours-wallet, 81 jours-wallet sans retour. Taux inchanges : 235/235 marches sans trou. Une nouvelle vague locale est lancee; pas de publication.
+
+- 18/12, 04 h 14 Paris : inventaire GitHub actif sur main (02:43 et 14:43 UTC), mais aucun run schedule visible. Les executions manuelles ne prouvent pas le declenchement ni un nouveau recu relu. Aucun relancement; controle borne a refaire.
+
+- 18/12, 06 h 11 Paris : dernier controle borne du passage planifie a 02:43 UTC. GitHub ne liste aucun run schedule pour rattrapage-inventaire.yml. Declenchement, saut du lot du 13 et nouveau recu relu restent non confirmes. Aucun lancement, aucun changement dans GitHub.
+
+- 18/12, 12 h 56 Paris : premier transfert termine partiellement (550/556 ticks, 15 paquets tiers). Les six erreurs portaient sur des fichiers temporaires disparus pendant la construction des paquets. Correctif existant verifie par six tests cibles. Le transfert suivant, demarre a 12 h 01, tient le verrou et a commence les ticks. Pas de second envoi ni de relecture labo des ticks confirmee; reprise tranche 145 non incluse.
+
+- 18/12, 12 h 59 Paris : derniere vague funding terminee sans erreur (5 306 paiements relus, 98 jours-wallet relus et 94 sans retour; 235 marches de taux deja verifies). Reprise locale des paiements lancee par le CMD sans relancer les taux complets. Aucune publication annoncee.
+
+- 18/12, 13 h Paris : 29 tests cibles Copy-Vault (cohortes et comparaison hors echantillon) passent; ni simulation reelle ni preuve de PnL. Funding : 5 650 paiements relus sur 114 jours-wallet, 102 jours-wallet sans retour, aucun fichier publie. ALINA SUR : mission du 17/12 toujours sans evenement de fin dans l'historique, aucun nouveau livrable confirme; aucun tour relance.
+
+- 18/12, 13 h Paris : precontrole local OPEN contre ADD lance en lecture seule sur les 12 tranches contigues du 28 novembre UTC. Les 12 jours contigus detectes d'apres les manifestes ne constituent pas une preuve d'integrite. Pas de replay ni de verdict PnL.
+
+- 18/12, 13 h Paris : garde-fou OPEN/ADD implemente dans le precontrole en lecture seule. Le carnet doit correspondre a son empreinte SHA-256 et au nombre de lignes du manifeste; preuve absente ou divergente refusee. 41 tests cibles passent, dont 4 cas qui echouaient avant correction. Le precontrole anterieur du 28/11 refuse faute de marche commun (1 866 signaux hors tranche exclus); aucun PnL ni certification du jour.
+
+- 18/12, 13 h Paris : garde-fou de provenance des tranches TELECHARGEMENTS dans le precontrole OPEN/ADD. Recu existant exige, empreinte SHA-256, schema et bornes exactes controles avant lecture des rubans. 44 tests cibles passent; 12 recus reels sur 12 conformes le 28/11. Ne certifie ni la couverture du jour ni le PnL.
+
+- 18/12, 13 h Paris : outil local de verification des tranches scellees implemente (3 tests). Tranche 145 : quatre fichiers relus, empreintes des trois contenus conformes au manifeste, empreinte du manifeste enregistree dans le recu. Pas de publication, ni restauration a froid, ni preuve de reprise de toute la session.
+
+- 18/12, 13 h Paris : precontrole renforce termine sur les 26, 27 et 29 novembre (36 tranches). Carnets verifies sur les trois jours; aucun marche commun OPEN/ADD. Ce corpus prepare ne suffit pas a comparer ces signaux. Piste suivante : reconstruire un corpus depuis les fills d'origine en conservant OPEN et ADD, sans changer la politique active ni calculer un PnL sur ces rubans.
+
+- 18/12, 13 h Paris : generateur de corpus exploratoire OPEN/ADD implemente, distinct du moteur et sans reseau, sans carnets ni PnL. 14 tests cibles passent. Essai local lance sur le 28/11 de 00 h a 02 h UTC; resultat attendu avant toute conclusion.
+
+- 18/12, 13 h 22 Paris : ruban du 28/11 00-02 UTC relu, empreinte et 31 106 lignes confirmees. 892 OPEN, 30 214 ADD, 119 marches communs. Carnets et rentabilite non prouves pour ce ruban; prochaine etape appariement causal aux carnets.
+
+- 18/12, 13 h Paris : appariement temporel local OPEN/ADD implemente, 17 tests cibles. Ruban 28/11 00-02 UTC et carnets verifies : 878/892 ouvertures et 30 213/30 214 renforcements avec carnet observe strictement avant le signal (30 s max), 116 marches communs, 10 couples marche-heure a verifier pour les 15 signaux restants. Ni execution ni PnL.
+
+- 18/12, 13 h 30 Paris : RATTRAPAGE.CMD a un mode carnets cibles. Les 10 archives ont ete relues du cache sans telechargement, puis reapparees par le reconstructeur natif. 15 references manquantes retablies : 892 OPEN et 30 214 ADD ont une reference temporelle, 119 marches communs, aucune cible restante sur le lot 28/11 00-02 UTC. Ne certifie ni le catalogue global, ni la possibilite d'execution, ni le PnL.
+
+- 18/12, 13 h Paris : 50 tests cibles Certificateur/envoi passent. Le lanceur Certificateur tente par defaut la publication du code; ne pas lancer sans --sans-publication. Son scellement appelle labo_envoi_github, qui utilise donnees_vers_releases comme l'envoi actuel. Envoi actif 12:01; phase ticks 12:18:56. Aucune preuve d'un debit plus rapide. Mesurer preparation, transfert et relecture separement sur le meme lot avant de basculer. Aucun transfert double ni code publie.
+
+- 18/12, 13 h Paris : benchmark hors ligne sur 132 148 484 octets reels (tranche t061). Emballage mono-lecture 0,3637 s contre 0,4708 s, puis 0,3202 s contre 0,4110 s en inversant l'ordre. Octets et SHA-256 identiques. Prototype seul, gain local 22-23 %, debit GitHub non mesure, envoi actif intact. Le flag sans-publication ne desactive pas les retraits eventuels du service; coffre et tiers autorises dans la configuration observee, ticks non. Pas de nouveau lancement.
+
+- 18/12, 13 h Paris : mode CMD d'emballage mono-lecture LOCAL implemente et valide sur la tranche 145 (711 157 760 octets TAR, quatre empreintes conformes et recu local). Aucun envoi lance. Controle de destination : le paquet Binance ticker sans-date p4 du transfert de midi est confirme dans la release du depot public, pas dans le coffre prive. Aucune conclusion sur les autres fichiers sans inventaire. Ne pas lancer un autre envoi tant que la destination et le chemin prive n'ont pas ete verifies; transfert existant non interrompu a ce stade.
+
+- 18/12, 13 h 37 Paris : transfert visant le public arrete sur accord de Florent, fichiers originaux intacts. Destination privee verifiee sans collaborateur tiers. Paquet Binance metadata de 8 704 000 octets copie puis retélécharge depuis le prive, SHA-256 conforme. Plan 574 candidats issus des deux journaux, a verifier individuellement. Lot borne de 24 lance via le CMD; aucune suppression publique, aucune admission labo prouvee.
+
+- 18/12, 13 h 38 Paris : Florent demande de retirer les actifs de donnees du depot public apres migration privee. Perimetre de depart : actifs ticks des deux transferts, pas code ni release entiere. Ne retirer que par identifiant exact apres copie privee et restauration verifiees, avec chemin lecteur valide. Aucun retrait public a ce stade.
+
+- 18/12, 14 h 14 Paris : preuve catalogue prive. Catalogue immuable ticks publie dans le coffre prive exclusif, actif 901164067, SHA-256 6cb9c6453f80ca4e4ba755ea46599c37723015b3d020fa54a822c34c55cbacc4, retelcharge et compare : 50 archives, 1 090 fichiers. Le lecteur natif a verifie 15 evenements Bybit dans un dossier vide ; le lot neuf Binance L2 AVAX a valide 9 244 evenements a froid depuis le coffre, actif 901154981. Correction du chemin temporaire Windows ; reprise sans televersement double. Le catalogue et le test ne constituent pas une bascule du labo habituel.
+- 18/12, 14 h 14 Paris : migration des deux transferts, 117/574 archives verifiees en octets, 30 228 480 octets (petits paquets d'abord) ; lot prive en cours. Aucun retrait public ni retrait d'originaux du SSD. L'objectif explicite est tampon PC puis stockage prive. Le retrait automatique est differe jusqu'a restauration prouvee par le lancement habituel et absence de processus utilisateur ; le labo en cours n'est pas modifie.
+- 18/12, 14 h 14 Paris : inventaire collecte 17 familles et 9 canaux ticks detectes non raccordes ; preuve de contexte 6 361 lignes sur 235 marches (mark/oracle, interet ouvert, taux observes, pas paiements de funding). Route d'archivage des shards verifies privee et partageant le verrou migration ; autres familles ouvertes, aucune couverture globale annoncee. Gouvernance : collecte future ou RATTRAPAGE.CMD pour les manques, Claude travaille sur ce dernier.
+- 18/12, 14 h 14 Paris : prompt complementaire en 30 etapes envoye dans le fil Codex ALINA SUR ; nouveau tour confirme, objectif complet D01-D641 conserve. Premiere reprise : Codex rapporte 61 tests et renforcement du controle des bougies ; integration du parseur ticks compact non terminee a cause d'un terminal indisponible. Ne pas relancer en double, aucun statut de PnL ni bascule annonce.
+
+### 18/12, 14 h 30 Paris : rapprochement de la migration privee
+- Lot precedent termine a 121 recus ; lot CMD de 24 repris a 14 h 29 apres verification du coffre exclusif, espace disponible et absence de deuxieme transfert.
+- Controle independant en lecture seule : plan borne de 574 cibles, recus de relecture locale et metadonnees paginees de la release privee (identite, taille, empreinte, etat). Resultat a 14 h 30 : 123 relus et rapproches, 35 112 960 octets, aucun ecart ; 1 asset charge sans recu au moment du controle, non compte. Cinq tests passent (doublons, ecarts, recu absent et destination). Pas une preuve de consommation par le labo.
+- Reprise ALINA SUR 30 etapes : tour termine sans changement ni envoi, execution locale indisponible pour Codex a 14 h 14. Ne pas compter les tests cites du tour precedent comme validation du nouveau tour. Aucun retrait public ou local et aucun redemarrage du labo.
+
+### 18/12, 14 h 31 Paris : six echecs de paquets de ticks
+- Ancien envoi public arrete. Les six noms exacts du journal (2 Bitget, 3 Bybit, 1 OKX) ne figurent pas dans la release de migration privee et n'ont pas de recu de relecture.
+- Les six fichiers finis qui correspondent aux chemins .tmp ayant declenche les erreurs existent sur le PC. Feuille de preuve locale : runtime/diagnostics/six-paquets-ticks-declencheurs-stables-dot.json. Cela ne reconstitue pas les membres complets des six paquets ; ne pas prendre un fichier declencheur ou un nom tar identique pour une preuve. Prochaine etape : reconciler le contenu attendu et repaqueter les fichiers fermes avec provenance, pour lecture native a froid du coffre prive. Aucun envoi relance par ce controle.
+
+### 18/12, 14 h 34 Paris : reprise funding
+- Lot 13 h 00 termine sans erreur : 5 650 paiements relus sur 114 jours-wallet ; 102 autres jours-wallet sans retour, non assimiles a des paiements. 168 025 taux sur 235 marches restent verifies separement.
+- A 14 h 34, verrou controle, aucune pause HTTP persistante, un seul lot CMD relance, journal FUNDING-20261218-143436.log. Aucun envoi ni changement du labo.
+
+### 18/12, 15 h 01 Paris : restauration depuis le catalogue prive lui-meme
+- Migration : 145/574 recus rapproches de GitHub, 86 835 200 octets relus, aucun ecart. Le lot de 24 s'est termine ; un lot de collecte recente de trois archives maximum a pris le verrou a 14 h 59, sans double envoi. Pas encore de preuve de ce nouveau lot.
+- Nouvelle preuve distincte de la validation de l'envoi : cache vide, catalogue epingle telecharge depuis le coffre (asset 901164067), la porte native du labo retrouve l'archive AVAX L2 via ce seul catalogue et relit les 9 244 evenements et deux fichiers. Recu lecture-collecte-catalogue-prive-dot.json. Aucun recours aux fichiers d'origine ni a un catalogue local preexistant ; test isole, pas de bascule du labo normal et pas de purge publique ou du SSD.
+- Le tour Codex 30 etapes reste au dernier bilan terminal indisponible ; pas de nouvelle relance concurrente. La suite est de raccorder les preuves des nouvelles familles et actualiser le catalogue sans redemarrer le labo.
+
+### 18/12, 15 h 26 Paris : controle independant funding
+- Lot de 14 h 34 termine sans erreur : 6 072 paiements, 126 jours-wallet avec paiements et 114 sans donnees renvoyees. Apres verification du verrou et du delai HTTP, un seul lot CMD relance, journal FUNDING-20261218-152601.log.
+- Rapprochement independant du journal SQLite avec les fichiers scelles (empreinte, fenetre, marche ou identifiant wallet et compte) pendant la reprise : 6 075 paiements sur 127 jours-wallet, 117 jours-wallet sans retour, 168 025 taux sur 235 marches, aucun ecart. Recu funding-relecture-independante-dot.json. Rien de publie, pas de modification ni de relance du labo.
+
+### 18/12, 15 h 27 Paris : verification des fragments des six echecs
+- Relecteur natif : deux fragments Bybit scelles verifies localement, 91 evenements L2 ANDDUSDT et 25 evenements ticker AEONUSDT. Les quatre autres declencheurs sont des manifestes de flux lisibles et evolutifs, pas des paquets. Aucun des six chemins avec son empreinte courante ne correspond au catalogue prive migre reconstruit en isolation. Preuve runtime/diagnostics/six-paquets-ticks-preuve-fragments-dot.json.
+- Pour chaque manifeste, reconstruire le perimetre des fragments immuables attendu avec sa provenance. Les deux fragments verifies ne sont pas la preuve des paquets entiers. Ancien envoi non relance ; aucune publication ni suppression par ce controle.
+
+### 18/12, 15 h 32 Paris : trois nouveaux lots prives et actualisation du catalogue
+- Collecte AVAXUSDT L2 Binance : nouveaux actifs 901378055, 901378609, 901379126 reloqués dans un cache vide, relus a froid avec 2 410, 6 866 et 2 665 evenements (11 941 au total). Quatre archives neuves confirmees en incluant le pilote, sans extrapolation a une autre famille.
+- Nouvelle edition du catalogue prive en cours a partir de l index migration reconstruit en isolation et des recus froids de collecte. Ne pas annoncer publication ni taille definitive avant catalogue-prive-actualisation-dot.json et aucune relance de transfert pendant ce verrou. Le pointeur du labo habituel, les sources publiques et les originaux locaux n ont pas ete modifies.
+Suite : catalogue prive 15:33, actif 901492112, 149 archives et 19 738 entrees membres, retardecharge et contenu exact. Aucun changement de pointeur du labo ni retrait. Lot migration LOT-20261218-153314 repris apres liberation du verrou.
+18/12, 16 h 26 Paris : lot funding precedent termine a 6 216 paiements relus (134 jours-wallet), 130 jours sans retour, taux inchanges. Un dernier lot borne repris dans le controle horaire (FUNDING-20261218-162623.log), sans publication.
+
+### 18/12, 16 h 27 Paris : fin des controles dedies des six paquets
+- Bilan six-paquets-ticks-bilan-dot.json : balayage de l index natif local et interrogation du coffre prive pagine ; aucun des six lots exacts n apparait dans un catalogue natif ni comme actif de migration prive. Deux fragments Bybit (116 evenements) relus localement, quatre manifestes evolutifs. Le compteur de la migration n est pas une preuve de recuperation.
+- Cloture du suivi horaire, pas du chantier. Reconstitution a poursuivre dans la feuille de route principale : identifier les ensembles de fragments immuables par source, canal et periode, comparer aux empreintes et prouver une lecture privee ; ne pas relancer l ancien envoi public.
+
+### 18/12, 16 h 30 Paris : pilote de reconstitution par fragments scelles
+- Paquets en echec : quatre manifestes evolutifs ont 26 185 paires fragment-recu declarees (pas toutes verifiees). Test borne sur leurs trois derniers fragments declares par flux et les deux fragments Bybit exacts : quatorze fragments relus par le lecteur natif, 5 290 evenements, empreintes et stabilite verifies. Ce pilote ne prouve ni appartenance des echantillons aux anciens lots sans date ni leur exhaustivite ; prochaine etape borner le contenu historique au transfert initial et rapprocher les empreintes des catalogues. Preuve six-paquets-pilote-reconstitution-dot.json ; pas de publication de ces fragments.
+- Migration : 169/574 recus fin de lot 153314. Un lot CMD de 24 repris a 16 h 30 (LOT-20261218-163003.log) aprés controle absence d autre envoi et espace disque.
+- Funding : dernier lot horaire termine, 6 526 paiements sur 148 jours-wallet, 140 jours-wallet sans retour, taux inchanges ; rien publie. Le labo habituel reste intact.
+
+### 18/12, 17 h 31 Paris : inventaire exact de la migration
+- Inventaire de 574 cibles confronte aux 17 releases sources paginees : 99 085 148 160 octets, aucun actif source manquant. Rapprochement prive : 193 recus et leurs actifs retelecharges, 438 824 960 octets, identifiants source, tailles et empreintes concordants des deux cotes. 381 cibles et 98 646 323 200 octets restent a traiter a cet instant. Cela represente 33,6 % des fichiers mais 0,44 % du volume ; pas d ETA fiable avant plusieurs gros transferts. Details migration-volume-exact-dot.json.
+- Lot precedent termine ; lot CMD de 24 repris a 17 h 31, journal LOT-20261218-173109.log. Pas de second transfert, pas de suppression, ni bascule du labo. Le perimetre des six paquets en echec reste un chantier distinct.
+
+### 18/12, 18 h 02 Paris : test paper 100 USD prospectif
+- Florent a demande de mesurer le gain net et la perte maximale sur des semaines inedites. Protocole fige avant l ouverture : copy-vault-100-prospectif-20261219-20270109-dot-v2.json, 21 jours UTC du 19/12 au 09/01 exclu, V21 100 USD, abstention temoin, empreintes et validation du gel OK. V2 remplace V1 avant toute observation (segment forward requis, bornes TRAIN/VALIDATION/OOS historiques conservees). Ni rendement ni risque prospectif connus a ce jour. Controle de couverture programme le 22 avant la fin nominale de collecte.
+- Essai de validation historique local isole lance a 18 h 00 : 18 602 metaordres, 125 544 carnets admis sur 175 marches, suite en cours au checkpoint ; source exploratoire uniquement, jamais preuve prospective. Aucun changement de la strategie active.
+- Migration : lot precedent termine, 217/574 recus. Lot CMD suivant lance a 18 h 01 (LOT-20261218-180132.log), pas de second transfert ni retrait.
+Suite du controle historique : termine, zero trade cloture admissible, zero jour actifs, net non mesurable, notamment carnets absents/perimes ou non observes au bon temps. Aucun drawdown deduit. Florent prevenu, ne pas renvoyer le meme bilan. Prochaine preuve : couverture complete et causale de la fenetre prospective V2.
+
+### 18/12, 18 h 04 Paris : preservation des donnees prospectives
+- Sonde locale bornee tools/oos_capture_health_dot.py (deux tests passes) : quatre flux frais a 18 h 04, carnets bruts, carnets autour des signaux, executions wallet post-abonnement, mark/oracle et contexte de funding. Horloges d exchange et reception distinctes, connexions/epochs preserves sur L2. Ce pulse n atteste ni la journee ni un paiement de funding exact. 137,64 Go libres au pulse ; suivre variation et quota.
+- Le superviseur existant est le PID 2760 sous la boucle locale tools/_run_supervisor_loop.cmd ; son tour nominal finit le 22/12 a 17 h 36 Paris, la boucle prevoit un tour suivant en mode loop, mais la reprise reelle reste a constater. Ne pas relancer le lanceur general qui declenche aussi les workflows publics. Aucun changement de processus actif.
+- Controle planifie des 01 h 12 Paris au premier matin prospectif puis sur les trois matins suivants ; point du 22 maintenu. Conserver les heures reelles de reception, ne pas les reconstruire depuis une archive. Verifier une observation aux entrees et sorties, reglages V2 inchanges et rapprochement exact du funding aux franchissements avant de conclure.
+
+### 18/12, 18 h 13 Paris : funding, observation a la frontiere horaire
+- La documentation Hyperliquid distingue le prix oracle au moment du reglement et le taux (https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding). A 17 h 00 UTC, quatre taux historiques natifs confirmes sur BTC, ETH, SOL et ATOM. La reponse contient coin/fundingRate/premium/time, sans prix oracle. Le ruban local fournit deux observations a -15 546 ms et +14 795 ms, et le prix a change sur les quatre marches (ex. BTC 45 470,0 puis 45 488,3). Ni estimation au prix d entree ni interpolation admise comme funding exact.
+- 32 tests de regression de funding passent. Un trade ne traversant aucun reglement horaire peut avoir un funding nul prouve ; un franchissement reste non mesure si prix oracle applique, taille et ordre temporel exacts ne sont pas lies au reglement. Ne pas supprimer a posteriori les trades traversant la frontiere pour embellir le bilan. Prochaine recherche : preuve native compatible avec le ledger de reglement (L1) ou resultat explicitement incomplet. Recu funding-reglement-observe-dot.json. Aucun ordre ni changement du moteur ou du labo.
+
+### 18/12, 18 h 31 Paris : migration, echec de lecture GitHub
+- 233 recus persistants avant reprise. La lecture de la release privee a renvoye HTTP 404, puis l ancien fallback a tente de recréer une release existante (HTTP 422). L identifiant de la release publiee correcte a ete relu, sans changement distant.
+- Correction locale sur l outil de migration Dot : aucune creation automatique apres une lecture manquee, aucun fallback ni ecrasement. Regression reproduite avant correction, puis 1 test de garde + 5 de rapprochement passent. Lot CMD LOT-20261218-183134 relance seul apres verification. Aucun retrait public ou local, aucun push de code, aucun changement du labo.
+
+### 18/12, 18 h 35 Paris : carnets aux instants de decision et d execution
+- Sonde hors moteur, tools/oos_wallet_book_join_dot.py (3 tests : ordre strict des receptions, doublon identique, carnet perime). Premier tail borne : 29/29 executions wallet uniques ont un carnet recu strictement avant ; age median 10,97 s, p95 26,45 s. Ce ne sont pas 29 entrees executables.
+- Pilote temporel plus large : sur 324 executions wallet, 153 ont un carnet recent avant le signal et un carnet apres le delai de 60 s dans la meme connexion/epoque. A la sortie fixe a une heure, 152 rompent la connexion ou l epoque et 1 n a pas de carnet disponible. Pas la politique de sortie dynamique ni un PnL. Preuves oos-causal-entry-exit-pilot-dot.json et oos-l2-transitions-dot.json ; transitions groupees, 14 reconnexions signalees par l etat, compteur d intervalles ne prouve pas les donnees perdues.
+- Alerte/diagnostic actualise pour ce soir : distinguer reconnexions, trames rejetees et faux changements de contexte avant modification. Ne pas assouplir les gardes ni redemarrer collecteurs/labo actifs. La correction doit prouver la continuite avec la nouvelle fenetre, sur capture authentique.
+
+### 18/12, 19 h 00 Paris : reprise privee et sonde carnets isolee
+- Le correctif lecture release a laisse finir LOT-20261218-183134 : 24 archives relues a froid, 257 recus cumules sur 574, soit environ 1,5 Go sur 99,1 Go au point de controle. Destination privee et proprietaire seul revus, aucun fork, espace libre 133 Go. Nouveau lot LOT-20261218-185949 unique, premiers recus valides. Ni retrait, ni relecture par le labo habituel.
+- Sonde WebSocket distincte sans redemarrage : 16 marches acquittes, 32 carnets acceptes en 27 secondes, aucun rejet, reception de 199 a 692 ms apres horodatage venue. Preuve oos-l2-rejets-sonde-dot.json. Cela ne reproduit pas les incidents du grand collecteur et ne prouve pas une heure continue. Le code actuel compte les rejets mais jette leur motif. Suite : capter les motifs et reconnexions sur une fenetre representant la charge normale, sans modifier la politique d admission ni toucher au flux actif.
+
+### 18/12, 19 h 09 Paris : reprise bornee des lectures GitHub
+- Le lot LOT-20261218-185949 a laisse 5 nouveaux recus verifies avant une erreur TLS sur un GET de metadonnees GitHub. Total 262/574, 1 616 035 840 octets confirmes. Reproduction en test : un timeout TLS arretait immediatement le lot. Correction sur l outil Dot uniquement : deux nouvelles tentatives maximum pour les seuls GET de metadonnees apres erreur transitoire, jamais une ecriture automatique ni un 404. 8 tests et 7 sous-tests passent.
+- Lot unique LOT-20261218-190931 reparti sur coffre prive exclusif, apres verifications des acces, processus et disque ; sans toucher aux collecteurs en cours ni aux originaux. La validation par le labo reste ouverte.
+
+### 18/12, 19 h 32 Paris : isoler le motif des ruptures L2
+- Sur 95 501 carnets observes (244 marches, 16 h 30 a 18 h 32 UTC), 396 transitions par marche changent d identifiant de connexion et 966 changent d epoque sans changer de connexion. Ces lignes ne comptent ni des sockets ni des carnets perdus. Le code cree un nouvel identifiant a la reconnexion ; a connexion constante, il avance l epoque quand le validateur rejette une trame. Les rejets sont donc la piste prioritaire, mais le motif est jete et non recuperable des carnets admis. Recu oos-l2-separation-connexion-epoque-dot.json. Prochain essai : enregistrer, en sonde isolee representative de la charge, le motif brut, l heure de reception et les rafales, sans changer les criteres ni redemarrer la collecte.
+- LOT-20261218-190931 a termine ses 24 relectures privees apres correction : 286 recus sur 574. Suivant LOT-20261218-193126 lance seul apres verification de la destination et du disque. Aucun retrait, pas encore de validation par le labo.
+
+### 18/12, 20 h 03 Paris : essai L2 a 40 marches et validation migration
+- Sonde isolee d une connexion remplie a 40 marches, 70 secondes : 40 acquittements, 200 carnets acceptes, aucun rejet. Le collecteur actif n a pas non plus ajoute de rejet dans les points de sante compares sur la meme fenetre (402 avant et apres). Recu oos-l2-rejets-40-marches-dot.ndjson. Cela ne contredit pas les rafales historiques et ne valide pas le PnL. Attendre une fenetre avec rejets simultanes et capter leur motif, sans assouplir les gardes.
+- LOT-20261218-193126 termine : 24 recus supplementaires, 310/574 pour 3 001 610 240 octets sur 99 085 148 160. Nouveau lot unique LOT-20261218-200158, premier recu prive confirme. Aucun retrait ni validation globale du labo.

@@ -218,6 +218,30 @@ def _copy_state(
         for reason in COPY_BOOK_REJECTION_REASONS
     }
     book_rejection_total = sum(book_rejections.values())
+    # Les mêmes signaux peuvent figurer dans plusieurs horizons du grid.
+    # Ces compteurs décrivent les refus par essai, jamais des événements uniques.
+    replay_coverage_rejections: dict[str, int] = {}
+    coverage_diagnostics_invalid = False
+    for row in grid:
+        diagnostics = _mapping(_mapping(row).get("diagnostics"))
+        for reason, count in diagnostics.items():
+            if isinstance(reason, str) and (
+                reason.startswith("L2_") and ("GAP" in reason or "CONTINU" in reason)
+                or reason.startswith("FUNDING_")
+            ):
+                if type(count) is not int or count < 0:
+                    coverage_diagnostics_invalid = True
+                elif count > 0:
+                    replay_coverage_rejections[reason] = replay_coverage_rejections.get(reason, 0) + count
+    coverage_actions = []
+    if any(reason.startswith("L2_") for reason in replay_coverage_rejections):
+        coverage_actions.append(
+            "verify L2 connection and gap-epoch continuity across each reference, entry and exit"
+        )
+    if any(reason.startswith("FUNDING_") for reason in replay_coverage_rejections):
+        coverage_actions.append(
+            "verify funding settlement coverage, timestamps, quantity and oracle for each crossed interval"
+        )
     train_executable_episodes_max = max(
         (
             _integer(_mapping(_mapping(row).get("summary")).get("positions_fermees"))
@@ -320,6 +344,7 @@ def _copy_state(
         "running_collector_protocol_ready": collector_protocol_ready,
         "future_data_required_only": bool(
             (data_only or v5_data_only) and collector_protocol_ready is not False
+            and not replay_coverage_rejections and not coverage_diagnostics_invalid
         ),
         "objective_status": campaign.get("objective_status"),
         "proof_complete": objective_met,
@@ -340,6 +365,8 @@ def _copy_state(
             ),
             "book_coins": _integer(books.get("coins")),
             "book_rejections_across_grid": book_rejections,
+            "replay_coverage_rejections_across_grid": dict(sorted(replay_coverage_rejections.items())),
+            "replay_coverage_diagnostics_invalid": coverage_diagnostics_invalid,
             "stale_or_missing_book_rejections_across_grid": book_rejection_total,
             "train_executable_episodes_max": train_executable_episodes_max,
             "minimum_train_episodes": minimum_train_episodes,
@@ -396,7 +423,7 @@ def _copy_state(
                 "purged positive OOS, positive post-freeze forward, placebo beaten",
             ]
             + next_hypothesis["exact_next_evidence"]
-        ),
+        ) + (coverage_actions if not objective_met and not measured_negative else []),
         "methodology_action": (
             "CONTINUE_PREDECLARED_V5_CAUSAL_COLLECTION"
             if v5_data_only

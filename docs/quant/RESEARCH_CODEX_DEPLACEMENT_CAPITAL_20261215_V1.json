@@ -1,0 +1,1888 @@
+{
+  "portee": "ADMISSIONS_EXPLORATOIRES_SANS_PREUVE_PNL",
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "transitions": {
+        "ADMIS -> ADMIS": 13,
+        "ADMIS -> CANDIDAT_NON_ADMIS": 10,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 131,
+        "L2_CONNECTION_GAP_CROSSED -> ADMIS": 12,
+        "L2_CONNECTION_GAP_CROSSED -> CANDIDAT_NON_ADMIS": 193,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 1,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 61,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 15,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 20,
+        "STALE_OR_MISSING_ENTRY_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 35,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 3,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_EXIT_BOOK": 1,
+        "STALE_OR_MISSING_REFERENCE_BOOK -> NO_OBSERVED_BOOK_FOR_COIN": 76
+      },
+      "par_marche": {
+        "AAVE": {
+          "NON_ADMIS": 9,
+          "COMMUN": 1
+        },
+        "ADA": {
+          "NON_ADMIS": 14
+        },
+        "AERO": {
+          "NON_ADMIS": 1
+        },
+        "ALGO": {
+          "NON_ADMIS": 1
+        },
+        "ASTER": {
+          "NON_ADMIS": 3
+        },
+        "AVAX": {
+          "NON_ADMIS": 4
+        },
+        "BCH": {
+          "NON_ADMIS": 2
+        },
+        "BLUR": {
+          "NON_ADMIS": 5,
+          "COMMUN": 1
+        },
+        "BNB": {
+          "NON_ADMIS": 6
+        },
+        "BTC": {
+          "NON_ADMIS": 111
+        },
+        "CC": {
+          "NON_ADMIS": 6
+        },
+        "CRV": {
+          "NON_ADMIS": 1
+        },
+        "DOGE": {
+          "NON_ADMIS": 3
+        },
+        "DOT": {
+          "NON_ADMIS": 15,
+          "COMMUN": 1,
+          "GAGNE": 2
+        },
+        "ENA": {
+          "NON_ADMIS": 4,
+          "DEPLACE": 1
+        },
+        "ETH": {
+          "NON_ADMIS": 30,
+          "COMMUN": 2,
+          "GAGNE": 9
+        },
+        "FARTCOIN": {
+          "NON_ADMIS": 4
+        },
+        "FET": {
+          "NON_ADMIS": 1
+        },
+        "FIL": {
+          "NON_ADMIS": 13
+        },
+        "HBAR": {
+          "COMMUN": 1,
+          "NON_ADMIS": 5
+        },
+        "HYPE": {
+          "NON_ADMIS": 51,
+          "COMMUN": 1,
+          "GAGNE": 1
+        },
+        "ICP": {
+          "NON_ADMIS": 1
+        },
+        "JUP": {
+          "NON_ADMIS": 1
+        },
+        "LDO": {
+          "NON_ADMIS": 1
+        },
+        "LINK": {
+          "NON_ADMIS": 12
+        },
+        "LIT": {
+          "NON_ADMIS": 2
+        },
+        "LTC": {
+          "NON_ADMIS": 1
+        },
+        "MON": {
+          "NON_ADMIS": 2
+        },
+        "MORPHO": {
+          "NON_ADMIS": 12
+        },
+        "NEAR": {
+          "NON_ADMIS": 26,
+          "DEPLACE": 1,
+          "COMMUN": 1
+        },
+        "OP": {
+          "NON_ADMIS": 2
+        },
+        "PENDLE": {
+          "COMMUN": 1,
+          "NON_ADMIS": 3
+        },
+        "PENGU": {
+          "NON_ADMIS": 5
+        },
+        "POL": {
+          "NON_ADMIS": 1
+        },
+        "PONS": {
+          "NON_ADMIS": 1
+        },
+        "PUMP": {
+          "DEPLACE": 6,
+          "NON_ADMIS": 18,
+          "COMMUN": 1
+        },
+        "PURR": {
+          "NON_ADMIS": 1
+        },
+        "PYTH": {
+          "NON_ADMIS": 1
+        },
+        "SEI": {
+          "NON_ADMIS": 2
+        },
+        "SKY": {
+          "NON_ADMIS": 1
+        },
+        "SOL": {
+          "NON_ADMIS": 6
+        },
+        "SPX": {
+          "NON_ADMIS": 4
+        },
+        "SUI": {
+          "NON_ADMIS": 2
+        },
+        "TAO": {
+          "NON_ADMIS": 3
+        },
+        "TRUMP": {
+          "NON_ADMIS": 2
+        },
+        "TRX": {
+          "NON_ADMIS": 1
+        },
+        "UNI": {
+          "NON_ADMIS": 3
+        },
+        "VIRTUAL": {
+          "NON_ADMIS": 1
+        },
+        "WIF": {
+          "NON_ADMIS": 2
+        },
+        "WLD": {
+          "NON_ADMIS": 2
+        },
+        "WLFI": {
+          "NON_ADMIS": 33,
+          "COMMUN": 2,
+          "DEPLACE": 1
+        },
+        "XLM": {
+          "NON_ADMIS": 22
+        },
+        "XMR": {
+          "NON_ADMIS": 11,
+          "DEPLACE": 1
+        },
+        "XPL": {
+          "NON_ADMIS": 1
+        },
+        "XRP": {
+          "NON_ADMIS": 2
+        },
+        "ZEC": {
+          "NON_ADMIS": 38
+        },
+        "ZRO": {
+          "NON_ADMIS": 4
+        },
+        "kBONK": {
+          "NON_ADMIS": 8
+        },
+        "kPEPE": {
+          "NON_ADMIS": 4
+        },
+        "xyz:GOLD": {
+          "NON_ADMIS": 1
+        },
+        "xyz:INTC": {
+          "COMMUN": 1
+        },
+        "xyz:SKHX": {
+          "NON_ADMIS": 3
+        },
+        "xyz:SMSN": {
+          "NON_ADMIS": 1
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "transitions": {
+        "ADMIS -> ADMIS": 12,
+        "ADMIS -> CANDIDAT_NON_ADMIS": 11,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 475,
+        "FUNDING_RATES_UNAVAILABLE -> FUNDING_RATES_UNAVAILABLE": 67,
+        "L2_CONNECTION_GAP_CROSSED -> ADMIS": 16,
+        "L2_CONNECTION_GAP_CROSSED -> CANDIDAT_NON_ADMIS": 446,
+        "L2_CONNECTION_GAP_CROSSED -> FUNDING_RATES_UNAVAILABLE": 38,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 88,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 17,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 39,
+        "NO_OBSERVED_BOOK_FOR_COIN -> NO_OBSERVED_BOOK_FOR_COIN": 30,
+        "STALE_OR_MISSING_ENTRY_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 17,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 6,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_EXIT_BOOK": 4,
+        "STALE_OR_MISSING_REFERENCE_BOOK -> NO_OBSERVED_BOOK_FOR_COIN": 31
+      },
+      "par_marche": {
+        "AAVE": {
+          "NON_ADMIS": 12
+        },
+        "ADA": {
+          "NON_ADMIS": 25,
+          "GAGNE": 1
+        },
+        "ALGO": {
+          "NON_ADMIS": 4
+        },
+        "ANIME": {
+          "NON_ADMIS": 1
+        },
+        "BLUR": {
+          "NON_ADMIS": 11,
+          "COMMUN": 2,
+          "DEPLACE": 1,
+          "GAGNE": 1
+        },
+        "BNB": {
+          "NON_ADMIS": 5,
+          "GAGNE": 1
+        },
+        "BTC": {
+          "NON_ADMIS": 239,
+          "DEPLACE": 1,
+          "COMMUN": 1,
+          "GAGNE": 1
+        },
+        "CAKE": {
+          "NON_ADMIS": 1
+        },
+        "CHIP": {
+          "NON_ADMIS": 3
+        },
+        "DOGE": {
+          "NON_ADMIS": 42
+        },
+        "DOT": {
+          "NON_ADMIS": 10,
+          "COMMUN": 1
+        },
+        "DYM": {
+          "NON_ADMIS": 1
+        },
+        "EIGEN": {
+          "NON_ADMIS": 1,
+          "DEPLACE": 1
+        },
+        "ENA": {
+          "NON_ADMIS": 10
+        },
+        "ETH": {
+          "NON_ADMIS": 68,
+          "DEPLACE": 1
+        },
+        "FARTCOIN": {
+          "NON_ADMIS": 2
+        },
+        "FIL": {
+          "COMMUN": 1,
+          "NON_ADMIS": 7
+        },
+        "GRASS": {
+          "NON_ADMIS": 1
+        },
+        "HBAR": {
+          "NON_ADMIS": 3
+        },
+        "HYPE": {
+          "NON_ADMIS": 136,
+          "GAGNE": 4
+        },
+        "ICP": {
+          "NON_ADMIS": 19
+        },
+        "IO": {
+          "NON_ADMIS": 1
+        },
+        "LDO": {
+          "NON_ADMIS": 4,
+          "GAGNE": 1
+        },
+        "LINK": {
+          "NON_ADMIS": 1
+        },
+        "LIT": {
+          "NON_ADMIS": 24
+        },
+        "MANTA": {
+          "NON_ADMIS": 1
+        },
+        "MET": {
+          "COMMUN": 2
+        },
+        "MON": {
+          "NON_ADMIS": 9
+        },
+        "MORPHO": {
+          "NON_ADMIS": 2
+        },
+        "NEAR": {
+          "NON_ADMIS": 9
+        },
+        "ONDO": {
+          "NON_ADMIS": 3
+        },
+        "PAXG": {
+          "NON_ADMIS": 1
+        },
+        "PENDLE": {
+          "GAGNE": 2,
+          "NON_ADMIS": 7
+        },
+        "PENGU": {
+          "NON_ADMIS": 6
+        },
+        "POL": {
+          "NON_ADMIS": 1
+        },
+        "PONS": {
+          "NON_ADMIS": 26
+        },
+        "POPCAT": {
+          "NON_ADMIS": 1
+        },
+        "PUMP": {
+          "NON_ADMIS": 30
+        },
+        "PURR": {
+          "NON_ADMIS": 2
+        },
+        "PYTH": {
+          "GAGNE": 2,
+          "DEPLACE": 1,
+          "NON_ADMIS": 6
+        },
+        "SKY": {
+          "NON_ADMIS": 8
+        },
+        "SOL": {
+          "NON_ADMIS": 71,
+          "COMMUN": 1
+        },
+        "SUI": {
+          "DEPLACE": 1,
+          "COMMUN": 1,
+          "NON_ADMIS": 23
+        },
+        "TAO": {
+          "NON_ADMIS": 7
+        },
+        "TRX": {
+          "NON_ADMIS": 5
+        },
+        "UNI": {
+          "NON_ADMIS": 21
+        },
+        "VVV": {
+          "NON_ADMIS": 4
+        },
+        "W": {
+          "NON_ADMIS": 31,
+          "DEPLACE": 1
+        },
+        "WLD": {
+          "NON_ADMIS": 6,
+          "GAGNE": 1
+        },
+        "WLFI": {
+          "NON_ADMIS": 1
+        },
+        "XLM": {
+          "NON_ADMIS": 4
+        },
+        "XMR": {
+          "NON_ADMIS": 4
+        },
+        "XPL": {
+          "NON_ADMIS": 2,
+          "GAGNE": 1
+        },
+        "XRP": {
+          "NON_ADMIS": 38
+        },
+        "ZEC": {
+          "NON_ADMIS": 105
+        },
+        "ZRO": {
+          "NON_ADMIS": 8
+        },
+        "kPEPE": {
+          "NON_ADMIS": 29,
+          "GAGNE": 1
+        },
+        "xyz:AAPL": {
+          "NON_ADMIS": 2
+        },
+        "xyz:AMD": {
+          "NON_ADMIS": 1
+        },
+        "xyz:ANT": {
+          "NON_ADMIS": 5
+        },
+        "xyz:BABA": {
+          "NON_ADMIS": 1
+        },
+        "xyz:BMNR": {
+          "NON_ADMIS": 1
+        },
+        "xyz:BOT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:CL": {
+          "DEPLACE": 1
+        },
+        "xyz:COIN": {
+          "NON_ADMIS": 2
+        },
+        "xyz:COST": {
+          "NON_ADMIS": 5
+        },
+        "xyz:CRWD": {
+          "NON_ADMIS": 2
+        },
+        "xyz:CXMT": {
+          "NON_ADMIS": 4,
+          "DEPLACE": 1,
+          "COMMUN": 1
+        },
+        "xyz:DELL": {
+          "NON_ADMIS": 1
+        },
+        "xyz:GOLD": {
+          "NON_ADMIS": 14,
+          "COMMUN": 2,
+          "DEPLACE": 1
+        },
+        "xyz:HIMS": {
+          "NON_ADMIS": 1
+        },
+        "xyz:LYTE": {
+          "NON_ADMIS": 2
+        },
+        "xyz:META": {
+          "NON_ADMIS": 3
+        },
+        "xyz:MSFT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:MU": {
+          "NON_ADMIS": 5,
+          "DEPLACE": 1
+        },
+        "xyz:NBIS": {
+          "NON_ADMIS": 6
+        },
+        "xyz:NET": {
+          "NON_ADMIS": 1
+        },
+        "xyz:NFLX": {
+          "NON_ADMIS": 2
+        },
+        "xyz:NVDA": {
+          "NON_ADMIS": 5
+        },
+        "xyz:ORCL": {
+          "NON_ADMIS": 1
+        },
+        "xyz:PALLADIUM": {
+          "NON_ADMIS": 3
+        },
+        "xyz:QCOM": {
+          "NON_ADMIS": 1
+        },
+        "xyz:QNT": {
+          "NON_ADMIS": 10
+        },
+        "xyz:RDDT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SHAZ": {
+          "NON_ADMIS": 20
+        },
+        "xyz:SKHX": {
+          "NON_ADMIS": 16
+        },
+        "xyz:SKHY": {
+          "NON_ADMIS": 3
+        },
+        "xyz:SNXX": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SOXL": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SP500": {
+          "NON_ADMIS": 20
+        },
+        "xyz:SPCX": {
+          "NON_ADMIS": 3
+        },
+        "xyz:TSLA": {
+          "NON_ADMIS": 3
+        },
+        "xyz:XYZ100": {
+          "NON_ADMIS": 8
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "transitions": {
+        "ADMIS -> ADMIS": 191,
+        "ADMIS -> CANDIDAT_NON_ADMIS": 1,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 502,
+        "FUNDING_RATES_UNAVAILABLE -> FUNDING_RATES_UNAVAILABLE": 22,
+        "HORS_SOURCE_OU_NON_CAUSAL -> HORS_SOURCE_OU_NON_CAUSAL": 1,
+        "L2_CONNECTION_GAP_CROSSED -> ADMIS": 1,
+        "L2_CONNECTION_GAP_CROSSED -> CANDIDAT_NON_ADMIS": 1,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 20,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 16,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 5,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 5,
+        "STALE_OR_MISSING_ENTRY_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 11,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 1,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_EXIT_BOOK": 1,
+        "STALE_OR_MISSING_REFERENCE_BOOK -> NO_OBSERVED_BOOK_FOR_COIN": 10
+      },
+      "par_marche": {
+        "2Z": {
+          "NON_ADMIS": 1
+        },
+        "AAVE": {
+          "NON_ADMIS": 5,
+          "COMMUN": 1
+        },
+        "ADA": {
+          "NON_ADMIS": 1
+        },
+        "AERO": {
+          "NON_ADMIS": 3
+        },
+        "ALGO": {
+          "COMMUN": 1,
+          "NON_ADMIS": 2
+        },
+        "ALT": {
+          "NON_ADMIS": 7,
+          "COMMUN": 2
+        },
+        "ANIME": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "APT": {
+          "NON_ADMIS": 3
+        },
+        "ATOM": {
+          "NON_ADMIS": 2
+        },
+        "AVAX": {
+          "NON_ADMIS": 2
+        },
+        "BIO": {
+          "NON_ADMIS": 4
+        },
+        "BLUR": {
+          "NON_ADMIS": 13,
+          "COMMUN": 4
+        },
+        "BNB": {
+          "NON_ADMIS": 1
+        },
+        "BOME": {
+          "NON_ADMIS": 1
+        },
+        "BTC": {
+          "NON_ADMIS": 61,
+          "COMMUN": 5
+        },
+        "CHIP": {
+          "NON_ADMIS": 1
+        },
+        "CRV": {
+          "COMMUN": 1
+        },
+        "DOGE": {
+          "NON_ADMIS": 4
+        },
+        "DOT": {
+          "NON_ADMIS": 1
+        },
+        "DYDX": {
+          "NON_ADMIS": 1
+        },
+        "DYM": {
+          "NON_ADMIS": 4,
+          "COMMUN": 1
+        },
+        "EIGEN": {
+          "NON_ADMIS": 2
+        },
+        "ENA": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "ETH": {
+          "COMMUN": 13,
+          "NON_ADMIS": 25
+        },
+        "ETHFI": {
+          "NON_ADMIS": 2
+        },
+        "FARTCOIN": {
+          "NON_ADMIS": 3
+        },
+        "FET": {
+          "NON_ADMIS": 7,
+          "COMMUN": 7
+        },
+        "FIL": {
+          "COMMUN": 3,
+          "NON_ADMIS": 1
+        },
+        "GRASS": {
+          "NON_ADMIS": 5,
+          "COMMUN": 3
+        },
+        "HBAR": {
+          "NON_ADMIS": 4,
+          "COMMUN": 2
+        },
+        "HYPE": {
+          "NON_ADMIS": 127,
+          "COMMUN": 36,
+          "DEPLACE": 1
+        },
+        "INJ": {
+          "NON_ADMIS": 3
+        },
+        "IO": {
+          "NON_ADMIS": 5
+        },
+        "IOTA": {
+          "COMMUN": 6,
+          "NON_ADMIS": 7
+        },
+        "KAITO": {
+          "NON_ADMIS": 3
+        },
+        "KAS": {
+          "NON_ADMIS": 1
+        },
+        "LDO": {
+          "NON_ADMIS": 4
+        },
+        "LINEA": {
+          "NON_ADMIS": 3,
+          "COMMUN": 1
+        },
+        "LINK": {
+          "NON_ADMIS": 1
+        },
+        "LIT": {
+          "NON_ADMIS": 4
+        },
+        "MELANIA": {
+          "NON_ADMIS": 1
+        },
+        "MEME": {
+          "NON_ADMIS": 1
+        },
+        "MON": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "MORPHO": {
+          "NON_ADMIS": 9,
+          "COMMUN": 1
+        },
+        "MOVE": {
+          "NON_ADMIS": 1
+        },
+        "NEAR": {
+          "NON_ADMIS": 4
+        },
+        "ONDO": {
+          "NON_ADMIS": 4
+        },
+        "OP": {
+          "COMMUN": 2,
+          "NON_ADMIS": 3
+        },
+        "PENDLE": {
+          "NON_ADMIS": 1
+        },
+        "PNUT": {
+          "NON_ADMIS": 1
+        },
+        "POL": {
+          "NON_ADMIS": 13,
+          "COMMUN": 7
+        },
+        "PONS": {
+          "NON_ADMIS": 2
+        },
+        "POPCAT": {
+          "NON_ADMIS": 1
+        },
+        "PUMP": {
+          "NON_ADMIS": 4
+        },
+        "PURR": {
+          "COMMUN": 1,
+          "NON_ADMIS": 1
+        },
+        "S": {
+          "COMMUN": 1
+        },
+        "SAND": {
+          "NON_ADMIS": 2,
+          "COMMUN": 2
+        },
+        "SEI": {
+          "NON_ADMIS": 2,
+          "COMMUN": 2
+        },
+        "SOL": {
+          "NON_ADMIS": 8
+        },
+        "STABLE": {
+          "NON_ADMIS": 1
+        },
+        "STBL": {
+          "COMMUN": 3,
+          "NON_ADMIS": 1
+        },
+        "STRK": {
+          "NON_ADMIS": 2
+        },
+        "STX": {
+          "NON_ADMIS": 3
+        },
+        "SUI": {
+          "NON_ADMIS": 3,
+          "COMMUN": 1
+        },
+        "TAO": {
+          "NON_ADMIS": 1
+        },
+        "TIA": {
+          "NON_ADMIS": 6
+        },
+        "TRUMP": {
+          "NON_ADMIS": 5,
+          "COMMUN": 1
+        },
+        "UNI": {
+          "NON_ADMIS": 3
+        },
+        "W": {
+          "COMMUN": 2,
+          "NON_ADMIS": 1
+        },
+        "WIF": {
+          "COMMUN": 1,
+          "NON_ADMIS": 2
+        },
+        "WLD": {
+          "NON_ADMIS": 3
+        },
+        "WLFI": {
+          "NON_ADMIS": 5
+        },
+        "XLM": {
+          "NON_ADMIS": 2,
+          "COMMUN": 4
+        },
+        "XMR": {
+          "COMMUN": 69,
+          "NON_ADMIS": 135
+        },
+        "XPL": {
+          "NON_ADMIS": 3
+        },
+        "XRP": {
+          "NON_ADMIS": 2
+        },
+        "ZEC": {
+          "NON_ADMIS": 8
+        },
+        "ZETA": {
+          "NON_ADMIS": 3,
+          "COMMUN": 1
+        },
+        "ZRO": {
+          "NON_ADMIS": 8,
+          "COMMUN": 4,
+          "GAGNE": 1
+        },
+        "io:CRCL": {
+          "NON_ADMIS": 1
+        },
+        "io:NBIS": {
+          "NON_ADMIS": 1
+        },
+        "kPEPE": {
+          "NON_ADMIS": 4
+        },
+        "xyz:SNXX": {
+          "NON_ADMIS": 1
+        },
+        "xyz:UNITREE": {
+          "NON_ADMIS": 1
+        },
+        "xyz:ZHIPU": {
+          "NON_ADMIS": 2
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "transitions": {
+        "ADMIS -> ADMIS": 56,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 736,
+        "FUNDING_RATES_UNAVAILABLE -> FUNDING_RATES_UNAVAILABLE": 17,
+        "HORS_SOURCE_OU_NON_CAUSAL -> HORS_SOURCE_OU_NON_CAUSAL": 2,
+        "L2_CONNECTION_GAP_CROSSED -> ADMIS": 1,
+        "L2_CONNECTION_GAP_CROSSED -> CANDIDAT_NON_ADMIS": 47,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 35,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 2,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 20,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 30,
+        "NO_OBSERVED_BOOK_FOR_COIN -> NO_OBSERVED_BOOK_FOR_COIN": 4
+      },
+      "par_marche": {
+        "2Z": {
+          "NON_ADMIS": 2
+        },
+        "AAVE": {
+          "NON_ADMIS": 5
+        },
+        "ADA": {
+          "NON_ADMIS": 11,
+          "COMMUN": 2
+        },
+        "AERO": {
+          "NON_ADMIS": 4,
+          "COMMUN": 1
+        },
+        "ALGO": {
+          "COMMUN": 6,
+          "NON_ADMIS": 5
+        },
+        "ALT": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "ANIME": {
+          "NON_ADMIS": 1,
+          "COMMUN": 1
+        },
+        "APT": {
+          "COMMUN": 1,
+          "NON_ADMIS": 2
+        },
+        "ARB": {
+          "NON_ADMIS": 1
+        },
+        "ASTER": {
+          "NON_ADMIS": 2
+        },
+        "AVAX": {
+          "NON_ADMIS": 25,
+          "COMMUN": 1
+        },
+        "BCH": {
+          "NON_ADMIS": 5,
+          "COMMUN": 1
+        },
+        "BERA": {
+          "NON_ADMIS": 1,
+          "COMMUN": 1
+        },
+        "BNB": {
+          "NON_ADMIS": 26
+        },
+        "BTC": {
+          "NON_ADMIS": 208,
+          "COMMUN": 2
+        },
+        "CASHCAT": {
+          "NON_ADMIS": 4
+        },
+        "CRV": {
+          "NON_ADMIS": 1
+        },
+        "DOGE": {
+          "NON_ADMIS": 31
+        },
+        "DYM": {
+          "NON_ADMIS": 3,
+          "COMMUN": 1
+        },
+        "EIGEN": {
+          "NON_ADMIS": 2
+        },
+        "ETH": {
+          "NON_ADMIS": 23
+        },
+        "ETHFI": {
+          "NON_ADMIS": 2
+        },
+        "FARTCOIN": {
+          "NON_ADMIS": 4
+        },
+        "FET": {
+          "NON_ADMIS": 1
+        },
+        "FIL": {
+          "NON_ADMIS": 2
+        },
+        "GRASS": {
+          "NON_ADMIS": 7
+        },
+        "HYPE": {
+          "NON_ADMIS": 70,
+          "COMMUN": 6
+        },
+        "IO": {
+          "NON_ADMIS": 2
+        },
+        "IOTA": {
+          "NON_ADMIS": 4
+        },
+        "JUP": {
+          "NON_ADMIS": 1
+        },
+        "LDO": {
+          "NON_ADMIS": 1
+        },
+        "LINEA": {
+          "NON_ADMIS": 2
+        },
+        "LINK": {
+          "NON_ADMIS": 7,
+          "COMMUN": 2
+        },
+        "LIT": {
+          "NON_ADMIS": 4
+        },
+        "MON": {
+          "NON_ADMIS": 1
+        },
+        "MORPHO": {
+          "COMMUN": 1,
+          "NON_ADMIS": 1
+        },
+        "NEAR": {
+          "NON_ADMIS": 7
+        },
+        "ONDO": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "OP": {
+          "NON_ADMIS": 2
+        },
+        "PAXG": {
+          "NON_ADMIS": 1
+        },
+        "PENDLE": {
+          "NON_ADMIS": 12
+        },
+        "PENGU": {
+          "NON_ADMIS": 11
+        },
+        "POL": {
+          "NON_ADMIS": 1
+        },
+        "PONS": {
+          "NON_ADMIS": 4
+        },
+        "PUMP": {
+          "NON_ADMIS": 27
+        },
+        "PURR": {
+          "COMMUN": 2,
+          "NON_ADMIS": 2
+        },
+        "PYTH": {
+          "COMMUN": 1,
+          "NON_ADMIS": 1
+        },
+        "SEI": {
+          "NON_ADMIS": 1
+        },
+        "SOL": {
+          "NON_ADMIS": 17
+        },
+        "STRK": {
+          "COMMUN": 9,
+          "NON_ADMIS": 18
+        },
+        "SUI": {
+          "NON_ADMIS": 10
+        },
+        "TAO": {
+          "NON_ADMIS": 3
+        },
+        "TIA": {
+          "NON_ADMIS": 2
+        },
+        "TRUMP": {
+          "NON_ADMIS": 4
+        },
+        "TRX": {
+          "NON_ADMIS": 2
+        },
+        "UNI": {
+          "NON_ADMIS": 9
+        },
+        "USELESS": {
+          "NON_ADMIS": 5
+        },
+        "VVV": {
+          "NON_ADMIS": 13,
+          "COMMUN": 1
+        },
+        "W": {
+          "NON_ADMIS": 2
+        },
+        "WLD": {
+          "NON_ADMIS": 13
+        },
+        "WLFI": {
+          "NON_ADMIS": 9,
+          "GAGNE": 1
+        },
+        "XLM": {
+          "NON_ADMIS": 1
+        },
+        "XMR": {
+          "NON_ADMIS": 20
+        },
+        "XPL": {
+          "NON_ADMIS": 2,
+          "COMMUN": 3
+        },
+        "XRP": {
+          "NON_ADMIS": 6
+        },
+        "ZEC": {
+          "NON_ADMIS": 62,
+          "COMMUN": 1
+        },
+        "ZETA": {
+          "COMMUN": 1,
+          "NON_ADMIS": 1
+        },
+        "ZRO": {
+          "NON_ADMIS": 14
+        },
+        "io:AAPL": {
+          "NON_ADMIS": 3
+        },
+        "io:CRCL": {
+          "NON_ADMIS": 22,
+          "COMMUN": 1
+        },
+        "io:DRAM": {
+          "NON_ADMIS": 9
+        },
+        "io:EWY": {
+          "NON_ADMIS": 1
+        },
+        "io:GOOGL": {
+          "NON_ADMIS": 16
+        },
+        "io:GPRO": {
+          "NON_ADMIS": 1
+        },
+        "io:INTC": {
+          "NON_ADMIS": 1
+        },
+        "io:IONQ": {
+          "NON_ADMIS": 40,
+          "COMMUN": 2
+        },
+        "io:META": {
+          "NON_ADMIS": 2,
+          "COMMUN": 1
+        },
+        "io:MU": {
+          "NON_ADMIS": 7
+        },
+        "io:NBIS": {
+          "NON_ADMIS": 6
+        },
+        "io:NVDA": {
+          "COMMUN": 1,
+          "NON_ADMIS": 9
+        },
+        "io:SNDK": {
+          "COMMUN": 5,
+          "NON_ADMIS": 7
+        },
+        "kPEPE": {
+          "NON_ADMIS": 7
+        },
+        "kSHIB": {
+          "NON_ADMIS": 2
+        },
+        "xyz:BOT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SNXX": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SPCX": {
+          "NON_ADMIS": 1
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "transitions": {
+        "ADMIS -> ADMIS": 64,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 1398,
+        "FUNDING_RATES_UNAVAILABLE -> FUNDING_RATES_UNAVAILABLE": 14,
+        "HORS_SOURCE_OU_NON_CAUSAL -> HORS_SOURCE_OU_NON_CAUSAL": 1,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 31,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 294,
+        "NO_OBSERVED_BOOK_FOR_COIN -> NO_OBSERVED_BOOK_FOR_COIN": 281,
+        "STALE_OR_MISSING_ENTRY_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 29,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_EXIT_BOOK": 67,
+        "STALE_OR_MISSING_REFERENCE_BOOK -> NO_OBSERVED_BOOK_FOR_COIN": 143
+      },
+      "par_marche": {
+        "AAVE": {
+          "COMMUN": 1,
+          "NON_ADMIS": 25
+        },
+        "ADA": {
+          "NON_ADMIS": 25,
+          "COMMUN": 1
+        },
+        "AERO": {
+          "NON_ADMIS": 21
+        },
+        "ALGO": {
+          "NON_ADMIS": 20,
+          "COMMUN": 2
+        },
+        "ALT": {
+          "NON_ADMIS": 11
+        },
+        "ANIME": {
+          "NON_ADMIS": 5
+        },
+        "APE": {
+          "NON_ADMIS": 9
+        },
+        "APT": {
+          "NON_ADMIS": 24,
+          "COMMUN": 2
+        },
+        "AR": {
+          "NON_ADMIS": 7
+        },
+        "ARB": {
+          "NON_ADMIS": 11
+        },
+        "ASTER": {
+          "NON_ADMIS": 10
+        },
+        "ATOM": {
+          "NON_ADMIS": 9
+        },
+        "AVAX": {
+          "NON_ADMIS": 20,
+          "COMMUN": 1
+        },
+        "AZTEC": {
+          "NON_ADMIS": 4
+        },
+        "BANANA": {
+          "NON_ADMIS": 3
+        },
+        "BCH": {
+          "NON_ADMIS": 14
+        },
+        "BERA": {
+          "NON_ADMIS": 9
+        },
+        "BLUR": {
+          "NON_ADMIS": 8,
+          "COMMUN": 1
+        },
+        "BNB": {
+          "NON_ADMIS": 38
+        },
+        "BOME": {
+          "NON_ADMIS": 5
+        },
+        "BTC": {
+          "NON_ADMIS": 284,
+          "COMMUN": 12
+        },
+        "CAKE": {
+          "NON_ADMIS": 4
+        },
+        "CASHCAT": {
+          "NON_ADMIS": 7
+        },
+        "CC": {
+          "NON_ADMIS": 5
+        },
+        "CFX": {
+          "NON_ADMIS": 8
+        },
+        "CHIP": {
+          "NON_ADMIS": 5
+        },
+        "CRV": {
+          "NON_ADMIS": 7
+        },
+        "DASH": {
+          "NON_ADMIS": 4
+        },
+        "DOGE": {
+          "NON_ADMIS": 25,
+          "COMMUN": 1
+        },
+        "DOT": {
+          "NON_ADMIS": 14
+        },
+        "DYM": {
+          "NON_ADMIS": 5
+        },
+        "EIGEN": {
+          "NON_ADMIS": 5
+        },
+        "ENA": {
+          "COMMUN": 2,
+          "NON_ADMIS": 10
+        },
+        "ENS": {
+          "NON_ADMIS": 6
+        },
+        "ETH": {
+          "NON_ADMIS": 58,
+          "COMMUN": 2
+        },
+        "ETHFI": {
+          "COMMUN": 1,
+          "NON_ADMIS": 14
+        },
+        "FARTCOIN": {
+          "NON_ADMIS": 14
+        },
+        "FET": {
+          "NON_ADMIS": 9
+        },
+        "FIL": {
+          "NON_ADMIS": 26
+        },
+        "GALA": {
+          "NON_ADMIS": 4
+        },
+        "GRAM": {
+          "NON_ADMIS": 7
+        },
+        "GRASS": {
+          "NON_ADMIS": 23,
+          "COMMUN": 3
+        },
+        "HBAR": {
+          "NON_ADMIS": 13
+        },
+        "HEMI": {
+          "NON_ADMIS": 5
+        },
+        "HYPE": {
+          "NON_ADMIS": 89,
+          "COMMUN": 3
+        },
+        "ICP": {
+          "NON_ADMIS": 2
+        },
+        "IMX": {
+          "NON_ADMIS": 8
+        },
+        "INJ": {
+          "NON_ADMIS": 28
+        },
+        "IO": {
+          "NON_ADMIS": 4
+        },
+        "IOTA": {
+          "NON_ADMIS": 9
+        },
+        "JTO": {
+          "NON_ADMIS": 9,
+          "COMMUN": 1
+        },
+        "JUP": {
+          "NON_ADMIS": 13
+        },
+        "KAS": {
+          "NON_ADMIS": 2
+        },
+        "LDO": {
+          "NON_ADMIS": 13,
+          "COMMUN": 1
+        },
+        "LINEA": {
+          "NON_ADMIS": 4,
+          "COMMUN": 1
+        },
+        "LINK": {
+          "COMMUN": 2,
+          "NON_ADMIS": 21
+        },
+        "LIT": {
+          "NON_ADMIS": 24
+        },
+        "LTC": {
+          "NON_ADMIS": 23
+        },
+        "MEGA": {
+          "NON_ADMIS": 8
+        },
+        "MET": {
+          "NON_ADMIS": 1
+        },
+        "MON": {
+          "NON_ADMIS": 16
+        },
+        "MORPHO": {
+          "NON_ADMIS": 9
+        },
+        "NEAR": {
+          "NON_ADMIS": 71,
+          "COMMUN": 1
+        },
+        "NEO": {
+          "NON_ADMIS": 5,
+          "COMMUN": 2
+        },
+        "NOT": {
+          "NON_ADMIS": 2
+        },
+        "ONDO": {
+          "NON_ADMIS": 22,
+          "COMMUN": 1
+        },
+        "OP": {
+          "NON_ADMIS": 18
+        },
+        "ORDI": {
+          "NON_ADMIS": 1
+        },
+        "PAXG": {
+          "NON_ADMIS": 5
+        },
+        "PENDLE": {
+          "NON_ADMIS": 17
+        },
+        "PENGU": {
+          "NON_ADMIS": 21
+        },
+        "POL": {
+          "NON_ADMIS": 24
+        },
+        "PONS": {
+          "NON_ADMIS": 12
+        },
+        "POPCAT": {
+          "NON_ADMIS": 2
+        },
+        "PUMP": {
+          "NON_ADMIS": 39,
+          "COMMUN": 1
+        },
+        "PURR": {
+          "NON_ADMIS": 5
+        },
+        "PYTH": {
+          "COMMUN": 4,
+          "NON_ADMIS": 13
+        },
+        "RENDER": {
+          "NON_ADMIS": 11
+        },
+        "RESOLV": {
+          "NON_ADMIS": 6
+        },
+        "RUNE": {
+          "NON_ADMIS": 11
+        },
+        "S": {
+          "NON_ADMIS": 7
+        },
+        "SAGA": {
+          "NON_ADMIS": 6
+        },
+        "SEI": {
+          "NON_ADMIS": 16
+        },
+        "SKY": {
+          "COMMUN": 1,
+          "NON_ADMIS": 3
+        },
+        "SOL": {
+          "NON_ADMIS": 23,
+          "COMMUN": 3
+        },
+        "SPX": {
+          "NON_ADMIS": 5
+        },
+        "STBL": {
+          "NON_ADMIS": 2
+        },
+        "STRK": {
+          "COMMUN": 2,
+          "NON_ADMIS": 28
+        },
+        "STX": {
+          "NON_ADMIS": 15
+        },
+        "SUI": {
+          "NON_ADMIS": 38,
+          "COMMUN": 1
+        },
+        "SYRUP": {
+          "NON_ADMIS": 4
+        },
+        "TAO": {
+          "NON_ADMIS": 28
+        },
+        "TIA": {
+          "NON_ADMIS": 20,
+          "COMMUN": 1
+        },
+        "TNSR": {
+          "NON_ADMIS": 1
+        },
+        "TRUMP": {
+          "NON_ADMIS": 13
+        },
+        "TRX": {
+          "NON_ADMIS": 2
+        },
+        "UNI": {
+          "NON_ADMIS": 29
+        },
+        "USELESS": {
+          "NON_ADMIS": 6
+        },
+        "VIRTUAL": {
+          "NON_ADMIS": 7
+        },
+        "VVV": {
+          "NON_ADMIS": 24,
+          "COMMUN": 1
+        },
+        "W": {
+          "NON_ADMIS": 21
+        },
+        "WIF": {
+          "NON_ADMIS": 29
+        },
+        "WLD": {
+          "NON_ADMIS": 33,
+          "COMMUN": 3
+        },
+        "WLFI": {
+          "NON_ADMIS": 17
+        },
+        "XLM": {
+          "NON_ADMIS": 11
+        },
+        "XMR": {
+          "NON_ADMIS": 17
+        },
+        "XPL": {
+          "NON_ADMIS": 37
+        },
+        "XRP": {
+          "NON_ADMIS": 24
+        },
+        "ZEC": {
+          "NON_ADMIS": 85,
+          "COMMUN": 3
+        },
+        "ZETA": {
+          "NON_ADMIS": 4
+        },
+        "ZRO": {
+          "NON_ADMIS": 52,
+          "COMMUN": 3
+        },
+        "io:AAPL": {
+          "NON_ADMIS": 3
+        },
+        "io:ANTH": {
+          "NON_ADMIS": 1
+        },
+        "io:CRCL": {
+          "NON_ADMIS": 10
+        },
+        "io:DRAM": {
+          "NON_ADMIS": 10
+        },
+        "io:EWY": {
+          "NON_ADMIS": 5
+        },
+        "io:GOOGL": {
+          "NON_ADMIS": 5
+        },
+        "io:INTC": {
+          "NON_ADMIS": 5
+        },
+        "io:IONQ": {
+          "NON_ADMIS": 8
+        },
+        "io:META": {
+          "NON_ADMIS": 6
+        },
+        "io:MU": {
+          "NON_ADMIS": 6
+        },
+        "io:NBIS": {
+          "NON_ADMIS": 12
+        },
+        "io:NVDA": {
+          "NON_ADMIS": 13
+        },
+        "io:SNDK": {
+          "NON_ADMIS": 10
+        },
+        "io:TCNT": {
+          "NON_ADMIS": 5
+        },
+        "kBONK": {
+          "NON_ADMIS": 10
+        },
+        "kLUNC": {
+          "NON_ADMIS": 5
+        },
+        "kPEPE": {
+          "NON_ADMIS": 58
+        },
+        "kSHIB": {
+          "NON_ADMIS": 7
+        },
+        "xyz:AAPL": {
+          "NON_ADMIS": 1
+        },
+        "xyz:ANT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:BABA": {
+          "NON_ADMIS": 7
+        },
+        "xyz:BOT": {
+          "NON_ADMIS": 2
+        },
+        "xyz:BRENTOIL": {
+          "NON_ADMIS": 1
+        },
+        "xyz:CL": {
+          "NON_ADMIS": 3
+        },
+        "xyz:COIN": {
+          "NON_ADMIS": 1
+        },
+        "xyz:GBP": {
+          "NON_ADMIS": 1
+        },
+        "xyz:GOLD": {
+          "NON_ADMIS": 8
+        },
+        "xyz:GOOGL": {
+          "NON_ADMIS": 3
+        },
+        "xyz:MRNA": {
+          "NON_ADMIS": 1
+        },
+        "xyz:MSFT": {
+          "NON_ADMIS": 1
+        },
+        "xyz:MSTR": {
+          "NON_ADMIS": 1
+        },
+        "xyz:NVDA": {
+          "NON_ADMIS": 7
+        },
+        "xyz:PLTR": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SKHX": {
+          "NON_ADMIS": 2
+        },
+        "xyz:SNDK": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SPCX": {
+          "NON_ADMIS": 18
+        },
+        "xyz:TSLA": {
+          "NON_ADMIS": 4
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "transitions": {
+        "ADMIS -> ADMIS": 268,
+        "ADMIS -> CANDIDAT_NON_ADMIS": 4,
+        "CANDIDAT_NON_ADMIS -> ADMIS": 1,
+        "CANDIDAT_NON_ADMIS -> CANDIDAT_NON_ADMIS": 296,
+        "FUNDING_RATES_UNAVAILABLE -> FUNDING_RATES_UNAVAILABLE": 14,
+        "HORS_SOURCE_OU_NON_CAUSAL -> HORS_SOURCE_OU_NON_CAUSAL": 3,
+        "L2_CONNECTION_GAP_CROSSED -> ADMIS": 6,
+        "L2_CONNECTION_GAP_CROSSED -> CANDIDAT_NON_ADMIS": 3,
+        "L2_CONNECTION_GAP_CROSSED -> FUNDING_RATES_UNAVAILABLE": 1,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 8,
+        "L2_CONNECTION_GAP_CROSSED -> STALE_OR_MISSING_EXIT_BOOK": 11,
+        "L2_GAP_EPOCH_CROSSED -> STALE_OR_MISSING_ENTRY_BOOK": 1,
+        "STALE_OR_MISSING_ENTRY_BOOK -> STALE_OR_MISSING_ENTRY_BOOK": 2,
+        "STALE_OR_MISSING_EXIT_BOOK -> STALE_OR_MISSING_EXIT_BOOK": 7,
+        "STALE_OR_MISSING_REFERENCE_BOOK -> NO_OBSERVED_BOOK_FOR_COIN": 13
+      },
+      "par_marche": {
+        "ADA": {
+          "COMMUN": 4,
+          "NON_ADMIS": 7
+        },
+        "AERO": {
+          "COMMUN": 2
+        },
+        "APT": {
+          "COMMUN": 1
+        },
+        "ARB": {
+          "NON_ADMIS": 3
+        },
+        "AVAX": {
+          "NON_ADMIS": 13,
+          "COMMUN": 9
+        },
+        "BNB": {
+          "NON_ADMIS": 5,
+          "COMMUN": 4
+        },
+        "BTC": {
+          "NON_ADMIS": 35,
+          "COMMUN": 28,
+          "GAGNE": 2,
+          "DEPLACE": 1
+        },
+        "DOGE": {
+          "COMMUN": 4,
+          "NON_ADMIS": 3
+        },
+        "DOT": {
+          "NON_ADMIS": 1
+        },
+        "DYM": {
+          "NON_ADMIS": 6,
+          "COMMUN": 4
+        },
+        "ENA": {
+          "NON_ADMIS": 4,
+          "COMMUN": 2
+        },
+        "ETH": {
+          "NON_ADMIS": 17,
+          "GAGNE": 1,
+          "COMMUN": 6
+        },
+        "ETHFI": {
+          "NON_ADMIS": 5
+        },
+        "FARTCOIN": {
+          "COMMUN": 1
+        },
+        "HYPE": {
+          "NON_ADMIS": 13,
+          "COMMUN": 5
+        },
+        "LINK": {
+          "COMMUN": 4,
+          "NON_ADMIS": 12
+        },
+        "LIT": {
+          "NON_ADMIS": 15,
+          "GAGNE": 1,
+          "COMMUN": 10
+        },
+        "LTC": {
+          "NON_ADMIS": 1
+        },
+        "MON": {
+          "NON_ADMIS": 3,
+          "COMMUN": 2
+        },
+        "NEAR": {
+          "NON_ADMIS": 22,
+          "COMMUN": 31
+        },
+        "ONDO": {
+          "NON_ADMIS": 14,
+          "COMMUN": 5
+        },
+        "PONS": {
+          "NON_ADMIS": 2
+        },
+        "PUMP": {
+          "COMMUN": 8,
+          "NON_ADMIS": 10
+        },
+        "SOL": {
+          "COMMUN": 6,
+          "NON_ADMIS": 18
+        },
+        "STBL": {
+          "COMMUN": 1,
+          "NON_ADMIS": 1
+        },
+        "STRK": {
+          "NON_ADMIS": 1
+        },
+        "SUI": {
+          "NON_ADMIS": 9,
+          "COMMUN": 5
+        },
+        "TAO": {
+          "COMMUN": 15,
+          "NON_ADMIS": 20
+        },
+        "TRUMP": {
+          "NON_ADMIS": 15,
+          "COMMUN": 10
+        },
+        "UNI": {
+          "NON_ADMIS": 15,
+          "COMMUN": 11,
+          "DEPLACE": 1
+        },
+        "VVV": {
+          "GAGNE": 1,
+          "COMMUN": 19,
+          "NON_ADMIS": 23
+        },
+        "XMR": {
+          "COMMUN": 22,
+          "NON_ADMIS": 21,
+          "GAGNE": 2
+        },
+        "XPL": {
+          "COMMUN": 2,
+          "DEPLACE": 2
+        },
+        "XRP": {
+          "NON_ADMIS": 5
+        },
+        "ZEC": {
+          "COMMUN": 1,
+          "NON_ADMIS": 2
+        },
+        "ZETA": {
+          "COMMUN": 2,
+          "NON_ADMIS": 3
+        },
+        "ZRO": {
+          "COMMUN": 32,
+          "NON_ADMIS": 17
+        },
+        "io:SNDK": {
+          "NON_ADMIS": 1
+        },
+        "kPEPE": {
+          "NON_ADMIS": 15,
+          "COMMUN": 11
+        },
+        "xyz:CBRS": {
+          "COMMUN": 1
+        },
+        "xyz:NATGAS": {
+          "NON_ADMIS": 1
+        },
+        "xyz:SKHX": {
+          "NON_ADMIS": 1
+        }
+      }
+    }
+  ],
+  "temoin_sha256": "5a97ba68a5fe0a7354647c023aef27423647a03b2f5cbb480a3fe4ffbb847489",
+  "reference_sha256": "24ff142b624ff99eae9ec2c9716ef02e32770a80dd3cebf950c9833863fb24a0",
+  "outil_sha256": "e9b5eda4f116d06ece7f4cce53344d586d372a5e82b2e64193309a73a7d9fdc1",
+  "sources_sha256": {
+    "copy_vault_executable.py": "df6bfb06673c3e5801ca07e4b6418d22ee6ed889fc13e7b8543fe8b81db25ef1",
+    "copy_vault_executable_execution.py": "13f7dcf2c5a95f6c725b7f8eba47fcd619b5e6222cfced3233ebdf9278cb35cb",
+    "copy_vault_book_index.py": "d7fa11cf98da1584d0fee04ec5b1363f2bcbb087bbbb6217065311a3418284d1",
+    "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+    "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+    "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+    "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+    "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+    "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+    "copy_vault_book_loader.py": "052115b67ae33d18838a612e47a6b4ca3b17b955b96b04321143be6840fb6de5",
+    "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+    "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+    "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+    "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+    "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+    "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+    "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+    "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+    "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+  }
+}

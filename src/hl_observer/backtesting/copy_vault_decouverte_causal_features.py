@@ -30,7 +30,7 @@ class DecouverteConfig:
     # « contre la tendance », grandit de 4 a 24 h alors que le cout par aller-retour est fixe). Ses cellules sont
     # pre-enregistrees et comptees dans le N du DSR comme les autres.
     horizons_h: tuple[int, ...] = (4, 12, 24, 48)
-    causal_features_version: str = "copy-vault-causal-features.v3"
+    causal_features_version: str = "copy-vault-causal-features.v7"
     gap_ms: int = 300_000
     min_decision_usd: float = 1_000.0
     reaction_ms: int = 60_000
@@ -40,7 +40,12 @@ class DecouverteConfig:
     glissement_bps: float = 1.0
     bande_tendance_neutre_bps: float = 0.0       # bande predeclaree; zero signifie mouvement exactement stable
     couverture_funding_min: float = 0.9
+    fraicheur_contexte_funding_ms: int = 2 * HEURE_MS
     fenetre_consensus_ms: int = 4 * HEURE_MS
+    fenetre_inversion_ms: int = 30 * 60_000  # ADD opposé du même leader et du même actif
+    fenetre_activite_ms: int = 5 * 60_000  # ADD antérieur du même vault
+    taille_fenetre_add: int = 20
+    taille_min_add: int = 5
     historique_min: int = 10
     historique_a_priori: float = 20.0
     taille_min_historique: int = 20
@@ -56,18 +61,34 @@ class DecouverteConfig:
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+def _temps_numeriques(colonne: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """Accepte uniquement des millisecondes entières représentables sans perte."""
+    if pd.api.types.is_object_dtype(colonne.dtype):
+        types_valides = colonne.map(lambda v: isinstance(v, (int, float, np.integer, np.floating))
+                                   and not isinstance(v, (bool, np.bool_))).to_numpy(dtype=bool)
+        colonne = colonne.where(types_valides, np.nan)
+    else:
+        numerique = (pd.api.types.is_numeric_dtype(colonne.dtype)
+                     and not pd.api.types.is_bool_dtype(colonne.dtype)
+                     and not pd.api.types.is_complex_dtype(colonne.dtype))
+        if not numerique:
+            return np.full(len(colonne), np.nan), np.zeros(len(colonne), dtype=bool)
+        types_valides = np.ones(len(colonne), dtype=bool)
+    valeurs = pd.to_numeric(colonne, errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    valides = (types_valides & np.isfinite(valeurs) & (valeurs > 0) & (valeurs <= 2**53 - 1)
+               & (valeurs == np.floor(valeurs)))
+    return valeurs, valides
+
+
 def temps_disponibilite_ms(out: pd.DataFrame, config: DecouverteConfig | None = None) -> np.ndarray:
     """Borne basse causale de disponibilite; jamais avant le dernier fill ni sa reception connue."""
     config = config or DecouverteConfig()
     t0 = out["t0"].to_numpy(dtype=np.int64) if len(out) else np.array([], dtype=np.int64)
     dernier = out["t_last"].to_numpy(dtype=np.int64) if "t_last" in out.columns else t0
     base = np.maximum(t0, dernier)
-    limite_int64 = np.iinfo(np.int64).max
     if "obs" in out.columns:
-        observation = pd.to_numeric(out["obs"], errors="coerce").to_numpy(dtype=float)
-        observation_valide = (np.isfinite(observation) & (observation > 0)
-                              & (observation >= base) & (observation == np.floor(observation))
-                              & (observation <= limite_int64))
+        observation, observation_valide = _temps_numeriques(out["obs"])
+        observation_valide &= observation >= base
         observation_ms = np.where(observation_valide, observation, -1).astype(np.int64)
     else:
         observation_ms = np.full(base.shape, -1, dtype=np.int64)
@@ -76,9 +97,8 @@ def temps_disponibilite_ms(out: pd.DataFrame, config: DecouverteConfig | None = 
     delay_ms = max(0, int(config.retard_observation_ms))
     deadline = base + gap_ms
     if "aggregation_closed_at_ms" in out.columns:
-        cloture = pd.to_numeric(out["aggregation_closed_at_ms"], errors="coerce").to_numpy(dtype=float)
-        cloture_valide = (np.isfinite(cloture) & (cloture > 0) & (cloture >= minimum) & (cloture >= deadline)
-                          & (cloture == np.floor(cloture)) & (cloture <= limite_int64))
+        cloture, cloture_valide = _temps_numeriques(out["aggregation_closed_at_ms"])
+        cloture_valide &= (cloture >= minimum) & (cloture >= deadline)
         cloture_ms = np.where(cloture_valide, cloture, -1).astype(np.int64)
         minimum = np.where(cloture_valide, np.maximum(minimum, cloture_ms),
                            np.maximum(minimum, deadline + delay_ms))
@@ -86,40 +106,32 @@ def temps_disponibilite_ms(out: pd.DataFrame, config: DecouverteConfig | None = 
         minimum = np.maximum(minimum, deadline + delay_ms)
     fallback = minimum
     if "t_available" in out.columns:
-        disponible = pd.to_numeric(out["t_available"], errors="coerce").to_numpy(dtype=float)
-        valide = (np.isfinite(disponible) & (disponible >= minimum)
-                  & (disponible == np.floor(disponible)) & (disponible <= limite_int64))
+        disponible, valide = _temps_numeriques(out["t_available"])
+        valide &= disponible >= minimum
         return np.where(valide, disponible, fallback).astype(np.int64)
     return fallback
 
 def masque_observation_directe(out: pd.DataFrame, config: DecouverteConfig | None = None) -> np.ndarray:
-    """Preuve directe seulement si réception et clôture de l'agrégat sont observées."""
-    if (not len(out) or "observe_en_direct" not in out.columns or "obs" not in out.columns
-            or "t_available" not in out.columns or "aggregation_closed_at_ms" not in out.columns):
-        return np.zeros(len(out), dtype=bool)
+    """Preuve directe seulement si les timestamps sont explicitement valides et concordants."""
+    refus = np.zeros(len(out), dtype=bool)
+    requis = {"t0", "observe_en_direct", "obs", "t_available", "aggregation_closed_at_ms"}
+    if not len(out) or not requis.issubset(out.columns):
+        return refus
+    gap = (config or DecouverteConfig()).gap_ms
+    if type(gap) is not int or not 0 <= gap <= 2**53 - 1:
+        return refus
     declare = out["observe_en_direct"].map(
         lambda value: isinstance(value, (bool, np.bool_)) and bool(value)
     ).to_numpy(dtype=bool)
-    obs_raw = pd.to_numeric(out["obs"], errors="coerce").to_numpy(dtype=float)
-    available_raw = pd.to_numeric(out["t_available"], errors="coerce").to_numpy(dtype=float)
-    closure_raw = pd.to_numeric(out["aggregation_closed_at_ms"], errors="coerce").to_numpy(dtype=float)
-    limite_int64 = np.iinfo(np.int64).max
-    timestamps_valides = (np.isfinite(obs_raw) & (obs_raw > 0) & (obs_raw == np.floor(obs_raw))
-                          & (obs_raw <= limite_int64) & np.isfinite(available_raw)
-                          & (available_raw == np.floor(available_raw)) & (available_raw <= limite_int64)
-                          & np.isfinite(closure_raw) & (closure_raw > 0)
-                          & (closure_raw == np.floor(closure_raw)) & (closure_raw <= limite_int64))
-    obs = np.where(timestamps_valides, obs_raw, -1).astype(np.int64)
-    available_explicit = np.where(timestamps_valides, available_raw, -1).astype(np.int64)
-    closure = np.where(timestamps_valides, closure_raw, -1).astype(np.int64)
-    t0 = out["t0"].to_numpy(dtype=np.int64)
-    t_last = (pd.to_numeric(out["t_last"], errors="coerce").fillna(-1).to_numpy(dtype=np.int64)
-              if "t_last" in out.columns else t0)
-    disponible = temps_disponibilite_ms(out, config)
-    delai_groupe = max(0, int((config or DecouverteConfig()).gap_ms))
-    return (declare & timestamps_valides & (obs >= t_last) & (closure >= obs)
-            & (closure >= t_last + delai_groupe)
-            & (available_explicit == closure) & (disponible == closure))
+    t0, t0_ok = _temps_numeriques(out["t0"])
+    dernier, dernier_ok = _temps_numeriques(out["t_last"]) if "t_last" in out else (t0, t0_ok)
+    obs, obs_ok = _temps_numeriques(out["obs"])
+    disponible, disponible_ok = _temps_numeriques(out["t_available"])
+    cloture, cloture_ok = _temps_numeriques(out["aggregation_closed_at_ms"])
+    return (declare & t0_ok & dernier_ok & obs_ok & disponible_ok & cloture_ok
+            & (dernier >= t0) & (obs >= dernier) & (cloture >= obs)
+            & (cloture >= dernier + gap) & (disponible == cloture))
+
 
 def _funding_cumule(
     funding: Mapping[tuple[str, int], float], coins: Iterable[str]
@@ -217,9 +229,74 @@ def _prix_sortie_au_temps(panel: Any, cible: np.ndarray, colonne: np.ndarray) ->
     resultat[~np.isfinite(resultat) | (resultat <= 0.0)] = np.nan
     return resultat
 
+def _contexte_funding_asof(contextes: Iterable[Mapping[str, Any]], coins: np.ndarray,
+                            decisions: np.ndarray, fraicheur_ms: int,
+                            lacunes: Iterable[tuple[int, int] | None] = ()) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Dernier contexte reçu à la décision, en mémoire proportionnelle aux décisions.
+
+    Le collecteur metaAndAssetCtxs date la requête et sa réception. Le taux de contexte
+    est une caractéristique observée, distincte des règlements de funding réalisés.
+    Les contextes tardifs, futurs, périmés et contradictoires ne sont jamais imputés.
+    """
+    taux = np.full(len(coins), np.nan)
+    instants = np.full(len(coins), -1, dtype=np.int64)
+    receptions = np.full(len(coins), -1, dtype=np.int64)
+    if type(fraicheur_ms) is not int or not 0 <= fraicheur_ms <= 2**53 - 1 or not len(coins):
+        return taux, instants, receptions
+    groupes = {}
+    for coin in np.unique(coins):
+        indices = np.flatnonzero(coins == coin)
+        indices = indices[np.argsort(decisions[indices], kind="stable")]
+        groupes[coin] = (indices, decisions[indices])
+    for ligne in contextes:
+        if (not isinstance(ligne, Mapping) or ligne.get("source") != "metaAndAssetCtxs"
+                or ligne.get("read_only") is not True or ligne.get("real_execution") is not False):
+            continue
+        coin = ligne.get("coin")
+        if not isinstance(coin, str) or coin not in groupes:
+            continue
+        ts, recu = ligne.get("ts_ms"), ligne.get("received_at_ms")
+        if (type(ts) is not int or type(recu) is not int or not 0 < ts <= recu <= 2**53 - 1):
+            continue
+        indices, temps = groupes[coin]
+        # Une réception à la même milliseconde ne prouve pas qu'elle précède la décision.
+        debut = bisect.bisect_right(temps, recu)
+        fin = bisect.bisect_right(temps, ts + fraicheur_ms)
+        if debut >= fin:
+            continue
+        i = indices[debut:fin]
+        valeur = ligne.get("funding")
+        try:
+            valeur = (float(valeur) if isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+                      else np.nan)
+        except OverflowError:
+            valeur = np.nan
+        if not math.isfinite(valeur):
+            valeur = np.nan
+        plus_recent = (ts > instants[i]) | ((ts == instants[i]) & (recu > receptions[i]))
+        if plus_recent.any():
+            j = i[plus_recent]
+            instants[j], receptions[j], taux[j] = ts, recu, valeur
+        meme = i[(ts == instants[i]) & (recu == receptions[i])]
+        # Deux valeurs différentes à la même réception ne fournissent aucune preuve.
+        if len(meme):
+            taux[meme[taux[meme] != valeur]] = np.nan
+    for lacune in lacunes:
+        # Un shard manquant dans la fenêtre peut contenir un contexte plus récent.
+        if (not isinstance(lacune, (tuple, list)) or len(lacune) != 2
+                or any(type(t) is not int for t in lacune) or not 0 < lacune[0] <= lacune[1] <= 2**53 - 1):
+            masque = np.ones(len(coins), dtype=bool)
+        else:
+            masque = (decisions >= lacune[0]) & (decisions - fraicheur_ms <= lacune[1])
+        taux[masque], instants[masque], receptions[masque] = np.nan, -1, -1
+    return taux, instants, receptions
+
+
 def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tuple[str, int], float],
-             demi_ecarts: Mapping[str, float], config: DecouverteConfig | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Prix d'entree et de sortie, couts, funding porte, et les predicats -- tous lus AVANT l'entree.
+             demi_ecarts: Mapping[str, float], config: DecouverteConfig | None = None,
+             contextes_funding: Iterable[Mapping[str, Any]] = (),
+             lacunes_contextes_funding: Iterable[tuple[int, int] | None] = ()) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Prix et coûts de résultat, ainsi que prédicats disponibles à la décision.
 
     Le predicat de tendance est pris au temps de disponibilite du signal. L'entree attend le premier close present
     apres la reaction; une sortie sur bougies sans close exact reste non mesurable, sans reemploi d'un close stale.
@@ -325,9 +402,16 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
     out["funding_taux_pre_entree"] = taux_avant
     out["funding_couverture_pre_entree"] = couverture_avant
     out["funding_statut_pre_entree"] = np.where(couverture_avant == 1.0, "observe", "absent")
-    out["funding"] = np.where(couverture_avant != 1.0, "inconnu",
-                              np.where(taux_avant == 0.0, "neutre",
-                                       np.where(signe * taux_avant < 0, "recoit", "paie")))
+    # Le dernier règlement historique peut être publié après la décision, même avant l'entrée.
+    # Seul un contexte effectivement reçu avant la décision peut former ce prédicat.
+    taux_contexte, ts_contexte, recu_contexte = _contexte_funding_asof(
+        contextes_funding, coins, disponible, config.fraicheur_contexte_funding_ms, lacunes_contextes_funding)
+    out["funding_taux_contexte"] = taux_contexte
+    out["funding_contexte_ts_ms"] = ts_contexte
+    out["funding_contexte_recu_ms"] = recu_contexte
+    out["funding"] = np.where(~np.isfinite(taux_contexte) | ~np.isin(signe, (-1., 1.)), "inconnu",
+                              np.where(taux_contexte == 0.0, "neutre",
+                                       np.where(signe * taux_contexte < 0, "recoit", "paie")))
     croise = out["crossed"].to_numpy(dtype=float) if "crossed" in out.columns else np.full(len(out), np.nan)
     out["agressif"] = np.where(np.isnan(croise), "inconnu", np.where(croise > 0.5, "oui", "non"))
     heure_utc = (disponible // HEURE_MS) % 24
@@ -386,6 +470,96 @@ def enrichir(dec: pd.DataFrame, panel: Any, *, bar_ms: int, funding: Mapping[tup
     _predicats_causaux(out, config)
     return out, dict(rejets)
 
+def _historiques_add_observes(
+    out: pd.DataFrame, config: DecouverteConfig, disponible: np.ndarray, ordre: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Renforcements précédents, reçus et clos, du même vault natif."""
+    noms = ("inversion_recente", "repetition_recente", "activite_autre_actif", "taille_premier_fill_relative")
+    resultats = {nom: np.full(len(out), "inconnue", dtype=object) for nom in noms}
+    # Une unité peut regrouper plusieurs vaults. Sans identité native, aucun signal.
+    if "action" not in out.columns or "vault" not in out.columns:
+        return resultats
+    for valeur in (config.fenetre_inversion_ms, config.fenetre_activite_ms):
+        if type(valeur) is not int or valeur <= 0:
+            raise ValueError("Les fenêtres d'activité doivent être des entiers positifs")
+    direct = masque_observation_directe(out, config)
+    actions = out["action"].to_numpy()
+    vaults, coins, signes = (out[c].to_numpy() for c in ("vault", "coin", "signe"))
+    identites = np.fromiter((isinstance(v, str) and bool(v.strip()) and isinstance(c, str) and bool(c.strip())
+                             for v, c in zip(vaults, coins, strict=True)), dtype=bool, count=len(out))
+    indices = ordre[direct[ordre] & identites[ordre] & (actions[ordre] == "ADD") & np.isin(signes[ordre], (-1, 1))]
+    if (type(config.taille_fenetre_add) is not int or type(config.taille_min_add) is not int
+            or not 1 <= config.taille_min_add <= config.taille_fenetre_add):
+        raise ValueError("Fenêtre et minimum de taille ADD invalides")
+    montants = (pd.to_numeric(out["premier_fill_usd"], errors="coerce").to_numpy(dtype=float)
+                if "premier_fill_usd" in out.columns else np.full(len(out), np.nan))
+    montants_valides = np.isfinite(montants) & (montants > 0)
+    precision_relative = np.finfo(np.float32).eps
+    # Un groupe contient les montants reçus au même instant. Une frontière ambiguë reste inconnue.
+    tailles: dict[Any, deque[tuple[int, tuple[float | None, ...]]]] = {}
+    nombres: dict[Any, int] = {}
+    derniers: dict[tuple[Any, Any, int], int] = {}
+    # Les deux actifs les plus récents suffisent pour savoir si un autre actif a été observé.
+    actifs: dict[Any, tuple[tuple[Any, int], ...]] = {}
+    pos = 0
+    while pos < len(indices):
+        fin = pos + 1
+        instant = int(disponible[indices[pos]])
+        while fin < len(indices) and disponible[indices[fin]] == instant:
+            fin += 1
+        groupe = indices[pos:fin]
+        medianes: dict[Any, float | None] = {}
+        for i in groupe:
+            vault, coin, signe = vaults[i], coins[i], int(signes[i])
+            if vault not in medianes:
+                historique = tailles.get(vault, ())
+                n = nombres.get(vault, 0)
+                if config.taille_min_add <= n <= config.taille_fenetre_add and historique:
+                    valeurs = [v for _, bloc in historique for v in bloc]
+                    if any(v is None for v in valeurs):
+                        medianes[vault] = None
+                    else:
+                        connus = sorted(v for v in valeurs if v is not None)
+                        milieu = len(connus) // 2
+                        medianes[vault] = (connus[milieu] if len(connus) % 2
+                                           else (connus[milieu - 1] + connus[milieu]) / 2)
+                else:
+                    medianes[vault] = None
+            mediane = medianes[vault]
+            if montants_valides[i] and mediane is not None:
+                # Les montants compacts sont en float32. Une différence au niveau de leur
+                # précision ne permet pas de trancher de quel côté de la médiane se trouve le fill.
+                precision = precision_relative * max(abs(montants[i]), abs(mediane))
+                if abs(montants[i] - mediane) > precision:
+                    resultats["taille_premier_fill_relative"][i] = "oui" if montants[i] > mediane else "non"
+            oppose = derniers.get((vault, coin, -signe))
+            meme = derniers.get((vault, coin, signe))
+            if oppose is not None and instant - oppose <= config.fenetre_inversion_ms:
+                resultats["inversion_recente"][i] = "oui"
+            if meme is not None and instant - meme <= config.fenetre_activite_ms:
+                resultats["repetition_recente"][i] = "oui"
+            if any(c != coin and instant - t <= config.fenetre_activite_ms for c, t in actifs.get(vault, ())):
+                resultats["activite_autre_actif"][i] = "oui"
+        # Les observations simultanées ne peuvent pas se servir mutuellement de passé.
+        nouveaux: dict[Any, list[float | None]] = {}
+        for i in groupe:
+            nouveaux.setdefault(vaults[i], []).append(float(montants[i]) if montants_valides[i] else None)
+        for vault, valeurs in nouveaux.items():
+            historique = tailles.setdefault(vault, deque())
+            historique.append((instant, tuple(valeurs)))
+            n = nombres.get(vault, 0) + len(valeurs)
+            while historique and n - len(historique[0][1]) >= config.taille_fenetre_add:
+                n -= len(historique.popleft()[1])
+            nombres[vault] = n
+        for i in groupe:
+            vault, coin, signe = vaults[i], coins[i], int(signes[i])
+            derniers[vault, coin, signe] = instant
+            precedents = actifs.get(vault, ())
+            actifs[vault] = ((coin, instant),) + tuple(p for p in precedents if p[0] != coin)[:1]
+        pos = fin
+    return resultats
+
+
 def _predicats_causaux(out: pd.DataFrame, config: DecouverteConfig) -> None:
     """Taille, consensus, opposition, historique : chacun ne lit que des decisions ANTERIEURES (en place)."""
     n = len(out)
@@ -442,23 +616,25 @@ def _predicats_causaux(out: pd.DataFrame, config: DecouverteConfig) -> None:
             k += len(groupe)
     out["consensus"] = consensus
     out["opposition"] = opposition
-    # historique : net (suivre) des decisions DENOUEES du meme leader avant cette entree, par horizon
+    for nom, valeurs in _historiques_add_observes(out, config, t_disponible, ordre).items():
+        out[nom] = valeurs
+    # L'historique est connu à la décision, même si l'entrée est retardée après celle-ci.
     entree = out["entree"].to_numpy(dtype=np.int64)
     for h in config.horizons_h:
         net = out[f"net_suivre_{h}h"].to_numpy(dtype=float)
         hist = np.full(n, "inconnu", dtype=object)
-        ordre_e = np.lexsort((np.arange(n), entree))
+        ordre_e = np.lexsort((np.arange(n), t_disponible))
         attente: dict[str, list[tuple[int, float]]] = {}
         resolu: dict[str, list[float]] = {}
         for i in ordre_e:
             tas = attente.setdefault(unit[i], [])
             acc = resolu.setdefault(unit[i], [0.0, 0.0])
-            while tas and tas[0][0] <= entree[i]:
+            while tas and tas[0][0] < t_disponible[i]:
                 _, v = heapq.heappop(tas)
                 acc[0] += v
                 acc[1] += 1.0
             if acc[1] >= config.historique_min:
                 hist[i] = "gagnant" if acc[0] / (acc[1] + config.historique_a_priori) > 0 else "perdant"
-            if math.isfinite(net[i]):
+            if entree[i] >= t_disponible[i] and math.isfinite(net[i]):
                 heapq.heappush(tas, (int(entree[i] + h * HEURE_MS), float(net[i])))
         out[f"historique_{h}h"] = hist

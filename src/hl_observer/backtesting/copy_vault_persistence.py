@@ -63,6 +63,7 @@ class PersistenceConfig:
     cost_bps_per_notional: float = 6.0     # frais taker 4,5 bps + demi-écart 1,5 bps
     slow_turnover_per_day: float = 0.5     # « leader lent » : moins de 0,5 fois son capital traité par jour
     bootstrap_samples: int = 2_000
+    bootstrap_block_periods: int = 4
     permutation_samples: int = 2_000
     confidence: float = 0.95
     negligible_ic: float = 0.05
@@ -119,7 +120,32 @@ def _valeur_a(ts: np.ndarray, valeurs: np.ndarray, borne: int, stale_ms: int) ->
     if connus.size == 0:
         return float("nan")
     index = connus[-1]
-    return float(valeurs[index]) if borne - int(ts[index]) <= stale_ms else float("nan")
+    return float(valeurs[index]) if borne - int(ts[index]) <= stale_ms and np.isfinite(valeurs[index]) else float("nan")
+
+
+def valeurs_debut_periodes(curve: Sequence[tuple[int, float | None, float | None]], periodes: Sequence[int], *,
+                          period_days: int, config: PersistenceConfig) -> np.ndarray:
+    """Valeurs connues aux bornes, indépendamment de la présence du résultat futur."""
+    resultat = np.full(len(periodes), np.nan)
+    if not curve or len(periodes) == 0:
+        return resultat
+    points = sorted(((int(t), float(v)) for t, v, _ in curve
+                     if v is not None and not np.isnan(v)), key=lambda p: p[0])
+    if not points:
+        return resultat
+    ts = np.array([p[0] for p in points], dtype=np.int64)
+    valeurs = np.array([p[1] for p in points], dtype=float)
+    periode_ms = int(period_days) * DAY_MS
+    if periode_ms <= 0:
+        raise ValueError("période strictement positive requise")
+    bornes = np.array(periodes, dtype=np.int64) * periode_ms
+    indices = np.searchsorted(ts, bornes, side="right") - 1
+    valides = indices >= 0
+    indices_surs = np.maximum(indices, 0)
+    valides &= bornes - ts[indices_surs] <= int(periode_ms * config.stale_fraction)
+    valides &= np.isfinite(valeurs[indices_surs]) & (valeurs[indices_surs] > 0)
+    resultat[valides] = valeurs[indices_surs[valides]]
+    return resultat
 
 
 def period_returns(
@@ -150,12 +176,12 @@ def period_returns(
     sortie: dict[int, dict[str, float]] = {}
     for k in range(premier, dernier):
         (v0, p0), (v1, p1) = bornes[k], bornes[k + 1]
-        if any(np.isnan(x) for x in (v0, p0, v1, p1)):
+        if not all(np.isfinite(x) for x in (v0, p0, v1, p1)):
             continue
         gain = p1 - p0
         flux = v1 - v0 - gain                       # dépôts nets des retraits sur la période
         capital = v0 + 0.5 * flux                   # Dietz simple : capital moyen engagé
-        if capital < config.min_capital_usd or v0 <= 0:
+        if not np.isfinite(capital) or capital < config.min_capital_usd or v0 <= 0:
             continue
         sortie[k] = {"ret": gain / capital, "capital": capital, "valeur_debut": v0, "flux_ratio": flux / capital}
     return sortie
@@ -248,10 +274,19 @@ def _spearman(a: np.ndarray, b: np.ndarray) -> float:
     return float(((ra - ra.mean()) * (rb - rb.mean())).mean() / (sa * sb))
 
 
+class EvaluationsNotes(list[dict[str, Any]]):
+    """Lignes mesurables et comptabilité des dates écartées après sélection."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.diagnostics = {"dates_notees": 0, "dates_resultats_incomplets": 0, "resultats_inconnus": 0,
+                            "dates_tete_incomplete": 0, "resultats_tete_inconnus": 0}
+
+
 def evaluer_notes(
     matrice: np.ndarray, notes_par_date: Mapping[int, np.ndarray], *, config: PersistenceConfig | None = None,
     cout_par_periode: np.ndarray | None = None,
-) -> list[dict[str, Any]]:
+) -> EvaluationsNotes:
     """Une ligne par date notée : IC, quantile de tête, univers. ``notes_par_date[t]`` = note de
     chaque vault AVANT la période ``t`` (``NaN`` = non noté) ; le rendement réalisé est ``matrice[:, t]``.
 
@@ -259,14 +294,28 @@ def evaluer_notes(
     ainsi jugées par exactement la même mesure, les mêmes quantiles et les mêmes coûts.
     """
     config = config or PersistenceConfig()
-    lignes: list[dict[str, Any]] = []
+    lignes = EvaluationsNotes()
     for t in sorted(notes_par_date):
         notes = notes_par_date[t]
         suivants = matrice[:, t]
-        selectionnables = ~np.isnan(notes)
-        mesurables = selectionnables & ~np.isnan(suivants)
-        if int(mesurables.sum()) < config.min_vaults_per_date:
+        selectionnables = np.isfinite(notes)
+        if int(selectionnables.sum()) < config.min_vaults_per_date:
             continue
+        lignes.diagnostics["dates_notees"] += 1
+        inconnus = int((selectionnables & ~np.isfinite(suivants)).sum())
+        if inconnus:
+            taille = max(1, int(round(config.top_fraction * int(selectionnables.sum()))))
+            tete = _poids_quantile(notes[selectionnables], taille) > 0
+            inconnus_tete = int((tete & ~np.isfinite(suivants[selectionnables])).sum())
+            # Retirer ces vaults avant le classement ferait dépendre le choix
+            # de leur disponibilité future. La comparaison au témoin exige
+            # ici le résultat de tout l'univers noté à cette date.
+            lignes.diagnostics["dates_resultats_incomplets"] += 1
+            lignes.diagnostics["resultats_inconnus"] += inconnus
+            lignes.diagnostics["dates_tete_incomplete"] += int(inconnus_tete > 0)
+            lignes.diagnostics["resultats_tete_inconnus"] += inconnus_tete
+            continue
+        mesurables = selectionnables
         n, r = notes[mesurables], suivants[mesurables]
         taille = max(1, int(round(config.top_fraction * n.size)))
         tete, queue = _poids_quantile(n, taille), _poids_quantile(-n, taille)
@@ -285,10 +334,10 @@ def evaluer_notes(
             retenus = tete > 0
             ligne["tete_nette"] = (
                 float((tete[retenus] * (r[retenus] - couts[retenus])).sum() / taille)
-                if not np.isnan(couts[retenus]).any() else None
+                if np.isfinite(couts[retenus]).all() else None
             )
-            connus = ~np.isnan(couts)
-            ligne["univers_net"] = float((r[connus] - couts[connus]).mean()) if connus.any() else None
+            # Un témoin partiel ne représente pas l'univers utilisé pour le classement.
+            ligne["univers_net"] = float((r - couts).mean()) if np.isfinite(couts).all() else None
         lignes.append(ligne)
     return lignes
 
@@ -313,11 +362,29 @@ def walk_forward(
 
 # --------------------------------------------------------------------------- agrégation
 
-def _intervalle(valeurs: np.ndarray, *, niveau: float, config: PersistenceConfig, rng: np.random.Generator,
-                ) -> tuple[float, float]:
+def _blocs_contigus(dates: np.ndarray, longueur: int) -> tuple[int, np.ndarray]:
+    """Départs de blocs sans franchir une période absente."""
+    if type(longueur) is not int or longueur <= 0:
+        raise ValueError("longueur de bloc strictement positive requise")
+    n = len(dates)
+    longueur = min(longueur, max(1, n // 2))
+    while longueur > 1:
+        departs = np.array([i for i in range(n - longueur + 1)
+                            if np.all(np.diff(dates[i:i + longueur]) == 1)], dtype=int)
+        if departs.size:
+            return longueur, departs
+        longueur -= 1
+    return 1, np.arange(n)
+
+
+def _intervalle(valeurs: np.ndarray, *, dates: np.ndarray, niveau: float, config: PersistenceConfig,
+                rng: np.random.Generator) -> tuple[float, float]:
     if valeurs.size < 2:
         return float("nan"), float("nan")
-    tirages = rng.integers(0, valeurs.size, size=(config.bootstrap_samples, valeurs.size))
+    longueur, departs = _blocs_contigus(dates, config.bootstrap_block_periods)
+    nombre = -(-valeurs.size // longueur)
+    choisis = rng.choice(departs, size=(config.bootstrap_samples, nombre))
+    tirages = (choisis[:, :, None] + np.arange(longueur)).reshape(config.bootstrap_samples, -1)[:, :valeurs.size]
     moyennes = valeurs[tirages].mean(axis=1)
     alpha = (1.0 - niveau) / 2.0
     return float(np.quantile(moyennes, alpha)), float(np.quantile(moyennes, 1.0 - alpha))
@@ -325,14 +392,19 @@ def _intervalle(valeurs: np.ndarray, *, niveau: float, config: PersistenceConfig
 
 def summarize(lignes: list[dict[str, Any]], *, period_days: int, niveau: float,
               config: PersistenceConfig | None = None) -> dict[str, Any]:
-    """Synthèse d'une configuration : moyennes, intervalles (bootstrap sur les dates), placebo."""
+    """Synthèse d'une configuration : intervalles par blocs temporels et placebo descriptif."""
     config = config or PersistenceConfig()
     rng = np.random.default_rng(config.seed)
+    diagnostics = getattr(lignes, "diagnostics", None)
     if not lignes:
-        return {"dates": 0}
+        return {"dates": 0, **({"couverture_selection": diagnostics} if diagnostics is not None else {})}
     ic = np.array([ligne["ic"] for ligne in lignes], dtype=float)
+    dates = np.array([ligne["t"] for ligne in lignes], dtype=np.int64)
     ic_indefinis = int(np.isnan(ic).sum())
+    dates_ic = dates[~np.isnan(ic)]
     ic = ic[~np.isnan(ic)]
+    voisins = np.diff(dates_ic) == 1
+    ic_avant, ic_apres = ic[:-1][voisins], ic[1:][voisins]
     exces = np.array([ligne["tete"] - ligne["univers"] for ligne in lignes], dtype=float)
     ecart = np.array([ligne["tete"] - ligne["queue"] for ligne in lignes], dtype=float)
     univers = np.array([ligne["univers"] for ligne in lignes], dtype=float)
@@ -349,20 +421,24 @@ def summarize(lignes: list[dict[str, Any]], *, period_days: int, niveau: float,
     bps_jour = 1e4 / period_days
     sortie: dict[str, Any] = {
         "dates": len(lignes),
+        "couverture_selection": diagnostics,
+        "bootstrap_bloc_effectif": min(_blocs_contigus(dates, config.bootstrap_block_periods)[0],
+                                        _blocs_contigus(dates_ic, config.bootstrap_block_periods)[0] if ic.size else 1),
         # dates où l'IC n'existe pas (notes ou rendements tous égaux) : comptées, jamais passées sous silence
         "dates_ic_indefini": ic_indefinis,
         "dates_note_degeneree": int(sum(1 for ligne in lignes if ligne.get("note_degeneree"))),
         "vaults_median_par_date": float(np.median([ligne["n"] for ligne in lignes])),
         "attrition_moyenne": float(np.mean([ligne["attrition"] for ligne in lignes])),
         "ic_moyen": float(ic.mean()) if ic.size else None,
-        "ic_intervalle": _intervalle(ic, niveau=niveau, config=config, rng=rng) if ic.size else None,
+        "ic_intervalle": _intervalle(ic, dates=dates_ic, niveau=niveau, config=config, rng=rng) if ic.size else None,
         "ic_autocorrelation_1": (
-            float(np.corrcoef(ic[:-1], ic[1:])[0, 1]) if ic.size > 3 and ic[:-1].std() > 0 and ic[1:].std() > 0
+            float(np.corrcoef(ic_avant, ic_apres)[0, 1])
+            if ic_avant.size > 2 and ic_avant.std() > 0 and ic_apres.std() > 0
             else None),
         "part_dates_ic_positif": float((ic > 0).mean()) if ic.size else None,
         "exces_tete_bps_jour": float(exces.mean() * bps_jour),
         "exces_tete_intervalle_bps_jour": tuple(
-            x * bps_jour for x in _intervalle(exces, niveau=niveau, config=config, rng=rng)),
+            x * bps_jour for x in _intervalle(exces, dates=dates, niveau=niveau, config=config, rng=rng)),
         "ecart_tete_queue_bps_jour": float(ecart.mean() * bps_jour),
         "tete_bps_jour": float(tete.mean() * bps_jour),
         "univers_bps_jour": float(univers.mean() * bps_jour),
@@ -374,7 +450,7 @@ def summarize(lignes: list[dict[str, Any]], *, period_days: int, niveau: float,
         net = np.array(nets, dtype=float)
         sortie["tete_nette_bps_jour"] = float(net.mean() * bps_jour)
         sortie["tete_nette_intervalle_bps_jour"] = tuple(
-            x * bps_jour for x in _intervalle(net, niveau=niveau, config=config, rng=rng))
+            x * bps_jour for x in _intervalle(net, dates=dates, niveau=niveau, config=config, rng=rng))
         sortie["tete_nette_usd_jour_sur_capital"] = float(net.mean() / period_days * config.capital_usd)
     else:
         sortie["tete_nette_bps_jour"] = None      # rotation inconnue pour au moins un vault retenu
@@ -389,6 +465,8 @@ def verdict_persistance(primaire: Mapping[str, Any], config: PersistenceConfig |
     if dates < config.min_dates or primaire.get("ic_intervalle") is None:
         return {**base, "status": "MORE_DATA",
                 "reason": f"{dates} dates mesurables ; il en faut au moins {config.min_dates}"}
+    if primaire.get("bootstrap_bloc_effectif", 1) < 2:
+        return {**base, "status": "MORE_DATA", "reason": "dates contiguës insuffisantes pour le bootstrap par blocs"}
     ic_bas, ic_haut = primaire["ic_intervalle"]
     ex_bas, ex_haut = primaire["exces_tete_intervalle_bps_jour"]
     if ic_bas > 0 and ex_bas > 0:

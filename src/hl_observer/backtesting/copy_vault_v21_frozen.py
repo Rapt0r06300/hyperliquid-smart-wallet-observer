@@ -890,7 +890,40 @@ def _evaluate_segment(
     taux_funding_par_coin: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     from hl_observer.backtesting.copy_vault_v21_settlement import _evaluate_segment as _implementation
-    return _implementation(metaorders, books_by_coin, segment=segment, start_ms=start_ms, end_ms=end_ms, params=params, capital_scenario_usd=capital_scenario_usd, execution_delay_ms=execution_delay_ms, fee_bps=fee_bps, complete_utc_day_starts_ms=complete_utc_day_starts_ms, prepared_cache=prepared_cache, taux_funding_par_coin=taux_funding_par_coin)
+    result = _implementation(metaorders, books_by_coin, segment=segment, start_ms=start_ms, end_ms=end_ms, params=params, capital_scenario_usd=capital_scenario_usd, execution_delay_ms=execution_delay_ms, fee_bps=fee_bps, complete_utc_day_starts_ms=complete_utc_day_starts_ms, prepared_cache=prepared_cache, taux_funding_par_coin=taux_funding_par_coin)
+    # Une paire écartée après examen de sa sortie peut libérer artificiellement
+    # du capital pour une entrée suivante. Le portefeuille restant est descriptif.
+    audit = result.get("replay_audit")
+    incomplete = audit.get("INCOMPLETE_EPISODE_REJECTED", 0) if isinstance(audit, Mapping) else None
+    coverage_known = type(incomplete) is int and incomplete >= 0
+    result["paired_episode_coverage"] = {
+        "status": "COMPLETE_FOR_EVALUATED_PAIRS" if coverage_known and incomplete == 0 else "UNPROVEN",
+        "incomplete_pairs": incomplete if coverage_known else None,
+    }
+    if not coverage_known or incomplete:
+        result["eligible"] = False
+        result["status"] = "FAIL"
+        result["reasons"] = list(dict.fromkeys([
+            *result.get("reasons", []), "PORTFOLIO_EPISODE_COVERAGE_UNPROVEN",
+        ]))
+        result["exploratory_partial_portfolio"] = {
+            key: result.get(key) for key in (
+                "paper_final_equity_usd", "paper_final_equity_usd_exact_decimal",
+                "daily_mean_net_pnl_usd", "active_day_mean_net_pnl_usd", "calendar_day_statistics",
+                "daily_mean_net_pnl_estimate_usd", "active_day_mean_net_pnl_estimate_usd",
+            )
+        }
+        result["portfolio_financeability_ok"] = False
+        result["paper_final_equity_reconciled"] = False
+        result["paper_final_equity_usd"] = None
+        result["paper_final_equity_usd_exact_decimal"] = None
+        result["daily_mean_net_pnl_usd"] = None
+        result["active_day_mean_net_pnl_usd"] = None
+        result["daily_mean_net_pnl_estimate_usd"] = None
+        result["active_day_mean_net_pnl_estimate_usd"] = None
+        result["daily_mean_net_pnl_status"] = "UNMEASURABLE"
+        result["calendar_day_statistics"] = {"status": "UNMEASURABLE"}
+    return result
 
 
 def evaluate_frozen_v21_segment(

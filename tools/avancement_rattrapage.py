@@ -39,7 +39,7 @@ try:                      # 3 a 5 fois plus rapide ; tout refus retombe sur json
 except ImportError:       # pragma: no cover - orjson est installe dans tools/python
     _orjson = None
 
-from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
+from hl_observer.datasets.flux_compresse import lister_rubans_complets, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 ETAT = Path("runtime") / "data" / "backfill_candles_etat.json"
@@ -162,7 +162,7 @@ def profondeur_depuis_coffre(dossier: Path, *, cache: CacheRubans | None = None)
     maintenant_h = int(_t.time()) // 3600
     cache = cache if cache is not None else CacheRubans()
     plus_ancien: dict[str, int] = {}
-    for f in lister_rubans(dossier) if dossier.is_dir() else ():
+    for f in lister_rubans_complets(dossier) if dossier.is_dir() else ():
         # cle "ts_ms" : le meme resume sert aux heures du funding (une seule lecture du ruban)
         for coin, h in cache.resume(f, "ts_ms")["plus_ancien"].items():
             if coin not in plus_ancien or h < plus_ancien[coin]:
@@ -183,7 +183,7 @@ def heures_scellees(dossier: Path, cle: str, *, interval: str | None = None,
     cache = cache if cache is not None else CacheRubans()
     cle_heures = TOUTES if interval is None else "i:" + interval
     out: set[int] = set()
-    for f in lister_rubans(dossier) if dossier.is_dir() else ():
+    for f in lister_rubans_complets(dossier) if dossier.is_dir() else ():
         out |= _depuis_plages(cache.resume(f, cle).get("heures", {}).get(cle_heures, []))
     return out
 

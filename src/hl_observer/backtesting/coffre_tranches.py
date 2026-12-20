@@ -350,7 +350,18 @@ def flux(root: str | Path, shards: Iterable[Mapping[str, Any]], *, famille: str,
     c.setdefault("lignes_hors_coin", 0)
     c.setdefault("lignes_hors_fenetre", 0)
     echec_tranche = False
-    for entree in shards or ():
+    shards = list(shards or ())
+    # 15/12/2026 : le coffre vit sur GitHub. Un fragment absent du disque mais inscrit à l'index en ligne revient,
+    # identique à son empreinte, avant la lecture ; sinon il reste absent et la tranche est refusée comme avant.
+    absents = [str(e.get("shard") or "") for e in shards
+               if e.get("shard") and not (racine / str(e.get("shard"))).is_file()]
+    if absents:
+        from hl_observer.datasets import coffre_en_ligne
+        retour = coffre_en_ligne.ramener(racine, absents)
+        c["ramenes_de_github"] = int(c.get("ramenes_de_github") or 0) + len(retour["rendus"])
+        if retour["refuses"]:
+            c.setdefault("pieces_github_refusees", []).extend(retour["refuses"])
+    for entree in shards:
         rel = str(entree.get("shard") or "")
         chemin = (racine / rel).resolve()
         try:

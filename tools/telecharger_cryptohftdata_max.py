@@ -33,6 +33,16 @@ REGLES
   * reprise : un jour deja ecrit n'est jamais retelecharge ; un jour ecrit AVEC des heures en erreur est repare au
     lancement suivant (fichiers recopies du zip existant, seules les heures manquantes sont redemandees) ; ecriture
     atomique (fichier temporaire puis renommage) ;
+  * 16/12/2026 : une periode de cotation est PROLONGEE jusqu'au dernier jour demande quand le symbole cotait encore au
+    dernier jour verifie (``brut/FENETRES_VERIFIEES.json``). Avant, elle restait arretee au jour ou elle avait ete
+    trouvee (29/11 pour 691 symboles sur 839) : aucun jour plus recent n'entrait plus jamais au plan, sans un mot. La
+    periode d'un symbole neuf est cherchee sur TOUTE l'archive, quels que soient les jours demandes ;
+  * 16/12/2026 : ``--types`` / ``--marches`` : le labo ne demande que ce dont il a besoin
+    (``cryptohftdata_au_besoin.py``) ; sans eux, tout, comme avant (le .cmd ne change pas) ;
+  * 16/12/2026 (Florent : « Il faut trouver un moyen aussi de récupérer les ticks ») : les ticks de nos AUTRES places
+    (Binance, Bybit, Bitget ; collecte arrêtée le 13/12) avec ``--marches <place> --types ... --symboles ...`` : seulement
+    les symboles que suivaient nos collecteurs, jamais toute une place, jamais mêlée à Hyperliquid dans un lancement ; la
+    liste publique d'Hyperliquid (``CATALOGUE_SYMBOLES.json``) n'est ni lue ni touchée. Sans ``--marches``, rien ne change ;
   * garde disque : arret propre si l'espace libre passe sous ``--reserve-go`` (120 Go par defaut) ;
   * la cle est lue dans le fichier de Florent (jamais affichee, jamais ecrite) ;
   * SOURCE EXTERNE : validation separee, jamais SAFE automatiquement, jamais comptee comme un historique recu par Alina.
@@ -46,6 +56,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -53,9 +64,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 for _chemin in (ROOT / "src", ROOT / "tools"):
@@ -65,24 +76,44 @@ for _chemin in (ROOT / "src", ROOT / "tools"):
 import collecter_cryptohftdata as C  # noqa: E402
 from collecter_binance_funding import Refus  # noqa: E402
 from cryptohftdata_affichage import Progression, barre, duree_lisible, nombre  # noqa: E402,F401 -- reexportes
-from cryptohftdata_compacteur import autre_telechargement_en_cours, chemin_compacte, compacteur_en_cours  # noqa: E402,F401
+from cryptohftdata_compacteur import (  # noqa: E402,F401
+    autre_telechargement_en_cours,
+    chemin_compacte,
+    compacteur_en_cours,
+)
 from cryptohftdata_reseau import (  # noqa: E402,F401 -- reexportes : tests, certificateur
-    PARALLELE_DEPART, PARALLELE_MAX, REFUS_DEFINITIFS, SATURATION, ClientCHD, ErreurFichier, Regulateur, _code_http,
-    _entier, _est_un_delai, _secondes, lecteur_robuste)
+    PARALLELE_DEPART,
+    PARALLELE_MAX,
+    REFUS_DEFINITIFS,
+    SATURATION,
+    ClientCHD,
+    ErreurFichier,
+    Regulateur,
+    _code_http,
+    _entier,
+    _est_un_delai,
+    _secondes,
+    lecteur_robuste,
+)
 
 SYMBOLES_URL = "https://api.cryptohftdata.com/v1/symbols"
 DEBUT_ARCHIVE = dt.date(2025, 9, 29)
 BRUT = C.DOSSIER / "brut"
 #: ordre de priorite ; tout autre type decouvert sur leur liste passe a la fin
+HYPERLIQUID = ("hyperliquid_futures", "hyperliquid_spot")
+#: 16/12/2026 : nos autres places, chez CryptoHFTData (liste publique lue le 16/12 : les six types pour chacune)
+PLACES = {"binance_futures": "Binance", "bybit": "Bybit", "bitget_futures": "Bitget"}
+SYMBOLE_SUR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")      # il entre dans l'adresse et le nom du fichier
 PRIORITE = {
     "hyperliquid_futures": ("mark_price", "open_interest", "trades", "orderbook"),
     "hyperliquid_spot": ("mark_price", "open_interest", "trades", "orderbook"),
+    **{m: ("mark_price", "open_interest", "liquidations", "ticker", "trades", "orderbook") for m in PLACES},
 }
 TYPES_CONNUS = ("orderbook", "trades", "ticker", "mark_price", "open_interest", "liquidations")
 SONDES_HEURES = (0, 6, 12, 18)
 NOMS_TYPES = {"mark_price": "prix de marque", "open_interest": "interet ouvert", "trades": "transactions",
               "orderbook": "carnets d'ordres", "ticker": "ticker", "liquidations": "liquidations"}
-NOMS_MARCHES = {"hyperliquid_futures": "perpetuels", "hyperliquid_spot": "comptant"}
+NOMS_MARCHES = {"hyperliquid_futures": "perpetuels", "hyperliquid_spot": "comptant", **PLACES}
 
 
 # --------------------------------------------------------------------------- liste des symboles
@@ -108,8 +139,8 @@ def lire_json(url: str, *, essais: int = 2, timeout_s: float = 20.0) -> dict | N
 def catalogue(lire: Callable[[str], dict | None] = lire_json) -> dict[str, dict[str, list[str]]]:
     """{marche: {type: [symboles]}} d'apres leur liste publique (types sans symbole omis). Les 12 lectures partent en
     meme temps (1/12 : les types qui n'existent pas font attendre le site ~40 s chacun ; en serie, 2 a 3 minutes)."""
-    demandes = [(m, t) for m in PRIORITE for t in TYPES_CONNUS]
-    sortie: dict[str, dict[str, list[str]]] = {m: {} for m in PRIORITE}
+    demandes = [(m, t) for m in HYPERLIQUID for t in TYPES_CONNUS]     # 16/12 : jamais les places (des milliers)
+    sortie: dict[str, dict[str, list[str]]] = {m: {} for m in HYPERLIQUID}
     with ThreadPoolExecutor(max_workers=len(demandes)) as pool:
         futurs = {pool.submit(lire, SYMBOLES_URL + "?" + urllib.parse.urlencode({"exchange": m, "data_type": t})): (m, t)
                   for m, t in demandes}
@@ -210,6 +241,19 @@ def situer(lire, marche: str, type_: str, symbole: str, debut: dt.date, fin: dt.
     return fenetre_de_cotation(lire_et_compter, marche, type_, symbole, debut, fin), erreurs
 
 
+def situer_sur_l_archive(lire, marche: str, type_: str, symbole: str, debut: dt.date,
+                         fin: dt.date) -> tuple[tuple[str, str] | None, int]:
+    """16/12/2026 : la periode sur les jours demandes, prolongee vers le passe jusqu'au debut de l'archive si le symbole
+    cotait deja au premier jour demande. La periode gardee ne depend donc pas des jours demandes (sinon les jours plus
+    anciens d'un symbole trouve pendant une demande bornee du labo ne seraient jamais pris)."""
+    fen, erreurs = situer(lire, marche, type_, symbole, debut, fin)
+    if fen and not erreurs and fen[0] == debut.isoformat() and debut > DEBUT_ARCHIVE:
+        avant, erreurs = situer(lire, marche, type_, symbole, DEBUT_ARCHIVE, debut)
+        if avant:
+            fen = (avant[0], fen[1])
+    return fen, erreurs
+
+
 def a_situer(cat: dict, fenetres: dict) -> list[tuple[str, str, str]]:
     """(marche, type sonde, symbole) restant a situer. Chaque symbole est sonde sur le PREMIER type qui le publie
     (1/12 : la 1re version sondait tout le marche sur un seul type ; un symbole absent de ce type n'aurait jamais ete
@@ -220,6 +264,35 @@ def a_situer(cat: dict, fenetres: dict) -> list[tuple[str, str, str]]:
         for s in (sorted(set().union(*types.values())) if types else ()):
             if f"{marche}|{s}" not in fenetres:
                 sortie.append((marche, next(t for t in ordre if s in types[t]), s))
+    return sortie
+
+
+#: 16/12/2026 : cle des periodes trouvees avant le correctif (FENETRES.json sans date de verification) : leur dernier jour
+#: le plus recent, c'est-a-dire le ``fin`` du lancement qui les a trouvees.
+VERIFIEES_AVANT = "*"
+
+
+def filtrer(cat: dict, *, types: list[str] | None = None, marches: list[str] | None = None) -> dict:
+    """16/12/2026 : le catalogue reduit aux types et marches demandes (``None`` : tout)."""
+    return {m: {t: s for t, s in ts.items() if types is None or t in types}
+            for m, ts in cat.items() if marches is None or m in marches}
+
+
+def fenetres_a_prolonger(cat: dict, fenetres: dict, verifiees: dict, fin: dt.date) -> list[tuple[str, str, str, dt.date]]:
+    """16/12/2026 : (marche, type sonde, symbole, depuis) des periodes a prolonger jusqu'a ``fin`` : le symbole cotait
+    encore au dernier jour VERIFIE de sa periode (ou n'avait encore aucune donnee : cotation plus recente). Un symbole
+    dont la cotation s'est arretee avant ce jour n'est jamais re-sonde."""
+    sortie = []
+    for marche, types in cat.items():
+        ordre = ordre_des_types(marche, list(types))
+        for s in (sorted(set().union(*types.values())) if types else ()):
+            cle = f"{marche}|{s}"
+            if cle not in fenetres:
+                continue                                    # jamais situe : c'est l'etape 2 qui s'en charge
+            verifie, fen = verifiees.get(cle, verifiees.get(VERIFIEES_AVANT)), fenetres[cle]
+            if not verifie or verifie >= fin.isoformat() or (fen and fen[1] != verifie):
+                continue
+            sortie.append((marche, next(t for t in ordre if s in types[t]), s, dt.date.fromisoformat(fen[1] if fen else verifie)))
     return sortie
 
 
@@ -370,13 +443,20 @@ def plan_des_jours(cat: dict, fenetres: dict, debut: dt.date, fin: dt.date, doss
     racine = dossier.parents[len(BRUT.parts) - 1] if tuple(dossier.parts[-len(BRUT.parts):]) == BRUT.parts and len(dossier.parents) >= len(BRUT.parts) else None
     for marche, types in cat.items():
         for type_ in ordre_des_types(marche, list(types)):
+            # 17/12 : un jour compacte envoye au depot prive puis retire du PC reste fait (il revient par
+            # coffre_en_ligne.ramener) ; sans cela, toute periode demandee le retelechargeait.
+            en_ligne: set[str] = set()
+            if racine is not None:
+                import presence_en_ligne as PEL
+
+                en_ligne = PEL.noms_en_ligne(racine, chemin_compacte(racine, marche, type_, "x").parent, ".parquet")
             for k in range(jours):
                 jour = (fin - dt.timedelta(days=k)).isoformat()
                 rel = f"{marche}/{type_}/{jour}.zip"
                 if (dossier / rel).is_file() and rel not in incomplets:
                     continue
                 # 1/12 : un jour compacte (verifie, ZIP brut retire, range dans le coffre) est fait : jamais retelecharge
-                if racine is not None and chemin_compacte(racine, marche, type_, jour).is_file():
+                if racine is not None and (jour in en_ligne or chemin_compacte(racine, marche, type_, jour).is_file()):
                     continue
                 actifs = [s for s in types[type_] if fenetres.get(f"{marche}|{s}")
                           and fenetres[f"{marche}|{s}"][0] <= jour <= fenetres[f"{marche}|{s}"][1]]
@@ -437,7 +517,7 @@ def mesurer_tailles(taille: Callable[[str], int | None], plan: list, *, par_grou
 
     mesures: dict[tuple[str, str], list[int]] = collections.defaultdict(list)
     with ThreadPoolExecutor(max_workers=max(1, en_parallele)) as pool:
-        for (groupe, _), t in zip(echantillons, pool.map(sure, [c for _, c in echantillons])):
+        for (groupe, _), t in zip(echantillons, pool.map(sure, [c for _, c in echantillons]), strict=True):
             if t is not None:
                 mesures[groupe].append(t)
     return {g: (sum(mesures[g]) / len(mesures[g]) if mesures.get(g) else None) for g in groupes}
@@ -459,7 +539,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="ne lance pas la compression sans perte en parallele (tests)")
     ap.add_argument("--relire-liste", action="store_true",
                     help="relit la liste publique des symboles meme si celle enregistree a moins de 24 h")
+    ap.add_argument("--types", nargs="+", choices=TYPES_CONNUS, default=None,
+                    help="seulement ces types (16/12 : le labo demande ce dont il a besoin ; defaut : tous)")
+    ap.add_argument("--marches", nargs="+", choices=tuple(NOMS_MARCHES), default=None,
+                    help="seulement ces marches (defaut : Hyperliquid, tous ses marches)")
+    ap.add_argument("--symboles", nargs="+", default=None,
+                    help="16/12 : pour une place (Binance, Bybit, Bitget) : les symboles voulus, obligatoires")
     a = ap.parse_args(argv)
+    places = [m for m in (a.marches or ()) if m in PLACES]
+    if places and (len(places) != len(a.marches) or not a.types or not a.symboles
+                   or not all(SYMBOLE_SUR.fullmatch(s) for s in a.symboles)):
+        print("Places (Binance, Bybit, Bitget) : --types et --symboles obligatoires, symboles simples, sans marche "
+              "Hyperliquid dans le meme lancement (jamais toute une place d'office). Rien n'est demande.", flush=True)
+        return 2
     root = Path(a.root)
     dossier = root / BRUT
     dossier.mkdir(parents=True, exist_ok=True)
@@ -467,12 +559,17 @@ def main(argv: list[str] | None = None) -> int:
     debut = dt.date.fromisoformat(a.debut)
     fin = dt.date.fromisoformat(a.fin) if a.fin else (dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1))
     print("=" * 78, flush=True)
-    print(f" CryptoHFTData -> Hyperliquid : tout l'historique publie, du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}", flush=True)
+    vers = (", ".join(PLACES[m] for m in places) + " (les ticks de nos places)") if places else "Hyperliquid"
+    print(f" CryptoHFTData -> {vers} : tout l'historique publie, du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}", flush=True)
     print(" 3 etapes : (1) liste des symboles  (2) periode de cotation de chaque symbole  (3) telechargement", flush=True)
     print(" Tu peux fermer la fenetre a tout moment : au prochain lancement, tout reprend ou ca s'etait arrete.", flush=True)
     print("=" * 78, flush=True)
     cat_p = dossier / "CATALOGUE_SYMBOLES.json"
-    if a.hors_ligne:
+    if places:
+        cat = {m: {t: sorted(set(a.symboles)) for t in a.types} for m in places}
+        print(f"ETAPE 1/3 - liste des symboles : les {len(set(a.symboles))} que suivaient nos collecteurs (la liste "
+              "publique d'Hyperliquid n'est pas lue).", flush=True)
+    elif a.hors_ligne:
         if not cat_p.is_file():
             print("catalogue absent : lancer une fois sans --hors-ligne", flush=True)
             return 0
@@ -489,7 +586,11 @@ def main(argv: list[str] | None = None) -> int:
                   "types absents)...", flush=True)
             cat = catalogue()
             cat_p.write_bytes(json.dumps({"lu_a": time.time(), "marches": cat}, ensure_ascii=False, indent=1).encode("utf-8"))
-    for marche, types in cat.items():
+    cat_plan = filtrer(cat, types=a.types, marches=a.marches)
+    if a.types or a.marches:
+        print(f"   demande du labo : types {', '.join(a.types or ['tous'])} ; marches {', '.join(a.marches or ['tous'])}.",
+              flush=True)
+    for marche, types in cat_plan.items():
         for type_ in ordre_des_types(marche, list(types)):
             print(f"   {marche:20s} {type_:14s} {len(types[type_]):4d} symboles", flush=True)
     if a.plan:
@@ -512,12 +613,49 @@ def main(argv: list[str] | None = None) -> int:
     verifier = garde(dossier, a.reserve_go)
     fen_p = dossier / "FENETRES.json"
     fenetres = json.loads(fen_p.read_text(encoding="utf-8")) if fen_p.is_file() else {}
+    verif_p = dossier / "FENETRES_VERIFIEES.json"
+    verifiees = json.loads(verif_p.read_text(encoding="utf-8")) if verif_p.is_file() else {}
+    if VERIFIEES_AVANT not in verifiees and any(fenetres.values()):
+        verifiees[VERIFIEES_AVANT] = max(v[1] for v in fenetres.values() if v)
     journal = dossier / "JOURNAL.ndjson"
 
     def enregistrer_fenetres() -> None:
-        tmp = fen_p.with_suffix(".tmp")
-        tmp.write_bytes(json.dumps(fenetres, ensure_ascii=False, indent=1).encode("utf-8"))
-        os.replace(tmp, fen_p)
+        for chemin, contenu in ((fen_p, fenetres), (verif_p, verifiees)):
+            tmp = chemin.with_suffix(".tmp")
+            tmp.write_bytes(json.dumps(contenu, ensure_ascii=False, indent=1).encode("utf-8"))
+            os.replace(tmp, chemin)
+
+    def sonder(travaux: list[tuple[str, str, str, dt.date]], garder: Callable[[str, object], None],
+               chercher: Callable = situer) -> int:
+        """Cherche la periode de chaque (marche, type sonde, symbole, depuis) jusqu'a ``fin`` ; ``garder`` recoit chaque
+        periode trouvee SANS erreur (la verification est alors notee a ``fin``). Rend le nombre de symboles a refaire."""
+        erreurs = 0
+        suivi = Progression("ETAPE 2/3", len(travaux), "symboles", etat=etat, disque=dossier,
+                            regulateur=regulateur).demarrer()
+        pool = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="situer")
+        futurs = {pool.submit(chercher, client.lire, m, sonde, s, depuis, fin): (m, s) for m, sonde, s, depuis in travaux}
+        try:
+            for n, f in enumerate(as_completed(futurs), start=1):
+                m, s = futurs[f]
+                fen, nb_erreurs = f.result()
+                if nb_erreurs:
+                    erreurs += 1
+                else:
+                    garder(f"{m}|{s}", fen)
+                    verifiees[f"{m}|{s}"] = fin.isoformat()
+                suivi.avancer(1, erreur=bool(nb_erreurs), detail=f"{NOMS_MARCHES.get(m, m)} {s}")
+                if n % 20 == 0:
+                    enregistrer_fenetres()
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+            enregistrer_fenetres()
+        suivi.terminer()
+        return erreurs
+
+    def prolonger_periode(cle: str, fen: object) -> None:
+        if fen:
+            ancien = fenetres.get(cle)
+            fenetres[cle] = [ancien[0] if ancien else fen[0], fen[1]]
 
     a_refaire = incomplets_apres = 0
     try:
@@ -527,32 +665,20 @@ def main(argv: list[str] | None = None) -> int:
               flush=True)
         if restant:
             print("   (quelques sondes par symbole : on ne demandera rien les jours ou il n'existait pas)", flush=True)
-            suivi2 = Progression("ETAPE 2/3", len(restant), "symboles", etat=etat, disque=dossier,
-                                 regulateur=regulateur).demarrer()
-            pool = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="situer")
-            futurs = {pool.submit(situer, client.lire, m, sonde, s, debut, fin): (m, s) for m, sonde, s in restant}
-            try:
-                for n, f in enumerate(as_completed(futurs), start=1):
-                    m, s = futurs[f]
-                    fen, nb_erreurs = f.result()
-                    if nb_erreurs:
-                        a_refaire += 1
-                    else:
-                        fenetres[f"{m}|{s}"] = fen
-                    suivi2.avancer(1, erreur=bool(nb_erreurs), detail=f"{NOMS_MARCHES.get(m, m)} {s}")
-                    if n % 20 == 0:
-                        enregistrer_fenetres()
-            finally:
-                pool.shutdown(wait=False, cancel_futures=True)
-                enregistrer_fenetres()
-            suivi2.terminer()
+            a_refaire += sonder([(m, sonde, s, debut) for m, sonde, s in restant], fenetres.__setitem__,
+                                situer_sur_l_archive)
             avec = sum(1 for v in fenetres.values() if v)
             print(f"   {len(fenetres)} symboles situes : {avec} avec des donnees, {len(fenetres) - avec} sans aucune donnee "
                   "sur la periode" + (f" ; {a_refaire} a refaire au prochain lancement (erreurs reseau)" if a_refaire else "")
                   + ".", flush=True)
+        prolonger = fenetres_a_prolonger(cat_plan, fenetres, verifiees, fin)
+        if prolonger:
+            print(f"   {len(prolonger)} symbole(s) encore cote(s) au dernier jour verifie : periode prolongee jusqu'au "
+                  f"{fin:%d/%m/%Y} (une ou deux sondes chacun).", flush=True)
+            a_refaire += sonder(prolonger, prolonger_periode)
         nettoyer_temporaires(dossier)
         incomplets = jours_incomplets(journal)
-        plan = plan_des_jours(cat, fenetres, debut, fin, dossier, incomplets)
+        plan = plan_des_jours(cat_plan, fenetres, debut, fin, dossier, incomplets)
         total_fichiers = sum(len(actifs) * 24 for *_, actifs in plan)
         print(f"ETAPE 3/3 - telechargement : {nombre(total_fichiers)} fichiers horaires a demander ({len(plan)} jours x type"
               + (f", dont {len(incomplets)} jours a reparer" if incomplets else "") + ").", flush=True)

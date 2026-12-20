@@ -1,0 +1,79 @@
+{
+  "portee": "SYNTHETIQUE_PREDICTIF_NON_ECONOMIQUE",
+  "n_train": 767,
+  "n_futur": 96,
+  "limite": 384,
+  "mesures": {
+    "periodique": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.018466123927811565,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    },
+    "derive": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.26438951392881205,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    },
+    "sans_signal": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.6383004628914734,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    }
+  },
+  "code_sha256": "a2566eccee7b731b65faa38d1224ff6620449d828146f18f7e18181c4abf90ab",
+  "substitut_sha256": "0cfa26166a799fc154a16972257928597a90d485dbd19b4b8e55d7c9d6b943ef"
+}

@@ -85,19 +85,22 @@ def _texte_constant(noeud: ast.AST) -> str | None:
     return noeud.value if isinstance(noeud, ast.Constant) and isinstance(noeud.value, str) else None
 
 
-def _est_gzip(attribut: ast.AST) -> bool:
+def _est_gzip(attribut: ast.AST, noms: frozenset[str] = frozenset({"gzip"})) -> bool:
     return (isinstance(attribut, ast.Attribute) and attribut.attr in ("open", "GzipFile")
-            and isinstance(attribut.value, ast.Name) and attribut.value.id == "gzip")
+            and isinstance(attribut.value, ast.Name) and attribut.value.id in noms)
 
 
 def _motifs(arbre: ast.AST) -> list[tuple[int, str]]:
     trouves: list[tuple[int, str]] = []
+    # 15/12/2026 : « import gzip as _gzip » échappait au contrôle (copy_vault_tier_local rejetait ainsi tout le zstd).
+    noms = frozenset({"gzip"} | {a.asname for n in ast.walk(arbre) if isinstance(n, ast.Import)
+                                 for a in n.names if a.name == "gzip" and a.asname})
     docstrings = {id(n.body[0].value) for n in ast.walk(arbre)
                   if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
                   and isinstance(n.body[0], ast.Expr) and _texte_constant(n.body[0].value) is not None}
     appeles: set[int] = set()
     for noeud in ast.walk(arbre):
-        if isinstance(noeud, ast.Call) and _est_gzip(noeud.func):
+        if isinstance(noeud, ast.Call) and _est_gzip(noeud.func, noms):
             appeles.add(id(noeud.func))
             mode = noeud.args[1] if len(noeud.args) > 1 else next((k.value for k in noeud.keywords if k.arg == "mode"), None)
             if mode is None:
@@ -116,7 +119,7 @@ def _motifs(arbre: ast.AST) -> list[tuple[int, str]]:
             if any(isinstance(b, ast.Constant) and b.value in (31, 47) for b in bits):
                 trouves.append((noeud.lineno, "zlib_gzip"))
     for noeud in ast.walk(arbre):
-        if _est_gzip(noeud) and id(noeud) not in appeles:
+        if _est_gzip(noeud, noms) and id(noeud) not in appeles:
             trouves.append((noeud.lineno, "gzip_open_reference"))
         texte = _texte_constant(noeud)
         if texte is not None and ".gz" in texte and id(noeud) not in docstrings:

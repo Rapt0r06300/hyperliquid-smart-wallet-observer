@@ -31,7 +31,7 @@ def _table(*, closure_ms: int = 62_000) -> pd.DataFrame:
             "aggregation_closed_at_ms": [closure_ms],
             "t_available": [closure_ms],
             "entree_suivi": [1],
-            "entree": [10_000],
+            "entree": [122_000],
             "jour": [0],
             "consensus": ["accompagne"],
             "net_suivre_4h": [3.0],
@@ -52,19 +52,19 @@ def test_suivi_reutilise_le_gap_gelee_jusqua_la_limite_incluse():
     table = _table()
     challenger = _frozen(config)["challengers"]["cellule-test"]
 
-    assert CC.masque_de_suivi(table, challenger, now_ms=4 * D.HEURE_MS + 20_000, config=config).tolist() == [True]
+    assert CC.masque_de_suivi(table, challenger, now_ms=4 * D.HEURE_MS + 200_000, config=config).tolist() == [True]
     assert CC.masque_de_suivi(
-        table, challenger, now_ms=4 * D.HEURE_MS + 20_000, config=D.DecouverteConfig()
+        table, challenger, now_ms=4 * D.HEURE_MS + 200_000, config=D.DecouverteConfig()
     ).tolist() == [False]
     assert CC.masque_de_suivi(
-        _table(closure_ms=61_999), challenger, now_ms=4 * D.HEURE_MS + 20_000, config=config
+        _table(closure_ms=61_999), challenger, now_ms=4 * D.HEURE_MS + 200_000, config=config
     ).tolist() == [False]
 
 
 def test_evaluer_transmet_config_au_suivi_et_au_recu():
     config = D.DecouverteConfig(gap_ms=60_000, retard_observation_ms=0, tirages=20)
     etat, evenements = CC.evaluer(
-        _frozen(config), _table(), now_ms=4 * D.HEURE_MS + 20_000, config=config
+        _frozen(config), _table(), now_ms=4 * D.HEURE_MS + 200_000, config=config
     )
     candidat = etat["challengers"]["cellule-test"]
 
@@ -87,7 +87,7 @@ def test_absence_ou_corruption_de_configuration_gelee_refuse_le_suivi(corrompue:
         challenger.pop("configuration_gel")
         challenger.pop("configuration_gel_sha256")
 
-    resultat, evenements = CC.evaluer(etat, _table(), now_ms=4 * D.HEURE_MS + 20_000, config=config)
+    resultat, evenements = CC.evaluer(etat, _table(), now_ms=4 * D.HEURE_MS + 200_000, config=config)
 
     assert resultat["challengers"]["cellule-test"]["etat"] == "CONFIGURATION_NON_VERIFIEE"
     assert resultat["challengers"]["cellule-test"]["suivi"]["verdict"] == "MORE_DATA"
@@ -102,7 +102,7 @@ def test_evaluer_perime_un_suivi_si_la_configuration_courante_differe_du_gel():
     actuelle = D.DecouverteConfig(gap_ms=120_000, retard_observation_ms=0, tirages=20)
 
     resultat, evenements = CC.evaluer(
-        _frozen(gelee), _table(), now_ms=4 * D.HEURE_MS + 20_000, config=actuelle
+        _frozen(gelee), _table(), now_ms=4 * D.HEURE_MS + 200_000, config=actuelle
     )
 
     assert resultat["challengers"]["cellule-test"]["etat"] == "PERIME_CONFIGURATION"

@@ -10,8 +10,9 @@ dizaines de connexions, et `une_seule_connexion_par_coin` en écartait 83 % :
     trou médian entre deux connexions : 2,84 s | p90 10,3 s | p99 37,6 s
     raccords de 30 s ou moins : 201 977 | raccords plus longs : 2 197 (1,1 %)
 
-Ce que la règle protège n'est pas l'identité d'un socket, c'est l'ABSENCE DE TROU. Deux carnets du
-même coin séparés de 3 secondes prouvent la même continuité, qu'ils viennent d'un socket ou de deux.
+Le rapprochement de deux carnets espacés de quelques secondes est une heuristique exploratoire.
+Il ne prouve pas l'absence de trou entre deux sockets. Les preuves économiques doivent conserver
+les identités natives et refuser les chaînes calculées.
 
 LA RÈGLE. Par coin, les carnets sont rangés dans le temps, toutes connexions confondues. Une CHAÎNE
 se poursuit tant que deux carnets consécutifs sont séparés d'au plus `trou_max_ms` ; au-delà, elle
@@ -19,9 +20,8 @@ se casse et une nouvelle commence. Chaque carnet reçoit pour `connection_id` l'
 chaîne ; l'identité observée est conservée dans `connection_id_observee`. Un épisode qui tient dans
 une chaîne n'a donc traversé aucun trou plus long que le seuil.
 
-LE SEUIL N'EST PAS INVENTÉ : 30 s, c'est `MAX_TARGET_LAG_MS`, la fraîcheur que le labo s'impose déjà
-autour de chaque événement copié. Un raccord plus court ne peut rien cacher que le labo aurait
-utilisé. Les trous plus longs restent des ruptures : un épisode à cheval dessus est toujours refusé.
+Le seuil par défaut reprend `MAX_TARGET_LAG_MS`. Il borne le rapprochement exploratoire et ne
+constitue pas une mesure de la continuité réelle du flux.
 
 L'AUDIT COMPTE TOUT : raccords franchis, raccords refusés, distribution des trous. Sans ce compte on
 ne saurait pas si un verdict repose sur 17 % ou sur 93 % du ruban.
@@ -88,10 +88,12 @@ def raccorder_les_connexions(
         chaines += rang + 1
         sortie[str(coin)] = gardes
     trous_franchis.sort()
-    quantile = (lambda p: trous_franchis[min(len(trous_franchis) - 1, int(p * len(trous_franchis)))]
+    def quantile(p: float) -> int | None:
+        return (trous_franchis[min(len(trous_franchis) - 1, int(p * len(trous_franchis)))]
                 if trous_franchis else None)
     audit = {
-        "regle": "RACCORD_L2_TROU_COURT", "trou_max_ms": seuil, "coins": len(sortie), "chaines": chaines,
+        "regle": "RACCORD_L2_TROU_COURT", "usage": "EXPLORATORY_ONLY",
+        "trou_max_ms": seuil, "coins": len(sortie), "chaines": chaines,
         "carnets_gardes": sum(len(v) for v in sortie.values()), "carnets_sans_horodatage": sans_horodatage,
         "raccords_franchis": franchis, "raccords_refuses": refuses,
         "trou_franchi_median_ms": quantile(0.5), "trou_franchi_p90_ms": quantile(0.9),

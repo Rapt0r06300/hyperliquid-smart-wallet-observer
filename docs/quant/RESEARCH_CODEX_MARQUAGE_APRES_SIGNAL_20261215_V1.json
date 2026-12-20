@@ -1,0 +1,289 @@
+{
+  "portee": "MARKOUT_EXPLORATOIRE_NON_PNL",
+  "preuve_economique": false,
+  "protocole": {
+    "horizons_s": [
+      300,
+      900,
+      1800,
+      3600
+    ],
+    "delai_de_copie_ms": 60000,
+    "retard_max_reference_ms": 30000,
+    "retard_max_cible_ms": 30000,
+    "seuil_penche": 0.2,
+    "seuil_notionnel_usd": 100.0,
+    "majeurs": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "HYPE"
+    ],
+    "frais_aller_retour_pb": 9.0,
+    "decouverte_jours_utc": [
+      "2026-11-19",
+      "2026-11-20",
+      "2026-11-21",
+      "2026-11-22",
+      "2026-11-23",
+      "2026-11-24"
+    ],
+    "confirmation_jours_utc": [
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-28"
+    ],
+    "regle": {
+      "niveau": 0.99,
+      "tirages": 2000,
+      "graine": 20261202,
+      "grappes_min_decouverte": 100,
+      "grappes_min_confirmation": 50
+    },
+    "lecture_de_la_regle": "Une case est retenue pour un sens (suivre ou inverser) si, sur les jours de decouverte, elle compte assez de grappes et que la borne basse de l'intervalle du net moyen est positive ; puis si, sur les jours de confirmation, le net moyen est positif. 52 cases x 2 sens sont regardees : une case retenue reste une piste a tester sur des jours neufs."
+  },
+  "reference_sha256": "0628a8edbab6141e1711eae9a480dfd48d93e86445e6869b855f05b8710592ad",
+  "sources_sha256": {
+    "tools\\codex_mesure_apres_signal.py": "77d264794a5aae56b13a66b1120e6256d79baa77c545c7039fb8f6f419335817",
+    "tools\\derive_apres_signal.py": "aaa26d0b273999bac44295cb2074c8f27855e7ef00b7b498583e6eea64eb01d6",
+    "src\\hl_observer\\backtesting\\copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+    "src\\hl_observer\\backtesting\\copy_vault_coffre_vers_labo.py": "2463bf30513d99354f82ae6e3130d39e17b6536ccd94cc6e28dc8857d6644588",
+    "src\\hl_observer\\normalization\\l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+    "src\\hl_observer\\collection\\forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870"
+  },
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "ordres": 571,
+      "comptes": {
+        "ENTREES_MESUREES": 221,
+        "SORTIE_NON_MESURABLE_300000": 85,
+        "SORTIE_NON_MESURABLE_900000": 118,
+        "SORTIE_NON_MESURABLE_1800000": 171,
+        "SORTIE_NON_MESURABLE_3600000": 194,
+        "ENTREE_ABSENTE_OU_PERIMEE": 35,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 76,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 239,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 136,
+          "mouvement_moyen_pb": -0.6149353122870759,
+          "ecart_moyen_pb": 2.1786256625740337
+        },
+        "900000": {
+          "n": 103,
+          "mouvement_moyen_pb": 1.005747109842186,
+          "ecart_moyen_pb": 2.4894207615951545
+        },
+        "3600000": {
+          "n": 27,
+          "mouvement_moyen_pb": 5.410545230868495,
+          "ecart_moyen_pb": 3.1879161410430377
+        },
+        "1800000": {
+          "n": 50,
+          "mouvement_moyen_pb": 6.649073487522613,
+          "ecart_moyen_pb": 2.532165558938514
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "ordres": 1297,
+      "comptes": {
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 552,
+        "ENTREES_MESUREES": 667,
+        "SORTIE_NON_MESURABLE_300000": 192,
+        "SORTIE_NON_MESURABLE_900000": 317,
+        "SORTIE_NON_MESURABLE_1800000": 373,
+        "SORTIE_NON_MESURABLE_3600000": 484,
+        "ENTREE_ABSENTE_OU_PERIMEE": 17,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 31,
+        "MARCHE_SANS_CARNET": 30
+      },
+      "horizons": {
+        "3600000": {
+          "n": 183,
+          "mouvement_moyen_pb": -30.202636725510956,
+          "ecart_moyen_pb": 2.4889092818121563
+        },
+        "1800000": {
+          "n": 294,
+          "mouvement_moyen_pb": -19.422766751032036,
+          "ecart_moyen_pb": 2.695204785972207
+        },
+        "900000": {
+          "n": 350,
+          "mouvement_moyen_pb": -2.7196036588501893,
+          "ecart_moyen_pb": 3.181579126941722
+        },
+        "300000": {
+          "n": 475,
+          "mouvement_moyen_pb": -0.13005735521731748,
+          "ecart_moyen_pb": 3.0741510123297684
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "ordres": 787,
+      "comptes": {
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 28,
+        "ENTREES_MESUREES": 738,
+        "SORTIE_NON_MESURABLE_3600000": 331,
+        "SORTIE_NON_MESURABLE_900000": 119,
+        "SORTIE_NON_MESURABLE_1800000": 194,
+        "SORTIE_NON_MESURABLE_300000": 55,
+        "ENTREE_ABSENTE_OU_PERIMEE": 11,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 10,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 683,
+          "mouvement_moyen_pb": -1.9111368221164196,
+          "ecart_moyen_pb": 2.753709904125672
+        },
+        "900000": {
+          "n": 619,
+          "mouvement_moyen_pb": 0.03226951069629664,
+          "ecart_moyen_pb": 2.4641619599811895
+        },
+        "1800000": {
+          "n": 544,
+          "mouvement_moyen_pb": -0.5360815311548064,
+          "ecart_moyen_pb": 2.3971966046301567
+        },
+        "3600000": {
+          "n": 407,
+          "mouvement_moyen_pb": 8.876920899919252,
+          "ecart_moyen_pb": 2.317297674327242
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "ordres": 948,
+      "comptes": {
+        "ENTREES_MESUREES": 846,
+        "SORTIE_NON_MESURABLE_3600000": 479,
+        "SORTIE_NON_MESURABLE_300000": 66,
+        "SORTIE_NON_MESURABLE_900000": 200,
+        "SORTIE_NON_MESURABLE_1800000": 299,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 98,
+        "MARCHE_SANS_CARNET": 4
+      },
+      "horizons": {
+        "300000": {
+          "n": 780,
+          "mouvement_moyen_pb": 3.1925361982701674,
+          "ecart_moyen_pb": 4.910993208594083
+        },
+        "900000": {
+          "n": 646,
+          "mouvement_moyen_pb": 7.330563702271708,
+          "ecart_moyen_pb": 5.031049173085104
+        },
+        "1800000": {
+          "n": 547,
+          "mouvement_moyen_pb": 11.646644299260144,
+          "ecart_moyen_pb": 4.906927578459674
+        },
+        "3600000": {
+          "n": 367,
+          "mouvement_moyen_pb": -17.21603721066012,
+          "ecart_moyen_pb": 4.902323833328001
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "ordres": 2321,
+      "comptes": {
+        "ENTREES_MESUREES": 1837,
+        "SORTIE_NON_MESURABLE_1800000": 948,
+        "SORTIE_NON_MESURABLE_3600000": 1048,
+        "SORTIE_NON_MESURABLE_900000": 848,
+        "SORTIE_NON_MESURABLE_300000": 611,
+        "ENTREE_ABSENTE_OU_PERIMEE": 29,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 143,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 31,
+        "MARCHE_SANS_CARNET": 281
+      },
+      "horizons": {
+        "300000": {
+          "n": 1226,
+          "mouvement_moyen_pb": -9.063503030723373,
+          "ecart_moyen_pb": 6.274386455084533
+        },
+        "900000": {
+          "n": 989,
+          "mouvement_moyen_pb": -1.446946235819081,
+          "ecart_moyen_pb": 6.185662568434432
+        },
+        "1800000": {
+          "n": 889,
+          "mouvement_moyen_pb": -7.5672064899885845,
+          "ecart_moyen_pb": 6.852114682136342
+        },
+        "3600000": {
+          "n": 789,
+          "mouvement_moyen_pb": 6.30163083448266,
+          "ecart_moyen_pb": 6.512821107449777
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "ordres": 635,
+      "comptes": {
+        "ENTREES_MESUREES": 601,
+        "SORTIE_NON_MESURABLE_3600000": 322,
+        "SORTIE_NON_MESURABLE_1800000": 190,
+        "SORTIE_NON_MESURABLE_300000": 37,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 19,
+        "SORTIE_NON_MESURABLE_900000": 90,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 13,
+        "ENTREE_ABSENTE_OU_PERIMEE": 2,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 564,
+          "mouvement_moyen_pb": 0.9715152326550668,
+          "ecart_moyen_pb": 1.6599256597061405
+        },
+        "900000": {
+          "n": 511,
+          "mouvement_moyen_pb": 0.9929983191331294,
+          "ecart_moyen_pb": 1.6586235923731247
+        },
+        "1800000": {
+          "n": 411,
+          "mouvement_moyen_pb": -0.11708306590856102,
+          "ecart_moyen_pb": 1.5129564444240011
+        },
+        "3600000": {
+          "n": 279,
+          "mouvement_moyen_pb": 0.5828838540749229,
+          "ecart_moyen_pb": 1.5229077600791503
+        }
+      }
+    }
+  ]
+}

@@ -13,6 +13,26 @@ from typing import Any
 UNMEASURABLE = "UNMEASURABLE"
 
 
+def fraction_restauree_depuis_creux(profondeurs: Sequence[float]) -> float | None:
+    """Part du creux récupérée depuis la première observation de la fenêtre.
+
+    Une absence de baisse observable ne définit pas de fraction. Une profondeur
+    finale supérieure à l'initiale peut produire une fraction supérieure à un.
+    """
+    if not profondeurs:
+        return None
+    try:
+        if any(isinstance(p, bool) or not math.isfinite(p) or p < 0 for p in profondeurs):
+            return None
+        avant, creux, finale = profondeurs[0], min(profondeurs), profondeurs[-1]
+        if avant <= 0 or creux >= avant:
+            return None
+        fraction = (finale - creux) / (avant - creux)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return None
+    return fraction if math.isfinite(fraction) else None
+
+
 def resilience(profondeur_apres: Sequence[float], *, profondeur_avant: float, dt_s: float = 1.0) -> dict[str, Any]:
     """Depuis la profondeur post-choc (série) et la profondeur pré-choc, calcule récupération + demi-vie."""
     if not profondeur_apres or profondeur_avant <= 0:
@@ -33,4 +53,4 @@ def resilience(profondeur_apres: Sequence[float], *, profondeur_avant: float, dt
             "creux": round(creux, 4), "regime": regime}
 
 
-__all__ = ["resilience", "UNMEASURABLE"]
+__all__ = ["fraction_restauree_depuis_creux", "resilience", "UNMEASURABLE"]

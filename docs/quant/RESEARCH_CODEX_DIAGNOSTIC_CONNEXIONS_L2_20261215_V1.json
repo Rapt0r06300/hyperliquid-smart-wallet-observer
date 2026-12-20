@@ -1,0 +1,138 @@
+{
+  "statut": "DIAGNOSTIC_EXPLORATOIRE",
+  "preuve_economique": false,
+  "sources": {
+    "replay": {
+      "copy_vault_executable.py": "dfbbe5146cc08541bfbadb548e6cd87ecf1f46e2e52eb24b103d8966bb2d122e",
+      "copy_vault_executable_execution.py": "f86b8331d89ae4e68acd97df3061e3850429ac1b5d9f58a9100ab76695e25e94",
+      "copy_vault_book_index.py": "85d175143170ab488b1d8f6c3127a669b1621f27fe64705f14f8a95987e99214",
+      "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+      "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+      "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+      "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+      "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+      "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+      "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+      "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+      "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+      "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+      "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+      "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+      "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+      "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+      "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+      "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+    },
+    "outil": "0a8bff71abd527dc1625045897bb4d86a81fe753de318e510e2f54f853bb05b0"
+  },
+  "reference_sha256": "05d3de61e99ac4a40fb596c12491808d83b9a1e50fb5f336902082b882099b48",
+  "predeclaration_sha256": "6cd5a140d24b1560f53c1292fc0055419a0015ba581be9bf5e15839d383edb76",
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "comptes": {
+        "AUTRE_ACCEPTE": 154,
+        "L2_CONNECTION_GAP_CROSSED": 267,
+        "CONNEXION_FIXEE_ACCEPTE": 205,
+        "AUTRE_STALE_OR_MISSING_EXIT_BOOK": 4,
+        "L2_GAP_EPOCH_CROSSED": 35,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 16,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 81,
+        "AUTRE_STALE_OR_MISSING_REFERENCE_BOOK": 76,
+        "AUTRE_STALE_OR_MISSING_ENTRY_BOOK": 35
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "comptes": {
+        "L2_CONNECTION_GAP_CROSSED": 605,
+        "CONNEXION_FIXEE_ACCEPTE": 462,
+        "AUTRE_ACCEPTE": 498,
+        "L2_GAP_EPOCH_CROSSED": 39,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 127,
+        "AUTRE_STALE_OR_MISSING_ENTRY_BOOK": 17,
+        "AUTRE_STALE_OR_MISSING_REFERENCE_BOOK": 31,
+        "AUTRE_NO_OBSERVED_BOOK_FOR_COIN": 30,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 17,
+        "AUTRE_STALE_OR_MISSING_EXIT_BOOK": 10,
+        "CONNEXION_FIXEE_FUNDING_RATES_UNAVAILABLE": 38,
+        "AUTRE_FUNDING_RATES_UNAVAILABLE": 67
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "comptes": {
+        "AUTRE_ACCEPTE": 694,
+        "L2_CONNECTION_GAP_CROSSED": 38,
+        "CONNEXION_FIXEE_ACCEPTE": 2,
+        "AUTRE_FUNDING_RATES_UNAVAILABLE": 22,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 21,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 25,
+        "L2_GAP_EPOCH_CROSSED": 10,
+        "AUTRE_STALE_OR_MISSING_REFERENCE_BOOK": 10,
+        "AUTRE_STALE_OR_MISSING_EXIT_BOOK": 2,
+        "AUTRE_STALE_OR_MISSING_ENTRY_BOOK": 11,
+        "SIGNAL_NON_CAUSAL": 1
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "comptes": {
+        "AUTRE_ACCEPTE": 792,
+        "SIGNAL_NON_CAUSAL": 2,
+        "L2_CONNECTION_GAP_CROSSED": 85,
+        "CONNEXION_FIXEE_ACCEPTE": 48,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 55,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 32,
+        "AUTRE_NO_OBSERVED_BOOK_FOR_COIN": 4,
+        "AUTRE_FUNDING_RATES_UNAVAILABLE": 17,
+        "L2_GAP_EPOCH_CROSSED": 50
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "comptes": {
+        "AUTRE_ACCEPTE": 1462,
+        "AUTRE_STALE_OR_MISSING_REFERENCE_BOOK": 143,
+        "AUTRE_NO_OBSERVED_BOOK_FOR_COIN": 281,
+        "L2_CONNECTION_GAP_CROSSED": 325,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 294,
+        "AUTRE_STALE_OR_MISSING_EXIT_BOOK": 67,
+        "AUTRE_STALE_OR_MISSING_ENTRY_BOOK": 29,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 31,
+        "AUTRE_FUNDING_RATES_UNAVAILABLE": 14,
+        "SIGNAL_NON_CAUSAL": 1
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "comptes": {
+        "AUTRE_ACCEPTE": 569,
+        "L2_CONNECTION_GAP_CROSSED": 29,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_EXIT_BOOK": 11,
+        "CONNEXION_FIXEE_STALE_OR_MISSING_ENTRY_BOOK": 9,
+        "CONNEXION_FIXEE_ACCEPTE": 9,
+        "AUTRE_STALE_OR_MISSING_EXIT_BOOK": 7,
+        "AUTRE_STALE_OR_MISSING_ENTRY_BOOK": 2,
+        "SIGNAL_NON_CAUSAL": 3,
+        "AUTRE_FUNDING_RATES_UNAVAILABLE": 14,
+        "CONNEXION_FIXEE_FUNDING_RATES_UNAVAILABLE": 1,
+        "AUTRE_STALE_OR_MISSING_REFERENCE_BOOK": 13,
+        "L2_GAP_EPOCH_CROSSED": 1
+      }
+    }
+  ],
+  "limite": "Diagnostic par signal, aucune promotion. Connexion choisie au signal, sans choix sur la sortie."
+}

@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
+from hl_observer.datasets.porte_ticks import ramener_ticks
+
 MARKET_STREAM = "hyperliquid_market_ticks"
 _MARKET_RANGE_RE = re.compile(
     rf"^{re.escape(MARKET_STREAM)}\.(\d+)-(\d+)\.\d+\.jsonl\.gz$"
@@ -117,6 +119,10 @@ def _current_window(path: Path) -> SourceWindow | None:
 
 def discover_market_tick_windows(root: str | Path) -> list[SourceWindow]:
     directory = Path(root).resolve() / "runtime" / "data" / "market_ticks"
+    # tache G (audit D P17) : les fenetres viennent de la liste complete disque + index en ligne, sinon refus.
+    ramener_ticks(Path(root).resolve(), motifs=(f"{MARKET_STREAM}.*.jsonl.gz", f"{MARKET_STREAM}.current.jsonl"),
+                  filtre=lambda chemin: chemin.parent == directory or (
+                      chemin.parent == directory / "shards" and chemin.name.endswith(".jsonl.gz")))
     candidates = list(directory.glob(f"{MARKET_STREAM}.*.jsonl.gz"))
     legacy = directory / "shards"
     if legacy.is_dir():

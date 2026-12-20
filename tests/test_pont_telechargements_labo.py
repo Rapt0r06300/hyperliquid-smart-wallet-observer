@@ -85,7 +85,9 @@ def test_les_carnets_telecharges_sont_gardes_autour_des_signaux(tmp_path):
     assert min(c["ts_ms"] for c in btc) <= signal               # un carnet de référence avant le signal
 
 
-def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(tmp_path, monkeypatch, capsys):
+def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(
+    tmp_path, monkeypatch, capsys, publication_en_attente=False, source_indisponible=False,
+):
     import importlib.util
     import json
     from pathlib import Path
@@ -104,14 +106,27 @@ def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_
     carnets = _carnets_btc(T0, 600)
 
     class Lecteur:
-        audit = {"fichiers": {"telecharges": 2}, "fills": {}}
-        appels = [0]
+        def __init__(self, attente=False):
+            self.audit = {"fichiers": {"telecharges": 2, "pas_encore_publies": int(attente)}, "fills": {}}
+            self.appels = [0]
+            self.source_indisponible = attente and source_indisponible
+
+        def instantane_audit(self):
+            return dict(self.audit)
+
+        def audit_depuis(self, instantane):
+            return {**self.audit, "jours_sans_fills": []}
 
         def prendre_les_empreintes(self):                 # 1er appel : remise à zéro avant la tranche
             self.appels[0] += 1
-            return {"sqd/2026-11-25.parquet": "ab" * 32} if self.appels[0] == 2 else {}
+            return {"sqd/2026-11-25.parquet": "ab" * 32, "cryptohftdata/trades/fixture": "cd" * 32,
+                    "cryptohftdata/orderbook/fixture": "ef" * 32} if self.appels[0] == 2 else {}
 
         def lignes_fills(self, a, b):
+            if self.source_indisponible:
+                from hl_observer.backtesting.lecteur_telechargements import SourceTelechargeeEnAttente
+
+                raise SourceTelechargeeEnAttente("dépôt privé et fournisseur temporairement indisponibles")
             return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])
 
         def lignes_carnets(self, coins, a, b, *, instants_par_coin=None):
@@ -119,16 +134,34 @@ def test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_
             return iter([c for c in carnets if a - 60_000 <= c["exchange_ts_ms"] <= b])
 
     sortie = tmp_path / "phase1"
-    bilan = outil.phase_1(tmp_path, [(T0, T0 + 3_600_000 - 1)], sortie, lecteur_telechargements=Lecteur())
+    tranches = [(T0, T0 + 3_600_000 - 1)]
+    if publication_en_attente:
+        attente = outil.phase_1(tmp_path, tranches, sortie, lecteur_telechargements=Lecteur(attente=True))
+        assert attente["motif_arret"] == "SOURCE_TELECHARGEMENTS_EN_ATTENTE"
+        assert attente["tranches_preparees"] == 0
+        assert not list(sortie.iterdir())             # aucune tranche partielle n'a été publiée
+    bilan = outil.phase_1(tmp_path, tranches, sortie, lecteur_telechargements=Lecteur())
     assert bilan["tranches_preparees"] == 1 and bilan["metaordres"] == 1 and bilan["carnets_gardes"] > 0
     (dossier,) = list(sortie.iterdir())
     provenance = json.loads((dossier / outil.PROVENANCE_TELECHARGEMENTS).read_text(encoding="utf-8"))
-    assert provenance["schema"] == "hypersmart.tranche_telechargee.v1"
+    assert provenance["schema"] == "hypersmart.tranche_telechargee.v2"
     # 15/12/2026, contre-audit de Grok Bot (n° 7) : chaque tranche garde l'empreinte des fichiers lus et les règles du
     # pont sous lesquelles elle a été faite, pour rejouer à l'identique ou voir qu'un fichier a changé.
-    assert provenance["empreintes"] == {"sqd/2026-11-25.parquet": "ab" * 32}
+    assert provenance["empreintes"]["sqd/2026-11-25.parquet"] == "ab" * 32
     assert provenance["regles_du_pont"] == TL.REGLES_DU_PONT
     assert "[TELECHARGEMENTS]" in capsys.readouterr().out
+
+
+def test_la_tranche_est_reprise_apres_publication(tmp_path, monkeypatch, capsys):
+    test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(
+        tmp_path, monkeypatch, capsys, publication_en_attente=True,
+    )
+
+
+def test_la_tranche_est_reprise_apres_indisponibilite_du_depot_et_du_fournisseur(tmp_path, monkeypatch, capsys):
+    test_la_phase_1_prepare_une_tranche_depuis_les_telechargements_sans_lire_le_coffre(
+        tmp_path, monkeypatch, capsys, publication_en_attente=True, source_indisponible=True,
+    )
 
 
 def test_le_manifeste_d_un_corpus_telecharge_dit_d_ou_il_vient(tmp_path, monkeypatch, capsys):
@@ -165,8 +198,14 @@ def test_les_juges_8h_preparent_sans_carnets_depuis_les_telechargements(tmp_path
     class Lecteur:
         audit = {"fichiers": {"telecharges": 1}, "fills": {}}
 
+        def instantane_audit(self):
+            return dict(self.audit)
+
+        def audit_depuis(self, instantane):
+            return {**self.audit, "jours_sans_fills": []}
+
         def prendre_les_empreintes(self):
-            return {}
+            return {"sqd/fixture.parquet": "ab" * 32, "cryptohftdata/trades/fixture": "cd" * 32}
 
         def lignes_fills(self, a, b):
             return iter([_ligne(1, T0 + 600_000, "1"), _ligne(2, T0 + 600_500, "2")])
@@ -211,3 +250,21 @@ def test_le_pont_lit_le_site_au_rythme_commun_du_labo(tmp_path, monkeypatch):
     assert lecteur.lire_chd("a") == b"x" and lecteur.lire_chd("b") == b"x"
     assert (tmp_path / RY.FICHIER).is_file() and len(dormis) == 1
     assert "cryptohftdata_rythme" in sys.modules
+
+
+def test_la_provenance_ne_valide_pas_une_heure_pas_encore_publiee():
+    import pytest
+
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import _verifier_provenance_directe
+
+    preuve = {
+        "schema": "hypersmart.tranche_telechargee.v2",
+        "tranche": [1, 2],
+        "regles_du_pont": {"version": "test"},
+        "audit_lecteur": {"jours_sans_fills": [], "fichiers": {"pas_encore_publies": 1}},
+        "audit_fills": {}, "audit_carnets": {}, "empreintes": {"sqd/jour.parquet": "a" * 64},
+    }
+    with pytest.raises(ValueError, match="pas encore publi"):
+        _verifier_provenance_directe(preuve, [1, 2], metaordres=0, carnets=0)
+    preuve["audit_lecteur"]["fichiers"]["pas_encore_publies"] = 0
+    _verifier_provenance_directe(preuve, [1, 2], metaordres=0, carnets=0)

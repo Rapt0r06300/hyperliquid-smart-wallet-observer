@@ -1,0 +1,13 @@
+{
+  "schema": "alina.codex.echantillonnage_fenetres.v1",
+  "manifest": "docs/quant/RESEARCH_CODEX_REPLICATION_ETENDUE_20261215_MANIFEST.json",
+  "journal_sha256": [
+    "b88f41a16b6234663a26089a4d51c40c7db932871d36f53f5fe0d473c3356e58",
+    "289b9042d72435e1afbd1f2ff26c92b62413cd7e3b8dc3e0369f6099494ce1bc"
+  ],
+  "train_prefixes": [768, 1024, 1536],
+  "future_count": 96,
+  "seeds": [0, 1, 2],
+  "criterion": "Comparer la MAE future de chaque candidat stratifié au substitut régulier, avec normalisation ajustée sur le seul préfixe TRAIN. Rapporter tous les refus et tous les écarts.",
+  "limitations": "Fenêtres imbriquées et journaux potentiellement corrélés. Étude prédictive exploratoire, sans preuve économique ni sélection de graine après lecture."
+}

@@ -265,6 +265,7 @@ def _lecture(preuve: Preuve) -> dict[str, Any]:
         "donnees_invalides": invalid,
         "eta_non_representable": False,
         "score_normal_disponible": False,
+        "interpretation_score": "INDISPONIBLE",
         "raison_indisponibilite": "ASSOCIATION_EFFET_INTERVALLE_INCOMPLETE" if association_invalide else None,
     }
     if invalid or effet is None or intervalle is None:
@@ -298,6 +299,13 @@ def _lecture(preuve: Preuve) -> dict[str, Any]:
         sortie["raison_indisponibilite"] = "LARGEUR_INTERVALLE_INVALIDE"
         return sortie
     sortie["score_normal_disponible"] = True
+    # Un intervalle percentile symétrique ne valide pas une loi normale.
+    # Le score historique reste une heuristique de planification, jamais une
+    # probabilité calibrée ou une preuve économique.
+    sortie["interpretation_score"] = (
+        "APPROXIMATION_NORMALE_HEURISTIQUE_SUR_BOOTSTRAP"
+        if methode.startswith("bootstrap_") else "APPROXIMATION_NORMALE_WALD"
+    )
     sortie["erreur_type"] = erreur
     sortie["p_positif"] = float(norm.cdf(effet / erreur))
     a_priori = A_PRIORI.get(str(preuve.get("unite")))
@@ -559,6 +567,7 @@ def build_plan(records: Iterable[Mapping[str, Any]], *, capital_usd: float = PAP
             "estimateur_effet": preuve.get("estimateur_effet"),
             "methode_intervalle": preuve.get("methode_intervalle"),
             "fenetre_jours": preuve.get("fenetre_jours"),
+            "interpretation_score": mesure["interpretation_score"],
             "raison_indisponibilite_statistique": mesure["raison_indisponibilite"],
             "nature_mesure": preuve.get("nature_mesure"),
             "usd_par_jour": usd, "usd_par_jour_sceptique": usd_sceptique, "note": note,
@@ -631,6 +640,8 @@ def render_plan(plan: Mapping[str, Any]) -> str:
     lignes += ["", "## Que faire, hypothèse par hypothèse", ""]
     for h in plan["hypotheses"]:
         lignes.append(f"- `{h['hypothesis']}` — **{h['status']}** : {h['action']}."
+                      + (" Score issu d'une approximation normale d'un intervalle bootstrap, non calibré."
+                         if h.get("interpretation_score") == "APPROXIMATION_NORMALE_HEURISTIQUE_SUR_BOOTSTRAP" else "")
                       + (f" ({h['note']})" if h.get("note") else ""))
     prochaine = plan.get("prochaine_action")
     lignes += ["", f"Priorité actuelle : `{prochaine}`." if prochaine else

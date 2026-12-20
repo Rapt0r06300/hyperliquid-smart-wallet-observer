@@ -4,11 +4,13 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import io
+import json
 import os
 from decimal import Decimal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
 from hl_observer.backtesting.lecteur_telechargements import CACHE, SQD, LecteurTelechargements
@@ -38,7 +40,13 @@ def _sqd(racine, lignes):
         "fee": pa.array([Decimal("0")] * len(lignes), dec), "tid": pa.array([x["tid"] for x in lignes], pa.uint64()),
         "feeToken": ["USDC"] * len(lignes), "twapId": pa.array([None] * len(lignes), pa.uint64()),
     })
-    pq.write_table(t, d / f"{JOUR}.parquet")
+    fichier = d / f"{JOUR}.parquet"
+    pq.write_table(t, fichier)
+    preuve = {"statut": "EXTERNAL_VALIDATED", "octets": fichier.stat().st_size,
+              "sha256": hashlib.sha256(fichier.read_bytes()).hexdigest()}
+    (d.parent / "MANIFESTE.json").write_text(json.dumps({
+        "fichiers": {f"comptes_du_labo/{JOUR}.parquet": preuve}
+    }), encoding="utf-8")
 
 
 def _parquet(table):
@@ -127,6 +135,38 @@ def test_un_jour_sans_fichier_sqd_est_dit(tmp_path):
     assert lecteur.audit["jours_sans_fills"] == [JOUR]
 
 
+def test_audit_par_tranche_isole_les_nouveaux_compteurs_et_jours(tmp_path):
+    lecteur = LecteurTelechargements(tmp_path, vaults=[])
+    lecteur.audit["jours_sans_fills"].append("2026-12-14")
+    lecteur.audit["fichiers"]["cache"] = 2
+    avant = lecteur.instantane_audit()
+
+    lecteur.audit["jours_sans_fills"].append("2026-12-15")
+    lecteur.audit["fichiers"]["cache"] += 3
+    lecteur.audit["fichiers"]["telecharges"] += 1
+    delta = lecteur.audit_depuis(avant)
+
+    assert delta["jours_sans_fills"] == ["2026-12-15"]
+    assert delta["fichiers"] == {
+        "compacte": 0,
+        "cache": 3,
+        "telecharges": 1,
+        "absents": 0,
+        "pas_encore_publies": 0,
+    }
+    assert lecteur.audit["fichiers"]["cache"] == 5
+
+
+def test_audit_par_tranche_refuse_un_compteur_non_monotone(tmp_path):
+    lecteur = LecteurTelechargements(tmp_path, vaults=[])
+    lecteur.audit["fills_rendus"] = 1
+    instantane = lecteur.instantane_audit()
+    lecteur.audit["fills_rendus"] = 0
+
+    with pytest.raises(ValueError, match="AUDIT_LECTEUR_NON_MONOTONE"):
+        lecteur.audit_depuis(instantane)
+
+
 def test_les_carnets_ne_sont_telecharges_qu_autour_des_signaux(tmp_path):
     instants = [T0 + k * 12_400 for k in range(400)]           # ~1 h 22 de carnets toutes les 12,4 s
     fichiers = {}
@@ -176,7 +216,13 @@ def test_le_jour_compacte_est_lu_sans_tenir_compte_des_majuscules(tmp_path):
     dossier = tmp_path / "runtime/coffre_certifie/externe/cryptohftdata/hyperliquid_futures/trades"
     dossier.mkdir(parents=True)
     t = pq.read_table(io.BytesIO(_trades("KPEPE", [(5, T0 + 1_000, T0 + 1_400)])))
-    pq.write_table(t.append_column("heure_fichier", pa.array([12] * t.num_rows, pa.int8())), dossier / f"{JOUR}.parquet")
+    fichier = dossier / f"{JOUR}.parquet"
+    pq.write_table(t.append_column("heure_fichier", pa.array([12] * t.num_rows, pa.int8())), fichier)
+    import gzip
+    import json
+    preuve = {"palier": "EXTERNE", "jamais_safe": True, "octets_parquet": fichier.stat().st_size,
+              "parquet_sha256": hashlib.sha256(fichier.read_bytes()).hexdigest()}
+    fichier.with_suffix(".manifeste.json.gz").write_bytes(gzip.compress(json.dumps(preuve).encode()))
     site = FauxSite({})
     lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0)
     assert [x["tid"] for x in lecteur.lignes_fills(T0, T0 + 3_600_000 - 1)] == [5] and site.demandes == []
@@ -266,3 +312,150 @@ def test_les_fills_ecartes_sont_comptes_par_coin_et_par_vault(tmp_path):
     assert lecteur.audit["fills_ecartes_par_coin"] == {"BTC": {"SANS_RECEPTION_OBSERVEE": 1}}
     assert lecteur.audit["fills_ecartes_par_vault"] == {LEADER: {"SANS_RECEPTION_OBSERVEE": 1}}
     assert lecteur.audit["fills_rendus_par_coin"] == {"BTC": 1}
+
+
+def _carnets_recus(coin, couples):
+    """Carnets « un niveau par ligne » avec, pour chaque instantané, SA réception : [(instant ms, réception ms)]."""
+    lignes = [(e, r, c, p) for e, r in couples for c, p in (("bid", "100"), ("ask", "101"))]
+    return _parquet(pa.table({"received_time": pa.array([r * NS for _, r, _, _ in lignes], pa.int64()),
+                              "event_time": pa.array([e for e, _, _, _ in lignes], pa.int64()),
+                              "symbol": [coin] * len(lignes), "event_type": ["snapshot"] * len(lignes),
+                              "side": [c for _, _, c, _ in lignes], "price": [p for _, _, _, p in lignes],
+                              "quantity": ["2"] * len(lignes)}))
+
+
+def test_les_carnets_des_deux_heures_sont_rendus_et_l_instantane_repris_en_tete_garde_sa_premiere_reception(tmp_path):
+    """15/12/2026 (trou vu par Grok Bot, tâche J) : aucun test n'exigeait les carnets de la SECONDE heure ; un lecteur
+    qui n'aurait gardé qu'un fichier par coin passait. Le dernier instantané de 12 h, repris en tête du fichier de 13 h
+    (reçu plus tard), compte UN doublon et garde sa première réception, la vraie."""
+    instants = [T0 + k * 12_400 for k in range(400)]
+    a_12h = [e for e in instants if e < T0 + 3_600_000]
+    a_13h = [e for e in instants if e >= T0 + 3_600_000]
+    repris = a_12h[-1]
+    site = FauxSite({
+        f"hyperliquid_futures/{JOUR}/12/BTC_orderbook.parquet": _carnets_recus("BTC", [(e, e + 900) for e in a_12h]),
+        f"hyperliquid_futures/{JOUR}/13/BTC_orderbook.parquet": _carnets_recus(
+            "BTC", [(repris, repris + 5_000)] + [(e, e + 900) for e in a_13h]),
+    })
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0)
+    lignes = list(lecteur.lignes_carnets(["BTC"], T0, T0 + 3_600_000 - 1, instants_par_coin={"BTC": [T0 + 600_000]}))
+    assert [x["exchange_ts_ms"] for x in lignes] == instants          # les deux heures, chaque instant une fois
+    assert lecteur.audit["carnets"]["doublons"] == 1
+    vu = next(x for x in lignes if x["exchange_ts_ms"] == repris)
+    assert vu["received_at_ms"] == TL.reception_ms((repris + 900) * NS, TL.MARGE_CARNET_MS)
+    assert {x["l2_gap_epoch"] for x in lignes} == {0}                 # 12,4 s d'écart : une seule époque
+
+
+@pytest.mark.parametrize("disponible", [True, False])
+def test_un_refus_github_ne_bloque_pas_le_repli_horaire_mais_un_trou_reste_explicite(
+    tmp_path, monkeypatch, disponible,
+):
+    from hl_observer.backtesting import lecteur_telechargements as LT
+
+    restaurations = []
+
+    def depot(*args, **kwargs):
+        restaurations.append(1)
+        return {"refuses": [{"raison": "archive indisponible"}]}
+
+    monkeypatch.setattr(LT.CEL, "ramener", depot)
+    cle = f"hyperliquid_futures/{JOUR}/12/BTC_orderbook.parquet"
+    site = FauxSite({cle: _carnets("BTC", [T0 + 1_000])} if disponible else {})
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, lire_chd=site, pause_s=0, paralleles=2)
+    heure = T0 // 3_600_000
+    lecteur.precharger([("orderbook", heure, "BTC")], etape="test")
+    if disponible:
+        assert lecteur.fichier("orderbook", heure, "BTC").num_rows == 2
+        assert lecteur.audit["fichiers"]["telecharges"] == 1
+        assert len(lecteur.prendre_les_empreintes()) == 1
+    else:
+        with pytest.raises(RuntimeError, match="dépôt privé.*CryptoHFTData"):
+            lecteur.fichier("orderbook", heure, "BTC")
+        assert lecteur.audit["fichiers"]["absents"] == 0
+    assert site.demandes and len(restaurations) == 1
+
+
+@pytest.mark.parametrize("conforme", [True, False])
+def test_sqd_revient_du_portail_si_github_ne_le_rend_pas(tmp_path, monkeypatch, conforme):
+    from hl_observer.backtesting import lecteur_telechargements as LT
+
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    cible = tmp_path / SQD / f"{JOUR}.parquet"
+    octets = cible.read_bytes()
+    cible.unlink()
+    appels = []
+    monkeypatch.setattr(LT.CEL, "ramener", lambda *a, **k: {"refuses": [{"raison": "indisponible"}]})
+
+    def restaurer(jour):
+        appels.append(jour)
+        cible.write_bytes(octets if conforme else b"X" + octets[1:])
+
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER}, restaurer_sqd=restaurer)
+    if conforme:
+        assert len(lecteur._fills_du_jour(JOUR, T0, T0 + 2_000)) == 1
+        assert lecteur.prendre_les_empreintes()[f"sqd/{JOUR}.parquet"] == hashlib.sha256(octets).hexdigest()
+    else:
+        with pytest.raises(ValueError, match="Empreinte SQD"):
+            lecteur._fills_du_jour(JOUR, T0, T0 + 2_000)
+    assert appels == [JOUR]
+
+
+def _ajouter_complement_sqd(root, *, conflict=False, j=JOUR):
+    cible = root / SQD / f"{j}.parquet"
+    t = pq.read_table(cible)
+    t = t.set_column(t.schema.get_field_index("px"), "px", pa.array([Decimal("101")], t.schema.field("px").type))
+    if not conflict:
+        t = t.set_column(t.schema.get_field_index("fillIndex"), "fillIndex", pa.array([8], pa.int64()))
+    autre = cible.with_name(f"{j}+123456789abc.parquet")
+    pq.write_table(t, autre)
+    m = cible.parent.parent / "MANIFESTE.json"
+    d = json.loads(m.read_bytes())
+    d["fichiers"][f"comptes_du_labo/{autre.name}"] = {
+        "statut": "EXTERNAL_VALIDATED", "jour": j, "octets": autre.stat().st_size,
+        "sha256": hashlib.sha256(autre.read_bytes()).hexdigest(),
+    }
+    m.write_text(json.dumps(d), encoding="utf-8")
+    return autre
+
+
+@pytest.mark.parametrize("conflit", [False, True])
+def test_sqd_lit_les_complements_et_ne_melange_pas_deux_fills_contradictoires(tmp_path, conflit):
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    autre = _ajouter_complement_sqd(tmp_path, conflict=conflit)
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER})
+    if conflit:
+        with pytest.raises(ValueError, match="fill SQD contradictoire"):
+            lecteur._fills_du_jour(JOUR, T0, T0 + 2_000)
+    else:
+        fills = lecteur._fills_du_jour(JOUR, T0, T0 + 2_000)
+        assert sorted(f["fillIndex"] for f in fills) == [0, 8]
+        assert lecteur.prendre_les_empreintes()[f"sqd/{autre.name}"] == hashlib.sha256(autre.read_bytes()).hexdigest()
+
+
+def test_un_complement_connu_mais_introuvable_ne_disparait_pas_du_rejeu(tmp_path, monkeypatch):
+    from hl_observer.backtesting import lecteur_telechargements as LT
+
+    _sqd(tmp_path, [{"user": LEADER, "coin": "BTC", "px": "100", "t": T0 + 1_000, "tid": 5}])
+    autre = _ajouter_complement_sqd(tmp_path)
+    autre.unlink()
+    monkeypatch.setattr(LT.CEL, "ramener", lambda *a, **k: {"refuses": [{"raison": "indisponible"}]})
+    lecteur = LecteurTelechargements(tmp_path, vaults={LEADER})
+    with pytest.raises(RuntimeError, match="SQD.*123456789abc"):
+        lecteur._fills_du_jour(JOUR, T0, T0 + 2_000)
+
+
+def test_catalogue_sqd_ne_perime_que_la_tranche_du_jour_avec_un_complement():
+    from hl_observer.backtesting.lecteur_telechargements import verifier_sqd_actuel
+
+    base = f"{JOUR}.parquet"
+    complement = f"{JOUR}+123456789abc.parquet"
+    lendemain = "2026-11-26.parquet"
+    catalogue = {
+        f"comptes_du_labo/{nom}": {"statut": "EXTERNAL_VALIDATED", "sha256": sha}
+        for nom, sha in ((base, "a" * 64), (complement, "b" * 64), (lendemain, "c" * 64))
+    }
+    vieux = {f"sqd/{base}": "a" * 64}
+    with pytest.raises(ValueError, match=complement.replace("+", r"\+")):
+        verifier_sqd_actuel(catalogue, (T0, T0 + 1), vieux)
+    verifier_sqd_actuel(catalogue, (T0, T0 + 1), {**vieux, f"sqd/{complement}": "b" * 64})
+    verifier_sqd_actuel(catalogue, (T0 + 86_400_000, T0 + 86_400_001), {f"sqd/{lendemain}": "c" * 64})

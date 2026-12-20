@@ -36,6 +36,13 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+try:  # tache H : sans ce module, rien ne compte en ligne (les absences restent des absences)
+    from hl_observer.datasets.presence_en_ligne import INDEX_GENERAL, INDEX_TICKS, VueEnLigne
+except ImportError:  # pragma: no cover - depend du chemin d'import du lanceur
+    VueEnLigne = None
+    INDEX_GENERAL = Path("runtime/donnees_en_ligne/EN_LIGNE.ndjson")
+    INDEX_TICKS = Path("runtime/donnees_en_ligne/EN_LIGNE_TICKS.ndjson")
+
 RACINE = Path(__file__).resolve().parents[1]
 STORE = Path("runtime") / "data" / "market_ticks"
 ETAT = Path("runtime") / "coffre_certifie" / "ticks_verifies.sqlite3"
@@ -305,6 +312,27 @@ def _verrou_passage(etat_path: Path):
         verrou_thread.release()
 
 
+def _absents_en_ligne(root: Path, cnx: sqlite3.Connection) -> dict[str, Any]:
+    """Tache H : parmi les shards sortis du disque (present=0, verdict OK), ceux en ligne avec le meme SHA.
+
+    Rien (dict vide, rapport identique a l'ancien) quand aucun index en ligne n'existe.
+    """
+    if not any((root / i).is_file() for i in (INDEX_GENERAL, INDEX_TICKS)):
+        return {}
+    if VueEnLigne is None:
+        return {"shards_en_ligne": 0, "octets_en_ligne": 0,
+                "index_en_ligne_indisponible": "MODULE_PRESENCE_EN_LIGNE_ABSENT"}
+    vue = VueEnLigne(root)
+    n = o = 0
+    for chemin, sha, octets in cnx.execute(
+        "SELECT chemin, sha256, octets FROM shards WHERE present=0 AND statut='OK' ORDER BY chemin"
+    ):
+        if vue.compte(chemin, sha256=sha, octets=octets):
+            n += 1
+            o += octets
+    return {"shards_en_ligne": n, "octets_en_ligne": o, **vue.champs_raison()}
+
+
 def _resume_store_absent(root: Path) -> dict[str, Any]:
     """Retire un ancien stock absent des compteurs courants tout en gardant son historique."""
     etat_path = root / ETAT
@@ -330,6 +358,7 @@ def _resume_store_absent(root: Path) -> dict[str, Any]:
         "SUM(present=1 AND statut NOT IN " + _SQL_SANS_ANOMALIE + "), SUM(present=0), "
         "SUM(CASE WHEN present=0 THEN octets ELSE 0 END) FROM shards"
     ).fetchone()
+    en_ligne = _absents_en_ligne(root, cnx)  # tache H
     cnx.commit()
     cnx.close()
     resume = {
@@ -338,7 +367,9 @@ def _resume_store_absent(root: Path) -> dict[str, Any]:
         "shards_verifies": total[1] or 0, "octets_verifies": total[2] or 0,
         "octets_controles": total[3] or 0, "anomalies": total[4] or 0,
         "controles_ce_passage": 0, "verifies_ce_passage": 0, "anomalies_ce_passage": 0,
-        "shards_historique_absents": total[5] or 0, "octets_historique_absents": total[6] or 0,
+        "shards_historique_absents": (total[5] or 0) - en_ligne.get("shards_en_ligne", 0),
+        "octets_historique_absents": (total[6] or 0) - en_ligne.get("octets_en_ligne", 0),
+        **en_ligne,
         "dossiers_restants": 1, "dossiers_restants_exact": True, "complet": False,
         "scan_en_cours": False, "etat_scan": "INCOMPLET", "rubans_en_cours": 0,
         "octets_en_cours": 0, "par_flux": [], "liste_anomalies": [],
@@ -1518,6 +1549,7 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
     historique = cnx.execute(
         "SELECT COUNT(*), SUM(octets) FROM shards WHERE present=0"
     ).fetchone()
+    en_ligne = _absents_en_ligne(root, cnx)  # tache H
     for erreur in erreurs_inventaire:
         relatif_dossier = (
             erreur["chemin"] if erreur["phase"].endswith("_scan")
@@ -1541,8 +1573,9 @@ def _verifier(root: Path, store: Path, budget_s: float, horloge, progression: An
         "octets_verifies": total_courant["octets_verifies"],
         "octets_controles": total_courant["octets_controles"],
         "anomalies": total_courant["anomalies"],
-        "shards_historique_absents": historique[0] or 0,
-        "octets_historique_absents": historique[1] or 0,
+        "shards_historique_absents": (historique[0] or 0) - en_ligne.get("shards_en_ligne", 0),
+        "octets_historique_absents": (historique[1] or 0) - en_ligne.get("octets_en_ligne", 0),
+        **en_ligne,
         "controles_ce_passage": controles, "verifies_ce_passage": verifies, "anomalies_ce_passage": anomalies,
         "dossiers_restants": restants, "complet": restants == 0,
         "rubans_en_cours": sum(f["rubans_en_cours"] for f in par_flux),

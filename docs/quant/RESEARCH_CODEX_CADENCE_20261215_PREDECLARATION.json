@@ -1,0 +1,46 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-cadence-two-fills",
+  "family": "copy_vault",
+  "mechanism": "At equal observed fill count, shorter receipt intervals may indicate more persistent directional demand. Compare fast and slow groups against the shared two-fill universe.",
+  "window_ms": 60000,
+  "fenetre_ms": 60000,
+  "seuil_ms": 10000,
+  "delai_ms": 60000,
+  "horizon_ms": 120000,
+  "reference_sha256": "daf94f506a410ff002e1a2018aa8749c92efc1ca09463663a7327b0d120af7f7",
+  "sources": {
+    "replay": {
+      "copy_vault_executable.py": "df6bfb06673c3e5801ca07e4b6418d22ee6ed889fc13e7b8543fe8b81db25ef1",
+      "copy_vault_executable_execution.py": "13f7dcf2c5a95f6c725b7f8eba47fcd619b5e6222cfced3233ebdf9278cb35cb",
+      "copy_vault_book_index.py": "d7fa11cf98da1584d0fee04ec5b1363f2bcbb087bbbb6217065311a3418284d1",
+      "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+      "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+      "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+      "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+      "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+      "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+      "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+      "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+      "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+      "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+      "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+      "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+      "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+      "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+      "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+      "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+    },
+    "outils": {
+      "tools/codex_etude_cadence.py": "9aa3ceb9a75f2cdb55b034c4f11bad882e890d397caa78cd454fc55cfcef4a6d",
+      "tools/codex_etude_burst_observe.py": "595b74c07c1db6c2045fe37f6867bd3da40fbcf780c4279f64ac31ec1e71bbc6",
+      "tools/codex_portefeuille_delai.py": "98660f39b2f0d17adedf338f6fb72f99b7611978afd5520b4e9f78c8296fc85a"
+    }
+  },
+  "literature": [
+    "https://arxiv.org/abs/1702.08029",
+    "https://arxiv.org/abs/2105.00521"
+  ],
+  "invalidation": "Exclude unproven receipt identities and future events. Compare net paper accounting and coverage; no promotion from explored history.",
+  "scope": "Historical local exploratory sample; fixed thresholds; no parameter tuning or certification."
+}

@@ -7,18 +7,15 @@ d'une liste de plusieurs centaines de milliers de carnets pour en lire trois. Me
 le corpus réel (1 million de carnets) : l'exploration automatique de 128 variantes ne se terminait pas
 en une heure, et le labo principal n'aboutissait plus.
 
-GARANTIE. L'index ne change AUCUN résultat : il mémorise exactement ce que ces parcours recalculaient
-(mêmes filtres, mêmes refus, même ordre de contrôle, mêmes exceptions). Trois protections :
+L'index mémorise les parcours de sélection. Les protections sont les suivantes :
 
 * une petite liste (moins de ``SEUIL_INDEX`` carnets) n'est jamais mémorisée : elle est recalculée à
   chaque appel, comme avant ;
 * l'index garde une référence à la liste indexée, donc son identité ne peut pas être réutilisée par
   une autre liste ;
-* avant chaque usage, la longueur et ``SONDES`` carnets répartis sur la liste sont comparés (même
-  objet, mêmes champs lus par l'index) ; au moindre écart, l'index est recalculé.
-
-Les listes de carnets sont en lecture seule une fois remises au replay : ce contrôle rattrape une
-erreur de programmation, pas un usage prévu.
+* une liste mutable est contrôlée sur tous les champs utilisés par l'index ;
+* le replay fige les champs de premier niveau une fois par marché. Les niveaux imbriqués restent
+  sous la responsabilité du propriétaire du corpus, qui doit les conserver en lecture seule.
 
 MÉMOIRE. Certaines variantes du replay recopient les carnets à chaque appel : sans précaution, l'index
 retiendrait ces copies. Une liste que plus personne d'autre ne tient est donc oubliée (à chaque nouvelle
@@ -50,7 +47,7 @@ from hl_observer.backtesting.copy_vault_protocol import CHECKPOINT_COLLECTOR_PRO
 
 #: En dessous, le calcul direct est déjà instantané : aucune mémorisation, comportement d'origine.
 SEUIL_INDEX = 256
-#: Nombre de carnets comparés avant chaque usage d'un index mémorisé.
+#: Ancien nombre de sondes, conservé pour les imports historiques.
 SONDES = 32
 #: Nombre maximal de listes mémorisées (un corpus réel en compte quelques centaines).
 MAX_LISTES = 1024
@@ -61,6 +58,39 @@ PLAFOND_MINI_LISTES = 8
 
 _CHAMPS_LUS = ("ts_ms", "checkpoint_id", "metaorder_id", "collector_protocol")
 _NON_CALCULE: Any = object()
+
+
+def _lecture_seule(*args, **kwargs):
+    raise TypeError("carnets figés en lecture seule")
+
+
+class _CarnetFige(dict):
+    """Copie superficielle des champs du carnet, dont ceux utilisés par l'index."""
+
+    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = __ior__ = _lecture_seule
+
+
+class _CarnetsFiges(list):
+    """Séquence interne figée pour la durée d'un replay."""
+
+    __setitem__ = __delitem__ = append = clear = extend = insert = pop = remove = _lecture_seule
+    reverse = sort = __iadd__ = __imul__ = _lecture_seule
+
+
+def figer_carnets(source: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Photographie les champs de premier niveau utilisés par l'index.
+
+    Les niveaux imbriqués ne sont pas copiés. Le propriétaire du corpus doit les
+    garder en lecture seule pendant le replay.
+    """
+    if isinstance(source, _CarnetsFiges):
+        return source
+    if any(not isinstance(row, dict) for row in source):
+        raise ValueError("carnet non objet")
+    if any(type(row.get(champ)) not in (str, int, float, bool, type(None))
+           for row in source for champ in _CHAMPS_LUS):
+        raise ValueError("champ d'index de carnet non scalaire")
+    return _CarnetsFiges(row if isinstance(row, _CarnetFige) else _CarnetFige(row) for row in source)
 #: Sentinelle : gouverneur non fourni => on prend l'officiel ; ``None`` => aucune adaptation.
 _AUTO: Any = object()
 
@@ -103,6 +133,8 @@ class IndexCarnets:
         """(carnets hors points de contrôle, refus) : mêmes contrôles, dans le même ordre, qu'à l'origine."""
         if self._continus is _NON_CALCULE:
             rows = [row for row in self.source if not row.get("checkpoint_id")]
+            if isinstance(self.source, _CarnetsFiges):
+                rows = _CarnetsFiges(rows)
             refus: str | None = None
             if not rows:
                 refus = "MISSING_EXACT_METAORDER_CHECKPOINT"
@@ -142,14 +174,19 @@ class IndexCarnets:
 
 
 def _empreinte(source: list[dict[str, Any]]) -> tuple[Any, ...]:
+    if isinstance(source, _CarnetsFiges):
+        return (len(source),)  # Les champs indexés et la séquence sont figés.
     taille = len(source)
     if taille == 0:
         return (0,)
-    pas = max(1, taille // SONDES)
-    positions = sorted({*range(0, taille, pas), taille - 1})
+    # Une liste mutable ne permet pas de détecter les modifications entre sondes.
+    # Examiner tous les champs indexés avant de réutiliser son index.
+    def valeur_figee(value: Any) -> Any:
+        return value if type(value) in (str, int, float, bool, type(None)) else object()
+
     return (taille, *(
-        (id(row), *(row.get(champ) for champ in _CHAMPS_LUS)) if isinstance(row, dict) else (id(row),)
-        for row in (source[position] for position in positions)
+        (id(row), *(valeur_figee(row.get(champ)) for champ in _CHAMPS_LUS)) if isinstance(row, dict) else (id(row),)
+        for row in source
     ))
 
 
@@ -221,7 +258,7 @@ def oublier_les_listes_abandonnees() -> int:
 def index_des_carnets(source: list[dict[str, Any]]) -> IndexCarnets:
     """L'index de cette liste : mémorisé pour une grande liste inchangée, recalculé sinon."""
     global _usages, _plafond_courant
-    if type(source) is not list or len(source) < SEUIL_INDEX:
+    if (type(source) is not list and not isinstance(source, _CarnetsFiges)) or len(source) < SEUIL_INDEX:
         return IndexCarnets(source)
     _usages += 1
     if _usages % BALAYAGE_TOUS_LES == 0:
@@ -241,7 +278,7 @@ def index_des_carnets(source: list[dict[str, Any]]) -> IndexCarnets:
 
 def liste_des_carnets(valeur: Any) -> list[dict[str, Any]]:
     """La liste elle-même si c'en est une (son index se retrouve d'un replay à l'autre), sinon une copie."""
-    return valeur if type(valeur) is list else list(valeur)
+    return valeur if type(valeur) is list or isinstance(valeur, _CarnetsFiges) else list(valeur)
 
 
 def oublier_les_index() -> None:
@@ -270,12 +307,19 @@ def _strict_nonnegative_int(value: object) -> int | None:
     return value
 
 
+def _index_verifie(rows: list[dict[str, Any]], index: Any) -> IndexCarnets:
+    # Un appelant peut conserver un index puis modifier la liste d'origine.
+    if isinstance(index, IndexCarnets) and index.a_jour(rows, _empreinte(rows)):
+        return index
+    return index_des_carnets(rows)
+
+
 def _first_at_or_after(
     rows: list[dict[str, Any]], target_ms: int, max_lag_ms: int, book_index: Any = None,
 ) -> tuple[dict[str, Any] | None, int | None]:
     target = _strict_positive_timestamp(target_ms)
     max_lag = _strict_nonnegative_int(max_lag_ms)
-    exact_timestamps = (book_index or index_des_carnets(rows)).horodatages_exacts()
+    exact_timestamps = _index_verifie(rows, book_index).horodatages_exacts()
     if target is None or max_lag is None or exact_timestamps is None:
         return None, None
     index = bisect.bisect_left(exact_timestamps, target)
@@ -290,7 +334,7 @@ def _last_at_or_before(
 ) -> tuple[dict[str, Any] | None, int | None]:
     target = _strict_positive_timestamp(target_ms)
     max_age = _strict_nonnegative_int(max_age_ms)
-    exact_timestamps = (book_index or index_des_carnets(rows)).horodatages_exacts()
+    exact_timestamps = _index_verifie(rows, book_index).horodatages_exacts()
     if target is None or max_age is None or exact_timestamps is None:
         return None, None
     index = bisect.bisect_right(exact_timestamps, target) - 1
@@ -302,6 +346,6 @@ def _last_at_or_before(
 
 __all__ = [
     "BALAYAGE_TOUS_LES", "MAX_LISTES", "PLAFOND_MINI_LISTES", "SEUIL_INDEX", "SONDES", "IndexCarnets",
-    "index_des_carnets", "liste_des_carnets", "oublier_les_index", "oublier_les_listes_abandonnees",
+    "figer_carnets", "index_des_carnets", "liste_des_carnets", "oublier_les_index", "oublier_les_listes_abandonnees",
     "plafond_listes",
 ]

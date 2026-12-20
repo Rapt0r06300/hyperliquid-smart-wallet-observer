@@ -13,7 +13,7 @@ from pathlib import Path
 
 LIVE_FORWARD_LEDGER_RELPATH = ("runtime", "paper_forward", "DIRECT_LIVE_PAPER_LEDGER.jsonl")
 LIVE_FORWARD_LOCK_NAME = ".DIRECT_LIVE_PAPER_LEDGER.lock"
-LIVE_FORWARD_RECEIPT_SCHEMA = "hypersmart.copy_vault_live_forward_receipt.v3"
+LIVE_FORWARD_RECEIPT_SCHEMA = "hypersmart.copy_vault_live_forward_receipt.v4"
 _LIVE_FORWARD_LEGACY_RECEIPT_SCHEMA = "hypersmart.copy_vault_live_forward_receipt.v2"
 LIVE_FORWARD_LEDGER_ENTRY_SCHEMA = "hypersmart.copy_vault_live_forward_ledger_entry.v1"
 LIVE_FORWARD_LEDGER_RECOVERY_SCHEMA = "hypersmart.copy_vault_live_forward_ledger_recovery.v1"

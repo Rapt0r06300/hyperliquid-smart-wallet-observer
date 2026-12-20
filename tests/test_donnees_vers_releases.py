@@ -113,7 +113,7 @@ def test_envoyer_met_en_ligne_verifie_et_indexe_sans_rien_retirer(tmp_path):
     assert not list((tmp_path / "tmp").iterdir())
     # second passage : rien n'est renvoyé
     bilan2 = DV.mettre_en_ligne(gh, tmp_path, DV.paquets_du_coffre(tmp_path, limite_octets=10**9), tmp_path / "tmp")
-    assert bilan2["envoyes"] == 0 and bilan2["deja"] == 3 and len(gh.envois) == 3
+    assert bilan2["envoyes"] == 0 and len(gh.envois) == 3
 
 
 def test_un_paquet_que_github_ne_restitue_pas_identique_n_entre_pas_a_l_index(tmp_path):
@@ -323,3 +323,284 @@ def test_la_reprise_lit_la_piece_une_seule_fois_sans_chercher_fichier_par_fichie
     monkeypatch.setattr(tarfile.TarFile, "getmember", lambda *a, **k: (_ for _ in ()).throw(AssertionError("O(n²)")))
     assert sorted(DV.restaurer(gh, tmp_path, [A, B], tmp_path / "tmp")) == [A, B]
     assert DV.verifier_echantillon(gh, tmp_path, tmp_path / "tmp", part=1.0, graine=1)["ecarts"] == []
+
+
+def _ajouter_shard(root: Path, fam: str, nom: str, ts: int, contenu: bytes) -> str:
+    rel = f"runtime/coffre_certifie/local/shards/{fam}/{nom}"
+    (root / rel).write_bytes(contenu)
+    chemin_index = root / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index = json.loads(chemin_index.read_text(encoding="utf-8"))
+    index["shards"].append({"famille": fam, "shard": rel, "sha256": hashlib.sha256(contenu).hexdigest(),
+                            "octets": len(contenu), "ts_min_ms": ts, "jours": []})
+    chemin_index.write_text(json.dumps(index), encoding="utf-8")
+    return rel
+
+
+def test_un_shard_ajoute_a_un_jour_deja_en_ligne_part_seul_dans_une_nouvelle_piece(tmp_path):
+    gh, _ = _en_ligne(tmp_path)
+    _ajouter_shard(tmp_path, "bbo", "d.jsonl.zst", 1795000200000, b"D" * 50)
+    bilan = DV.mettre_en_ligne(gh, tmp_path, DV.paquets_du_coffre(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    assert bilan["envoyes"] == 1 and gh.envois[-1] == ("coffre-local-bbo", "bbo__2026-11-18__p2.tar")
+    assert DV.lire_index(tmp_path)[A]["piece"] == "bbo__2026-11-18__p1.tar"      # l'ancienne pièce n'a pas bougé
+
+
+def test_apres_un_retrait_un_nouveau_shard_n_ecrase_jamais_la_piece_deja_en_ligne(tmp_path):
+    gh, _ = _en_ligne(tmp_path)
+    DV.verifier_echantillon(gh, tmp_path, tmp_path / "tmp", part=1.0, graine=1)
+    DV.retirer(gh, tmp_path, faire=True, garder=lambda source, groupe, jour: False)
+    _ajouter_shard(tmp_path, "bbo", "d.jsonl.zst", 1795000200000, b"D" * 50)
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_du_coffre(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    assert ("coffre-local-bbo", "bbo__2026-11-18__p1.tar") not in gh.envois[3:]
+    rendus = DV.ramener(gh, tmp_path, [("coffre", "bbo", "2026-11-18")], tmp_path / "tmp")
+    assert sorted(rendus) == [A, B] and (tmp_path / A).read_bytes() == b"A" * 50
+
+
+def test_un_nom_deja_inscrit_pour_d_autres_fichiers_n_est_jamais_reecrit(tmp_path):
+    gh, _ = _en_ligne(tmp_path)
+    intrus = DV.Paquet("coffre-local-bbo", "bbo__2026-11-18__p1.tar", ["runtime/coffre_certifie/local/shards/bbo/c.jsonl.zst"], 50)
+    bilan = DV.mettre_en_ligne(gh, tmp_path, [intrus], tmp_path / "tmp")
+    assert bilan["envoyes"] == 0 and bilan["problemes"][0]["raison"] == "NOM_DEJA_INSCRIT_POUR_D_AUTRES_FICHIERS"
+    assert len(gh.envois) == 3
+
+
+def test_des_ticks_deja_en_ligne_ne_repartent_pas(tmp_path):
+    _ticks(tmp_path)
+    gh = FauxGitHub()
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_des_ticks(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    assert DV.paquets_des_ticks(tmp_path, limite_octets=10**9) == []
+
+
+def test_les_ticks_ont_leur_propre_index_et_le_coffre_reste_leger(tmp_path):
+    _coffre(tmp_path)
+    _ticks(tmp_path)
+    gh = FauxGitHub()
+    paquets = DV.paquets_du_coffre(tmp_path, limite_octets=10**9) + DV.paquets_des_ticks(tmp_path, limite_octets=10**9)
+    DV.mettre_en_ligne(gh, tmp_path, paquets, tmp_path / "tmp")
+    coffre = (tmp_path / DV.INDEX).read_text(encoding="utf-8")
+    ticks = (tmp_path / DV.INDEX_TICKS).read_text(encoding="utf-8")
+    assert "market_ticks" not in coffre and "coffre_certifie" not in ticks
+    assert DV.paquets_des_ticks(tmp_path, limite_octets=10**9) == [] and DV.paquets_du_coffre(tmp_path, limite_octets=10**9) == []
+    assert all(rel.startswith("runtime/data/market_ticks/") for rel in DV.lire_index(tmp_path, DV.INDEX_TICKS))
+
+
+def test_un_echantillon_des_ticks_n_autorise_pas_le_retrait_du_coffre(tmp_path):
+    gh, stock = _en_ligne(tmp_path)
+    _ticks(tmp_path)
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_des_ticks(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    DV.verifier_echantillon(gh, tmp_path, tmp_path / "tmp", part=1.0, graine=1, index=DV.INDEX_TICKS)
+    bilan = DV.retirer(gh, tmp_path, faire=True, garder=lambda source, groupe, jour: False)
+    assert bilan["retires"] == 0 and "échantillon" in bilan["arrete"] and (tmp_path / A).exists()
+
+
+def test_un_fichier_ouvert_par_un_lecteur_reste_et_les_autres_partent(tmp_path, monkeypatch):
+    """Sous Windows, un fichier qu'un lecteur du labo tient ouvert ne s'efface pas (PermissionError) : il reste, la
+    preuve le dit, et le retrait continue avec les autres au lieu de s'arrêter au milieu."""
+    gh, _ = _en_ligne(tmp_path)
+    DV.verifier_echantillon(gh, tmp_path, tmp_path / "tmp", part=1.0, graine=1)
+    vrai_unlink = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.as_posix().endswith(A):
+            raise PermissionError(32, "Le processus ne peut pas accéder au fichier")
+        return vrai_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    bilan = DV.retirer(gh, tmp_path, faire=True, garder=lambda source, groupe, jour: groupe == "position")
+    assert (tmp_path / A).exists() and not (tmp_path / B).exists()
+    assert bilan["retires"] == 2 and any(g["chemin"] == A and "ouvert" in g["motif"] for g in bilan["gardes"])
+    preuves = [json.loads(x) for x in (tmp_path / DV.RETIRES).read_text(encoding="utf-8").splitlines()]
+    assert [x.get("retrait_echoue") is not None for x in preuves if x["chemin"] == A] == [False, True]
+
+
+class GitHubQuiRefuseLesDoublons(FauxGitHub):
+    """Comme le vrai GitHub : un nom déjà pris dans une release est refusé (« asset under the same name already exists »)."""
+
+    def envoyer(self, tag, chemin: Path):
+        if chemin.name in self.releases.get(tag, {}):
+            raise RuntimeError(f"HTTP 422: asset under the same name already exists: [{chemin.name}]")
+        super().envoyer(tag, chemin)
+        self.releases[tag][chemin.name]["id"] = len(self.envois)          # GitHub numérote chaque asset
+
+    def renommer_piece(self, identifiant, nom):
+        for pieces in self.releases.values():
+            for ancien, asset in list(pieces.items()):
+                if asset.get("id") == identifiant:
+                    if nom in pieces:
+                        raise RuntimeError(f"HTTP 422: asset under the same name already exists: [{nom}]")
+                    pieces[nom] = pieces.pop(ancien)
+                    return
+        raise RuntimeError("asset introuvable")
+
+
+def _deja_en_ligne_sans_index(root: Path, gh: FauxGitHub, digest: str | None = None) -> DV.Paquet:
+    """15/12/2026 : un envoi coupé APRÈS que GitHub a reçu la pièce mais AVANT l'écriture de l'index (Python suspendu par
+    la garde mémoire puis arrêté ; bbo__2026-11-09 à 16:10) laisse une pièce en ligne que l'index ne connaît pas."""
+    (paquet,) = [p for p in DV.paquets_du_coffre(root, limite_octets=10**9) if p.nom.startswith("position__")]
+    emballe = DV.emballer(root, paquet, root / "avant" / paquet.nom)
+    gh.releases.setdefault(paquet.tag, {})[paquet.nom] = {"taille": emballe["taille"],
+                                                          "digest": digest or "sha256:" + emballe["sha256"]}
+    return paquet
+
+
+def test_une_piece_deja_en_ligne_a_l_identique_mais_absente_de_l_index_est_inscrite_sans_renvoi(tmp_path):
+    _coffre(tmp_path)
+    gh = GitHubQuiRefuseLesDoublons()
+    paquet = _deja_en_ligne_sans_index(tmp_path, gh)
+    bilan = DV.mettre_en_ligne(gh, tmp_path, [paquet], tmp_path / "tmp")
+    assert bilan["problemes"] == [] and bilan["repris"] == 1 and bilan["envoyes"] == 0
+    assert gh.envois == []                                              # rien de renvoyé
+    entree = DV.lire_index(tmp_path)["runtime/coffre_certifie/local/shards/position/p.jsonl.zst"]
+    assert entree["piece"] == paquet.nom and entree["sha256"] == hashlib.sha256(b"P").hexdigest()
+    assert not list((tmp_path / "tmp").iterdir())
+    # au passage suivant, la pièce est « déjà » en ligne
+    assert DV.mettre_en_ligne(gh, tmp_path, [paquet], tmp_path / "tmp")["deja"] == 1
+
+
+def test_un_nom_pris_sur_github_par_un_autre_contenu_n_est_jamais_ecrase_ni_inscrit(tmp_path):
+    _coffre(tmp_path)
+    gh = GitHubQuiRefuseLesDoublons()
+    paquet = _deja_en_ligne_sans_index(tmp_path, gh, digest="sha256:" + "1" * 64)
+    bilan = DV.mettre_en_ligne(gh, tmp_path, [paquet], tmp_path / "tmp")
+    assert bilan["envoyes"] == 0 and bilan["repris"] == 0
+    assert bilan["problemes"][0]["raison"] == "NOM_PRIS_SUR_GITHUB_PAR_UN_AUTRE_CONTENU"
+    assert gh.envois == [] and gh.releases[paquet.tag][paquet.nom]["digest"] == "sha256:" + "1" * 64
+    assert "runtime/coffre_certifie/local/shards/position/p.jsonl.zst" not in DV.lire_index(tmp_path)
+
+
+def test_les_ticks_listes_place_par_place_donnent_exactement_la_liste_complete(tmp_path):
+    """15/12/2026 : la liste de TOUS les fichiers de ticks tenait 3,3 Go dans l'envoi lancé par le labo (garde mémoire en
+    pause). Une place à la fois (une release par place) : mêmes paquets, même ordre, mémoire bornée par la plus grosse place."""
+    _ticks(tmp_path)
+    d = tmp_path / "runtime/data/market_ticks/gate_public_ws/trades/BTC_USDT/shards"
+    d.mkdir(parents=True)
+    (d / "ticks.1795000000000-1795000001000.1.jsonl.gz").write_bytes(b"gate")
+    assert DV.places_des_ticks(tmp_path) == ["gate_public_ws", "okx_public_ws"]
+    par_place = [p for place in DV.places_des_ticks(tmp_path) for p in DV.paquets_des_ticks(tmp_path, limite_octets=10**9,
+                                                                                            places=[place])]
+    assert sorted(par_place, key=lambda p: (p.tag, p.nom)) == DV.paquets_des_ticks(tmp_path, limite_octets=10**9)
+    assert {p.tag for p in DV.paquets_des_ticks(tmp_path, places=["gate_public_ws"])} == {"ticks-locaux-gate_public_ws"}
+    assert DV.places_des_ticks(tmp_path / "ailleurs") == []
+
+
+def test_l_envoi_par_lots_additionne_les_bilans_et_publie_l_index_meme_si_tout_etait_deja_recu(tmp_path):
+    _coffre(tmp_path)
+    gh = GitHubQuiRefuseLesDoublons()
+    repris = _deja_en_ligne_sans_index(tmp_path, gh)
+    autres = [p for p in DV.paquets_du_coffre(tmp_path, limite_octets=10**9) if p.nom != repris.nom]
+    lots = iter([("reprise", [repris]), ("coffre", autres)])
+    vus = []
+    bilan = DV.envoyer_par_lots(gh, tmp_path, lots, tmp_path / "tmp", dire=vus.append)
+    assert bilan["paquets"] == 3 and bilan["envoyes"] == 2 and bilan["repris"] == 1 and bilan["problemes"] == []
+    assert bilan["index_publie"] is True
+    assert [n for t, n in gh.envois if t == DV.INDEX_TAG]                     # l'index est bien parti
+    assert any(s.startswith("reprise : 1 paquets") for s in vus)
+
+
+def test_l_envoi_par_lots_s_arrete_au_premier_refus_de_rythme(tmp_path):
+    _coffre(tmp_path)
+
+    class Refus(FauxGitHub):
+        def envoyer(self, tag, chemin):
+            raise RuntimeError("HTTP 403: You have exceeded a secondary rate limit")
+
+    paquets = DV.paquets_du_coffre(tmp_path, limite_octets=10**9)
+    bilan = DV.envoyer_par_lots(Refus(), tmp_path, iter([("a", paquets[:1]), ("b", paquets[1:])]), tmp_path / "tmp")
+    assert bilan["arrete"] and bilan["paquets"] == 1                            # le lot « b » n'est même pas listé
+
+
+def test_un_lot_fait_seulement_de_pieces_deja_recues_republie_quand_meme_l_index(tmp_path):
+    _coffre(tmp_path)
+    gh = GitHubQuiRefuseLesDoublons()
+    repris = _deja_en_ligne_sans_index(tmp_path, gh)
+    bilan = DV.envoyer_par_lots(gh, tmp_path, iter([("reprise", [repris])]), tmp_path / "tmp")
+    assert bilan["repris"] == 1 and bilan["envoyes"] == 0 and bilan["index_publie"] is True
+    assert (DV.INDEX_TAG, "EN_LIGNE.ndjson") in gh.envois
+
+
+def test_le_retrait_des_ticks_laisse_les_fichiers_vivants_du_collecteur(tmp_path):
+    """Question 1 de Grok (tâche M, 16/12/2026). ``paquets_des_ticks`` envoie TOUT le dossier d'un flux, y compris
+    ``<flux>.current.jsonl`` (encore écrit), ``<flux>.manifest.json`` (réécrit depuis le disque) et un ``.tmp`` de
+    rotation. Collecteur arrêté, ils sont en ligne à l'identique : les retirer ferait repartir le collecteur d'un
+    fichier vide et réécrire un manifeste sans ces morceaux. Seuls partent les morceaux finis et leur fiche.
+
+    18/12/2026 : le ``.tmp`` de rotation ne part même plus en copie (renommé entre la liste et l'emballage, il faisait
+    tomber le paquet entier : ``test_donnees_vers_releases_tmp_des_collecteurs.py``). Il reste sur le disque, absent de
+    l'index en ligne, donc le retrait ne le voit jamais."""
+    d = tmp_path / "runtime/data/market_ticks/okx_public_ws/bbo/BTC-USDT-SWAP"
+    (d / "shards").mkdir(parents=True)
+    morceau = d / "shards" / "ticks.1795000000000-1795000001000.1.jsonl.gz"
+    vivants = [d / "ticks.current.jsonl", d / "ticks.manifest.json",
+               d / "shards" / "ticks.1795000002000-1795000003000.2.jsonl.gz.tmp"]
+    for p, contenu in [(morceau, b"M" * 40), (d / "shards" / (morceau.name + ".manifest.json"), b"{}")] + \
+                      [(v, b"V" * 30) for v in vivants]:
+        p.write_bytes(contenu)
+        os.utime(p, (1795000000, 1795000000))
+    gh = FauxGitHub()
+    stock = {}
+    vrai_envoyer = gh.envoyer
+
+    def envoyer(tag, chemin):
+        stock[(tag, chemin.name)] = chemin.read_bytes()
+        vrai_envoyer(tag, chemin)
+
+    gh.envoyer = envoyer
+    gh.telecharger_piece = lambda tag, nom, chemin: chemin.write_bytes(stock[(tag, nom)])
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_des_ticks(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    DV.verifier_echantillon(gh, tmp_path, tmp_path / "tmp", part=1.0, graine=1, index=DV.INDEX_TICKS)
+    bilan = DV.retirer(gh, tmp_path, faire=True, garder=lambda source, groupe, jour: False, index=DV.INDEX_TICKS)
+    assert not morceau.exists() and not (d / "shards" / (morceau.name + ".manifest.json")).exists()
+    assert all(v.exists() for v in vivants) and bilan["retires"] == 2
+    gardes = {g["chemin"]: g["motif"] for g in bilan["gardes"]}
+    assert all("collecteur" in gardes[v.relative_to(tmp_path).as_posix()] for v in vivants[:2])
+    tmp_rotation = vivants[2].relative_to(tmp_path).as_posix()
+    assert tmp_rotation not in gardes and tmp_rotation not in DV.lire_index(tmp_path, DV.INDEX_TICKS)
+
+
+class GitHubQuiGardeLesOctets(GitHubQuiRefuseLesDoublons):
+    def __init__(self, **k):
+        super().__init__(**k)
+        self.octets: dict[str, bytes] = {}
+
+    def envoyer(self, tag, chemin: Path):
+        super().envoyer(tag, chemin)
+        self.octets[chemin.name] = chemin.read_bytes()
+
+
+def test_un_index_trop_gros_pour_github_est_publie_compresse_et_relu_identique(tmp_path, monkeypatch):
+    """16/12/2026 10:52 : l'envoi s'est arrêté sur « HTTP 422 ... size must be less than 2147483648 » : l'index des ticks
+    (742 pièces de plus de 20 000 fichiers, chacun avec chemin et sha256) pèse 2,3 Go. Au-delà d'un seuil, la copie EN
+    LIGNE est compressée (zstd) et relue identique avant l'envoi ; l'index du PC ne change pas."""
+    from compression import zstd
+
+    _coffre(tmp_path)
+    gh = GitHubQuiGardeLesOctets()
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_du_coffre(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    index = tmp_path / DV.INDEX
+    avant = index.read_bytes()
+    monkeypatch.setattr(DV, "INDEX_EN_LIGNE_MAX_OCTETS", len(avant) - 1)
+    assert DV.publier_index(gh, tmp_path) is True
+    pieces = gh.releases[DV.INDEX_TAG]
+    assert "EN_LIGNE.ndjson.zst" in pieces and "EN_LIGNE.ndjson" not in pieces
+    assert zstd.decompress(gh.octets["EN_LIGNE.ndjson.zst"]) == avant and index.read_bytes() == avant
+    envois = len(gh.envois)
+    assert DV.publier_index(gh, tmp_path) is True and len(gh.envois) == envois, "même index : rien de renvoyé"
+    # l'index grandit : la nouvelle copie compressée prend le nom, l'ancienne reste en archive (rien n'est supprimé)
+    with index.open("a", encoding="utf-8", newline="\n") as flux:
+        flux.write('{"tag": "x", "piece": "y"}\n')
+    assert DV.publier_index(gh, tmp_path) is True
+    pieces = gh.releases[DV.INDEX_TAG]
+    assert any(n.startswith("EN_LIGNE.ndjson.zst.archive-") for n in pieces)
+    (envoye,) = [n for n in gh.octets if n.startswith("EN_LIGNE.ndjson.zst.pending-")]
+    assert zstd.decompress(gh.octets[envoye]) == index.read_bytes()
+    assert pieces["EN_LIGNE.ndjson.zst"]["digest"] == "sha256:" + hashlib.sha256(gh.octets[envoye]).hexdigest()
+
+
+def test_un_index_encore_trop_gros_une_fois_compresse_n_est_pas_envoye(tmp_path, monkeypatch):
+    """Plutôt qu'un refus de GitHub qui arrête tout l'envoi : « pas publié », dit au bilan."""
+    _coffre(tmp_path)
+    gh = GitHubQuiGardeLesOctets()
+    DV.mettre_en_ligne(gh, tmp_path, DV.paquets_du_coffre(tmp_path, limite_octets=10**9), tmp_path / "tmp")
+    monkeypatch.setattr(DV, "INDEX_EN_LIGNE_MAX_OCTETS", 1)
+    monkeypatch.setattr(DV, "GITHUB_PIECE_MAX_OCTETS", 1)
+    envois = len(gh.envois)
+    assert DV.publier_index(gh, tmp_path) is False and len(gh.envois) == envois

@@ -16,6 +16,8 @@ en arriere redevienne rouge ici :
 """
 from __future__ import annotations
 
+import pytest
+
 from hl_observer.backtesting.copy_vault_fenetres_causales import (
     _fenetre_apres_signal,
     ancres_utiles,
@@ -104,3 +106,19 @@ def test_pas_nul_ou_negatif_ne_divise_jamais_par_zero():
 def test_aucun_signal_rend_une_liste_vide():
     """Entree vide -> resultat vide. Jamais une ancre inventee (regle du projet)."""
     assert ancres_utiles([], delai_ms=3_000, horizons_ms=[60_000], pas_ms=1_000) == []
+
+
+def test_retards_avant_signal_conservent_des_ancres_exactes_sans_changer_le_defaut():
+    kwargs = {"delai_ms": 3_000, "horizons_ms": [60_000], "pas_ms": 15_000}
+    normal = ancres_utiles([100_007], **kwargs)
+    avec_recul = ancres_utiles([100_007], retards_avant_signal_ms=[10_000, 10_000], **kwargs)
+    assert 90_007 not in normal
+    assert set(avec_recul) == set(normal) | {90_007}
+    assert ancres_utiles([5], retards_avant_signal_ms=[10], **kwargs) == ancres_utiles([5], **kwargs)
+
+
+@pytest.mark.parametrize("retard", [0, -1, True, 1.5, "1000"])
+def test_retard_avant_signal_invalide_refuse(retard):
+    with pytest.raises(ValueError, match="retard avant signal invalide"):
+        ancres_utiles([100_007], delai_ms=3_000, horizons_ms=[60_000], pas_ms=15_000,
+                      retards_avant_signal_ms=[retard])

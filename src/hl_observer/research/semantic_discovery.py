@@ -334,12 +334,20 @@ def rank_semantic_plans(
     ledger_records: Iterable[Mapping[str, Any]],
     process_records: Iterable[Mapping[str, Any]],
     shortlist: int,
+    *,
+    data_availability: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Filter, score and greedily diversify a deterministic research shortlist."""
     if not isinstance(shortlist, int) or isinstance(shortlist, bool) or shortlist <= 0:
         raise ValueError("shortlist must be a positive integer")
     ledger = list(ledger_records)
     process = list(process_records)
+    sample = data_availability or {}
+    scope = sample.get("scope")
+    checked = sample.get("checked_surfaces", []) if scope in {"LOCAL_EXPLORATORY_SAMPLE", "EXTERNAL_EXPLORATORY_SAMPLE"} else []
+    counts = sample.get("observed_counts", {}) if checked else {}
+    if not isinstance(checked, list) or not isinstance(counts, Mapping):
+        raise ValueError("invalid exploratory data availability")
     surface_coverage = Counter(
         surface.casefold()
         for record in ledger
@@ -374,11 +382,31 @@ def rank_semantic_plans(
         surface = str(plan["data_surface"]).casefold()
         undercoverage = 1.0 / (1.0 + surface_coverage.get(surface, 0))
         catalog_feasibility_prior = float(plan.get("data_feasibility", 0.5))
-        # No physical-availability receipt is consumed by this ranker yet.
-        # Keep the catalog prior visible for diagnosis, but use a neutral score
-        # until data presence, freshness, SAFE admission, and replayability are
-        # verified together by a versioned evidence contract.
-        feasibility_rank_signal = 0.5
+        # A checked historical sample can guide scheduling only. It never grants
+        # SAFE admission or proves continuous coverage, freshness, or PnL.
+        count = counts.get(surface, 0) if surface in checked else None
+        if count is not None and (type(count) is not int or count < 0):
+            raise ValueError("invalid exploratory observation count")
+        availability = ("NOT_CHECKED" if count is None else "NOT_OBSERVED_IN_SAMPLE" if not count else
+                        "OBSERVED_IN_EXTERNAL_EXPLORATORY_SAMPLE" if scope == "EXTERNAL_EXPLORATORY_SAMPLE"
+                        else "OBSERVED_IN_EXPLORATORY_SAMPLE")
+        feasibility_rank_signal = 0.5 if count is None else (0.75 if count else 0.25)
+        replay_probe = sample.get("replay_feasibility")
+        if replay_probe is not None:
+            if not isinstance(replay_probe, Mapping):
+                raise ValueError("invalid replay feasibility probe")
+            from hl_observer.research.semantic_availability import signal_rejouabilite
+
+            episode_signal = signal_rejouabilite(replay_probe, plan)
+            if episode_signal is not None:
+                feasibility_rank_signal = episode_signal["rank_signal"]
+                plan["episode_feasibility"] = episode_signal
+        if count is not None:
+            plan["data_availability_status"] = availability
+            plan["data_feasibility_basis"] = ("VERIFIED_EXTERNAL_SAMPLE_SCHEDULING_ONLY"
+                                               if scope == "EXTERNAL_EXPLORATORY_SAMPLE"
+                                               else "VERIFIED_LOCAL_SAMPLE_SCHEDULING_ONLY")
+            plan["sample_observations"] = count
         cost_efficiency = 1.0 - float(plan.get("falsification_cost", 0.5))
         headroom = (float(plan.get("executable_headroom_hint", 0.0)) + 1.0) / 2.0
         components = {
@@ -410,6 +438,25 @@ def rank_semantic_plans(
     used_causal_archetypes: set[str] = set()
     used_measurement_archetypes: set[str] = set()
     used_mechanisms: set[str] = set()
+    used_episode_groups: set[tuple[str, ...]] = set()
+
+    def episode_group(candidate: Mapping[str, Any]) -> tuple[str, ...] | None:
+        # Le sondage est agrégé sur les mêmes tranches pour les deux surfaces.
+        # Il ne fournit pas de preuve indépendante par surface ou par régime.
+        if "episode_feasibility" not in candidate:
+            return None
+        return tuple(str(candidate[field]) for field in
+                     ("event", "target", "execution", "temporal_operator"))
+
+    def remember_episode(candidate: Mapping[str, Any]) -> None:
+        group = episode_group(candidate)
+        if group is not None:
+            used_episode_groups.add(group)
+
+    def repeated_episode(candidate: Mapping[str, Any]) -> bool:
+        group = episode_group(candidate)
+        return group is not None and group in used_episode_groups
+
     # First cover distinct causal event -> outcome mechanisms. Surface and timing
     # combinations are useful measurement variants, but must not masquerade as
     # independent economic mechanisms or crowd them out of the shortlist.
@@ -424,6 +471,7 @@ def rank_semantic_plans(
         used_causal_archetypes.add(candidate["causal_archetype_key"])
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
+        remember_episode(candidate)
         if len(selected) >= shortlist:
             return _attach_measured_law_memory(selected)
     # Then add the highest-ranked distinct measurement/execution variants.
@@ -431,19 +479,22 @@ def rank_semantic_plans(
         if (
             candidate["mechanism_signature"] in used_mechanisms
             or candidate["archetype_key"] in used_measurement_archetypes
+            or repeated_episode(candidate)
         ):
             continue
         selected.append(candidate)
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
+        remember_episode(candidate)
         if len(selected) >= shortlist:
             return _attach_measured_law_memory(selected)
     for candidate in candidates:
-        if candidate["mechanism_signature"] in used_mechanisms:
+        if candidate["mechanism_signature"] in used_mechanisms or repeated_episode(candidate):
             continue
         selected.append(candidate)
         used_measurement_archetypes.add(candidate["archetype_key"])
         used_mechanisms.add(candidate["mechanism_signature"])
+        remember_episode(candidate)
         if len(selected) >= shortlist:
             return _attach_measured_law_memory(selected)
     for candidate in candidates:

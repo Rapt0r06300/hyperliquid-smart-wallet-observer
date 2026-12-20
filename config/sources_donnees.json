@@ -101,7 +101,8 @@
     {"id": "hydromancer_hf_fills", "statut": "BRANCHE", "acces": "is_liquidation, liquidation_mark_px, liquidation_method", "couverture": "18/11/2025 -> 17/11/2026", "delai": "copie figee"},
     {"id": "api_hyperliquid_fills", "statut": "BRANCHE", "acces": "champ liquidation des fills", "couverture": "10 000 derniers par compte", "delai": "direct"},
     {"id": "chainticks_hf", "statut": "BRANCHE", "acces": "Hugging Face Chainticks/perp-data, liquidations", "couverture": "09/05/2026 -> 11/08/2026", "delai": "arrete"},
-    {"id": "ironflow_hf", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face Ironflow", "couverture": "depuis 2023", "delai": "J+90"}
+    {"id": "ironflow_hf", "statut": "DEJA_TELECHARGE", "acces": "Hugging Face Ironflow", "couverture": "depuis 2023", "delai": "J+90"},
+    {"id": "oxarchive_liquidations", "statut": "BRANCHE", "ajoute_le": "16/12/2026 : compte GRATUIT cree par Florent, cle dans ~/.alina_secrets/0xarchive_cle.txt (lue par le programme seul)", "job": "telecharger_donnees.py --jobs oxarchive (tools/oxarchive_liquidations.py, son propre verrou)", "acces": "api.0xarchive.io /v1/hyperliquid/liquidations/{symbole}, 50 000 credits par mois, 15 requetes par seconde", "couverture": "30 derniers jours glissants (jusqu a hier), servi depuis le 22/12/2025", "delai": "J+1", "droits": "redistribution brute interdite sans accord ecrit : reste sur le PC, jamais sur GitHub (depot public)"}
    ]
   },
   "vaults": {

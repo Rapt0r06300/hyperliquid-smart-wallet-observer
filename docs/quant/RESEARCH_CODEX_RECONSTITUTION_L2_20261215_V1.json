@@ -1,0 +1,601 @@
+{
+  "statut": "EXPLORATOIRE_LOCAL",
+  "preuve_economique": false,
+  "sources": {
+    "replay": {
+      "copy_vault_executable.py": "dfbbe5146cc08541bfbadb548e6cd87ecf1f46e2e52eb24b103d8966bb2d122e",
+      "copy_vault_executable_execution.py": "f86b8331d89ae4e68acd97df3061e3850429ac1b5d9f58a9100ab76695e25e94",
+      "copy_vault_book_index.py": "85d175143170ab488b1d8f6c3127a669b1621f27fe64705f14f8a95987e99214",
+      "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+      "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+      "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+      "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+      "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+      "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+      "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+      "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+      "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+      "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+      "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+      "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+      "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+      "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+      "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+      "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+    },
+    "outils": {
+      "tools/codex_etude_reconstitution_l2.py": "c9e54473a7f406511fcae730fc8411d79d68a6a44c41eabfa87a06b2694fdcdb",
+      "tools/codex_portefeuille_delai.py": "98660f39b2f0d17adedf338f6fb72f99b7611978afd5520b4e9f78c8296fc85a"
+    }
+  },
+  "reference_sha256": "05d3de61e99ac4a40fb596c12491808d83b9a1e50fb5f336902082b882099b48",
+  "predeclaration_sha256": "1361d57d9c92577ac1a8a7983ed367c75fd85e8103c241c0088238453a0e28b3",
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 549,
+        "RUPTURE_L2": 6,
+        "AUTRE": 15,
+        "RECONSTITUTION": 1
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 16,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 3,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.3104065984294374106",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 13
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 16,
+              "completed_positions": 3,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 13
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 1,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 1,
+            "pnl_paper_partiel_usd": "-0.024624236252543120",
+            "pnl_exploratoire_censure_usd": null,
+            "couverture": {
+              "status": "NO_UNRESOLVED_REJECTION",
+              "unresolved": {}
+            },
+            "comptage": {
+              "metaorders_considered": 1,
+              "completed_positions": 1,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0
+            },
+            "portefeuille_reconciliable": true
+          }
+        },
+        "AUTRE": {
+          "signaux": 15,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 2,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.2857823621768942906",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 13
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 15,
+              "completed_positions": 2,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 13
+            },
+            "portefeuille_reconciliable": false
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 1142,
+        "RUPTURE_L2": 91,
+        "RECONSTITUTION": 35,
+        "AUTRE": 29
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 64,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 3,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.0568008039469126126",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 50
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 64,
+              "completed_positions": 3,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 5,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 6,
+              "L2_CONNECTION_GAP_CROSSED": 50
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 35,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 1,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.2022521077792241486",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 28
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 35,
+              "completed_positions": 1,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 6,
+              "L2_CONNECTION_GAP_CROSSED": 28
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "AUTRE": {
+          "signaux": 29,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 2,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "0.145451303832311536",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 22
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 29,
+              "completed_positions": 2,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 5,
+              "L2_CONNECTION_GAP_CROSSED": 22
+            },
+            "portefeuille_reconciliable": false
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 701,
+        "AUTRE": 53,
+        "RECONSTITUTION": 32,
+        "SIGNAL_INCONNU": 1,
+        "RUPTURE_L2": 1
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 85,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 44,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-1.4666347437961501049854",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "FUNDING_RATES_UNAVAILABLE": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 85,
+              "completed_positions": 44,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 36,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "FUNDING_RATES_UNAVAILABLE": 1
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 32,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 26,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "0.011982412989298300177",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 2,
+                "FUNDING_RATES_UNAVAILABLE": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 32,
+              "completed_positions": 26,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 2,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 2,
+              "FUNDING_RATES_UNAVAILABLE": 1
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "AUTRE": {
+          "signaux": 53,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 29,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-2.2561952723574658746624",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 2
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 53,
+              "completed_positions": 29,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 22,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "portefeuille_reconciliable": false
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 867,
+        "SIGNAL_INCONNU": 2,
+        "AUTRE": 45,
+        "RECONSTITUTION": 28,
+        "RUPTURE_L2": 8
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 73,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 13,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-2.1425337872712229272",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "L2_GAP_EPOCH_CROSSED": 15
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 73,
+              "completed_positions": 13,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 38,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 3,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "L2_GAP_EPOCH_CROSSED": 15
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 28,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 8,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "0.6676856863577230091",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_GAP_EPOCH_CROSSED": 9
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 28,
+              "completed_positions": 8,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 3,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 8,
+              "L2_GAP_EPOCH_CROSSED": 9
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "AUTRE": {
+          "signaux": 45,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 11,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-2.6378954085267822253",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "L2_GAP_EPOCH_CROSSED": 6
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 45,
+              "completed_positions": 11,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 24,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "L2_GAP_EPOCH_CROSSED": 6
+            },
+            "portefeuille_reconciliable": false
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 2200,
+        "AUTRE": 66,
+        "RECONSTITUTION": 55,
+        "SIGNAL_INCONNU": 1
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 121,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 22,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "0.121999167985634577719",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "FUNDING_RATES_UNAVAILABLE": 2,
+                "STALE_OR_MISSING_EXIT_BOOK": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 2
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 121,
+              "completed_positions": 22,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 90,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "FUNDING_RATES_UNAVAILABLE": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 55,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 12,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-5.1450306669773770953",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 1,
+                "FUNDING_RATES_UNAVAILABLE": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 55,
+              "completed_positions": 12,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 38,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 2,
+              "L2_CONNECTION_GAP_CROSSED": 1,
+              "FUNDING_RATES_UNAVAILABLE": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "portefeuille_reconciliable": false
+          }
+        },
+        "AUTRE": {
+          "signaux": 66,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 15,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "5.8360810026879894108912",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 3,
+                "STALE_OR_MISSING_EXIT_BOOK": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 1,
+                "FUNDING_RATES_UNAVAILABLE": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 66,
+              "completed_positions": 15,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 44,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "FUNDING_RATES_UNAVAILABLE": 1
+            },
+            "portefeuille_reconciliable": false
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "comptes": {
+        "HISTORIQUE_INSUFFISANT": 621,
+        "RUPTURE_L2": 12,
+        "SIGNAL_INCONNU": 3,
+        "RECONSTITUTION": 1,
+        "AUTRE": 1
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 2,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 2,
+            "pnl_paper_partiel_usd": "-0.205589780135429618",
+            "pnl_exploratoire_censure_usd": null,
+            "couverture": {
+              "status": "NO_UNRESOLVED_REJECTION",
+              "unresolved": {}
+            },
+            "comptage": {
+              "metaorders_considered": 2,
+              "completed_positions": 2,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0
+            },
+            "portefeuille_reconciliable": true
+          }
+        },
+        "RECONSTITUTION": {
+          "signaux": 1,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 1,
+            "pnl_paper_partiel_usd": "-0.081878550674355924",
+            "pnl_exploratoire_censure_usd": null,
+            "couverture": {
+              "status": "NO_UNRESOLVED_REJECTION",
+              "unresolved": {}
+            },
+            "comptage": {
+              "metaorders_considered": 1,
+              "completed_positions": 1,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0
+            },
+            "portefeuille_reconciliable": true
+          }
+        },
+        "AUTRE": {
+          "signaux": 1,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 1,
+            "pnl_paper_partiel_usd": "-0.123711229461073694",
+            "pnl_exploratoire_censure_usd": null,
+            "couverture": {
+              "status": "NO_UNRESOLVED_REJECTION",
+              "unresolved": {}
+            },
+            "comptage": {
+              "metaorders_considered": 1,
+              "completed_positions": 1,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0
+            },
+            "portefeuille_reconciliable": true
+          }
+        }
+      }
+    }
+  ],
+  "limites": [
+    "Historique déjà exploré, seuil fixé avant ce calcul seulement.",
+    "Profondeur affichée, pas preuve de nouveaux ordres ni de remplissage.",
+    "Capital réinitialisé par tranche et groupe, refus non résolus censurés."
+  ]
+}

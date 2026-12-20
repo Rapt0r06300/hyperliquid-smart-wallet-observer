@@ -246,7 +246,7 @@ def _charger_tier_local(
     ``copy_vault_bbo_tape.jsonl`` dont le labo tire le cout de spread — regression mesuree sur les
     rubans produits, puis corrigee ici.
     """
-    import gzip as _gzip
+    from hl_observer.datasets.flux_compresse import ouvrir_lecture
 
     vide = {"statut": "ABSENT", "_fills": [], "_books": [], "_bbo": [], "_signaux": {},
             "fills_causaux": 0, "fills_backfill": 0, "carnets": 0, "bbo": 0,
@@ -314,6 +314,7 @@ def _charger_tier_local(
     arret_chargement: str | None = None
     shards_non_lus = 0
     memoire_attendue_s, memoire_incidents, memoire_detail = 0.0, 0, None
+    inscrits_en_ligne: dict[str, Any] | None = None     # index du coffre en ligne, lu au premier shard absent
     for index_shard, entree in enumerate(shards):
         if not isinstance(entree, dict):
             continue
@@ -386,6 +387,18 @@ def _charger_tier_local(
         if _SHA256_RE.fullmatch(sha_attendu) is None:
             shards_rejetes += 1
             continue
+        # 15/12/2026 (audit D de Grok Bot, D2) : un shard parti sur GitHub n'est plus sur le disque ; il était compté
+        # rejeté et le chargement rendait moins. Inscrit en ligne : il revient d'abord, identique à son empreinte, sinon
+        # CoffreIncomplet. Jamais mis en ligne : rejeté comme avant.
+        if (not shard_path.is_file() and not shard_path.is_symlink()
+                and shard_path.resolve().is_relative_to(coffre_root)):
+            from hl_observer.datasets import coffre_en_ligne
+            from hl_observer.datasets.flux_compresse import CoffreIncomplet
+
+            if inscrits_en_ligne is None:
+                inscrits_en_ligne = coffre_en_ligne.lire_index(repository_root)
+            if rel.replace("\\", "/") in inscrits_en_ligne and coffre_en_ligne.assurer_presents(repository_root, [rel]):
+                raise CoffreIncomplet(f"shard du coffre en ligne non revenu : {rel}")
         if (not shard_path.resolve().is_relative_to(coffre_root)
                 or shard_path.is_symlink() or not shard_path.is_file()):
             shards_rejetes += 1
@@ -410,7 +423,9 @@ def _charger_tier_local(
         debut_archive, debut_adaptees, debut_denses = fills_archive, bbo_adaptees, bbo_denses_non_retenues
         debut_comptes = dict(comptes_replay)
         try:
-            with _gzip.open(shard_path, "rt", encoding="utf-8") as src:
+            # 15/12/2026 : ``ouvrir_lecture`` lit gzip, zstd ou clair ; avec ``gzip.open``, les 18 342 shards zstd du
+            # coffre (sur 20 570) étaient tous rejetés, dont les cotations BBO du coût de spread.
+            with ouvrir_lecture(shard_path, "rt", encoding="utf-8") as src:
                 for ligne in src:
                     ligne = ligne.strip()
                     if not ligne:

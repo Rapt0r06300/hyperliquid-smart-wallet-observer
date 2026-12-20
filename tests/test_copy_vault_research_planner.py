@@ -534,6 +534,14 @@ def test_intervalle_normal_coherent_conserve_le_score_exploratoire() -> None:
     assert mesure["p_positif"] == pytest.approx(0.99999, abs=1e-4)
 
 
+def test_score_bootstrap_symetrique_est_explicitement_identifie_comme_heuristique() -> None:
+    plan = P.build_plan([_replication("PROMISING", 0.8, [0.3, 1.3], 30)])
+    ligne = _ligne(plan, "copy_vault_slow_replication_paper")
+    assert ligne["interpretation_score"] == "APPROXIMATION_NORMALE_HEURISTIQUE_SUR_BOOTSTRAP"
+    assert "approximation normale d'un intervalle bootstrap, non calibré" in P.render_plan(plan)
+    assert plan["economically_proven"] is False
+
+
 @pytest.mark.parametrize(
     "modification",
     [

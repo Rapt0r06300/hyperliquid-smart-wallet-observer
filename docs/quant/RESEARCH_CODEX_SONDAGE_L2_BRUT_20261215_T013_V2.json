@@ -1,0 +1,149 @@
+{
+  "statut": "SONDAGE_LOCAL_EXPLORATOIRE",
+  "preuve_economique": false,
+  "tranche": "t013_1795510800000_1795517999999",
+  "manifestes": {
+    "audit_carnets": {
+      "carnets_gardes": 11530,
+      "carnets_vus": 11583,
+      "coins_gardes": 63,
+      "coins_sans_signal": {},
+      "ecartes_coin_sans_signal": 0,
+      "ecartes_hors_fenetre": 53,
+      "fenetre_ms": 30000,
+      "non_explique": 0
+    },
+    "format_version": 1,
+    "identite": "t013_1795510800000_1795517999999",
+    "lignes_carnets": 63,
+    "metaordres": 571,
+    "regle_position_avant": "PASSE_STRICT_20261210",
+    "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+    "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+    "signal_ts_max_ms": 1795518015833,
+    "signal_ts_min_ms": 1795510825838,
+    "tranche_debut_ms": 1795510800000,
+    "tranche_fin_ms": 1795517999999
+  },
+  "index_sha256": "f05efc9ae64f4f31db133acbf4895abaf46a64fb6f23ea7a934c73388e18abbb",
+  "shards": [
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261126T023841Z_a56d4bcc__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "454ea1f20b058d8ccc90a84eb38239b6ff1e3d7c4793616aa6a39551681d5ab5",
+      "octets": 46291920
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261126T035028Z_6c822fbd__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "1f802df82aa2b854a02bb818e341600d30f6a8f068c17a92fc67d9e3462c2c14",
+      "octets": 46748961
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T092311Z_afb6a3d1__copy_vault_l2_lane.jsonl.zst",
+      "sha256": "c91d99a24cf98cc577be51a6057657cc23e41b26d42aa3169e91cc9ae866f7a9",
+      "octets": 2967281
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T092311Z_afb6a3d1__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "ef743011b95396a044b1cbb11e73d3160a7cc7eb3adca71755e758915909d602",
+      "octets": 52976
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T095629Z_c829d9c1__copy_vault_l2_lane.jsonl.zst",
+      "sha256": "a1232041fc15d8422d9bd7d3361c38dbfdd40d14f391688902ed5f8255c0fa01",
+      "octets": 2659711
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T095629Z_c829d9c1__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "e65d6008d38abaea6f644022f0dc1dc32d1911d64b3ca5ccdb0b4abc567b2e6c",
+      "octets": 66377
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T102937Z_d9ea799f__copy_vault_l2_lane.jsonl.zst",
+      "sha256": "08c9ad523d477cd82af553679ae744c620b3d15d62e87efa7f6dafc26c130017",
+      "octets": 2560887
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T102937Z_d9ea799f__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "bcfff73a6f942e4d69966e91e4a834fdbec0a72970f5dc46df094f10e4f0e66d",
+      "octets": 61913
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T110252Z_0a395a62__copy_vault_l2_lane.jsonl.zst",
+      "sha256": "d10d273f6398fd44805288886ace5fa8926fdea90a851837cd3dca1b35b40e06",
+      "octets": 2552151
+    },
+    {
+      "shard": "runtime/coffre_certifie/local/shards/book_l2/20261124T110252Z_0a395a62__copy_vault_l2_tape.jsonl.zst",
+      "sha256": "1cac7c1b2804b2a3977ac39fc64725aec4a71a912a38bb210a07baca17d251d2",
+      "octets": 32244
+    }
+  ],
+  "signaux": 571,
+  "comptes": {
+    "lignes_utiles": 440,
+    "copies_exactes": 138
+  },
+  "transitions": [
+    {
+      "prepare": "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES",
+      "brut": "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES",
+      "n": 267
+    },
+    {
+      "prepare": "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES",
+      "brut": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "n": 4
+    },
+    {
+      "prepare": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "brut": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "n": 17
+    },
+    {
+      "prepare": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "brut": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "n": 3
+    },
+    {
+      "prepare": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "brut": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "n": 2
+    },
+    {
+      "prepare": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "brut": "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES",
+      "n": 3
+    },
+    {
+      "prepare": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "brut": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "n": 15
+    },
+    {
+      "prepare": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "brut": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "n": 133
+    },
+    {
+      "prepare": "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE",
+      "brut": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "n": 4
+    },
+    {
+      "prepare": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "brut": "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES",
+      "n": 4
+    },
+    {
+      "prepare": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "brut": "DEUX_REFERENCES_TEMPORELLES_PRESENTES",
+      "n": 12
+    },
+    {
+      "prepare": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "brut": "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE",
+      "n": 107
+    }
+  ],
+  "limite": "Présence temporelle dans les shards sélectionnés, sans preuve de causalité ni de rentabilité."
+}

@@ -405,6 +405,43 @@ def test_index_local_signale_tous_les_shards_absents_et_physiques_non_indexes(tm
     assert local["exemples_non_indexés"] == [orphan.relative_to(tmp_path).as_posix()]
 
 
+
+def _index_avec_un_shard_parti_sur_github(tmp_path, sha_en_ligne):
+    """15/12/2026 : le coffre vit sur GitHub. Un shard actif retiré du disque mais inscrit en ligne."""
+    import gzip
+
+    store = tmp_path / "runtime/coffre_certifie/local/shards/fills"
+    store.mkdir(parents=True)
+    bon_bytes = gzip.compress(b'{"coin":"BTC"}\n', mtime=0)
+    (store / "good.jsonl.gz").write_bytes(bon_bytes)
+    parti = "runtime/coffre_certifie/local/shards/fills/parti.jsonl.gz"
+    (tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json").write_text(json.dumps({"shards": [
+        {"shard": (store / "good.jsonl.gz").relative_to(tmp_path).as_posix(), "octets": len(bon_bytes),
+         "sha256": hashlib.sha256(bon_bytes).hexdigest()},
+        {"shard": parti, "octets": 7, "sha256": "a" * 64},
+    ], "shards_remplaces": []}), encoding="utf-8")
+    en_ligne = tmp_path / "runtime/donnees_en_ligne/EN_LIGNE.ndjson"
+    en_ligne.parent.mkdir(parents=True)
+    en_ligne.write_text(json.dumps({"tag": "coffre-local-fills", "piece": "fills__2026-11-18__p1.tar",
+                                    "sha256_piece": "b" * 64, "taille_piece": 10,
+                                    "fichiers": [{"chemin": parti, "octets": 7, "sha256": sha_en_ligne}]}) + "\n",
+                        encoding="utf-8")
+    rapport = R.recenser(tmp_path, verifier_sha=True)
+    return rapport["magasins_non_verifies"]["runtime/coffre_certifie/local"]["inventaire_physique"][
+        "réconciliation_local_index"]
+
+
+def test_un_shard_parti_sur_github_a_l_identique_n_est_pas_un_ecart(tmp_path):
+    local = _index_avec_un_shard_parti_sur_github(tmp_path, "a" * 64)
+    assert local["shards_actifs_absents"] == 0 and local["shards_actifs_en_ligne"] == 1
+    assert local["statut"] == "PARITÉ_ET_SHA_VÉRIFIÉS"
+
+
+def test_un_shard_en_ligne_sous_une_autre_empreinte_reste_un_ecart(tmp_path):
+    local = _index_avec_un_shard_parti_sur_github(tmp_path, "c" * 64)
+    assert local["shards_actifs_absents"] == 1 and local["shards_actifs_en_ligne"] == 0
+    assert local["statut"] == "ÉCARTS_PHYSIQUES_DÉTECTÉS"
+
 def _reçus_alinasync_fixture(root, catalog_sha):
     import hashlib
 

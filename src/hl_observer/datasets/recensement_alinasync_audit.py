@@ -19,6 +19,7 @@ from hl_observer.datasets.alina_unpack_contract import (
 )
 from hl_observer.datasets.coffre_certifie import sniffer_famille
 from hl_observer.datasets.flux_compresse import ouvrir_lecture
+from hl_observer.datasets.presence_en_ligne import VueEnLigne
 
 INDEX_COFFRE = Path("runtime") / "coffre_certifie" / "LOCAL_INDEX.json"
 
@@ -60,6 +61,8 @@ class _AuditRegistreAlinaSync:
         self.missing = 0
         self.registry_mismatches = 0
         self.physical_mismatches = 0
+        self.online = 0  # tache H : shards retires du disque, en ligne avec le meme SHA
+        self._vue_en_ligne: VueEnLigne | None = None
         self.examples: list[str] = []
         self.reason = ""
         self._safe_component: Callable[[str], str] | None = None
@@ -222,6 +225,11 @@ class _AuditRegistreAlinaSync:
                 cursor_path = cursor_path / segment
                 if cursor_path.is_symlink():
                     raise OSError("shard physique symbolique")
+            # tache H : absent du disque mais en ligne a l'identique (taille + SHA du registre) = present en ligne.
+            if self._vue().compte(candidate, sha256=digest, octets=size):
+                self.online += 1
+                self.matched += 1
+                return
             physical = os.lstat(self._windows_io_path(candidate))
             if not stat.S_ISREG(physical.st_mode):
                 raise OSError("shard physique non régulier")
@@ -237,6 +245,11 @@ class _AuditRegistreAlinaSync:
         except (OSError, ValueError, TypeError, RuntimeError) as exc:
             self.physical_mismatches += 1
             self._sample(f"{dataset_id} ({type(exc).__name__})")
+
+    def _vue(self) -> VueEnLigne:
+        if self._vue_en_ligne is None:
+            self._vue_en_ligne = VueEnLigne(self.root)
+        return self._vue_en_ligne
 
     def _sample(self, value: str) -> None:
         if len(self.examples) < 20:
@@ -280,6 +293,7 @@ class _AuditRegistreAlinaSync:
             "identites_registre_incoherentes": self.registry_mismatches,
             "identites_physiques_incoherentes": self.physical_mismatches,
             "exemples": self.examples,
+            **({"shards_en_ligne": self.online, **self._vue().champs_raison()} if self._vue().active else {}),
             "sha_contenu_relu": False,
             "methode": "SHA catalogue + SHA AlinaSync par shard + stat physique stable; aucun rehash du contenu",
         }
@@ -433,6 +447,8 @@ def _auditer_index_local(
     erreurs_lecture = 0
     hashes_verifies = 0
     actifs_absents = remplacés_absents = tailles_différentes = sha_différents = sha_absents = 0
+    actifs_en_ligne = remplacés_en_ligne = 0  # tache H (Grok Bot), fusionnee avec la version locale du 15/12
+    vue = VueEnLigne(root)
 
     for catégorie, rows in (("ACTIF", actifs), ("REMPLACÉ", remplacés)):
         for row in rows:
@@ -468,6 +484,13 @@ def _auditer_index_local(
                 if lien or st is None or not candidate.is_file():
                     raise FileNotFoundError("shard absent ou lien symbolique")
             except OSError:
+                # tache H : un lien reste un ecart ; absent + inscrit en ligne avec ce SHA et cette taille = en ligne.
+                if not lien and vue.compte(candidate, sha256=row.get("sha256"), octets=row.get("octets")):
+                    if catégorie == "ACTIF":
+                        actifs_en_ligne += 1
+                    else:
+                        remplacés_en_ligne += 1
+                    continue
                 if catégorie == "ACTIF":
                     actifs_absents += 1
                     if len(exemples_absents) < max_listes:
@@ -525,6 +548,9 @@ def _auditer_index_local(
         "exemples_sha_différents": exemples_sha,
         "exemples_non_indexés": extra[:max_listes],
         "sha_relus": verifier_sha,
+        # tâche H (Grok Bot) : champs « en ligne » seulement s il existe un index en ligne ; sinon rapport inchangé.
+        **({"shards_actifs_en_ligne": actifs_en_ligne, "shards_remplacés_en_ligne": remplacés_en_ligne,
+            **vue.champs_raison()} if vue.active else {}),
     }
 
 def _auditer_chaine_alinasync(

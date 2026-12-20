@@ -144,6 +144,44 @@ def carnets_utiles(
     return gardes, audit
 
 
+def heures_pas_encore_publiees(audit: Mapping[str, Any]) -> int:
+    fichiers = audit.get("fichiers", {})
+    nombre = fichiers.get("pas_encore_publies", 0) if isinstance(fichiers, Mapping) else None
+    if type(nombre) is not int or nombre < 0:
+        raise ValueError("compteur CryptoHFTData des fichiers en attente invalide")
+    return nombre
+
+
+def _verifier_provenance_directe(provenance: Any, tranche: list[int] | None, *, metaordres: int, carnets: int) -> None:
+    if (not isinstance(provenance, dict) or provenance.get("schema") != "hypersmart.tranche_telechargee.v2"
+            or provenance.get("tranche") != tranche or not isinstance(provenance.get("regles_du_pont"), dict)
+            or not provenance["regles_du_pont"].get("version")
+            or any(not isinstance(provenance.get(k), dict) for k in ("audit_lecteur", "audit_fills", "audit_carnets"))):
+        raise ValueError("provenance des téléchargements invalide")
+    audit_lecteur = provenance["audit_lecteur"]
+    if en_attente := heures_pas_encore_publiees(audit_lecteur):
+        raise ValueError(f"tranche à reprendre : {en_attente} fichier(s) CryptoHFTData pas encore publié(s)")
+    jours_sans_fills = audit_lecteur.get("jours_sans_fills")
+    if not isinstance(jours_sans_fills, list):
+        raise ValueError("audit des jours SQD absent ou invalide")
+    if any(not isinstance(jour, str) or not jour.strip() for jour in jours_sans_fills):
+        raise ValueError("audit des jours SQD contient une valeur invalide")
+    if jours_sans_fills:
+        raise ValueError(
+            "tranche incomplète : fichier(s) SQD absent(s) pour "
+            + ", ".join(dict.fromkeys(jours_sans_fills))
+        )
+    empreintes = provenance.get("empreintes")
+    if (not isinstance(empreintes, dict) or not any(k.startswith("sqd/") for k in empreintes if isinstance(k, str))
+            or any(not isinstance(k, str) or not isinstance(v, str) or len(v) != 64
+                   or any(c not in "0123456789abcdef" for c in v) for k, v in empreintes.items())):
+        raise ValueError("empreintes des téléchargements absentes ou invalides")
+    if metaordres and not any(k.startswith(("cryptohftdata/trades/", "cryptohftdata_compacte/trades/")) for k in empreintes):
+        raise ValueError("empreinte des trades absente")
+    if carnets and not any(k.startswith(("cryptohftdata/orderbook/", "cryptohftdata_compacte/orderbook/")) for k in empreintes):
+        raise ValueError("empreinte des carnets absente")
+
+
 def preparer_tranche(
     *,
     metaordres: Sequence[Mapping[str, Any]],
@@ -152,6 +190,7 @@ def preparer_tranche(
     tranche: tuple[int, int] | None = None,
     identite: str | None = None,
     fenetre_ms: int = MAX_BOOK_AGE_MS,
+    provenance_telechargements: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """PHASE 1 : ecrit une tranche preparee sur disque et rend son manifeste.
 
@@ -185,6 +224,15 @@ def preparer_tranche(
         "sha256_metaordres": sha_meta,
         "sha256_carnets": sha_carnets,
     }
+    if provenance_telechargements is not None:
+        provenance = dict(provenance_telechargements)
+        provenance.update({"schema": "hypersmart.tranche_telechargee.v2", "tranche": list(tranche) if tranche else None})
+        _verifier_provenance_directe(provenance, provenance["tranche"], metaordres=n_meta, carnets=n_carnets)
+        _, sha_provenance = _ecrire_jsonl_avec_empreinte(sortie / "PROVENANCE_TELECHARGEMENTS.json", [provenance])
+        manifeste.update(source_du_corpus="TELECHARGEMENTS", sha256_provenance_telechargements=sha_provenance)
+    else:
+        manifeste["source_du_corpus"] = "COFFRE"
+    # Le manifeste est publié en dernier : une interruption ne valide pas une provenance absente.
     _ecrire_jsonl(sortie / MANIFESTE, [manifeste])
     return manifeste
 
@@ -298,15 +346,22 @@ def ecart_avec_le_manifeste(
     phase 2 explorait un corpus sous l'empreinte d'un autre, et rangeait ses essais dans la campagne de l'ancien.
     L'inventaire est recalcule par la fonction du labo lui-meme : c'est la seule empreinte qu'il reconnait.
     """
-    from hl_observer.backtesting.copy_vault_local_lab import _source_asset_inventory_sha256
+    from hl_observer.backtesting.copy_vault_local_lab import (
+        _source_asset_inventory_sha256,
+        _source_selection_digest,
+    )
 
     actifs, _vides = _actifs_du_corpus(Path(racine), Path(corpus))
+    source, provenance_sha = provenance_telechargements_du_corpus(Path(corpus))
     declare = str(manifeste.get("source_asset_inventory_sha256") or "")
     reel = _source_asset_inventory_sha256(actifs)
-    if declare == reel:
+    if (declare == reel and manifeste.get("source_du_corpus", "COFFRE") == source
+            and manifeste.get("source_provenance_sha256") == provenance_sha
+            and manifeste.get("selection_digest") == _source_selection_digest(
+                str(manifeste.get("source_index_sha256") or ""), actifs, provenance_sha256=provenance_sha)):
         return None
-    return (f"MANIFESTE_ETRANGER_AU_CORPUS: inventaire declare {declare[:12] or 'absent'}, "
-            f"sur le disque {reel[:12]} ({len(actifs)} actif(s))")
+    return (f"MANIFESTE_ETRANGER_AU_CORPUS: inventaire ou provenance incompatible, "
+            f"inventaire declare {declare[:12] or 'absent'}, disque {reel[:12]} ({len(actifs)} actif(s))")
 
 
 def manifeste_de_provenance_locale(
@@ -339,11 +394,22 @@ def manifeste_de_provenance_locale(
     empreintes: list[str] = []
     fills = livres = 0
     tranches = telechargees = 0
+    identite_source: tuple[str, str | None] | None = None
+    empreintes_sources: dict[str, str] = {}
+    provenances: list[tuple[str, str]] = []
     for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
         # 14/12/2026 : une tranche préparée depuis les TÉLÉCHARGEMENTS porte ce fichier (`tools/labo_deux_phases.py`).
         telechargees += (dossier / "PROVENANCE_TELECHARGEMENTS.json").is_file()
         chemin = dossier / MANIFESTE
         manifeste = _manifeste_de_tranche(chemin)
+        if (dossier / "PROVENANCE_TELECHARGEMENTS.json").exists() or manifeste.get("source_du_corpus") == "TELECHARGEMENTS":
+            verifier_tranche_preparee(dossier)
+        source = _identite_source_tranche(dossier, manifeste, empreintes_sources=empreintes_sources)
+        if identite_source is not None and source != identite_source:
+            raise TranchePreparéeInvalide(f"{dossier.name}: sources ou règles de réception mélangées")
+        identite_source = source
+        if source[0] == "TELECHARGEMENTS":
+            provenances.append((dossier.name, manifeste["sha256_provenance_telechargements"]))
         empreintes.append(str(manifeste.get("sha256_metaordres", "")))
         empreintes.append(str(manifeste.get("sha256_carnets", "")))
         fills += int(manifeste.get("metaordres") or 0)
@@ -366,10 +432,12 @@ def manifeste_de_provenance_locale(
         from hl_observer.backtesting.copy_vault_labo_identite import index_du_rejeu
 
         index_sha = index_du_rejeu(Path(sortie).parent, inventaire_sha, index_sha)
-    digest = _source_selection_digest(index_sha, actifs)
+    provenance_sha = _sha_provenances_telechargements(provenances)
+    digest = _source_selection_digest(index_sha, actifs, provenance_sha256=provenance_sha)
     manifeste = {
         "selection_digest": digest,
         "source_index_sha256": index_sha,
+        **({"source_provenance_sha256": provenance_sha} if provenance_sha is not None else {}),
         "source_asset_inventory_sha256": inventaire_sha,
         "source_asset_inventory_complete": True,
         "source_asset_inventory_count": len(actifs),
@@ -592,9 +660,59 @@ class TranchePreparéeInvalide(RuntimeError):
     """Une tranche preparee manque, est incomplete, ou ne correspond plus a son empreinte."""
 
 
+def _identite_source_tranche(
+    dossier: Path, manifeste: Mapping[str, Any], *, empreintes_sources: dict[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Identité comparable après vérification de la tranche et de sa provenance."""
+    source = manifeste.get("source_du_corpus", "COFFRE")
+    if not isinstance(source, str) or source not in {"COFFRE", "TELECHARGEMENTS"}:
+        raise TranchePreparéeInvalide(f"{dossier.name}: source inconnue {source!r}")
+    if source != "TELECHARGEMENTS":
+        return source, None
+    try:
+        brut = (dossier / "PROVENANCE_TELECHARGEMENTS.json").read_bytes()
+        if hashlib.sha256(brut).hexdigest() != manifeste.get("sha256_provenance_telechargements"):
+            raise ValueError("provenance des téléchargements modifiée")
+        provenance = json.loads(brut)
+        if empreintes_sources is not None:
+            for nom, sha in provenance["empreintes"].items():
+                if nom in empreintes_sources and empreintes_sources[nom] != sha:
+                    raise ValueError(f"empreinte source contradictoire entre tranches : {nom}")
+                empreintes_sources[nom] = sha
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as erreur:
+        raise TranchePreparéeInvalide(f"{dossier.name}: {erreur}") from erreur
+    return source, json.dumps(provenance["regles_du_pont"], sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _sha_provenances_telechargements(provenances: Sequence[tuple[str, str]]) -> str | None:
+    if not provenances:
+        return None
+    contenu = json.dumps(sorted(provenances), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
+
+
+def provenance_telechargements_du_corpus(corpus: Path) -> tuple[str, str | None]:
+    """Lie les sources et règles des tranches téléchargées, même si leurs rubans sont identiques."""
+    identite = None
+    empreintes: dict[str, str] = {}
+    provenances: list[tuple[str, str]] = []
+    for dossier in sorted(p for p in corpus.iterdir() if p.is_dir()):
+        manifeste = _manifeste_de_tranche(dossier / MANIFESTE)
+        source = _identite_source_tranche(dossier, manifeste, empreintes_sources=empreintes)
+        if identite is not None and identite != source:
+            raise TranchePreparéeInvalide(f"{dossier.name}: sources ou règles de réception mélangées")
+        if source[0] == "COFFRE" and (dossier / "PROVENANCE_TELECHARGEMENTS.json").exists():
+            raise TranchePreparéeInvalide(f"{dossier.name}: provenance des téléchargements non liée")
+        identite = source
+        if source[0] == "TELECHARGEMENTS":
+            provenances.append((dossier.name, manifeste["sha256_provenance_telechargements"]))
+    return (identite[0] if identite else "COFFRE", _sha_provenances_telechargements(provenances))
+
+
 def verifier_tranche_preparee(
     dossier: Path, *, attendue: tuple[int, int] | None = None,
     identite: str | None = None, regle_position: str | None = None,
+    source_attendue: str | None = None,
 ) -> dict[str, Any]:
     """Valide le manifeste et les deux rubans, meme lorsqu'un ruban est vide.
 
@@ -619,6 +737,19 @@ def verifier_tranche_preparee(
             fin = manifeste.get("tranche_fin_ms")
             if type(debut) is not int or type(fin) is not int or (debut, fin) != attendue:
                 raise ValueError("bornes etrangeres au plan")
+        source = manifeste.get("source_du_corpus", "COFFRE")
+        if source not in {"COFFRE", "TELECHARGEMENTS"} or (source_attendue is not None and source != source_attendue):
+            raise ValueError(f"source {source!r} incompatible avec {source_attendue!r}")
+        chemin_provenance = dossier / "PROVENANCE_TELECHARGEMENTS.json"
+        if source == "TELECHARGEMENTS":
+            if not chemin_provenance.is_file() or _empreinte(chemin_provenance) != manifeste.get("sha256_provenance_telechargements"):
+                raise ValueError("provenance des téléchargements absente ou modifiée")
+            with chemin_provenance.open(encoding="utf-8") as flux:
+                provenance = json.load(flux)
+            _verifier_provenance_directe(provenance, [manifeste.get("tranche_debut_ms"), manifeste.get("tranche_fin_ms")],
+                                       metaordres=manifeste.get("metaordres"), carnets=manifeste.get("lignes_carnets"))
+        elif chemin_provenance.exists():
+            raise ValueError("provenance des téléchargements non liée au manifeste")
         for nom, cle in ((FICHIER_METAORDRES, "sha256_metaordres"),
                          (FICHIER_CARNETS, "sha256_carnets")):
             chemin = dossier / nom
@@ -668,9 +799,15 @@ def charger_tranches_preparees(
     vus: dict[str, dict[str, Any]] = {}
     doublons = 0
     manifestes: list[dict[str, Any]] = []
+    identite_source: tuple[str, str | None] | None = None
+    empreintes_sources: dict[str, str] = {}
 
     for dossier in dossiers:
         manifeste = verifier_tranche_preparee(dossier)
+        source = _identite_source_tranche(dossier, manifeste, empreintes_sources=empreintes_sources)
+        if identite_source is not None and source != identite_source:
+            raise TranchePreparéeInvalide(f"{dossier.name}: sources ou règles de réception mélangées")
+        identite_source = source
         chemin_meta = dossier / FICHIER_METAORDRES
         chemin_carnets = dossier / FICHIER_CARNETS
 

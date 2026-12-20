@@ -1,0 +1,103 @@
+{
+  "statut": "EXPLORATOIRE_LOCAL",
+  "identite": {
+    "code_head": "d2ecbe25f00872287012fac79b33827c90bd432a",
+    "source_sha256": {
+      "copy_vault_copiability.py": "0399b85574e33debe9fc5e1155e6db02d6f1a938e08d8ee2cc084d363362b359",
+      "etude_copiabilite.py": "d2cb5d47c37fc86239e61ee00df81bcd1e6bedcca528f534657674517868e665",
+      "codex_evaluer_leaders.py": "f1d864504af50b5bd85c95c90810ad440fd972c3ab8f8079fb3a89e57d1f2a8e",
+      "copy_vault_leader_model.py": "b65f586e851efd7d83ab6ac7022ff1ff9a9076c64fee69bba9bc2b4123599096",
+      "copy_vault_persistence.py": "61290edd47036d7a603f215309eda60bbf9768ce904c774883d927d9501d9958"
+    },
+    "corpus_sha256": "e1a32db2aac9fac58e89a7401b69dfde1b75b488dcd4d8070a3aef36505ad190",
+    "corpus_tier": "LOCAL",
+    "corpus_shards": {
+      "vault_portfolio": 504
+    },
+    "config_sha256": "3e1738a88742749d788af21f37b9da632595e9ce36d52a78b4eb85a83eceeb34",
+    "price_source": "vault_portfolio",
+    "experiment_id": "ffcf3de041c2c1ec483f92e4"
+  },
+  "exclus": 0,
+  "resultat": {
+    "hypothesis": "copy_vault_leader_selection_model",
+    "config": {
+      "period_days": 7,
+      "ridge_lambda": 10.0,
+      "min_train_dates": 20,
+      "min_history_periods": 4,
+      "n_configurations_totales": 28
+    },
+    "features": [
+      "rendement_1",
+      "rendement_4",
+      "rendement_12",
+      "volatilite_12",
+      "repli",
+      "anciennete",
+      "taille",
+      "flux_4"
+    ],
+    "vaults": 1389,
+    "periodes": 190,
+    "paper_read_only": true,
+    "real_execution": false,
+    "economically_proven": false,
+    "summary": {
+      "dates": 0,
+      "couverture_selection": {
+        "dates_notees": 75,
+        "dates_resultats_incomplets": 75,
+        "resultats_inconnus": 530,
+        "dates_tete_incomplete": 39,
+        "resultats_tete_inconnus": 61
+      }
+    },
+    "confidence_after_multiplicity": 0.9982142857142857,
+    "coefficients_moyens": {
+      "rendement_1": -0.0011505948162978772,
+      "rendement_4": -0.0030552982890297404,
+      "rendement_12": 0.010302519026495465,
+      "volatilite_12": -0.040856280111819646,
+      "repli": 0.017474066864277285,
+      "anciennete": 0.03034387136365318,
+      "taille": 0.009210068740230174,
+      "flux_4": -0.02162010932086162
+    },
+    "stabilite_du_signe": {
+      "rendement_1": 0.5866666666666667,
+      "rendement_4": 0.49333333333333335,
+      "rendement_12": 0.6266666666666667,
+      "volatilite_12": 1.0,
+      "repli": 0.8133333333333334,
+      "anciennete": 1.0,
+      "taille": 0.8533333333333334,
+      "flux_4": 1.0
+    },
+    "coefficients_derniers": {
+      "t": 189,
+      "dates_apprises": 94,
+      "rendement_1": -0.005893101554148555,
+      "rendement_4": 0.03811501699363535,
+      "rendement_12": -0.04692809564139003,
+      "volatilite_12": -0.03285983975922332,
+      "repli": 0.04365977374179139,
+      "anciennete": 0.028430746622875376,
+      "taille": 0.005735481787850466,
+      "flux_4": -0.023220390372377286
+    },
+    "verdict": {
+      "hypothesis": "copy_vault_leader_selection_model",
+      "evidence_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+      "economically_proven": false,
+      "status": "MORE_DATA",
+      "reason": "0 dates notées ; il en faut au moins 12"
+    }
+  },
+  "limites": [
+    "Courbes historiques de vaults, biais de survivance possible.",
+    "La réplication et les coûts sont approximatifs. Aucun PnL PAPER démontré.",
+    "Bootstrap et permutations limités à 300 répétitions pour cette étude exploratoire."
+  ],
+  "revision": "Ajout du diagnostic des résultats manquants parmi les vaults sélectionnés en tête. Même méthode de sélection et de bootstrap."
+}

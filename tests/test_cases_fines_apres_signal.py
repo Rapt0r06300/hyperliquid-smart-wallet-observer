@@ -74,7 +74,8 @@ def test_la_mesure_de_base_porte_ce_que_les_cases_fines_lisent() -> None:
 
     carnets = outil.base.CarnetsCompacts()
     for ts, milieu in ((999_000, 100.0), (1_060_000, 100.10), (1_360_000, 100.30)):
-        carnets.ajouter({"ts_ms": ts, "bid": milieu - 0.01, "ask": milieu + 0.01, "connection_id": "c", "l2_gap_epoch": 0,
+        carnets.ajouter({"ts_ms": ts, "received_at_ms": ts, "exchange_ts_ms": ts - 1,
+                         "bid": milieu - 0.01, "ask": milieu + 0.01, "connection_id": "c", "l2_gap_epoch": 0,
                          "causal_observation": True, "bids5": [[milieu - 0.01, 1.0]], "asks5": [[milieu + 0.01, 1.0]]})
     carnets.trier()
     lignes, _comptes, _delais = outil.base._mesurer_tout(

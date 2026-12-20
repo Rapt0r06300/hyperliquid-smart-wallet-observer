@@ -1,0 +1,11 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-portefeuille-delai",
+  "family": "copy_vault",
+  "scope": "Exploration sur des tranches différentes du pilote des délais. Sélection des délais inspirée du pilote, aucune validation indépendante revendiquée.",
+  "tranche_indices_zero_based": [12, 24, 36, 48, 60, 74],
+  "delays_ms": [60000, 65000, 75000],
+  "holding_ms_after_entry": 120000,
+  "comparison": "Portefeuilles PAPER indépendants par tranche et délai, capital initial 100 USD, règles du replay canonique, tous les signaux admissibles sans sélection sur le PnL.",
+  "limitations": "Les épisodes sans sortie observable sont refusés par le replay. Les résultats restent exploratoires et potentiellement censurés. Pas de promotion."
+}

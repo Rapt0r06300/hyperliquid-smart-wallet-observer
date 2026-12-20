@@ -1,0 +1,187 @@
+{
+  "portee": "DIAGNOSTIC_SEUIL_NON_ECONOMIQUE",
+  "reference_sha256": "0628a8edbab6141e1711eae9a480dfd48d93e86445e6869b855f05b8710592ad",
+  "outil_sha256": "72c7778091afd00999626b66ffb16c1e4d7488c45286456e7e638064a58f428f",
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "comptes": {
+        "100": {
+          "ordres": 571,
+          "rejetes_deux": 55,
+          "retenu_par_total_seulement": 77,
+          "retenus_deux": 439
+        },
+        "1000": {
+          "ordres": 571,
+          "rejetes_deux": 210,
+          "retenu_par_total_seulement": 168,
+          "retenus_deux": 193
+        },
+        "20000": {
+          "ordres": 571,
+          "rejetes_deux": 468,
+          "retenu_par_total_seulement": 65,
+          "retenus_deux": 38
+        },
+        "100000": {
+          "ordres": 571,
+          "rejetes_deux": 534,
+          "retenu_par_total_seulement": 30,
+          "retenus_deux": 7
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "comptes": {
+        "100": {
+          "ordres": 1297,
+          "rejetes_deux": 191,
+          "retenu_par_total_seulement": 159,
+          "retenus_deux": 947
+        },
+        "1000": {
+          "ordres": 1297,
+          "rejetes_deux": 480,
+          "retenu_par_total_seulement": 262,
+          "retenus_deux": 555
+        },
+        "20000": {
+          "ordres": 1297,
+          "rejetes_deux": 1080,
+          "retenu_par_total_seulement": 173,
+          "retenus_deux": 44
+        },
+        "100000": {
+          "ordres": 1297,
+          "rejetes_deux": 1249,
+          "retenu_par_total_seulement": 47,
+          "retenus_deux": 1
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "comptes": {
+        "100": {
+          "ordres": 787,
+          "rejetes_deux": 106,
+          "retenu_par_total_seulement": 114,
+          "retenus_deux": 567
+        },
+        "1000": {
+          "ordres": 787,
+          "rejetes_deux": 318,
+          "retenu_par_total_seulement": 277,
+          "retenus_deux": 192
+        },
+        "20000": {
+          "ordres": 787,
+          "rejetes_deux": 594,
+          "retenu_par_total_seulement": 173,
+          "retenus_deux": 20
+        },
+        "100000": {
+          "ordres": 787,
+          "rejetes_deux": 733,
+          "retenu_par_total_seulement": 52,
+          "retenus_deux": 2
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "comptes": {
+        "100": {
+          "ordres": 948,
+          "rejetes_deux": 118,
+          "retenu_par_total_seulement": 101,
+          "retenus_deux": 729
+        },
+        "1000": {
+          "ordres": 948,
+          "rejetes_deux": 322,
+          "retenu_par_total_seulement": 221,
+          "retenus_deux": 405
+        },
+        "20000": {
+          "ordres": 948,
+          "rejetes_deux": 751,
+          "retenu_par_total_seulement": 127,
+          "retenus_deux": 70
+        },
+        "100000": {
+          "ordres": 948,
+          "rejetes_deux": 894,
+          "retenu_par_total_seulement": 53,
+          "retenus_deux": 1
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "comptes": {
+        "100": {
+          "ordres": 2321,
+          "rejetes_deux": 302,
+          "retenu_par_total_seulement": 350,
+          "retenus_deux": 1669
+        },
+        "1000": {
+          "ordres": 2321,
+          "rejetes_deux": 1038,
+          "retenu_par_total_seulement": 553,
+          "retenus_deux": 730
+        },
+        "20000": {
+          "ordres": 2321,
+          "rejetes_deux": 1946,
+          "retenu_par_total_seulement": 289,
+          "retenus_deux": 86
+        },
+        "100000": {
+          "ordres": 2321,
+          "rejetes_deux": 2203,
+          "retenu_par_total_seulement": 111,
+          "retenus_deux": 7
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "comptes": {
+        "100": {
+          "ordres": 635,
+          "rejetes_deux": 324,
+          "retenu_par_total_seulement": 66,
+          "retenus_deux": 245
+        },
+        "1000": {
+          "ordres": 635,
+          "rejetes_deux": 491,
+          "retenu_par_total_seulement": 73,
+          "retenus_deux": 71
+        },
+        "20000": {
+          "ordres": 635,
+          "rejetes_deux": 568,
+          "retenu_par_total_seulement": 58,
+          "retenus_deux": 9
+        },
+        "100000": {
+          "ordres": 635,
+          "rejetes_deux": 606,
+          "retenu_par_total_seulement": 27,
+          "retenus_deux": 2
+        }
+      }
+    }
+  ]
+}

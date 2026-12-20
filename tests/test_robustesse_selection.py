@@ -157,3 +157,28 @@ def test_placebos_durs_couvrent_temps_direction_coin_couts_l2_latence():
         "RANDOM_WALLET", "RANDOM_TIME", "RANDOM_DIRECTION",
         "COIN_MATCHED", "SAME_COSTS", "SAME_L2", "SAME_LATENCY",
     }.issubset(set(R.HARD_PLACEBO_DIMENSIONS))
+
+
+def test_partitions_bornees_conservent_le_tirage_historique():
+    import itertools
+    import random
+
+    for blocs in (4, 8, 12):
+        toutes = list(itertools.combinations(range(blocs), blocs // 2))
+        for limite in (1, 5, len(toutes), len(toutes) + 1):
+            for graine in (0, 7, 42):
+                attendu = (random.Random(graine).sample(toutes, limite)
+                           if len(toutes) > limite else toutes)
+                assert R._partitions_cscv(blocs, limite, graine) == attendu
+
+
+def test_pbo_sur_70_blocs_ne_materialise_pas_les_combinaisons():
+    partitions = R._partitions_cscv(70, 12, 7)
+    assert len(partitions) == len(set(partitions)) == 12
+    assert all(len(p) == 35 and tuple(sorted(p)) == p for p in partitions)
+    assert partitions == R._partitions_cscv(70, 12, 7)
+    resultat = R.pbo_cscv([[1.0] * 70, [0.0] * 70], max_partitions=12)
+    assert resultat["n_partitions"] == 12
+    assert resultat["partitions_exhaustives"] is False
+    assert resultat["n_partitions_total"] == 112186277816662845432
+    assert resultat["pbo"] == 0.0

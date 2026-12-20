@@ -541,6 +541,124 @@ def test_le_pilote_dit_la_pause_puis_la_reprise_et_son_bilan_le_montre(tmp_path:
     assert "EN PAUSE" not in (tmp_path / pilote.DOSSIER / pilote.BILAN).read_text(encoding="utf-8")
 
 
+def test_une_pause_posee_avant_la_naissance_du_calcul_ne_le_concerne_pas() -> None:
+    """16/12/2026 04:13, vu à l'écran après la relance : « En pause : il ne restait que 1,4 Go » alors que 18,7 Go étaient
+    libres. Le 15/12 à 21:38 le garde avait mis en pause un processus n° 8004 (pause jamais levée : fenêtre fermée) ;
+    Windows a redonné le n° 8004 au calcul des juges lancé à 04:13. Une pause n'est la sienne que si elle est posée
+    APRÈS la naissance du calcul."""
+    journal = [json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.4, "en_pause": [30960, 8004],
+                           "reprise_a_go": 9.22, "a": 1_797_367_108.9})]
+    assert pilote.pause_en_cours(journal, {8004}, depuis=1_797_390_801.0) is None, "numéro réutilisé"
+    assert pilote.pause_en_cours(journal, {8004}, depuis=1_797_367_000.0)["libre_go"] == 1.4, "né avant : la sienne"
+    assert pilote.pause_en_cours(journal, {8004})["libre_go"] == 1.4, "naissance inconnue : comme avant"
+
+
+def test_le_pilote_ne_dit_pas_la_pause_d_un_ancien_processus_au_meme_numero(tmp_path: Path, monkeypatch) -> None:
+    dits: list[str] = []
+    conducteur = pilote.Pilote(tmp_path, lancer=_Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dits.append,
+                               heure=lambda: "04:13", candidats=lambda _r: [])
+    conducteur._en_cours = (_etat(_expl(1)), {"action": "JUGER_EN_AVANT", "pourquoi": "une fois par jour"}, _contexte())
+    garde = tmp_path / pilote.JOURNAL_DU_GARDE
+    garde.parent.mkdir(parents=True)
+    garde.write_text(json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.4, "en_pause": [77], "reprise_a_go": 9.22,
+                                 "a": 1_797_367_108.9}) + chr(10), encoding="utf-8")
+    monkeypatch.setattr(pilote, "naissance_du_processus", lambda pid: 1_797_390_801.0 if pid == 77 else None)
+    conducteur.battement_memoire(77)
+    assert not any("pause" in d.lower() for d in dits)
+    assert not (tmp_path / pilote.DOSSIER / pilote.BILAN).exists() or "EN PAUSE" not in (
+        tmp_path / pilote.DOSSIER / pilote.BILAN).read_text(encoding="utf-8")
+
+
+class _ProcessusFactice:
+    def __init__(self, pid: int, tues: list[int]) -> None:
+        self.pid, self._tues = pid, tues
+
+    def kill(self) -> None:
+        self._tues.append(self.pid)
+
+
+def _pilote_en_pause(tmp_path: Path, monkeypatch, action: str, t: list[float], dits: list[str], tues: list[int],
+                     lancer=None) -> pilote.Pilote:
+    monkeypatch.setattr(pilote, "_arbre", lambda pid: [_ProcessusFactice(pid, tues), _ProcessusFactice(pid + 1, tues)])
+    monkeypatch.setattr(pilote, "naissance_du_processus", lambda pid: None)
+    conducteur = pilote.Pilote(tmp_path, lancer=lancer or _Outils(tmp_path).lancer, observer=lambda _e: _contexte(),
+                               lire_les_essais=lambda _e: None, lire_le_jugement=lambda _e: None, dire=dits.append,
+                               heure=lambda: "06:38", candidats=lambda _r: [], horloge=lambda: t[0],
+                               suivi_quotidien=lambda _r: False, telechargement=lambda _r: False,
+                               envoi_github=lambda _r: False, tout_cryptohftdata=lambda _r: False)
+    conducteur._en_cours = (_etat(_expl(1)), {"action": action, "pourquoi": "test"}, _contexte())
+    garde = tmp_path / pilote.JOURNAL_DU_GARDE
+    garde.parent.mkdir(parents=True, exist_ok=True)
+    garde.write_text(json.dumps({"raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.04, "en_pause": [77],
+                                 "reprise_a_go": 22.98, "a": t[0]}) + chr(10), encoding="utf-8")
+    return conducteur
+
+
+def test_une_pause_memoire_sans_issue_pendant_la_preparation_arrete_le_calcul_pour_le_reprendre(tmp_path: Path,
+                                                                                                monkeypatch) -> None:
+    """16/12/2026, Florent : « Le laboratoire il est planté ». Le garde avait suspendu la préparation à 06:38 et attendait
+    23 Go libres pour la reprendre, ce qui n'arrive jamais (Windows garde la mémoire du suspendu) : six heures figé.
+    Une préparation se reprend tranche par tranche : après ``PAUSE_SANS_ISSUE_S`` de pause, le pilote l'arrête (enfants
+    d'abord) pour la relancer légère au tour suivant, et le dit. Une seule fois."""
+    t, dits, tues = [1_797_400_000.0], [], []
+    conducteur = _pilote_en_pause(tmp_path, monkeypatch, "PREPARER_CORPUS", t, dits, tues)
+    conducteur.battement_memoire(77)
+    t[0] += pilote.PAUSE_SANS_ISSUE_S - 1
+    conducteur.battement_memoire(77)
+    assert tues == [], "une pause courte se lève seule (04:48 : reprise en une minute)"
+    t[0] += 2
+    conducteur.battement_memoire(77)
+    assert tues == [78, 77]
+    assert any("j'arrête ce calcul" in d and "rien de ce qui est fait n'est perdu" in d for d in dits), dits
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert [j["action"] for j in journal] == ["PAUSE_SANS_ISSUE"] and journal[0]["reprise_a_go"] == 22.98
+    t[0] += 600
+    conducteur.battement_memoire(77)
+    assert tues == [78, 77], "une seule fois"
+
+
+def test_une_longue_pause_d_une_autre_etape_n_arrete_rien(tmp_path: Path, monkeypatch) -> None:
+    """Un lot du moteur ou un juge ne se reprend pas en cours de route : seule la préparation est arrêtée."""
+    t, dits, tues = [1_797_400_000.0], [], []
+    conducteur = _pilote_en_pause(tmp_path, monkeypatch, "EXPLORER", t, dits, tues)
+    t[0] += 4 * 3_600
+    conducteur.battement_memoire(77)
+    assert tues == []
+
+
+def test_une_preparation_arretee_pour_une_pause_sans_issue_n_est_pas_un_echec(tmp_path: Path, monkeypatch) -> None:
+    """Sinon, trois fois et le dossier serait abandonné : 91 tranches refaites."""
+    t, dits, tues = [1_797_400_000.0], [], []
+    outils = _Outils(tmp_path)
+    tenu: list = []
+
+    def lancer(commande, *, lourd=False, sortie=None):
+        resultat = outils.lancer(commande, lourd=lourd, sortie=sortie)
+        if "--phase" in commande and commande[commande.index("--phase") + 1] == "1":
+            t[0] += pilote.PAUSE_SANS_ISSUE_S + 1
+            tenu[0].battement_memoire(77)                     # comme lancer_un_outil, toutes les 5 s
+            resultat["code"] = 15                             # arrêté de force
+        return resultat
+
+    conducteur = _pilote_en_pause(tmp_path, monkeypatch, "PREPARER_CORPUS", t, dits, tues, lancer=lancer)
+    tenu.append(conducteur)
+    dossier = tmp_path / "runtime" / "labo_deux_phases_x"
+    dossier.mkdir(parents=True)
+    (dossier / "plan_tranches.json").write_text(json.dumps({"tranches": [[0, 1]], "couverture": {"premier_ms": 0,
+                                                                                                  "dernier_ms": 1}}),
+                                               encoding="utf-8")
+    conducteur.ecrire_l_etat(_etat(_expl(1), preparation={"dossier": str(dossier), "depuis_utc": "", "echecs": 0}))
+    (tmp_path / pilote.JOURNAL_DU_GARDE).write_text(json.dumps({
+        "raison": "PAUSE_MEMOIRE_BASSE", "libre_go": 1.04, "en_pause": [77], "reprise_a_go": 22.98, "a": t[0]}) + chr(10),
+        encoding="utf-8")
+    action = conducteur.un_tour()
+    assert action["action"] == "PREPARER_CORPUS" and tues == [78, 77]
+    etat = conducteur.lire_l_etat()
+    assert etat["preparation"]["dossier"] == str(dossier) and etat["preparation"]["echecs"] == 0
+    assert not etat.get("echecs_de_preparation")
+
+
 def test_apres_trois_echecs_de_preparation_le_pilote_patiente_au_lieu_d_ouvrir_dossier_sur_dossier(tmp_path: Path) -> None:
     """Une preparation qui echoue pour une cause durable (outil casse, coffre illisible) ne doit pas faire creer un dossier
     neuf a chaque tour. Apres trois echecs, le pilote abandonne CE dossier (il reste sur le disque) et ne reessaie que
@@ -1083,9 +1201,12 @@ def test_une_source_du_coffre_refusee_compte_comme_un_echec_et_non_comme_une_pau
         contrat = "--contrat-lanceur" in commande
         if motif == "RAM_INSUFFISANTE":
             return 33 if contrat else 3
+        if motif == "SOURCE_TELECHARGEMENTS_EN_ATTENTE":
+            return 35 if contrat else 3
         return 34 if contrat else 3
 
-    for motif, echecs in (("SOURCE_COFFRE_INCOMPLETE", 1), ("RAM_INSUFFISANTE", 0)):
+    for motif, echecs in (("SOURCE_COFFRE_INCOMPLETE", 1), ("RAM_INSUFFISANTE", 0),
+                          ("SOURCE_TELECHARGEMENTS_EN_ATTENTE", 0)):
         racine = tmp_path / motif
         outils = _Outils(racine)
 
@@ -1107,6 +1228,11 @@ def test_une_source_du_coffre_refusee_compte_comme_un_echec_et_non_comme_une_pau
         assert conducteur.un_tour()["action"] == "PREPARER_CORPUS"
         etat = conducteur.lire_l_etat()
         assert etat["preparation"]["echecs"] == echecs, motif
+        if motif == "SOURCE_TELECHARGEMENTS_EN_ATTENTE":
+            assert etat["preparation"]["dossier"] == str(dossier)
+            reprise = etat["preparation"]["reessayer_apres"]
+            assert pilote.prochaine_action(etat, {**_contexte(), "maintenant": reprise - 1})["action"] == "ATTENDRE"
+            assert pilote.prochaine_action(etat, {**_contexte(), "maintenant": reprise})["action"] == "PREPARER_CORPUS"
 
 
 def test_les_codes_de_la_phase_1_lus_par_le_pilote_sont_ceux_de_son_contrat() -> None:
@@ -1114,6 +1240,7 @@ def test_les_codes_de_la_phase_1_lus_par_le_pilote_sont_ceux_de_son_contrat() ->
 
     assert (pilote.PHASE_1_REPRISE_MEMOIRE, pilote.PHASE_1_NON_MESURABLE) == (labo_deux_phases.LAB_RETRY_RAM,
                                                                              labo_deux_phases.LAB_NON_MESURABLE)
+    assert labo_deux_phases._code_arret_preparation("SOURCE_TELECHARGEMENTS_EN_ATTENTE", contrat_lanceur=True) == 35
 
 
 def test_apres_stagnation_un_seul_pivot_borne_avant_d_attendre():
@@ -1515,3 +1642,61 @@ def test_un_corpus_fini_sous_d_autres_regles_du_pont_compte_comme_une_autre_sour
     assert conducteur._corpus_d_une_autre_source(_etat(vieux)) is True, "sans règles notées : d'avant le 15/12"
     vieux["regles_du_pont"] = dict(TL.REGLES_DU_PONT)
     assert conducteur._corpus_d_une_autre_source(_etat(vieux)) is False
+
+
+# ---------------------------------------------------------------- 15/12/2026 : une pause mémoire du MOTEUR n'est pas un échec
+def test_une_pause_memoire_du_moteur_n_est_pas_un_echec_et_ne_ferme_pas_le_corpus(tmp_path: Path) -> None:
+    """Le 13/12, trois « [PAUSE MEMOIRE] la sélection déjà figée dépasse la RAM disponible » (code 3, sans
+    ``--contrat-lanceur``) ont été comptés comme trois échecs du moteur : la recherche sur le corpus a été FERMÉE alors
+    que le moteur n'avait rien raté. Le lot demande les codes distincts ; 33 = reprise quand la mémoire revient."""
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 33})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    conducteur.ecrire_l_etat(_etat(_expl(1, echecs=2)))
+    resultat = conducteur.un_tour()
+    assert resultat["action"] == "EXPLORER"
+    assert "--contrat-lanceur" in outils.appels[0][1]
+    assert [a[0] for a in outils.appels] == ["labo_deux_phases.py"], "pas de juge sur un lot qui n'a pas tourné"
+    expl = conducteur.lire_l_etat()["exploration"]
+    assert expl["echecs_de_suite"] == 2 and expl["ouverte"] is True and expl["lots"] == 1
+    journal = [json.loads(x) for x in (tmp_path / pilote.DOSSIER / pilote.JOURNAL).read_text(encoding="utf-8").splitlines()]
+    assert "mémoire" in json.dumps(journal[-1]["resultat"], ensure_ascii=False)
+
+
+def test_un_vrai_refus_du_moteur_compte_toujours_comme_un_echec(tmp_path: Path) -> None:
+    outils = _Outils(tmp_path, codes={"labo_deux_phases.py": 34})
+    conducteur = _pilote(tmp_path, outils, _contexte())
+    conducteur.ecrire_l_etat(_etat(_expl(1, echecs=2)))
+    conducteur.un_tour()
+    expl = conducteur.lire_l_etat()["exploration"]
+    assert expl["echecs_de_suite"] == 3 and expl["ouverte"] is False
+
+
+def test_le_pilote_attend_la_memoire_que_le_moteur_exige_vraiment(tmp_path: Path) -> None:
+    """Le moteur ne lance un lot que si sa sélection figée tient dans 40 % de la mémoire libre : 3,74 Go -> 9,35 Go
+    libres. Le pilote, lui, demandait son seuil de pause + le poids du dernier lot (~6 Go) : il lançait, le moteur
+    refusait. Le besoin du moteur entre dans la mémoire requise."""
+    import pytest
+
+    espace = tmp_path / "rejeu"
+    espace.mkdir()
+    (espace / "TAILLE_SELON_LA_MEMOIRE.json").write_text(json.dumps({"tient": True, "memoire_estimee_go": 3.74}),
+                                                         encoding="utf-8")
+    assert pilote.memoire_requise_pour_explorer({"poids_go": 3.55}, pause_go=2.5, espace=espace) == pytest.approx(9.35)
+    assert pilote.memoire_requise_pour_explorer({"poids_go": 3.55}, pause_go=2.5, espace=tmp_path / "vide") == 6.05
+    (espace / "TAILLE_SELON_LA_MEMOIRE.json").write_text("{illisible", encoding="utf-8")
+    assert pilote.memoire_requise_pour_explorer({}, pause_go=2.5, espace=espace) == 4.5
+    source = Path(pilote.__file__).read_text(encoding="utf-8")
+    assert "memoire_requise_pour_explorer(expl" in source
+
+
+def test_une_preparation_reprise_le_dit_au_lieu_d_annoncer_un_corpus_neuf() -> None:
+    """16/12/2026 : après chaque relance, l'écran disait « Je prépare un corpus neuf » alors que le pilote reprenait le
+    MÊME dossier à la tranche 93 sur 264. Une reprise se dit comme telle ; un corpus qui commence garde son texte."""
+    reprise = pilote.prochaine_action(_etat(None, preparation={"dossier": "runtime/labo_deux_phases_20261215_200026"}),
+                                      _contexte())
+    assert reprise["action"] == "PREPARER_CORPUS" and reprise["dossier"]
+    texte = pilote._en_ce_moment({}, {**reprise, "source": "TELECHARGEMENTS"})
+    assert "Je reprends la préparation du corpus" in texte and "corpus neuf à partir" not in texte
+    assert "labo_deux_phases_20261215_200026" in texte and "jours téléchargés" in texte
+    neuf = pilote._en_ce_moment({}, {"action": "PREPARER_CORPUS", "dossier": None, "source": "TELECHARGEMENTS"})
+    assert neuf.startswith("Je prépare un corpus neuf à partir des jours téléchargés")

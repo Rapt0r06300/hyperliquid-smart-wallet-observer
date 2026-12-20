@@ -23,7 +23,7 @@ def _manifeste(root: Path, jours: dict[str, str], presents: set[str]) -> None:
     fichiers = {}
     for jour, statut in jours.items():
         rel = f"comptes_du_labo/{jour}.parquet"
-        fichiers[rel] = {"statut": statut, "jour": jour}
+        fichiers[rel] = {"statut": statut, "jour": jour, "octets": 1, "sha256": "a" * 64}
         if jour in presents:
             (dossier / rel).write_bytes(b"x")
     (dossier / "MANIFESTE.json").write_text(json.dumps({"fichiers": fichiers}), encoding="utf-8")
@@ -35,6 +35,19 @@ def test_seuls_les_jours_valides_et_presents_entrent(tmp_path):
     _manifeste(tmp_path, {"2026-11-24": TD.VALIDE, "2026-11-25": TD.VALIDE, "2026-11-26": "REJETE",
                           "2026-11-27": TD.VALIDE}, presents={"2026-11-24", "2026-11-26", "2026-11-27"})
     assert P.jours_valides(tmp_path) == ["2026-11-24", "2026-11-27"]
+
+
+def test_un_manifeste_incoherent_ne_cree_pas_un_jour_exploitable(tmp_path):
+    import telecharger_donnees as TD
+
+    _manifeste(tmp_path, {"2026-11-24": TD.VALIDE, "2026-11-25": TD.VALIDE},
+               presents={"2026-11-24", "2026-11-25"})
+    chemin = tmp_path / TD.DOSSIER / P.SOURCE_SQD / "MANIFESTE.json"
+    contenu = json.loads(chemin.read_text(encoding="utf-8"))
+    contenu["fichiers"]["comptes_du_labo/2026-11-24.parquet"]["jour"] = "2026-11-25"
+    contenu["fichiers"]["comptes_du_labo/2026-11-25.parquet"]["octets"] = 2
+    chemin.write_text(json.dumps(contenu), encoding="utf-8")
+    assert P.jours_valides(tmp_path) == []
 
 
 def test_le_plan_decoupe_les_jours_consecutifs_et_s_arrete_au_premier_trou():
@@ -94,12 +107,20 @@ def test_le_telechargement_du_labo_prend_aussi_les_prix_de_marque_des_juges_du_p
     P.telecharger_si_du(tmp_path, popen=lambda commande, **options: lances.append(commande), maintenant=1_800_000_000.0)
     commande = lances[0]
     jobs = commande[commande.index("--jobs") + 1:commande.index("--types-chd")]
-    assert jobs == ["sqd", "bougies", "cryptohftdata"], "les carnets en masse ne sont pas demandés : le pont les lit à la demande"
+    # 19/12/2026 (Florent : « plus besoin de collecter, juste télécharger les données et les réparer ») : le labo répare
+    # aussi lui-même les positions (photo du jour par l'API, puis chaîne exacte des fills entre deux photos) et les
+    # liquidations (0xArchive) ; elles s'étaient arrêtées au 16/11 et au 14/12, faute d'être demandées.
+    assert jobs == ["sqd", "bougies", "cryptohftdata", "positions_api", "positions", "oxarchive"], \
+        "les carnets en masse ne sont pas demandés : le pont les lit à la demande"
     assert commande[commande.index("--types-chd") + 1:][:1] == ["mark_price"]
 
 
 def test_les_bougies_de_5_minutes_viennent_du_meme_outil_que_celles_du_coffre(tmp_path):
     import telecharger_donnees as TD
+    # 19/12/2026 : collecte en marche (bail valide) ; sans elle, le labo prend aussi le funding et le 1 h
+    # (tests/test_telecharger_bougies_sans_collecte.py)
+    (tmp_path / TD.BAIL_COLLECTE).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / TD.BAIL_COLLECTE).write_text('{"expires_at_ms": 9999999999999}', encoding="utf-8")
     commande = TD.commande_des_bougies(tmp_path)
     assert commande[1:3] == ["-X", "utf8"] and commande[3].endswith("backfill_candles_vaults.py")
     assert commande[commande.index("--root") + 1] == str(tmp_path)
@@ -136,3 +157,21 @@ def test_sans_place_sur_le_disque_le_telechargement_ne_part_pas_et_le_dit(tmp_pa
     assert P.telecharger_si_du(tmp_path, popen=lambda *a, **_k: lances.append(a), maintenant=1_000_000.0,
                                espace_libre=lambda _r: (P.ESPACE_LIBRE_MIN_GO + 1) * 1e9) is True
     assert len(lances) == 1
+
+
+def test_une_journee_sqd_disque_vide_reste_au_plan_si_le_portail_peut_la_restaurer(tmp_path):
+    import hydromancer_fills as HF
+    import sqd_fills as SQ
+    import telecharger_donnees as TD
+
+    jour = "2026-11-24"
+    _manifeste(tmp_path, {jour: TD.VALIDE}, presents=set())
+    adresse = {"0x" + "1" * 40}
+    sha_adresses = SQ._empreinte(adresse)
+    m = tmp_path / TD.DOSSIER / P.SOURCE_SQD / "MANIFESTE.json"
+    d = json.loads(m.read_bytes())
+    d["fichiers"][f"comptes_du_labo/{jour}.parquet"].update(blocs=[1, 2], adresses_sha256=sha_adresses)
+    m.write_text(json.dumps(d), encoding="utf-8")
+    assert P.jours_valides(tmp_path) == []
+    HF._enregistrer_liste(tmp_path, sha_adresses, adresse, SQ.SOURCE)
+    assert P.jours_valides(tmp_path) == [jour]

@@ -202,14 +202,14 @@ def test_CANARI_les_seuils_viennent_du_MOTEUR_et_ne_sont_pas_recopies():
     for nom in ("COPY_DELAY_MS", "HORIZONS_MS", "MAX_TARGET_LAG_MS"):
         assert nom in src
     # aucun seuil recopie en dur dans le code (les docstrings peuvent citer des mesures)
-    code = "\n".join(l for l in src.splitlines()
-                     if not l.strip().startswith(("#", "*", '"""', "'''")))
+    code = "\n".join(ligne for ligne in src.splitlines()
+                     if not ligne.strip().startswith(("#", "*", '"""', "'''")))
     for littéral in ("30_000", "60_000", "30000", "60000"):
         assert littéral not in code, f"seuil {littéral} recopie : il doit venir du moteur"
 
 
 def test_diagnostics_refusent_entree_ou_sortie_au_dela_du_retard_maximal():
-    carnets = [_c(990), _c(1_121), _c(1_321)]
+    carnets = [_c(990), _c(1_121), _c(1_342)]
     d = R.reconcilier_un_fill(_fill(ts=1_000), carnets, delai_ms=100, horizon_ms=200, lag_max_ms=20)
     assert d["complet"] is False
     assert R.ENTREE_TROP_TARD in d["motifs"] and R.SORTIE_TROP_TARD in d["motifs"]
@@ -220,12 +220,30 @@ def test_diagnostics_refusent_entree_ou_sortie_au_dela_du_retard_maximal():
     assert a_l_heure["complet"] is True
 
 
+def test_sortie_mesuree_depuis_entree_observee_comme_le_moteur():
+    d = R.reconcilier_un_fill(
+        _fill(ts=1_000), [_c(990), _c(1_120), _c(1_300), _c(1_320)],
+        delai_ms=100, horizon_ms=200, lag_max_ms=20,
+    )
+    assert d["complet"] is True
+    assert d["entree_ms"] == 1_120
+    assert d["sortie_ms"] == 1_320
+
+
+def test_une_sortie_avant_horizon_reel_ne_suffit_pas():
+    d = R.reconcilier_un_fill(
+        _fill(ts=1_000), [_c(990), _c(1_120), _c(1_300)],
+        delai_ms=100, horizon_ms=200, lag_max_ms=20,
+    )
+    assert d["complet"] is False and R.SANS_SORTIE in d["motifs"]
+
+
 def test_diagnostic_ne_reutilise_pas_la_meme_capture_pour_entree_et_sortie():
     d = R.reconcilier_un_fill(
         _fill(ts=1_000), [_c(990), _c(5_000)], delai_ms=100, horizon_ms=200, lag_max_ms=5_000,
     )
-    assert d["entree_ms"] == d["sortie_ms"] == 5_000
-    assert R.SORTIE_NON_POSTERIEURE in d["motifs"] and not d["complet"]
+    assert d["entree_ms"] == 5_000 and d["sortie_ms"] is None
+    assert R.SANS_SORTIE in d["motifs"] and not d["complet"]
 
 
 @pytest.mark.parametrize("cid,epoch", [(False, False), ("", 0), ("cx", True), ("cx", -1)])

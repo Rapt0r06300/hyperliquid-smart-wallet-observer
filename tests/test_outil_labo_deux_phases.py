@@ -28,6 +28,16 @@ outil = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(outil)
 
 
+def test_affichage_telechargements_distingue_delta_de_tranche_et_cumul() -> None:
+    texte = outil._texte_audit_telechargements(
+        {"fichiers": {"telecharges": 1}, "fills": {"ecartes": 2}},
+        {"fichiers": {"telecharges": 9}, "fills": {"ecartes": 17}},
+    )
+
+    assert "tranche" in texte and '"telecharges": 1' in texte and '"ecartes": 2' in texte
+    assert "cumul depuis le démarrage" in texte and '"telecharges": 9' in texte and '"ecartes": 17' in texte
+
+
 def test_le_journal_garde_ce_que_la_fenetre_affiche(tmp_path: Path, capsys) -> None:
     journal = tmp_path / "rejeu" / "phase1.log"
     avant = sys.stdout
@@ -246,6 +256,51 @@ def test_sous_son_seuil_de_memoire_la_phase_1_s_arrete_avant_de_charger_et_le_di
     capsys.readouterr()
     assert bilan["tranches_preparees"] == 0 and not charges
     assert str(bilan["arret"]).startswith("RAM_INSUFFISANTE (1.9 Go libres")
+
+
+def _phase_1_sans_donnees(monkeypatch, apres_les_fills=lambda: None) -> None:
+    monkeypatch.setattr(outil, "positions_du_coffre", lambda *a, **k: ({}, {"status": "ESSAI"}))
+    monkeypatch.setattr(outil, "positions_depuis_les_fills", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(outil, "fills_du_coffre", lambda *a, **k: apres_les_fills() or ([], {
+        "status": "ESSAI", "lignes_lues": 0, "entrees_rendues": 0, "ecartes_libelle_inconnu": 0, "ecartes_champ_manquant": 0}))
+    monkeypatch.setattr(outil, "carnets_du_coffre", lambda *a, **k: ({}, {
+        "status": "ESSAI", "lignes_lues": 0, "carnets_gardes": 0, "coins_avec_carnets": 0}))
+    monkeypatch.setattr(outil, "_memoire_libre_go", lambda: 20.0)
+
+
+def test_un_calcul_devenu_trop_lourd_s_arrete_entre_deux_tranches_pour_repartir_leger(tmp_path: Path, capsys,
+                                                                                      monkeypatch) -> None:
+    """16/12/2026 : le calcul de la phase 1 grossissait d'une tranche à l'autre (14 Go à 04:48, 19,8 Go à 06:38, 24,6 Go
+    privés). Il ne regardait que la mémoire libre du PC, pas son propre poids : le garde l'a suspendu à 06:38 et
+    attendait 23 Go libres pour le reprendre, ce qui n'arrive jamais (Windows garde la mémoire du suspendu). Labo figé
+    six heures. Au-delà d'une part de la mémoire du PC, il s'arrête ENTRE deux tranches, comme faute de mémoire (code 33
+    pour le pilote, qui le relance léger dans le même dossier) : rien n'est perdu."""
+    poids = [2.0]
+    _phase_1_sans_donnees(monkeypatch, apres_les_fills=lambda: poids.__setitem__(0, 12.0))
+    monkeypatch.setattr(outil, "_poids_du_calcul_go", lambda: (poids[0], 31.9))
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399), (400, 499)], tmp_path / "phase1", premier_rang=1)
+    sortie = capsys.readouterr().out
+    assert bilan["tranches_preparees"] == 1
+    assert bilan["motif_arret"] == "RAM_INSUFFISANTE", "même code que le manque de mémoire : reprise sans échec compté"
+    assert str(bilan["arret"]).startswith("CALCUL_TROP_LOURD (12.0 Go")
+    assert "rien n'est perdu" in sortie
+
+
+def test_un_calcul_lourd_des_le_depart_prepare_quand_meme_une_tranche(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Sinon il se relancerait sans fin sans jamais avancer."""
+    _phase_1_sans_donnees(monkeypatch)
+    monkeypatch.setattr(outil, "_poids_du_calcul_go", lambda: (15.0, 31.9))
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399)], tmp_path / "phase1", premier_rang=1)
+    capsys.readouterr()
+    assert bilan["tranches_preparees"] == 1 and bilan["motif_arret"] == "RAM_INSUFFISANTE"
+
+
+def test_un_calcul_leger_prepare_toutes_ses_tranches(tmp_path: Path, capsys, monkeypatch) -> None:
+    _phase_1_sans_donnees(monkeypatch)
+    monkeypatch.setattr(outil, "_poids_du_calcul_go", lambda: (outil.PART_DU_PC_MAX * 31.9 - 0.1, 31.9))
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399), (400, 499)], tmp_path / "phase1", premier_rang=1)
+    capsys.readouterr()
+    assert bilan["tranches_preparees"] == 3 and bilan["arret"] is None
 
 
 # ------------------------------------------------------------------ reprise automatique : codes et dossier du rejeu
@@ -610,3 +665,58 @@ def test_phase_2_remet_au_moteur_la_borne_exacte_du_plan_ia(tmp_path, monkeypatc
     outil.phase_2(tmp_path, tmp_path, max_trials=2, indices_choisis=[15, 23], borne_du_plan=23)
     assert recu["last_sequence_index"] == 23
     assert recu["max_trials"] == 2
+
+
+def test_chaque_tranche_preparee_est_compressee_sans_perte_juste_apres_son_manifeste(tmp_path, capsys, monkeypatch):
+    """19/12/2026 (« C'est trop lent ») : le labo relit son corpus jusqu'à sept fois avant son premier essai. Chaque
+    tranche naît compressée (compression transparente, revérifiée contre son manifeste : `compression_transparente`),
+    une fois son manifeste publié, pour qu'un corpus neuf se lise dix fois plus vite."""
+    _faux_coffre(monkeypatch, [])
+    appels: list = []
+
+    def compresser(dossier, manifeste):
+        appels.append((dossier.name, (dossier / "MANIFESTE.json").is_file(), manifeste["identite"]))
+        return {"taille": 100, "sur_disque": 10, "compresses": 2}
+
+    monkeypatch.setattr(outil, "compresser_tranche", compresser)
+    sortie = tmp_path / "phase1"
+    bilan = outil.phase_1(tmp_path, [(200, 299), (300, 399)], sortie, premier_rang=1)
+    capsys.readouterr()
+
+    assert bilan["tranches_preparees"] == 2
+    assert [nom for nom, _, _ in appels] == sorted(p.name for p in sortie.iterdir())
+    assert all(manifeste_publie for _, manifeste_publie, _ in appels), "compressée APRÈS la publication du manifeste"
+    assert [identite for _, _, identite in appels] == [nom for nom, _, _ in appels]
+
+
+def test_le_choix_de_la_taille_dit_ou_il_en_est_a_chaque_relecture_du_corpus(tmp_path: Path, capsys,
+                                                                                monkeypatch) -> None:
+    """19/12/2026 (« C'est trop lent ») : le choix de la taille relit tout le corpus jusqu'à quatre fois en deux passages
+    (≈ 73 Go chacun) sans rien écrire : de 15:09 à 18:25, la fenêtre du labo n'a montré que la ligne de lancement. Chaque
+    essai de taille se dit maintenant avant sa relecture, puis son compte, et le chargeur parle aussi."""
+    from hl_observer.backtesting import copy_vault_labo_budget as budget
+
+    corpus = _corpus(tmp_path)
+    espace = tmp_path / "runtime" / "rejeu"
+    vus: list = []
+
+    def faux_planifier_sur(corpus_, *, max_leaders=None, dire=None):
+        def planifier(minimum):
+            vus.append(capsys.readouterr().out)          # ce qui est affiché AVANT la relecture
+            dire("Phase 2 : relecture des tranches preparees (aucune reconstruction)")
+            return {"carnets": 900_000 if minimum is None else 1_000, "metaordres": 12, "leaders": 3}
+        return planifier
+
+    monkeypatch.setattr(budget, "planifier_sur", faux_planifier_sur)
+    monkeypatch.setattr(budget, "mediane_de_la_memoire_libre", lambda: 9.9)
+    monkeypatch.setattr(outil, "phase_2", lambda *a, **k: {"status": "MORE_DATA", "candidates_tested": 0})
+
+    assert outil.main([str(tmp_path), "--phase", "2", "--sortie", str(corpus), "--espace", str(espace),
+                       "--budget-memoire", "2.2"]) == 0
+
+    apres = capsys.readouterr().out
+    assert "[TAILLE] essai 1 : tous les ordres des leaders" in vus[0]
+    assert "[TAILLE] essai 2 : ordres de leaders d'au moins" in vus[1]
+    tout = "".join(vus) + apres
+    assert "Phase 2 : relecture des tranches preparees" in tout
+    assert "[TAILLE] essai 1 : 12 metaordres, 900000 carnets" in tout

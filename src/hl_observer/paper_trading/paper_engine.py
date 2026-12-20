@@ -102,6 +102,7 @@ class PaperDecisionResult:
     evidence_hash: str
     ledger_snapshot: dict[str, object] | None = None
     decision_context: dict[str, object] = field(default_factory=dict)
+    decision_timestamp_ms: int | None = None
 
 
 class PaperEngine:
@@ -416,6 +417,7 @@ class PaperEngine:
                     evidence_hash=evidence_hash,
                     ledger_snapshot=ledger_snapshot,
                     decision_context=refusal_context,
+                    decision_timestamp_ms=observed_at_ms,
                 )
         if not _finite_positive_or_false(market_price):
             reasons.append("MARKET_PRICE_INVALID")
@@ -999,11 +1001,13 @@ class PaperEngine:
                     reason,
                     delta.delta_id,
                     execution_truth.snapshot_id if execution_truth is not None else None,
+                    observed_at_ms,
                     equity,
                     self.realized_pnl_usdt,
                 ),
                 ledger_snapshot=ledger_snapshot,
                 decision_context=refusal_context,
+                decision_timestamp_ms=observed_at_ms,
             )
         canonical_execution = execute_paper_intent(
             _paper_intent_for_delta(
@@ -1323,6 +1327,8 @@ class PaperEngine:
         unrealized = float(ledger_snapshot["unrealized_pnl_usdc"])
         drawdown = float(ledger_snapshot["drawdown_usdc"])
         payload = (
+            "paper-decision-v2",
+            timestamp_ms,
             accepted,
             getattr(risk_decision.decision, "value", str(risk_decision.decision)),
             tuple(reasons),
@@ -1346,6 +1352,7 @@ class PaperEngine:
             evidence_hash=_id("pevidence", *payload),
             ledger_snapshot=ledger_snapshot,
             decision_context=dict(decision_context or {}),
+            decision_timestamp_ms=timestamp_ms,
         )
 
 

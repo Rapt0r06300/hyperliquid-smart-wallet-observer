@@ -1,0 +1,24 @@
+{
+  "statut": "EXPLORATOIRE_APRES_HISTORIQUE",
+  "enregistre_utc": "2026-12-15T19:43:54.740232+00:00",
+  "identite_etude": {
+    "sha256": "1ff53fd7d4353d5aab7b28ac2c71cd2258328f6fce68ac5098cd6992f72ff5d3",
+    "nombre_fichiers": 2268,
+    "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+    "schema": "alina.etude_sources.v1"
+  },
+  "tailles_usd": [
+    24.0,
+    40.0,
+    50.0,
+    75.0
+  ],
+  "reference_sha256": "cdbfccb92d22822c78563d0e233e24dcd5d3f1ebe1c2e790f135ae366d93fbfc",
+  "hypothese_sha256": "cd0c309a0c1b1a164eceb29887c892e4b34fdb5f4e234cd5a62541575163928d",
+  "motif": "Mesurer les refus de capital du portefeuille sur l’hypothèse horaire, sans sélectionner un gagnant sur les résultats censurés.",
+  "limites": [
+    "Tailles choisies après observation des refus historiques.",
+    "Chaque taille et tranche utilise un capital initial de 100 USD.",
+    "Aucune conclusion économique sans couverture complète et validation indépendante."
+  ]
+}

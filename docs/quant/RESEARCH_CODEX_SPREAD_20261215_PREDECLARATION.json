@@ -1,0 +1,12 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-spread-reference",
+  "family": "copy_vault",
+  "mechanism": "Un spread élevé déjà observable au signal peut augmenter les coûts et réduire la copie nette. Comparer un filtre causal de spread au témoin sans filtre.",
+  "tranche_indices_zero_based": [14, 26, 38, 50, 62, 70],
+  "spread_max_bps": [null, 2, 10],
+  "delay_ms": 60000,
+  "holding_ms_after_entry": 120000,
+  "scope": "Exploration locale rétrospective. Seuils fixés avant cette mesure, aucune preuve indépendante ni promotion.",
+  "invalidation": "Rejeter les références sans réception antérieure au signal, les prix invalides et les corpus incomplets. Le replay peut censurer les sorties manquantes."
+}

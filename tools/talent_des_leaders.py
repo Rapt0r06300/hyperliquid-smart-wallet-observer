@@ -33,6 +33,7 @@ for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
         sys.path.insert(0, str(_chemin))
 
 import derive_apres_signal as base  # noqa: E402
+import jours_avant_de_charger as avant  # noqa: E402
 
 SCHEMA = "hypersmart.talent_des_leaders.v1"
 _NET = {"suivi": "net_suivi_pb", "inverse": "net_inverse_pb"}
@@ -82,6 +83,11 @@ def jours_de_test_de(protocole: Mapping[str, Any], lignes: Sequence[Mapping[str,
     if not isinstance(regle, Mapping):
         return list(regle)
     return sorted({ligne["jour"] for ligne in lignes if ligne["jour"] >= regle["a_partir_du"]})[:int(regle["au_plus"])]
+
+
+#: Entree d'une ligne relativement a son signal : [delai ; delai + retard maximal de la cible] (``mesurer_un_signal``).
+ENTREE_APRES_SIGNAL_MS = (base.PROTOCOLE["delai_de_copie_ms"],
+                          base.PROTOCOLE["delai_de_copie_ms"] + base.PROTOCOLE["retard_max_cible_ms"])
 
 
 def trop_tot(variante: str, protocole: Mapping[str, Any], lignes: Sequence[Mapping[str, Any]]) -> bool:
@@ -239,8 +245,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[DEJA FAIT] {sortie.name} existe : la mesure ne se refait pas.")
         return 0
     debut = time.time()
-    signaux, compacts = base._lire_le_corpus(corpus, lambda message: print(f"  {message}", flush=True))
-    lignes, comptes, _delais = base._mesurer_tout(signaux, compacts, horizons_s=protocole["horizons_s"])
+    regle = protocole.get("jours_de_test")
+    if JOURS_DE_TEST_MIN.get(a.variante, 0) > 0 and isinstance(regle, Mapping):
+        # 15/12/2026 (tache F) : TROP TOT certain d'apres les manifestes, sans charger signaux ni carnets.
+        certain = avant.trop_tot_certain(
+            corpus, minimum=JOURS_DE_TEST_MIN[a.variante], a_partir_du=regle["a_partir_du"], au_plus=regle["au_plus"],
+            entree_apres_signal_ms=ENTREE_APRES_SIGNAL_MS, dire=lambda message: print(f"  {message}", flush=True))
+        if certain is not None:
+            print(f"[TROP TOT] au plus {certain['plafond']} jour(s) de test dans ce corpus "
+                  f"({', '.join(certain['jours_possibles']) or 'aucun'}) pour {JOURS_DE_TEST_MIN[a.variante]} demandes "
+                  "(plafond lu dans les manifestes, rien n'est charge) : rien n'est mesure, rien n'est ecrit.")
+            return 3
+    with avant.ligne_de_vie("lecture du corpus (signaux et carnets)"):
+        signaux, compacts = base._lire_le_corpus(corpus, lambda message: print(f"  {message}", flush=True))
+    with avant.ligne_de_vie("mesure des signaux", total=len(signaux)):
+        lignes, comptes, _delais = base._mesurer_tout(signaux, compacts, horizons_s=protocole["horizons_s"])
     toutes = [ligne for du_horizon in lignes.values() for ligne in du_horizon]
     if trop_tot(a.variante, protocole, toutes):
         vus = jours_de_test_de(protocole, toutes)

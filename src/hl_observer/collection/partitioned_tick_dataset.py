@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -121,11 +122,19 @@ class PartitionedTickDatasetWriter:
         rotate_bytes: int = 128 * 1024 * 1024,
         flush_every: int = 1,
         manifest_interval_s: float = 0.0,
+        manifest_min_interval_s: float = 0.0,
+        forcage_min_s: float = 0.0,
     ) -> None:
         self.root = Path(root)
         self.rotate_bytes = max(1, int(rotate_bytes))
         self.flush_every = max(1, int(flush_every))
         self.manifest_interval_s = max(0.0, float(manifest_interval_s))
+        self.manifest_min_interval_s = max(0.0, float(manifest_min_interval_s))   # 19/12/2026, voir TickDatasetWriter
+        # 19/12/2026 : délai minimal avant de forcer une partition sur le disque (0 = à chaque lot, comme avant).
+        # Toujours forcée avant son index et avant sa fermeture. Voir tests/test_tick_dataset_forcage_espace.py.
+        self.forcage_min_s = max(0.0, float(forcage_min_s))
+        self._forcage_min_ns = int(self.forcage_min_s * 1_000_000_000)
+        self._en_attente: dict[tuple[str, str, str], TickDatasetWriter] = {}
         self._writers: dict[tuple[str, str, str], TickDatasetWriter] = {}
         self._path_owners: dict[str, tuple[str, str, str]] = {}
         self._last_connection: dict[tuple[str, str, str], str | None] = {}
@@ -166,10 +175,12 @@ class PartitionedTickDatasetWriter:
             rotate_bytes=self.rotate_bytes,
             flush_every=self.flush_every,
             manifest_interval_s=self.manifest_interval_s,
+            manifest_min_interval_s=self.manifest_min_interval_s,
         )
         self._path_owners[path_identity] = key
         self._writers[key] = writer
-        _prechauffer_le_dossier(writer.shards_directory)
+        if writer._cache_morceaux is None:      # 19/12/2026 : liste reprise de l'index = dossier inutile à relire
+            _prechauffer_le_dossier(writer.shards_directory)
         return writer
 
     def _partition_directory(self, envelope: TickEnvelope) -> Path:
@@ -288,17 +299,30 @@ class PartitionedTickDatasetWriter:
             lot.append((key, writer))
 
     def _terminer_le_lot(self, lot: list[tuple[tuple[str, str, str], TickDatasetWriter]]) -> None:
-        for _key, writer in lot:
+        for key, writer in lot:
             writer._fsync_differe = False
+            if writer._fsync_en_attente:
+                self._en_attente[key] = writer
+        # 19/12/2026 : sont forcées les partitions (du lot ou d'un lot précédent) dont la première écriture non
+        # forcée a au moins ``forcage_min_s``, et celles dont l'index est dû. Délai nul : tout, comme avant.
+        maintenant = time.monotonic_ns()
+        a_forcer = [
+            (key, writer) for key, writer in self._en_attente.items()
+            if writer._fsync_en_attente
+            and (writer._index_du or maintenant - writer._en_attente_depuis_ns >= self._forcage_min_ns)
+        ]
         try:
-            _en_parallele([writer._sync_en_attente for _key, writer in lot if writer._fsync_en_attente])
+            _en_parallele([writer._sync_en_attente for _key, writer in a_forcer])
         except BaseException:
             # Comme un echec d'ecriture durable avant : la frontiere des octets est incertaine pour le carnet natif.
-            for key, writer in lot:
+            for key, writer in a_forcer:
                 if writer._fsync_en_attente and key[1] == "l2Book" and key[0] in _NATIVE_L2_SOURCES:
                     self._l2_gap_pending.add(key)
                     self._l2_snapshot_seen.discard(key)
             raise
+        finally:
+            for key in [key for key, writer in self._en_attente.items() if not writer._fsync_en_attente]:
+                del self._en_attente[key]
         # Les index dus, APRES le forcage de toutes les donnees, eux aussi en parallele (12/12/2026 13:20).
         _en_parallele([writer._ecrire_l_index_s_il_est_du for _key, writer in lot if writer._index_du])
 

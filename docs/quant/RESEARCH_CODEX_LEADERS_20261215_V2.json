@@ -1,0 +1,124 @@
+{
+  "statut": "INVALIDE_POUR_DECISION",
+  "identite": {
+    "code_head": "d2ecbe25f00872287012fac79b33827c90bd432a",
+    "source_sha256": {
+      "copy_vault_copiability.py": "0399b85574e33debe9fc5e1155e6db02d6f1a938e08d8ee2cc084d363362b359",
+      "etude_copiabilite.py": "6dd318fbd12735c722dfd57b67e71cc1fe5431f16b87373d4174584140f29a5a",
+      "codex_evaluer_leaders.py": "f1d864504af50b5bd85c95c90810ad440fd972c3ab8f8079fb3a89e57d1f2a8e",
+      "copy_vault_leader_model.py": "9a3ac663393cbfa045d78911cd403841f148d4609f6066e094d1228200ede093",
+      "copy_vault_persistence.py": "96937de61cca0c968235f74f560928666811097c22bf49e71c0244b73c0231b0"
+    },
+    "corpus_sha256": "e1a32db2aac9fac58e89a7401b69dfde1b75b488dcd4d8070a3aef36505ad190",
+    "corpus_tier": "LOCAL",
+    "corpus_shards": {
+      "vault_portfolio": 504
+    },
+    "config_sha256": "e963fec991a43edacf12f12b85b9861dbad71e01a937cfa1b6c7a86a07f50516",
+    "price_source": "vault_portfolio",
+    "experiment_id": "8dbcd5f81a07d94e50154966"
+  },
+  "exclus": 0,
+  "resultat": {
+    "hypothesis": "copy_vault_leader_selection_model",
+    "config": {
+      "period_days": 7,
+      "ridge_lambda": 10.0,
+      "min_train_dates": 20,
+      "min_history_periods": 4,
+      "n_configurations_totales": 28
+    },
+    "features": [
+      "rendement_1",
+      "rendement_4",
+      "rendement_12",
+      "volatilite_12",
+      "repli",
+      "anciennete",
+      "taille",
+      "flux_4"
+    ],
+    "vaults": 1389,
+    "periodes": 183,
+    "paper_read_only": true,
+    "real_execution": false,
+    "economically_proven": false,
+    "summary": {
+      "dates": 75,
+      "couverture_selection": {
+        "dates_notees": 75,
+        "dates_resultats_incomplets": 0,
+        "resultats_inconnus": 0
+      },
+      "dates_ic_indefini": 0,
+      "dates_note_degeneree": 0,
+      "vaults_median_par_date": 152.0,
+      "attrition_moyenne": 0.0,
+      "ic_moyen": 0.031227778277821833,
+      "ic_intervalle": [
+        -0.04246395445025717,
+        0.08515769604010458
+      ],
+      "ic_autocorrelation_1": 0.15484447093375592,
+      "part_dates_ic_positif": 0.56,
+      "exces_tete_bps_jour": 5.444727671476425,
+      "exces_tete_intervalle_bps_jour": [
+        -23.30759124445325,
+        24.76176398307883
+      ],
+      "ecart_tete_queue_bps_jour": 8.994109636756532,
+      "tete_bps_jour": -5.5515528288645575,
+      "univers_bps_jour": -10.996280500340987,
+      "p_placebo_exces_tete": 0.17940199335548174,
+      "niveau_intervalle": 0.9982142857142857,
+      "tete_nette_bps_jour": null
+    },
+    "confidence_after_multiplicity": 0.9982142857142857,
+    "coefficients_moyens": {
+      "rendement_1": -0.0011505948162978772,
+      "rendement_4": -0.0030552982890297404,
+      "rendement_12": 0.010302519026495465,
+      "volatilite_12": -0.040856280111819646,
+      "repli": 0.017474066864277285,
+      "anciennete": 0.03034387136365318,
+      "taille": 0.009210068740230174,
+      "flux_4": -0.02162010932086162
+    },
+    "stabilite_du_signe": {
+      "rendement_1": 0.5866666666666667,
+      "rendement_4": 0.49333333333333335,
+      "rendement_12": 0.6266666666666667,
+      "volatilite_12": 1.0,
+      "repli": 0.8133333333333334,
+      "anciennete": 1.0,
+      "taille": 0.8533333333333334,
+      "flux_4": 1.0
+    },
+    "coefficients_derniers": {
+      "t": 182,
+      "dates_apprises": 94,
+      "rendement_1": -0.005893101554148555,
+      "rendement_4": 0.03811501699363535,
+      "rendement_12": -0.04692809564139003,
+      "volatilite_12": -0.03285983975922332,
+      "repli": 0.04365977374179139,
+      "anciennete": 0.028430746622875376,
+      "taille": 0.005735481787850466,
+      "flux_4": -0.023220390372377286
+    },
+    "verdict": {
+      "hypothesis": "copy_vault_leader_selection_model",
+      "evidence_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+      "economically_proven": false,
+      "status": "MORE_DATA",
+      "reason": "intervalle à cheval sur zéro : l'échantillon ne tranche pas"
+    }
+  },
+  "limites": [
+    "Courbes historiques de vaults, biais de survivance possible.",
+    "La réplication et les coûts sont approximatifs. Aucun PnL PAPER démontré.",
+    "Bootstrap et permutations limités à 300 répétitions pour cette étude exploratoire."
+  ],
+  "revision": "Sélection évaluée uniquement sur les dates dont tous les résultats des vaults notés sont connus. V1 obsolète : sélection conditionnée par la disponibilité future.",
+  "motif_invalidation": "Le panneau utilisait la disponibilité future pour construire la valeur initiale. Voir V3."
+}

@@ -171,6 +171,9 @@ def taux_du_coffre(
     # doublon est compté, et un doublon de VALEUR différente l'est à part (deux sources qui se contredisent).
     par_heure: dict[str, dict[int, tuple[int, Decimal, bool]]] = {}
     doublons = doublons_contradictoires = externes_gardes = 0
+    # Une contradiction au niveau de la source retenue ne peut être résolue
+    # par l'ordre de lecture. Une source Alina remplace une source externe.
+    conflits_prioritaires: set[tuple[str, int]] = set()
     lus = gardes = intervalle_inattendu = taux_illisible = 0
     compteurs_flux: dict[str, Any] = {}
     for ligne in coffre_tranches.flux(
@@ -220,8 +223,11 @@ def taux_du_coffre(
             doublons += 1
             if deja[1] != taux:
                 doublons_contradictoires += 1
+                if deja[2] == externe:
+                    conflits_prioritaires.add((coin, heure))
             if not (deja[2] and not externe):
                 continue                                          # garde l'existant, sauf externe remplacé par Alina
+            conflits_prioritaires.discard((coin, heure))
         par_heure[coin][heure] = (instant_ms, taux, externe)
     shards_refuses = list(compteurs_flux.get("shards_refuses") or [])
     if shards_refuses:
@@ -237,6 +243,19 @@ def taux_du_coffre(
             "provenance": PROVENANCE_RECONSTITUEE,
             "quality_status_counts": quality_counts,
             "economic_proof_allowed": False,
+        }
+    if conflits_prioritaires:
+        return {}, {
+            "status": "TAUX_CONTRADICTOIRES_MEME_PRIORITE",
+            "conflits_prioritaires": len(conflits_prioritaires),
+            "exemples_conflits": [
+                {"coin": coin, "heure_utc_ms": heure * INTERVALLE_MS}
+                for coin, heure in sorted(conflits_prioritaires)[:20]
+            ],
+            "doublons_de_valeur_differente": doublons_contradictoires,
+            "lignes_lues": lus,
+            "economic_proof_allowed": False,
+            "provenance": PROVENANCE_RECONSTITUEE,
         }
     par_coin: dict[str, Sequence[tuple[int, Decimal]]] = {}
     for coin, heures in par_heure.items():

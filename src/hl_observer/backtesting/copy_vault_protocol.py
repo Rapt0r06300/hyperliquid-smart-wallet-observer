@@ -55,7 +55,9 @@ MAX_OPEN_POSITIONS = 6
 #: n'en depend pas. Cette constante ne sert plus qu'a situer un resultat, et tout code qui la
 #: comparerait a un resultat pour decider serait une regression.
 # PAPER_TARGET_NET_USD_PER_DAY : reexporte depuis hl_observer.contrat_paper
-PAPER_EXECUTION_STYLE = "maker"
+# Le replay canonique consomme les niveaux opposés du carnet aux deux jambes.
+# Une exécution passive demanderait une preuve de position en file et de fill.
+PAPER_EXECUTION_STYLE = "taker"
 PAPER_FEE_POLICY = "EXPLICIT_VENUE_SNAPSHOT_REQUIRED"
 PAPER_L2_FRESHNESS_MS = 90_000
 # The official Copy-Vault runtime follows the same x1 contract as replay.

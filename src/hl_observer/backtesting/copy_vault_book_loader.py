@@ -10,13 +10,14 @@ import json
 import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from hl_observer.backtesting.copy_vault_book_index import oublier_les_index
 from hl_observer.backtesting.copy_vault_book_provenance import source_evidence_fields
 from hl_observer.backtesting.copy_vault_carnet_validation import (
+    causal_l2_clock_valid,
+    decode_book_json_object,
     future_book_access_receipt,
     validate_complete_causal_l2,
 )
@@ -336,11 +337,11 @@ def load_observed_books(
             source_counts["causal_ws"] += 1
 
     if path.is_file():
-        with path.open("r", encoding="utf-8", errors="ignore") as handle:
+        with path.open("rb") as handle:
             for line_number, line in enumerate(handle, 1):
                 rows_read += 1
                 try:
-                    raw = json.loads(line, parse_float=Decimal)
+                    raw = decode_book_json_object(line, decimal=True)
                     coin = canonical_copy_vault_coin(raw.get("coin"))
                     if wanted is not None and coin not in wanted:
                         continue
@@ -368,10 +369,10 @@ def load_observed_books(
         checkpoint_counts: Counter[str] = Counter()
         checkpoint_metaorders: dict[str, set[str]] = {}
         clean_checkpoint_metaorders: dict[str, set[str]] = {}
-        with causal_path.open("r", encoding="utf-8", errors="ignore") as handle:
+        with causal_path.open("rb") as handle:
             for line in handle:
                 try:
-                    raw = json.loads(line, parse_float=Decimal)
+                    raw = decode_book_json_object(line, decimal=True)
                     coin = canonical_copy_vault_coin(raw.get("coin"))
                     if wanted is not None and coin not in wanted:
                         continue
@@ -410,7 +411,7 @@ def load_observed_books(
                         }
                         and raw.get("data_origin") == "REAL_OBSERVED"
                         and raw.get("causal_observation") is True
-                        and received >= exchange_ts > 0
+                        and causal_l2_clock_valid(received, exchange_ts, received)
                         and received - exchange_ts <= MAX_TARGET_LAG_MS
                         and coin
                         and raw_numeric_types_valid
@@ -487,11 +488,11 @@ def load_observed_books(
         }
         duplicate_rows += duplicate_checkpoint_rows
 
-        with causal_path.open("r", encoding="utf-8", errors="ignore") as handle:
+        with causal_path.open("rb") as handle:
             for line_number, line in enumerate(handle, 1):
                 rows_read += 1
                 try:
-                    raw = json.loads(line)
+                    raw = decode_book_json_object(line)
                     coin = canonical_copy_vault_coin(raw.get("coin"))
                     if wanted is not None and coin not in wanted:
                         continue
@@ -559,7 +560,7 @@ def load_observed_books(
                         and allowed_source
                         and raw.get("data_origin") == "REAL_OBSERVED"
                         and raw.get("causal_observation") is True
-                        and received >= exchange_ts > 0
+                        and causal_l2_clock_valid(received, exchange_ts, received)
                         and received - exchange_ts <= MAX_TARGET_LAG_MS
                     )
                     if not causal:
@@ -636,12 +637,12 @@ def load_observed_books(
     # de profondeur ni introduire de look-ahead.
     bbo_rows_read = 0
     if bbo_path.is_file():
-        with bbo_path.open("r", encoding="utf-8", errors="ignore") as handle:
+        with bbo_path.open("rb") as handle:
             for line_number, line in enumerate(handle, 1):
                 rows_read += 1
                 bbo_rows_read += 1
                 try:
-                    raw = json.loads(line)
+                    raw = decode_book_json_object(line)
                     coin = canonical_copy_vault_coin(raw.get("coin"))
                     if wanted is not None and coin not in wanted:
                         continue
@@ -663,7 +664,7 @@ def load_observed_books(
                     ask_px = float(raw["ask_px"])
                     ask_sz = float(raw["ask_sz"])
                     if not (
-                        received >= exchange_ts > 0
+                        causal_l2_clock_valid(received, exchange_ts, received)
                         and received - exchange_ts <= MAX_TARGET_LAG_MS
                         and all(math.isfinite(v) for v in (bid_px, bid_sz, ask_px, ask_sz))
                         and bid_px > 0

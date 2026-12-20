@@ -287,3 +287,14 @@ def test_le_vrai_depot_n_a_aucun_lecteur_pas_pret():
     # coffre doit passer par la porte commune, ou être justifiée « zstd-ok: » sur sa ligne.
     racine = Path(__file__).resolve().parents[1]
     assert [(t["fichier"], t["ligne"], t["motif"]) for t in Z.lecteurs_pas_prets(racine)] == []
+
+
+def test_un_lecteur_qui_renomme_gzip_a_l_import_est_signale(tmp_path: Path) -> None:
+    # 15/12/2026 : ``copy_vault_tier_local`` lisait le coffre par ``import gzip as _gzip`` puis ``_gzip.open`` ; le
+    # contrôle ne reconnaissait que le nom « gzip ». Les 18 342 fragments zstd du coffre y étaient tous rejetés.
+    _code(tmp_path, "src/hl_observer/alias.py", "COFFRE = 'runtime/coffre_certifie'\n"
+                                                 "def lire(p):\n    import gzip as _gzip\n\n"
+                                                 "    with _gzip.open(p, 'rt', encoding='utf-8') as f:\n        return list(f)\n"
+                                                 "ouvrir = _gzip.GzipFile\n")
+    assert [(t["ligne"], t["motif"]) for t in Z.lecteurs_pas_prets(tmp_path)] == [
+        (5, "gzip_lecture"), (7, "gzip_open_reference")]

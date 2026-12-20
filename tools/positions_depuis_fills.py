@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import presence_en_ligne as PEL
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -91,7 +92,8 @@ def photos(root: Path) -> list[dict[str, Any]]:
         if rel.startswith(PREFIXE_PHOTOS) and m.get("statut") == TD.VALIDE and x:
             jour = dt.datetime.fromtimestamp(int(x[2]) / 1000, dt.timezone.utc).date().isoformat()
             sortie.append({"jour": jour, "ts_ms": int(x[2]), "bloc": int(x[1]),
-                           "chemin": Path(root) / TD.DOSSIER / SOURCE_PHOTOS / rel})
+                           "chemin": Path(root) / TD.DOSSIER / SOURCE_PHOTOS / rel,
+                           "racine": Path(root), "sha256": m.get("sha256")})       # 16/12 (AJ) : ramenée avant lecture
     return sorted(sortie, key=lambda p: p["ts_ms"])
 
 
@@ -127,7 +129,12 @@ def photos_api(root: Path) -> list[dict[str, Any]]:
             continue
         rel_c = f"photos/{x[1]}/comptes_{x[2]}.parquet"
         f, fc = Path(root) / TD.DOSSIER / SOURCE_API / rel, Path(root) / TD.DOSSIER / SOURCE_API / rel_c
-        if (man.get(rel_c) or {}).get("statut") != TD.VALIDE or not (f.is_file() and fc.is_file()):
+        m_c = man.get(rel_c) or {}
+        # 16/12/2026 (AJ) : retirées du disque mais en ligne, elles ne sont plus sautées. La liste des comptes, lue tout
+        # de suite, est ramenée ; la photo, seulement au moment d'être lue (``etat_photo``).
+        if (m_c.get("statut") != TD.VALIDE
+                or not (f.is_file() or PEL.en_ligne(root, f, sha256=m.get("sha256")))
+                or not PEL.present_ou_ramene(root, fc, sha256=m_c.get("sha256"))):
             continue
         t = pq.read_table(fc, columns=["user", "time_ms"])
         instants = dict(zip(t.column("user").to_pylist(), t.column("time_ms").to_pylist(), strict=True))
@@ -136,7 +143,7 @@ def photos_api(root: Path) -> list[dict[str, Any]]:
         de, a = min(instants.values()), max(instants.values())
         sortie.append({"jour": _jour(de), "jour_fin": _jour(a), "ts_ms": de, "ts_max_ms": a, "bloc": None,
                        "chemin": f, "source": SOURCE_API, "fichier": rel, "sha256": m.get("sha256"),
-                       "instants": instants})
+                       "instants": instants, "racine": Path(root)})
     return sortie
 
 
@@ -311,12 +318,16 @@ def fichiers_de_fills(root: Path, t0: int, t1: int) -> tuple[list[Path], list[st
             caches[source] = TD.manifeste(root, source).get("fichiers") or {}
         m = caches[source].get(rel)
         f = Path(root) / TD.DOSSIER / source / rel
-        if m and m.get("statut") == TD.VALIDE and f.is_file():
+        if m and m.get("statut") == TD.VALIDE and (f.is_file() or PEL.en_ligne(root, f, sha256=m.get("sha256"))):
             chemins.append(f)
             sources.append(f"{source}:{rel}")
         else:
             manquants.append(d.isoformat())
         d += dt.timedelta(days=1)
+    if not manquants:
+        # 16/12/2026 (AJ) : un jour retiré du disque mais en ligne restait « en attente » pour toujours. Ramené ici,
+        # seulement quand la fenêtre est complète (un jour vraiment manquant : rien n'est ramené pour rien).
+        PEL.ramener_absents(root, chemins)
     return chemins, sources, manquants
 
 
@@ -325,6 +336,8 @@ def _decimal(x: float) -> Decimal:
 
 
 def etat_photo(photo: dict[str, Any], adresses: set[str]) -> dict[str, dict[str, Decimal]]:
+    if photo.get("racine") is not None:          # 16/12/2026 (AJ) : retirée du disque mais en ligne : ramenée
+        PEL.present_ou_ramene(photo["racine"], photo["chemin"], sha256=photo.get("sha256"))
     t = pq.read_table(photo["chemin"], columns=["user", "market", "size"])
     if not t.num_rows:
         return {}

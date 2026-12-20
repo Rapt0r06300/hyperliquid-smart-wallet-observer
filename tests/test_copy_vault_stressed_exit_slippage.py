@@ -39,6 +39,9 @@ def test_sortie_certifiable_marche_le_book_stresse_et_mesure_le_slippage():
         },
     ]
 
+    for book in books:
+        book.update(coin="BTC", causal_observation=True, received_at_ms=book["ts_ms"],
+                    connection_id="fixture-native", l2_gap_epoch=0)
     trade, reason = execute_metaorder(
         metaorder,
         books,

@@ -11,7 +11,18 @@ from typing import Any
 def _percentile(values: Sequence[float], percentile: float) -> float | None:
     if not values:
         return None
-    ordered = sorted(float(value) for value in values)
+    return _percentile_trie(_trier(values), percentile)
+
+
+def _trier(values: Iterable[float]) -> list[float]:
+    """19/12/2026 — la série triée une fois, pour en tirer plusieurs centiles (tests/test_feed_quality_tri_unique.py)."""
+    return sorted(float(value) for value in values)
+
+
+def _percentile_trie(ordered: Sequence[float], percentile: float) -> float | None:
+    """Centile d'une série DÉJÀ triée par ``_trier`` : même calcul, au chiffre près, que ``_percentile``."""
+    if not ordered:
+        return None
     if len(ordered) == 1:
         return ordered[0]
     position = (len(ordered) - 1) * percentile

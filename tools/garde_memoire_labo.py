@@ -167,6 +167,44 @@ def rendre_la_memoire(pid: int) -> bool:
         return False
 
 
+def _encore_en_vie(p) -> bool:
+    """Tâche L : un processus mis en pause existe-t-il encore ? ``is_running`` de psutil compare aussi l'instant de
+    création (un numéro réutilisé ne compte pas). Un zombie est mort. Accès refusé ou méthode absente : compté vivant
+    (prudent : la reprise attend comme avant)."""
+    try:
+        en_vie = getattr(p, "is_running", None)
+        if callable(en_vie) and not en_vie():
+            return False
+        statut = getattr(p, "status", None)
+        if callable(statut) and statut() == psutil.STATUS_ZOMBIE:
+            return False
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:
+        return True
+    return True
+
+
+def _poids_en_pause(en_pause: list, poids_avant: list[float]) -> tuple[list[int], list[float]]:
+    """Tâche L : rangs des processus en pause encore vivants, et poids de chacun en Go : le plus grand de son poids
+    AVANT la pause et de son poids actuel (un processus qui grossit relève le seuil ; une mémoire rendue pendant la
+    pause ne l'abaisse pas, il la reprendra en revenant)."""
+    rangs, poids = [], []
+    for i, (p, avant) in enumerate(zip(en_pause, poids_avant)):  # noqa: B905 (remplies et vidées ensemble)
+        if not _encore_en_vie(p):
+            continue
+        maintenant = 0.0
+        try:
+            maintenant = p.memory_info().rss / 1e9
+        except psutil.NoSuchProcess:
+            continue
+        except (psutil.Error, AttributeError):
+            pass
+        rangs.append(i)
+        poids.append(max(float(avant), maintenant))
+    return rangs, poids
+
+
 def veiller_en_adaptant(pid: int, *, seuil_pause_go: float, seuil_reprise_go: float, periode_s: float, journal: Path,
                         memoire=None, dormir=time.sleep, vivant=psutil.pid_exists, descendants=etapes_lourdes,
                         rendre=rendre_la_memoire, marqueur: Path | None = None, horloge=time.time,
@@ -181,6 +219,7 @@ def veiller_en_adaptant(pid: int, *, seuil_pause_go: float, seuil_reprise_go: fl
     plus_bas, pauses, dernier_rappel, suite = float("inf"), 0, None, 0
     reprise_a_go = float(seuil_reprise_go)
     en_pause: list = []
+    poids_avant: list[float] = []                 # tâche L : poids de chaque processus AVANT sa pause
 
     def noter(texte: str) -> None:
         if marqueur is not None:
@@ -197,12 +236,37 @@ def veiller_en_adaptant(pid: int, *, seuil_pause_go: float, seuil_reprise_go: fl
             except psutil.Error:
                 continue
         en_pause.clear()
+        poids_avant.clear()
         return repris
 
     try:
         while vivant(pid):
             libre = memoire()
             plus_bas = min(plus_bas, libre)
+            if en_pause:
+                # tâche L : seuil de reprise recalculé à CHAQUE tour avec les seuls processus en pause encore vivants
+                # (15/12/2026 : un processus mort pendant la pause laissait le seuil à 9,22 Go pour 7,6 Go libres).
+                rangs, poids = _poids_en_pause(en_pause, poids_avant)
+                if not rangs:
+                    disparus = [p.pid for p in en_pause]
+                    en_pause.clear()
+                    poids_avant.clear()
+                    ancien, reprise_a_go, suite = reprise_a_go, float(seuil_reprise_go), 0
+                    _ecrire(journal, {"raison": "PAUSE_FINIE_PROCESSUS_DISPARUS", "libre_go": round(libre, 2),
+                                      "disparus": disparus, "ancien_seuil_go": ancien, "a": horloge()})
+                    noter("[MEMOIRE] Les processus du labo mis en pause ont disparu : le garde ne les attend plus.\n")
+                else:
+                    en_pause[:] = [en_pause[i] for i in rangs]
+                    poids_avant[:] = poids
+                    nouveau = round(seuil_pause_go + sum(poids) + (seuil_reprise_go - seuil_pause_go), 2)
+                    if nouveau != reprise_a_go:
+                        _ecrire(journal, {"raison": "REPRISE_RECALCULEE", "libre_go": round(libre, 2),
+                                          "ancien_seuil_go": reprise_a_go, "seuil_go": nouveau,
+                                          "en_pause": [p.pid for p in en_pause], "poids_go": round(sum(poids), 2),
+                                          "a": horloge()})
+                        if nouveau > reprise_a_go:
+                            suite = 0                    # une lecture haute sous l'ancien seuil ne vaut plus
+                        reprise_a_go = nouveau
             if en_pause:
                 suite = suite + 1 if libre >= reprise_a_go else 0
                 if suite >= confirmations:
@@ -222,13 +286,16 @@ def veiller_en_adaptant(pid: int, *, seuil_pause_go: float, seuil_reprise_go: fl
                 if cibles:
                     poids_go = 0.0
                     for p in cibles:
+                        poids_p = 0.0
                         with contextlib.suppress(psutil.Error, AttributeError):
-                            poids_go += p.memory_info().rss / 1e9        # AVANT la pause : ce qu'il reprendra en revenant
+                            poids_p = p.memory_info().rss / 1e9          # AVANT la pause : ce qu'il reprendra en revenant
                         try:
                             p.suspend()
                         except psutil.Error:
                             continue
+                        poids_go += poids_p                              # tâche L : seuls les processus vraiment en pause
                         en_pause.append(p)
+                        poids_avant.append(poids_p)
                         rendre(p.pid)
                     # Un labo en pause a rendu sa memoire : elle PARAIT libre. La reprise attend donc que la memoire
                     # libre couvre aussi son poids, sinon il reviendrait la prendre et retomberait aussitot en pause.

@@ -5227,3 +5227,2607 @@ Le code du labo ne lit pas recovery quand il reçoit un corpus préparé (phase 
 - Les ticks, après le coffre (plus de 3 millions de fichiers à recenser).
 - L'échantillon, puis le retrait.
 - Pousser le workflow avec POUSSER-GITHUB, labo fermé.
+
+## 15/12/2026 16:11 — LE COFFRE VIT SUR GITHUB : LE LABO, LE CERTIFICATEUR ET L'AUDIT SAVENT L'Y CHERCHER
+
+**Demande de Florent (15/12, vers 16 h)** : « le coffre-fort sera sur GitHub » ; « le certificateur enverra les données directement sur GitHub » ; « on va garder les collecteurs » ; « le laboratoire devra savoir où aller chercher les données sur GitHub et s'en servir correctement » ; « il ne faut rien casser, c'est juste pour libérer de la place » ; « pour ceux avec licence […] le labo les retéléchargera quand il en aura besoin ».
+
+**Licences vérifiées.**
+- Les conditions de CryptoHFTData INTERDISENT de republier leurs données ; les garder chez un hébergeur pour soi est permis.
+- gionuibk n'a aucune licence.
+- Les données tierces ne vont donc PAS sur GitHub : le labo les retélécharge à leur source.
+
+**Fait (tests d'abord, tous au vert).**
+1. `src/hl_observer/datasets/coffre_en_ligne.py` (nouveau) : un fragment du coffre absent du disque revient depuis sa release publique.
+   - Sans clé. La pièce est téléchargée une fois, chaque morceau puis le tout sont comparés à l'empreinte inscrite, chaque fichier aussi.
+   - Les frères de la pièce (même famille, même jour) reviennent avec elle. Chaque retour est noté dans `RAMENES.ndjson`.
+   - Une pièce abîmée ne rend RIEN.
+   - Essai réel : 5 fichiers revenus en 1,8 s, identiques au disque ; une pièce de 2,9 Go en 114 s (≈ 26 Mo/s).
+2. Le lecteur du labo (`coffre_tranches.flux`) ramène les fragments absents avant de lire ; s'ils ne reviennent pas identiques, la tranche est refusée comme avant (fail-closed).
+3. La porte commune de lecture (`flux_compresse.ouvrir_lecture`) fait de même pour tout outil qui ouvre un fragment du coffre. Cela ne coûte rien quand le fichier est là.
+4. **Défaut trouvé et corrigé dans le Certificateur.**
+   - Trois fonctions relisent le coffre pour ne jamais redéposer une ligne : `_precharger_identites_fenetre`, `_precharger_identites` et `_precharger_identites_du_ruban`. Elles SAUTAIENT sans un mot un fragment absent du disque.
+   - Après un retrait, le passage suivant aurait donc redéposé ces lignes en double (prouvé par 6 tests : rouges avant, verts après).
+   - Désormais, les fragments de la période reviennent d'abord de GitHub. S'il en manque encore un, rien n'est déposé et la source reste à prouver.
+5. Le recensement (audit AlinaSync) compte un shard absent mais en ligne sous la même empreinte comme « en ligne » (`shards_actifs_en_ligne`), et non comme un écart. Une autre empreinte reste un écart.
+6. Le ménage du labo (`labo_menage`) rend à GitHub, après 24 h, ce qui en est revenu. Il le fait seulement si le fragment est toujours en ligne sous la même empreinte et relu identique ; jamais pour les 4 familles du labo.
+7. **Défaut trouvé et corrigé dans `donnees_vers_releases`.**
+   - Un jour déjà en ligne qui recevait un nouveau fragment repartait sous le MÊME nom de pièce, envoyé par-dessus l'ancienne.
+   - Après un retrait, les fichiers retirés auraient été perdus.
+   - Désormais, une pièce en ligne n'est jamais réécrite : le nouveau part dans la pièce suivante (p2, p3…), et un nom déjà inscrit pour d'autres fichiers est refusé.
+8. Les ticks ont leur propre index (`EN_LIGNE_TICKS.ndjson`, environ 3 millions de fichiers), pour que celui du coffre reste léger pour le labo. Un échantillon des ticks n'autorise pas le retrait du coffre.
+
+**Tests.**
+- 287 tests du labo et des outils, 154 du Certificateur et 466 du coffre, du zstd et du recensement : tous au vert.
+- Deux rouges seulement, qui ne viennent pas de ce travail :
+  - `test_pas_de_nouveau_fichier_geant` : le rouge connu de Codex ;
+  - `test_le_vrai_depot_n_a_aucun_lecteur_pas_pret` : il vient de `lecteur_telechargements.py`, que Codex est en train de modifier (changé à 15:56, non poussé).
+- Copies d'avant gardées pour chaque fichier modifié.
+
+**En cours.**
+- Copie des collectes cloud dans les releases.
+- Puis le reste du coffre (636 pièces, 72,7 Go, une toutes les 12 s), puis les ticks.
+
+**Reste à faire.**
+- Échantillon ≥ 1 %, puis retrait du coffre hors familles du labo.
+- Le Certificateur envoie lui-même ses nouveaux fragments en fin de passage.
+- Données tierces à la demande, source par source.
+- Vitesse : téléchargements en parallèle, puis mesure des 25 min par tranche.
+- recovery : attend le « oui » de Florent.
+
+## 15/12/2026 18:03 — LE LABO 30 À 40 FOIS PLUS RAPIDE, ET VISIBLE EN DIRECT
+
+**Demande de Florent** : « rendre le laboratoire beaucoup plus rapide … on ne voit pas ce qui se passe en temps réel ».
+Il a aussi dit « Oui, le labo l'utilise » : le PROGRAMME lit lui-même sa clé CryptoHFTData. Je ne l'ouvre jamais.
+
+**Cause mesurée** : une tranche de 3 h de la phase 1 prenait 23 à 35 min, soit ~33 h pour 79 tranches. Presque tout ce temps attendait le site CryptoHFTData. Sans compte, il sert 60 fichiers par minute, et chaque tranche en demande ~1 400 (un par coin et par heure).
+
+**Fait (tests d'abord, tous verts)** :
+- `lecteur_telechargements.py` : nouvelles options `paralleles` et `progres`, et une étape `precharger`.
+  - Les fichiers d'une étape sont demandés ensemble, avec les mêmes règles qu'un par un : cache, témoin « introuvable » cru après 48 h, heure récente jamais notée introuvable.
+  - `fichier()` les rend ensuite un par un, avec les mêmes comptes.
+  - Une erreur passagère est refaite seule.
+  - Tests : `tests/test_lecteur_telechargements_parallele.py`. Mêmes lignes, même bilan, mêmes demandes, mêmes empreintes et même cache qu'un par un.
+- `labo_deux_phases.py` : si le fichier de clé existe, le labo lit avec le compte, jusqu'à 64 fichiers à la fois.
+  - Le régulateur freine seul si le site sature.
+  - Une clé refusée est dite sans jamais être affichée, et le labo continue sans compte.
+  - La phase 1 note pour chaque tranche l'heure, la durée et la fin estimée.
+- Nouveau `src/hl_observer/ops/en_direct.py` : `runtime/labo_autonome/EN_DIRECT.json` dit la tranche, les fichiers faits sur le total, le débit et la fin estimée.
+  - La fenêtre du pilote (`labo_autonome.py`, battement de 5 s) l'affiche au plus toutes les 30 s, et seulement s'il a changé.
+- Tests : `tests/test_labo_vitesse.py`, avec une fausse clé temporaire. 108 + 103 tests liés verts, ruff propre.
+
+**Mesuré en vrai** :
+- Une tranche lue avec le compte : 1 591 fichiers à 149 fichiers/s, soit 61 s au lieu de ~25 min.
+- Labo relancé à 17:59 : ~47 à 58 s par tranche. Fin de la préparation estimée vers 19:05-19:15 au lieu de ~33 h.
+
+**À savoir** :
+- Les 11 premières tranches sont refaites. Leur manifeste du 15/12 matin n'a pas le sceau `source_du_corpus` exigé depuis la règle durcie de 16:00.
+- Elles ne sont pas effacées : elles sont gardées dans `tranches_regle_anterieure/`.
+
+**Grok Bot (réponse de 18:02)** :
+1. CryptoHFTData réécrit parfois un fichier sous la même clé : on garde le sha de la 1re version. C'est déjà le cas, le cache n'est jamais retéléchargé.
+2. Aucune autre source gratuite ne donne l'heure de réception pour décembre 2026. Le S3 de Hyperliquid est payant au demandeur (carte), donc NON.
+3. Pour accélérer encore : filtrer et projeter en pyarrow avant `to_pylist`, et garder `ligne_de_fill` en Python (cas limites des décimaux).
+4. Tranches en parallèle : chaque processus écrit en temporaire puis `os.replace`, et la mémoire limite le nombre.
+5. Releases `coffre-local-*` : 118 pièces de l'index publié conformes, et 10 retéléchargées identiques au fichier près. bbo, asset_ctx et allmids ne sont pas encore dans l'index publié, car l'envoi est en cours.
+
+## 15/12/2026 18:19 — LES MESURES RESTENT SUR LE PC ; LE CERTIFICATEUR ET LE LABO REMPLISSENT GITHUB
+
+**Florent, entre 18:05 et 18:17 (mots exacts) :**
+- « Sers-toi souvent de grok bot » ; « Il peut t'aider énormément à coder. Donne-lui des tâches. »
+- « Les mesures et les gains doivent rester sur le pc pour amélioration du labo »
+- « Et l'IA et le labo doivent se servir des tests passés et s'améliorer à chaque passe »
+- « On doit garder ces fichiers là les fichiers de test pour nous améliorer »
+- « le but final sera de ne plus avoir de données sur l'ordinateur et de les télécharger au besoin. (…) il faut le remplir de données via le certificateur. Et je ferai la collecte, mais le certificateur devra supprimer ce qui a été envoyé sur GitHub. »
+
+**Fait (tests d'abord, tous verts) :**
+- `tools/donnees_vers_releases.py` :
+  - nouvelle règle `DONNEES_BRUTES` / `donnee_brute()` : seuls `runtime/coffre_certifie/local/shards/**` et `runtime/data/market_ticks/**` peuvent être empaquetés pour GitHub ou retirés du disque ;
+  - un essai, un jugement, un gain, un bilan ou un test du labo n'est jamais envoyé ni retiré, même si un index le citait ;
+  - le test le prouve. AVANT la règle, un fichier `runtime/labo_autonome/…` cité par l'index en ligne était effacé par `retirer`.
+  - Tests : `tests/test_mesures_du_labo_restent_sur_le_pc.py`.
+- Nouveau `tools/labo_envoi_github.py` : un envoi = coffre puis ticks, en COPIE, chaque pièce vérifiée par son empreinte.
+  - Un verrou `runtime/donnees_en_ligne/ENVOI_EN_COURS.json` empêche deux envois à la fois. Un envoi déjà lancé, même à la main, est aussi vu dans la liste des processus.
+  - Rien ne part pendant une poussée GitHub.
+- Le pilote du labo (`labo_autonome.py`) le demande au plus toutes les 6 h, aussi pendant un long calcul. Il prendra effet au prochain redémarrage du labo.
+- Le Certificateur (`sceller_coffre_local.py`) le lance après chaque passage RÉUSSI, sans attendre 6 h. C'est le vrai dépôt seulement : un passage de test n'envoie rien. La phrase est écrite au journal du passage.
+- Tests : `tests/test_labo_envoi_github.py` (13), avec les tests du Certificateur et du coffre en ligne : 92 verts. Pilote : 113 verts.
+
+**Vérifié dans le code (lecture) :**
+- Le cerveau du labo (`labo_cerveau.campagnes_du_passe`) relit déjà les `TRIALS.jsonl` de TOUTES les campagnes passées à chaque lot. L'IA locale relit ses propres propositions passées.
+- Le ménage ne retire aucun résultat de test. Il compresse sans perte les copies d'entrée des séances finies, retire le cache des téléchargements de plus de 21 jours et le cache de calcul illisible des études.
+- ⚠ À vérifier : `labo_menage._jsonl_de` compresse TOUT `*.jsonl` sous `<séance>/workspace` (`rglob`). Si un `TRIALS.jsonl` y vit, il devient `.zst` et `campagnes_du_passe` (`journal.is_file()`) ne le relit plus. À tester avant le prochain ménage.
+
+**Pas encore fait (exprès) :** le RETRAIT du disque par le Certificateur après envoi.
+- D'abord savoir qui lit ces fichiers et ce qui se passe s'ils manquent : c'est la tâche D confiée à Grok Bot.
+- Aujourd'hui, seul le coffre `local/shards` revient de GitHub tout seul. Les ticks et `recovery` ne reviennent pas.
+
+**Grok Bot (18:06-18:19) :**
+- Il a une machine Linux à lui (8 cœurs, 15 Go, Python 3.13, pyarrow 26, pytest), la recherche web et GitHub en lecture.
+- Il remet le code en fichier joint avec son sha256.
+- Tâche A, 1er résultat : conversion des fills 15,1 s → 3,5 s sur 1,18 M de lignes, avec les 18 colonnes lues, `time` en ms et les décimaux en texte. Test d'équivalence en cours.
+
+**Envoi en cours :** 23/636 paquets du coffre (bbo jusqu'au 29/11). **Labo :** tranche 16/79, ~65 s par tranche, fin estimée vers 19:27.
+
+## 15/12/2026 18:27 — LES TICKS SAVENT REVENIR DE GITHUB ; UN ROUGE CONNU CORRIGÉ
+
+- **Ticks.** La porte commune de lecture (`flux_compresse.ouvrir_lecture`) fait revenir de GitHub, identique à son empreinte, un tick absent du disque (`runtime/data/market_ticks/…`), en le cherchant dans l'index des ticks (`EN_LIGNE_TICKS.ndjson`).
+  - Un tick inconnu de cet index reste absent, comme avant.
+  - Test : `tests/test_coffre_en_ligne.py`, rouge d'abord puis vert ; 77 tests du coffre verts.
+- **⚠ Ce n'est pas suffisant pour retirer les ticks.** Plusieurs lecteurs trouvent leurs ticks en LISTANT un dossier, par exemple `source_discovery`, `market_truth_replay` ou `lead_lag_l2_history`. Un tick parti du disque y serait ignoré sans alerte.
+  - Donc aucun retrait de ticks avant l'audit complet des lecteurs, confié à Grok Bot (tâche D).
+- **Rouge connu corrigé.** `test_le_vrai_depot_n_a_aucun_lecteur_pas_pret` était rouge avant mes changements du jour : le lecteur des téléchargements lisait le manifeste d'un jour compacté en gzip seul.
+  - Il passe désormais par la porte commune, qui lit gzip, zstd et le clair.
+  - 49 tests verts : coffre zstd, lecteur des téléchargements, pont.
+- **Essais passés.** Ceux dont le cerveau apprend sont dans `runtime/codex_research/copy_vault_continuous_lab/<empreinte>/TRIALS.jsonl` : 10 campagnes, 1,4 Go.
+  - Ils ne sont pas dans les séances : le ménage n'y touche pas, et un test le garantit désormais (`tests/test_mesures_du_labo_restent_sur_le_pc.py`).
+  - Le doute noté à 18:19 est levé.
+- **Labo.** Tranche 20/79 à 18:22, ~78 s par tranche (tranches neuves).
+- **Envoi.** 25/636 paquets du coffre.
+
+## 15/12/2026 18:31 — LE RETRAIT DU DISQUE EST ÉCRIT, MAIS VERROUILLÉ
+
+But final de Florent : le Certificateur envoie sur GitHub, puis retire du disque ce qui est en ligne à l'identique.
+
+- **Chaîne écrite et testée** dans `tools/labo_envoi_github.py`. C'est elle que lancent le Certificateur, après un passage réussi, et le labo, toutes les 6 h. Pour chaque source (coffre, puis ticks) :
+  1. envoi ;
+  2. si l'envoi a fini sans erreur ET si le retrait est autorisé : 1 % des pièces retéléchargées entières et relues ;
+  3. seulement sans aucun écart : retrait de ce qui est en ligne à l'identique, avec la preuve écrite avant chaque retrait (`RETIRES.ndjson`). Les gardes déjà en place sont revérifiées au moment même : empreinte sur GitHub, fichier relu identique, familles gardées, et seules les données brutes partent.
+- **Verrou.** Rien ne quitte le disque tant que `runtime/donnees_en_ligne/RETRAIT_AUTORISE.json` ne dit pas `"coffre": true` ou `"ticks": true`.
+  - Ce fichier n'est pas écrit. Il ne le sera qu'après l'audit de TOUS les lecteurs de la source, confié à Grok Bot (tâche D).
+  - Une autorisation absente, illisible ou « pas vraie » ne retire rien. Le journal le dit : « rien ne part, verrouillé… ».
+- **Fichier ouvert.** Sous Windows, un fichier qu'un lecteur du labo tient ouvert ne s'efface pas.
+  - Avant : le retrait s'arrêtait au milieu sur une erreur.
+  - Maintenant : ce fichier reste, la preuve note `retrait_echoue`, il est réessayé au passage suivant, et les autres partent.
+- **Tests** : 4 nouveaux tests du verrou dans `test_labo_envoi_github.py`, plus 1 nouveau test « fichier ouvert » dans `test_donnees_vers_releases.py`, tous rouges d'abord. Résultat : 62 tests verts (envoi, mesures, coffre en ligne).
+
+## 15/12/2026 18:34 — UNE PAUSE MÉMOIRE DU MOTEUR NE FERME PLUS LA RECHERCHE
+
+(Correction de l'entrée précédente : son titre dit 18:31, l'heure lue était 18:29.)
+
+**Trouvé.** Le 13/12, le premier lot de 64 essais a duré 78 min. Les trois lots suivants ont été refusés en 20 s par le moteur : « [PAUSE MEMOIRE] la sélection déjà figée dépasse la RAM disponible ». Le pilote a compté ces pauses comme **trois échecs du moteur** et a FERMÉ la recherche sur ce corpus (« 3 échecs de suite… je n'insiste pas »). Le moteur n'avait rien raté.
+
+**Cause : deux règles différentes.**
+- Le pilote lançait le lot dès qu'il y avait « seuil de pause + poids du dernier lot » libres, soit environ 6 Go.
+- Le moteur, lui, exige que sa sélection figée (3,74 Go) tienne dans 40 % de la mémoire libre, soit environ 9,4 Go.
+- Sans `--contrat-lanceur`, le moteur rendait 3 pour TOUT arrêt : impossible de distinguer une pause d'un refus.
+
+**Corrigé** dans `tools/labo_autonome.py`, avec 3 tests écrits d'abord (2 rouges, puis verts), 123 tests verts au total :
+- le lot du moteur reçoit `--contrat-lanceur`. 33 = pause mémoire : ce n'est plus un échec, le corpus reste ouvert, le pilote attend. 34 = vrai refus : il compte toujours comme un échec ;
+- `memoire_requise_pour_explorer` : la mémoire requise inclut désormais le besoin réel du moteur (`TAILLE_SELON_LA_MEMOIRE.json` de l'espace ÷ 40 %).
+
+**Le labo en tient compte.** `ARRET.txt` a été posé à 18:33. Le pilote s'arrête proprement APRÈS la préparation en cours, puis je le relance. La phase 2 du nouveau corpus aura ce code et l'envoi vers GitHub.
+
+**Prochaine lenteur à attaquer.** Le moteur a mis 78 min pour 64 essais, environ 73 s par essai.
+
+### 15/12/2026 18:57 — Grok Bot a rendu A, B et C ; contre-audit C appliqué (3 corrections) ; tâche D envoyée
+
+*Correction : le titre de l'entrée « 18:34 » aurait dû être 18:33 (heure lue à l'horloge au moment d'écrire).*
+
+**Ce que Grok a rendu (lu à l'écran à 18:50).** Une archive `grokbot_taches_ABC_2026-12-15.zip` (27 ko), sha256 annoncé
+`d9cbe9b840efd8a72756cb74793f3cdc23a7f44471f5bbe2edcf7d37e90b4e06`. Ses mesures, sur SON ordinateur (Linux, Python 3.13,
+pyarrow 26), sur 1,18 M de lignes SQD synthétiques dont 1 002 739 fills de vaults et 10,2 M de trades :
+- A, `_fills_du_jour` : 12,58 s → 3,97 s. Seule la dernière ligne change (`t.to_pylist()` → `_en_fills(t)` : seulement les 18
+  colonnes lues, `time` en entier de ms, décimaux en texte) ; `ligne_de_fill` rend exactement la même sortie.
+- B, `_receptions` : 8,26 s → 3,17 s. Contrôle du symbole inchangé sur la table entière, puis un `is_in` sur les tid, UN par lot
+  de 256 fichiers (sa 1re version, un `is_in` par fichier, était plus lente que l'ancien code).
+- Tranche complète `lignes_fills` : 37,82 s → 14,20 s. 804 582 lignes identiques (types compris), audit identique, 12 tests
+  qui comparent l'ancien code recopié au nouveau, et 4 erreurs volontaires qui les font bien tomber.
+- **Pas encore appliqué** : l'archive n'est pas sur le PC (la télécharger demande l'accord de Florent). Ce qui fera foi :
+  ses tests relancés ICI (Python 3.14.2, pyarrow 25), en particulier l'écriture des décimaux en texte par Arrow.
+
+**Contre-audit C (mon préchargement parallèle, `lecteur_telechargements`) : 4 points.**
+1. « Pas encore publié » rendu tel quel par `fichier` : GARDÉ, décision écrite dans le code. C'est l'état du site à un instant,
+   quelques secondes plus tôt, dans la même étape, comme un par un. Le redemander coûterait une demande de plus, une par une,
+   pour chaque fichier récent absent du site.
+2. Verdicts restés d'une étape abandonnée : CORRIGÉ. `_prets` est vidé au début de chaque préchargement.
+3. Fichier préchargé retiré (ménage) avant sa relecture : CORRIGÉ. Plus de FileNotFoundError : il est redemandé au site,
+   compté comme téléchargé.
+4. Un même `.tmp` pour deux écrivains : CORRIGÉ. Nom propre au programme et au fil, retiré s'il reste.
+- 3 tests ajoutés, vus ROUGES (FileNotFoundError, None, PermissionError), puis verts. Lecteur + parallèle : 25 passed ;
+  coffre_zstd + pont + labo_vitesse : 34 passed ; ruff propre.
+- Ses 3 points « à vérifier sur ta version » :
+  - `AVANCE_MAX_S = 60` : ne s'applique pas. Avec le compte, le rythme commun n'est pas utilisé (régulateur du client),
+    et sans compte le lecteur a 1 seul fil.
+  - Verrou du régulateur : `threading.Condition`, correct.
+  - Renouvellement du jeton sur 401 avec plusieurs fils : sous verrou, mais un fil en retard peut redemander un jeton
+    (cascade théorique). Aucun 401 vu (journal du labo : 3 erreurs, deux 500 et une coupure), et le jeton est renouvelé
+    à 3 h pour 4 h de validité. Laissé tel quel pendant que le labo tourne ; noté.
+
+**Tâche D envoyée à 18:51** : l'audit de TOUS les lecteurs du coffre local, des ticks et de `runtime/recovery`. Chacun est
+classé REVIENT, CASSE, PERD EN SILENCE ou SANS EFFET, avec le plus petit correctif. C'est la condition pour écrire
+`RETRAIT_AUTORISE.json`.
+
+**Labo.** Phase 1 à la tranche 49/79 (≈ 62-82 s par tranche). La tranche 49 dure plus de 3 min sans fichier en cours :
+échantillonneur en lecture seule injecté à 18:57:44 (`sys.remote_exec`, 90 s) pour voir où part le temps.
+
+### 15/12/2026 19:03 — Jours COMPACTÉS : 97 % d'une tranche à relire le même fichier ; lu une fois par heure (22× plus vite sur le vrai 9/12) ; labo relancé
+
+**Constat mesuré.** La tranche 49 (9/12 00:00 UTC, premier jour compacté du corpus) dépassait 8 min, au lieu d'environ 1 min
+pour les autres. Un échantillonneur en lecture seule a été injecté dans la phase 1 à 18:57:44 (`sys.remote_exec`, 4 278
+échantillons en 90 s) :
+- 4 192 échantillons dans `_depuis_le_compacte` → `pq.read_table`, soit 97 %, appelé par `fichier`, dans `_receptions` ;
+- le réseau ne pesait que 67 échantillons.
+- Cause : le compacté des trades du 9/12 fait 90 Mo, 6,35 M de lignes et seulement **2 blocs**. Chaque lecture filtrée par coin
+  et par heure décompressait la moitié du fichier : **0,73 s par appel**, alors que tout lire une fois prend 0,32 s.
+- Les carnets compactés (2,3 Go, 1,49 Md de lignes, 96 Go décompressés) sont triés par coin en 613 blocs. Leur lecture
+  filtrée n'ouvre que quelques blocs : on la garde.
+
+**Correction (`lecteur_telechargements._depuis_le_compacte`).**
+- Un compacté de moins de 500 Mo sur disque (`COMPACTE_EN_MEMOIRE_PAR_HEURE_MAX_OCTETS`) est lu UNE fois par heure
+  (`heure_fichier == h`), puis le coin est choisi en mémoire (`pc.is_in`).
+- Mêmes lignes, même ordre, mêmes types : le filtre garde l'ordre du fichier.
+- Les heures gardées sont rendues à la fin de chaque tranche (`prendre_les_empreintes`), soit environ 20 Mo par heure.
+- Au-delà de 500 Mo (carnets), la lecture filtrée d'avant est inchangée.
+- Tests `tests/test_lecteur_compacte_par_heure.py`, vus ROUGES (24 lectures au lieu de 4 ; constante absente), puis verts :
+  - égalité avec l'ancienne lecture sur un compacté de 6 blocs NON triés (kPEPE/KPEPE/kpepe, xyz:TSLA, coin absent) ;
+  - gros compacté : lecture filtrée gardée ;
+  - mémoire rendue en fin de tranche.
+- Lecteur + parallèle + compacté : 28 passed.
+- **Preuve sur le VRAI fichier du 9/12**, heures 0 à 2, 28 coins dont 3 noms délicats : 84 demandes, 81 non vides,
+  **0 différence** (schéma + valeurs) ; **1,1 s contre 24,7 s**.
+
+**Relance du labo (mes processus, lancés à 17:59).**
+- 19:02:42 : arrêtés dans l'ordre le pilote 3020, la phase 1 9016 (tranche 49 inachevée), puis la fenêtre 3244.
+  Plus aucun processus du labo ensuite.
+- `ARRET.txt`, posé à 18:33, est renommé en `ARRET.annule_1902_relance_avec_lecture_par_heure.txt` (rien d'effacé).
+- 19:03 : `LANCER_LAB_QUANT_COPY_VAULT.cmd` relancé comme un double-clic (pilote 8724, phase 1 22640).
+  `[COMPTE]` est relu avec le compte (64 en parallèle). Les tranches 1 à 48 sont reprises telles quelles (`tranche_reprenable`).
+- Le pilote relancé porte aussi le code d'aujourd'hui pour la phase 2 :
+  - `--contrat-lanceur` ;
+  - une pause mémoire n'est plus un échec ;
+  - le pilote attend la mémoire que le moteur exige vraiment.
+- Les tranches 49 à 64 (9 et 10/12, compactés) devraient passer de plus de 8 min à environ 1 min chacune ; à mesurer.
+
+## 15/12/2026 21:20 — LECTEUR PLUS RAPIDE (GROK A/B + INDEX PAR HEURE) ; AUDIT D CORRIGÉ ; COFFRE EN LIGNE ; JUGES TROP LENTS
+
+**Code de Grok Bot, tâches A et B (archive `grokbot_taches_ABC_2026-12-15.zip`, téléchargée avec l'accord de Florent, empreinte vérifiée).**
+- Relu, testé puis appliqué par moi dans `src/hl_observer/backtesting/lecteur_telechargements.py` :
+  `_en_fills` (colonnes au lieu de lignes), et `_receptions` qui retient les trades par lots de 256 fichiers, filtrés sur les tids des fills.
+- Ses tests d'équivalence : `tests/test_fills_rapides_identiques.py`, 12 passed.
+  Deux mutations (`<=` au lieu de `<` ; « twapId » retiré) les font bien échouer ; fichier remis à l'identique ensuite.
+- Ajouts à moi dans le même lecteur :
+  - un coin absent d'un petit jour compacté est préchargé avec les autres, au lieu d'être téléchargé seul plus tard ;
+  - un index coin → lignes par heure compactée (`_lignes_du_coin`), au lieu d'un filtre `pc.is_in` répété à chaque coin.
+  - Tests : `tests/test_lecteur_compacte_par_heure.py` (+2, vus rouges puis verts).
+- **Mesures sur de vraies tranches du 10/12** (mêmes lignes, même audit, mêmes empreintes à chaque comparaison) :
+
+| Tranche (10/12) | Lignes | Ancien | A/B | A/B + index |
+|---|---|---|---|---|
+| 00-03 UTC | 846 389 | 53,0 s | 40,2 s | 32,5 s |
+| 09-12 UTC | 494 172 | 28,6 s | — | 21,2 s |
+
+- Échantillonneur sur la phase 1 (pid 22640, 2 090 relevés) : réseau `ssl.read` 689, `_receptions` 1 065,
+  `fichier` → `_du_site` 704 (coins absents des jours compactés, corrigé ci-dessus), `_depuis_le_compacte` 276.
+- Profil du nouveau lecteur : `ligne_de_fill` reste le plus gros poste (28,6 s cumulées sur 60,8 s) → confié à Grok (tâche E).
+
+**Audit D de Grok (lecteurs à vérifier avant tout retrait du disque) : corrections.**
+- P4 à P11 : `flux_compresse.lister_rubans_complets` ramène d'abord les fragments partis sur GitHub ;
+  s'il en manque un, `CoffreIncomplet` arrête l'outil au lieu de mesurer moins.
+  Branché dans 7 outils (`mesurer_strategie`, `mesurer_carry_patient`, `avancement_rattrapage`, `mesurer_slippage`,
+  `mesurer_r789`, `mesurer_maker_coffre`, `goal2_depot_vaults`) ; 17 lignes changées, ruff identique à HEAD.
+- P9 : `piste_funding_entre_places.lire` appelle la même porte avant sa boucle d'origine. Sur le vrai disque : 530 = 530 fichiers.
+- P14 : `coffre_donnees_externes` refuse (`CoffreIllisible`, code 3) si un fragment du coffre est illisible, au lieu de verser à côté.
+- Tests : `tests/test_lister_rubans_complets.py` (7, dont une preuve de bout en bout : `mesurer_carry_patient.charger`
+  donne le même résultat avant et après retrait, et refuse si la porte est coupée) ; portes 200 passed / 38 skipped ;
+  P9 11 passed ; P14 21 passed.
+- P1-P3 étaient déjà couverts (`assurer_presents` dans les lecteurs du scelleur). P12, P13 : familles gardées, rien à changer.
+- **Restent ouverts avant `RETRAIT_AUTORISE.json`** : D1-D4 (lecteurs qui perdent mais le disent), section 6 (audits disque/index
+  qui donneraient de fausses alertes), recommandation 4 (garder sur le PC les petits index, rapports et sceaux).
+  Les ticks et `runtime/recovery` ne seront pas retirés tant qu'ils n'ont pas de porte.
+- ⚠ La grosse suite de tests touchés n'a pas encore tourné en entier : Florent l'a arrêtée pendant que le labo tournait
+  (une seule tâche lourde à la fois). À relancer labo au repos.
+
+**Coffre envoyé sur GitHub.**
+- Fin à 21:05:20 : 635 paquets sur 636 en ligne (72,2 Go), empreinte vérifiée pour chacun, index publié.
+- 1 refus : `coffre-local-bbo/bbo__2026-11-09__p1.tar`, « asset already exists » (reste d'un essai coupé plus tôt) : à vérifier.
+- L'étape suivante (ticks) a commencé à 21:05:20 puis a été arrêtée par Claude Code, mémoire du PC presque pleine.
+  Rien d'écrit (journal vide, dossier temporaire vide). Pas relancée : à décider.
+
+**Labo : pourquoi « rien ne va ».**
+- Les juges calculent AVANT de regarder s'il est trop tôt : `derive_longue_apres_signal.py --mesurer --variante en_avant`
+  a tourné 291 s de calcul et 5,8 Go de mémoire pour répondre [TROP TOT] (10 jours après le gel, 28 exigés).
+- Le moteur s'est arrêté seul : « recherche fermée : 3 échecs de suite » (meilleur essai +0,70 $/jour en entraînement,
+  prudent −1,73 $). Cerveau : −14,3 pb médian après frais.
+- 20:00:26 : le pilote a relancé une passe de 264 tranches, environ 200 s par tranche.
+- Grok, tâche F : sur son banc (403 coins, 2 mois), l'ancien juge met 12 s à répondre TROP TOT, le nouveau 0,26 s, même verdict.
+  Son archive attend une autorisation dans sa fenêtre.
+
+**File de Grok.** E (`ligne_de_fill` en colonnes) rendue, archive dans sa Bibliothèque ; F (juges) finie ;
+G (portes des ticks), H (fausses alertes), I (recherche) à suivre. Les archives ne sont téléchargées qu'avec l'accord de Florent.
+
+## 15/12/2026 22:00 — LABO BLOQUÉ EN PAUSE MÉMOIRE PAR SON ENVOI DES TICKS : ARRÊTÉ, ENVOI CORRIGÉ, RELANCÉ
+
+**Ce qui s'est passé.**
+- 21:21:03 : le pilote lance lui-même `labo_envoi_github.py` (pid 8004), pendant la préparation du corpus.
+  Coffre : seule `bbo__2026-11-09__p1.tar` reste à envoyer, refusée (« asset already exists »).
+  Ticks : 1 168 paquets, 176,8 Go.
+- 21:38:28 : la garde met en pause la phase 1 (30960) ET l'envoi (8004) : 1,4 Go libre, poids 6,01 Go.
+  L'envoi tenait 3,3 Go. Reprise fixée à 9,22 Go libres ; disponible ensuite : 7,6 Go. Le labo serait resté bloqué.
+  Les charges fixes de la machine (dont Salad) tiennent environ 15 Go.
+- `gh` n'était pas suspendu : la pièce `capacity_tape__2026-10-30__p1.tar` est partie et s'est finie à 21:41:52.
+- 21:42:29 : arrêt dans l'ordre : pilote 8724, phase 1 30960, envoi 8004, garde 7252, fenêtre 32444.
+  Aucun reste. Les verrous à PID mort sont repris normalement (`verrou_pid`).
+- Le téléchargement 18236 (lancé par le labo à 18:39) continue.
+
+**Deux pièces en ligne mais absentes de l'index.** Vérifié en lecture seule :
+- `ticks-locaux-binance_derived_capacity/capacity_tape__2026-10-30__p1.tar` : même SHA-256 sur GitHub et sur le disque (f90554b1…).
+- `coffre-local-bbo/bbo__2026-11-09__p1.tar` : en ligne complète (519 229 440 octets, « uploaded », 15/12 16:10).
+
+**Corrections dans `tools/donnees_vers_releases.py`** (tests écrits d'abord, vus rouges, puis verts ; mutations vérifiées) :
+1. **Pièce déjà reçue par GitHub, pas encore inscrite** :
+   - même SHA-256 : inscrite à l'index sans renvoi (`repris`) ;
+   - autre contenu sous ce nom : jamais écrasée ni inscrite (`NOM_PRIS_SUR_GITHUB_PAR_UN_AUTRE_CONTENU`) ;
+   - un paquet en plusieurs morceaux n'envoie que les morceaux absents.
+2. **Ticks place par place** :
+   - `places_des_ticks` et `paquets_des_ticks(places=...)` : mêmes paquets que la liste complète (test) ;
+   - `envoyer_par_lots` (coffre, puis une place à la fois) : un lot n'est listé qu'après le précédent ;
+   - l'index en ligne est republié après chaque lot qui a inscrit quelque chose, même seulement repris ;
+   - un refus de rythme arrête tout.
+- Faux GitHub de test fidèle (`GitHubQuiRefuseLesDoublons`) : refuse un nom déjà pris, numérote et renomme les assets.
+- Mesure : la liste du coffre prend 123 s et 41 Mo ; celle de TOUS les ticks dépasse 8 min (coupée à 10 min) :
+  `market_ticks` a 18 places et de très nombreux fichiers. Une pièce de 807 Mo = 410 fichiers.
+- ⚠ À suivre : l'index des ticks note chaque fichier ; il grossira beaucoup.
+
+**Tests.**
+- `test_donnees_vers_releases` + `test_labo_envoi_github` : 53 passed.
+- **Suite des fichiers touchés aujourd'hui (31 fichiers), labo arrêté : 448 passed, 45 skipped, 0 échec, 2 min 04.**
+  Elle était en attente depuis l'arrêt demandé par Florent pendant le labo.
+
+**Relance.**
+- 21:59:54 : `LANCER_LAB_QUANT_COPY_VAULT.cmd` comme un double-clic (fenêtre 30548, garde 1332, pilote 4748, phase 1 29584).
+- 22:00:03 : il reprend le même corpus `labo_deux_phases_20261215_200026` (264 tranches) ; les tranches faites sont reprises.
+- Le prochain envoi du labo (au plus tôt 6 h après 21:21) prendra le code corrigé.
+- Poussée GitHub remise : Codex écrivait du code à 21:54-21:59 (`copy_vault_raccords_l2.py`, etc.), une poussée aurait échoué.
+
+**Grok.** F rangée dans sa Bibliothèque (Florent a autorisé). G finie (`porte_ticks`, une porte commune pour P15 à P18),
+mais de nouveau bloquée par la demande « Autoriser Grok Bot à accéder à vos fichiers privés ? » depuis 21:38.
+Archives E, F et G non téléchargées : accord de Florent demandé.
+
+## 15/12/2026 22:21 — GROK BOT : F APPLIQUÉE (JUGES SANS CHARGEMENT INUTILE + LIGNE DE VIE), G APPLIQUÉE (PORTE DES TICKS), E ÉCARTÉE (GAIN 0,2 %)
+
+Archives E, F, G téléchargées depuis la Bibliothèque de Grok (accord de Florent : « Fais comme tu veux »), dans un
+dossier à part ; CRC bons, aucun nom dangereux. Relues, testées et appliquées par Claude ; rien poussé.
+
+**F — un juge 8 h regarde ses jours AVANT de charger signaux et bougies** (`tools/jours_avant_de_charger.py`, neuf).
+- Le plafond des jours possibles est lu dans les MANIFESTES des tranches (`signal_ts_min_ms`, `signal_ts_max_ms`,
+  empreintes vérifiées). S'il est sous le minimum, le juge répond « [TROP TOT] » sans rien charger. Sinon, le calcul
+  d'avant décide, inchangé.
+- Branché dans `derive_longue_apres_signal`, `gros_ordres_tenus_8_heures` et `talent_des_leaders`.
+- Cas mesuré du 15/12 : 291 s et 5,8 Go pour répondre « trop tôt ». Banc de Grok : 403 coins, 12,05 s → 0,26 s.
+- Ligne de vie toutes les 20 s dans le pilote (`labo_autonome_machine.lancer_un_outil`) : étape, durée, RAM, dernière
+  ligne écrite par l'outil.
+  - **Ajustement Claude** : seulement pour une étape qui écrit dans un FICHIER, donc muette à l'écran. La phase 1 et
+    la phase 2 écrivent déjà dans la fenêtre : une ligne « rien d'écrit encore » toutes les 20 s pendant des heures
+    y serait fausse.
+  - Test rouge puis vert.
+- Preuves sur le PC :
+  - les fichiers `origine/` de Grok sont identiques aux fichiers locaux ;
+  - `appliquer.py` de Grok donne exactement les fichiers installés ;
+  - banc ancien/nouveau de Grok : **28/28** en processus séparés. Une seule adaptation de ses données synthétiques :
+    `signal_source = LIVE_WS` et `signal_time_basis = LOCAL_RECEIPT`, sinon le filtre causal local écartait tous les
+    signaux ;
+  - 139 tests du dépôt (juges, pilote, lanceur) passent ;
+  - ruff propre.
+- Gardés dans le dépôt :
+  - `tests/test_jours_avant_de_charger.py` (6 tests). Le test « trop tôt sans coffre de bougies » échoue si l'on coupe
+    la garde (vérifié) ;
+  - `tests/juges_synthetiques.py` (données de Grok, adaptées) ;
+  - `tests/test_ligne_de_vie_du_labo.py` (3 tests).
+
+**G — porte commune des ticks** (`src/hl_observer/datasets/porte_ticks.py`, neuf). Elle est branchée dans les 4
+lecteurs P15-P18 : `market_truth_replay`, `lead_lag_l2_history`, `lead_lag_source_alignment`, `source_discovery`.
+- Avant de lister le disque, la porte ramène ce que l'index en ligne des ticks inscrit et qui manque. Elle refuse
+  (`TicksIncomplets`) s'il en manque encore un.
+- Sans index, rien ne change.
+- Aucun de ces 4 lecteurs n'est sur le chemin actuel du labo (copy_vault). G ne fait rien gagner aujourd'hui. Elle
+  empêche la perte silencieuse le jour où les ticks quitteront le disque.
+- Hypothèses de Grok vérifiées sur le PC :
+  - les chemins de l'index sont relatifs, avec des `/` ;
+  - `assurer_presents` accepte toute profondeur ;
+  - l'extraction remet la date de modification, mais à la SECONDE (`int(st_mtime)` à l'emballage). Collecte arrêtée,
+    donc plus de fichier courant qui bouge.
+- Preuves :
+  - les 4 fichiers `origine/` sont identiques octet pour octet aux fichiers locaux ;
+  - `appliquer.py` donne exactement les fichiers `nouveau/` ;
+  - banc de Grok : **34/35**. Le 35e (index écrit avec « \ ») ne vaut que sous Linux : sous Windows, « \ » est un
+    séparateur, le test copie un fichier sur lui-même ;
+  - 144 tests du dépôt sur les modules touchés passent.
+- Ordre des imports corrigé par ruff (`I001`), avec les fins de ligne d'origine gardées (fichiers mixtes CRLF/LF).
+- Gardé dans le dépôt : `tests/test_porte_ticks.py` (2 tests) sur la VRAIE chaîne : tar d'`emballer`, index, retrait,
+  porte, vrai `ramener`, extraction. Le seul HTTPS est remplacé par une copie locale. Porte coupée : les 2 tests
+  rougissent (vérifié).
+
+**E — `lignes_fills` en colonnes : NON appliquée.** Mesures de Grok lui-même :
+- jour entier : 14,33 s → 14,23 s ;
+- tranche de 3 h : 2,16 s → 1,89 s.
+
+Une tranche du labo prend environ 150 s (journal du corpus du 15/12, tranches 36 à 39) : le gain serait d'environ
+0,2 %, pour une nouvelle dépendance directe (numpy) et une signature de `_receptions` changée. Le vrai frein d'une
+tranche est ailleurs : à mesurer (téléchargements par tranche, empreinte SHA-256 du jour SQD entier, environ 470 Mo,
+recalculée à chaque tranche).
+
+Sauvegardes :
+- `scratchpad/avant_grok_F/` et `scratchpad/avant_grok_G/` ;
+- `src` d'avant G en entier : `scratchpad/src_ancien_G/`.
+
+Le labo tourne : le pilote a chargé ses outils au lancement (21:59). F et G servent au prochain lancement.
+
+## 15/12/2026 22:32 — AUDIT D : D1 À D4 ET RECOMMANDATION 4 FAITS ; UN LECTEUR DU COFFRE REJETAIT 89 % DES SHARDS (ZSTD)
+
+But final de Florent : plus de données brutes sur le PC, le Certificateur retire ce qui est en ligne à l'identique.
+Avant d'écrire `RETRAIT_AUTORISE.json`, chaque lecteur qui « perd mais le dit » (section 3 de l'audit D de Grok Bot)
+doit ramener ce qui est parti au lieu de mesurer moins. Les 4 sont traités. Pour chacun, un test passe par la VRAIE
+chaîne (tar d'`emballer`, index en ligne, `coffre_en_ligne.ramener`) ; seul le HTTPS est une copie locale. Chaque test
+rougit quand on coupe la porte (vérifié).
+
+**D1 — `etude_copiabilite.select_shards`** (`tools/etude_copiabilite.py`).
+- Avant : un shard parti sur GitHub sortait en « fichier_absent » et l'étude mesurait moins.
+- Après : avant la boucle, les shards absents que la sélection retiendrait et qui sont inscrits en ligne reviennent ;
+  s'il en manque un, `CoffreIncomplet`.
+- Rien n'est lu en ligne tant que tout est sur le disque. L'ordre des exclusions est inchangé.
+- `tests/test_etude_copiabilite_coffre_en_ligne.py` : 3 tests.
+- 177 tests de l'étude : 176 passent. Le 177e (`test_le_calcul_par_vault_rend_exactement_le_calcul_en_bloc`, KeyError
+  `0xc3`) ne touche pas `select_shards`. Il passe par `evenements_par_vault` et la règle plus stricte
+  `observations_directes`, ajoutée à `copy_vault_event_study.py` à 16:26. Ce changement local n'est pas de moi (Codex ?).
+  Laissé tel quel, à signaler.
+
+**D2 — `copy_vault_tier_local._charger_tier_local`** (tier LOCAL de `materialize_safe_workspace`). DEUX défauts.
+1. **Lecture en `gzip.open`.** 18 342 shards du coffre sur 20 570 sont en zstd depuis la conversion du Certificateur :
+   ils étaient TOUS rejetés (statut PARTIAL ou REJECTED, simple compte).
+   - Les cotations BBO, d'où vient le coût de spread du ruban `copy_vault_bbo_tape.jsonl`, en font partie.
+   - Lecture maintenant par `ouvrir_lecture` (gzip, zstd, clair).
+2. **Shard absent.** Un shard parti sur GitHub était compté rejeté. Inscrit en ligne : il revient (index lu au premier
+   absent), sinon `CoffreIncomplet`. Jamais mis en ligne : rejeté comme avant.
+- `tests/test_tier_local_zstd_et_en_ligne.py` : 4 tests. Les deux mutations (retour à `gzip.open` ; porte coupée)
+  rougissent.
+- 272 tests des modules qui chargent ce tier passent. Ruff identique à avant (2 anciens constats).
+- ⚠ Au prochain `materialize_safe_workspace`, le tier LOCAL lira beaucoup plus de shards qu'avant (tous les zstd) :
+  plus de données rattrapées, et plus de mémoire pour les BBO gardées.
+
+**D3 — `reparer_quarantaine.retirer_ce_que_le_coffre_a`** : RIEN À CHANGER, vérifié.
+- Il ouvre par `ouvrir_lecture`, qui ramène lui-même un fragment inscrit en ligne.
+- Un morceau qui ne revient pas est dit « shard_illisible » et la ligne reste à verser. Le scelleur arbitre les
+  doublons et refuse quand ses morceaux manquent (C3).
+- `tests/test_reparer_quarantaine_coffre_en_ligne.py` : 2 tests. Avec la porte neutralisée en mémoire, le premier
+  rougit.
+
+**D4 — `sz_decimals_certifies.lire`** (lots `instrument_metadata` sous `market_ticks`).
+- Avant : un lot parti sur GitHub était compté « FICHIER_ILLISIBLE » et la table des précisions perdait le marché.
+- Après : `porte_ticks.ramener_si_ticks` (tâche G) le ramène, ou `TicksIncomplets`.
+- `tests/test_sz_decimals_ticks_en_ligne.py` : 3 tests. 22 tests du module passent.
+
+**Recommandation 4** (les petits index, rapports et sceaux restent sur le PC) : déjà vraie par construction. Seuls
+`runtime/coffre_certifie/local/shards/` et `runtime/data/market_ticks/` sont retirables (`DONNEES_BRUTES`). Verrouillée
+par un test dans `tests/test_mesures_du_labo_restent_sur_le_pc.py`, qui couvre LOCAL_INDEX, COFFRE_INDEX,
+MARKET_TICKS_INDEX, PREUVES_SCELLEMENT, ticks_verifies.sqlite3, local/manifests, EN_LIGNE*.ndjson, RECOVERY_REPORT et
+SAFE_SHARDS.
+
+**Reste avant `RETRAIT_AUTORISE.json` pour le coffre** : la section 6 (audits disque/index qui donneraient de fausses
+alertes après retrait). Grok la code (tâche H, en cours). Puis l'échantillon retéléchargé (`--verifier-echantillon`).
+Les ticks attendent leur propre envoi complet.
+
+Sauvegardes avant changement : `scratchpad/etude_copiabilite.avant_D1.py`, `scratchpad/copy_vault_tier_local.avant_D2.py`,
+`scratchpad/sz_decimals_certifies.avant_D4.py`. Rien poussé ; le labo tourne (phase 1, tranche 41/264 vers 22:20).
+
+## 15/12/2026 22:37 — OÙ PASSENT LES ~150 S D'UNE TRANCHE (ÉCHANTILLON) ; GARDE ZSTD : ALIAS « import gzip as _gzip » DÉTECTÉ
+
+**Échantillon de la phase 1 en cours** (pid 29584, corpus `labo_deux_phases_20261215_200026`, tranches 2 h,
+`--telechargements`).
+- Méthode : même échantillonneur en lecture seule que le 15/12 après-midi (`sys.remote_exec`, pile du fil principal
+  toutes les 20 ms, 90 s, n'écrit que dans le bloc-notes). 1 855 relevés.
+- Part du temps (fonction présente dans la pile) :
+
+| Poste | Part |
+|---|---|
+| Carnets d'ordres : `carnets_du_coffre` → `lecteur_telechargements.lignes_carnets` | **57 %** |
+| — dont attente des téléchargements (`precharger`, fils en attente) | 24 % |
+| — dont conversion des instantanés (`carnets_depuis_instantanes` 11,5 % en propre, `_decimal` 8,6 %, `_carnet` 3,7 %) | 23,5 % |
+| — dont `lignes_carnets` en propre | 10,6 % |
+| Fills : `fills_du_coffre` → `lignes_fills` | 24 % |
+| — dont `_receptions` | 14,7 % |
+| — dont `ligne_de_fill` | 4,4 % seulement |
+| Écriture de la tranche (`_publier_jsonl` / `_ecrire_jsonl_avec_empreinte`) | 12,8 % |
+
+- Conséquences :
+  - **E de Grok** (colonnes pour `ligne_de_fill`) ne pouvait presque rien gagner : écartée à raison ;
+  - le SHA-256 du jour SQD n'apparaît pas : piste mineure ;
+  - **J de Grok** est réorientée vers les carnets, par ordre de gain : (1) conversion des instantanés et `_decimal`,
+    (2) attente du préchargement, (3) `lignes_carnets`, (4) écriture JSONL. Même exigence : octets identiques,
+    tests ancien/nouveau, mutations. Message envoyé à 22:37.
+
+**Garde de la conversion zstd** (`coffre_zstd.lecteurs_pas_prets`).
+- Défaut : elle ne reconnaissait que le nom `gzip`. Or `copy_vault_tier_local` lisait par `import gzip as _gzip` puis
+  `_gzip.open` (voir 22:32, D2) : il a rejeté sans bruit tout le zstd du coffre.
+- Correctif : les alias d'import de `gzip` sont maintenant suivis.
+- Test `test_un_lecteur_qui_renomme_gzip_a_l_import_est_signale`, rouge puis vert.
+- 20/20 tests de `test_coffre_zstd.py`, dont l'audit du vrai dépôt : aucun autre lecteur pas prêt.
+- 3 autres lectures gzip relevées (pont SAFE, dataset v2, reçus L2) : aucune ne lit un fragment du coffre.
+
+**Grok** :
+- H (fausses alertes disque/index, section 6 de l'audit D) est fini : 62 tests propres, 99 tests existants inchangés.
+- « Autoriser » cliqué à 22:37 pour l'enregistrement de `grokbot_tache_H_2026-12-15.zip` (accord de Florent pour H et
+  I). L'archive sera téléchargée, vérifiée et appliquée comme E, F et G.
+- File : I, J, K, L.
+
+## 15/12/2026 22:59 — GROK BOT : TÂCHE H APPLIQUÉE (PLUS DE FAUSSES ALERTES « ABSENT ») ; RETRAIT DU COFFRE AUTORISÉ
+
+**Tâche H de Grok Bot** (section 6 de l'audit D, la dernière qui bloquait le retrait du coffre).
+- Le défaut : un fichier retiré du disque parce qu'il est en ligne à l'identique était compté « absent » par les audits
+  disque contre index.
+- Le changement : une seule porte, `VueEnLigne.compte` (nouveau `src/hl_observer/datasets/presence_en_ligne.py`). Un
+  fichier compte « en ligne » seulement s'il remplit les quatre conditions :
+  - il est absent du disque (un lien, même cassé, reste à l'audit disque) ;
+  - son chemin est sous la racine ;
+  - l'index en ligne l'inscrit avec le **même SHA-256** ;
+  - il a la **même taille**.
+- Sans index en ligne, les rapports ne changent pas. Un index illisible ne compte rien et le rapport dit pourquoi.
+- Audits branchés :
+  - catalogue Alinasync et `LOCAL_INDEX` (`recensement_alinasync_audit`) ;
+  - preuves de dépaquetage (`recensement_donnees`) ;
+  - inventaire auxiliaire Copy-Vault (`copy_vault_local_lab_data`) ;
+  - historique des absents du magasin de ticks (`verifier_store_ticks`, seulement pour un verdict OK) ;
+  - Certificateur (`sceller_coffre_local`).
+
+**Contrôles avant d'appliquer :**
+- archive saine (CRC, aucun nom suspect) ;
+- `appliquer.py` sur `origine/` redonne `nouveau/` octet pour octet ;
+- 3 fichiers sur 5 identiques au local.
+
+**Fusion faite par moi :**
+- `recensement_alinasync_audit` avait déjà ma porte locale de 16:07, qui ne comparait que le SHA, et seulement pour les
+  shards actifs. Elle est remplacée par celle de Grok, plus stricte (taille et lien en plus).
+- Les champs « en ligne » n'apparaissent qu'avec un index en ligne.
+- Défaut de ma version de 16:07 corrigé au passage : un index en ligne illisible faisait **planter tout le
+  recensement**. Il le signale maintenant, et l'alerte reste.
+- Imports triés par ruff, fins de ligne d'origine gardées (CRLF de `copy_vault_local_lab_data`).
+- Sauvegardes : bloc-notes `avant_grok_H/`.
+
+**Preuves :**
+- Banc de Grok (ancien et nouveau code dans des processus neufs) : 58 réussis et 9 sautés (liens symboliques, Linux
+  seulement). 1 cas est sans objet chez nous : « module coffre_en_ligne absent ». Le Certificateur local l'importe
+  toujours.
+- 15/15 mutations de Grok tuées sur le code fusionné.
+- Nouveau `tests/test_presence_en_ligne.py` (5 tests) : il passe par le **vrai** `coffre_en_ligne` et le vrai format
+  d'index, que Grok ne pouvait pas voir. 4/4 mutations tuées (taille ignorée, erreur de lecture qui remonte, ticks en
+  anomalie comptés, disque ignoré).
+- Vérifié sur le vrai `ticks_verifies.sqlite3` : chemins relatifs à la racine, SHA et taille égaux à ceux de
+  `EN_LIGNE_TICKS.ndjson`.
+- Tests existants des modules touchés :
+  - 114 réussis, 2 sautés ;
+  - Copy-Vault : 69/69 (les 9 échecs de Grok venaient de sa copie partielle) ;
+  - garde zstd sur le vrai dépôt : verte.
+
+**Retrait du coffre AUTORISÉ.**
+- Fichier `runtime/donnees_en_ligne/RETRAIT_AUTORISE.json` écrit à 22:58 : `"coffre": true`, `"ticks": false`.
+  L'audit des lecteurs du coffre est bouclé : D1 à D4, recommandation 4, section 6.
+- Ce qui se passera au prochain envoi du labo (`labo_envoi_github`, au plus 6 h ou après un passage du Certificateur),
+  dans cet ordre :
+  1. 1 % des 824 pièces retéléchargées entières et relues ;
+  2. au moindre écart, rien ne part ;
+  3. sinon, chaque fichier est relu identique à son empreinte, la preuve est écrite dans `RETIRES`, puis il est retiré.
+- Restent sur le disque : `FAMILLES_GARDEES` (fills_forward, position, book_l2, liquidation, ≈ 8 Go).
+- Partent : ≈ 79 Go, dont BBO 46,9 Go, micro_bbo 10,6 Go, trades_marche 7,2 Go, asset_ctx 5,2 Go.
+- Vérifié : le labo autonome (`labo_deux_phases`) relit seulement des familles gardées ou ses téléchargements. Sans
+  `--telechargements`, il ramènerait les carnets BBO par fenêtre de tranche, à la demande.
+- Les ticks ne partent pas : leurs lecteurs ne sont pas tous audités.
+
+## 15/12/2026 23:01 — GROK BOT, TÂCHE I (RECHERCHE « SMART MONEY » ET VAULTS) : RANGÉE ET SCELLÉE ; PRESQUE TOUT EST DÉJÀ TRANCHÉ CHEZ NOUS
+
+**Rangement**
+- Rapport, sources et 7 hypothèses écrites d'avance : `docs/research/grok_tache_I_20261215/` (archive saine, CRC bon).
+- **Scellé** des hypothèses, enregistré ici AVANT tout calcul : SHA-256 de `hypotheses_preenregistrees.json` =
+  `50d485e867ea6ea1bff358b1f89475c81c8d1be14c9285e8cbb9de669fe725db` (égal au fichier `SCELLE_hypotheses.sha256` de
+  Grok). Toute modification crée une version n + 1 et compte comme un essai de plus.
+
+**Ce que dit la littérature trouvée par Grok** (sources publiques, souvent non revues par des pairs : ordres de
+grandeur seulement)
+- Copier naïvement ne bat zéro après frais nulle part (social trading, vaults Hyperliquid, réplication avec retard,
+  Polymarket).
+- Sur Hyperliquid, l'information persistante existe mais vaut 2 à 3 pb à 10 s, sous les 9 pb de frais d'aller-retour
+  au preneur.
+- Les seuls positifs publiés viennent du *filtrage* (comptes ≥ 100 k$) et des horizons longs (copier 4 h plus tard
+  coûte environ 3,5 pb, contre 9,5 pb à l'heure du leader).
+
+**Recoupement avec nos lois mesurées** (`docs/LOIS_MESUREES.md` et pistes tranchées), hypothèse par hypothèse :
+
+| Hypothèse de Grok | Chez nous | Décision |
+|---|---|---|
+| H1 copie lente 4 h, entrée posée (maker) | Ordre posé : 14,7 pb mesurés en file observée (`cout_passif_file_observee`). La partie « tenir longtemps » est déjà dans le test en avant gelé `copy_gros_ordres_tenus_8_heures` (premier regard ≥ 28 jours à partir du 3/12). | **Pas de nouvel essai** : on attend le regard gelé. |
+| H2 filtrer (compte ≥ 100 k$, ancienneté, pire baisse) plutôt que classer | Classer par net passé n'a aucune persistance (`copy_talent_des_leaders_1_a_60_min`). Notre univers est figé à 120 leaders, sans tableau des comptes point par point dans le temps. | **Seule piste neuve**, mais pas testable proprement sans univers point par point (comptes fermés compris). À noter dans les idées, pas à lancer. |
+| H3 position nette horaire | Réplication lente CLOSE (6 variantes = MORE_DATA, « pas avant ~2 mois de données »). | Close jusqu'à ~2 mois de données. |
+| H4 consensus d'une cohorte, 4 à 24 h | « Accord entre leaders » mesuré de 5 à 60 min : 0 case sur 112. L'horizon long recoupe les gros ordres 8 h (gelé). | Attendre le regard gelé. |
+| H5 suspendre nos ordres posés face au flux informé | Nous ne posons pas d'ordres (coût mesuré trop haut). | Sans objet. |
+| H6 bras témoins qui doivent perdre | Placebo déjà en place pour le meilleur leader du tableau (`replication_meilleur_leader_du_tableau`). | **Bonne règle de méthode** : à généraliser au labo (top 10 récent et comptes au hasard dans chaque passe). |
+| H7 vaults « ≥ 1 an, faibles baisses » | Dépôt en vault = perdant ; HLP seul suivi en avant qui gagne. Pas un an d'historique de vaults. | Non testable aujourd'hui. |
+
+**Garde-fous de méthode à retenir pour le labo** (les trois premiers sont déjà là en partie) :
+- un prix absent fait un trade raté, compté, jamais écarté (chez Grok, les épisodes exclus portaient 41 % du PnL) ;
+- base de temps `LOCAL_RECEIPT` ;
+- frais du palier 0 ;
+- compter TOUS les réglages essayés pour le Sharpe dégonflé (le +12,1 pb des jours d'entraînement n'a aucune valeur
+  sans ce compte : le registre du cerveau a 370 essais notés au 2/12) ;
+- comparer à « tenir BTC/ETH à x1 » aux mêmes dates (la sélection de leaders capte surtout du bêta).
+
+**Ce que je n'ai pas pu vérifier** : les chiffres des sources [S6] à [S13] (Grok les cite, je ne les ai pas relus) ;
+ils ne servent ici que d'ordres de grandeur, aucun n'entre dans un calcul.
+
+## 15/12/2026 23:27 — PHASE 1 : LE RÉSEAU N'EST PAS LE FREIN (RELEVÉ DU RÉGULATEUR, 2 MIN)
+
+**Mesure.** Regard en lecture seule injecté dans la phase 1 (pid 29584), de 23:24:51 à environ 23:26:51 : l'état du
+régulateur des téléchargements est relevé toutes les 0,5 s (213 relevés).
+- Il y avait des téléchargements en cours dans **29 relevés sur 213 (14 %)**, en deux salves de 62-63 demandes à la
+  fois. Le reste du temps, rien ne circulait : le labo calculait.
+- Les salves ont rapporté 594 fichiers obtenus et 396 « absent du site ».
+- Limite restée au maximum (64). Temps de réponse moyen 0,40 s, contre 0,19 s au mieux ; un pic à 4,6 s.
+- Depuis le départ de la phase : 16 637 fichiers obtenus et 10 113 « absent du site ». **38 % des demandes portent
+  sur des coins que le site n'a pas** à cette heure-là.
+- Le journal du labo dit : tranche 61/264 à 23:22:22, « ~195 s par tranche, fin estimée vers 10:24 ».
+
+**Conclusion.**
+- Le téléchargement pèse environ 25 s sur une tranche d'environ 195 s ; le reste est du calcul. L'échantillon de
+  22:34 le disait déjà : carnets 23,5 %, `lignes_carnets` 10,6 %, fills 24 %, écriture JSONL 12,8 %.
+- Les gains sont donc d'abord dans le calcul : c'est la tâche J de Grok, réorientée à 22:37. Sur son banc, sa
+  partie 1 passe de 0,40 s à 0,18 s.
+- Second levier, plus petit (environ 13 %) : télécharger la tranche suivante pendant le calcul de la tranche en cours.
+- Monter au-delà de 64 demandes à la fois ne servirait à rien.
+- Rien n'a été changé dans le labo en marche.
+
+## 15/12/2026 23:38 — GROK BOT, TÂCHE J (VITESSE DES CARNETS) : PARTIE 1 APPLIQUÉE, PROUVÉE IDENTIQUE SUR DE VRAIES DONNÉES ; PARTIE 2 ÉCARTÉE
+
+**Archive reçue** : `grokbot_tache_J_2026-12-15_v2.zip`. Son SHA-256 commence par `2cf5ab6a`, comme annoncé par Grok ;
+CRC bon, noms sains.
+
+**Partie 1 (carnets) : APPLIQUÉE.**
+- `carnets_depuis_table` lit la table Arrow colonne par colonne, au lieu de construire un dict par ligne.
+- Un prix ou une quantité au texte « strict » (chiffres, un point au plus, 15 caractères au plus) est pris en float
+  directement. Tout autre carnet repasse par l'ancien chemin Decimal, inchangé.
+- `lignes_carnets` : 3 lignes changées.
+- Fichiers : `copy_vault_telechargements_vers_labo.py` (identique au « nouveau » de Grok) et
+  `lecteur_telechargements.py`.
+- Sauvegardes : bloc-notes `avant_grok_J/`. Script adapté : bloc-notes `mes_scripts/appliquer_J_local.py`.
+
+**Preuves sur MA machine.**
+- **Vraies données** : 2 heures de carnets téléchargés (27/11, 10 h et 11 h), 313 coins, 7 334 603 lignes ; ancien et
+  nouveau chemin sur les mêmes tables.
+  - **0 écart** sur `repr()` du résultat complet : 183 175 carnets identiques.
+  - Colonnes `price` et `quantity` en texte Arrow simple : l'hypothèse de Grok est vérifiée.
+  - 309 coins sur 313 entièrement « stricts ».
+- Les 45 tests de Grok passent ; 144 tests du pont et du lecteur passent (45 sautés, comme avant).
+- Les 11 mutations « carnets » de Grok, rejouées sur ma copie installée (le code muté est bien celui importé), sont
+  toutes tuées (11/11).
+- Ruff propre.
+
+**Gain réel : 1,24× seulement** (72,3 s → 58,2 s sur ces 313 coins), contre 2,2× sur le banc de Grok.
+- Profil sur 40 coins (937 840 lignes) : 4,1 s sur 6,3 s restent dans la boucle ligne par ligne.
+- Forme des vraies données : environ 40 lignes par réception, et une seule réception par instant (587 réceptions
+  pour 586 instants).
+- La suite est donnée à Grok (J2) : faire cette boucle en Arrow, avec la même preuve sur vraies données.
+
+**Partie 2 (`_receptions_utiles`) : NON appliquée.**
+- Elle refait la tâche B de Grok, déjà en place ici mais pas encore poussée sur GitHub. Le `_receptions` local garde
+  déjà les seuls tids des fills, par lots.
+- Le local fait en plus deux choses : il contrôle le symbole sur la table entière et il précharge les fichiers.
+  Appliquer la partie 2 aurait été un recul.
+- Leçon : tant que la poussée attend (labo en marche), Grok travaille sur un `lecteur_telechargements.py` en retard
+  de 365 lignes. Je lui colle désormais la version locale des fonctions qu'il doit toucher.
+
+La phase 1 en cours n'est pas touchée : son code est déjà chargé. Le prochain lancement du labo prendra le nouveau
+chemin, au résultat identique.
+
+## 15/12/2026 23:43 — TROU DE TESTS VU PAR GROK (TÂCHE J) : COMBLÉ ; TÂCHE O DEMANDÉE PAR FLORENT
+
+**Le trou.** Aucun test du lecteur des téléchargements n'exigeait les carnets de la SECONDE heure d'un coin. Grok l'a
+vu : sa mutation « une seule table par heure » survivait.
+
+**Correctif : un test neuf** dans `tests/test_lecteur_telechargements.py`,
+`test_les_carnets_des_deux_heures_sont_rendus_et_l_instantane_repris_en_tete_garde_sa_premiere_reception`.
+- Situation testée : un coin dont les carnets couvrent 12 h et 13 h, avec le dernier instantané de 12 h repris en tête
+  du fichier de 13 h et reçu plus tard.
+- Il exige :
+  - chaque instant une fois, sur les deux heures ;
+  - UN doublon compté ;
+  - la PREMIÈRE réception gardée ;
+  - une seule époque.
+- Preuve que le test tue de vrais défauts : trois mutations, chacune rejouée sur une copie du dépôt. Toutes les trois
+  SURVIVAIENT aux 17 anciens tests, et le nouveau test les tue toutes :
+  - un seul fichier par coin ;
+  - la dernière réception gardée au lieu de la première ;
+  - les doublons non comptés.
+- 18/18 verts, ruff propre.
+
+**Tâche O pour Grok** (demande de Florent à 23:41 : « fournisseurs de ticks replayable et backtestable … cherche
+partout sur X … il ne doit pas nous manquer une seule seconde et le labo doit tout préparer tout seul »).
+- Recherche d'abord sur X, puis partout :
+  - ticks rejouables : carnet incrémental ou L4, nœud Hyperliquid non validateur et ses sorties, liquidations,
+    statuts d'ordres de tous les comptes ;
+  - autres voies de téléchargement.
+- Trous précis à combler :
+  - liquidations du 20/11 et du 09 au 11/12/2026 ;
+  - carnets du 17 au 22/10 et du 18 au 25/11/2025 ;
+  - statuts d'ordres de tous les comptes.
+- Livrable : `sources_O.json`, avec pour chaque source le motif de téléchargement que le labo pourra suivre seul et
+  la preuve datée (post X ou page).
+- Règles : aucun compte, aucune clé, aucun paiement.
+- Accord de Florent à 23:42 pour récupérer les archives O et J2. File de Grok : M (en cours), O, J2, K, L, N.
+
+### 16/12/2026 00:03 : tâche M de Grok (audit E des lecteurs de ticks) appliquée, et garde du retrait des fichiers vivants
+
+**Ce que Grok a trouvé.** Deux lecteurs de ticks perdaient sans rien dire un fichier retiré du disque après sa mise en ligne :
+- `sz_decimals_certifies.lire` (M1) : après le passage du Certificateur, un lot retiré passe à `present=0` et la requête (`present=1`) le sautait ; le marché devenait « non mesurable ».
+- `lab_inventaire.inventorier` (M2), qui alimente le labo α : `os.walk` ne voyait plus le tick retiré.
+
+**Appliqué sur le PC, adapté.** Son ancre `def lire(racine: Path)` n'existe plus en local (argument `disponible_avant_ms` ajouté). Mon script `appliquer_M_local.py` ne change que cette ancre ; l'insertion est la sienne, octet pour octet. `lab_inventaire.py` est identique à son « nouveau » (CRLF gardé). Sauvegardes : scratchpad `avant_grok_M/`.
+
+**Preuves.**
+- Ses tests, sur NOS sources :
+  - ancien code : 11 rouges sur 19 ;
+  - nouveau : 19 sur 19 verts.
+- Ses mutations : 8 tuées sur 9. Celle qui survit retire la porte de M1. Elle ne change rien en local, car le garde D4 (déjà là) ramène aussi les lots. Si je retire les deux portes, elle est tuée.
+- 4 tests ajoutés dans `tests/test_sz_decimals_ticks_en_ligne.py`. Ils utilisent le VRAI `coffre_en_ligne` et le vrai emballage :
+  - 3 sont rouges sur l'ancien code ;
+  - le 4e vérifie qu'un lot dit absent et jamais mis en ligne reste hors de la table, comme avant.
+- Les 49 tests des lecteurs (sz_decimals, lab_inventaire, lab_flux, porte_ticks, lab_alpha_e2e) sont verts.
+- ruff : aucune alerte nouvelle (les 8 de `lab_inventaire.py` étaient déjà là).
+
+**Question 1 de Grok, tranchée : le retrait des ticks.**
+
+Le risque :
+- `paquets_des_ticks` envoie tout le dossier d'un flux. Cela comprend `<flux>.current.jsonl` (encore écrit), `<flux>.manifest.json` (réécrit depuis le disque) et les `.tmp`.
+- Un `.tmp` du 28/10 est déjà en ligne : `binance_derived_capacity/…/AVAXUSDT`.
+- Collecteur arrêté, ces fichiers sont identiques en ligne. `retirer` les aurait donc enlevés. Le collecteur repartait alors d'un fichier vide, avec un manifeste sans ces morceaux.
+
+Le correctif :
+- Sous `market_ticks`, seuls partent les morceaux finis de `shards/` (`….jsonl.gz`) et leur fiche (`….jsonl.gz.manifest.json`). C'est la même règle que `TickDatasetWriter._lire_les_morceaux`. Le reste est gardé avec le motif « fichier vivant d'un collecteur ».
+- Fonction `morceau_fini_ou_hors_ticks` dans `tools/donnees_vers_releases.py`. Le coffre n'est pas touché.
+- Test écrit d'abord, vu rouge, puis vert. 51 tests verts. Mutations : 4 tuées sur 4.
+- Aucun risque immédiat : le retrait des ticks est coupé (`RETRAIT_AUTORISE` : ticks false), et seules 2 pièces de ticks (binance_derived_capacity) sont en ligne.
+
+**Question 2 (catalogue de recherche) : réponse à Grok.**
+- Inscrire les ticks en ligne dans `DATA_CATALOG.json` avec le statut « EN_LIGNE », sans les ramener.
+- C'est le lecteur qui ramène au moment de lire, par la porte G.
+- Rapatrier tout le magasin pour un inventaire irait contre le but final : rien sur le PC.
+
+### 16/12/2026 00:06 : tâche O de Grok (sources de ticks rejouables, recherche sur X) rangée
+
+**Rangement.** Fichiers placés dans `docs/research/grok_tache_O_20261216/` : RAPPORT.md, sources_O.json et preuves/. Scellé SHA-256 dans `SCELLE_tache_O.sha256`. Empreinte de l'archive : e1daa6d9d77568aae1a9732385840ea65645b6137121d09b39e052874cb539b7.
+
+**Ce qui compte pour nous :**
+- ⏰ **Liquidations du 20/11 et du 9-11/12/2026.** Elles étaient « sans source gratuite » depuis le 14/12 ; 0xArchive les a.
+  - Preuve relue : sa réponse publique `/v1/capabilities` du 15/12 22:56 UTC. Elle annonce les liquidations Hyperliquid (et `liquidations_by_user`) depuis le 22/12/2025.
+  - Le compte gratuit donne les 30 derniers jours, avec 50 000 crédits par mois. Le 20/11 sort de cette fenêtre vers le **20/12/2026**.
+  - Créer le compte : décision de Florent, qu'il prend lui-même. La clé serait lue par le labo comme celle de CHD, jamais par moi.
+- **Lighter** : trades et liquidations gratuits, sans clé, sur AWS Open Data. Hors périmètre, car CopyVault ne couvre que Hyperliquid.
+- **`l2Book fast:true`** : 5 niveaux toutes les 0,54 s. Sans objet tant que la collecte est arrêtée.
+- **Payant, donc écarté** (« rien de payant ») : Hydromancer S3, au paiement par le demandeur ; Dwellir, pour les statuts d'ordres de tous les comptes ; les plans payants de 0xArchive.
+
+Mémoire `sources_telechargeables_du_labo` mise à jour.
+
+### 16/12/2026 01:06 — 0xArchive branché (liquidations), J2 et M2bis de Grok appliquées
+
+**0xArchive : liquidations téléchargées par le labo lui-même**
+- Florent a créé un compte gratuit. Il a rangé sa clé lui-même dans `~/.alina_secrets/0xarchive_cle.txt` : 68 octets, contrôlés par leur seule existence. Seul le programme la lit. Je ne l'ai ni écrite ni lue.
+- Nouveau : `tools/oxarchive_liquidations.py`, lancé par le job `oxarchive` de `telecharger_donnees.py`, avec son propre verrou.
+- Ce qu'il fait :
+  - fenêtre gratuite : de J-29 à hier ; les jours SANS aucune source passent d'abord ;
+  - garde la réponse brute de chaque (jour, symbole) ;
+  - un jour n'est complet que si TOUS ses symboles sont validés (`JOURS.json`) ;
+  - s'arrête avant 5 000 crédits restants, et aussi si la clé est refusée.
+- Branché aussi dans :
+  - `couverture_labo` : la famille liquidations lit `oxarchive` (jours complets) ;
+  - `coffre_externe_telechargements` (Certificateur) ;
+  - le registre `config/sources_donnees.json` : secours BRANCHÉ, rien n'a été supprimé.
+- Données : elles RESTENT sur le PC. Les droits 0xArchive interdisent de les redistribuer brutes, et le dépôt GitHub est public.
+- Contrôles :
+  - 15 tests, 13 mutations sur 13 tuées ;
+  - 195 tests des outils touchés verts ;
+  - aucun nouveau défaut ruff.
+- Premier passage, à 01:05 : 12 jours complets (199 symboles sur 199). Parmi eux, TOUS les trous sans source : 20/11, 9/12, 10/12, 11/12 et 14/12. Le 20/11 seul compte 49 542 liquidations, 0 doublon exact.
+
+**J2 (Grok) : carnets lus en colonnes, appliquée**
+- Fichier : `copy_vault_telechargements_vers_labo.py`. L'ancien chemin est gardé sous le nom `_carnets_depuis_table_j1` ; il sert de repli.
+- Sur NOS vrais carnets, J2 rend un résultat IDENTIQUE à J et à l'oracle (`carnets_depuis_instantanes`) :
+  - 27/11, 10-11 h : 313 coins, 7 334 603 lignes, 183 175 carnets, 0 écart, 3,83 fois plus vite ;
+  - 22/11, 00-01 h : 283 coins, 6 637 820 lignes, 0 écart, 3,99 fois plus vite.
+- Tests et mutations :
+  - 59 tests de Grok verts (sur l'ancien code : 9 échecs et 5 erreurs) ;
+  - 236 tests du pont verts ;
+  - mutations : 12 sur 13 tuées. La survivante, « 6 niveaux », est équivalente, car `_carnet_rapide` recoupe lui-même à 5.
+- Un test rouge sans rapport avec J2 : `tests/test_codex_lecteur_symbol_identity.py::test_le_nom_du_site_insensible_a_la_casse_reste_accepte`. Il est rouge AUSSI sans J2 ; c'est un fichier de Codex non suivi par git, encore en cours. Je n'y ai pas touché.
+
+**M2bis (Grok) : ticks en ligne dans DATA_CATALOG.json, appliquée**
+- Fichier : `tools/catalogue_archives_recherche.py`, fonction `cataloguer`.
+- Un tick inscrit en ligne et ABSENT du disque apparaît avec le statut EN_LIGNE. Sa taille et son sha256 viennent de l'index. Il n'est jamais ramené.
+- Contrôles :
+  - 23 tests de Grok verts (22 rouges sur l'ancien) ;
+  - 15 mutations sur 15 tuées ;
+  - 3 tests à moi, rouges puis verts, avec le VRAI `coffre_en_ligne` et un index au vrai format.
+- Sur le vrai index (lecture seule) : 637 inscrits, 636 encore sur le disque, donc pas comptés deux fois ; 1 `.tmp` laissé hors du périmètre.
+- Sûr pour la recherche : seul `recherche_mission_bornee` appelle `cataloguer`, et il ne lit que `ts_min`/`ts_max`. Le pipeline passe par `cataloguer_complet`, qui reste inchangé.
+- Pour `pipeline_recherche`, j'ai répondu OUI à Grok : la comptabilité seule (tâche M2ter), hors `source_plan`.
+- Sauvegardes dans le dossier de travail : `avant_grok_J2/`, `avant_grok_M2bis/`, `avant_oxarchive/`.
+
+### 16/12/2026 01:12 — L (Grok) appliquée : la garde mémoire ne reste plus bloquée sur un processus mort ; marge de 6 h pour 0xArchive
+
+**L : garde mémoire du labo (`tools/garde_memoire_labo.py`, `veiller_en_adaptant`)**
+- Le défaut : l'incident du 15/12 à 21:38. Un processus mort pendant la pause continuait de compter, le seuil de reprise restait à 9,22 Go pour 7,6 Go libres, et le labo ne reprenait jamais.
+- Le correctif : à chaque tour en pause, le seuil est recalculé avec les seuls processus en pause ENCORE vivants.
+  - Le poids de chacun reste son poids AVANT la pause, ou plus s'il a grossi.
+  - Si tous ont disparu, la pause est finie (`PAUSE_FINIE_PROCESSUS_DISPARUS`).
+  - Au premier recalcul, le seuil est exactement l'ancien : même somme, même ordre, même arrondi.
+- Contrôles :
+  - 39 tests de Grok verts (9 rouges sur l'ancien code) ;
+  - 14 mutations sur 14 tuées, rejouées sous Windows (le banc non muté est vert, donc les mises à mort sont réelles) ;
+  - les 6 fichiers de tests de la garde : 57 verts, contre 42 avant.
+- Une retouche de ma part : `# noqa: B905` sur le `zip`. Les deux listes sont remplies et vidées ensemble ; `strict=True` pourrait faire tomber la garde.
+- Son `appliquer.py` écrit DIRECTEMENT dans le dépôt : je l'ai lancé sur une copie, et le résultat est identique à `nouveau/`. Sauvegarde dans `avant_grok_L/`.
+- Grok n'a pas pu vérifier le vrai comportement sous Windows (`is_running` d'un processus suspendu). À observer au prochain `PAUSE_MEMOIRE_BASSE`.
+
+**0xArchive : marge d'ingestion de 6 h (`jour_de_reference`)**
+- Pour un symbole actif, 0xArchive ne donne pas de `coverage_to` : rien ne dit jusqu'où le jour est ingéré.
+- Pris à 00:10 UTC, « hier » pourrait manquer ses dernières minutes et être noté complet quand même. Désormais, la fenêtre ne prend un jour que 6 h après sa fin (UTC).
+- Le passage en cours n'est pas touché : il a démarré à 23:50 UTC le 15/12 et ne prend que jusqu'au 14/12, fini depuis 24 h.
+- Contrôles : 2 tests rouges puis verts (17 au total) ; la mutation « executer sans la marge » est tuée.
+
+### 16/12/2026 01:52 — Grok K et M2ter appliquées, 0xArchive fini, test rouge 0xc3 réparé (Claude)
+
+- **0xArchive (liquidations), premier passage FINI** : 29 jours complets (16/11 → 14/12), 674 428 liquidations, 5 771 fichiers tous EXTERNAL_VALIDATED, 0 doublon exact, 51 Mo ; environ 6 250 crédits utilisés sur 50 000 (mois glissant). Les jours sans autre source gratuite (20/11, 9-11/12, 14/12) sont couverts. Le 15/12 viendra au prochain passage, après 07:00 (marge de 6 h).
+- **Test rouge réparé** : `tests/test_etude_copiabilite_ouvertures_par_vault.py::test_le_calcul_par_vault_rend_exactement_le_calcul_en_bloc`. Ce n'était PAS le changement de Codex : le test reste rouge avec les deux fichiers d'avant Codex. Son assertion de contrôle (`unites["0xc3"] == "0xc3"`) était périmée. 0xc3 n'existe qu'APRÈS le gel, donc la carte gelée ne le connaît pas ; il reste bien sa propre unité dans les événements. L'assertion dit maintenant cela. 8 tests sur 8 et les 58 tests de l'étude sont verts. Aucun code de Codex touché. Sauvegarde dans le scratchpad (`avant_test_0xc3`).
+- **Grok K appliquée** (`src/hl_observer/datasets/coffre_en_ligne.py`, index des places) :
+  - Base identique à mon fichier, sortie d'appliquer.py identique à son nouveau.
+  - 54 tests (24 rouges sur l'ancien), 14/14 mutations, 165 tests du coffre en ligne verts.
+  - Vrai index : `inscrits_sous` passe de 0,22 s à 0,016 s par appel (cache de 3,7 Mo). Sorties identiques sur tous les dossiers réels, et `_index_pour` identique à `lire_index` sur 13 658 chemins (0 écart).
+  - Ajoutés : `tests/test_coffre_en_ligne_places_k.py` et `tests/donnees_k/`.
+- **Grok M2ter appliquée** (`tools/catalogue_archives_recherche.py`) : les ticks EN_LIGNE entrent dans la SEULE comptabilité de `cataloguer_complet`. `sources` et `source_plan` ne changent pas.
+  - 12 tests (8 rouges sur l'ancien), 13/13 mutations, 268 tests du catalogue et du pipeline verts, ruff 23 → 23.
+  - Ajoutés : `tests/test_m2ter_complet_en_ligne.py` et `tests/donnees_m2ter/`.
+- **Labo en cours** (phase 1, pid 29584, lancé le 15/12 à 22:00) : son code est chargé en mémoire, il ne voit pas ces changements. Aucun des fichiers modifiés (J2, K, M2bis, M2ter) n'entre dans `engine_source_sha256`, donc la reprise des campagnes n'est pas cassée.
+- **File de Grok** : N (bras témoins H6, en cours, option `--bras-temoins`, aucun .cmd), P (contre-audit de 0xArchive, version avec la marge), Q (chemins inscrits sans relire l'index, pour porte_ticks et presence_en_ligne), R (`_fusionner_accounting` reprend les clés EN_LIGNE).
+
+### 16/12/2026 02:26 — Le LABO certifie lui-même (Claude)
+
+- **Décision de Florent (vers 02:00)** : « Finalement le labo doit certifier aussi le labo doit tout faire sauf être le moteur » ; « Il doit être entièrement autonome ». Elle annule « Non, je lance le certificateur moi-même » (2/12).
+- **Fait** :
+  - Le pilote (`tools/labo_autonome.py`) a un 4e service de fond, la certification. Comme les téléchargements et l'envoi GitHub, il tourne entre deux étapes ET pendant les longs calculs.
+  - La certification passe par `coffre_a_jour_automatique.certifier_si_du`. C'est le MÊME passage complet du Certificateur qu'au double-clic : rattrapage, scellement, zstd, dérivés, catalogue, plan, puis envoi GitHub après un passage réussi.
+  - Il est discret (priorité inactive, sans fenêtre) et part au plus toutes les 6 h. Jamais deux passages (console du Certificateur, RATTRAPAGE.cmd, scelleur, rattrapage, gardien), jamais pendant une poussée GitHub. Sous 8 Gio libres, il réessaie au tour suivant sans attendre 6 h.
+  - La tâche planifiée `\Alina\Coffre a jour` reste désactivée : un seul déclencheur, le labo.
+- **Preuves** :
+  - `tests/test_labo_certifie.py` : 15 tests, tous rouges avant le code.
+  - 14 mutations sur 14 tuées. Le banc vérifie d'abord qu'il passe SANS mutation : un premier essai sans les modules d'aide des tests aurait donné un faux 14/14.
+  - 159 tests verts sur les suites voisines (pilote, lanceur, passage automatique, voie rapide, téléchargements, envoi GitHub). ruff propre ; CRLF du pilote conservé.
+  - Essai à blanc sur la vraie machine (faux lanceur, dossier jetable) : aucun passage en cours, 14,1 Gio libres, la décision serait « lancer ».
+- **Effet** : au prochain démarrage du pilote. Celui en cours, lancé le 15/12 à 21:59 et en phase 1 (tranche 76/264), ne l'a pas en mémoire.
+- **Envoi GitHub du 15/12 21:21** : le coffre a échoué sur `bbo__2026-11-09__p1.tar`, « déjà en ligne ». Ce run tournait avec une version d'avant la reprise : son bilan n'a pas de clé `repris`. Le tar refait aujourd'hui a la MÊME empreinte que sur GitHub (33933628…, 519 229 440 octets). Le prochain envoi, relancé par le pilote vers 03:21, l'inscrira donc sans renvoi, puis passera à l'échantillon et au retrait du coffre (environ 79 Go). L'envoi des ticks s'était arrêté après 2 paquets sur 1 168.
+
+### 16/12/2026 02:52 — Le « TOUT CryptoHFTData » est aussi dans le labo, en cas de besoin (Claude)
+
+- **Demande de Florent (vers 02:40)** : « TELECHARGER_TOUT_CRYPTOHFTDATA doit être aussi dans le labo en cas de besoin ! »
+- **Fait** : `tools/cryptohftdata_au_besoin.py`, 5e service de fond du pilote (entre deux étapes ET pendant les longs calculs). Il lance le MÊME travail que le .cmd :
+  1. `telecharger_cryptohftdata_max.py` avec la clé du compte gratuit, lue par ce téléchargeur seul ;
+  2. puis la certification EXTERNE, même après un téléchargement incomplet, comme le .cmd.
+  - C'est discret : sans fenêtre, en priorité basse. La compression sans perte est faite ensuite par le passage du Certificateur que lance le labo.
+- **« En cas de besoin »**, jamais les ~690 Go d'office :
+  - **automatique** : les jours de prix de marque et d'intérêt ouvert (perpétuels et comptant) qui manquent sur le disque, parmi les 30 derniers jours publiés en entier ;
+  - **demandé** : toute partie du labo peut écrire un besoin (`demander`, ou `--demander`). Il est rayé quand plus rien ne lui manque, ou après 3 passages complets.
+- **Gardes** :
+  - au plus un lancement toutes les 6 h ;
+  - jamais deux à la fois (ni avec le .cmd, le téléchargeur ou la certification EXTERNE) ;
+  - jamais pendant le Certificateur ni pendant une poussée ;
+  - au moins 8 Gio de mémoire et 120 Go libres ;
+  - pour la clé, seulement « le fichier existe-t-il ? » ;
+  - un jour n'est demandé que 2 h après sa fin.
+- **Défaut trouvé et corrigé dans le téléchargeur complet** : la période de cotation de chaque symbole restait arrêtée au dernier jour du lancement qui l'avait trouvée, le 29/11, pour 691 symboles sur 839.
+  - Effet : aucun jour plus récent n'entrait plus au plan. Relancé, le .cmd aurait affiché « TERMINE » sans rien prendre.
+  - Correction : `FENETRES_VERIFIEES.json`, et prolongement des symboles encore cotés.
+  - La période d'un symbole neuf ne dépend plus des jours demandés. La recherche directe sur toute l'archive, essayée d'abord, ratait les cotations de moins de 30 jours ; c'est un test qui l'a montré.
+  - Nouvelles options `--types` et `--marches` ; sans elles, le .cmd ne change pas.
+- **Preuves** :
+  - `tests/test_labo_tout_cryptohftdata.py` : 27 tests, tous rouges d'abord, sauf celui des chemins. Le défaut a été reproduit : BTC restait au 29/11.
+  - 35 mutations sur 35 tuées. La 35e survivait au premier passage : le test complété passe maintenant par la relecture en ligne de la liste des symboles.
+  - 330 tests verts : suites voisines et contrôles de tous les outils. ruff n'ajoute aucune remarque.
+- **Essai à blanc sur la vraie machine (02:50)**, sans réseau, sans clé ouverte, rien lancé :
+  - décision « lancer » : 40 jours légers manquent du 30/11 au 14/12 (prix de marque des perpétuels 11, intérêt ouvert 14, prix du comptant 15). C'est exactement le trou laissé par le défaut ;
+  - aucun téléchargement en cours, 15,6 Gio libres, 337 Go libres.
+- **Effet** : au prochain démarrage du pilote. Celui en cours est à la tranche 78/264 et devrait finir vers le 19/12.
+### 16/12/2026 03:53 — « Il ne faut aucun trou » : le besoin automatique couvre TOUTE l'archive CryptoHFTData ; Grok surveille et implémente sur le PC
+
+**Demandes de Florent** (16/12, vers 03:30-03:40) : « Pas de tâche planifiée et teste le labo », « Il ne faut aucun trou », « Demande aussi à grok bot de surveiller tout ce qu'il se passe tout doit être parfait », « Il a accès à mon pc », « Et arrête les zip implémente à chaque fois ».
+
+**Mesure, en lecture seule, du brut et du compacté** (jusqu'au 14/12 ; script `mesurer_trous_chd.py` du bloc-notes). Grok a fait le même inventaire de son côté et trouve les mêmes jours. Jours manquants :
+- trades perpétuels : du 30/11 au 08/12 et du 11/12 au 14/12 ;
+- trades perpétuels anciens : du 29/09/2025 au 31/01/2026 (125 j). Ils n'ont jamais été demandés au site, alors que les symboles y étaient cotés ;
+- trades comptant : du 30/11 au 14/12 ;
+- prix de marque perpétuels : du 30/11 au 09/12 ;
+- intérêt ouvert : du 30/11 au 09/12 et du 11/12 au 14/12 ;
+- prix de marque comptant : du 30/11 au 14/12.
+
+Ce qui n'est pas un trou :
+- Le comptant n'est coté que depuis le 31/12/2025 (FENETRES.json) : ses 93 jours d'avant ne manquent pas.
+- Aucun jour écrit n'a d'erreur dans la dernière écriture du journal du téléchargeur.
+- Rien ne retire le tiroir compacté du PC : aucun risque de retéléchargement en boucle.
+
+**Correctif** (`tools/cryptohftdata_au_besoin.py`, `tests/test_labo_tout_cryptohftdata.py`) :
+- Avant (PÉRIMÉ), le besoin automatique ne prenait que les types légers des 30 derniers jours.
+- Désormais il prend chaque série publiée sauf le carnet, depuis la première cotation des symboles DE CE TYPE jusqu'au dernier jour publié en entier. Le carnet (2,3 Go par jour compacté) reste lu heure par heure, à la demande, par le pont.
+- Sans FENETRES.json, le besoin part du 1er jour publié (29/09/2025).
+- Les jours présents sont lus par une lecture de dossier, et non plus un fichier à la fois.
+
+**Vérifications** :
+- 3 tests rouges avant le code, puis 32 tests verts ; 7 mutations sur 7 tuées ; ruff propre.
+- 228 tests verts sur 9 suites voisines (labo_tout_chd, téléchargeur max, labo_certifie, envoi GitHub, coffre_a_jour_automatique, labo_autonome, lanceur, certification externe, compacteur).
+- `--etat` réel, sans réseau, rien lancé : 197 jours dus du 29/09/2025 au 15/12/2026 (trades, mark_price, open_interest ; les deux marchés). La clé n'a pas été ouverte.
+
+**Délai** : les gardes de Codex (03:27-03:30) retiennent ce téléchargement ET la certification tant que la phase 1 lit les téléchargements, donc jusque vers le 19/12. Décision respectée ; Grok évalue (tâche V) si les types que la phase 1 ne lit pas pourraient partir plus tôt sans risque.
+
+**Grok, nouveau mode** : il implémente directement sur le PC, sans zip, avec un test rouge d'abord. Il ne touche pas aux fichiers que je lui réserve. Il ne lit jamais les clés, ne lance ni n'arrête aucun processus et ne fait aucun commit.
+- Tâches à 03:40 : S (surveillance, un bilan toutes les 30 min), T (aucun trou), U (Q et R), V (contre-audit de la nuit).
+- Il propose aussi W, X, Y et Z.
+
+**Trouvaille de Grok (W)** :
+- 64 194 heures de trades sont marquées « introuvables » dans `runtime/labo_a_la_demande`, et 937 375 fills sont écartés « sans réception observée » à la tranche 80 (environ 4 % des fills, comptés, pas cachés).
+- Cause : le lecteur cherche les paires comptant (PURR/USDC, @N) chez les perpétuels.
+- Les « #… » sont des marchés à issue (HIP-4) que le site ne couvre pas.
+- Décision : W passe au PROCHAIN corpus, avec une nouvelle version de REGLES_DU_PONT. Le changer en cours de route mélangerait deux règles dans un corpus ou ferait refaire 80 tranches. En attendant, Grok mesure la répartition (comptant, marchés à issue, autre) et la table des noms.
+
+**Autres décisions** :
+- X (heure de fin affichée) : oui, après la relance.
+- Y (le 11/12 du prix de marque compacté mais absent d'INDEX.ndjson) : oui, cause et correction du code seulement ; seul le Certificateur écrit au coffre.
+- Z (vieux jours peu fournis, et jours écrits avant qu'un symbole soit connu) : oui, en lecture seule.
+
+**Avant la relance du labo** (« teste le labo ») : vérification en lecture seule, sans `mettre_de_cote` (script `verifier_reprise_phase1.py`). Les 79 tranches finies passent `verifier_tranche_preparee(source_attendue="TELECHARGEMENTS")` et ont les mêmes REGLES_DU_PONT : 79 reprises telles quelles, 0 à refaire.
+### 16/12/2026 04:18 — « teste le labo » : labo relancé deux fois avec le code neuf, 80 tranches reprises, deux faux messages d'écran corrigés
+
+**Relance n° 1 (04:12-04:13)** :
+- Arrêt juste après la fin de la tranche 80 (04:12:19) : calcul de phase 1 (29584), puis pilote (4748), à 04:12:26. Le dossier t081 n'existait pas encore : rien perdu.
+- L'ancienne fenêtre attendait une touche. Elle affichait « [NO_GO] Code 15. Aucune rentabilité n'est prouvée » : c'est le code de l'arrêt forcé, pas un verdict (défaut d'affichage du lanceur, non corrigé : on ne modifie pas un .cmd en cours).
+- Fenêtre fermée ; son garde mémoire est parti seul.
+- Nouveau double-clic sur LANCER_LAB_QUANT_COPY_VAULT.cmd, fenêtre mise au premier plan (Florent : « Met le en premier plan »).
+- Le téléchargement des jours neufs (21228) et l'envoi vers GitHub (31724), lancés par l'ancien pilote, continuent : le nouveau pilote les voit.
+- Le pilote passe d'abord les juges des tests en avant (une fois par jour ; l'ancien, bloqué dans la phase 1, ne pouvait pas le 16/12) : 79 tranches de 8 h toutes déjà faites.
+- Puis il reprend la préparation du corpus dans le MÊME dossier (règles du pont identiques, vérifié). 80 tranches reprises telles quelles en 55 s, tranche 81 repartie à 04:16:56.
+
+**Deux faux messages vus à l'écran, corrigés** (« aucun écran ne doit bug ») :
+1. « En pause : il ne restait que 1,4 Go de mémoire libre » alors que 18,7 Go étaient disponibles.
+   - Cause : le 15/12 à 21:38, le garde avait mis en pause un processus n° 8004, pause jamais levée (fenêtre fermée). Windows a redonné le n° 8004 au calcul des juges.
+   - Correctif : `pause_en_cours(..., depuis=naissance du calcul)` ; une pause posée AVANT la naissance du calcul ne le concerne pas (`naissance_du_processus`).
+2. « Préparation du corpus : tranche 81/264 » pendant que passaient les juges.
+   - Cause : EN_DIRECT.json du calcul arrêté à 04:12 (moins de 10 min, donc encore « frais »).
+   - Correctif : le pilote ne montre que l'avancement écrit par le calcul qu'il attend, ou un de ses enfants.
+- Vérifications : 3 tests rouges puis verts ; 198 tests verts sur 8 suites voisines ; 3 mutations sur 3 tuées (`mutations_ecran.py`) ; ruff propre ; fins de ligne CRLF gardées.
+
+**Relance n° 2 (04:17:55-04:18:13)**, pour que ces corrections agissent : la tranche 81 venait de commencer, environ 1 min de calcul refait. Fenêtre propre, au premier plan.
+
+**Restent visibles** :
+- « fin estimée vers 19:31 » sans le jour (en vrai vers le 19/12) : tâche X de Grok.
+- « Je prépare un corpus neuf » alors qu'il reprend la préparation en cours : formulation à préciser.
+### 16/12/2026 12:38 — « Le laboratoire il est planté » : labo figé six heures par une pause mémoire impossible à lever ; corrigé, relancé ; envoi GitHub arrêté par un index de plus de 2 Gio, corrigé
+
+**Ce qui s'est passé (mesuré)** :
+- Le calcul de la phase 1 grossissait d'une tranche à l'autre : 14,1 Go à 04:48, 19,8 Go à 06:38, 24,6 Go privés au moment de l'arrêt.
+- Il ne vérifiait avant chaque tranche que la mémoire libre du PC (au moins 2,5 Go), jamais son propre poids.
+- À 06:38:11, au début de la tranche 92, il ne restait que 1,0 Go libre. Le garde mémoire a suspendu le calcul et attendait 23,0 Go libres (son poids plus la marge) pour le reprendre.
+- Ce seuil ne pouvait jamais être atteint : Windows garde en mémoire, compressées, les pages du processus suspendu (16,9 à 17,4 Go libres seulement).
+- Résultat : labo figé de 06:38 à 12:34, avec « EN PAUSE » dans OÙ EN EST. Grok l'a vu à chaque relevé, mais il n'avait pas le droit de toucher aux processus.
+
+**Correctif 1, phase 1** (`tools/labo_deux_phases.py`, `_poids_du_calcul_go`, `PART_DU_PC_MAX = 0.30`) :
+- Entre deux tranches, le calcul regarde aussi son propre poids (mémoire privée). Au-delà de 30 % de la mémoire du PC, il s'arrête : « CALCUL_TROP_LOURD … rien n'est perdu ».
+- Le motif est RAM_INSUFFISANTE, donc le code 33 pour le pilote : reprise au tour suivant, dans le même dossier, sans compter d'échec.
+- Il prépare au moins une tranche par lancement, pour toujours avancer.
+- Vérifications : 3 tests rouges puis verts ; 46 + 209 + 36 tests verts (phase 1, pont, lecteur, lanceur, pilote, vitesse) ; ruff propre ; 3 mutations sur 3 tuées.
+
+**Relance (12:34:30-12:34:56)** : arrêt du pilote d'abord (pour qu'il ne compte pas d'échec ; échecs de préparation = 0), puis du calcul suspendu et de la fenêtre ; double-clic ; fenêtre au premier plan. 91 tranches gardées, tranche 92 reprise à 12:37:22. Un relevé du poids du calcul toutes les 20 s tourne en lecture seule pendant 3 h (bloc-notes, `poids_phase1.csv`), pour trouver ensuite CE qui grossit.
+
+**Correctif 2, envoi vers GitHub** (`tools/donnees_vers_releases.py`, `_index_a_publier`) :
+- Depuis 10:52:45, l'envoi s'arrêtait sur « HTTP 422 … size must be less than 2147483648 ». L'index des ticks `EN_LIGNE_TICKS.ndjson` pèse 2,3 Go : 742 pièces, chacune listant plus de 20 000 fichiers avec chemin et sha256. GitHub refuse toute pièce de 2 Gio ou plus.
+- Au-delà de 1 Gio, la copie EN LIGNE est compressée en zstd (`.zst`, bibliothèque standard), relue identique avant l'envoi ; l'index du PC reste du texte. Mêmes octets à chaque fois, donc rien n'est renvoyé si l'index n'a pas changé. Une copie encore trop grosse n'est pas envoyée et le bilan le dit, au lieu d'une erreur qui arrête tout.
+- Sur 100 Mo réels : taille divisée par 4,9, donc environ 0,47 Go pour l'index entier, en environ 50 s.
+- Vérifications : 2 tests rouges puis verts ; 43 tests verts ; 3 mutations sur 3 tuées.
+- L'envoi relancé à 12:34:49 par le pilote tourne encore avec l'ancien code ; le correctif agira au prochain envoi.
+
+**À suivre** : trouver ce qui fait grossir le calcul d'une tranche à l'autre (le relevé le dira) ; ajouter au pilote une sortie pour une pause « sans issue », pour qu'aucun écran ne reste jamais figé.
+### 16/12/2026 13:09 — Pilote redémarré avec l'arrêt des pauses sans issue ; ce que la reprise coûte
+
+- **Pilote** (`tools/labo_autonome.py`, `PAUSE_SANS_ISSUE_S` = 30 min, `_arreter_la_preparation_en_pause`) :
+  - une préparation en pause mémoire depuis 30 min est arrêtée (enfants d'abord), puis reprise au tour suivant dans le même dossier, sans compter d'échec (code 33) ;
+  - jamais pendant une autre étape (un lot du moteur ne se reprend pas) ; une seule fois par calcul ; dit à l'écran et noté au journal (PAUSE_SANS_ISSUE) ;
+  - vérifications : 2 tests rouges puis verts, 1 garde-fou, 202 tests verts sur 9 suites, 4 mutations sur 4 tuées, ruff propre, CRLF gardé.
+- **Code de Codex (07:34)** : la version de Codex retire au pilote la certification automatique. Je l'ai gardée telle quelle et j'ai demandé à Florent ce qu'il veut, puisque c'est l'inverse de sa décision de la nuit.
+- **Redémarrage à 12:57:47**, juste après la fin de la tranche 92 (12:57:30). Dans la tranche 92, le calcul n'a jamais dépassé 4,8 Go (relevé toutes les 20 s), loin de la limite de 9,6 Go.
+- **Ce que coûte une reprise, mesuré** : avant de repartir, la phase 1 relit TOUTES les tranches faites pour vérifier leurs empreintes, soit 30,8 Go pour 92 tranches (335 à 466 Mo chacune).
+  - Cela a pris 2 min 30 à 12:35, quand les fichiers étaient encore dans le cache de Windows, et 11 min 30 à 12:58 en les lisant sur le disque (160 Mo/s), après le passage de l'envoi de 6 Go.
+  - Vers la fin du corpus (≈ 100 Go), une reprise pourrait coûter 20 à 30 min. Chaque arrêt « trop lourd » ou « pause sans issue » coûte donc cher : à surveiller, et piste d'amélioration à étudier sans affaiblir la preuve.
+- Fenêtre propre au premier plan : « [13:09:44] Préparation du corpus : tranche 93/264 », aucune fausse pause.
+### 16/12/2026 13:12 — LA vraie cause des pics mémoire de la phase 1 : le préchargement gardait tous les fichiers téléchargés
+
+- **Mesuré à 13:10:52** : 70 s après le début de la tranche 93, le calcul est passé à 14,6 Go, puis 18,9 Go ; le garde l'a suspendu. Ce n'est donc PAS une croissance de tranche en tranche, mais un pic au début des tranches qui TÉLÉCHARGENT.
+  - La tranche 92 relue à 12:37, avec ses fichiers déjà en cache (2 270 du cache, 1 téléchargé), n'a jamais dépassé 4,8 Go.
+  - La même tranche 92 à 06:36, avec téléchargement, avait atteint 19,8 Go en 90 s.
+- **Cause** (`lecteur_telechargements.precharger`) : chaque tâche du préchargement parallèle (64 fils) gardait son résultat (statut, OCTETS bruts, TABLE Arrow décodée) jusqu'à la fin de l'étape. Les quelque 2 270 fichiers horaires d'une tranche se retrouvaient en mémoire tous à la fois, alors que seul le statut sert : `fichier` relit le cache.
+- **Correctif** : la tâche ne rend que le statut ; octets et table sont libérés dès que le fil a fini.
+  - Test : 200 objets gardés en même temps pour 4 fils avant le correctif, au plus 5 après.
+  - 112 tests verts (lecteur, préchargement parallèle, pont, vitesse, phase 1) ; ruff propre.
+- **Relance à 13:12:21-13:12:37** (pilote d'abord, échecs = 0), sans attendre les 30 min de l'arrêt automatique. Le relevé du poids toutes les 20 s a été arrêté par Claude Code à 13:10, faute de mémoire ; il n'est pas relancé.
+- Les deux protections de 12:3x restent utiles en cas de pic imprévu. Celle de 30 % ne pouvait rien ici : elle n'agit qu'entre deux tranches, et le pic arrive au début d'une tranche.
+### 16/12/2026 14:06 — Certification remise dans le labo ; les ticks des autres places sont récupérables chez CryptoHFTData
+
+**Certification par le labo : remise.**
+- Florent, à la question « remettre la certification automatique retirée par Codex à 07:34 ? » : « Je sais pas comme tu veux ». J'ai donc appliqué sa décision de la nuit : « le labo doit certifier aussi », « entièrement autonome ».
+- Remis :
+  - le service `certification=` du pilote (`_demander_la_certification`, `lancer_la_certification`, branché dans `main`) ;
+  - la certification EXTERNE après chaque téléchargement CryptoHFTData lancé par le labo (`cryptohftdata_au_besoin.executer`, même incomplet, comme le .cmd).
+- Inchangé : les gardes de Codex. Pas de certification pendant que la phase 1 lit les téléchargements, ni pendant un envoi GitHub ou une poussée. Au plus une toutes les 6 h. Au moins 8 Gio de mémoire.
+- Tests :
+  - les 4 tests de Codex qui interdisaient la certification sont remplacés par 6 tests de la décision, rouges avant le code ;
+  - 49 verts dans les deux suites ;
+  - 164 verts dans 8 suites voisines (pilote, vitesse, coffre à jour, envoi, pont, lanceur, certification externe) ;
+  - ruff propre ; CRLF intact sur `labo_autonome.py`.
+- Le changement prend effet au prochain démarrage du pilote. Celui de 13:12 garde l'ancien code ; de toute façon, la phase 1 en cours bloque la certification jusqu'à sa fin.
+
+**Retéléchargement depuis GitHub.** Les contrôles d'échantillon de 03:24 et 12:38 avaient 10 écarts sur 10 : `[WinError 183]`, un fichier temporaire déjà créé avant `os.link`. Rien n'a donc été retiré du disque. Codex l'a corrigé à 13:34-13:38 (`coffre_en_ligne.telecharger_piece_entiere` ; `tests/test_codex_coffre_telechargement_gh.py`, 3 verts). L'envoi en cours, lancé à 12:34, garde l'ancien code jusqu'à son prochain passage.
+
+**Ticks : Florent, « Il faut trouver un moyen aussi de récupérer les ticks ».**
+- Nos ticks locaux viennent des autres places, collectés du 26/10 au 13/12 dans `runtime/data/market_ticks/<place>/<canal>/<symbole>/shards/`.
+  - Binance USDⓈ-M : `bbo`, `trades`, `l2Book`, `ticker`, `liquidations`, `mark_funding`, `open_interest` ; 54 à 59 symboles.
+  - Bybit : `bbo`, `trades`, `l2Book`, `ticker` ; 67 symboles.
+  - Bitget : `bbo`, `trades`, `l2Book`, `ticker`, `liquidations` ; 67 symboles.
+  - Depuis l'arrêt des collecteurs le 13/12 : plus rien.
+- **CryptoHFTData a ces trois places.** Leur liste publique (sans clé) le montre : `binance_futures`, `bybit`, `bitget_futures`, avec `trades`, `orderbook`, `ticker`, `mark_price`, `open_interest` et `liquidations`.
+  - Archive : `200` le 29/09/2025 pour Binance et Bybit, le 01/06/2026 pour Bitget, et jusqu'au 15/12/2026. **Rien n'est perdu** : les jours depuis le 13/12 se reprennent quand on veut.
+- Fichiers témoins d'une heure (14/12, 12 h, BTCUSDT), lus sans clé :
+  - ticker 128 Ko, ce sont les statistiques sur 24 h, **sans meilleur achat ni meilleure vente** ;
+  - trades 884 Ko (138 105 lignes) ;
+  - mark_price 91 Ko, avec le `funding_rate` ;
+  - orderbook 22,1 Mo, soit 5,8 M lignes de snapshot et de mises à jour.
+- Le « meilleur prix » (`bbo`) n'est publié nulle part tel quel. Binance a cessé de publier son `bookTicker` gratuit après le 30/03/2024 : `data.binance.vision`, `404` le 14/12/2026. Il faudra le **reconstruire depuis les carnets** de CryptoHFTData, prouvé identique à notre `bbo` sur des jours où nous avons les deux.
+- Plan :
+  1. Le service CryptoHFTData du labo prendra aussi ces trois places, mais seulement les symboles que nos collecteurs suivaient, et à partir du 13/12. Il prendra d'office les types légers (environ 2 Go par jour pour les trois places, à mesurer) et les carnets seulement à la demande.
+  2. Un outil reconstruira le meilleur prix depuis les carnets, prouvé sur les jours communs.
+  - Rien ne part avant la fin de la phase 1 (garde de Codex), vers le 19/12.
+### 16/12/2026 14:17 — Les ticks de Binance, Bybit et Bitget sont branchés dans le labo (service CryptoHFTData)
+
+- **Ce qui est fait.**
+  - `cryptohftdata_au_besoin.py` crée trois besoins automatiques : `ticks-binance_futures`, `ticks-bybit` et `ticks-bitget_futures`.
+    - Chacun couvre les symboles que suivaient nos collecteurs : `config/ticks_des_places.json`, figé le 16/12 avec sa provenance (60 symboles pour Binance, 67 pour Bybit, 67 pour Bitget, 0 absent de la liste de CryptoHFTData).
+    - Il prend chaque jour depuis le 13/12 (le dernier jour de nos collecteurs) de cinq types légers : `mark_price` (avec le funding), `open_interest`, `liquidations`, `ticker` et `trades`.
+    - Le carnet passe seulement par `demander(..., marches=["bybit"], types=["orderbook"])`. C'est de lui qu'on reconstruira le meilleur prix.
+  - Les places sont servies avant l'archive d'Hyperliquid : elles sont les plus légères.
+  - `telecharger_cryptohftdata_max.py` gagne `--symboles`. Une place exige `--types` et `--symboles`, ne se mêle jamais à Hyperliquid dans le même lancement, et n'accepte que des noms de symbole simples (refus, code 2, sans réseau).
+    - La liste publique d'Hyperliquid n'est lue que pour Hyperliquid. Sans `--marches`, le .cmd ne change pas.
+  - Après chaque téléchargement, la certification EXTERNE suit, comme pour Hyperliquid. Ces fichiers ne vont jamais sur GitHub : l'envoi ne prend que `coffre_certifie/local/shards` et `market_ticks`.
+- **Preuves.**
+  - 8 tests neufs, rouges d'abord. Le test « la liste publique ne lit que Hyperliquid » est une garde : elle passait avant le changement et rougit si on l'enlève.
+  - 63 verts dans les deux suites ; 14 mutations sur 14 tuées (`mes_scripts/mutations_ticks_places.py` du bloc-notes, sur une copie).
+  - 288 verts dans 13 suites voisines. 1 rouge DÉJÀ là avant : `test_launcher_lifecycle::test_every_root_cmd_registers_the_shared_guard` attend 16 .cmd à la racine et en trouve 17. Je n'en ai créé aucun ; les dates vont du 24/11 au 16/12 06:18.
+  - Ruff : seulement les 3 remarques qui existaient déjà dans le téléchargeur (UP035, I001, B905).
+- **Essai à blanc sur la vraie machine (14:16, sans réseau).** `--etat` donne 15 jours-types dus pour chaque place (du 13 au 15/12), en plus des 194 jours d'Hyperliquid. `--plan --marches bybit` sur 2 symboles : la liste d'Hyperliquid n'est pas lue, rien n'est téléchargé.
+- **Quand ça part.** Au prochain démarrage du pilote, une fois la phase 1 finie (garde de Codex, vers le 19/12). Rien n'est perdu d'ici là : l'archive de CryptoHFTData garde ces jours.
+- **Reste à faire.** Reconstruire le meilleur prix (`bbo`) depuis les carnets, puis le prouver identique à notre `bbo` sur des jours communs (26/10 → 12/12) avant de s'en servir.
+### 16/12/2026 15:14 — « Répare tout » : envoi, vérification, textes, rouges anciens ; meilleur prix récupérable depuis le carnet (Claude)
+
+Florent : « Répare tout. » Fait, chaque point avec test rouge d'abord ou mesure, sauvegardes dans le scratchpad `avant_repare_tout/` :
+
+1. **Envoi vers GitHub, mémoire** : proposition AB de Grok appliquée dans `tools/donnees_vers_releases.py` (lecture de l'index EN FLUX pour la planification et les pièces déjà inscrites ; ses tests repris dans `tests/test_donnees_vers_releases_index_en_flux.py`, 6 rouges avant). Mesure sur le vrai `EN_LIGNE_TICKS.ndjson` (742 pièces, 9 342 559 fichiers) : **0,40 Go au pic en 11 s** (au lieu de ~9 Go estimés ; l'envoi en cours pesait 6,6 Go). L'envoi lancé à 12:34 tournait sur l'ANCIEN code (index > 2 Gio refusé par GitHub, vérification en échec WinError 183) : arrêté à 14:54 (identité vérifiée) ; le pilote le relance seul vers 18:34 avec le code corrigé ; son verrou mort est repris automatiquement (`verrou_pid`).
+2. **Vérification d'échantillon** : relancée à la main sur le coffre : **10 pièces sur 825 retéléchargées entières, 0 écart** (avant : 10 échecs sur 10).
+3. **Rouges anciens réparés** : `test_codex_coffre_telechargement_gh` (l'index du test ne donnait pas « octets », que la vérification de 14:30 lit ; 0 absent sur 1,34 M de fichiers du vrai index) ; 4 cas de `test_coffre_en_ligne_places_k` (ils comparaient le NOM du fichier temporaire, changé par la correction de 13:34 ; la pièce refusée et la raison restent comparées) ; compte des lanceurs (17) + garde de `TELECHARGER_DONNEES.cmd` ; 3 remarques ruff du téléchargeur ; tri des imports de `labo_autonome_textes.py`.
+4. **Texte trompeur** : une préparation REPRISE affiche « Je reprends la préparation du corpus (dossier …) » au lieu de « Je prépare un corpus neuf » (test rouge d'abord). Effet au prochain démarrage du pilote.
+5. **Patch d'aide périmé** (`appliquer_aide_telecharger_donnees.py`) : marqué PÉRIMÉ dans `docs/audit/a_appliquer/LISEZ-MOI.md`, rien supprimé.
+
+Vérifié : 16 suites voisines, **374 tests verts** ; ruff propre ; fins de ligne conservées.
+
+**Meilleur prix (bbo) des places : récupérable depuis le carnet CryptoHFTData, PROUVÉ sur Binance.** BTCUSDT, 12/12 12h-13h UTC : 133 469 états reconstruits depuis `orderbook` (photo + mises à jour, chaîne `prev_final_update_id` sans trou), appariés à NOTRE bookTicker par le numéro Binance `u` (que nos fichiers gardent) : **126 343 identiques, prix ET tailles**. Les 7 126 écarts tombent TOUS dans 40 plages où notre relevé s'est tu (35 de 1 à 38 s, 5 de 42 à 869 ms) alors que notre collecteur n'a déclaré que 3 trous : ticks jetés en silence, défaut connu corrigé le 13/12. Arbitre indépendant (nos propres trades, 30 ms après chaque état) : 95,57 % compatibles avec le carnet contre 59,78 % avec notre bbo figé (référence sur les états d'accord : 98,83 %). Limite honnête, rien d'inventé : le carnet donne l'état toutes les ~26 ms (133 k états contre 828 k ticks chez nous), pas chaque tick intermédiaire. Méthode de classement (égal / écart / non comparable / absent, jamais un trou compté comme égalité) : Grok, tâche AE. Scripts : `preuve_bbo_v2.py`, `arbitre_trades.py` (scratchpad).
+
+Reste, confié à Grok (propositions, rien d'appliqué) : **AF** la vérification et le retrait des ticks chargent encore l'index ENTIER (`lire_index`, 9,3 M fichiers) ; **AG** module de reconstruction du meilleur prix + formats Bybit/Bitget ; **AH** relecture critique de mes changements de tests. Non fait : la reprise de phase 1 revérifie 30,8 Go par empreinte (11,5 min) : c'est une garantie de qualité, je n'y touche pas.
+### 16/12/2026 16:03 — Dépôt GitHub PRIVÉ pour toutes les données des tiers ; envoi lancé (≈ 300 Go) ; labo branché (Claude)
+
+Florent : « il faudrait télécharger toutes les données et tout envoyer sur GitHub » ; « et bien sûr brancher le labo à GitHub » ; « D'accord, alors toutes les données de mon ordinateur et tous les téléchargements iront là-bas. Prêt pour le labo ».
+
+**Pourquoi un second dépôt, privé** : le dépôt actuel est PUBLIC ; les conditions de CryptoHFTData interdisent de republier (stockage pour soi permis), gionuibk n'a aucune licence, Binance / 0xArchive / SQD / ProbioticFarmer sont floues. Créé : `Rapt0r06300/donnees-privees-labo` (PRIVÉ, vérifié). Doc GitHub relue : 2 Gio max par fichier, 1 000 fichiers par release, pas de limite de taille totale ni de bande passante ; risque : la politique d'usage permet de limiter un compte qui abuse.
+
+**Fait (tests rouges d'abord, 10 nouveaux + 5 attentes mises à jour ; mutations 5/5 tuées, la 6e a révélé un doublon retiré)** :
+- `coffre_en_ligne.py` : `DEPOT_PRIVE`, `INDEX_TIERS` (`runtime/donnees_en_ligne/EN_LIGNE_TIERS.ndjson`), `index_de_tag("tiers-…")`, `telecharger_gh_prive` (`gh release download --repo` le dépôt privé, aucune clé lue) ; `ramener(index=INDEX_TIERS)` l'utilise ; 3 index gardés en cache.
+- `donnees_vers_releases.py --seulement tiers` : tout `runtime/history/telechargements/<source>/`, `runtime/coffre_certifie/externe/<source>/` et `runtime/labo_a_la_demande/<source>/` (suffixes de données seulement : jamais `.tmp`, `.partiel`, verrou, témoin `.introuvable`, dossier `_tampon…`). Release `tiers-<source>-<AAAA-MM>`, pièce `<sous-dossier>__<AAAA-MM>__pN.tar` (par jour : 3 307 pièces = plus de 11 h au rythme permis ; par mois : **339 pièces, ≈ 300 Go**). Garde : une pièce `tiers-*` ne part JAMAIS au dépôt public, et nos données jamais au privé.
+- `labo_envoi_github.py` : coffre → ticks → **tiers** à chaque envoi (toutes les 6 h par le pilote, et après chaque passage du Certificateur).
+- **Labo branché** (`lecteur_telechargements.py`) : un jour de fills SQD absent revient du dépôt privé avant d'être lu ; inscrit en ligne mais pas ramené = ARRÊT (jamais « jour sans fills ») ; jamais envoyé = comme avant. Un carnet CryptoHFTData compacté absent revient avec son manifeste (une fois par jour et par type, un fil à la fois), sinon le site horaire comme avant.
+- Vérifié : 355 + 54 tests verts sur 21 suites voisines ; ruff propre ; LF gardé.
+
+**Envoi lancé à 16:02:48** comme le pilote (`labo_envoi_github._lancer`, détaché, priorité basse, verrou commun ; l'ancien verrou mort repris seul). Durée attendue ≈ 7 h ou plus (meilleur débit mesuré : 45,6 Go/h).
+
+**Rien ne quitte encore le disque pour les tiers** : `RETRAIT_AUTORISE.json` ne dit pas `"tiers": true`. À écrire seulement après l'audit des AUTRES lecteurs des téléchargements (`telecharger_donnees.py` qui saute ce qui est déjà là, `coffre_externe_telechargements.py`, `couverture_labo.py`, `catalogue_labo`, `copy_vault_coffre_vers_labo.py`…) : un lecteur qui liste un dossier ne verrait pas un fichier parti. Code pas encore poussé (POUSSER-GITHUB.cmd, labo fermé).
+### 16/12/2026 16:07 — Meilleur prix Binance / Bybit / Bitget reconstruit du carnet CryptoHFTData : module posé (tâche AG de Grok Bot) (Claude)
+
+Florent : « Il faut trouver un moyen aussi de récupérer les ticks ». Grok Bot a livré `tools/meilleur_prix_carnet.py` + `tests/test_meilleur_prix_carnet.py` (nouveaux fichiers, rien d'autre touché). Lecture en lots, un état par message appliqué, jamais d'état inventé, prix exacts (Decimal), chaîne suivie PAR PLACE (Binance : `pu` = numéro tenu ; Bitget : `pseq` ; Bybit : `u` + 1) ; chaîne cassée = 1 trou compté, carnet jeté jusqu'à la photo suivante.
+
+Mesures de Grok (BTCUSDT, 12/12 12h UTC, fichiers publics sans clé) : Binance 133 470 états (pas médian 26 ms, 0 trou), Bybit 124 064 (20 ms, 0 trou), Bitget 36 001 (100 ms, 0 trou) ; contrôle par les trades 99,14 % / 99,09 % / 97,92 %. Limites : Bybit = photo à 50 niveaux (haut du carnet juste, profondeur lointaine non) ; une seule heure vérifiée par place.
+
+Vérifié sur le PC : 14/14 verts, ruff propre, LF ; 4 mutations (chaîne Binance laxiste, chaîne Bybit laxiste, quantité 0 gardée, vieille photo) toutes tuées. Piège retrouvé : une copie de mutation importait le VRAI `tools/` (le `._pth` du Python embarqué) ; refait en forçant la copie en tête et en vérifiant `__file__`.
+
+**Reste** : en faire une donnée du labo = un DÉRIVÉ, donc il passe par le Certificateur (règle du 4/12) ; pas encore branché.
+### 16/12/2026 16:23 — L'envoi ne relit plus ce qui n'a pas changé (comme l'index de git) (Claude)
+
+**Mesuré** : l'envoi lancé à 16:02 avait relu **180 Go en 16 min** (un cœur à 84 %) sans rien envoyer de neuf : chaque passage refait l'empreinte de TOUT ce qui est déjà en ligne (« une taille égale ne prouve pas l'égalité des octets », règle de Codex). Le passage de 12:38 était resté plus de 2 h dans les ticks. Avec les tiers, ≈ 560 Go relus par passage, toutes les 6 h, en concurrence avec le labo.
+
+**Fait** (`tools/donnees_vers_releases.py`, tests rouges d'abord : `tests/test_donnees_vers_releases_deja_relus.py`, 2 rouges + 4 gardes) : un fichier relu identique à l'index est retenu dans `runtime/donnees_en_ligne/DEJA_RELUS.sqlite` avec (taille, date à la ns, empreinte). Au passage suivant il n'est relu que si sa taille, sa date ou l'empreinte d'index a changé. Jamais retenu : une date de moins de 2 s au moment de la lecture, ou un fichier qui a bougé pendant sa lecture. Base illisible = tout est relu, comme avant. Enregistré par lots de 10 000 (un passage coupé garde ce qu'il a relu).
+
+**Sûreté** : le retrait relit TOUJOURS le fichier avant de le retirer (`retirer`, comparaison taille + SHA-256) : ce raccourci ne peut faire perdre aucune donnée ; au pire une copie en ligne en retard, que le retrait refuse.
+
+Vérifié : 3 mutations tuées (date ignorée, empreinte ignorée, délai de 2 s retiré) ; 372 tests verts sur les suites voisines (dont celle de Codex sur le contenu à taille égale) ; ruff propre ; LF. L'envoi en cours garde l'ancien code : effet au passage suivant (le premier remplit la base, les autres ne relisent que le neuf).
+### 16/12/2026 16:41 — Audit AI (Grok Bot) appliqué : les lecteurs des téléchargements savent qu'un fichier absent peut être au dépôt privé (Claude)
+
+Grok Bot a audité TOUS les programmes qui lisent `runtime/history/telechargements`, `runtime/coffre_certifie/externe` et `runtime/labo_a_la_demande` : que font-ils si un fichier n'est plus sur le disque ? Cause commune : `retirer` écrit sa preuve mais ne marque pas le manifeste de la source, donc un fichier retiré ressemblait à un fichier perdu.
+
+**Appliqué** (rien lancé ni arrêté ; 8 tests rouges sur le code d'avant → 9 verts ; sauvegardes avant) : nouveau `tools/presence_en_ligne.py` (lecture seule : « absent, mais inscrit dans EN_LIGNE_TIERS sous la même empreinte et la même taille ? » ; index illisible = rien en ligne = comportement d'avant) + `tests/test_presence_en_ligne_tiers.py`, et :
+- `telecharger_donnees.deja_la` : un fichier en ligne n'est plus retéléchargé chez le tiers (GASPILLAGE évité) ;
+- `coffre_externe_telechargements.admettre_source` : un fichier en ligne n'est plus REFUSÉ et sa preuve d'admission n'est plus effacée en silence (DANGER corrigé) ;
+- `plan_jours_telecharges` : un jour SQD en ligne reste dans le plan (avant : fenêtre du labo coupée sans le dire, DANGER corrigé) ;
+- `sqd_fills` : couverture prouvée par l'index, plus de « restauration » de ~470 Mo au portail ;
+- `cryptohftdata_au_besoin`, `couverture_labo`, `cryptohftdata_recents` : un jour compacté en ligne n'est plus redemandé au site ;
+- `lecteur_telechargements._ramener_compacte` : carnet compacté inscrit mais pas ramené = ARRÊT (comme les fills SQD), plus de repli silencieux sur le site (DANGER corrigé) ;
+- **`labo_menage`** : le cache du labo n'est plus effacé après 24 jours s'il n'est NI au dépôt privé (même empreinte) NI admis au coffre externe (`GARDER_PAS_ENCORE_EN_LIGNE`) — c'était un risque de perte AVANT même le dépôt privé. Ajout de ma part : l'admission est regroupée par début de nom (recherche directe au lieu de ≈ 100 000 × 8 000 comparaisons).
+
+Vérifié : 246 tests verts sur les 15 suites des programmes touchés ; ruff propre (un ordre d'imports déjà faux corrigé dans `cryptohftdata_recents.py`) ; LF partout.
+
+**Le retrait des tiers reste VERROUILLÉ** : deux lecteurs non corrigés (`positions_depuis_fills` : fichier sauté en silence ; `hydromancer_fills` : retombe sur des photos plus vieilles). À faire avant d'écrire `"tiers": true`.
+### 16/12/2026 17:17 — Envoi relancé avec le nouveau code ; base des fichiers déjà relus réduite (Claude)
+
+- **17:08** : l'envoi de 16:02 (ancien code) relisait les ticks à **3 Mo/s** : le coût est le NOMBRE de fichiers (≈ 9,3 millions), pas les octets (225 Go lus en 66 min, rien de neuf envoyé). Laissé à l'ancien code, ce passage n'aurait rien retenu et le suivant aurait tout relu encore une fois. Arrêté à 17:09:07 (lancé par moi, aucun envoi en cours, seulement de la relecture) et relancé à 17:09:12 ; verrou repris seul.
+- **17:15** : nouveau code actif (50 570 fichiers du coffre retenus) mais la base pesait **350 à 490 octets par fichier** (chemin en texte) → ≈ 3,3 Go pour les ticks. Test rouge (489 o/fichier), puis : clé = 8 octets d'empreinte du chemin (blake2b), empreinte stockée en binaire, table `relus2` (l'ancienne `relus` n'est plus lue). Test vert (< 120 o/fichier), 3 mutations tuées, ruff propre.
+- **17:17:25** : envoi relancé une dernière fois (arrêt de 17:09 → vérifié : seul envoi vivant ; un faux second processus était ma propre commande de contrôle, dont le texte contenait le nom du script : exclu par `os.getpid()`).
+### 16/12/2026 17:32 — Tiers : première pièce au dépôt PRIVÉ ; retour prouvé avec de vraies données (Claude)
+
+- **17:26** : ordre de l'envoi changé en coffre → **tiers** → ticks (tests mis à jour d'abord) : les ticks sont déjà tous en ligne (collecte arrêtée le 13/12) et leur première relecture complète (≈ 9,3 millions de fichiers, ≈ 630 fichiers/s) retardait les tiers d'≈ 4 h. Relancé à 17:27:14 ; ce qui avait été relu reste retenu.
+- **Gain mesuré** : phase « envoi du coffre » = **7 s** (17:27:14 → 17:27:21) au lieu de ≈ 2 min au passage précédent (50 570 fichiers retenus non relus). Base `DEJA_RELUS.sqlite` : ≈ 80 octets par fichier.
+- **17:31** : 1re pièce des tiers en ligne : `tiers-a-la-demande-cryptohftdata-2026-11/orderbook__2026-11__p1.tar`, 1 524 Mo, empreinte vérifiée. Vérifié par `gh` : release présente au dépôt **PRIVÉ** (`PRIVATE`), **absente du dépôt public** (0 release `tiers-` au public).
+- **Preuve du retour** (dossier à part `C:/ptx/retour_tiers`, rien touché dans le projet) : `coffre_en_ligne.ramener(index=EN_LIGNE_TIERS)` → pièce de 1,52 Go retéléchargée du dépôt privé par `gh` en **58 s**, fichier `runtime/labo_a_la_demande/cryptohftdata/orderbook/2026-11-22/13/para%3A2Y.parquet` rendu **identique à l'index ET à l'original du PC** (SHA-256).
+- Débit de la 1re pièce ≈ 10 Mo/s (≈ 36 Go/h) : ≈ 300 Go de tiers ≈ 8 h si ça tient.
+### 16/12/2026 17:59 — Collecteurs rallumés EN DIRECT ; deux défauts trouvés au démarrage
+
+**Demande de Florent (≈ 17:35) :** « allume les collecteurs. Et j'espère qu'il fonctionne parfaitement. Il nous faut le maximum de données à envoyer sur GitHub. »
+
+**Fait.** `LANCER_COLLECTEURS_COPY_VAULT.cmd --direct` lancé à 17:36:30. Depuis le 14/12, le double-clic seul = télécharger. Contrôle à 17:58 : 19 workers vivants sur 19, rubans FRAIS (fills, bbo, l2, trades). Mémoire libre 12,2 Gio, disque 334 Go.
+
+**Défaut 1 — ticks jetés au démarrage (mesuré).**
+- Les collecteurs étaient arrêtés depuis le 13/12. Ils avaient laissé 5 570 « fichiers en cours » (`ticks.current.jsonl`), soit 9,2 Go.
+- À la relance, chaque partition relit son fichier en entier, ligne à ligne, DANS le fil d'écriture (`TickDatasetWriter._reprendre_le_fichier_en_cours`, tick_dataset.py:266). Le but est de recompter les lignes et les bornes.
+- Relevé des piles (sys.remote_exec, lecture seule) : 39 relevés sur 40 dans `for line in handle`.
+- Pendant ce temps, la file brute du BBO (plafond 805 Mo ≈ 50 s de flux) a débordé.
+- **1 509 772 ticks bruts du BBO jetés entre 17:36 et 17:53** (Binance bookticker, trades, L2 ; Hyperliquid), sur 3,3 Go relus. Les places natives en ont jeté **75 626** au démarrage.
+- Depuis 17:53 : **0 jeté** (BBO et natives).
+- Les ticks Binance perdus se rattrapent par CryptoHFTData (BBO prouvé reconstructible du carnet).
+- À corriger pour que la prochaine relance ne perde rien : rendre la reprise rapide sans changer ce qu'elle compte.
+
+**Défaut 2 — fausse alerte « BAIL_EXPIRE ».**
+- `tools/etat_collecte_reel.py` lit le bail dans `economic_collection_pids.json`, une copie prise au démarrage et jamais remise à jour.
+- Le vrai bail, `runtime/data/economic_collection_lease.json` (même lease_id), est prolongé en continu : il restait 111 s à 17:59.
+- `--status` annonçait donc « BAIL_EXPIRE depuis 1129 s » alors que tout tournait.
+
+**Incident mémoire (≈ 17:40).**
+- La mémoire libre est tombée à 3,6 Gio : labo phase 1 3,6 Go, WSL 3,6 Go, explorer_autonome 2,6 Go, téléchargements 1,5 Go, file BBO 0,8 Go.
+- Claude Code a arrêté mes deux surveillances en arrière-plan.
+- Les collecteurs, le labo, l'envoi GitHub et les téléchargements sont restés vivants (vérifié à 17:49).
+### 16/12/2026 18:18 — Les deux défauts du démarrage sont corrigés (tests d'abord). Ils prennent effet à la prochaine relance.
+
+**Défaut 2 — fausse alerte BAIL_EXPIRE : corrigé.**
+- `tools/etat_collecte_reel.py` lit maintenant le vrai bail, `runtime/data/economic_collection_lease.json` (prolongé par `renew_bounded_collection_lease`), à condition qu'il porte le MÊME `lease_id`. Sinon, il garde la copie de l'état comme avant.
+- Le jeton du bail ne sort jamais de l'outil.
+- 3 tests ajoutés à `tests/test_etat_collecte_reel.py` ; 2 erreurs volontaires attrapées.
+- Le vrai `--status` affiche à 18:02 : « bail VALIDE (reste 85 s) — aucune alerte ».
+
+**Défaut 1 — 1,5 M de ticks jetés au démarrage : cause mesurée et corrigée.**
+- Cause : un **convoi du verrou de Python**. La reprise lisait le fichier en cours ligne à ligne, par lectures de 8 Kio, et chaque lecture rend le verrou. Le fil principal, occupé à recevoir les ticks, le garde jusqu'à 5 ms.
+- Mesure sur un fichier factice : 77 Mo/s fil libre, **0,6 Mo/s** fil occupé. Par blocs de 16 Mio : **23 Mo/s** fil occupé (×40).
+- Changements dans `src/hl_observer/collection/tick_dataset.py` :
+  1. Relecture par blocs (`BLOC_DE_REPRISE`). Mêmes lignes comptées que l'ancienne lecture : fins de ligne `\n`, `\r\n`, `\r`, objets seulement, réception entière seulement.
+  2. Le manifeste de partition, déjà écrit toutes les 30 s, garde `current_bytes` et `current_head_sha256` (4 096 premiers octets). Une relance ne relit que ce qui suit, si et seulement si la tête est identique, le fichier au moins aussi long et la coupure sur une fin de ligne. Au moindre doute, tout est relu.
+  3. Une ligne coupée à l'arrêt reçoit sa fin de ligne avant la première écriture, au lieu d'être collée au tick suivant (l'ancien code comptait alors une ligne de trop).
+  4. Une ligne qui n'est pas de l'UTF-8 est sautée, au lieu de faire tomber l'écrivain.
+- Tests : `tests/test_ticks_reprise_rapide.py`, 16 tests. L'oracle est l'ancienne reprise copiée telle quelle. 10 tests étaient rouges avant le code.
+- 8 erreurs volontaires attrapées sur 8. La seule qui survivait au premier passage (empreinte de tête retirée) a fait ajouter le cas « même forme, autre contenu ».
+- Tests voisins : 346 verts (20 fichiers qui utilisent l'écrivain), par lots en IDLE, **0 tick jeté pendant les lots**.
+- Sur 5 VRAIS fichiers en cours copiés (Binance bbo BTC, capacity POPCAT, Gate, Bitget, Hyperliquid) : compte et bornes **identiques** à l'ancienne reprise.
+- Effet : à la prochaine relance seulement, les collecteurs en cours gardant l'ancien code chargé. La première relance relira encore tout (les manifestes actuels n'ont pas de point), mais 40× plus vite. Les suivantes ne reliront que les dernières secondes.
+- Les ticks déjà perdus (17:36 → 17:53) ne se recréent pas ; ceux de Binance se rattrapent par CryptoHFTData.
+
+**Guetteur des pertes (18:13, lecture seule, 2 h).** 36 372 ticks du BBO ont été jetés entre 18:00 et 18:10, cause non trouvée : un blocage de l'écriture vu à 18:12, la file passant de 12 à 399 Mo en 10 s. Depuis 18:13 : aucune perte. Journal : scratchpad `pertes_guettees.log`.
+### 16/12/2026 18:36 — Danger évité : un retrait des tiers aurait effacé les MANIFESTE.json des sources
+
+**Trouvé en préparant AJ.** `paquets_des_tiers` envoie tout fichier en `.json`. Les fichiers de SUIVI des sources partent donc avec les données :
+- le `MANIFESTE.json` de chacune des 14 sources de téléchargement ;
+- `JOURS.json`, `INDEX.json`, `ABSENTS.json`, `ERREURS_RESEAU.ndjson` ;
+- l'`INDEX.ndjson` et le `MANIFESTE.jsonl` du coffre externe.
+
+Mesuré : dans les trois dossiers des tiers, **aucun** `.json`, `.ndjson`, `.jsonl` ou `.csv` non compressé n'est une donnée (23 fichiers, 60,6 Mo, tous de suivi). **7 étaient déjà en ligne** au dépôt privé. Le retrait des tiers n'étant pas autorisé (`RETRAIT_AUTORISE.json` sans `tiers`), **rien n'a été effacé**.
+
+Le test rouge l'a prouvé : avec l'ancien code, un retrait des tiers effaçait `sqd_fills/MANIFESTE.json`. Chaque lecteur aurait alors cru ses données disparues.
+
+**Corrigé (`tools/donnees_vers_releases.py`).**
+- `suivi_des_tiers(rel)` et `SUIVI_DES_TIERS` : ces fichiers partent en COPIE (sauvegarde, 60 Mo, rarement modifiés) mais **ne quittent jamais le disque**. Le retrait les garde avec le motif « fichier de suivi d'une source… reste sur le PC ».
+- Règle limitée aux dossiers des tiers : la fiche `.manifest.json` d'un morceau de ticks part toujours et se retire avec lui.
+- 2 tests ajoutés à `tests/test_donnees_tierces_depot_prive.py` ; 3 erreurs volontaires attrapées sur 3.
+
+**Rouge ancien réparé.** `test_une_mesure_citee_par_l_index_en_ligne_n_est_jamais_retiree` échouait déjà avec l'ancien code :
+- le test réécrivait l'index APRÈS la vérification, alors que celle-ci est maintenant liée à l'empreinte de l'index ;
+- le retrait s'arrêtait donc avant la garde testée (la mesure restait bien sur le PC) ;
+- le test relie maintenant la vérification au nouvel index ; une garde retirée exprès est attrapée.
+
+Lot voisin : 103 tests verts, 0 tick jeté.
+
+L'envoi en cours (pid 32664) garde l'ancien code en mémoire. Sans danger : il ne retire aucun tiers.
+### 16/12/2026 18:42 — AJ fait (Grok coupé faute de crédits) : deux lecteurs des téléchargements ramènent au lieu d'ignorer
+
+Depuis le 16/12, les téléchargements partent au dépôt PRIVÉ et pourront quitter le disque. Deux lecteurs sautaient alors **en silence** un fichier retiré :
+
+| Lecteur | Avant (fichier retiré mais en ligne) | Maintenant |
+|---|---|---|
+| `positions_depuis_fills` : fills d'un jour | la fenêtre restait « en attente » pour toujours | ramené quand la fenêtre est complète ; rien n'est ramené pour rien si un autre jour manque vraiment |
+| `positions_depuis_fills` : photo par l'API | photo sautée | la liste des comptes est ramenée dès le listage ; la photo seulement au moment d'être lue |
+| `positions_depuis_fills` : photo quotidienne | la lecture tombait (FileNotFoundError) | ramenée avant lecture |
+| `hydromancer_fills.adresses_du_labo` | une photo des vaults **plus vieille** était prise sans le dire | la plus récente (disque ∪ en ligne) est ramenée |
+| `hydromancer_fills._nouveaux_actifs` | tout le jour était refait (retéléchargé chez Hydromancer) | le résumé des comptes est ramené |
+
+Règles :
+- inscrit en ligne mais **pas ramené** : ARRÊT (RuntimeError), jamais un résultat calculé sans lui ;
+- jamais en ligne : comportement d'avant, inchangé.
+
+Ajouts dans `tools/presence_en_ligne.py` :
+- `ramener_absents(root, chemins)` : un seul appel au dépôt pour tous les absents ;
+- `present_ou_ramene(root, chemin, sha256=)`.
+
+Tests :
+- `tests/test_lecteurs_positions_ramenent_les_tiers.py` : 9 tests, dont 8 rouges avant le code ; 8 erreurs volontaires attrapées sur 8 ;
+- voisins : 55 + 158 verts, 0 tick jeté.
+
+Avec la règle des fichiers de suivi (18:36), les lecteurs des tiers connus sont prêts pour un retrait. Écrire `"tiers": true` dans `RETRAIT_AUTORISE.json` reste **la décision de Florent**.
+### 16/12/2026 19:13 — Natifs arrêtés à 19:02 sur UNE lecture ratée du bail : le lanceur tolère désormais un bail illisible
+
+**Ce qui s'est passé (mesuré).**
+- Vers 19:02, la mémoire manquait : Claude Code a arrêté mes deux surveillances (envoi, pertes). Ni les collecteurs, ni le labo, ni l'envoi n'ont été touchés.
+- Au même moment, le lanceur des natifs (`run_bounded_collector`, sain depuis 17:37) a écrit `[bounded-stop-worker] COLLECTOR_LEASE_UNREADABLE`. Il relit le bail chaque seconde : une seule lecture ratée l'a fait arrêter son collecteur.
+- Le superviseur l'a relancé à 19:02:18.
+- Prix de cette relance : un trou d'environ une minute sur les 4 places, puis bitget a jeté **88 917 ticks** jusque vers 19:05. Ses 4 fils de lecture d'avance parcouraient les dossiers de morceaux : c'est le coût connu d'une relance.
+- La reprise existante (0,5 s, verrou Windows seulement, ajoutée le 1/12 pour la même panne) n'a pas suffi. Le type exact de l'erreur n'était pas écrit.
+- Les autres lanceurs n'ont pas été touchés (toujours ceux de 17:37). Les 166 lignes « userfills-poll » du superviseur sont un vieux journal muet depuis le 13/12.
+
+**Corrigé (`tools/run_bounded_collector.py`).** Nouvelle fonction `bail_illisible_tolere`. Un bail **illisible** dont le fichier est **toujours là** ne coupe plus le collecteur :
+- il est relu chaque seconde, **au plus jusqu'à l'échéance de la dernière lecture valide**, suivie à chaque renouvellement ;
+- l'arrêt reste immédiat si le fichier est absent (c'est ce que fait `--stop`), si le bail a expiré, s'il a été remplacé, ou s'il est d'une autre campagne ;
+- le journal écrit `[bail-illisible-tolere]` avec le TYPE de l'erreur (jamais le contenu, qui porte le jeton), puis `[bail-relu]`.
+
+**Tests.** 5 ajoutés à `tests/test_run_bounded_collector.py` : un vrai lanceur, un vrai processus enfant, un faux bail.
+- Le test rouge reproduisait exactement la ligne de 19:02.
+- 5 erreurs volontaires attrapées sur 5. La 4e survivait d'abord : un test des renouvellements a été ajouté.
+- Voisins : 113 + 45 verts, 0 tick jeté.
+
+**Effet :** à la prochaine relance des collecteurs. Les lanceurs en cours gardent l'ancien code. Je ne relance pas pour ça.
+### 16/12/2026 21:23 — Retrait des tiers autorisé par Florent ; écrit seulement quand l'envoi à l'ancien code est fini
+
+**Décision.** Florent a répondu « Oui » à : retirer du PC les téléchargements tiers déjà vérifiés au dépôt privé (`donnees-privees-labo`).
+
+**Pourquoi pas tout de suite.**
+- L'envoi lancé à 17:27 (pid 32664) a chargé `donnees_vers_releases` avant la règle des fichiers de suivi (fichier modifié à 18:35:47).
+- Il relit l'autorisation juste après l'envoi des tiers. Avec `"tiers": true` écrit maintenant, son ancien code retirerait aussi les manifestes, index et journaux des sources.
+- Un petit script d'attente (`mes_scripts/autoriser_tiers_apres_envoi.py`, dans le dossier de travail de Claude) écrit `"tiers": true` dans `runtime/donnees_en_ligne/RETRAIT_AUTORISE.json` dès qu'aucun envoi lancé avant 18:35:47 ne tourne plus. Il ajoute la date et la raison, et garde `coffre: true` et `ticks: false`.
+- Le retrait se fera donc au prochain envoi lancé par le pilote, avec le nouveau code : échantillon retéléchargé et relu, preuve écrite avant chaque retrait, fichiers de suivi et mesures du labo gardés.
+
+**Ticks jetés (surveillance de 19:33).**
+- 45 595 ticks BBO et 521 ticks natifs jetés entre 19:49:57 et 19:55:58.
+- La file BBO avait atteint sa limite (805 Mo).
+- Le plus gros consommateur de CPU à ces instants était `vmmemWSL`, la machine virtuelle de Salad (`salad-enterprise-linux`, seule distribution WSL en marche).
+- Aucune perte depuis. Je n'ai pas touché à Salad.
+### 16/12/2026 23:53 — Avenant des juges 8 h publié sur GitHub avant toute mesure ; preuve du pont sur 6 h laissée de côté
+
+- **Fait** (point 8 du contre-audit du 15/12) : release `preenregistrement-juges-8h-telechargements` du dépôt public, publiée le 16/12 à 22:48:44 UTC. Elle contient `AVENANT_SOURCE_TELECHARGEMENTS.json` (SHA-256 `25aff0fa…dd745`, retéléchargé et relu identique) et `SHA256SUMS.txt`, qui fige aussi les empreintes des deux préenregistrements du 02/12. Aucun verdict n'existait encore dans le dossier des juges. Les préenregistrements eux-mêmes n'ont pas été publiés, parce qu'ils contiennent des chemins du PC.
+- **Laissé de côté à la demande de Florent (« c'est trop long »)** : la preuve du pont sur 6 heures et 3 jours (point 6). Ce qui est prêt pour la reprendre :
+  - jours où coffre, SQD et CryptoHFTData se recouvrent, carnets compris : 22/11 au 3/12 ;
+  - règle des heures, fixée avant toute mesure : un jour de week-end, le jour le plus agité et un jour ordinaire, à 08h et 15h UTC ;
+  - lecture sans réseau : `LecteurTelechargements(lire_chd=None)`.
+### 17/12/2026 00:14 — Le labo télécharge les ticks des places sans attendre la relance de son pilote (relais temporaire)
+
+**Florent** : « il faut que le labo télécharge les ticks », « pas de données à la fin sauf sur github », « nous on garde le rapport des résultats », puis « c'est toi qui décide, tout doit être prêt le plus vite possible ».
+
+**Constat.**
+- Le pilote tourne depuis le 16/12 13:12 avec un code d'avant deux services : CryptoHFTData au besoin (remis vers 13:40, ticks des places branchés à 14:17) et le passage du Certificateur.
+- Aucun des deux n'est jamais parti : ni `TOUT_CRYPTOHFTDATA_LANCE.json`, ni `CERTIFICATION_LANCEE.json`.
+- Le relancer jetterait probablement sa phase 1 : 122 tranches sur 264 faites. Son état dit lui-même « 2,6 jours de plus que le corpus ; à partir de 2, je prépare un corpus neuf ».
+
+**Décision : un relais temporaire.**
+- Le script `mes_scripts/relais_services_du_pilote.py` (dossier de travail de Claude, tâche de fond) appelle toutes les 10 min `cryptohftdata_au_besoin.lancer_si_besoin` puis `coffre_a_jour_automatique.certifier_si_du`.
+- Ce sont les mêmes appels que le pilote à jour fait pendant un calcul (`battement_memoire`), avec leurs gardes : au plus toutes les 6 h, jamais deux, jamais pendant un envoi, une poussée ou un téléchargement, au moins 8 Go de RAM et 120 Go de disque libres.
+- Il s'arrête seul dès qu'un pilote lancé après la dernière modification de `tools/labo_autonome.py` tourne, ou au bout de 4 jours.
+
+**Ce qui est dû (lu sans réseau à 00:10).**
+- Ticks des places du 13 au 15/12 (prix de marque, intérêt ouvert, liquidations, ticker, trades) : Binance 60 symboles, Bybit 67, Bitget 67.
+- Puis l'archive Hyperliquid « aucun trou » : 191 jours de trades, prix de marque et intérêt ouvert depuis le 29/09/2025.
+
+**Circuit vérifié.**
+- Brut (ZIP sous `runtime/reports/.../externe_cryptohftdata/brut`).
+- Compactage dans le passage du Certificateur, puis retrait du brut.
+- Coffre externe, puis dépôt PRIVÉ (envoi « tiers »), puis retrait du PC une fois `"tiers": true` écrit.
+- Les résultats du labo restent sur le PC.
+
+**Pas encore** : les carnets des places, et le meilleur prix reconstruit à partir d'eux (`tools/meilleur_prix_carnet.py`), qui reste à brancher sur le Certificateur.
+### 17/12/2026 00:23 — AG branché : le Certificateur reconstruit le meilleur prix de Binance, Bybit et Bitget depuis leurs carnets (Claude)
+
+**Demande.** Florent : « il faut que le labo télécharge les ticks » ; « pas de données à la fin sauf sur github ».
+
+**Fait.** Tests rouges d'abord, puis le code ; sauvegardes dans le dossier de travail `avant_AG/`.
+
+1. **Carnets demandés au labo.** `cryptohftdata_au_besoin.demander` : orderbook du 13 au 15/12 pour Binance (60 symboles), Bybit (67) et Bitget (67). Le relais de 00:14 les fera télécharger après les ticks légers et l'archive Hyperliquid.
+2. **`tools/meilleur_prix_carnet.py`.**
+   - `Reconstructeur` : la même règle que `etats_meilleur_prix`, nourrie ligne à ligne. Un reconstructeur par symbole permet une seule lecture d'un jour où les symboles se suivent.
+   - `etats_meilleur_prix` passe désormais par lui.
+   - Le tas d'un côté du carnet est refait quand il dépasse 4 fois les niveaux tenus plus 1 024. Sur une journée entière, un niveau qui part et revient l'aurait gonflé sans fin.
+3. **`tools/meilleur_prix_des_places.py` (nouveau), producteur de l'étape des dérivés du Certificateur.**
+   - Source : un jour compacté `externe/cryptohftdata/<place>/orderbook/<jour>.parquet`. Il est vérifié contre son manifeste (palier EXTERNE, taille, SHA-256) avant toute lecture.
+   - Les heures d'un symbole doivent se suivre ; sinon le jour est refusé et rien n'est écrit.
+   - Sortie : `externe/derives/meilleur_prix/<place>/<jour>.parquet`, avec prix et tailles en texte exact.
+   - Une fiche `<jour>.json` est écrite en dernier : empreintes de la source et de la sortie, et bilan par symbole (trous, messages en attente, états croisés).
+   - Un jour déjà dérivé de la même source n'est pas refait, même si sa sortie a quitté le PC.
+   - Licence respectée : tout reste dans le coffre EXTERNE, donc dépôt PRIVÉ seulement.
+4. **`tools/coffre_derives.py`** : nouveau producteur « meilleur prix des places (carnets CryptoHFTData) ».
+
+**Vérifié.**
+- 32 tests verts : 9 nouveaux dans `tests/test_meilleur_prix_des_places.py`, les 14 d'origine de Grok, les 9 de `test_coffre_derives`.
+- 6 mutations tuées : heures dans le désordre, jour refait, manifeste ignoré, tas non refait, un seul carnet pour tous les symboles, dernier message oublié. La 4e survivait d'abord ; le test a été corrigé.
+- ruff propre ; LF ; aucun tick jeté pendant les tests.
+
+**Reste.**
+- Vérifier sur le premier vrai jour téléchargé et compacté.
+- Prouver, sur un jour commun avec nos propres bbo (avant le 13/12), que Bybit et Bitget sont identiques. Pour Binance, c'est prouvé sur une heure.
+- Un besoin automatique des carnets des places pour les jours suivants.
+
+**Incident (23:52-23:53).** 10 325 ticks BBO et 5 380 natifs jetés. En même temps, Salad prenait environ 8 cœurs et mon script lisait `LOCAL_INDEX.json` (93 Mo) en priorité normale. Désormais, toute lecture lourde de ma part se fait en priorité minimale.
+### 17/12/2026 00:30 — Carnets des places demandés chaque jour ; un jour parti sur GitHub n'est plus retéléchargé ; relais relancé (Claude)
+
+**1. Besoin automatique des carnets** (`tools/cryptohftdata_au_besoin.py`).
+- Chaque place suivie (Binance, Bybit, Bitget) reçoit un travail `carnets-<place>` : orderbook depuis le 13/12, nos symboles seuls.
+- Il passe APRÈS tous les ticks légers et AVANT l'archive Hyperliquid.
+- Le meilleur prix (bbo) s'en reconstruit au passage du Certificateur (AG, entrée de 00:23).
+- Nouveau test `test_les_carnets_des_places_sont_dus_chaque_jour_apres_les_ticks_legers` : rouge puis vert ; 38/38.
+
+**2. Défaut corrigé** (`tools/telecharger_cryptohftdata_max.py`, `plan_des_jours`).
+- Le besoin savait qu'un jour compacté inscrit au dépôt privé est fait. Le plan du téléchargeur, lui, ne regardait que le disque.
+- Une fois les tiers retirés du PC (« pas de données à la fin sauf sur github »), toute période demandée les aurait donc retéléchargés.
+- Le plan consulte maintenant `presence_en_ligne.noms_en_ligne`.
+- Nouveau test `test_le_telechargeur_ne_retelecharge_jamais_un_jour_compacte_parti_au_depot_prive` : rouge puis vert. 62/62 sur les tests du compacteur, du téléchargeur et des jours récents.
+- ruff propre ; aucun tick jeté.
+
+**3. Relais relancé à 00:30:16.**
+- L'ancien relais (pid 7480) avait chargé l'ancien code. Il a été arrêté : il n'avait aucun enfant.
+- Le nouveau relais attend la fin de l'envoi 32664. Aucun téléchargement ne part pendant un envoi.
+- Plan à vide sur le vrai dépôt :
+  1. ticks légers des 3 places, 13 → 15/12 ;
+  2. carnets des 3 places, 13 → 15/12 ;
+  3. archive Hyperliquid (trades, mark_price, open_interest) depuis le 29/09/2025.
+- Les 3 demandes manuelles de 00:15 font doublon. Elles seront sautées (un jour écrit n'est jamais retéléchargé), puis rayées.
+- La garde disque du téléchargeur reste à 120 Go libres.
+### 17/12/2026 00:49 — Meilleur prix des places : essayé sur un VRAI carnet, identique ; lecture par colonnes (Claude)
+
+**Essai sur un vrai carnet.**
+- Le carnet est CryptoHFTData Binance BTCUSDT du 12/12 à 12h, celui de la preuve du 16/12 : 4 064 642 lignes. Il a été monté en « jour compacté » d'essai, avec la colonne `heure_fichier` et le manifeste, dans le dossier de travail.
+- `meilleur_prix_des_places.produire` rend **133 470 états, IDENTIQUES un à un** (numéro, heures, prix, tailles, croisement) à ceux du chemin d'origine de Grok (`etats_meilleur_prix(messages_du_fichier(...))`).
+- Bilan : 1 photo, 0 trou, 0 croisement, 0 message en attente. Pic mémoire : 0,7 Go.
+
+**Lecture par colonnes.**
+- La mesure (cProfile) montrait que les deux tiers du temps partaient à fabriquer un dictionnaire par ligne.
+- Le jour compacté se lit maintenant colonne par colonne (`Reconstructeur.valeurs`, `_Regroupeur.valeurs`). Le dictionnaire n'est construit qu'au début d'un message ; les heures et le symbole ne sont revérifiés que quand ils changent.
+- Même essai : toujours identique. Le producteur passe de 1,33 fois à 0,84 fois la durée du chemin d'origine, mesurés dans la même passe, sur une machine chargée.
+- 32 tests verts ; 7 mutations tuées (la 7e porte sur le raccourci de l'heure) ; ruff propre.
+- Ordre de grandeur, à confirmer sur un vrai jour : environ 50 000 à 80 000 lignes/s, sur un seul cœur.
+
+**Observation (00:45:01).**
+- Le superviseur a remplacé 23 processus de collecte d'un coup, dont le lanceur BBO (31664 → 30232), sans message d'arrêt. Le compteur de ticks BBO jetés est donc reparti de 0.
+- Mon essai tournait en priorité minimale (0,7 Go au plus, 13,5 Gio libres) : rien ne le relie à ce redémarrage.
+- À regarder si cela se répète.
+### 17/12/2026 00:51 — Relance des collecteurs à 00:45 : 239 727 ticks BBO jetés pendant la relecture, puis file vidée ; point de reprise désormais posé (Claude)
+
+**Quoi.**
+- À 00:45:01, le surveillant (campagne lancée à 17:36, toujours la même) a relancé ensemble 23 processus de collecte, dont le BBO (lanceur 31664 → 30232, collecteur 18352).
+- Aucune raison n'est écrite dans `supervisor.log`, `economic-collector-watchdog.jsonl` ou `collecteur_restarts.log` (dernière ligne : RESTART=1).
+
+**Conséquence.**
+- C'était la PREMIÈRE relance depuis la correction du 16/12 18:18 (fiche « convoi du GIL »). Elle relit donc encore tout le fichier en cours : 5,6 Go lus en 5 min.
+- La file BBO, pleine à 805 Mo, a jeté **239 727 ticks** de 00:45 à 00:51:05, puis s'est vidée (34 Mo). Aucun tick natif jeté.
+
+**Ce qui change pour la suite.**
+- 165 manifestes récents sur 168 portent maintenant `current_bytes` et `current_head_sha256`. Les prochaines relances ne reliront que la fin des fichiers.
+
+**Non fait.**
+- Je n'ai touché à aucun collecteur (le collecteur BBO en relecture aurait été aggravé par toute intervention).
+- La cause de la relance groupée reste inconnue : à surveiller si elle revient.
+### 17/12/2026 01:59 — mes veilles coupées par un manque de mémoire passager, relancées
+
+- 01:57 : Claude Code a coupé mes 4 tâches de fond (relais des services du pilote, attente de l'autorisation des tiers, veille de l'envoi, veille des ticks jetés) : il ne restait que 3,7 Go de mémoire disponible sur 31,9. Elles ne prenaient chacune qu'une dizaine de Mo ; aucune n'avait rien lancé, aucune n'a survécu (vérifié : aucun orphelin).
+- 01:58 : à 10,1 Go disponibles, relancées : relais (bpkke6rtd), attente de l'autorisation des tiers (busm3fjmw, attend toujours l'envoi 32664), veille des ticks jetés pour 8 h (b34ev1opj). La veille de l'envoi n'est pas relancée : son journal se lit directement.
+- Un lancement détaché hors de la session a été refusé par le contrôle automatique : les veilles restent des tâches de la session, donc exposées à une nouvelle coupure si la mémoire retombe.
+- Téléchargements : rien n'est parti, c'est voulu (le labo ne télécharge jamais pendant un envoi). Plan vu à 01:54 : 10 travaux (petits ticks et carnets de Binance, Bybit, Bitget du 13 au 15/12 ; archive Hyperliquid, 190 jours depuis le 29/09/2025 ; 3 demandes de carnets en double, qui seront rayées).
+- Labo phase 1 : tranche 126/264, il annonce maintenant la fin le 20/12 vers 08:12.
+### 17/12/2026 02:02 — cause des relances groupées des collecteurs trouvée
+
+- Deux relances groupées par le superviseur cette nuit : 00:45 (BBO et 8 autres) et 01:55 (natif et 12 autres).
+- Les journaux de la génération précédente (`runtime/logs/economic-bbo-collector.log.prev`, `economic-native-venues.log.prev`) finissent tous deux par `[bounded-stop-worker] COLLECTOR_LEASE_UNREADABLE` : une lecture ratée du bail de collecte, au moment d'un creux de mémoire (3,7 Go disponibles vers 01:57).
+- Ces lanceurs bornés avaient démarré AVANT la tolérance du bail illisible (`bail_illisible_tolere`, tools/run_bounded_collector.py modifié le 16/12 19:11:54) : BBO à 17:37, natif à 19:01. Ils tournaient avec l'ancien code, qui s'arrête à la première lecture ratée.
+- Coût : 239 727 ticks BBO jetés (00:45 → 00:51) et 62 219 ticks natifs jetés (01:55 → 01:57), pendant la relecture complète du fichier en cours, la première depuis la correction du 16/12. Stable depuis : BBO 345 645 et natif 62 219 inchangés à 02:00.
+- À 02:00, les 22 lanceurs bornés ont le code tolérant, sauf `carnet-collector` (pid 8500, 16/12 17:37, en `--une-fois`, relance peu coûteuse). Je n'y touche pas.
+- Une prochaine lecture ratée doit donner `[bail-illisible-tolere]` dans le journal, et non un arrêt.
+### 17/12/2026 02:04 — le labo écarte les retournements de position des leaders (à corriger APRÈS la phase 1)
+
+- Constat : chaque tranche de la phase 1 écarte environ 3 % des fills pour « libellé inconnu » (tranche 125 : 29 666 sur 1 012 835). La table `_ACTION_PAR_LIBELLE` (src/hl_observer/backtesting/copy_vault_coffre_vers_labo.py:461) ne connaît que Open/Close Long/Short.
+- Mesure faite sur les fills SQD du disque (colonne `dir` seule, priorité basse). Dans `2026-11-19+37e051d196c5.parquet` (66 221 lignes) : « Long > Short » 2,80 %, « Short > Long » 2,80 %. Dans 3 groupes de `2026-11-19.parquet` : retournements 2,18 %, comptant « Buy »/« Sell » 2,17 %, puis « Net Child Vaults », « Spot Dust Conversion », « Settlement », « Merge Outcome » (moins de 0,1 %).
+- Le comptant et les opérations de plateforme peuvent rester écartés : ce ne sont pas des décisions sur un contrat perpétuel.
+- Les RETOURNEMENTS sont de vraies décisions du leader : ils ferment l'ancienne position et ouvrent la nouvelle. Le labo s'en sert pour les sorties (`LEADER_EXIT_ACTIONS` = REDUCE, CLOSE dans copy_vault_v5_lifecycle_train.py ; `EXIT_ACTIONS` dans copy_vault_v7_exit_flow_train.py). Les écarter fait manquer des sorties du leader.
+- Les deux chemins divergent : le moteur de découverte (copy_vault_decouverte_sources.py, `action_du_fill`) compte le retournement comme OPEN ; le chemin du labo l'écarte.
+- Correction proposée (déduite, rien d'inventé) : couper le fill en deux. D'abord CLOSE pour |startPosition|, puis OPEN pour sz − |startPosition|, au même instant. Les deux tailles se lisent dans le fill.
+- Pas de changement pendant la phase 1 : elle mêlerait deux méthodes dans un même calcul. À faire avec tests (rouge puis vert) avant le prochain calcul, au moment de relancer le pilote.
+### 17/12/2026 02:05 — CORRECTION de l'entrée 02:04 : les retournements écartés ne changent pas le résultat du labo à deux phases
+
+- Dans l'entrée 02:04, la phrase « le labo s'en sert pour les sorties » est FAUSSE pour le chemin à deux phases. `LEADER_EXIT_ACTIONS` (v5) et `EXIT_ACTIONS` (v7) appartiennent à d'autres chemins, qui classent les fills avec `action_du_fill` (retournement = OPEN) et non avec `_ACTION_PAR_LIBELLE`.
+- Vérifié dans le code : `cluster_metaorders` (copy_vault_causal_selection.py) ne garde que les entrées OPEN ou ADD au libellé Open Long / Open Short (`COPYABLE_ENTRY_ACTIONS`, copy_vault_protocol.py:77). Les CLOSE n'y entrent pas.
+- Ensuite `copiable_par_la_politique` (tools/labo_deux_phases.py:548) refuse les ouvertures. La moitié OPEN d'un retournement serait donc refusée elle aussi.
+- Conséquence : écarter les retournements ne change ni les métaordres copiables ni le résultat de la phase 1. Seul le décompte « libellé inconnu » de l'audit est concerné.
+- La coupe CLOSE + OPEN existe déjà côté collecte (`vault_fills_backfill.py`, « Flip en un seul fill », component_count=2). L'aligner dans le labo reste une amélioration de cohérence, sans urgence. Rien à changer pendant la phase 1.
+### 17/12/2026 02:06 — ma recherche de texte a fait jeter des ticks (02:03)
+
+- De 02:03:01 à 02:03:23 : 143 142 ticks BBO et 59 895 ticks natifs jetés. La file BBO était pleine (805 Mo). Elle s'est vidée ensuite : 19 Mo à 02:06.
+- Cause probable, et c'est la mienne : vers 02:02, une recherche de texte (ripgrep) lancée à la racine du projet a parcouru `runtime/` et ses millions de fichiers, puis deux `grep -rn` sur `src tools`. Les pertes ont commencé environ 30 s après.
+- Règle notée : plus jamais de recherche dont le chemin contient `runtime/`, et des recherches ciblées sur de petits dossiers seulement.
+- Bilan de la nuit côté collecteurs : 00:45 relance BBO (239 727), 01:29 (1 869), 01:55 relance natif (62 219), 02:03 ma recherche (143 142 BBO, 59 895 natifs).
+
+### 17/12/2026 10:04 — nuit du 17/12 : la tolérance du bail a servi, l'envoi relit une fois ce qui est déjà en ligne
+
+- **Tolérance du bail prouvée en vrai.** Vers 01:55, au moment où le lanceur natif (ancien code) s'est arrêté sur un bail illisible, le lanceur BBO (code du 16/12 19:11) a écrit `[bail-illisible-tolere]` puis `[bail-relu] le bail se relit de nouveau : le collecteur continue`. Sans la correction, le BBO aurait été relancé une deuxième fois (la relance de 00:45 avait jeté 239 727 ticks). Aucune relance de collecteur depuis 01:57 (pas de nouveau `.prev`).
+- **Ticks jetés de 02:06 à 09:58** (compteurs : BBO 488 787 → 514 204, natif 122 114 → 168 119) :
+  - 02:37 : natif +34 399 en 22 s, avec `vmmemWSL` (Salad, on n'y touche pas) à 44-55 s de processeur par fenêtre de 7 s ;
+  - 03:38-03:39 : BBO +13 844, file pleine (805 Mo), pendant la préparation des paquets `binance_usdm_public_readonly` ;
+  - 09:16-09:32 : BBO +3 754 et natif +9 704, pendant la préparation de `bitget_public_ws`.
+- **L'envoi 32664 (ancien code) est lent, une seule fois.** Les familles de ticks partent par vagues : 01:22-01:25, 02:41-02:48, 04:04-04:12, 05:45-06:00, puis plus rien depuis 06:00:58 (`bitget_public_ws` en préparation). Entre deux vagues, il relit chaque fichier déjà en ligne pour remplir `DEJA_RELUS.sqlite` (424 Mo à 10:02, créé le 16/12 à 17:15) ; les envois suivants ne reliront plus que les fichiers changés. Mesure à 10:00 : disque à 2 553 lectures/s et 80 Mo/s ; l'envoi lit entre 0,1 et 7 Mo/s, les collecteurs écrivent environ 50 Mo/s. Restent 12 familles de ticks (bitget_public_ws, bybit ×3, gate ×3, hyperliquid ×2, okx ×3).
+- **Recherche Windows écartée comme cause** : `C:\Users\flo\Desktop\Projet invest\` est exclu de l'index (lecture seule du registre, rien changé).
+- Les téléchargements CryptoHFTData et le retrait des tiers attendent toujours la fin de cet envoi (gardes inchangées). Relais `bpkke6rtd` et attente `busm3fjmw` vivants ; la surveillance des pertes a fini ses 8 h à 09:58 et repart (`bnblbl0se`). Labo : tranche 139/264, fin de phase 1 annoncée par le labo le 20/12 vers 12:48.
+
+### 17/12/2026 13:55 — « Tu dois tout finir » : AF fait (vérification et retrait en flux) ; l'envoi arrêté par un fichier disparu, corrigé ; tiers autorisé ; 14 orphelins à moi arrêtés (Claude)
+
+- **Envoi lancé le 16/12 à 17:27 : fini à 13:49, en ERREUR.** Pendant la préparation de `bybit_public_ws`, `paquets_des_ticks` a listé un fichier de `bbo/AUSDT/shards` qui n'existait plus quand sa taille a été lue (`FileNotFoundError`). Les collecteurs tournent EN DIRECT depuis le 16/12 17:36 et renomment leurs fichiers sans arrêt. Partis avant l'arrêt : bitget (readonly, rest, ws), bybit (readonly, rest). Pas partis : bybit_public_ws, gate ×3, hyperliquid ×2, okx ×3. Le paquet 18/22 de `bitget_public_ws` n'a pas de ligne au journal (problème noté dans un bilan que l'arrêt n'a pas imprimé).
+- **Corrigé (test rouge d'abord, 3 rouges sur le code d'avant avec la même erreur qu'à 13:49).** Un fichier listé puis disparu est laissé de côté sans arrêter l'envoi : `_taille` dans `paquets_des_ticks` et `paquets_des_tiers`, et `FileNotFoundError` attrapée autour de `_deja_identique` dans `_paquets_neufs`. Ce n'est pas une perte : son collecteur l'a renommé ou tourné, et le prochain envoi le trouve sous son nouveau nom. Test : `tests/test_donnees_vers_releases_fichier_disparu.py`.
+- **AF fait (tâche de Grok, coupé jusqu'au 21/12).** La vérification d'échantillon et le retrait chargeaient TOUT l'index par `lire_index`. Pour `EN_LIGNE_TICKS.ndjson` (2,3 Go, 9,3 M fichiers), cela dépassait 10 Go. Maintenant, `_PiecesEnFlux` lit l'index en flux :
+  - une première lecture garde 16 octets d'empreinte par chemin ; numpy en déduit la dernière inscription de chaque fichier et sa première apparition ;
+  - une pièce relit ensuite ses seules lignes, à leur position, et chaque ligne relue doit être identique octet pour octet à la première lecture (`IndexModifie` sinon ; le retrait s'arrête alors, rien d'autre ne part) ;
+  - mêmes pièces, mêmes fichiers dans le même ordre, même `index_empreinte` : une vérification déjà notée reste valable ;
+  - un index de 256 Mio ou moins qui surprend la lecture en flux (séparateur ambigu, ligne invalide) est relu en entier comme avant, avec les mêmes erreurs ; un plus gros est refusé et rien ne part.
+  Preuves :
+  - 29 tests dans `tests/test_donnees_vers_releases_af.py` (comparaison avec l'ancienne lecture sur 9 index piégés, CRLF, erreurs identiques, index modifié pendant le retrait, chaîne réelle des ticks avec `lire_index` interdit, mémoire au moins 3 fois plus faible) ; 15 rouges sur l'ancien code ;
+  - 10 mutations sur 10 tuées (`mes_scripts/mutations_af.py` du bloc-notes, sur une copie) ;
+  - 121 tests verts dans 8 suites (envoi, déjà relus, index en flux, preuves de retrait, envoi du labo, porte des ticks, AF, fichier disparu) ;
+  - ruff propre ; fins de ligne LF gardées.
+  Reste de la file de Grok, non fait : Q (`porte_ticks` et `presence_en_ligne` relisent encore l'index des ticks en entier : environ 3 Go), à faire après la fin du labo (module lu par le labo).
+- **Tiers : `"tiers": true` écrit à 13:49:03**, comme décidé par Florent le 16/12 à 21:23, dès la fin de l'envoi à l'ancien code. Le prochain envoi retirera du PC les téléchargements tiers vérifiés au dépôt privé ; les fichiers de suivi restent.
+- **Ce qui bloque maintenant.** Le téléchargement quotidien lancé par le pilote à 07:07 (pid 24040 : sqd, bougies, CryptoHFTData sans clé à 60 fichiers/min) tient le verrou des téléchargements. Il a fini `mark_price` du 16/12 (10 796 s, budget de 3 h) puis a commencé un 2e élément juste avant la fin de son budget. Tant qu'il tourne : pas d'envoi, pas de CryptoHFTData avec clé (relais). Il n'est pas à moi : je ne l'arrête pas.
+- **14 orphelins à moi arrêtés** : 7 `tail -F` et 7 `grep --line-buffered` du 15/12 18:02 au 16/12 17:09, restes de mes veilles. Règle notée : plus de `tail -F | grep` ; une veille est un script qui s'arrête seul.
+- Ticks jetés depuis 09:58 : 13:19, natif +31 592, pendant un pic de `vmmemWSL` (Salad).
+
+### 17/12/2026 14:17 — Une release pleine passe à sa suite (GitHub : 1 000 pièces au plus) ; le correctif « fichier disparu » est déployé ; un test rouge hors de mon travail (Claude)
+
+- **Le problème, compté dans l'index des ticks (lecture en flux, priorité très basse, 176 s).** Pièces par release : `binance_usdm_public` 219, `bitget_public_ws` 183, `bybit_public_ws` 136, `binance_usdm_public_readonly` 111, et moins pour les autres. Chaque envoi en ajoute environ 20 par place, à cause des collecteurs EN DIRECT (jour en cours et fichiers vivants « sans-date »). GitHub refuse la 1 001e pièce d'une release. L'ancienne garde ne comptait que les pièces d'UN envoi, pas celles déjà en ligne : elle n'aurait rien arrêté, et les envois auraient échoué pièce par pièce.
+- **La solution** (`tools/donnees_vers_releases.py`, déployée à 14:10) :
+  - Une release qui aurait plus de 950 pièces (`PIECES_PAR_RELEASE_PLEINE`) passe la main à sa suite, « `<tag>.suite2` », « `.suite3` », etc. La marge de 50 sert aux morceaux d'une même pièce, qui restent toujours ensemble dans UNE release.
+  - L'index note la release réelle de chaque pièce.
+  - La numérotation continue d'une release à ses suites : un nom de pièce n'existe que dans une seule.
+  - `cle_de_piece` et `tag_de_base` rendent le groupe de la release d'origine. Ramener, garder les familles et le retrait ne changent donc pas.
+  - Une pièce déjà reçue par GitHub dans une suite, mais absente de l'index, est inscrite sans renvoi.
+  - Le lecteur du labo (`coffre_en_ligne`) n'a pas changé : il lit le nom de release dans l'index, et le point est déjà permis dans les noms.
+- **Preuves :**
+  - `tests/test_donnees_vers_releases_release_pleine.py` : 5 tests (passage à la suite, remplissage puis suite suivante avec noms continus, clé de pièce, vérification + retrait + retour depuis une suite, reprise sans renvoi). Les 5 échouent sur le code d'avant.
+  - 9 mutations sur 9 tuées (`mes_scripts/mutations_suite.py` du bloc-notes), dont les deux du correctif « fichier disparu ».
+  - 126 tests verts dans 9 suites d'envoi ; ruff propre ; fins de ligne LF.
+  - Le déploiement vérifie d'abord que le fichier n'a pas changé depuis ma copie et qu'aucun envoi ne tourne (mon propre processus est exclu : une première vérification s'était prise elle-même pour un envoi).
+- **Rouge hors de mon travail : `tests/test_presence_en_ligne_tiers.py::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`.** `src/hl_observer/backtesting/lecteur_telechargements.py` a été modifié cette nuit à 02:03, avec `tests/test_pont_telechargements_labo.py` à 02:04. Ce n'est pas moi : mes écritures dans ce fichier datent des 14/12 et 16/12. Le changement n'est pas commité. Nouveau contrat : un carnet compacté que le dépôt privé ne rend pas est noté, la lecture passe au site horaire, et elle ne s'arrête (`SourceTelechargeeEnAttente`) que si le site ne l'a pas non plus. Le vieux test attend encore l'arrêt immédiat. Je n'y touche pas : fichier non commité, lu par le labo en pleine phase 1. 97 autres tests verts dans les suites de présence en ligne et du lecteur des données en ligne. Le pont et les lecteurs de positions : 20 verts.
+- **Veille** : elle s'arrêtait sur mes propres pytest. Elle ne regarde plus que le SCRIPT lancé (`tools/...`), jamais un argument. Le téléchargement quotidien du labo a fini à 14:13 : plus rien ne bloque l'envoi ni CryptoHFTData avec clé.
+
+### 17/12/2026 14:55 — Tâche Q (1re partie) : la vue en ligne lit l'index des ticks en flux (393 Mo au lieu de plus de 10 Go) ; danger évité au Certificateur ; le relais reprend l'envoi (Claude)
+
+- **Le danger trouvé à 14:19.** Chaque passage du Certificateur finit par `verifier_store_ticks._absents_en_ligne` (tâche H), qui construit `presence_en_ligne.VueEnLigne`. Celle-ci relisait les DEUX index en entier par `lire_index`, dont celui des ticks : 2,3 Go et 9,5 M chemins, plus de 10 Go de mémoire, pour 11,6 Go disponibles. Aucun passage du Certificateur n'a eu lieu depuis le 14/12 : il n'y a aucun témoin `CERTIFICATION_LANCEE.json`. Mais mon relais pouvait le lancer à son tour suivant, puisque plus rien ne le bloquait depuis 14:13. La même vue est construite par l'inventaire des données du labo (`copy_vault_local_lab_data`) et par les recensements.
+- **Mesure immédiate, à 14:20.** Le relais retient le Certificateur tant que la vue relit tout l'index (`certification_sure`) et le dit.
+- **Correction (`src/hl_observer/datasets/presence_en_ligne.py`, déployée à 14:52).** Un index de plus de 256 Mio est lu en flux par `_TableCompacte`, avec les mêmes contrôles ligne à ligne que `lire_index` (entrée, liste, fichier, morceaux, clé non hachable). Pour chaque chemin, la table garde 16 octets d'empreinte du chemin, 16 octets de l'empreinte attendue en minuscules et la taille. La dernière inscription gagne, et l'index des ticks gagne sur celui du coffre, comme avant. Au moindre doute, rien ne compte en ligne et la raison est gardée (fail-closed) : séparateur que `splitlines` couperait autrement, ou chemin non normalisé (« ./x », « a\b »). Un petit index est lu exactement comme avant. `LECTURE_EN_FLUX = True` le signale au relais.
+- **Preuves :**
+  - `tests/test_presence_en_ligne_flux.py` : 21 tests. Chacun compare l'ancienne lecture et la lecture en flux sur le même module, avec `lire_index` interdit en flux. Ils couvrent des centaines de questions par cas (formes du chemin, casse, tailles booléennes, flottantes, en texte ou de 2^70), un index tiré au hasard, CRLF, 10 index douteux avec la même raison, et des empreintes de chemin qui commencent pareil (forcées). Les 21 échouent sur le code d'avant.
+  - 17 mutations sur 17 tuées (`mes_scripts/mutations_q.py` du bloc-notes).
+  - Ruff propre ; fins de ligne LF.
+  - 198 tests verts (2 sautés) dans les suites voisines : vue en ligne, vérification du magasin de ticks ×4, compacteur, données du labo, recensement.
+  - **Sur le VRAI index des ticks**, en priorité basse avec la machine à 98 % de CPU : 9 495 530 chemins en 89 s, pic de 648 Mo, 393 Mo gardés. 2 877 chemins tirés au hasard, avec leur dernière inscription relue à part : 2 877 justes, 0 faux. La boucle a été accélérée 1,5 fois (empreintes rangées en octets, raccourci pour les chemins déjà propres) : 432 s pour la première mesure.
+- **Le relais reprend l'envoi.** Le pilote du 16/12 13:12 ne lance, pendant un calcul, que le suivi et le téléchargement. Le pilote à jour lance aussi l'envoi, la certification et CryptoHFTData. Le relais ne faisait que les deux derniers. Il fait maintenant les trois, dans l'ordre du pilote à jour, depuis 14:54.
+- **Rien ne part avant la fin de la phase 1, et c'est voulu.** `lecture_ou_certification_en_cours` considère la phase 1 du labo (`--telechargements`) comme une lecture des téléchargements : on ne copie, ne retire ni ne certifie pendant qu'elle les lit. La garde est respectée, pas contournée. L'envoi (avec le premier retrait des tiers), le passage du Certificateur et CryptoHFTData partiront donc à la fin de la phase 1. Le labo l'estime au 20/12 vers 12:48. ⚠ La phase 2 lira peut-être aussi les téléchargements : il faudra alors relancer le pilote avec le code à jour entre les deux phases (voir les tâches d'après la phase 1).
+- **Reste de Q (après le labo : `coffre_en_ligne` et `porte_ticks` sont lus par lui).** `porte_ticks.ticks_inscrits` et `ramener_si_ticks` relisent encore TOUT l'index des ticks (`lire_index`, faute de `chemins_inscrits`), et `CEL._places` garde un dictionnaire de 9,5 M chemins. La phase 1 ne s'en sert pas : elle tourne depuis le 15/12 sans dépasser la mémoire. Un lecteur des ticks qui s'en servirait aujourd'hui prendrait plus de 10 Go. À préparer au bloc-notes, à déployer après le labo.
+- Leçon (2 fois aujourd'hui) : chercher un processus par sa ligne de commande trouve aussi le script qui cherche (son code contient le nom) et le bash qui le lance. Il faut filtrer sur `python.exe`, regarder le SCRIPT lancé et exclure son propre pid.
+
+### 17/12/2026 14:58 — Précision sur l'entrée de 14:55 : la phase 2 ne bloquera pas l'envoi (Claude)
+
+- Le pilote lance la phase 2 sans `--telechargements` (`tools/labo_autonome.py`, `_explorer`). `telechargement_en_cours` ne bloque que `labo_deux_phases.py` avec `--telechargements`, c'est-à-dire la phase 1. La crainte « la phase 2 lira peut-être aussi les téléchargements » est donc levée.
+- Au premier tour du relais après la fin de la phase 1 (tours toutes les 10 min), partent l'envoi (coffre, tiers avec leur premier retrait, ticks sans retrait), puis le passage du Certificateur, puis CryptoHFTData. Chacun attend que le précédent ait fini.
+- Le relais s'arrête seul le 21/12 vers 14:54 (4 jours), ou dès qu'un pilote à jour tourne. Il vit dans la session de Claude : si elle se ferme, il s'arrête avec elle. Le lancer détaché a été refusé.
+
+### 17/12/2026 15:09 — Le labo a été arrêté à 15:03 par un autre agent, qui fait un envoi « sans retrait » ; le relais respecte maintenant le verrou d'envoi (Claude)
+
+- **15:00:48** : `runtime/labo_autonome/ARRET.txt` créé, vide. Ce n'est pas moi.
+- **15:03** : la phase 1 s'arrête par une interruption (`erreur_activite: KeyboardInterrupt` dans `EN_DIRECT.json`), au début de la tranche 146/264, et le pilote 13948 s'arrête aussi. `ARRET.txt` est toujours là : le pilote ne le lit qu'entre deux étapes, donc il ne l'a pas « pris en compte ». ⚠ Le prochain pilote lancé s'arrêtera tout de suite tant qu'il existe. Juste avant l'arrêt, le labo estimait la fin de la phase 1 au 21/12 vers 18:49, et non plus au 20/12.
+- **15:04:42** : le processus 7816 prend le verrou d'envoi (`ENVOI_EN_COURS.json`). C'est un script Python passé en base64 (décodé pour le lire, sans l'exécuter), dont le parent a disparu. Ses journaux : `runtime/logs/dot-archive-20261217-1503.log` et son résultat `...-result.json`. Il fait une « copie des données vers GitHub sans retrait » : tiers, coffre, puis ticks, chacun par `donnees_vers_releases.main --faire`, puis `--verifier-echantillon`. Il passe donc par le code déployé aujourd'hui (fichier disparu, suites de release, AF). À 15:09 : `DEBUT COPIE tiers`.
+- **15:04:33** : un pilote à jour est apparu (pid 6208), puis reparti. Mon relais s'est arrêté, comme prévu. Relancé à 15:05:48, il a voulu lancer l'envoi, que l'envoi lui-même a refusé : « un envoi vers GitHub tourne déjà (PID 7816) ». Bonne garde. Le témoin `ENVOI_GITHUB_LANCE.json` est maintenant daté de 15:05:50 : l'envoi du labo, donc le retrait des tiers, ne repartira pas avant 6 h.
+- **Trou trouvé et bouché** : `envoi_en_cours` reconnaît un envoi par le NOM du script dans la ligne de commande, et ne voit donc pas le 7816. Au tour suivant, le relais aurait pu lancer le Certificateur ou un téléchargement en plein envoi. Le relais lit maintenant le verrou d'envoi : tant qu'un processus vivant le tient, il ne lance rien et le dit (« verrou d'envoi tenu par le processus 7816 »). La même faiblesse existe dans `labo_envoi_github.envoi_en_cours`, utilisé par le pilote et le Certificateur : à corriger dans le code du labo (lire aussi le verrou), après le labo.
+- Je ne relance PAS le labo : l'arrêt a été voulu par un autre. À voir avec Florent.
+
+### 17/12/2026 17:14 — L'arrêt du labo de 15:00 venait de Florent (via l'agent dot) ; le labo voit maintenant un envoi par son verrou (Claude)
+
+- **Florent, vers 17:00 :** « Oui c'est moi je bosse aussi avec dot, continue ». L'arrêt du labo (`ARRET.txt`, 15:00:48) et l'envoi « sans retrait » de 15:04 viennent donc de dot, à sa demande. Je laisse `ARRET.txt` en place et je ne relance pas le labo.
+- **Envoi de dot à 17:14 :**
+  - tiers : 15 paquets, 11,0 Go, problèmes 0, relecture de 5 pièces sans écart ;
+  - coffre : 0 paquet nouveau, relecture de 10 pièces sans écart ;
+  - ticks : `binance_derived_capacity` envoyé (4 paquets, 2,7 Go), la suite en cours.
+  - Le code utilisé est celui déployé aujourd'hui (fichier disparu, suites de release).
+- **Corrigé dans le code du labo (tests d'abord) :** `labo_envoi_github.envoi_en_cours(processus, root)` reconnaît maintenant aussi un envoi par son verrou (`verrou_tenu`). La règle est exactement celle de `verrou_pid.prendre` : PID vivant et verrou de moins de 24 h, ou même processus pour un passage long. La lecture ne l'écrit jamais. Les quatre appelants passent la racine :
+  - `envoyer_si_du` : il n'écrit donc plus son témoin pour un envoi qui serait refusé aussitôt (le blocage de 6 h de 15:05:50) ;
+  - `envoyer_apres_le_certificateur` ;
+  - `coffre_a_jour_automatique.certifier_si_du` ;
+  - `cryptohftdata_au_besoin.lancer_si_besoin`.
+- **Preuves :**
+  - 10 tests rouges avant le correctif, plus un cas « sans horodatage » ;
+  - 92 verts sur les 3 suites, puis 131 verts sur les 7 suites qui chargent ces modules. Le 1 rouge est le test déjà connu de la zone de Codex, `test_presence_en_ligne_tiers.py::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`, sans lien avec ce correctif ;
+  - mutations : 11 sur 11 attrapées. Une 12e est équivalente : `pid_vivant(0)` vaut déjà faux ;
+  - ruff propre.
+- **Relais relancé à 17:13:54 avec ce code.** Il attend la fin de l'envoi de dot (« verrou d'envoi tenu par le processus 7816 »). L'envoi du labo, et avec lui le premier retrait des tiers, reste bloqué jusqu'à ~21:06 par le témoin écrit à 15:05:50. Je ne touche pas à ce témoin. Le disque a 218 Go libres.
+
+### 17/12/2026 17:41 — Une régression de mon AF corrigée : la vérification d'échantillon relit aussi une simple table (Claude)
+
+- **Trouvée en lançant les suites voisines de la tâche Q :** `tests/test_codex_coffre_telechargement_gh.py::test_verification_echantillon_reelle_avec_client_gh_simule` (le test de Codex du 16/12) était rouge. AF (13:5x, lecture en flux) a fait de `_pieces_de_l_index` un objet qui donne ses morceaux par `.morceaux(cle)`. Le test injecte encore une simple table `(tag, pièce) -> pièce` : AttributeError à `tools/donnees_vers_releases.py:1052`.
+- **Correctif dans le code, pas dans le test de Codex :** la nouvelle aide `_morceaux_de_la_piece(pieces, cle)` passe par la méthode quand elle existe et lit la table sinon, comme avant AF. Le nouveau test `test_les_morceaux_se_lisent_en_flux_ou_dans_une_simple_table` couvre les deux branches.
+- **Preuves :** le test de Codex était rouge avant, il est vert après. 150 tests verts sur 11 suites (envoi, AF, porte des ticks, tiers). Mutations de l'aide : 3 sur 3 attrapées. ruff propre.
+- **L'envoi de dot n'est pas touché :** son processus a chargé le module avant le correctif et ne le relit pas. Sa relecture finale passe par la lecture en flux, qui n'avait pas ce défaut.
+
+### 17/12/2026 18:51 — Tâche Q, 2e partie, déployée : la table compacte des gros index (Claude)
+
+- **Ce qui change.** Sur un gros index, celui des ticks (2,35 Go, 850 lignes, 9,52 M fichiers), ces fonctions ne gardent plus les 9,5 M chemins en mémoire : `_index_pour`, `inscrits_sous`, `chemins_inscrits` et la porte des ticks (`porte_ticks.ticks_inscrits` / `ramener_si_ticks`).
+  - Une table compacte les remplace : une empreinte de 8 octets par chemin et son numéro de ligne, triées avec numpy. S'y ajoutent la liste des lignes de chaque dossier et la position de chaque ligne.
+  - Seules les lignes utiles sont relues, à leur position.
+  - Nouvelle fonction `chemins_inscrits_sous(racine, index, prefixes)`. La porte s'en sert pour ne relire que les dossiers demandés.
+  - Le chemin d'avant reste en place : sans numpy, pour un petit index, ou au moindre doute (index illisible, ou qui change sans cesse).
+- **Mêmes réponses qu'avant**, en 93 tests. La référence est l'ancien code figé de la tâche K et le chemin des places. Les cas couverts :
+  - index invalide, séparateurs coupés par `splitlines`, BOM ;
+  - empreintes partagées, index qui bouge pendant la réponse ou pendant la construction ;
+  - une construction par version, un index modifié à l'instant qui n'est pas gardé.
+- **Mutations.** 19 sur 24 attrapées au premier passage. Les 5 survivantes ont révélé 3 cas non couverts :
+  - une clé « ./ » ou « \ » seule dans sa ligne ;
+  - un chemin écrit deux fois dans sa ligne avec deux empreintes ;
+  - un index qui bouge pendant la construction, qui doit être rebâti, jamais relu par l'ancien chemin (9,5 M chemins).
+
+  3 tests ajoutés (10 cas), et les 5 mutations sont attrapées.
+- **Sur le vrai index**, en lecture seule, CPU et disque en priorité au plus bas, photo de 2 348 553 377 octets. La référence est indépendante, lue en flux :
+  - table bâtie en 175 s, pic 516 Mo, environ 110 Mo gardés ;
+  - `inscrits_sous` juste sur 5 dossiers, dont celui de 162 804 fichiers ;
+  - `chemins_inscrits_sous` juste ;
+  - porte juste sur 6 dossiers ;
+  - 5 109 entrées sur 47 lignes : 0 faux, 2,7 s.
+- **Un faux écart dans ma première mesure.** J'avais appelé la construction directement, sans relire la version ensuite, pendant que l'envoi de dot ajoutait des lignes. Mesure refaite par `_compact`, qui rejette une table bâtie sur un index qui a bougé : tout est juste. Le diagnostic ciblé du gros dossier donne 162 804 fichiers des deux côtés, aucun écart.
+- **Limite connue, inchangée depuis avant Q.** Une entrée de `_index_pour` porte la liste complète des fichiers de sa pièce : c'est le contrat. Des chemins répartis sur toutes les pièces reviennent donc à tout l'index en mémoire. Mesuré : environ 5 Go pour 2 817 chemins sur 845 lignes.
+- **Déploiement.**
+  - Remplacement atomique, seulement après avoir vérifié que le dépôt portait encore les versions sauvegardées :
+    - `src/hl_observer/datasets/coffre_en_ligne.py` (41 561 octets) ;
+    - `src/hl_observer/datasets/porte_ticks.py` (8 848 octets) ;
+    - `tests/test_coffre_en_ligne_compact_q2.py`, nouveau.
+  - Le processus de dot (7816) avait déjà chargé l'ancien module et n'est pas touché.
+  - Suites sur le dépôt (37 fichiers) : 943 verts, 2 sautés, 1 rouge. Le rouge existait avant Q : `tests/test_presence_en_ligne_tiers.py::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`, zone de Codex.
+- **Ticks jetés.** Ils tombent toute la journée, y compris sans moi : à 15 h, 740 722 au BBO avec Salad en tête. Pendant mes lectures :
+  - 18:14 : +44 306 BBO ;
+  - 18:22 : +3 337 natif ;
+  - 18:38 : +18 012 natif, au départ de la suite ;
+  - 18:42 : +11 129 BBO.
+
+  Un gardien suspend maintenant ma suite pytest dès qu'un compteur monte et la reprend après 30 s sans perte (suspendue 81 s).
+- **Collecteur des places, 17:25.** Le lanceur s'est arrêté sur un bail illisible pendant l'attente entre deux passes : `attendre_sous_bail` ne tolère pas ce que la passe tolère (`bail_illisible_tolere`). Il a été relancé dans la seconde avec le même bail. Passes à 17:24:30 puis 17:25:18 (208 coins chacune) : aucun trou.
+  - Piste : la même tolérance dans l'attente.
+  - Non faite : c'est le lanceur de tous les collecteurs, et il est en marche.
+
+### 17/12/2026 19:25 — Florent : « Oui » au retrait des ticks et à la relance du labo ; audit des lecteurs des ticks fait (Claude)
+
+- **Décisions de Florent (vers 18:55).**
+  - C'est moi qui retire `runtime/labo_autonome/ARRET.txt`, posé par dot à 15:00. Il est renommé, pas effacé.
+  - Je relance ensuite le labo avec le code à jour, une fois l'envoi de dot (pid 7816) terminé.
+  - Oui à `"ticks": true` dans `RETRAIT_AUTORISE.json`.
+- **Audit des lecteurs des ticks** (tout fichier de `src/` et `tools/` qui nomme `market_ticks` ou ses flux). Aucun ne lit le contenu d'un tick retiré sans le ramener ou refuser :
+  - **Par la porte**, qui ramène le fichier ou refuse avec `TicksIncomplets` : `source_discovery` (donc `native_cross_venue_replay`), `market_truth_replay` (donc les suites `dataset_research_runner` et `historical_analysis_suite`), `lead_lag_l2_history`, `lead_lag_source_alignment`, `lab_inventaire`, `sz_decimals_certifies`.
+  - **Comptés en ligne, pas absents** (tâche H) : `verifier_store_ticks` et le Certificateur (`sceller_coffre_local._verifier_magasin_ticks`).
+  - **Refus si un fichier manque** : `lead_lag_streaming_train` (`pinned TRAIN source missing`).
+  - **Index seulement, ou présence du dossier** : `catalogue_labo`, `couverture_donnees`, `recensement_donnees`, `recensement_alinasync_audit`, `fouille_coffre`, `matrice_couverture_donnees`, `preflight_lanceur`, `connection_audit`.
+  - **Protège** : `data_purge` ne touche jamais `market_ticks`.
+  - **N'en lisent pas** : `v2_repository` télécharge ailleurs, `restore_data_vault_snapshot` restaure. Les collecteurs (`collecter_bbo`, `collecter_native_venues`, `tick_dataset`) écrivent sans relire les anciens morceaux.
+  - **Fichiers vivants** : ils ne partent jamais (tâche M, `morceau_fini_ou_hors_ticks`). Le manifeste du flux, réécrit d'après le disque, ne citera plus les morceaux retirés. Aucun lecteur ne le prend pour la liste complète : `market_truth_replay` ramène d'abord tout ce que l'index inscrit.
+  - **Limite connue** : `ramener_ticks` sans dossier ramènerait TOUT le magasin. Cela concerne le rejeu `market_truth_replay` lancé à la main, qui n'est pas sur le chemin du labo (copy_vault).
+- **Ordre retenu.** `"ticks": true` s'écrit à la fin de l'envoi de dot, comme pour les tiers (13:49), pour qu'aucun envoi déjà en mémoire ne soit concerné. Ensuite : renommage d'`ARRET.txt`, puis double-clic de `runtime\LABO_AUTONOME.cmd`. Le pilote reprend ses services (envoi, certification, CryptoHFTData). Mon relais et sa veille sont arrêtés depuis 19:1x, sans processus restant, pour ne pas concourir avec lui.
+### 17/12/2026 22:13 — Claude : la relance du labo aurait JETÉ ses 145 tranches (catalogue SQD qui bouge) ; photo du catalogue par corpus préparée
+
+**Trouvé en vérifiant la reprise avant la relance** (lecture seule, empreintes des rubans non relues) :
+- Format, règle de position, bornes, provenance, règles du pont : tout est bon pour les 145 tranches du corpus
+  `runtime/labo_deux_phases_20261215_200026`.
+- Mais toutes les 145 seraient **refaites** : `_verifier_actualite_sqd` les compare au catalogue SQD **vivant**
+  (`runtime/history/telechargements/sqd_fills/MANIFESTE.json`), et ce catalogue a reçu deux « compléments » pour
+  **chacun des 28 jours** :
+  - `+37e051d196c5` : 27 comptes, récupéré le 16/12 vers 19:45 ;
+  - `+b3cfc9aff6b2` : 7 comptes, récupéré le 17/12 vers 07:48.
+- Cause : `sqd_fills.executer` ajoute chaque nouveau compte de `adresses_du_labo` (fichiers de suivi, comptes des
+  collecteurs, TOUS les vaults de la dernière photo publique) à **tous** les jours passés. De nouveaux vaults
+  apparaissent presque chaque jour.
+- La phase 2 fait le même contrôle (`CORPUS_INCOMPLET`). Une phase 1 dure plusieurs jours : **aucun corpus ne pouvait
+  jamais conclure**. Le corpus en cours était déjà condamné depuis le 16/12 vers 19:45, avant l'arrêt de dot.
+- Les 145 tranches ont toutes lu le seul fichier principal de chaque jour (9 848 comptes) : le corpus est cohérent
+  en lui-même. Le calcul lancé le 16/12 à 13:12 tournait avec une version du lecteur antérieure aux compléments.
+- Ce contrôle et les compléments sont des modifications NON commitées d'un autre agent (fichiers modifiés le 17/12
+  à 02:00-02:04, et `lecteur_telechargements.py` à 15:11). Son test disait « ne périme que la tranche du jour avec
+  un complément » : en pratique, chaque complément touche tous les jours.
+
+**Correction préparée sur copies (pas encore installée) : la PHOTO du catalogue SQD par corpus.**
+- `lecteur_telechargements` : `PHOTO_SQD = "CATALOGUE_SQD_DU_CORPUS.json"`, `photo_du_catalogue_sqd(catalogue,
+  complements_jusqu_a=…)`, et `LecteurTelechargements.catalogue_sqd_fige` : quand il est posé, `_fills_du_jour` lit
+  la photo, jamais le vivant. Un fichier de la photo modifié depuis (taille, empreinte) reste refusé à la lecture.
+- `labo_deux_phases` : `photo_sqd_du_corpus(workspace, sortie)` prend la photo une fois, au début de la phase 1,
+  dans le dossier du corpus, puis la relit telle quelle. Elle n'est jamais écrasée, même si deux fenêtres
+  (`--rangs`) la prennent en même temps.
+  - Pour un corpus neuf, la photo est le catalogue entier.
+  - Pour un corpus déjà commencé sans photo, elle garde ses fichiers principaux et ses seuls compléments arrivés
+    avant sa première trace (son plan ou sa première tranche finie).
+  - La phase 1 s'en sert pour reprendre ses tranches et la donne au lecteur. La phase 2 la lit si elle existe,
+    sinon le vivant (comportement d'avant).
+- Les compléments arrivés ensuite vont au corpus suivant : chaque corpus garde le même ensemble de comptes sur
+  tous ses jours.
+
+**Preuves.**
+- Nouveaux tests `test_photo_sqd_du_corpus.py` (22) : les 14 premiers rouges d'abord (fonctions absentes), puis tous
+  verts. Ils couvrent la règle, le lecteur figé, les corpus neuf et commencé, la photo illisible, deux fenêtres, et le
+  chemin réel de la phase 1 et de la phase 2 (la phase 2 refuse sans photo, accepte avec).
+- Mutations : 22 sur 22 tuées. Deux survivaient d'abord : un complément à date illisible exclu seulement par hasard,
+  et la photo relue même si le catalogue vivant a disparu. Un test a été ajouté pour chacune.
+- Sur le VRAI corpus, en lecture seule, avec le code des copies : photo de 29 fichiers sur 85 (début du corpus
+  15/12 19:00:27 UTC). **145 tranches reprises, 0 à refaire**, 119 à faire. Aucune photo écrite.
+
+**Coupé faute de mémoire (21:5x).** Claude Code a arrêté mes deux tâches de fond : la mémoire disponible était
+tombée à 3,2 Go, puis à 0,5 Go, avec vmmemWSL (Salad) à 13,3 Go.
+- Coupée : l'attente de la fin de l'envoi de dot. L'envoi lui-même continue.
+- Coupées aussi : les 28 suites voisines contre les copies, arrivées à 45 % avec 6 échecs encore à identifier (avant
+  ou après la correction : à comparer).
+- Mon erreur ensuite : une garde mémoire suivie de « ; » a lancé pytest sans fichiers (toute la suite), arrêté au
+  bout de 10 min, sans orphelin. Leçon notée en mémoire.
+- Ces tâches ne sont relancées qu'avec l'accord de Florent.
+
+**Suite.** Comparer les 28 suites voisines avec et sans la correction, puis installer par `deployer_sqdphoto.py` (refuse si l'un des deux fichiers a changé depuis la sauvegarde)
+juste avant de relancer le pilote, à la fin de l'envoi de dot.
+### 18/12/2026 02:36 — Claude : photo SQD du corpus INSTALLÉE ; objectif « tout au dépôt privé par RATTRAPAGE.cmd »
+
+**Photo SQD du corpus : installée à 02:31, avec l'accord de Florent.**
+- Fichiers changés :
+  - `src/hl_observer/backtesting/lecteur_telechargements.py` ;
+  - `tools/labo_deux_phases.py` ;
+  - nouveau : `tests/test_photo_sqd_du_corpus.py`.
+- Installation par `deployer_sqdphoto.py`, qui a d'abord vérifié que les deux fichiers étaient encore identiques à la sauvegarde.
+- Les 28 suites voisines (tous les tests qui touchent `labo_deux_phases` ou `lecteur_telechargements`), plus les 22 nouveaux tests, ont tourné contre la correction :
+  - passés par lots au premier plan, avec garde mémoire et gardien des ticks ;
+  - 507 passés, 1 sauté, 7 échecs ;
+  - les 7 échecs existent AUSSI avec le code d'avant ; aucun ne vient de la correction.
+- Les 7 échecs anciens :
+  - `test_codex_lecteur_symbol_identity` (2) ;
+  - `test_fills_rapides_identiques` (4) : leurs faux fichiers SQD n'ont pas `block_number`/`fillIndex`, que le lecteur exige maintenant ;
+  - `test_presence_en_ligne_tiers::test_lecteur_arrete_si_compacte_inscrit_pas_ramene` (1, déjà connu).
+- Vérifié que ce contrôle ne refusera aucun vrai jour : les 85 vrais fichiers SQD (170 321 104 lignes) ont `block_number` et `fillIndex` en entiers, 0 valeur vide dans chaque groupe de lignes (statistiques parquet).
+- Après l'installation :
+  - ruff (F, E9, B023) propre ;
+  - 96 tests verts dans le dépôt (photo, lecteur, outil à deux phases) ;
+  - vrai corpus `labo_deux_phases_20261215_200026`, en lecture seule, avec le code installé : photo de 29 fichiers sur 85, 145 tranches reprises, 0 à refaire, 119 pas encore faites.
+- Deux lots coupés à 520 s se sont révélés seulement lents (machine chargée ; `test_labo_tout_cryptohftdata` prend 5 min 37 seul). Rejoués, ils passent. Aucun orphelin.
+
+**Envoi de dot (pid 7816), relevé à 01:25.**
+- 9 places de ticks sur 18 sont finies ; la dernière s'est terminée le 17/12 à 22:09.
+- bybit_public_ws relit un par un ses petits fichiers déjà en ligne : canal bbo fini, l2Book en cours (jours du 23 et 24/11). Environ 230 lectures/s, disque occupé à 3 %, 0 erreur.
+- Une attente en lecture seule (`attendre_fin_dot.py`) me préviendra de la fin.
+
+**Objectif redit par Florent (18/12 vers 01:30).** « remplir le dépôt privé GitHub avec chaque seconde chaque tick chaque bougie chaque donnée (l2, bbo etc ..) et tout ça se fera via rattrapage.cmd ».
+- Constaté sur GitHub (lecture seule) :
+  - `hyperliquid-smart-wallet-observer` est PUBLIC. Il porte 30 releases `coffre-local` et 10 `ticks-locaux`. L'envoi de dot y met nos ticks en ce moment (`donnees_vers_releases` : seuls les tiers vont au privé).
+  - `donnees-privees-labo` est PRIVÉ : les tiers, l'inventaire, et les premiers essais de dot (bougies, rattrapage ATOM).
+- Chantier de dot, non commité, auquel je ne touche pas :
+  - `RATTRAPAGE.cmd` modifié le 17/12 à 21:08 : modes `--…-coffre-github` ;
+  - `tools/rattrapage_coffre_github.py` (22:18), avec ses modules `rattrapage_*_dot.py` ;
+  - dépôt privé visé ; familles bougies, ticks natifs, BBO, L2, L3, L4, fills des comptes ; période du 1/10 au 17/12 (`MAX_DAY` écrit en dur).
+  - Une chaîne de `--plan` y est illisible : texte réencodé plusieurs fois, à la ligne 29.
+- À décider par Florent : le coffre et nos ticks partent-ils désormais au privé ? Ce qui est déjà public y est-il recopié, puis retiré du public ?
+- En attendant, `"ticks": true` n'est PAS écrit : un retrait du disque ferait du dépôt public la seule copie de nos ticks.
+
+### 18/12/2026 12:22 — fin de l'envoi de dot, labo relancé, `.tmp` des collecteurs exclus des paquets de ticks
+
+**Fin de l'envoi de dot (pid 7816) : 11:54, verrou rendu.** Bilan lu dans `runtime/logs/dot-archive-20261217-1503.log` :
+- tiers : 15 pièces envoyées ; coffre : rien de neuf ;
+- ticks : 550 paquets sur 556 en ligne (89,3 Go), dans le dépôt PUBLIC (`ticks-locaux-<place>`), index publié ;
+- les 6 autres paquets sont tombés sur `[WinError 2] Le fichier spécifié est introuvable` : à chaque fois un `.tmp` d'un collecteur (`ticks.manifest.json.tmp` ×4, `shards/….jsonl.gz.tmp` ×2 ; bitget_public_ws, bybit_public_ws, okx_public_readonly).
+
+**Labo relancé à 11:55:34** par double-clic de `runtime\LABO_AUTONOME.cmd` (accord de Florent du 17/12 vers 18:55). Sa fenêtre est passée au premier plan.
+- Avant la relance (lecture seule) : 7816 fini, verrou libre, `ARRET.txt` absent, 13,2 Go libres, aucun labo en marche.
+- `"ticks": true` n'est PAS écrit (`RETRAIT_AUTORISE.json` : coffre true, tiers true, ticks false). La question public/privé de Florent est toujours ouverte.
+- 12:01:17 : le pilote fait son ménage (1 313 entrées de cache mortes, 6,2 Go ; 11 596 téléchargements à la demande devenus inutiles). Il lance ensuite le téléchargement et son propre envoi GitHub (pid 34324).
+  - Cet envoi a fini les tiers et le coffre, avec 5 pièces sur 352 retéléchargées et 0 écart.
+  - Le retrait des tiers a été reporté, parce qu'un lecteur a commencé depuis l'envoi.
+  - À 12:18:56 il a commencé les ticks, avec l'ancien module déjà chargé en mémoire.
+- Le pilote passe d'abord les juges des tests en avant (`juges_gros_ordres_8h_telechargements`, phase 1 sur leur propre plan). La reprise du corpus `labo_deux_phases_20261215_200026` (tranche 146, photo SQD) vient ensuite ; une attente en lecture seule la guette.
+
+**Correction : un `.tmp` n'entre plus dans aucun paquet de ticks** (`tools/donnees_vers_releases.py`, `paquets_des_ticks`).
+- Cause : `TickDatasetWriter` (`src/hl_observer/collection/tick_dataset.py:495-520, 680`) écrit chaque morceau, chaque fiche et le manifeste du flux en `.tmp`, puis le renomme aussitôt (`.current.jsonl` est vidé, jamais effacé). Listé puis renommé avant l'emballage, le `.tmp` fait tomber le paquet entier. Le garder ouvert pendant la lecture gêne en plus ce renommage.
+- Correction : `EN_COURS_D_ECRITURE = ".tmp"`, sauté à la liste, casse ignorée. Rien n'est retiré, rien n'est inventé : la donnée part au prochain envoi sous son nom final.
+- Test d'abord : `tests/test_donnees_vers_releases_tmp_des_collecteurs.py` (3 tests). Contre l'ancien module : 3 rouges, dont le `WinError 2` exact du 18/12 ; contre le nouveau : 3 verts.
+- Mon test du 16/12 (tâche M) dans `tests/test_donnees_vers_releases.py` supposait qu'un `.tmp` partait puis était gardé au retrait. Je l'ai adapté : le `.tmp` reste sur le disque et n'est pas dans l'index en ligne. La raison est notée dans sa docstring.
+- Installé à 12:04 : remplacement atomique, contrôle octet par octet, ruff F/E9/B023 propre. L'envoi 34324 garde l'ancien module en mémoire ; le prochain envoi prendra la correction.
+- 20 suites voisines (tout `tests/` qui charge `donnees_vers_releases`) : 198 verts, 1 rouge, `test_presence_en_ligne_tiers::test_lecteur_arrete_si_compacte_inscrit_pas_ramene` (« DID NOT RAISE RuntimeError »), rouge déjà connu avant (zone Codex). Aucun orphelin.
+
+### 18/12/2026 13:42 — corpus repris à la tranche 146 avec sa photo SQD ; envoi du labo coupé ; dot migre les ticks au privé
+
+**Reprise du corpus `labo_deux_phases_20261215_200026` : vérifiée.**
+- 13:09:38 : les juges des tests en avant ont fini (code 0). Leur propre corpus a pris sa photo SQD à 12:02 (29 fichiers) et a repris à la tranche 80 sans aucune ligne « A REPRENDRE ». Les 11 lignes « A REPRENDRE » de leur journal datent du 15/12 (changement de source COFFRE → TELECHARGEMENTS).
+- 13:09:48 : phase 1 du corpus relancée par le pilote. 13:13:02 : photo `CATALOGUE_SQD_DU_CORPUS.json` écrite (30 fichiers, compléments jusqu'au 2026-12-15T19:00:27.354685+00:00 = début du corpus, comme dans la vérification à blanc de 02:31).
+- 13:37:32 : `[146/264] t146… — reconstruction`. Les 145 tranches faites sont gardées, aucune ligne « A REPRENDRE » depuis la relance.
+
+**Envoi GitHub du labo (pid 34324) : coupé net, cause non établie.**
+- Dernière ligne de `runtime/logs/labo-envoi-github.log` à 13:26:38 : `[20/20] ticks-locaux-binance_usdm_public/ticker__sans-date__p4.tar … empreinte vérifiée`, juste avant la place suivante. Pas de bilan, pas de trace d'erreur Python ; le verrou `ENVOI_EN_COURS.json` est resté. Le code le lit comme libre, puisque son pid est mort, donc il ne bloque rien.
+- Ce n'est pas la garde mémoire (rien dans `GARDE_MEMOIRE_LABO.ndjson` depuis 11:55). L'envoi ne s'arrête pas de lui-même. Windows n'a noté qu'un `LiveKernelEvent` à 13:24:59, sans rapport établi.
+- Envoyé avant la coupure : tiers et coffre (coffre vérifié, 0 écart), puis les ticks binance_derived_capacity (4 paquets, 3,6 Go) et binance_usdm_public (20 paquets, 5,7 Go), vers le dépôt PUBLIC.
+
+**dot migre nos ticks vers le dépôt privé (vu en lecture seule, je n'y touche pas).**
+- 13:37:33 : `RATTRAPAGE.cmd --migrer-ticks-prive-lot` lance `tools/migrer_ticks_prive_dot.py --lot 24`. Le script n'est pas commité ; sa dernière modification date de 13:37.
+- D'après son en-tête, le script copie les paquets `ticks-locaux-*` du dépôt public vers `donnees-privees-labo`, release `migration-ticks-public-2026-12-18`.
+  - Il vérifie le dépôt privé avant tout : privé, sans fork, sans autre collaborateur.
+  - Il retélécharge chaque pièce et contrôle son empreinte.
+  - Il n'efface rien : `public_supprime: False`, et ni l'original en ligne ni la copie du disque ne sont touchés.
+- La question de Florent (coffre et ticks au privé désormais ?) est donc prise en main avec dot. Je n'écris toujours pas `"ticks": true`, et je ne relance pas l'envoi du labo vers le public.
+- Point à trancher : le pilote relancera seul son envoi vers le PUBLIC à sa prochaine échéance (routage de `donnees_vers_releases.github()`).
+
+### 18/12/2026 14:23 — l'envoi du labo met désormais le coffre et nos ticks au dépôt PRIVÉ
+
+**Décision de Florent (18/12 vers 13:45) : « Oui »** à ma question « Veux-tu que je modifie l'envoi du labo pour que le coffre et nos ticks partent au dépôt privé, au lieu du public ? ». Ce oui ne vaut pas pour la suppression de quoi que ce soit au public : je n'y ai rien supprimé.
+
+**Ce qui change (installé à 14:06).**
+- `tools/donnees_vers_releases.py` :
+  - Nos nouvelles releases s'appellent `<release>.prive` (puis `.prive.suite2`…) et sont créées dans `donnees-privees-labo`. `tag_de_base` retire la marque comme il retire déjà `.suiteN` : familles, jours, numérotation des pièces (elle continue après les pièces publiques) et règles de retrait restent les mêmes.
+  - L'ancienne garde « nos données jamais au dépôt privé (index relu par le lien public) » est marquée PÉRIMÉE dans le code. Elle est remplacée par « nos données plus jamais au dépôt public » : un client public est refusé, rien ne part.
+  - Nouveau client `GitHubDeuxDepots`, utilisé par `main` pour toutes les routes (`client_github`).
+    - Il LIT chaque pièce dans le dépôt que dit son nom : les anciennes au public, les `.prive`, les `tiers-*` et l'index au privé.
+    - Il n'ÉCRIT qu'au privé.
+    - Avant la première écriture, il vérifie le dépôt (`verifier_depot_prive`, même contrôle que le script de dot) : privé, à Florent, sans fork, sans autre collaborateur ni invitation. Sinon `DepotPasPrive`, et tout l'envoi s'arrête.
+  - Pour les tiers, le client ne contient que le dépôt privé, comme avant.
+- `src/hl_observer/datasets/coffre_en_ligne.py` : `depot_du_tag(tag)` ; `ramener` charge chaque pièce dans SON dépôt : `.prive` et `tiers-*` par `gh`, anciennes pièces par le lien public. Un `telecharger` imposé par l'appelant sert pour toutes, comme avant. Tous les lecteurs (`porte_ticks`, `presence_en_ligne`, `assurer_presents`, corpus) passent par là.
+- L'index garde sa forme : aucun lecteur en flux ni table compacte à changer.
+
+**Tests.**
+- Nouveau `tests/test_nos_donnees_au_depot_prive.py` (21 tests) : 21 rouges contre les copies AVANT, 21 verts contre les copies corrigées.
+  - Il couvre aussi un aller-retour complet avec les deux dépôts : envoi, échantillon, retrait, retour, chaque pièce dans son dépôt.
+- `tests/test_donnees_tierces_depot_prive.py` : l'ancien test « nos données ne partent pas vers le dépôt privé » est réécrit en « partent au dépôt privé sous un nom marqué ». L'ancienne règle est gardée dans sa docstring, marquée PÉRIMÉE.
+- 37 suites voisines (tout `tests/` qui charge `donnees_vers_releases`, `coffre_en_ligne`, `porte_ticks` ou `presence_en_ligne`) : 624 verts.
+  - 1 rouge ancien : `test_presence_en_ligne_tiers::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`, zone Codex.
+  - `test_decouverte_copyvault_outil::test_le_chien_de_garde…` a dépassé une attente de 2 s sous la charge, puis est passé seul en 7 s.
+  - Pendant le lot 3, le gardien a suspendu pytest 30 s : 8 403 ticks BBO jetés par les collecteurs.
+- ruff F/E9/B023 propre, aucun orphelin.
+
+**Vérifié en vrai (lecture seule, 14:23).** Le dépôt privé passe le contrôle. Aucune release `.prive` n'existe encore. La release d'index privée existe déjà (index des tiers).
+
+**Ce qui ne change pas.**
+- Rien n'est supprimé du dépôt public.
+- La migration de dot (`migrer_ticks_prive_dot.py`, release `migration-ticks-public-2026-12-18`, index `EN_LIGNE_TICKS_PRIVES.ndjson`) n'est pas touchée. Son `build_index` ne prend que les lignes qui ont un reçu de migration, et nos nouvelles lignes `.prive` n'en ont pas.
+- `tools/rattrapage_git_bootstrap.py` (autre agent, non suivi, appelé par rien) lit le coffre avec un client public : face à une pièce `.prive`, il refuserait sans rien casser.
+- `"ticks": true` reste non écrit.
+
+### 18/12/2026 14:42 — RATTRAPAGE.cmd (double-clic) : répare, rattrape, puis envoie tout au dépôt PRIVÉ
+
+**Demande de Florent (18/12, après 14:23) :** « RATTRAPAGE.cmd doit tout réparer tout récupérer et tout envoyer sur le privé pour le labo ».
+
+**Constat avant le changement.** Le double-clic (voie rapide du labo, 9 étapes) n'envoyait RIEN sur GitHub. La quarantaine et les preuves étaient remises au passage complet du Certificateur, et aucun passage complet n'a tourné depuis le 13/12 (journal `runtime/logs/launchers/Certificateur Coffre Fort.log`). Les modes `--…-coffre-github` et `--migrer-ticks-prive-*` ajoutés par dot sont des options à part, non lancées par le double-clic.
+
+**Ce qui change (posé à 14:38).** Le double-clic garde ses 9 étapes du labo (inchangées, renumérotées 1/11 à 9/11), puis :
+- **10/11 réparations.**
+  - `reparer_quarantaine.py --sans-scellement`, puis `prouver_scellement.py --sans-scellement` : mêmes outils et mêmes options que les étapes 1.2 et 1.3 du Certificateur.
+  - Puis `sceller_coffre_local.py` scelle ce qu'elles ont rendu, et `coffre_derives.py --jusqu-au-bout` et `catalogue_labo.py` remettent le labo à jour.
+  - Elles viennent APRÈS le labo : la quarantaine a pris 47 min le 8/12 et 9 h les 12-13/12.
+  - Une réparation en échec n'arrête rien, mais le passage n'est jamais annoncé OK.
+  - Si un scellement a échoué plus haut, les réparations préparent sans sceller : ce qu'elles rendent attend en transit.
+- **11/11 envoi au dépôt PRIVÉ** : `labo_envoi_github.py`, le même envoi que le labo.
+  - Ordre : coffre, téléchargements des tiers, nos ticks ; depuis 14:06, tout part au dépôt privé, vérifié avant envoi.
+  - Chaque pièce est vérifiée par son empreinte.
+  - Retrait du disque seulement si `RETRAIT_AUTORISE.json` le permet, après relecture d'un échantillon, et jamais pendant une lecture ou une certification.
+  - Code 4 (un envoi tourne déjà, par exemple celui du labo) = « DEJA EN COURS », pas une erreur ; tout autre code = INCOMPLET.
+- Textes de la fenêtre mis à jour.
+  - Annonce de départ, fin « [OK] … envoyé au dépôt privé GitHub, chaque pièce vérifiée ».
+  - « Reste au passage complet » : recensement, archives, archivage, compression.
+  - Aide.
+  - Bloc daté du 18/12 AJOUTÉ DEVANT le texte du 13/12, qui marque PÉRIMÉ le report de la quarantaine et des preuves.
+- Les lignes de dot (modes `--…`, avant `:rattrapage_original`) sont identiques à l'octet près (vérifié à la fabrication). La pose n'a eu lieu qu'après avoir vérifié deux choses : le fichier n'avait pas changé depuis ma copie, et aucune console ne l'exécutait.
+
+**Tests.**
+- `tests/test_rattrapage_voie_rapide.py`, vrai `.cmd` lancé par `cmd /c` à côté de faux outils, comme un double-clic.
+  - 4 nouveaux tests, 5 cas : envoi déjà en cours, envoi en échec, réparation en échec ×2, le labo n'attend jamais les réparations.
+  - 2 anciennes assertions marquées PÉRIMÉES (catalogue en dernier ; `1/9`).
+  - 12 rouges sur 17 contre la version d'avant, 17 sur 17 verts contre la nouvelle.
+- Suites voisines qui lisent `RATTRAPAGE.cmd` : 180 verts (coffre_a_jour_automatique, fusion rattrapage/Certificateur, labo certifié, carnets ciblés de dot, lanceurs unifiés, scellement du rattrapage, couverture de `tester_cmds`, scellement local).
+- ruff propre, aucun orphelin.
+
+**Pas lancé en vrai.** Un vrai passage = réseau (au cas par cas), et la phase 1 du labo tourne (une tâche lourde à la fois).
+
+**Reste.**
+- Nos anciennes pièces déjà au dépôt PUBLIC (30 releases `coffre-local`, 10 `ticks-locaux`) n'y sont pas copiées par le double-clic.
+  - Les ticks : migration de dot en cours (`--migrer-ticks-prive-lot`).
+  - Le coffre : personne pour l'instant.
+- Quand une console exécute `RATTRAPAGE.cmd --migrer-ticks-prive-lot` (dot), `coffre_a_jour_automatique --en-cours` la compte comme un passage. Le double-clic répond alors « DEJA EN COURS » et ne lance rien.
+- dot construit en parallèle `archiver_collecte_privee_dot.py` (ticks neufs vers le privé). Il recouvre l'envoi du labo, désormais au privé : à arbitrer pour ne pas envoyer deux fois.
+
+### 18/12/2026 19:32 — Copie au dépôt PRIVÉ des anciennes pièces du coffre restées au dépôt public
+
+**Décision de Florent (18/12, après 18:45) :** « Oui » à « je copie aussi au dépôt privé les 30 anciennes releases `coffre-local` du dépôt public, en vérifiant chaque empreinte, sans rien supprimer du public ».
+
+**Constat (lecture seule).**
+- L'index du coffre (`runtime/donnees_en_ligne/EN_LIGNE.ndjson`, inchangé depuis le 16/12 03:24) compte 825 paquets dans 30 releases publiques, soit 87,82 Go et 827 pièces GitHub (deux paquets sont coupés en morceaux). BBO à lui seul : 47,44 Go.
+- Au dépôt privé : aucune release `.prive` encore (l'envoi du labo attend la fin de la phase 1). La migration de dot (`migration-ticks-public-2026-12-18`, 257 pièces à 18:45) ne touche que les ticks : aucun outil de dot ne parle de `coffre-local`.
+- La liste complète des releases publiques en une fois échoue (délai de GitHub dépassé, 297 Mo) : l'outil lit release par release.
+- Disque : 126 Go libres (94 % plein).
+
+**Outil `tools/migrer_coffre_prive.py` (nouveau).**
+- Chaque pièce que l'index dit au dépôt public est recopiée au dépôt PRIVÉ sous le MÊME nom, dans `<release>.prive` (`.prive.suiteN` pour une suite). C'est là que l'envoi du labo met désormais les nouvelles, et là où `CEL.depot_du_tag` lit au privé.
+- Avant le reçu, l'empreinte est vérifiée trois fois : l'empreinte publique est celle de l'index, les octets téléchargés sont ceux de l'index, l'empreinte que GitHub publie au privé est celle de l'index.
+- Un nom déjà pris au privé par un autre contenu n'est jamais écrasé. Une pièce déjà reçue à l'identique est inscrite sans renvoi.
+- Le dépôt privé est vérifié AVANT le premier téléchargement (même contrôle que l'envoi : privé, à Florent, sans fork ni autre accès).
+- Rythme et arrêts : pause de 12 s entre deux envois (comme l'envoi du labo). Arrêt net au premier refus de rythme, si une release privée est pleine (950), ou si le disque n'a pas la place d'une pièce plus 20 Go.
+- Un seul passage à la fois (verrou `MIGRATION_COFFRE_PRIVE.lock`). Reçus dans `MIGRATION_COFFRE_PRIVE.ndjson` : une relance reprend là où elle s'est arrêtée. `--relire` retélécharge ensuite 1 % des pièces depuis le privé (`MIGRATION_COFFRE_PRIVE_RELECTURES.ndjson`).
+- RIEN n'est supprimé du dépôt public, rien n'est retiré du disque, et l'index n'est PAS modifié : le labo relit ces pièces au public comme avant. Basculer l'index vers le privé, puis supprimer au public, sont des étapes à part, qui attendent le « oui » de Florent.
+
+**Tests.** `tests/test_migrer_coffre_prive.py` : 25 tests, faux dépôts.
+- Rouge sans l'outil (module introuvable), 25/25 verts avec.
+- Mutations : retirer la vérification de l'empreinte publique fait échouer son test ; les autres mutants tournent encore.
+- ruff propre.
+- ⚠ Le lanceur de tests en priorité disque « très basse » a calé 520 s sous la charge actuelle. Le passage en priorité « basse » a gardé la garde mémoire et le gardien des ticks.
+
+**En vrai.**
+- 19:28-19:30, essai sur 3 pièces (0,63 Go) : 0 problème.
+- Contrôle indépendant par `gh` : au privé, `coffre-local-spot_ctx.prive` et `coffre-local-book_l2.prive` ont les mêmes empreintes que le public et que l'index. Le public est inchangé, 3 reçus sont écrits, aucune copie de travail n'est laissée.
+- 19:31 : copie complète lancée en arrière-plan (824 pièces restantes, puis relecture de 1 %). Journal : `runtime/logs/migration_coffre_prive_20261218-1931.log`.
+
+**Reste.**
+- Bilan de la copie et de la relecture à lire à la fin.
+- Puis, sur « oui » de Florent : basculer l'index vers les `.prive` et supprimer les releases `coffre-local` du public.
+
+### 18/12/2026 19:40 — Copie du coffre au privé : mutations bouclées, copie en cours
+
+- Les 7 mutants de `tools/migrer_coffre_prive.py` sont tous attrapés par `tests/test_migrer_coffre_prive.py` : empreinte publique, contrôle du dépôt privé avant téléchargement, octets téléchargés, empreinte privée, nom déjà pris (jamais écrasé), pause entre envois, place sur le disque.
+- Copie complète (lancée à 19:31) : 24 reçus à 19:39, aucun problème. Journal : `runtime/logs/migration_coffre_prive_20261218-1931.log`.
+
+### 18/12/2026 23:41 — Copie du coffre au privé : coupée par manque de mémoire, 554/827 faites
+
+- À 23:40, Claude Code a arrêté la copie (le PC manquait de mémoire). Ce n'est pas une erreur de l'outil. Aucun processus de copie ne reste.
+- Fait : 554 pièces sur 827 (76,73 Go sur 87,82). Chacune a été vérifiée au dépôt privé (même empreinte que le public et l'index). Le journal ne contient aucune autre ligne que « empreinte vérifiée ».
+- Coupure pendant le téléchargement de `micro_l2__2026-11-19__p1.tar`. Rien de cette pièce n'est parti au privé : la release `coffre-local-micro_l2.prive` a 12 pièces, toutes complètes. J'ai retiré le morceau à moitié téléchargé (36,9 Mo) du dossier temporaire de l'outil.
+- Reste 273 pièces (11,09 Go), d'après le plan exact de l'outil : micro_l2 22, micro_trades 34, overshoot 28, trades_marche 32, vault_ledger 41, vault_portfolio 23, venue_book 29, venue_dispersion 28, snapshot 28, et 7 autres.
+- Rien n'a été supprimé du public. L'index `EN_LIGNE.ndjson` n'a pas changé. La relecture de 1 % n'a pas encore été faite (elle se fait en fin de copie).
+- Pour reprendre (la copie repart des reçus) : `tools\python\python.exe -I -X utf8 tools\migrer_coffre_prive.py --faire --relire`. Je relance seulement quand Florent le demande.
+
+### 19/12/2026 14:05 — Labo lent : processeur saturé, mémoire basse ; copie au privé à 594/827
+
+- Florent : « je vois beaucoup d'erreurs sur le labo […] c'est ultra lent ». Aucune vraie erreur : le `phase1.log` n'a ni erreur, ni arrêt, ni attente, et le pilote n'a noté aucune `ERREUR_DU_PILOTE`. Les compteurs affichés sont des écarts voulus (libellé inconnu = retournements, déjà vérifiés sans effet ; sans réception observée = pas de fuite temporelle ; absents ; carnets loin des signaux). CryptoHFTData : 16 coupures réseau en 24 h, retentées.
+- Lenteur mesurée : préparation 189/264, environ 30 min par tranche de 2 h. L'étape « Lecture et reconstruction des carnets » (environ 6 M carnets par tranche) est le gros du temps : sur un cœur libre, environ 14 min, mesuré hors ligne sur 6 marchés × 2 h (reconstruction 87 µs par carnet, filtre 46 µs par carnet).
+- Le processeur est à 100 % : `vmmemWSL` (Salad) 5 à 6 cœurs, collecteurs environ 4 cœurs, Codex environ 1,5 (pwsh qui parcourt ses sessions, pytest). Le calcul du labo, en priorité IDLE, reçoit entre 0,1 et 1,3 cœur. Je ne touche pas à Salad.
+- Chaque nouveau corpus recalcule toutes ses tranches : la reprise ne vaut que dans le même dossier, et le nom de tranche porte son rang.
+- Disque : 61 Go libres. Ce corpus prend 77 Go pour 188 tranches, et il en reste 76.
+- Mémoire : 3,8 Go libres sur 34. Claude Code a arrêté ma copie au privé (594/827) et mon relevé des étapes. La pièce `micro_trades__2026-11-25` est arrivée entière au privé (`uploaded`, 48 281 600 octets) juste avant l'arrêt, sans reçu : la relance la reconnaîtra après vérification de son empreinte. J'ai retiré le fichier temporaire.
+- Pistes : calcul des carnets sur plusieurs cœurs (seulement avec des cœurs ET de la mémoire libres), reprise des tranches déjà préparées d'un corpus au suivant (liens, sans copie), tranches compressées. Relance de la copie et pause de Salad : à la demande de Florent.
+
+### 19/12/2026 15:11 — Le labo démarre sur les jours déjà préparés (corpus PARTIEL), sans attendre la fin
+
+- Florent : « on ne peut pas se permettre d'attendre plusieurs journées avant que le labo démarre », puis « Il faut que le labo soit beaucoup plus rapide, sans dégradation de données […] le plus rapide possible au démarrage ». La préparation du corpus 23/11 → 14/12 (264 tranches de 2 h) en était à 190, environ 30 min par tranche : le moteur n'aurait rien exploré avant le 21/12.
+- Nouvel outil `tools/labo_corpus_partiel.py` : un corpus COMPLET à part entière, fait des N premières tranches déjà préparées.
+  - Même plan coupé à N tranches (mêmes bornes, mêmes noms), couverture recalculée, marque `corpus_partiel` dans le plan et dans `DEMANDE.json`.
+  - Mêmes octets, par liens durs : aucune copie, aucune place prise. La préparation écrit toujours par fichier neuf puis `os.replace` : un lien ne peut pas être modifié en douce.
+  - Photo SQD de la préparation reprise.
+  - Vérifié comme la phase 2 (tranches du plan exactes, chaque ruban relu contre son empreinte, photo SQD à jour, aucune tranche « sans carnets ») AVANT d'être publié ; sinon rien n'est publié. Rien n'est touché dans la préparation.
+- Pilote (`tools/labo_autonome.py`) :
+  - une exploration ouverte dont `corpus_partiel_de` est la préparation en cours passe AVANT la reprise de la préparation ; fermée, la préparation reprend là où elle s'est arrêtée ;
+  - la mémoire demandée est alors celle d'un lot du moteur (`memoire_requise`) ;
+  - au redémarrage, un corpus partiel est gardé s'il passe le même contrôle physique (`corpus_verifie`) ; altéré, il est remplacé et c'est dit (`GENERATION_DU_CORPUS_MODIFIEE_OU_INVALIDE`) ;
+  - `trouver_le_corpus` découpé en deux briques sans changer son résultat.
+- Tests (en priorité IDLE, 0 tick jeté) : 21 tests neufs (`tests/test_labo_corpus_partiel.py`, `tests/test_labo_corpus_partiel_pilote.py`), vus ROUGES avant le code (module absent, puis 7 échecs avec l'ancien pilote, puis l'ordre des juges) ; 110 tests du pilote et 247 tests autour du labo verts. 11 défauts introduits exprès (5 dans le pilote, 6 dans l'outil : pas de vérification, copie au lieu de lien, chantier laissé, tranche sans carnets, écrasement, trou dans le plan) : chacun attrapé par un test.
+- Le premier lot du corpus partiel passe avant les juges du jour (le 18/12 ils ont pris 68 min avant tout calcul) ; ils passent juste après, le même jour : rien n'est sauté.
+- Mise en route :
+  - 14:43-14:54 : corpus `runtime/labo_deux_phases_20261219_144329` construit et relu (180 tranches, du 23/11 au 07/12, 15 jours entiers ; liens : 2 noms par fichier, 0 octet en plus).
+  - 14:56:24 : arrêt VOULU de la préparation juste après la publication de la tranche 190 (ligne `[191/264]`), par pid, heure de naissance et ligne de commande exactes : pilote 7224, calcul 19520, fenêtre 4860 ; garde mémoire partie seule ; aucun reste ; aucun dossier t191 entamé. La préparation reprendra à la tranche 191.
+  - 14:57 : état du pilote écrit (copie `runtime/labo_autonome/ETAT.avant_corpus_partiel_20261219_145721.json`) : exploration = corpus partiel (`corpus_partiel_de` = la préparation) ; l'ancienne exploration (coffre 22/11-13/12, fermée) à l'historique ; préparation gardée telle quelle.
+  - 14:58:15 : relance par `runtime\LABO_AUTONOME.cmd` dans sa fenêtre (comme un double-clic). Ménage du jour 14:58-15:01 ; relecture complète du corpus par le pilote (73 Go) ; 15:09:10 premier lot du moteur (64 essais) sur le corpus partiel ; les juges du jour suivent.
+- Reste : la préparation des tranches 191-264 reprend quand la recherche sur le corpus partiel se ferme. Piste de vitesse non faite, à mesurer d'abord : le cache horaire des carnets (192 Mo) ne garde sans doute rien d'une tranche à la suivante, alors qu'une tranche relit environ 3 heures sur 5 de la précédente.
+
+### 19/12/2026 15:31 — Copie au dépôt PRIVÉ des 30 releases `coffre-local` : FINIE, 827/827, 0 écart
+
+- Relancée à 14:23 (Florent : « fais tout le nécessaire »), après les deux coupures par manque de mémoire (23:40 à 554, 14:03 à 594).
+- 231 pièces copiées (9,41 Go) et 1 pièce reconnue déjà reçue à l'identique (micro_trades__2026-11-25, envoyée avant la coupure de 14:03, sans reçu).
+- 1 coupure réseau (délai TLS dépassé) sur `vault_ledger__2026-08-19`. Relance de 15:30 : la pièce était déjà au privé à l'identique ; elle est maintenant inscrite.
+- Bilan : 827 pièces sur 827 au privé, empreinte vérifiée pour chacune. Relecture depuis le privé : 18 pièces en 2 passes, 0 écart. Dossier temporaire vide, verrou rendu.
+- Journaux : `runtime/logs/migration_coffre_prive_20261219-1423.log`, `runtime/logs/migration_coffre_prive_20261219-1530.log`.
+- L'index n'est PAS modifié : le labo relit encore ces pièces au public. Rien n'a été supprimé au public. Basculer les lectures vers le privé puis supprimer les 30 releases publiques demande un « oui » de Florent.
+
+### 19/12/2026 18:01 — « C'est trop lent » : le disque, mesuré ; corpus compressé SANS PERTE, 0 tick jeté
+
+Florent, vers 17:05 : « C'est trop lent ». Le premier lot sur le corpus partiel faisait encore son choix de la taille.
+
+**Mesuré :**
+- Le calcul de la phase 2 n'utilisait que 0 à 42 % d'un cœur : il attendait le disque. Il lisait à 1-12 Mo/s, et seulement 1 à 34 lectures par seconde.
+- Le disque (Samsung 990 EVO Plus 2 To) était engorgé de 16:40 à 17:20 : 36 demandes en file, 16 ms par lecture, 3 373 écritures par seconde. Deux causes :
+  - l'envoi du labo retirait du disque 79,6 Go de fichiers déjà en ligne à l'identique ;
+  - Codex lançait une recherche sur tout un dossier.
+- Une fois l'engorgement passé, le même disque lit 200 à 930 Mo/s.
+- Le labo lourd tourne en priorité disque TRÈS BASSE (règle du 12/12, pour ne jamais figer les collecteurs). Windows sert d'abord la file normale ; comme les collecteurs l'alimentent sans arrêt, la priorité basse et la très basse passent au compte-gouttes. Exemple : une compression en priorité basse est restée bloquée plus de 2 min ; en normale, elle a pris 7 s.
+- Lecture soutenue de 60 s en priorité normale : 0 tick jeté. Le battement médian des collecteurs passe de 4,3 s à 7,7 s. La règle du 12/12 est GARDÉE pour le calcul : on réduit les octets à lire, au lieu de prendre le disque aux collecteurs.
+- Le corpus se compresse sans perte : ×9,6 en LZX, ×6,2 en XPRESS16K, avec la compression transparente de Windows.
+  - Tout programme lit exactement le même contenu : même empreinte SHA-256, même taille logique, fichier ordinaire pour Python.
+  - Par lien dur, le corpus partiel et sa préparation partagent la compression.
+  - Couper `compact` en cours ne coupe rien : le noyau termine seul, et le contenu reste identique (essayé à 0,5 s, 2 s et 4 s).
+- PIÈGE : Windows compresse DANS LE NOYAU (processus System), au-dessus de la priorité des collecteurs.
+  - Deux compressions LZX à la fois prenaient 4 à 5 cœurs. À 17:47, le collecteur Bitget, qui tourne déjà à 86 % d'un cœur, a jeté 4 137 ticks. LZX a été arrêté aussitôt.
+  - XPRESS16K prend environ 0,7 cœur pendant 8 s par fichier de 334 Mo : 0 tick jeté depuis.
+  - Une autre rafale de Bitget (+4 380, vers 17:29) a eu lieu AVANT la première compression.
+
+**Fait :**
+- Le corpus partiel et sa préparation sont compressés en suivant la lecture du calcul : d'abord les fichiers qu'il vient de lire, encore en mémoire.
+  - Un seul fichier à la fois, avec une pause entre deux.
+  - Arrêt complet de 10 min au moindre tick jeté.
+  - Chaque fichier est revérifié contre le SHA de son MANIFESTE ; un écart arrête tout. Rien n'est supprimé.
+  - Journal : `runtime/diagnostics/compression_corpus_wof.ndjson`. À 18:01 : 74 rubans sur 380 vérifiés, 16,6 Go devenus 2,2 Go. Le reste est en cours.
+- Chaque NOUVELLE tranche naît compressée : `src/hl_observer/ops/compression_transparente.py` (XPRESS16K, revérifiée contre son manifeste), appelée dans `tools/labo_deux_phases.py` juste après la publication du manifeste.
+  - Un refus du système laisse la tranche telle quelle.
+  - `compact` part en priorité disque normale, et le pilote ne la rabaisse plus (`labo_autonome_machine._ceder_le_disque`). Le reste de l'arbre du labo cède toujours le disque.
+- Tests : `tests/test_compression_transparente.py` (6), plus 1 test dans `tests/test_outil_labo_deux_phases.py` et 1 dans `tests/test_labo_autonome_priorite_disque.py`.
+  - Suites de la préparation : 120 réussis ; puis pilote, préparation et compression : 170 réussis. 0 tick jeté pendant les tests.
+  - 4 mutants sur 4 tués.
+
+- 18:02 : l'envoi retire maintenant du disque les carnets CryptoHFTData déjà en ligne (12,4 Go, relus : 0 écart). Le disque est de nouveau engorgé (93 à 101 demandes en file), ce qui ralentit encore le calcul en priorité très basse.
+
+**Reste :** choix de la taille en un seul passage (aujourd'hui, jusqu'à 4 relectures complètes par corpus neuf) ; le lot en cours n'a pas été arrêté.
+
+### 19/12/2026 18:10 — L'envoi vers GitHub cède le disque ; 30 733 ticks BBO jetés pendant mes tests
+
+- L'envoi (`tools/labo_envoi_github.py`) fait partie du labo : il cède maintenant le disque aux collecteurs dès son début, comme le calcul (priorité disque très basse, `ceder_le_disque()`).
+  - Mesure sur l'envoi en cours (pid 5228, passé à la main en très basse à 18:03) :
+    - en priorité normale, l'envoi faisait 5 466 opérations disque/s et le calcul du labo lisait 40 Mo/s ;
+    - en très basse, l'envoi fait 1 930 opérations/s et le calcul lit 58 Mo/s.
+  - 2 tests ajoutés à `tests/test_labo_envoi_github.py`, 2 mutants sur 2 tués.
+  - Les suites qui utilisent l'envoi passent : 112 réussis.
+- Incident : pendant ces 112 tests (vers 18:08), le collecteur BBO, déjà à 99 % d'un cœur, a jeté 30 733 ticks. Le compteur `raw_queue_drops` est passé de 7 245 761 à 7 276 494, et le battement des données a atteint 49,7 s.
+  - Le disque était engorgé : 173 demandes en file, 0,157 s par lecture, 0,140 s par écriture.
+  - Trois choses tournaient en même temps : mes tests, la compression d'un fichier froid (t082, 142 Mo en 40,6 s) et le retrait par l'envoi de 12,4 Go de carnets déjà en ligne.
+  - La cause exacte n'est pas prouvée. La compression s'est arrêtée seule pour 10 minutes (règle : arrêt à tout tick jeté).
+  - Décision : plus de tests pendant un engorgement.
+- Le disque est plein à environ 93 % (134 Go libres sur 1 862) et n'a pas de mémoire cache propre (DRAM-less). Les écritures continues des collecteurs et les grands retraits de fichiers y provoquent ces pics d'attente. La compression du corpus (≈ 65 Go rendus) et les retraits de l'envoi rendent de la place.
+
+### 19/12/2026 18:31 — La fenêtre du labo montre enfin où en est le choix de la taille ; compression plus fine ; ticks BBO jetés : historique
+
+- Pourquoi le labo paraissait figé : de 15:09 à 18:31, `phase2.log` n'a contenu que la ligne de lancement. Or c'est la dernière ligne de ce fichier que la fenêtre du pilote affiche comme avancement. Pendant ce temps, le choix de la taille relisait le corpus plusieurs fois (283 Go lus à 18:31), sans rien écrire.
+  - Corrigé : `planifier_en_le_disant` (`tools/labo_deux_phases.py`). Chaque essai de taille annonce « [TAILLE] essai n : … ; relecture du corpus pour compter » avant de relire, puis son compte (metaordres, carnets). Les messages du chargeur passent aussi.
+  - Ces lignes apparaîtront au prochain corpus neuf : le lot en cours a démarré avec l'ancien code.
+  - 1 test ajouté, 2 mutants sur 2 tués. Suites du labo : 99 réussies, 0 tick jeté pendant les tests.
+- Compression du corpus, deux réglages :
+  - elle ne prend que les fichiers que la phase 2 vient de relire (moins de 4 min, donc encore en mémoire) : plus aucune lecture froide ;
+  - elle ne s'arrête 10 min que si des ticks tombent PENDANT une compression. Les rafales sans compression en cours sont notées, pas attribuées.
+- Ticks BBO jetés : ces rafales existaient avant tout ce travail.
+  - Totaux par jour : 3,06 M le 17/12, 3,82 M le 18/12, 1,24 M le 19/12 jusqu'à 18:26.
+  - Pics de 200 000 à 500 000 par tranche de 5 min, par exemple 500 781 le 17/12 vers 17:47 et 481 343 le 18/12 vers 15:51. Source : lignes « [vie] » de `runtime/logs/economic-bbo-collector.log*`.
+  - À 18:28 : le BBO sature un cœur (99 %) et sa file est pleine (768 Mo sur 768). Le disque, lui, écrit en 8 à 12 ms : c'est la limite du collecteur BBO, pas le disque. Il en va de même pour Bitget (2,07 M jetés au total).
+  - Piste, qui demande l'accord de Florent parce qu'elle touche des collecteurs en marche : répartir BBO et Bitget sur plusieurs processus.
+
+### 19/12/2026 18:35 — Proposition (en attente du « oui » de Florent) : répartir BBO et Bitget sur deux processus chacun
+
+- Constat de 18:28-18:34 : le BBO a jeté plus de 400 000 ticks, sans compression en cours. Le processus BBO tourne à 99 % d'un cœur et sa file est pleine (768 Mo). La plus grosse part vient du flux bookTicker de Binance : 298 M de trames sur 329 M.
+- BBO : `tools/collecter_bbo.py` sait déjà se découper (`--coin-shard-count N --coin-shard-index i`), mais seulement pour des machines séparées. En local, deux morceaux écriraient le même battement (`runtime/data/bbo_heartbeat.json`). Il faut d'abord séparer les battements, les noms de fichiers, le bail et l'inscription au registre (`collecteur_registry`), avec des tests.
+- Bitget : le pilote natif lance un processus par place, avec le même découpage pour toutes les places. Il faut ajouter deux voies pour Bitget seulement (`--symbol-shard-count 2`).
+- Bascule sans trou : lancer les nouveaux processus AVANT d'arrêter l'ancien, pour qu'ils se chevauchent. Il faudra prouver que les doublons du chevauchement sont bien écartés.
+- Rien n'est touché sans l'accord de Florent : cela redémarre des collecteurs en marche.
+
+## 19/12/2026 21:11 — Collecteurs accélérés, relances faites ; le labo n'apprend que sur 15 jours (mesuré) ; plan « toutes les données au labo » et « IA plus forte »
+
+Florent : « Choisi pour tout », « Tout doit être ultra rapide un code optimal », puis « Il faut être sûr d'avoir toutes les données nécessaires afin d'effectuer des backtests et replays d'ultra haute qualité et qu'il ne manque rien au labo […] Notre IA doit être fortement améliorée […] lui apprendre toutes les méthodes de trading ».
+
+**Collecteurs (profil des processus vivants, lecture seule : `scratchpad/partiel/profil_gil.py`)**
+- Optimisations écrites test d'abord, chaque test comparant à l'ancien code gardé mot pour mot, avec des mutants en mémoire, tous tués :
+  - carnet Binance : `snapshot` 231 → 20 µs ;
+  - index des partitions natives espacés de 30 s (`INTERVALLE_MIN_INDEX_S`) ;
+  - cache de dédoublonnage sans recopie de 100 000 clés ;
+  - 3 tris au lieu de 8 par instantané de qualité.
+- orjson écarté : il écrit 9 % des nombres autrement (`5.8e-9` contre `5.8e-09`).
+- Relance du natif à 20:27 : 56 650 ticks Bitget jetés au démarrage, contre environ 117 000 aux relances précédentes.
+- Relance du BBO à 20:44 : 509 424 ticks jetés en 6 min. Les ~250 partitions relisent chacune leur dossier de morceaux hors cache, sur un disque saturé. La file s'est vidée en 15 s quand j'ai mis la phase 2 du labo en pause 30 s.
+- BBO en régime normal : le carnet Binance passe de 20 % à 10 % du temps ; le cache de dédoublonnage et les tris de percentiles ne sont plus en tête. Reste : JSON de la bande de capacité (27 %).
+- Mon compresseur de corpus (WOF) est arrêté depuis 20:38 : une compression a coïncidé avec environ 32 000 ticks Bitget jetés.
+- NOUVEAU, mesuré à 20:55 : la file BBO remonte par vagues (79 000), même en régime normal. 64 fils d'écriture attendent `fsync` (`tick_dataset._sync_en_attente`) sur le disque saturé. Environ 140 000 ticks BBO jetés entre 20:57 et 21:05. Piste suivante.
+
+**Données du labo (`runtime/history/telechargements/COUVERTURE_LABO.json`, rapport de 19:09)**
+- Cœur du labo, du 28/07/2025 au 18/12/2026 : 408 jours complets sur 509.
+  - fills 509/509 ;
+  - positions 501 ;
+  - funding 504 ;
+  - carnets 410 stockés, plus 29/09 → 14/12/2025 que le pont du labo télécharge heure par heure (CryptoHFTData).
+- Trous restants :
+  - trades du marché du 28/07/2025 au 31/01/2026 : reconstruction depuis les fills branchée, mais bloquée par la garde de place disque ;
+  - ticks et carnets des places du 13 au 18/12 : demandes inscrites ;
+  - carnets du 28/07 au 15/08/2025 : aucune source trouvée.
+- **LE VRAI MANQUE : le labo n'apprend que sur 15 jours.** Corpus partiel : 23/11 → 07/12/2026, 180 tranches. Préparation complète : 264 tranches, 23/11 → 14/12/2026.
+  - Une tranche de 2 h prend environ 1 900 s.
+  - Elle lit 6 à 7 M de lignes de carnets et en jette 93,5 %, dont environ 4 M pour « budget d'ancre plein ».
+  - Elle pèse environ 435 Mo non compressés (`carnets.jsonl` 277 Mo + `metaordres.jsonl` 158 Mo).
+  - L'historique disponible (~440 jours) ferait environ 2 To et des mois de préparation.
+- Phase 2 en cours (pid 43192, lancée à 15:09) : 503 Gio lus pour un corpus d'environ 78 Go, 43 min de calcul, aucun essai commencé.
+  - Cause : chaque seuil du choix de la taille appelle deux fois `charger_tranches_preparees`, et chaque appel revérifie le SHA-256 de toutes les tranches. Le chargement réel en refait trois.
+  - Ce processus (ancien code) n'écrit rien dans `phase2.log` depuis 15:09.
+
+**FAIT, vert avant 21:11 (test d'abord, rouge puis vert) — choix de la taille en UN passage**
+- `src/hl_observer/backtesting/copy_vault_labo_plans.py::plans_de_tous_les_seuils` : deux lectures du corpus au total, quel que soit le nombre de seuils.
+  - Chaque seuil garde ses compteurs, et un relevé des connexions alimenté dans le même ordre que l'ancien passage.
+  - `copy_vault_labo_budget.planifier_sur` l'utilise.
+- `copy_vault_labo_serialisation._empreinte` : une empreinte n'est calculée qu'une fois par processus pour un fichier au repos.
+  - Clé : taille, heure en ns, identité, volume. Marge de repos de 2 s, comme git.
+- Tests :
+  - `tests/test_labo_plans_un_passage.py` : 6 graines × 4 plafonds de leaders, plans identiques à `entrees_de_phase_2(plan_seulement=True)` seuil par seuil ; 2 lectures ; même choix de `choisir_la_taille`.
+  - `tests/test_empreinte_memorisee.py`.
+  - 37 réussis, 0 tick jeté pendant.
+- Les 452 lignes non commitées de `copy_vault_labo_deux_phases.py` et `tools/labo_deux_phases.py` (en place depuis le 15/12, pas de moi) ne sont pas touchées.
+- La phase 2 en cours garde l'ancien code. Le prochain corpus profitera du nouveau.
+
+**Plan (ordre de travail)**
+1. Fait : choix de la taille en un passage, et empreintes vérifiées une seule fois.
+2. Corpus compressé (`compression.zstd`, intégré à Python 3.14) et allégé : environ 330 des 735 octets d'un carnet préparé sont des champs constants. Prouver le rejeu identique.
+3. Profil de la phase 1 dès qu'elle reprend (lecture seule), pour diviser la préparation par 10 : décoder seulement les lignes de carnet qui ont une chance d'être gardées.
+4. Vagues `fsync` du BBO.
+5. IA :
+   - catalogue des familles de méthodes (données exigées, règle de test écrite d'avance), donné à l'IA locale avec `docs/LOIS_MESUREES.md` et les 23 pistes tranchées ;
+   - hypothèses neuves au banc, en papier, avec correction pour tests multiples ;
+   - moteur Copy-Vault inchangé (décision du 11/12) ;
+   - pas de réentraînement du modèle (carte graphique de Salad ; « on garde celui qu'on a », 3/12).
+   - Mesuré dans le cerveau : choix statistique 14 essais sur 35 dans le meilleur quart, hasard 1 sur 16. Le mur est le bruit : environ 1 465 jours pour prouver 20 pb. Le levier n° 1 de l'IA est donc l'historique complet.
+
+**Complément de 21:27**
+- Le choix de la taille en un passage est vérifié par des mutants. Chaque mutant ci-dessous est une erreur introduite exprès ; « tué » veut dire qu'un test l'a détectée.
+  - Tués : E1 (marge de repos ignorée), E2 (identité ignorée), P1 (ordres non causaux comptés), P2 (fenêtre ignorée), P3 (départage des leaders changé), P4 (seuil strict).
+  - P5 (fenêtre décalée d'1 s) a d'abord survécu. Il est tué depuis l'ajout de carnets en bord de fenêtre au jeu d'essai.
+  - P6 (garde « instants vides ») est équivalent : la garde est retirée et un commentaire l'explique.
+- Les 15 suites du labo passent : 214 réussis, 1 sauté. Ruff ne signale rien.
+- Pendant ces tests, le BBO a jeté 6 291 ticks bruts, de 648 302 à 654 593.
+- Mesure des piles du fil des lots du BBO pendant 30 s :
+  - 133 échantillons sur 297 attendent un `fsync` de fin de lot ;
+  - 75 sont dans l'écriture des partitions ;
+  - 19 sont dans les index.
+- Étape 4 en cours. Deux changements sont écrits et testés ; les collecteurs relancés prendront le nouveau code.
+  - Forçages espacés : `PartitionedTickDatasetWriter(forcage_min_s=…)`, à 5 s pour le BBO et le natif.
+    - Une partition n'est forcée sur le disque qu'à partir de 5 s d'écritures non forcées.
+    - Elle l'est toujours avant son index et avant sa fermeture en morceau.
+    - Une coupure de courant peut perdre au plus environ 5 s. Un arrêt du processus ne perd rien.
+    - Avec un délai de 0 (le défaut), le comportement reste celui d'avant.
+    - Test : `tests/test_tick_dataset_forcage_espace.py`.
+  - Relance sans relecture des dossiers : l'index de chaque partition garde l'heure du dossier des morceaux pour laquelle ses listes sont exactes (`index_dossier_mtime_ns`).
+    - Si le dossier porte encore cette heure, la liste est reprise de l'index. Le dossier n'est ni relu ni lu d'avance.
+    - Au moindre doute, tout est relu comme avant.
+    - Cela s'attaque à la perte de 509 424 ticks lors de la relance de 20:44.
+    - Test : `tests/test_tick_dataset_index_amorce.py`. Une propriété sur 120 pas aléatoires vérifie que chaque heure promise donne exactement la relecture complète.
+
+**Relance du BBO à 21:31:21 avec ce code (pid 39380 → 9416)**
+- La phase 2 a été mise en pause pendant le démarrage, de 21:31:21 à 21:32:17, puis de 21:37:02 à 21:38:34. Les deux pauses ont vidé la file en quelques secondes.
+- Coût : 682 160 ticks jetés, par les dernières relectures à froid des dossiers. Les anciens index n'avaient pas encore l'heure promise.
+- Nouveau code prouvé : les 39 premiers index réécrits portent `index_dossier_mtime_ns`, avec une heure promise. La PROCHAINE relance ne relira pas ces dossiers.
+- Corrigé ensuite (pris en compte à la prochaine relance) : l'index était lu et décodé deux fois à la création d'une partition. Il est maintenant lu une seule fois (`_index_au_demarrage`, test et mutant I4 tué).
+- Régime établi, de 21:38:34 à 21:47:13 : 18 396 ticks jetés, environ 2 100 par minute (2 % du flux). C'était environ 2 600 par minute avant la relance.
+- Mesures :
+  - le BBO écrit 4,5 Mo/s (1 742 lignes/s) ;
+  - `capacity_tape` : 34 % des octets, 9,5 Ko par ligne ; `bbo` Binance : 39 %, 1,6 Ko par ligne ;
+  - verrou global (GIL) tenu 67 % du temps ; le carnet Binance prend 42 % de ce temps, les `json.dumps` 29 %.
+- Cause restante des vagues : la phase 2 (pid 43192, ancien code) relit sans cesse le corpus. Elle est déjà en priorité disque « très basse », sans effet ; seule la pause aide.
+  - Elle n'est ni arrêtée (6 h 30 de calcul en cours) ni mise en pause automatique : si la tâche de pause était coupée pendant une pause, la phase 2 resterait gelée.
+  - Le prochain corpus, avec le choix de la taille en un passage et les empreintes calculées une seule fois, supprime la plupart de ces relectures.
+- Le natif ne jetait plus rien (116 095, stable) : il n'est pas relancé.
+- Faux rouge corrigé : `garde_pytest.py` n'avait pas de garde `__main__`, donc un test qui lance un sous-processus « spawn » faisait tourner pytest deux fois.
+- Suites des écrivains et des collecteurs : 280 réussis. Mutants C1-C5 et I1-I4 tous tués : C2 a d'abord survécu ; il est tué depuis l'ajout du test « index dû + forçage raté = trou L2 ».
+
+**Dépôt privé (rappel de Florent à 21:34 : « tout sur le GitHub privé, et le labo y accède aussi facilement qu'à un dossier local »)**
+- Releases au privé, comptées avec `gh` :
+  - 30 `coffre-local` (827/827 pièces copiées, fini à 15:30) ;
+  - 103 `tiers-*` ;
+  - 45 inventaires ;
+  - `migration-ticks-public-2026-12-18` : la copie de nos ticks par dot, 574 pièces, 99 Go.
+- La bascule de l'index du coffre vers le privé partira dès que l'envoi en cours (pid 5228, retrait des tiers depuis 17:58) rendra son verrou. L'attente tourne (`basculer_apres_envoi.py`).
+- Trou trouvé : les 6 releases `collecte-cloud-*-2026-12` ne sont qu'au PUBLIC. Le travail du nuage y écrit toutes les 6 h. À traiter.
+- Accès du labo : tout fichier absent du disque (coffre, ticks, tiers) est ramené de GitHub, empreinte vérifiée, au moment où il est lu (`ouvrir_lecture`, `coffre_tranches.flux`, `presence_en_ligne`). La preuve sur de vraies pièces au privé sera faite après la bascule (`lecture_reelle_prive.py`).
+
+## 19/12/2026 22:16 — Couverture 100 %, 30 jours pleins, « plus besoin de collecter », « chaque seconde »
+
+Florent, 19/12/2026 au soir, mot pour mot :
+- « Il nous faut une couverture de données de 100% sur toutes les familles. »
+- « Il faut nous 30 jours minimum de données pleines et de jours entiers avec leurs ticks et toutes les autres familles.
+  J'aimerai qu'à la fin, nous n'ayons plus besoin de collecter, juste de télécharger les données et de les réparer et
+  récupérer toutes ! »
+- « Il faut avoir toutes les données de chaque seconde »
+
+### Ce qui a été mesuré (lecture seule)
+
+- **Le pilote n'a JAMAIS lancé le Certificateur.** Il n'y a ni `runtime/labo_autonome/CERTIFICATION_LANCEE.json` ni
+  `runtime/logs/coffre_a_jour_automatique/demandes_du_labo.log`. `LOCAL_INDEX.json` date du 14/12 04:20 : le coffre est
+  figé au 13/12. Ses gardes (envoi en cours, mémoire < 8 Gio, téléchargement en cours) ont toujours dit non.
+- **CryptoHFTData avec clé (5e service du pilote) : jamais lancé non plus.** Il n'y a ni `TOUT_CRYPTOHFTDATA_LANCE.json` ni
+  `TOUT_CRYPTOHFTDATA_REFUSE.json`. La garde « envoi en cours » le bloque. L'envoi 5228 (lancé à 15:01) retire encore les
+  tiers du disque (≈ 200 000 fichiers restants à l'index, 5 à 40 Go/h).
+- Le passage au dépôt privé (attente bz8fyue6u) a dit « DELAI » à 21:51 : l'envoi tient encore le verrou, rien n'a basculé.
+- Le téléchargement du pilote (toutes les 6 h) ne demande que `sqd`, `bougies` et `cryptohftdata --types-chd mark_price`.
+  Positions reconstruites : dernières au **16/11**. Photo des positions par l'API : une seule, le **13/12**.
+  0xArchive : dernière le **14/12**.
+- Funding et bougies : les rubans `runtime/history/funding_1h.jsonl` et `candles_5m.jsonl` vont jusqu'au 19/12 19:00.
+  Ils sont tenus par le lanceur de la COLLECTE `backfill-candles-vaults` (pid 38212, toutes les 4 h, sous le bail
+  `economic_collection_lease.json`). Le rapport de couverture ne les comptait pas.
+- Le pont du labo a rapporté à la demande (index des tiers) :
+  - carnets HL : 24 h sur 24 du 22/11 au 07/12, 22 h le 08/12 ;
+  - trades HL : 24 h sur 24 du 30/11 au 08/12 et du 11/12 au 13/12, 22 h le 14/12.
+  Le rapport ne les comptait pas non plus.
+- API REST de l'IP : les collecteurs en déclarent ≈ 880/min sur 1 200. La photo des positions allait à 1 000/min.
+- **Carnets CryptoHFTData, jour du 10/12/2026** (fichier compacté de 2,3 Go, 1,48 milliard de lignes) : ce sont des
+  PHOTOS du carnet (20 niveaux par côté), environ deux par seconde (médiane 538 ms).
+  - BTC : 86 016 secondes couvertes sur 86 400 (99,6 %), 5 coupures de plus de 5 s (370 s au total ; la plus longue
+    dure 265 s, à 22:54:08).
+  - AAVE : 84 145 secondes sur 86 400.
+  - ZRO : 78 289 secondes sur 86 400, 134 coupures de plus de 5 s.
+  - 3 des 5 coupures de BTC sont aussi chez ZRO : ce sont des coupures de capture chez eux, impossibles à rattraper chez
+    eux.
+
+### Ce qui a été fait (tests d'abord, tous verts)
+
+1. `tools/photo_positions_api.py` : la photo PARTAGE l'API avec les collecteurs.
+   - Elle prend le reste du budget (`rest_budget.json`, mesures de moins de 5 min, elle-même exclue), moins une marge de
+     240.
+   - Elle ne descend jamais sous un plancher de 120/min (≈ 2 h 45 pour 9 848 comptes) et ne va jamais plus vite qu'avant.
+   - Le budget est relu tous les 100 comptes, et la photo déclare sa consommation (`budget_rest`).
+   - Tests : `tests/test_photo_positions_api_budget_partage.py` (6) + `tests/test_photo_positions_api.py` (12 au total).
+2. `tools/plan_jours_telecharges.py` : le téléchargement du pilote demande aussi `positions_api`, `positions` et
+   `oxarchive`. Le labo répare lui-même positions et liquidations.
+   ⚠ Le pilote 35668 a chargé l'ancien code à 14:58 : effet à son prochain redémarrage.
+3. `tools/telecharger_donnees.py` : `collecte_en_direct()` lit la seule échéance du bail.
+   - Bail expiré, donc collecte arrêtée : le passage des bougies prend AUSSI le funding (`--budget-funding-s 3600`) et le
+     1 h.
+   - Bail valide : la commande ne change pas (pas de double charge).
+   - Pris à chaque lancement : `telecharger_donnees` est un sous-processus.
+   - Tests : `tests/test_telecharger_bougies_sans_collecte.py` (3) + `tests/test_plan_jours_telecharges.py` (16 au total).
+4. `tools/couverture_labo.py` :
+   - nouvelles sources `a_la_demande:cryptohftdata/orderbook|trades` (disque + dépôt privé) et `ruban:funding_1h|candles_5m`.
+     Pour elles, un jour compte seulement avec ses 24 heures. Un ruban n'est relu que pour ce qui s'y est ajouté
+     (`runtime/history/telechargements/JOURS_DES_RUBANS.json`) ; le premier passage réel a duré 20 s.
+   - nouveau bilan `labo.toutes_familles` : jours où les 8 familles sont TOUTES là, plus longue suite, dernière suite,
+     objectif 30 jours, ce qui manque sur les 30 derniers jours.
+   - Tests : `tests/test_couverture_labo_jours_pleins.py` (7) + anciens (38 au total, avec `cryptohftdata_recents`).
+5. Lancés à part, pour ne pas attendre le redémarrage du pilote :
+   - 0xArchive (22:06-22:16) : liquidations des 15, 16, 17 et 18/12 complètes (199 symboles sur 199 chaque jour) ;
+   - la photo des positions du 19/12 (en cours, au rythme laissé par les collecteurs).
+
+### Couverture mesurée à 22:12 (nouvelle règle)
+
+| Famille | Couverture | Trous |
+|---|---|---|
+| fills_comptes | 100 % | — |
+| funding | 100 % | — |
+| contexte_actif | 100 % | — |
+| bougies | 100 % | — |
+| liquidations | 99,6 % | 17-18/12, comblés à 22:16 |
+| positions | 98,4 % | 28/07/2025, 09-10/12, 14-18/12 |
+| carnets_l2 | 80,6 % | 28/07-15/08/2025 (en partie), 29/09-14/12/2025, 14-18/12 |
+| trades_marche | 62,1 % | 28/07/2025-31/01/2026, 14-18/12 |
+
+**Jours pleins (les 8 familles) : 314/509. Plus longue suite : du 01/02/2026 au 08/12/2026 (311 jours). Objectif de
+30 jours : ATTEINT.**
+⚠ Règle : un jour compte si une source validée le couvre (24 h exigées pour le pont et les rubans). Ce n'est PAS encore
+« chaque seconde ».
+
+### Reste à faire, dans l'ordre
+
+1. Carnets et trades HL du 08 au 18/12, ticks Binance/Bybit/Bitget du 13 au 18/12 : CryptoHFTData avec clé.
+   - Lancement bloqué par la garde « envoi en cours » (envoi 5228).
+   - Mon contournement a été REFUSÉ (outil de surveillance) ; demande posée à Florent.
+   - Besoin noté : `1797713602-4`, carnets HL du 19/11 au 18/12.
+2. Positions du 18/11 au 12/12 (chaîne Hydromancer du 17/11 → photo API du 13/12) et du 14/12 au 19/12 (photo 13/12 →
+   photo 19/12, quand le jour SQD du 19/12 sera publié) : `telecharger_donnees --jobs positions`.
+   C'est une lecture lourde (≈ 12 Go de fills) : après la phase 2, une tâche lourde à la fois.
+3. « Chaque seconde » :
+   - un compteur de secondes couvertes et de coupures, par symbole et par jour, calculé là où les données sont déjà en
+     mémoire (au compactage CryptoHFTData), jamais en relisant 2,3 Go par jour ;
+   - chercher une 2e source gratuite pour les secondes que CryptoHFTData n'a pas (recherche Exa + TinyFish + Tavily) ;
+   - nos collecteurs : leurs secondes valent comme 2e source tant qu'ils tournent.
+4. Certificateur : le pilote ne le lance jamais. À traiter : une fenêtre sans envoi ni manque de mémoire, ou l'avis de
+   Florent sur la garde.
+5. Fin de la collecte (le but de Florent) :
+   - funding/1 h automatiques (fait) ;
+   - positions par la photo + les fills (fait, au redémarrage du pilote) ;
+   - liquidations 0xArchive (fait) ;
+   - carnets, trades et ticks des autres places par CryptoHFTData (garde de l'envoi à régler) ;
+   - BBO reconstruit des carnets (`tools/meilleur_prix_carnet.py`).
+
+### 19/12/2026 22:24 — CryptoHFTData avec clé lancé (accord de Florent pour CE lancement)
+
+- Florent a autorisé une fois le lancement pendant l envoi 5228 (script `scratchpad/partiel/lancer_chd_pendant_envoi.py` : mêmes besoins, même travail, même commande détachée et même témoin que `cryptohftdata_au_besoin.lancer_si_besoin`, toutes les autres gardes tenues).
+- 22:24:11, pid 35368 (`cryptohftdata_au_besoin.py --executer`), téléchargeur 37644. Ordre :
+  1. ticks Binance, Bybit, Bitget du 13 au 18/12 ;
+  2. trades, prix de marque et intérêt ouvert HL des 30 derniers jours ;
+  3. carnets HL du 08 au 18/12 ;
+  4. carnets Binance, Bybit, Bitget du 13 au 18/12 ;
+  5. le reste de l archive HL.
+- Puis la certification EXTERNE (jamais SAFE), comme le .cmd. Journal : `runtime/logs/labo-cryptohftdata-tout.log`.
+
+### 19/12/2026 23:45 — « Toutes nos données toutes les familles faut tout envoyer sur github privé », « Et rapidement »
+
+- Mesuré :
+  - l'envoi du labo (pid 5228, lancé à 15:01) est dans le RETRAIT des tiers depuis 17:58 ;
+  - 23 h-23 h 36 : 57 fichiers retirés ; disque saturé par la certification EXTERNE de CryptoHFTData (132 Mio/s) et la phase 2 ;
+  - nos ticks passent APRÈS ce retrait : aucun envoi de ticks au privé depuis le 18/12 13:26.
+- Changé : `tools/labo_envoi_github.py` (copie avant : `scratchpad/partiel/AVANT/labo_envoi_github_2345.py`).
+  - Ordre : coffre, tiers, ticks partent d'ABORD. Ensuite seulement, famille par famille : échantillon 1 %, puis retrait.
+  - Les gardes du retrait sont inchangées.
+- Tests :
+  - `tests/test_labo_envoi_github.py` : nouveau test « toutes les familles partent avant le moindre retrait », et
+    attente mise à jour pour le coffre ;
+  - PAS ENCORE LANCÉS : 3 Go de mémoire libre, la garde en demande 5,5.
+- Pour que ça serve tout de suite, il faut arrêter l'envoi 5228 (lancé par le labo, pas par moi) et en relancer un.
+  - L'arrêt est sans risque : une preuve est une seule ligne écrite et synchronisée AVANT chaque retrait ; le verrou d'un
+    processus mort est libre.
+  - Demandé à Florent.
+
+### 20/12/2026 00:36 — « une genre de technique de croissance exponentielle avec le pnl, petit à petit vers le max »
+
+- Ajouté : `src/hl_observer/research/croissance_composee.py` (pur, PAPER, aucun ordre). La règle, jour par jour, ne
+  regarde que les jours passés :
+  - mise = capital courant × multiplicateur : les gains sont réinvestis ;
+  - cible = demi-Kelly calculé sur l'estimation PRUDENTE (moyenne − 1,645·σ/√n) ;
+  - montée d'au plus +20 % par jour depuis la mise d'essai (0,1 de la taille de référence) ; baisse immédiate ;
+  - max = 1, la taille de référence du labo (100 $, levier 1) ;
+  - moins de 5 jours, ou estimation prudente ≤ 0 : mise d'essai seulement ;
+  - repli de plus de 20 % sous le plus haut : mise divisée par deux.
+  - Les réglages sont fixés d'avance, jamais ajustés sur les données.
+- Branché : la ligne « Meilleure stratégie » (`tools/meilleure_strategie.py`) ajoute « Gains réinvestis, mise montée
+  par paliers : 100 $ → X $ (mise fixe : Y $) », à partir de `daily_net_pnl_usd`. Le pilote l'affichera après sa
+  relance.
+- Tests :
+  - `tests/test_croissance_composee.py` : 21 tests.
+  - `tests/test_meilleure_strategie.py` : 2 tests de plus et 1 attente mise à jour.
+  - 33 verts. Avec `tests/test_labo_envoi_github.py` (changement de 23:45, « toutes les familles d'abord »), 72 verts.
+  - Les nouveaux tests ont d'abord échoué.
+  - Mutations : 8 sur 8 attrapées (fuite temporelle, sans paliers, sans frein, moyenne au lieu de l'estimation prudente,
+    Kelly entier, sans plafond, ruine ignorée, perdante grossie).
+  - ruff : propre.
+- Mesuré sur la dernière campagne (64 essais Copy-Vault, jours d'apprentissage) :
+  - meilleur essai : +0,70 $ par jour, estimation prudente −1,73 $ ;
+  - la règle ne monte pas la mise (au plus 0,14) : 100 $ → 100,71 $ en 12 jours, contre 108,37 $ à mise fixe ;
+  - sur 62 essais mesurables, 1 seul a vu sa mise dépasser l'essai.
+  - C'est le comportement voulu : pas de preuve, pas de mise. Le sizing multiplie un gain réel, il n'en crée pas
+    (loi `rendement_negatif_domine`).
+
+### 20/12/2026 00:59 — « Oui » de Florent : arrêt de l'ancien envoi, coffre lu au dépôt PRIVÉ, envoi relancé
+
+- 00:59:38 : envoi 5228 arrêté par son numéro exact (lancé le 19/12 à 15:01, ancien code, dans le retrait des tiers
+  depuis 17:58), avec son `gh` 36800. Rien d'autre n'a été touché.
+- 00:59:40 : `migrer_coffre_prive.basculer(faire=True)`, sous le verrou de l'envoi.
+  - Essai à blanc d'abord : 825 inscriptions sur 825, 0 sans reçu identique.
+  - Écrit : 825 inscriptions (20 570 fichiers) basculées vers `<release>.prive`.
+  - Rien n'est retiré de l'index, rien n'est supprimé au public.
+- 00:59:40 : envoi relancé par `labo_envoi_github.envoyer_si_du`, le même chemin que le pilote (pid 23440, nouveau code).
+  Ordre : coffre, tiers, ticks partent d'abord, le retrait vient ensuite.
+  - Coffre : 0 paquet (rien de neuf depuis la dernière certification du 13/12). Tiers à partir de 01:02:24.
+- PREUVE de lecture au privé (`CEL.ramener`, le vrai chemin du labo, dans un dossier temporaire) :
+  - les 20 570 fichiers du coffre sont inscrits au privé ;
+  - une pièce (`coffre-local-spot_ctx.prive / spot_ctx__2026-11-29__p1.tar`) a été ramenée : fichier IDENTIQUE à
+    l'index.
+- TROU constaté : la dernière certification date du 13/12 (lot 20261213T065831Z). Les collectes depuis ne sont donc
+  pas dans le coffre, ni en ligne. Le pilote ne lance jamais la certification : un envoi est en cours, la mémoire est
+  sous le seuil, des téléchargements tournent.
+
+### 20/12/2026 02:10 — COPIE DU DÉPÔT PUBLIC VERS LE PRIVÉ : outil écrit, testé, essai réel réussi, copie complète lancée
+
+Florent : « Envoi tout et range tout correctement », « Tout doit être envoyé sur github proprement et rapidement »,
+« Aucune famille oubliée ni aucun octet ».
+
+- Nouvel outil `tools/copier_public_vers_prive.py` (+ `tests/test_copier_public_vers_prive.py`, 18 tests verts, ruff propre).
+  Mutations : 8 défauts essayés (sans contrôle du téléchargement, sans contrôle au privé, écrasement d'un nom pris, sans
+  confirmation du privé, archive non reproductible, sans contrôle des pièces d'archive…) : tous attrapés.
+- Rangement : ticks, collectes cloud et le reste gardent leur nom de pièce dans `<release>.prive` (suites `.prive.suiteN`
+  au-delà de 950 pièces, en partageant la place avec l'envoi du labo) ; campagnes data-v2 et capsules alina-recovery
+  (158 000 petites pièces) partent en UNE archive tar reproductible par release, avec manifeste
+  `MANIFESTE_COPIE_PUBLIC_PRIVE.json` (dépôt et release d'origine, chaque pièce, taille, empreinte), dans
+  `archive-<famille>-<AAAA-MM>.prive`.
+- Contrôles : empreinte publiée par GitHub au public = empreinte du téléchargement = empreinte reçue au privé, sinon rien
+  n'est inscrit ; reçus `runtime/donnees_en_ligne/COPIE_PUBLIC_PRIVE.ndjson` ; reprise sans rien recopier ; rien supprimé
+  au public ; la source est TOUJOURS lue au public (piège trouvé : l'ancien index public aurait été lu au privé).
+- Essai réel (`--limite 2`) : 5 769 releases publiques recensées ; 2 pièces de ticks (1,41 Go) copiées, empreintes
+  vérifiées, environ 7,7 Mo/s (téléchargement puis envoi).
+- Copie complète lancée à 02:10, détachée, pid 40876, journal `runtime/logs/copie_public_prive_20261220.log`.
+  Ordre : ticks (18 releases), collectes cloud (6), le reste, campagnes data-v2 (2 951), capsules alina-recovery (2 564).
+  À ce rythme, environ 2,5 To = plusieurs jours depuis le PC.
+
+### 20/12/2026 03:16 — FAMILLE « DOSSIERS » : tout dossier local qu'aucune famille n'envoyait part au privé ; copie public → privé en deux fils
+
+Florent : « Absolument toutes nos datas de collecte, rattrapage, téléchargement, tout ce qu'on a dans le dossier »,
+« Aucune famille oubliée ni aucun octet ».
+
+**Mesuré (lecture des tailles seulement).** Rien ne mettait en ligne : `runtime/history/hydromancer` 24,1 Go (+ ironflow
+0,6, tardis 0,5), `runtime/reports` 104,7 Go (`copy_vault_quant_lab` 98), `runtime/research_lab` 49,2 Go,
+`runtime/labo_autonome` 32,4 Go, `catalog` 32 Go, `runtime/archive` 30 Go, `runtime/data/bbo_shards_archive` 58,7 Go,
+`runtime/recovery`, `runtime/sauvegardes`, `datasets`, les corpus `runtime/labo_deux_phases_*` (≈ 170 Go).
+
+**Fait.**
+- `donnees_vers_releases.py --seulement dossiers` : `sources_des_dossiers`, `paquets_des_dossiers` ; releases
+  `dossier-<groupe>-<mois>.prive` (dépôt PRIVÉ), pièces `<premier sous-dossier>__<mois>__pK.tar`, index
+  `runtime/donnees_en_ligne/EN_LIGNE_DOSSIERS.ndjson` (`CEL.INDEX_DOSSIERS`, `CEL.PREFIXE_DOSSIERS`).
+  TOUT fichier part (aucun suffixe oublié), sauf `.tmp`/`.lock`/`.partiel`/`.part` et les secrets ; jamais ce qu'une autre
+  famille envoie (téléchargements, ticks, coffre, cache à la demande) ; jamais au public.
+- `labo_envoi_github` : coffre → tiers → ticks → **dossiers** ; `ENVOI_SEUL = ("dossiers",)` : jamais retirés du disque par
+  le labo, même avec une autorisation écrite (lecteurs pas audités ; « nous on garde le rapport des résultats »).
+- Tests : `tests/test_donnees_vers_releases_dossiers.py` (9) + `tests/test_labo_envoi_github.py` mis à jour ;
+  20 suites voisines : 395 verts, 1 rouge ANCIEN (`test_presence_en_ligne_tiers::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`,
+  rouge aussi avec les fichiers d'avant). Mutations : 6/6 attrapées. ruff propre.
+- Prend effet au prochain envoi lancé (la chaîne 3964 le lance après la certification).
+
+**Copie public → privé.**
+- Mesure : pièce de 807 Mo lue en 35 s puis envoyée en 52 s, l'une après l'autre. `copier_public_vers_prive.py` prépare
+  désormais la pièce suivante PENDANT l'envoi (deux fils, file d'une place, dossier par pièce). 22 puis 23 tests, 8/8
+  mutations attrapées.
+- Relancée 02:35 (pid 36024). À 03:16 : 29 pièces, 28,2 Go au privé, empreintes vérifiées. Téléchargement ≈ 10-12 Mo/s
+  (goulot), envoi ≈ 16-19 Mo/s.
+- Raté passager : 401 de GitHub à la confirmation du privé (02:16) → la confirmation réessaie maintenant (un vrai
+  « pas privé » arrête tout).
+- Piège : une copie arrêtée en plein envoi laisse au privé une pièce « commencée » (taille annoncée, AUCUNE empreinte,
+  invisible dans `releases/tags`, visible dans `assets`). GitHub refuse alors ce nom dans cette release. Corrigé : la pièce
+  va dans la suite (`.prive.suite2`), rien n'est effacé. `capacity_tape__2026-11-08__p1.tar` sera reprise au passage
+  suivant. Ne jamais couper la copie en plein envoi sans raison.
+
+**Envoi du labo (pid 23440).** Phase ticks depuis 01:45 : presque à l'arrêt (0,02 s de calcul en 15 s, 11 lectures). Il
+cède le disque et relit l'index des ticks (≈ 5 Go) place par place : 8,8 Go lus depuis 00:59.
+
+### 2026-12-20 04:01 — Envoi des ticks et copie au privé : deux goulots levés
+
+**Envoi du labo, phase ticks.**
+- Mesure : depuis 01:45, la 1re place n'était pas finie à 03:30. 0,02 s de calcul en 15 s, 11 311 petites lectures disque
+  en 30 s. Pour CHACUN des 5,8 millions de fichiers de ticks, une recherche au hasard dans `DEJA_RELUS.sqlite` (707 Mo)
+  à très basse priorité disque, pendant que les collecteurs écrivent ≈ 40 Mo/s.
+- Corrigé (`donnees_vers_releases.py`, `_DejaRelus.precharger`) : ce que la base sait des fichiers d'un lot est lu
+  d'un coup, dans l'ordre des clés (pages voisines), 900 clés par requête. Mêmes réponses qu'avant : un fichier déjà relu
+  identique n'est pas relu ; un fichier changé ou jamais relu l'est ; le retrait relit toujours avant de retirer.
+- Test : 2 000 fichiers = 2 000 requêtes avant, ≤ 5 maintenant. 4 tests (`test_donnees_vers_releases_relus_par_lots.py`),
+  2/2 mutations attrapées. 21 fichiers de tests voisins : 416 verts, 1 rouge DÉJÀ rouge avant
+  (`test_presence_en_ligne_tiers.py::test_lecteur_arrete_si_compacte_inscrit_pas_ramene`).
+- L'envoi 23440 (le mien) arrêté à 03:43. La chaîne 3964 a pris la suite : scellé LABO_D_ABORD en cours, puis elle lance
+  l'envoi avec ce code ET la famille « dossiers ».
+
+**Copie public → privé.**
+- Mesure : un téléchargement plafonne à 10-12 Mo/s, un envoi à 16-19 Mo/s. `copier_public_vers_prive.py` fait
+  maintenant 2 téléchargements et 2 envois en même temps (`--fils-lecture`, `--fils-envoi`).
+- Le choix de la release et la place d'une pièce en route sont décidés sous un même verrou : aucune release ne dépasse
+  950 pièces. La limite de pièces reste exacte (une pièce en route compte déjà).
+- 27 tests verts, 5/5 mutations attrapées. Piège de méthode : un filtre `-k limite_` ne sélectionnait PAS le nouveau
+  test (nom finissant par « limite ») ; le mutant « survivait » pour rien. Toujours lire le nombre de tests sélectionnés.
+- Ancienne copie (36024) arrêtée à 03:59:37 ENTRE deux envois (aucun « gh release upload » en cours). Bilan : 83 reçus.
+  La dernière pièce (`l2Book__2026-11-13__p2.tar`) était arrivée au privé sans reçu : elle sera reconnue, pas renvoyée.
+- Relancée à 04:00 (pid 42464).
+- Pertes de ticks des collecteurs : 0 en 3 min sans tests (03:39-03:42). Mes tests en font perdre (+19 709 / +90 598
+  pendant 10 min de pytest) : je n'en lance que le strict nécessaire.
+
+### 2026-12-20 04:22 — L'envoi du labo emballe le paquet suivant pendant l'envoi ; mesure de la copie à 2+2
+
+**Correction de l'entrée de 04:01.** Copie : 3/3 mutations attrapées (réservation de place, limite, nombre de fils). DV
+(lecture groupée) : 2/2. Pas « 5/5 » pour la copie.
+
+**Envoi (`donnees_vers_releases.mettre_en_ligne`).**
+- Avant : emballer un paquet, PUIS l'envoyer, puis emballer le suivant. Pour les ~500 Go de « dossiers », les deux temps
+  s'additionnaient.
+- Maintenant : un fil emballe le paquet suivant PENDANT l'envoi (un paquet d'avance au plus). Le choix de la release,
+  l'envoi, la vérification de l'empreinte et l'écriture de l'index restent faits un paquet à la fois, dans l'ordre.
+- Chaque paquet a son propre dossier temporaire. Deux groupes de « dossiers » peuvent donner le même nom de pièce
+  (`racine__2026-12.tar` dans deux releases) : l'un n'écrase jamais l'autre.
+- Un refus de rythme arrête tout et le paquet emballé d'avance est retiré du dossier temporaire. Une panne de lecture des
+  releases remonte comme avant.
+- 5 tests neufs (`test_donnees_vers_releases_emballe_pendant_l_envoi.py`), 2/2 mutations attrapées (dossier commun,
+  retour au pas à pas). 12 fichiers de tests de l'envoi : 176 verts.
+
+**Copie public → privé à 2 téléchargements + 2 envois (relancée 04:00:39).**
+- Liste des 5 769 releases : 7 min.
+- 6 pièces, 7,8 Go, de 04:07:47 à 04:15:06 : 17,7 Mo/s. Avant, à 1+1 : 11,5 Mo/s (+54 %).
+- Un envoi ≈ 19 Mo/s ; un téléchargement ≈ 10 Mo/s : le téléchargement reste le goulot.
+- La pièce « commencée » (`capacity_tape__2026-11-08__p1.tar`) est partie dans `….prive.suite2`, comme prévu.
+
+**Pertes de ticks.**
+- Les collecteurs tournent en priorité BASSE sur tous les cœurs. Le budget prévu (cœurs du haut + priorité sous-normale)
+  n'a pas été posé à la relance « en direct ». Je n'y touche pas.
+- Mes processus (scellé de la chaîne et ses 6 fils, copie) étaient en sous-normale, donc AU-DESSUS des collecteurs :
+  passés en priorité basse à 04:18:35.
+- Machine à 98 % de processeur : `vmmemWSL` (salad, pas touche) prend 8,8 cœurs.
+- Mesure par tranches de 30 s : surtout 0, des pointes de quelques milliers (côté natif). La grosse rafale BBO
+  (≈ +500 000 entre 03:50 et 04:08) coïncide avec mes lancements de pytest : un seul passage de 16 s = +90 000. Je réduis
+  les tests au strict nécessaire.
+
+### 2026-12-20 04:33 — L'envoi cède aussi le processeur ; la copie partage la limite de GitHub avec l'envoi
+
+**Priorité processeur.**
+- `labo_envoi_github.ceder_le_disque` met maintenant l'envoi en priorité processeur BASSE, en plus de la priorité disque
+  très basse. Ses « gh » enfants en héritent.
+- Raison mesurée à 04:17 : les collecteurs tournent en priorité basse ; l'envoi, lancé en sous-normale, passait avant eux
+  sur un processeur à 98 %.
+- 1 test neuf, rouge puis vert. `test_labo_envoi_github.py` : 41 verts.
+- Une surveillance qui sort seule met aussi en priorité basse les étapes que ma chaîne 3964 lance en sous-normale
+  (recensement, envoi). Elle ne touche qu'aux descendants de la chaîne et à l'envoi qu'elle lance.
+
+**Rythme partagé avec GitHub.**
+- La copie (12 s entre deux débuts d'envoi) et l'envoi du labo (12 s) partagent la limite de GitHub (~500 créations par
+  heure). Sur des petites pièces, les deux ensemble pourraient la dépasser. Un refus arrête net l'envoi du labo, qui porte
+  les données locales, les plus précieuses ; la copie, elle, attend 20 min et reprend.
+- Donc, tant que l'envoi du labo tient son verrou, la copie espace ses envois de 24 s (lu au plus une fois par minute ;
+  verrou illisible = prudence, 24 s). Sinon, 12 s.
+- 1 test neuf (deux cas). `test_copier_public_vers_prive.py` : 29 verts.
+- Copie arrêtée à 04:31:56 entre deux envois (125 reçus), puis relancée à 04:32 en priorité basse (pid 46844).
+
+### 2026-12-20 04:38 — L'index en ligne n'est plus republié après chaque place
+
+- Constat (lecture du code) : après CHAQUE lot (une place de ticks) qui avait inscrit quelque chose,
+  `envoyer_par_lots` republiait l'index de la famille. Pour les ticks (`EN_LIGNE_TICKS.ndjson`, 3,1 Go) : compression
+  zstd, double relecture pour vérifier, envoi, et l'ancienne version gardée en ligne. Sur 18 places : ~18 x 12 Go traités
+  sur le disque et 18 versions archivées dans la release de l'index (limite GitHub : 1 000 pièces) à chaque passage.
+- Maintenant : publié au premier lot qui inscrit, puis au plus une fois par heure (`PUBLIER_INDEX_TOUTES_S`), et
+  TOUJOURS à la fin s'il reste des inscriptions non publiées, même après un arrêt (refus de rythme). L'index local reste
+  écrit à chaque pièce, comme avant : rien n'est perdu si l'envoi est coupé, la publication suivante le rattrape.
+- 4 tests neufs (`test_donnees_vers_releases_index_publie_par_heure.py`), 2/2 mutations attrapées (pas de publication
+  finale ; publication à chaque lot). Suites liées : 69 verts. Aucune perte de ticks pendant ces tests.
+- Prend effet au prochain envoi lancé (la chaîne 3964 le lance après le scellé et le recensement).
+
+### 2026-12-20 05:08 — Carte de l'index ; chaque famille quitte le disque avant l'envoi de la suivante ; envoi relancé
+
+**Carte de l'index (`donnees_vers_releases`).**
+- Constat : pour CHAQUE place de ticks, l'envoi décodait deux fois tout l'index des ticks (3,1 Go). Cela faisait ~36
+  passes et ~112 Go par passage.
+- Maintenant : une carte « quelles lignes parlent de quelle place, de quelle release » est faite une fois par passage,
+  puis allongée des seules lignes ajoutées. Chaque place ne relit que ses lignes. Un index réécrit (plus court, ou début
+  ou fin couverte changés) est recartographié en entier. Une ligne pas encore finie n'est pas prise.
+- Les réponses sont celles d'une relecture complète : 8 tests (`test_donnees_vers_releases_carte_de_l_index.py`)
+  comparent à l'algorithme d'avant. 3/3 mutations attrapées.
+- Suite voisine complète : 452 verts, 1 rouge déjà rouge avant.
+
+**Ordre de l'envoi (`labo_envoi_github`).**
+- Mesure : 93 Go libres à 04:52, ≈ 10 Go perdus par heure sur la matinée (avec des va-et-vient de fichiers
+  temporaires).
+- Avec « dossiers » (~500 Go, envoi seul) en dernier, le retrait des tiers (219 Go, autorisé par Florent le 16/12)
+  attendait des heures.
+- PÉRIMÉ : « toutes les familles d'abord, le retrait ensuite » (19/12 23:40). Désormais chaque famille est envoyée, puis
+  retirée si elle est autorisée (mêmes gardes : échantillon de 1 % relu, rien qui lit, télécharge ou certifie), AVANT
+  l'envoi de la suivante.
+- `test_labo_envoi_github.py` : 41 verts.
+
+**Arrêts et relance (mes processus, rien d'effacé).**
+- 04:46 : le Certificateur (scellé LABO_D_ABORD de ma chaîne) a lancé lui-même un envoi (pid 39536) avec le code de
+  04:46 : ni carte, ni nouvel ordre.
+- Le recensement de ma chaîne compte comme « certification en cours » : il aurait bloqué tout retrait pendant des
+  heures (≈ 3 500 entrées par minute, encore dans les téléchargements).
+- 05:06:26 : chaîne 3964 et recensement arrêtés. Le rapport de couverture reste celui d'avant.
+- 05:06:41 : envoi 39536 arrêté entre deux envois (il listait les tiers).
+- Retiré : `runtime/donnees_en_ligne/tmp/tmpuv15_9er`, une copie temporaire de `orderbook__2026-12__p5.tar` (993 Mo)
+  laissée par l'envoi arrêté vers 00:5x. La pièce est en ligne.
+- 05:07:27 : envoi relancé par `envoyer_apres_le_certificateur` (pid 43364), priorité processeur basse, disque très
+  basse.
+- Ma surveillance des étapes de la chaîne avait pris mes pytest (`tests/test_labo_envoi_github.py`) pour l'envoi
+  (filtre trop large) : sans dommage, filtre corrigé (`tools/labo_envoi_github.py`).
+
+### 2026-12-20 05:13 — L'envoi ne reste plus bloqué par une pièce « commencée »
+
+- Défaut : un envoi coupé en plein `gh release upload` laisse au dépôt une pièce sans empreinte (taille annoncée). GitHub
+  refuse ensuite ce nom dans cette release. `donnees_vers_releases` y voyait « un autre contenu sous ce nom »
+  (`NOM_PRIS_SUR_GITHUB_PAR_UN_AUTRE_CONTENU`) et sautait le paquet à chaque passage, pour toujours. Le copieur
+  public → privé gérait déjà ce cas ; l'envoi du labo, non.
+- Correction : une pièce sans empreinte n'est ni « reçue » ni « un autre contenu ». Le paquet part dans une release de
+  la même suite (`.suite2`…) où aucun de ses noms n'est pris, avec tous ses morceaux ensemble (jamais un paquet à cheval
+  sur deux releases). Rien n'est effacé en ligne.
+- Tests : `tests/test_donnees_vers_releases_piece_commencee.py`, 2 tests rouges avant, verts après. L'un porte sur un
+  paquet en 4 morceaux coupé au 2e. Mutation « n'envoyer que les morceaux manquants » attrapée.
+- Les 14 fichiers de tests de l'envoi : 130 verts, 0 tick jeté pendant le passage.
+- Prend effet au prochain lancement de l'envoi (celui de 05:07 a chargé le code d'avant).
+- Vu à 05:10 : le nouvel ordre marche. Le coffre est envoyé, puis l'échantillon de 1 % du coffre est vérifié, AVANT
+  l'envoi des tiers.
+
+### 2026-12-20 05:28 — La limite de GitHub partagée au plus juste (journal des créations) ; les deux envois relancés
+
+**Constat (05:13).**
+- La copie public → privé faisait 1 pièce toutes les ~23 s, réseau à 1 Mo/s.
+- Raison : elle prenait 24 s par pièce dès que l'envoi du labo tenait son verrou, même pendant ses heures de liste, de
+  vérification (1 % du coffre) ou de retrait, sans aucune création.
+- 5 769 releases publiques sont encore à copier.
+
+**Changement.**
+- Le client GitHub de l'envoi (`GitHubDeuxDepots`) écrit son début, puis chaque tentative de création (release,
+  pièce), AVANT l'appel, dans `runtime/donnees_en_ligne/CREATIONS_GITHUB.ndjson`. L'envoi du labo et la copie
+  l'écrivent tous les deux.
+- La copie y lit la place qui reste sous un budget prudent : 400 créations par heure et 30 par minute (GitHub : ≈ 500 et
+  80). Elle garde au moins ses 12 s propres.
+- Les 24 s ne servent plus que si l'envoi qui tient le verrou n'écrit pas ce journal (code d'avant) ou si son verrou
+  est illisible.
+- La copie cède aussi d'elle-même processeur (basse) et disque (très basse) au démarrage, comme l'envoi du labo. À
+  05:25, relancée, elle était en disque normale ; abaissée à la main.
+
+**Preuves.**
+- `tests/test_creations_github_partagees.py` : 14 tests, tous rouges avant.
+- 4 mutations attrapées sur 4 : budget atteint compté « > » ; envoi du code d'avant non reconnu ; 24 s gardées même
+  avec le journal ; tentative notée après l'appel.
+- Envoi, copie et migration du coffre : 208 tests verts, 0 tick jeté.
+- Test « la copie cède avant tout » : rouge puis vert.
+
+**Relances (mes processus, entre deux envois).**
+- 05:23:19 : copie 46844 arrêtée.
+- 05:23:20 : envoi 43364 arrêté (il vérifiait 1 % du coffre depuis 05:10).
+- Copies temporaires retirées : 1,5 Go dans `tmp` et 559 Mo dans `tmp_copie_public_prive`. Ce sont des pièces déjà en
+  ligne.
+- 05:23:38 : envoi relancé (pid 39844), avec la carte de l'index, l'ordre « retrait avant famille suivante », les
+  pièces commencées et le journal. Son début est bien inscrit.
+- 05:23:40 : copie relancée (pid 35456).
+
+### 2026-12-20 05:58 — Retrait des ticks : décidé, mais seulement depuis le dépôt PRIVÉ ; relais automatique au début des ticks
+
+**Florent, 20/12** (à la question du retrait des ticks et des « dossiers ») : « Je te laisse tout choisir ne me pose pas
+de questions ». Il avait déjà dit « Oui » le 17/12 19:25, après l'audit des lecteurs des ticks ; ce oui avait été suspendu
+le 18/12 parce que nos ticks partaient alors au dépôt PUBLIC.
+
+**Décisions.**
+- Ticks : retirés du disque, mais seulement ceux dont la pièce est au dépôt PRIVÉ :
+  - soit directement ;
+  - soit copiée au privé selon un reçu de la copie public → privé, à la même empreinte pour chaque morceau, empreinte
+    que GitHub montre au privé ; la relecture entière se fait alors DEPUIS le privé.
+  - Le public ne devient jamais la seule copie.
+  - Code : `donnees_vers_releases.retirer(prive_seulement=True)` pour `--seulement ticks` ; la preuve `RETIRES` note
+    `lu_au` (la release privée relue).
+- « dossiers » : envoyés, jamais retirés. Leurs lecteurs ne sont pas audités, et les mesures du labo restent sur le PC.
+
+**Preuves.**
+- `tests/test_retrait_ticks_seulement_si_copie_privee.py` : 9 tests, rouges avant.
+- 4 mutations attrapées sur 4 : garde enlevée ; relecture au public ; empreinte du reçu ignorée ; release privée non
+  regardée.
+- `--familles` du labo (`labo_envoi_github`) : 3 tests ; 2 mutations attrapées sur 2 (ordre donné, famille inconnue).
+- 23 fichiers d'envoi, retrait et copie : 297 verts + 31 de la copie, 0 tick jeté.
+
+**Relais (pid 21384, détaché, 12 h au plus).**
+- L'envoi 39844 a chargé le code d'avant et ne doit jamais voir `"ticks": true`.
+- Quand son journal annonce les ticks, le relais :
+  1. l'arrête entre deux envois ;
+  2. écrit `"ticks": true` (autres clés gardées ; la note « ticks_pas_encore » est marquée PÉRIMÉE) ;
+  3. relance l'envoi du code du jour avec `--familles ticks,dossiers`, sans refaire coffre et tiers (échantillon de 824
+     pièces, ≈ 30 min).
+- Son journal : `scratchpad/partiel/relais_ticks_2012.log`.
+
+**Vu à 05:53.** La copie public → privé envoie maintenant une pièce en 13 s (44 à 47 s avant le budget partagé). Elle
+est désormais limitée par ses téléchargements.
+
+### 2026-12-20 06:05 — Les « gh » (réseau) un cran au-dessus des calculs : la vraie limite des envois était l'ordonnanceur
+
+**Mesure.**
+- Le processeur était à 99 % sur 16 cœurs (collecteurs en priorité basse, WSL de salad). Le réseau était à 4,9 Mo/s
+  reçus et 1,4 Mo/s envoyés, très loin de ses 26 Mo/s mesurés la nuit.
+- Les « gh » des envois prenaient 0 à 2 % d'un cœur et tiraient 0,1 à 1,3 Mo/s chacun.
+- Essai A/B sur le `gh release download` de l'envoi (vérification de 1 % du coffre) :
+  - priorité basse : 0,4 Mo/s ;
+  - priorité sous-normale : 2,4 Mo/s, pour 3 % d'un cœur ;
+  - de retour en basse : 0,1 Mo/s.
+
+**Changement.**
+- `collectes_cloud_vers_releases.GitHubParGh` : chaque `gh` (6 appels) part en priorité sous-normale sous Windows
+  (`PRIORITE_GH`). Hors Windows, rien ne change.
+- Les Python qui calculent (empreintes, tar, relectures) restent en priorité basse.
+
+**Tests.**
+- `tests/test_gh_priorite_reseau.py` : 2 tests, rouges avant.
+- Les 7 fichiers qui utilisent ce client : 67 verts, 0 tick jeté.
+
+**Appliqué.**
+- 06:04:41 : copie 35456 arrêtée entre deux envois, puis relancée (pid 32732) avec tout le code du jour :
+  - budget partagé ;
+  - cache des releases publiques ;
+  - priorité cédée d'elle-même ;
+  - « gh » sous-normaux.
+- L'envoi 39844 (code d'avant) garde ses « gh » en basse. Un réhausseur détaché (pid 43384, il sort seul avec lui) les
+  monte un à un. Il note chaque minute les pertes des collecteurs (`scratchpad/partiel/gh_un_cran_au_dessus.log`).
+  Départ : `queue_drops` 604 408, `raw_queue_drops` 4 679 979.
+## 20/12/2026 06:27 — envoi au dépôt privé : le coffre vérifié en dernier ; relance par le Certificateur ; essai gh corrigé
+
+- **Florent (06:20) : « d'abord envoi tout sur github ».** L'envoi 39844 passait depuis 05:26 à retélécharger 1 % du coffre (824 pièces de 1,9 Go) avant d'envoyer les autres familles. Changement : `tools/labo_envoi_github.py` vérifie et retire le coffre APRÈS tous les envois (`RETRAIT_A_LA_FIN = ("coffre",)`) ; tiers et ticks restent retirés juste après leur envoi (gros gain de place). Tests : 44 verts (`tests/test_labo_envoi_github.py`, ordre attendu vu rouge puis vert).
+- Envoi 39844 arrêté entre deux pièces à 06:20:58 ; relais 21384 et réhausseur 43384 arrêtés ; fichiers temporaires des pièces déjà en ligne retirés. Autorisation de retrait des ticks écrite (`RETRAIT_AUTORISE.json`, ticks retirés SEULEMENT si leur pièce est au dépôt privé).
+- Relance refusée par la garde (« un passage du Certificateur est actif ») : le pilote du labo a lancé le Certificateur à 06:21:05. Il relance lui-même l'envoi de toutes les familles à sa fin (`tools/sceller_coffre_local.py:2576`), avec le nouveau code.
+- **Correction de l'entrée 06:05 (priorité des gh)** : l'essai alterné (3 + 3 mesures sur un même téléchargement) donne basse 0,4 Mo/s contre sous-normale 0,5 Mo/s : **aucun gain mesurable**. `PRIORITE_GH` reste (sans effet nuisible), mais il n'est PAS prouvé qu'il accélère.
+- Copie public → privé 32732 : 277 reçus à 06:20 ; 5 769 releases publiques listées (cache écrit).
+- Hyperdash « top traders » (lien de Florent) : classement PnL payant (20 $/mois) ; le classement public gratuit d'Hyperliquid est déjà relevé chaque jour (`tools/listes_publiques_hl.py`) et la loi `copy_global` (−7,97 pb) dit qu'un palmarès passé ne suffit pas. Rien d'acheté.

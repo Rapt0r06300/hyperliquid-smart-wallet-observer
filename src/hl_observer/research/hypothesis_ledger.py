@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hl_observer.alerts.durability import SingleWriterFileLock, WriterBusy
+
 SCHEMA_VERSION = 1
 FAMILIES = frozenset({"copy_vault", "lead_lag", "cross_venue_dislocation_v2"})
 STAGES = frozenset({"DISCOVERY", "TOURNAMENT", "EXPLOIT", "FREEZE", "REJECTED", "BLOCKED"})
@@ -307,30 +309,32 @@ def append_record(path: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
     record = validate_record(payload)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    existing_ids = {item["record_id"] for item in load_records(target)}
-    if record["record_id"] in existing_ids:
-        raise HypothesisValidationError(f"record_id already exists: {record['record_id']}")
     encoded = (
-        json.dumps(
-            record,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-        + "\n"
+        json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
     ).encode("utf-8")
     if len(encoded) > 1_000_000:
         raise HypothesisValidationError("one ledger record may not exceed 1 MB")
-    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd = os.open(target, flags, 0o600)
+
+    # La vérification d'un identifiant et son ajout doivent partager le verrou.
+    # Le verrou OS est libéré même si le processus écrivain s'arrête brutalement.
     try:
-        os.write(fd, encoded)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        with SingleWriterFileLock(target.with_suffix(target.suffix + ".lock")):
+            existing_ids = {item["record_id"] for item in load_records(target)}
+            if record["record_id"] in existing_ids:
+                raise HypothesisValidationError(f"record_id already exists: {record['record_id']}")
+            flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+            if hasattr(os, "O_BINARY"):
+                flags |= os.O_BINARY
+            fd = os.open(target, flags, 0o600)
+            try:
+                written = os.write(fd, encoded)
+                if written != len(encoded):
+                    raise HypothesisValidationError("incomplete ledger append; inspect the journal before retrying")
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    except WriterBusy as exc:
+        raise HypothesisValidationError("hypothesis ledger writer already active") from exc
     return record
 
 

@@ -1,0 +1,848 @@
+{
+  "statut": "EXPLORATOIRE_LOCAL",
+  "preuve_economique": false,
+  "sources": {
+    "cadence": {
+      "replay": {
+        "copy_vault_executable.py": "df6bfb06673c3e5801ca07e4b6418d22ee6ed889fc13e7b8543fe8b81db25ef1",
+        "copy_vault_executable_execution.py": "13f7dcf2c5a95f6c725b7f8eba47fcd619b5e6222cfced3233ebdf9278cb35cb",
+        "copy_vault_book_index.py": "d7fa11cf98da1584d0fee04ec5b1363f2bcbb087bbbb6217065311a3418284d1",
+        "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+        "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+        "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+        "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+        "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+        "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+        "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+        "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+        "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+        "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+        "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+        "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+        "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+        "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+        "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+        "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+      },
+      "outils": {
+        "tools/codex_etude_cadence.py": "9aa3ceb9a75f2cdb55b034c4f11bad882e890d397caa78cd454fc55cfcef4a6d",
+        "tools/codex_etude_burst_observe.py": "595b74c07c1db6c2045fe37f6867bd3da40fbcf780c4279f64ac31ec1e71bbc6",
+        "tools/codex_portefeuille_delai.py": "98660f39b2f0d17adedf338f6fb72f99b7611978afd5520b4e9f78c8296fc85a"
+      }
+    },
+    "outil": "5bf07fc1c57a4e65b58b1e7e3763a78acec938ce3086991b09d19d0f5db5bc65"
+  },
+  "reference_sha256": "daf94f506a410ff002e1a2018aa8749c92efc1ca09463663a7327b0d120af7f7",
+  "predeclaration_sha256": "a350ff9b13c9325fbaa52190e45acc443b5f47b4ac59032979492e349f161d15",
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "comptes": {
+        "HORS_GROUPE_OU_INCONNU": 472,
+        "RAPIDE": 65,
+        "LENTE": 34
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 99,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 12,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-1.2640141594051409178",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 50,
+                "L2_GAP_EPOCH_CROSSED": 5,
+                "STALE_OR_MISSING_EXIT_BOOK": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 6,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 13
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 99,
+              "completed_positions": 12,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 11,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 50,
+              "L2_GAP_EPOCH_CROSSED": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 6,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 13
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 50,
+              "L2_GAP_EPOCH_CROSSED": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 6,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 13
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 65,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 10,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.9616635885087049374",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 30,
+                "L2_GAP_EPOCH_CROSSED": 4,
+                "STALE_OR_MISSING_EXIT_BOOK": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 4,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 8
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 65,
+              "completed_positions": 10,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 8,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 30,
+              "L2_GAP_EPOCH_CROSSED": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 8
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 30,
+              "L2_GAP_EPOCH_CROSSED": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 8
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 34,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 6,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.3450226825471500004",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 20,
+                "L2_GAP_EPOCH_CROSSED": 1,
+                "STALE_OR_MISSING_ENTRY_BOOK": 2,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 5
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 34,
+              "completed_positions": 6,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 20,
+              "L2_GAP_EPOCH_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 5
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 20,
+              "L2_GAP_EPOCH_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 5
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "comptes": {
+        "HORS_GROUPE_OU_INCONNU": 1060,
+        "LENTE": 86,
+        "RAPIDE": 151
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 237,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 18,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-2.2097974701640552995",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_GAP_EPOCH_CROSSED": 12,
+                "L2_CONNECTION_GAP_CROSSED": 104,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 4,
+                "STALE_OR_MISSING_EXIT_BOOK": 4,
+                "STALE_OR_MISSING_ENTRY_BOOK": 2,
+                "NO_OBSERVED_BOOK_FOR_COIN": 8,
+                "FUNDING_RATES_UNAVAILABLE": 12
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 237,
+              "completed_positions": 18,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 71,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 2,
+              "L2_GAP_EPOCH_CROSSED": 12,
+              "L2_CONNECTION_GAP_CROSSED": 104,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "NO_OBSERVED_BOOK_FOR_COIN": 8,
+              "FUNDING_RATES_UNAVAILABLE": 12
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_GAP_EPOCH_CROSSED": 12,
+              "L2_CONNECTION_GAP_CROSSED": 104,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "NO_OBSERVED_BOOK_FOR_COIN": 8,
+              "FUNDING_RATES_UNAVAILABLE": 12
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 151,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 17,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-1.3727906577936481802",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_GAP_EPOCH_CROSSED": 8,
+                "L2_CONNECTION_GAP_CROSSED": 67,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+                "STALE_OR_MISSING_EXIT_BOOK": 4,
+                "STALE_OR_MISSING_ENTRY_BOOK": 1,
+                "NO_OBSERVED_BOOK_FOR_COIN": 4,
+                "FUNDING_RATES_UNAVAILABLE": 6
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 151,
+              "completed_positions": 17,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 42,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_GAP_EPOCH_CROSSED": 8,
+              "L2_CONNECTION_GAP_CROSSED": 67,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "FUNDING_RATES_UNAVAILABLE": 6
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_GAP_EPOCH_CROSSED": 8,
+              "L2_CONNECTION_GAP_CROSSED": 67,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "FUNDING_RATES_UNAVAILABLE": 6
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 86,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 12,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.9450631622944129171",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_GAP_EPOCH_CROSSED": 4,
+                "L2_CONNECTION_GAP_CROSSED": 37,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+                "NO_OBSERVED_BOOK_FOR_COIN": 4,
+                "FUNDING_RATES_UNAVAILABLE": 6,
+                "STALE_OR_MISSING_ENTRY_BOOK": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 86,
+              "completed_positions": 12,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 16,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 4,
+              "L2_GAP_EPOCH_CROSSED": 4,
+              "L2_CONNECTION_GAP_CROSSED": 37,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "FUNDING_RATES_UNAVAILABLE": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_GAP_EPOCH_CROSSED": 4,
+              "L2_CONNECTION_GAP_CROSSED": 37,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "FUNDING_RATES_UNAVAILABLE": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "comptes": {
+        "HORS_GROUPE_OU_INCONNU": 678,
+        "LENTE": 9,
+        "RAPIDE": 101
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 110,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 59,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-4.2783126078124003163945",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 6,
+                "FUNDING_RATES_UNAVAILABLE": 5,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+                "STALE_OR_MISSING_ENTRY_BOOK": 2
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 110,
+              "completed_positions": 59,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 29,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 6,
+              "L2_CONNECTION_GAP_CROSSED": 6,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 6,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 101,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 57,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-4.3762668138966954809945",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 5,
+                "FUNDING_RATES_UNAVAILABLE": 5,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+                "STALE_OR_MISSING_ENTRY_BOOK": 2
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 101,
+              "completed_positions": 57,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 25,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 4,
+              "L2_CONNECTION_GAP_CROSSED": 5,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 5,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 9,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 7,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.4441463901066000192",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 9,
+              "completed_positions": 7,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "comptes": {
+        "HORS_GROUPE_OU_INCONNU": 790,
+        "RAPIDE": 104,
+        "LENTE": 56
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 160,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 32,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-3.2246046493044341324",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 15,
+                "FUNDING_RATES_UNAVAILABLE": 5,
+                "L2_GAP_EPOCH_CROSSED": 10
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 160,
+              "completed_positions": 32,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 98,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 15,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "L2_GAP_EPOCH_CROSSED": 10
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 15,
+              "FUNDING_RATES_UNAVAILABLE": 5,
+              "L2_GAP_EPOCH_CROSSED": 10
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 104,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 30,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-3.2334117879591878367",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 11,
+                "FUNDING_RATES_UNAVAILABLE": 4,
+                "L2_GAP_EPOCH_CROSSED": 7
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 104,
+              "completed_positions": 30,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 52,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0,
+              "L2_CONNECTION_GAP_CROSSED": 11,
+              "FUNDING_RATES_UNAVAILABLE": 4,
+              "L2_GAP_EPOCH_CROSSED": 7
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 11,
+              "FUNDING_RATES_UNAVAILABLE": 4,
+              "L2_GAP_EPOCH_CROSSED": 7
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 56,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 18,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-1.3489393770986643908",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "L2_GAP_EPOCH_CROSSED": 3,
+                "FUNDING_RATES_UNAVAILABLE": 1
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 56,
+              "completed_positions": 18,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 25,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 5,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "L2_GAP_EPOCH_CROSSED": 3,
+              "FUNDING_RATES_UNAVAILABLE": 1
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "L2_GAP_EPOCH_CROSSED": 3,
+              "FUNDING_RATES_UNAVAILABLE": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "comptes": {
+        "RAPIDE": 277,
+        "HORS_GROUPE_OU_INCONNU": 1954,
+        "LENTE": 91
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 368,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 37,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-6.8990450702131366254939",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "STALE_OR_MISSING_REFERENCE_BOOK": 19,
+                "NO_OBSERVED_BOOK_FOR_COIN": 44,
+                "STALE_OR_MISSING_EXIT_BOOK": 13,
+                "STALE_OR_MISSING_ENTRY_BOOK": 5,
+                "L2_CONNECTION_GAP_CROSSED": 51
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 368,
+              "completed_positions": 37,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 193,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 6,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 19,
+              "NO_OBSERVED_BOOK_FOR_COIN": 44,
+              "STALE_OR_MISSING_EXIT_BOOK": 13,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "L2_CONNECTION_GAP_CROSSED": 51
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "STALE_OR_MISSING_REFERENCE_BOOK": 19,
+              "NO_OBSERVED_BOOK_FOR_COIN": 44,
+              "STALE_OR_MISSING_EXIT_BOOK": 13,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "L2_CONNECTION_GAP_CROSSED": 51
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 277,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 40,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-6.0247552023194884404939",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "STALE_OR_MISSING_REFERENCE_BOOK": 17,
+                "NO_OBSERVED_BOOK_FOR_COIN": 30,
+                "STALE_OR_MISSING_EXIT_BOOK": 9,
+                "STALE_OR_MISSING_ENTRY_BOOK": 4,
+                "L2_CONNECTION_GAP_CROSSED": 35
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 277,
+              "completed_positions": 40,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 140,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 2,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 17,
+              "NO_OBSERVED_BOOK_FOR_COIN": 30,
+              "STALE_OR_MISSING_EXIT_BOOK": 9,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "L2_CONNECTION_GAP_CROSSED": 35
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "STALE_OR_MISSING_REFERENCE_BOOK": 17,
+              "NO_OBSERVED_BOOK_FOR_COIN": 30,
+              "STALE_OR_MISSING_EXIT_BOOK": 9,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "L2_CONNECTION_GAP_CROSSED": 35
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 91,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 15,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-0.2305313208931005192",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "NO_OBSERVED_BOOK_FOR_COIN": 14,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+                "STALE_OR_MISSING_EXIT_BOOK": 4,
+                "STALE_OR_MISSING_ENTRY_BOOK": 1,
+                "L2_CONNECTION_GAP_CROSSED": 16
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 91,
+              "completed_positions": 15,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 36,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 3,
+              "NO_OBSERVED_BOOK_FOR_COIN": 14,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "L2_CONNECTION_GAP_CROSSED": 16
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "NO_OBSERVED_BOOK_FOR_COIN": 14,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "L2_CONNECTION_GAP_CROSSED": 16
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "comptes": {
+        "HORS_GROUPE_OU_INCONNU": 560,
+        "RAPIDE": 77,
+        "LENTE": 1
+      },
+      "groupes": {
+        "temoin": {
+          "signaux": 78,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 62,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-3.54783988009369855204",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 4
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 78,
+              "completed_positions": 62,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 7,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            }
+          }
+        },
+        "RAPIDE": {
+          "signaux": 77,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 61,
+            "pnl_paper_partiel_usd": null,
+            "pnl_exploratoire_censure_usd": "-3.51300567741113560104",
+            "couverture": {
+              "status": "UNPROVEN",
+              "unresolved": {
+                "L2_CONNECTION_GAP_CROSSED": 4,
+                "STALE_OR_MISSING_REFERENCE_BOOK": 4
+              }
+            },
+            "comptage": {
+              "metaorders_considered": 77,
+              "completed_positions": 61,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 7,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 1,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            },
+            "portefeuille_reconciliable": false
+          },
+          "couverture": {
+            "status": "UNPROVEN",
+            "unresolved": {
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            }
+          }
+        },
+        "LENTE": {
+          "signaux": 1,
+          "replay": {
+            "delai_ms": 60000,
+            "positions": 1,
+            "pnl_paper_partiel_usd": "-0.034834202682562951",
+            "pnl_exploratoire_censure_usd": null,
+            "couverture": {
+              "status": "NO_UNRESOLVED_REJECTION",
+              "unresolved": {}
+            },
+            "comptage": {
+              "metaorders_considered": 1,
+              "completed_positions": 1,
+              "portfolio_capacity_rejected": 0,
+              "capital_margin_rejected": 0,
+              "capital_accounting_unmeasurable": 0,
+              "capital_finalization_rejected": 0,
+              "capital_cost_reserve_rejected": 0
+            },
+            "portefeuille_reconciliable": true
+          },
+          "couverture": {
+            "status": "NO_UNRESOLVED_REJECTION",
+            "unresolved": {}
+          }
+        }
+      }
+    }
+  ],
+  "limites": [
+    "Temps exchange connus après réception locale, historique déjà exploré.",
+    "Capital réinitialisé par tranche et groupe. Les rejets non résolus censurent le PnL."
+  ]
+}

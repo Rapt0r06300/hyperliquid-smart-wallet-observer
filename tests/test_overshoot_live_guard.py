@@ -218,3 +218,31 @@ def test_cache_ttl_reutilise(tmp_path, monkeypatch):
     # au-delà du TTL -> reconstruit
     g3 = G.charger_garde(tmp_path, maintenant_s=G.TTL_S + 1.0)
     assert g3 is not g1
+
+
+def test_cache_ne_reutilise_pas_un_champion_revoque_ou_modifie(tmp_path, monkeypatch):
+    G.vider_cache()
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+    seuil = [100.0]
+
+    def verified_threshold(_root, *, respecter_opt_in=True):
+        import os
+
+        if respecter_opt_in and os.environ.get("HL_APPLY_CHAMPION") != "1":
+            return None
+        return seuil[0]
+
+    monkeypatch.setattr(G, "seuil_overshoot_champion", verified_threshold)
+    _ecrire_tape(tmp_path, [{"ts_ms": 1000, "coin": "BTC", "mark": 103.0, "oracle": 100.0}])
+    first = G.charger_garde(tmp_path, maintenant_s=0.0)
+    assert first.seuil_bps == 100.0
+    seuil[0] = 200.0
+    assert G.charger_garde(tmp_path, maintenant_s=1.0).seuil_bps == 200.0
+    monkeypatch.delenv("HL_APPLY_CHAMPION")
+    assert not G.charger_garde(tmp_path, maintenant_s=2.0).actif()
+    assert G.charger_garde(tmp_path, respecter_opt_in=False, maintenant_s=3.0).actif()
+    seuil[0] = None
+    assert not G.charger_garde(tmp_path, respecter_opt_in=False, maintenant_s=4.0).actif()
+    seuil[0] = 50.0
+    monkeypatch.setenv("HL_APPLY_CHAMPION", "1")
+    assert G.charger_garde(tmp_path, maintenant_s=5.0).seuil_bps == 50.0

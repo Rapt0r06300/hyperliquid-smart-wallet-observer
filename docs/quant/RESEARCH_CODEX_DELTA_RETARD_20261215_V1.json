@@ -1,0 +1,127 @@
+{
+  "statut": "EXPLORATOIRE_LOCAL",
+  "predeclaration_sha256": "ff16b28f12cda781e5c796ec8564c1de9796d7b3cd1186762db18cdd710eea52",
+  "outil_sha256": "b46c0ee636eb64cba8866e003c2924bbdf8354c396aff6f7001b5c15669af21b",
+  "resultats": [
+    {
+      "tranche": "t009_1795471200000_1795481999999",
+      "sha256_metaordres": "fce673d140cef5d0d6900db14571533c6d791cc2281c497f92573467f7030c8b",
+      "sha256_carnets": "2dc10cdddb4b795b6708c729d433f2ac1a96006f6b11b08cb0d72abd1a08e807",
+      "signaux": 1402,
+      "communs": 670,
+      "refus_par_delai": {
+        "60000": {
+          "L2_GAP_EPOCH_CROSSED": 36,
+          "L2_CONNECTION_GAP_CROSSED": 373,
+          "STALE_OR_MISSING_ENTRY_BOOK": 108,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 155,
+          "STALE_OR_MISSING_EXIT_BOOK": 23,
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "65000": {
+          "L2_GAP_EPOCH_CROSSED": 38,
+          "L2_CONNECTION_GAP_CROSSED": 390,
+          "STALE_OR_MISSING_ENTRY_BOOK": 105,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 155,
+          "STALE_OR_MISSING_EXIT_BOOK": 20,
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "75000": {
+          "L2_GAP_EPOCH_CROSSED": 44,
+          "L2_CONNECTION_GAP_CROSSED": 385,
+          "STALE_OR_MISSING_EXIT_BOOK": 24,
+          "STALE_OR_MISSING_ENTRY_BOOK": 111,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 155,
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        }
+      },
+      "ecarts_usd_par_signal": {
+        "65000": {
+          "n": 670,
+          "moyenne": 0.0036983064652639443,
+          "mediane": 0.0
+        },
+        "75000": {
+          "n": 670,
+          "moyenne": -0.0011937797548964078,
+          "mediane": 0.0
+        }
+      }
+    },
+    {
+      "tranche": "t041_1796166000000_1796183999999",
+      "sha256_metaordres": "aa5756f26a3a827a690faee0a40893763b13f637ae725c97b5e63c933c8dab86",
+      "sha256_carnets": "1c96a2f56434e2312447962c5bfe1bc4a29fea25d31728d7dbd06d50c11caaee",
+      "signaux": 1554,
+      "communs": 1248,
+      "refus_par_delai": {
+        "60000": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4,
+          "L2_GAP_EPOCH_CROSSED": 93,
+          "L2_CONNECTION_GAP_CROSSED": 31,
+          "STALE_OR_MISSING_ENTRY_BOOK": 24,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 94,
+          "FUNDING_RATES_UNAVAILABLE": 44,
+          "STALE_OR_MISSING_EXIT_BOOK": 16
+        },
+        "65000": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4,
+          "L2_GAP_EPOCH_CROSSED": 94,
+          "L2_CONNECTION_GAP_CROSSED": 28,
+          "STALE_OR_MISSING_EXIT_BOOK": 17,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 94,
+          "FUNDING_RATES_UNAVAILABLE": 43,
+          "STALE_OR_MISSING_ENTRY_BOOK": 24
+        },
+        "75000": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4,
+          "L2_GAP_EPOCH_CROSSED": 113,
+          "L2_CONNECTION_GAP_CROSSED": 24,
+          "STALE_OR_MISSING_EXIT_BOOK": 12,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 94,
+          "FUNDING_RATES_UNAVAILABLE": 43,
+          "STALE_OR_MISSING_ENTRY_BOOK": 14
+        }
+      },
+      "ecarts_usd_par_signal": {
+        "65000": {
+          "n": 1248,
+          "moyenne": 4.655783221120945e-05,
+          "mediane": 0.0
+        },
+        "75000": {
+          "n": 1248,
+          "moyenne": 0.0011682833889733234,
+          "mediane": 1.449757914137595e-05
+        }
+      }
+    },
+    {
+      "tranche": "t073_1796824800000_1796947199999",
+      "sha256_metaordres": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sha256_carnets": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signaux": 0,
+      "communs": 0,
+      "refus_par_delai": {},
+      "ecarts_usd_par_signal": {
+        "65000": {
+          "n": 0,
+          "moyenne": null,
+          "mediane": null
+        },
+        "75000": {
+          "n": 0,
+          "moyenne": null,
+          "mediane": null
+        }
+      }
+    }
+  ],
+  "economiquement_prouve": false,
+  "limites": [
+    "Replay par épisode, sans portefeuille partagé.",
+    "Net du replay hors portage, voir les règles du moteur pour les refus funding.",
+    "Cohorte commune conditionnée par la disponibilité future des carnets.",
+    "Aucune indépendance statistique supposée ni promotion."
+  ]
+}

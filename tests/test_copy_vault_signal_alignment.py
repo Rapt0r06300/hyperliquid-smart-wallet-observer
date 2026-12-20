@@ -1,8 +1,10 @@
 """Signaux évaluables : la découpe temporelle du labo ne porte que sur ce qui peut être mesuré."""
 from __future__ import annotations
 
+import pytest
+
 from hl_observer.backtesting import copy_vault_local_lab as lab
-from hl_observer.backtesting.copy_vault_signal_alignment import evaluable_signals
+from hl_observer.backtesting.copy_vault_signal_alignment import AvailabilityClocks, evaluable_signals
 
 DAY = 86_400_000
 
@@ -144,8 +146,50 @@ def test_un_ts_de_marche_sans_horloge_de_disponibilite_est_refuse():
     assert result["summary"]["availability_clock_missing_rows"] == 1
 
 
+def test_disponibilite_declaree_avant_reception_ne_cree_pas_de_signal():
+    result = evaluable_signals(
+        [_mo("BTC", 1000, "ADD")],
+        {"BTC": [{"ts_ms": 800, "availability_ts_ms": 900, "received_at_ms": 1200}]},
+        min_signals_per_day=1,
+    )
+    assert result["timestamps"] == []
+    assert result["summary"]["availability_clock_conflicting_rows"] == 1
+
+
+def test_horloge_reception_invalide_ne_peut_pas_etre_masquee_par_disponibilite():
+    result = evaluable_signals(
+        [_mo("BTC", 1000, "ADD")],
+        {"BTC": [{"availability_ts_ms": 900, "received_at_ms": True}]},
+        min_signals_per_day=1,
+    )
+    assert result["timestamps"] == []
+    assert result["summary"]["availability_clock_missing_rows"] == 1
+
+
 def test_horloges_compactes_sans_attestation_de_disponibilite_sont_refusees():
     import pytest
 
     with pytest.raises(ValueError, match="AVAILABILITY_CLOCK_UNVERIFIED"):
         evaluable_signals([_mo("BTC", 1_000, "ADD")], horloges={"BTC": [900]})
+
+
+@pytest.mark.parametrize("stamp", [None, True, 999.9, "1000", 0, -1])
+def test_horodatage_signal_invalide_ne_cree_pas_un_signal_evaluable(stamp):
+    row = {"coin": "BTC", "signal_ts_ms": stamp, "action": "ADD"}
+    result = evaluable_signals([row], {"BTC": [_book(900)]}, min_signals_per_day=1)
+    assert result["timestamps"] == []
+    assert result["summary"]["invalid_signal_timestamps"] == 1
+
+
+@pytest.mark.parametrize("stamps", [[1000, 900], [True], [900.5], ["900"], [0]])
+def test_horloge_compacte_invalide_ne_peut_pas_aligner_de_signaux(stamps):
+    clocks = AvailabilityClocks({"BTC": stamps}, basis="RECEIVED_OR_OBSERVED_AT_MS")
+    with pytest.raises(ValueError, match="AVAILABILITY_CLOCK_INVALID_OR_UNSORTED"):
+        evaluable_signals([_mo("BTC", 1000)], horloges=clocks, min_signals_per_day=1)
+
+
+@pytest.mark.parametrize("kwargs", [{"min_signals_per_day": 0}, {"max_book_age_ms": -1},
+                                    {"min_signals_per_day": True}, {"max_book_age_ms": 1.5}])
+def test_seuils_alignement_invalides_refuses(kwargs):
+    with pytest.raises(ValueError):
+        evaluable_signals([_mo("BTC", 1000)], {"BTC": [_book(900)]}, **kwargs)

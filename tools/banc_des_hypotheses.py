@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import random
 import statistics
@@ -80,7 +81,13 @@ MESURES_POUR_JUGER, DERNIERES_MESURES = 20, 60
 def parts_meritees(mesures: Sequence[Mapping[str, Any]]) -> tuple[dict[str, float], str]:
     def conf(m: Mapping[str, Any]) -> float | None:
         v = ((m.get("bilan") or {}).get("confirmation") or {}).get("net_moyen_pb")
-        return float(v) if isinstance(v, (int, float)) else None
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        try:
+            valeur = float(v)
+        except OverflowError:
+            return None
+        return valeur if math.isfinite(valeur) else None
 
     par_univers: dict[str, list[float]] = {}
     for m in mesures:

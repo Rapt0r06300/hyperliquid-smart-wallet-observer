@@ -29,7 +29,7 @@ import goal2_commun as G
 import goal2_vaults_matrice as M
 import numpy as np
 
-from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
+from hl_observer.datasets.flux_compresse import lister_rubans_complets, ouvrir_lecture
 
 PERIODES_PAR_AN = 365.25 / 28.0
 HISTORIQUE = 6                    # periodes d'historique exigees pour V0h, V2, V3, V4
@@ -162,7 +162,7 @@ def btc_aux_bornes(ks: np.ndarray) -> np.ndarray:
     """Prix de BTC a chaque borne de periode (ouverture de la bougie journaliere), NaN si absent."""
     base = G.RACINE / "runtime" / "coffre_certifie" / "local" / "shards" / "candle"
     prix: dict[int, float] = {}
-    for shard in (p for p in lister_rubans(base) if "candles_1d" in p.name):
+    for shard in (p for p in lister_rubans_complets(base) if "candles_1d" in p.name):
         with ouvrir_lecture(shard, "rt", encoding="utf-8", errors="replace") as flux:
             for ligne in flux:
                 if '"BTC"' not in ligne:

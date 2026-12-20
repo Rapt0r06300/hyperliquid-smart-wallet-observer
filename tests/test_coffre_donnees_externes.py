@@ -307,3 +307,13 @@ def test_la_purge_ne_retire_un_ruban_que_si_le_coffre_en_a_toutes_les_lignes(tmp
 def test_l_open_interest_sans_mark_ni_oracle_est_exclu_nomme_jamais_mis_en_quarantaine():
     assert X.convertir("open-interest", {"ts": T0, "coin": "xyz:A", "mark_price": None, "oracle_price": 0.0,
                                          "open_interest": 0.0}, {})[1] == "ni_mark_ni_oracle_jamais_recoupe"
+
+
+def test_un_fragment_du_coffre_absent_et_qui_ne_revient_pas_arrete_le_versement(tmp_path):
+    # 15/12/2026 - audit D de Grok Bot, P14 : un fragment d Alina illisible (parti sur GitHub et pas revenu) était
+    # sauté sans un mot ; ses clés manquaient et les données externes de la même heure auraient été versées EN DOUBLE.
+    a = _shard(tmp_path, "funding_history", "a__funding_1h", [{"coin": "BTC", "ts_ms": T0 + 50, "funding": 1e-5}])
+    _index(tmp_path, [a])
+    (tmp_path / a["shard"]).unlink()
+    with pytest.raises(X.CoffreIllisible, match="a__funding_1h"):
+        X.deja_au_coffre(tmp_path, depuis_ms=0)

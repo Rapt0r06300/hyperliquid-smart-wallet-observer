@@ -89,6 +89,10 @@ def evaluable_signals(
     """
     if min_signals_per_day is None:
         min_signals_per_day = MIN_SIGNALS_PER_DAY          # lu à l'appel : règle unique du module
+    if type(min_signals_per_day) is not int or min_signals_per_day <= 0:
+        raise ValueError("MIN_SIGNALS_PER_DAY_INVALIDE")
+    if type(max_book_age_ms) is not int or max_book_age_ms < 0:
+        raise ValueError("MAX_BOOK_AGE_MS_INVALIDE")
     # 22/11/2026 — DEUX ENTREES, JAMAIS DEVINEES. Cette fonction ne lit qu'un champ de chaque
     # carnet (`ts_ms`), mais le chargeur gardait la ligne entiere : 32,7 M dicts x ~700 o =
     # 23 Go, ce qui explique le RSS de 24,2 Go mesure sur 8 jours (RAM libre a 0,6 Go). Les
@@ -103,20 +107,22 @@ def evaluable_signals(
             "FOURNIR_BOOKS_OU_HORLOGES: exactement l'un des deux, jamais les deux ni aucun"
         )
     availability_clock_missing_rows = 0
+    availability_clock_conflicting_rows = 0
     if horloges is None:
         construites: dict[str, list[int]] = {}
         for coin, rows in (books or {}).items():
             stamps = []
             for row in rows:
-                available_at = row.get("availability_ts_ms")
-                if available_at is None:
-                    available_at = row.get("received_at_ms", row.get("observed_at_ms"))
-                if (isinstance(available_at, bool)
-                        or not isinstance(available_at, int)
-                        or available_at <= 0):
+                clocks = [row[key] for key in ("availability_ts_ms", "received_at_ms", "observed_at_ms")
+                          if row.get(key) is not None]
+                if not clocks or any(type(clock) is not int or clock <= 0 for clock in clocks):
                     availability_clock_missing_rows += 1
                     continue
-                stamps.append(available_at)
+                declared = row.get("availability_ts_ms")
+                if declared is not None and declared < max(clocks):
+                    availability_clock_conflicting_rows += 1
+                    continue
+                stamps.append(max(clocks))
             if any(stamps[i] > stamps[i + 1] for i in range(len(stamps) - 1)):
                 stamps.sort()
             construites[str(coin)] = stamps
@@ -160,11 +166,24 @@ def evaluable_signals(
     par_action: dict[str, int] = {}
     par_jour: dict[int, int] = {}
     aligned_adds = 0
+    invalid_signal_timestamps = 0
+    horloges_verifiees: set[str] = set()
     for row in unique_rows:
-        stamps = horloges.get(str(row.get("coin")))
+        signal_ms = row.get("signal_ts_ms")
+        if type(signal_ms) is not int or signal_ms <= 0:
+            invalid_signal_timestamps += 1
+            continue
+        coin = str(row.get("coin"))
+        stamps = horloges.get(coin)
         if not stamps:
             continue
-        signal_ms = int(row["signal_ts_ms"])
+        if coin not in horloges_verifiees:
+            precedent = 0
+            for stamp in stamps:
+                if type(stamp) is not int or stamp <= 0 or stamp < precedent:
+                    raise ValueError("AVAILABILITY_CLOCK_INVALID_OR_UNSORTED")
+                precedent = stamp
+            horloges_verifiees.add(coin)
         index = bisect.bisect_right(stamps, signal_ms) - 1
         if index < 0 or signal_ms - stamps[index] > max_book_age_ms:
             continue
@@ -181,6 +200,8 @@ def evaluable_signals(
         "summary": {
             "signals": raw_count,
             "availability_clock_missing_rows": availability_clock_missing_rows,
+            "availability_clock_conflicting_rows": availability_clock_conflicting_rows,
+            "invalid_signal_timestamps": invalid_signal_timestamps,
             "unique_signal_count": len(unique_rows),
             "duplicate_signal_rows": duplicate_rows,
             "identity_conflict_count": len(conflicted),

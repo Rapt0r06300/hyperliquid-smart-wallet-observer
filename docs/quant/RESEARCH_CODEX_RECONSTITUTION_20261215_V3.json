@@ -1,0 +1,83 @@
+{
+  "selection": "trois premieres tranches par nom, paramètres 60 s / 60 s / 30 s fixés pour tenir compte de la cadence des carnets",
+  "resultats": [
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t001_1795305600000_1795431599999",
+      "sha256_metaordres": "52296472b4ef6da7577c00ecf40c06f957d34c5a758d71b7e23349aca0ae63f2",
+      "sha256_carnets": "8fd647f0010f3808c29de7f85b8ee0fed0fc113e41660f3ebabf62a7ebb43c40",
+      "code_sha256": "26c23426e93c488271019bc05dadc82ef05ebc051da8076f7b2283a9ff730b13",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 908,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 908
+      },
+      "markout_milieu_pb": {},
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    },
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t002_1795431600000_1795438799999",
+      "sha256_metaordres": "60e8f153cd1f1299b5888f277bc5ce3d70f217b6414f629a3a86d6898c250ab2",
+      "sha256_carnets": "089db8ac65c5ab0f1246e1ea8ae36105597c650dc6ea216e4191a324897e1e94",
+      "code_sha256": "26c23426e93c488271019bc05dadc82ef05ebc051da8076f7b2283a9ff730b13",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 422,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 421,
+        "SIGNAL_NON_OBSERVE": 1
+      },
+      "markout_milieu_pb": {},
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    },
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t003_1795438800000_1795442399999",
+      "sha256_metaordres": "a6f5551cb70444023ca4319cd441ad01b31df8d799a3780d145adadbfaf31619",
+      "sha256_carnets": "2bdd721758f45a0ef582c821ddf188373e9aa57ea21b5f03975ecb22d0e63849",
+      "code_sha256": "26c23426e93c488271019bc05dadc82ef05ebc051da8076f7b2283a9ff730b13",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 427,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 427
+      },
+      "markout_milieu_pb": {},
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    }
+  ],
+  "statut": "INVALIDE",
+  "motif_invalidation": "Erreur de chargement des carnets (indentation). Ne pas utiliser ces résultats. Voir V4."
+}

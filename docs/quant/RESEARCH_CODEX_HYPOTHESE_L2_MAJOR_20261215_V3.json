@@ -1,0 +1,32 @@
+{
+  "statut": "HYPOTHESE_POST_EXPLORATOIRE_A_VALIDER",
+  "enregistre_utc": "2026-12-15T19:33:01.223752+00:00",
+  "head": "d2ecbe25f00872287012fac79b33827c90bd432a",
+  "sha256": {
+    "docs/quant/RESEARCH_CODEX_SYNTHESE_MARKOUT_20261215_V4.json": "c643252e571f9d8d43ae6aacc16f5168eb64644a37ed17addcc5b90b8b9d5ea4",
+    "docs/quant/RESEARCH_CODEX_MARQUAGE_APRES_SIGNAL_20261215_V5.json": "cdbfccb92d22822c78563d0e233e24dcd5d3f1ebe1c2e790f135ae366d93fbfc",
+    "tools/derive_apres_signal.py": "836edbc53c6f730d9013d5030114a4f984640fe58bd4d920e98b3c2534a09d68",
+    "tools/codex_mesure_apres_signal.py": "1bb6aed7ed8d52dd8e8741b59a4c6eb62a0e96bd0b73d2d26c83a7fc20877ac4",
+    "tools/codex_synthese_markout.py": "dace842d1194edd1fcef4a82fda41ba75ee5d27d9f0d948ab5d51dce1cfa8a68",
+    "docs/quant/RESEARCH_CODEX_HYPOTHESE_L2_MAJOR_20261215_V2.json": "379311eff3169ee4a6e478bef469db12cf7cbc47ba55f0c873240f22ad1b1d98"
+  },
+  "origine": "Sélection après examen de 48 cases/horizons sur les six tranches historiques ; aucune preuve hors échantillon.",
+  "hypothese": "Pour les ADD Copy-Vault locaux sur BTC, ETH, SOL ou HYPE, le suivi après 60 s lorsque le déséquilibre L2 de référence est aligné (>= 0,2) et le notionnel observé au signal >= 100 USD mérite une étude à horizon 1 h.",
+  "fenetre_independante_debut_inclus": "2026-12-16T00:00:00+00:00",
+  "fenetre_independante_fin_exclue": "2027-02-14T00:00:00+00:00",
+  "regles": [
+    "Référence L2 disponible au signal, réception, identité et époque vérifiées.",
+    "Quantité et prix exécutables après délai réel, coûts complets, funding, portefeuille 100 USD x1 et refus conservés.",
+    "Comparer sur les mêmes jours à la copie naïve et à AUCUN_TRADE.",
+    "Aucune optimisation sur cette fenêtre ; pas de décision avant sa fin.",
+    "Si couverture, indépendance ou coût non prouvés, verdict MORE_DATA ou UNMEASURABLE.",
+    "Analyse par blocs temporels préspécifiée avant lecture des résultats ; contrôle de multiplicité sur toutes les recherches pertinentes.",
+    "Aucune promotion automatique. Vérifier la robustesse et la méthode statistique avant toute décision."
+  ],
+  "limites": [
+    "Ce document décrit une hypothèse exploratoire choisie après observation.",
+    "Il ne constitue pas un gel opérationnel, une preuve de rentabilité ou une autorisation de trading.",
+    "Les règles de test et le moteur doivent être validés avant exploitation de la fenêtre."
+  ],
+  "revision": "Références actualisées après contrôle des sources et formatage. Hypothèse et fenêtre inchangées, aucune validation économique."
+}

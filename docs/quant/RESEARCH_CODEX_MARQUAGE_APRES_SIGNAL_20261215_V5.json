@@ -1,0 +1,1815 @@
+{
+  "portee": "MARKOUT_EXPLORATOIRE_NON_PNL",
+  "preuve_economique": false,
+  "limites": [
+    "Les lignes peuvent se recouvrir dans le temps.",
+    "Les moyennes portent sur les sorties observables seulement.",
+    "Les cases sont exploratoires et ne prouvent aucun avantage net."
+  ],
+  "protocole": {
+    "horizons_s": [
+      300,
+      900,
+      1800,
+      3600
+    ],
+    "delai_de_copie_ms": 60000,
+    "retard_max_reference_ms": 30000,
+    "retard_max_cible_ms": 30000,
+    "seuil_penche": 0.2,
+    "seuil_notionnel_usd": 100.0,
+    "majeurs": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "HYPE"
+    ],
+    "frais_aller_retour_pb": 9.0,
+    "decouverte_jours_utc": [
+      "2026-11-19",
+      "2026-11-20",
+      "2026-11-21",
+      "2026-11-22",
+      "2026-11-23",
+      "2026-11-24"
+    ],
+    "confirmation_jours_utc": [
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-28"
+    ],
+    "regle": {
+      "niveau": 0.99,
+      "tirages": 2000,
+      "graine": 20261202,
+      "grappes_min_decouverte": 100,
+      "grappes_min_confirmation": 50
+    },
+    "lecture_de_la_regle": "Une case est retenue pour un sens (suivre ou inverser) si, sur les jours de decouverte, elle compte assez de grappes et que la borne basse de l'intervalle du net moyen est positive ; puis si, sur les jours de confirmation, le net moyen est positif. 52 cases x 2 sens sont regardees : une case retenue reste une piste a tester sur des jours neufs."
+  },
+  "reference_sha256": "0628a8edbab6141e1711eae9a480dfd48d93e86445e6869b855f05b8710592ad",
+  "sources_sha256": {
+    "tools\\codex_mesure_apres_signal.py": "1bb6aed7ed8d52dd8e8741b59a4c6eb62a0e96bd0b73d2d26c83a7fc20877ac4",
+    "tools\\derive_apres_signal.py": "836edbc53c6f730d9013d5030114a4f984640fe58bd4d920e98b3c2534a09d68",
+    "src\\hl_observer\\backtesting\\copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+    "src\\hl_observer\\backtesting\\copy_vault_coffre_vers_labo.py": "2463bf30513d99354f82ae6e3130d39e17b6536ccd94cc6e28dc8857d6644588",
+    "src\\hl_observer\\normalization\\l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+    "src\\hl_observer\\collection\\forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870"
+  },
+  "identite_etude": {
+    "sha256": "7538bf6f7bfdc578a0de31a872e4e76465c3cf837f51f52ed0a95080a97ec3a3",
+    "nombre_fichiers": 2266,
+    "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+    "schema": "alina.etude_sources.v1"
+  },
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "ordres": 571,
+      "comptes": {
+        "ENTREES_MESUREES": 221,
+        "SORTIE_NON_MESURABLE_300000": 85,
+        "SORTIE_NON_MESURABLE_900000": 118,
+        "SORTIE_NON_MESURABLE_1800000": 171,
+        "SORTIE_NON_MESURABLE_3600000": 194,
+        "ENTREE_ABSENTE_OU_PERIMEE": 35,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 76,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 239,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 136,
+          "mouvement_moyen_pb": -0.6149353122870759,
+          "ecart_moyen_pb": 2.1786256625740337
+        },
+        "900000": {
+          "n": 103,
+          "mouvement_moyen_pb": 1.005747109842186,
+          "ecart_moyen_pb": 2.4894207615951545
+        },
+        "3600000": {
+          "n": 27,
+          "mouvement_moyen_pb": 5.410545230868495,
+          "ecart_moyen_pb": 3.1879161410430377
+        },
+        "1800000": {
+          "n": 50,
+          "mouvement_moyen_pb": 6.649073487522613,
+          "ecart_moyen_pb": 2.532165558938514
+        }
+      },
+      "par_case": {
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 28,
+            "mouvement_moyen_pb": -5.982798564972937,
+            "ecart_moyen_pb": 2.2273247000279723
+          },
+          "900000": {
+            "n": 24,
+            "mouvement_moyen_pb": -12.946911255829974,
+            "ecart_moyen_pb": 3.089482114039447
+          },
+          "1800000": {
+            "n": 14,
+            "mouvement_moyen_pb": -1.4917399645240141,
+            "ecart_moyen_pb": 2.121628656355329
+          },
+          "3600000": {
+            "n": 4,
+            "mouvement_moyen_pb": 5.948477292058476,
+            "ecart_moyen_pb": 2.7743068776796775
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "300000": {
+            "n": 13,
+            "mouvement_moyen_pb": -6.8066464779029685,
+            "ecart_moyen_pb": 2.0061152053205804
+          },
+          "900000": {
+            "n": 10,
+            "mouvement_moyen_pb": 18.93452885056155,
+            "ecart_moyen_pb": 2.577588217590074
+          },
+          "3600000": {
+            "n": 3,
+            "mouvement_moyen_pb": 34.876581112612854,
+            "ecart_moyen_pb": 1.7209872845094754
+          }
+        },
+        "NEUTRE/AUTRE/GROS": {
+          "3600000": {
+            "n": 10,
+            "mouvement_moyen_pb": -10.94232375586749,
+            "ecart_moyen_pb": 4.687104394063782
+          },
+          "900000": {
+            "n": 26,
+            "mouvement_moyen_pb": -5.9158456573049705,
+            "ecart_moyen_pb": 2.9764128736797937
+          },
+          "300000": {
+            "n": 42,
+            "mouvement_moyen_pb": -0.771189209884744,
+            "ecart_moyen_pb": 2.7519079336137326
+          },
+          "1800000": {
+            "n": 17,
+            "mouvement_moyen_pb": -1.7936787924702187,
+            "ecart_moyen_pb": 3.116612144465587
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 23,
+            "mouvement_moyen_pb": 4.8545688951778745,
+            "ecart_moyen_pb": 2.1553261142799514
+          },
+          "1800000": {
+            "n": 5,
+            "mouvement_moyen_pb": 1.949389001025385,
+            "ecart_moyen_pb": 2.153254481273123
+          },
+          "900000": {
+            "n": 17,
+            "mouvement_moyen_pb": 14.613460366759234,
+            "ecart_moyen_pb": 2.100707113530076
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 5,
+            "mouvement_moyen_pb": 4.2556170370570605,
+            "ecart_moyen_pb": 0.39234763761781627
+          },
+          "900000": {
+            "n": 4,
+            "mouvement_moyen_pb": 27.250481221667137,
+            "ecart_moyen_pb": 0.4613563456821185
+          },
+          "1800000": {
+            "n": 3,
+            "mouvement_moyen_pb": 84.92473285997634,
+            "ecart_moyen_pb": 0.25890581282338326
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 2,
+            "mouvement_moyen_pb": -12.21623158872113,
+            "ecart_moyen_pb": 0.4375118406171268
+          },
+          "900000": {
+            "n": 2,
+            "mouvement_moyen_pb": -16.845822917582872,
+            "ecart_moyen_pb": 0.36712029115727945
+          },
+          "1800000": {
+            "n": 1,
+            "mouvement_moyen_pb": 15.962593850869753,
+            "ecart_moyen_pb": 0.14137481805355706
+          },
+          "3600000": {
+            "n": 1,
+            "mouvement_moyen_pb": 18.364046023125933,
+            "ecart_moyen_pb": 0.14139183811273934
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "3600000": {
+            "n": 4,
+            "mouvement_moyen_pb": 8.261362121214843,
+            "ecart_moyen_pb": 0.3383944891419273
+          },
+          "300000": {
+            "n": 7,
+            "mouvement_moyen_pb": 1.4273205210412743,
+            "ecart_moyen_pb": 0.2694812152983192
+          },
+          "900000": {
+            "n": 4,
+            "mouvement_moyen_pb": -7.508179141580789,
+            "ecart_moyen_pb": 0.4114802089104433
+          },
+          "1800000": {
+            "n": 2,
+            "mouvement_moyen_pb": -66.69415368521243,
+            "ecart_moyen_pb": 0.22941669675529133
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 11,
+            "mouvement_moyen_pb": 2.329018058336508,
+            "ecart_moyen_pb": 2.259415663706729
+          },
+          "900000": {
+            "n": 11,
+            "mouvement_moyen_pb": 7.6698877888188886,
+            "ecart_moyen_pb": 2.4436576218192694
+          },
+          "1800000": {
+            "n": 5,
+            "mouvement_moyen_pb": 52.15035086452768,
+            "ecart_moyen_pb": 2.7899983781316213
+          },
+          "3600000": {
+            "n": 2,
+            "mouvement_moyen_pb": 89.20772510927776,
+            "ecart_moyen_pb": 4.07340775923856
+          }
+        },
+        "CONTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 5,
+            "mouvement_moyen_pb": 12.130471898034653,
+            "ecart_moyen_pb": 2.62383286454333
+          },
+          "900000": {
+            "n": 5,
+            "mouvement_moyen_pb": 0.14187332817673734,
+            "ecart_moyen_pb": 2.4564618490141443
+          },
+          "1800000": {
+            "n": 3,
+            "mouvement_moyen_pb": -8.005537012226227,
+            "ecart_moyen_pb": 5.943293451659379
+          },
+          "3600000": {
+            "n": 3,
+            "mouvement_moyen_pb": -34.246879480162995,
+            "ecart_moyen_pb": 4.43357239670649
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "ordres": 1297,
+      "comptes": {
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 552,
+        "ENTREES_MESUREES": 667,
+        "SORTIE_NON_MESURABLE_300000": 192,
+        "SORTIE_NON_MESURABLE_900000": 317,
+        "SORTIE_NON_MESURABLE_1800000": 373,
+        "SORTIE_NON_MESURABLE_3600000": 484,
+        "ENTREE_ABSENTE_OU_PERIMEE": 17,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 31,
+        "MARCHE_SANS_CARNET": 30
+      },
+      "horizons": {
+        "3600000": {
+          "n": 183,
+          "mouvement_moyen_pb": -30.202636725510956,
+          "ecart_moyen_pb": 2.4889092818121563
+        },
+        "1800000": {
+          "n": 294,
+          "mouvement_moyen_pb": -19.422766751032036,
+          "ecart_moyen_pb": 2.695204785972207
+        },
+        "900000": {
+          "n": 350,
+          "mouvement_moyen_pb": -2.7196036588501893,
+          "ecart_moyen_pb": 3.181579126941722
+        },
+        "300000": {
+          "n": 475,
+          "mouvement_moyen_pb": -0.13005735521731748,
+          "ecart_moyen_pb": 3.0741510123297684
+        }
+      },
+      "par_case": {
+        "CONTRE/AUTRE/PETIT": {
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": -76.71635057425132,
+            "ecart_moyen_pb": 4.651552421309674
+          },
+          "900000": {
+            "n": 24,
+            "mouvement_moyen_pb": 11.763205410165668,
+            "ecart_moyen_pb": 3.82642307392229
+          },
+          "1800000": {
+            "n": 16,
+            "mouvement_moyen_pb": -3.12345855071905,
+            "ecart_moyen_pb": 4.660714155383912
+          },
+          "300000": {
+            "n": 22,
+            "mouvement_moyen_pb": 9.365816983214787,
+            "ecart_moyen_pb": 4.516848980007829
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "1800000": {
+            "n": 15,
+            "mouvement_moyen_pb": -43.019813486850474,
+            "ecart_moyen_pb": 7.063181478451452
+          },
+          "3600000": {
+            "n": 12,
+            "mouvement_moyen_pb": -110.25955264151206,
+            "ecart_moyen_pb": 6.575596643211827
+          },
+          "900000": {
+            "n": 23,
+            "mouvement_moyen_pb": 10.517090832808536,
+            "ecart_moyen_pb": 7.173835489759261
+          },
+          "300000": {
+            "n": 32,
+            "mouvement_moyen_pb": -3.031521485181087,
+            "ecart_moyen_pb": 6.647486937942169
+          }
+        },
+        "NEUTRE/AUTRE/GROS": {
+          "1800000": {
+            "n": 44,
+            "mouvement_moyen_pb": 24.15996679711592,
+            "ecart_moyen_pb": 6.07545089249779
+          },
+          "3600000": {
+            "n": 24,
+            "mouvement_moyen_pb": -31.205131144270496,
+            "ecart_moyen_pb": 5.610611411994923
+          },
+          "300000": {
+            "n": 83,
+            "mouvement_moyen_pb": 12.015018509340097,
+            "ecart_moyen_pb": 6.594614273332028
+          },
+          "900000": {
+            "n": 60,
+            "mouvement_moyen_pb": 43.58793724344173,
+            "ecart_moyen_pb": 6.55007451926783
+          }
+        },
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 81,
+            "mouvement_moyen_pb": -9.950864638886104,
+            "ecart_moyen_pb": 2.905234425535576
+          },
+          "900000": {
+            "n": 61,
+            "mouvement_moyen_pb": -37.41462236900727,
+            "ecart_moyen_pb": 3.159284054019865
+          },
+          "1800000": {
+            "n": 49,
+            "mouvement_moyen_pb": -42.417868981193664,
+            "ecart_moyen_pb": 2.8860688765045075
+          },
+          "3600000": {
+            "n": 30,
+            "mouvement_moyen_pb": -81.92935543982902,
+            "ecart_moyen_pb": 2.635481123706867
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "300000": {
+            "n": 33,
+            "mouvement_moyen_pb": 2.3541994758778664,
+            "ecart_moyen_pb": 2.198999359242343
+          },
+          "1800000": {
+            "n": 21,
+            "mouvement_moyen_pb": -1.5792593170781601,
+            "ecart_moyen_pb": 2.073142386867242
+          },
+          "900000": {
+            "n": 28,
+            "mouvement_moyen_pb": -13.537898134502417,
+            "ecart_moyen_pb": 2.0471337862847254
+          },
+          "3600000": {
+            "n": 16,
+            "mouvement_moyen_pb": -44.63359525151397,
+            "ecart_moyen_pb": 1.9409705469454317
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 52,
+            "mouvement_moyen_pb": -9.579196587279482,
+            "ecart_moyen_pb": 0.48179336175725207
+          },
+          "1800000": {
+            "n": 36,
+            "mouvement_moyen_pb": -29.402685149210054,
+            "ecart_moyen_pb": 0.752365395613452
+          },
+          "3600000": {
+            "n": 26,
+            "mouvement_moyen_pb": 104.78022558961801,
+            "ecart_moyen_pb": 0.5698017149154493
+          },
+          "900000": {
+            "n": 37,
+            "mouvement_moyen_pb": 23.018968610751987,
+            "ecart_moyen_pb": 0.7283130964315522
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "1800000": {
+            "n": 36,
+            "mouvement_moyen_pb": 1.5710858460726607,
+            "ecart_moyen_pb": 0.3218468398676143
+          },
+          "3600000": {
+            "n": 30,
+            "mouvement_moyen_pb": -46.14290910079526,
+            "ecart_moyen_pb": 0.3297199499073828
+          },
+          "300000": {
+            "n": 60,
+            "mouvement_moyen_pb": 0.646671222919377,
+            "ecart_moyen_pb": 0.27929754462901035
+          },
+          "900000": {
+            "n": 36,
+            "mouvement_moyen_pb": -51.65650417965672,
+            "ecart_moyen_pb": 0.3920901226941862
+          }
+        },
+        "CONTRE/MAJEUR/PETIT": {
+          "1800000": {
+            "n": 6,
+            "mouvement_moyen_pb": -15.08444167472986,
+            "ecart_moyen_pb": 0.2587568178946566
+          },
+          "3600000": {
+            "n": 7,
+            "mouvement_moyen_pb": -11.977558921667432,
+            "ecart_moyen_pb": 0.3755285924380409
+          },
+          "300000": {
+            "n": 13,
+            "mouvement_moyen_pb": -9.675911188806568,
+            "ecart_moyen_pb": 0.2254911320634361
+          },
+          "900000": {
+            "n": 5,
+            "mouvement_moyen_pb": -71.71530552324073,
+            "ecart_moyen_pb": 0.3953801755043089
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 13,
+            "mouvement_moyen_pb": 8.905916691484684,
+            "ecart_moyen_pb": 0.39692310334858416
+          },
+          "1800000": {
+            "n": 11,
+            "mouvement_moyen_pb": -18.45828538408462,
+            "ecart_moyen_pb": 0.5248211876342664
+          },
+          "900000": {
+            "n": 12,
+            "mouvement_moyen_pb": 40.925124052399404,
+            "ecart_moyen_pb": 0.49950349934281074
+          },
+          "3600000": {
+            "n": 5,
+            "mouvement_moyen_pb": 120.11454774542844,
+            "ecart_moyen_pb": 0.6327088340864229
+          }
+        },
+        "NEUTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 15,
+            "mouvement_moyen_pb": 10.950312156153576,
+            "ecart_moyen_pb": 0.4538994491838493
+          },
+          "1800000": {
+            "n": 10,
+            "mouvement_moyen_pb": 0.23826933020800709,
+            "ecart_moyen_pb": 0.5203633167802361
+          },
+          "3600000": {
+            "n": 5,
+            "mouvement_moyen_pb": -14.397683275629015,
+            "ecart_moyen_pb": 0.5704302839998727
+          },
+          "900000": {
+            "n": 3,
+            "mouvement_moyen_pb": -31.48515909325812,
+            "ecart_moyen_pb": 0.8879827994364176
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 66,
+            "mouvement_moyen_pb": -2.8513982864188727,
+            "ecart_moyen_pb": 3.5515409274073924
+          },
+          "900000": {
+            "n": 59,
+            "mouvement_moyen_pb": -7.183490870264123,
+            "ecart_moyen_pb": 2.721633353968606
+          },
+          "1800000": {
+            "n": 45,
+            "mouvement_moyen_pb": -57.2691374244374,
+            "ecart_moyen_pb": 2.3512989333139154
+          },
+          "3600000": {
+            "n": 17,
+            "mouvement_moyen_pb": -69.71224093700893,
+            "ecart_moyen_pb": 3.2626011138285063
+          }
+        },
+        "NEUTRE/MAJEUR/PETIT": {
+          "1800000": {
+            "n": 5,
+            "mouvement_moyen_pb": -19.24110880825261,
+            "ecart_moyen_pb": 0.5177108908974851
+          },
+          "300000": {
+            "n": 5,
+            "mouvement_moyen_pb": 10.70677382546368,
+            "ecart_moyen_pb": 0.3549667552523553
+          },
+          "900000": {
+            "n": 2,
+            "mouvement_moyen_pb": -18.152816222272058,
+            "ecart_moyen_pb": 0.7028458933497158
+          },
+          "3600000": {
+            "n": 2,
+            "mouvement_moyen_pb": -96.10565274744931,
+            "ecart_moyen_pb": 0.5547864767395358
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "ordres": 787,
+      "comptes": {
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 28,
+        "ENTREES_MESUREES": 738,
+        "SORTIE_NON_MESURABLE_3600000": 331,
+        "SORTIE_NON_MESURABLE_900000": 119,
+        "SORTIE_NON_MESURABLE_1800000": 194,
+        "SORTIE_NON_MESURABLE_300000": 55,
+        "ENTREE_ABSENTE_OU_PERIMEE": 11,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 10,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 683,
+          "mouvement_moyen_pb": -1.9111368221164196,
+          "ecart_moyen_pb": 2.753709904125672
+        },
+        "900000": {
+          "n": 619,
+          "mouvement_moyen_pb": 0.03226951069629664,
+          "ecart_moyen_pb": 2.4641619599811895
+        },
+        "1800000": {
+          "n": 544,
+          "mouvement_moyen_pb": -0.5360815311548064,
+          "ecart_moyen_pb": 2.3971966046301567
+        },
+        "3600000": {
+          "n": 407,
+          "mouvement_moyen_pb": 8.876920899919252,
+          "ecart_moyen_pb": 2.317297674327242
+        }
+      },
+      "par_case": {
+        "CONTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 32,
+            "mouvement_moyen_pb": -0.38673621295748184,
+            "ecart_moyen_pb": 3.4181295692249094
+          },
+          "900000": {
+            "n": 31,
+            "mouvement_moyen_pb": 19.956925357278053,
+            "ecart_moyen_pb": 3.741481806874949
+          },
+          "1800000": {
+            "n": 27,
+            "mouvement_moyen_pb": 46.766262386350036,
+            "ecart_moyen_pb": 4.0732147389345235
+          },
+          "3600000": {
+            "n": 18,
+            "mouvement_moyen_pb": 77.10748230004444,
+            "ecart_moyen_pb": 3.4479108912603524
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 92,
+            "mouvement_moyen_pb": -7.293950325920342,
+            "ecart_moyen_pb": 4.1212452676449685
+          },
+          "900000": {
+            "n": 84,
+            "mouvement_moyen_pb": 1.6656229494923471,
+            "ecart_moyen_pb": 3.566174401323889
+          },
+          "1800000": {
+            "n": 73,
+            "mouvement_moyen_pb": 3.2773797652878294,
+            "ecart_moyen_pb": 3.4166389152385155
+          },
+          "3600000": {
+            "n": 56,
+            "mouvement_moyen_pb": 34.95061878279599,
+            "ecart_moyen_pb": 2.729530550189154
+          }
+        },
+        "NEUTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 100,
+            "mouvement_moyen_pb": -4.603475078212089,
+            "ecart_moyen_pb": 5.107282240089288
+          },
+          "900000": {
+            "n": 92,
+            "mouvement_moyen_pb": -3.088778066325512,
+            "ecart_moyen_pb": 4.905156846432235
+          },
+          "1800000": {
+            "n": 74,
+            "mouvement_moyen_pb": 1.1259236153377508,
+            "ecart_moyen_pb": 4.816061284943553
+          },
+          "3600000": {
+            "n": 60,
+            "mouvement_moyen_pb": 19.402972752016343,
+            "ecart_moyen_pb": 5.390657894127698
+          }
+        },
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 115,
+            "mouvement_moyen_pb": -2.6972933546024853,
+            "ecart_moyen_pb": 2.7257173292675603
+          },
+          "900000": {
+            "n": 98,
+            "mouvement_moyen_pb": -8.241750562509317,
+            "ecart_moyen_pb": 2.0675887891317317
+          },
+          "1800000": {
+            "n": 92,
+            "mouvement_moyen_pb": -22.22395390391498,
+            "ecart_moyen_pb": 1.9985159304520024
+          },
+          "3600000": {
+            "n": 71,
+            "mouvement_moyen_pb": -21.620396116701606,
+            "ecart_moyen_pb": 2.042263241869052
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "300000": {
+            "n": 53,
+            "mouvement_moyen_pb": 6.65115902947209,
+            "ecart_moyen_pb": 3.4432925611914165
+          },
+          "900000": {
+            "n": 48,
+            "mouvement_moyen_pb": 13.811939747150662,
+            "ecart_moyen_pb": 3.138148249428666
+          },
+          "1800000": {
+            "n": 44,
+            "mouvement_moyen_pb": 12.891880728688317,
+            "ecart_moyen_pb": 2.8374368851639846
+          },
+          "3600000": {
+            "n": 31,
+            "mouvement_moyen_pb": 9.245430747095629,
+            "ecart_moyen_pb": 2.3190444302140714
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 59,
+            "mouvement_moyen_pb": 2.4317804576720823,
+            "ecart_moyen_pb": 4.827934491023504
+          },
+          "900000": {
+            "n": 51,
+            "mouvement_moyen_pb": 3.4187081031979942,
+            "ecart_moyen_pb": 4.314277718228982
+          },
+          "1800000": {
+            "n": 44,
+            "mouvement_moyen_pb": -2.2930397203616417,
+            "ecart_moyen_pb": 4.638625719318683
+          },
+          "3600000": {
+            "n": 27,
+            "mouvement_moyen_pb": -2.7510940120992786,
+            "ecart_moyen_pb": 4.7622501271634965
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 84,
+            "mouvement_moyen_pb": -2.615909618523116,
+            "ecart_moyen_pb": 0.34752948883051304
+          },
+          "900000": {
+            "n": 74,
+            "mouvement_moyen_pb": -5.420608124478531,
+            "ecart_moyen_pb": 0.3794075806522834
+          },
+          "1800000": {
+            "n": 61,
+            "mouvement_moyen_pb": 11.128277141295301,
+            "ecart_moyen_pb": 0.35978914373265913
+          },
+          "3600000": {
+            "n": 51,
+            "mouvement_moyen_pb": 17.648234625223388,
+            "ecart_moyen_pb": 0.4278254679562097
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 14,
+            "mouvement_moyen_pb": 3.6914442963299363,
+            "ecart_moyen_pb": 0.27420450407643987
+          },
+          "900000": {
+            "n": 13,
+            "mouvement_moyen_pb": -13.663054633947324,
+            "ecart_moyen_pb": 0.4232433546881906
+          },
+          "1800000": {
+            "n": 12,
+            "mouvement_moyen_pb": -47.92963212638134,
+            "ecart_moyen_pb": 0.31072446905595985
+          },
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": -87.00043651323263,
+            "ecart_moyen_pb": 0.2173546874128628
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 59,
+            "mouvement_moyen_pb": 1.8083671359463875,
+            "ecart_moyen_pb": 0.4158413467073103
+          },
+          "900000": {
+            "n": 55,
+            "mouvement_moyen_pb": 3.6441890085746826,
+            "ecart_moyen_pb": 0.43220878769563353
+          },
+          "1800000": {
+            "n": 51,
+            "mouvement_moyen_pb": 8.484480159117147,
+            "ecart_moyen_pb": 0.44785242449759066
+          },
+          "3600000": {
+            "n": 36,
+            "mouvement_moyen_pb": -3.471503607816026,
+            "ecart_moyen_pb": 0.4434802747739476
+          }
+        },
+        "CONTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 14,
+            "mouvement_moyen_pb": 0.7291223536411534,
+            "ecart_moyen_pb": 0.3991679922712299
+          },
+          "900000": {
+            "n": 13,
+            "mouvement_moyen_pb": 15.652133701027319,
+            "ecart_moyen_pb": 0.3217385598400915
+          },
+          "1800000": {
+            "n": 11,
+            "mouvement_moyen_pb": 12.309374743176049,
+            "ecart_moyen_pb": 0.2819547040953765
+          },
+          "3600000": {
+            "n": 5,
+            "mouvement_moyen_pb": 44.52561749233625,
+            "ecart_moyen_pb": 0.1541045530445714
+          }
+        },
+        "NEUTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 9,
+            "mouvement_moyen_pb": -10.36348618077266,
+            "ecart_moyen_pb": 0.5617989155103407
+          },
+          "900000": {
+            "n": 9,
+            "mouvement_moyen_pb": -0.22368661402348375,
+            "ecart_moyen_pb": 0.46201811575623797
+          },
+          "1800000": {
+            "n": 7,
+            "mouvement_moyen_pb": 1.705145760642042,
+            "ecart_moyen_pb": 0.5529137306220243
+          },
+          "3600000": {
+            "n": 5,
+            "mouvement_moyen_pb": 58.03728450912761,
+            "ecart_moyen_pb": 0.4545619322066371
+          }
+        },
+        "NEUTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 52,
+            "mouvement_moyen_pb": -3.9021442924600245,
+            "ecart_moyen_pb": 0.6251975843291446
+          },
+          "900000": {
+            "n": 51,
+            "mouvement_moyen_pb": -6.0239316316953575,
+            "ecart_moyen_pb": 0.38281734260582184
+          },
+          "1800000": {
+            "n": 48,
+            "mouvement_moyen_pb": -20.465556327160545,
+            "ecart_moyen_pb": 0.41659491594522285
+          },
+          "3600000": {
+            "n": 38,
+            "mouvement_moyen_pb": -2.068894737682503,
+            "ecart_moyen_pb": 0.4349694378129559
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "ordres": 948,
+      "comptes": {
+        "ENTREES_MESUREES": 846,
+        "SORTIE_NON_MESURABLE_3600000": 479,
+        "SORTIE_NON_MESURABLE_300000": 66,
+        "SORTIE_NON_MESURABLE_900000": 200,
+        "SORTIE_NON_MESURABLE_1800000": 299,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 98,
+        "MARCHE_SANS_CARNET": 4
+      },
+      "horizons": {
+        "300000": {
+          "n": 780,
+          "mouvement_moyen_pb": 3.1925361982701674,
+          "ecart_moyen_pb": 4.910993208594083
+        },
+        "900000": {
+          "n": 646,
+          "mouvement_moyen_pb": 7.330563702271708,
+          "ecart_moyen_pb": 5.031049173085104
+        },
+        "1800000": {
+          "n": 547,
+          "mouvement_moyen_pb": 11.646644299260144,
+          "ecart_moyen_pb": 4.906927578459674
+        },
+        "3600000": {
+          "n": 367,
+          "mouvement_moyen_pb": -17.21603721066012,
+          "ecart_moyen_pb": 4.902323833328001
+        }
+      },
+      "par_case": {
+        "CONTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 46,
+            "mouvement_moyen_pb": -16.007467131866527,
+            "ecart_moyen_pb": 9.10410991852753
+          },
+          "900000": {
+            "n": 44,
+            "mouvement_moyen_pb": -14.928652434714296,
+            "ecart_moyen_pb": 8.667799752497892
+          },
+          "1800000": {
+            "n": 31,
+            "mouvement_moyen_pb": -22.94070474058145,
+            "ecart_moyen_pb": 6.70991674123979
+          },
+          "3600000": {
+            "n": 21,
+            "mouvement_moyen_pb": 12.144846158742032,
+            "ecart_moyen_pb": 6.009491999961044
+          }
+        },
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 131,
+            "mouvement_moyen_pb": 4.578681617850482,
+            "ecart_moyen_pb": 3.5816997322686746
+          },
+          "900000": {
+            "n": 102,
+            "mouvement_moyen_pb": -8.418904920714297,
+            "ecart_moyen_pb": 3.853792883710158
+          },
+          "1800000": {
+            "n": 92,
+            "mouvement_moyen_pb": 4.210004954080486,
+            "ecart_moyen_pb": 4.228873292471124
+          },
+          "3600000": {
+            "n": 61,
+            "mouvement_moyen_pb": -98.84742843131444,
+            "ecart_moyen_pb": 4.275012511340825
+          }
+        },
+        "NEUTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 140,
+            "mouvement_moyen_pb": 1.034772818872484,
+            "ecart_moyen_pb": 7.553277352162297
+          },
+          "900000": {
+            "n": 114,
+            "mouvement_moyen_pb": 13.525745481244286,
+            "ecart_moyen_pb": 7.89186167191966
+          },
+          "1800000": {
+            "n": 96,
+            "mouvement_moyen_pb": -5.327497580575244,
+            "ecart_moyen_pb": 7.876176858535735
+          },
+          "3600000": {
+            "n": 68,
+            "mouvement_moyen_pb": -68.10418735577701,
+            "ecart_moyen_pb": 8.042074176599138
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 129,
+            "mouvement_moyen_pb": 17.584961746688172,
+            "ecart_moyen_pb": 5.630324165424419
+          },
+          "900000": {
+            "n": 109,
+            "mouvement_moyen_pb": 5.675759905282284,
+            "ecart_moyen_pb": 5.284669730709898
+          },
+          "1800000": {
+            "n": 97,
+            "mouvement_moyen_pb": 10.977989814109904,
+            "ecart_moyen_pb": 5.500387113679484
+          },
+          "3600000": {
+            "n": 75,
+            "mouvement_moyen_pb": 5.145608468751545,
+            "ecart_moyen_pb": 5.8511392960355515
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 63,
+            "mouvement_moyen_pb": 5.371981582741246,
+            "ecart_moyen_pb": 12.028454214514374
+          },
+          "900000": {
+            "n": 53,
+            "mouvement_moyen_pb": 19.604921639878757,
+            "ecart_moyen_pb": 12.187246625670145
+          },
+          "1800000": {
+            "n": 46,
+            "mouvement_moyen_pb": 41.49452645005021,
+            "ecart_moyen_pb": 11.325874374674983
+          },
+          "3600000": {
+            "n": 27,
+            "mouvement_moyen_pb": 16.196261776244025,
+            "ecart_moyen_pb": 11.372133232851011
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "900000": {
+            "n": 23,
+            "mouvement_moyen_pb": 4.515574891545233,
+            "ecart_moyen_pb": 8.444750419671166
+          },
+          "1800000": {
+            "n": 18,
+            "mouvement_moyen_pb": 22.851367263250445,
+            "ecart_moyen_pb": 7.2539323307011205
+          },
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": -210.71398837487797,
+            "ecart_moyen_pb": 5.500754268487011
+          },
+          "300000": {
+            "n": 28,
+            "mouvement_moyen_pb": -19.215100142893814,
+            "ecart_moyen_pb": 8.04710147692178
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 83,
+            "mouvement_moyen_pb": -9.940476232308562,
+            "ecart_moyen_pb": 1.0079123112163482
+          },
+          "900000": {
+            "n": 62,
+            "mouvement_moyen_pb": 12.414415430845786,
+            "ecart_moyen_pb": 0.9645827107374854
+          },
+          "1800000": {
+            "n": 52,
+            "mouvement_moyen_pb": -0.6766369937034414,
+            "ecart_moyen_pb": 1.0966887200051394
+          },
+          "3600000": {
+            "n": 24,
+            "mouvement_moyen_pb": 37.67084151931144,
+            "ecart_moyen_pb": 0.5195380445256524
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 85,
+            "mouvement_moyen_pb": 13.586129198026088,
+            "ecart_moyen_pb": 0.5587806300081982
+          },
+          "900000": {
+            "n": 72,
+            "mouvement_moyen_pb": 10.08065654399801,
+            "ecart_moyen_pb": 0.7380383254789061
+          },
+          "1800000": {
+            "n": 57,
+            "mouvement_moyen_pb": 31.795404744417258,
+            "ecart_moyen_pb": 0.7540478272326915
+          },
+          "3600000": {
+            "n": 51,
+            "mouvement_moyen_pb": 1.9625307007267798,
+            "ecart_moyen_pb": 0.6974654562415677
+          }
+        },
+        "CONTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 18,
+            "mouvement_moyen_pb": -4.72686345852247,
+            "ecart_moyen_pb": 0.5706974948860957
+          },
+          "900000": {
+            "n": 16,
+            "mouvement_moyen_pb": -19.148969838635296,
+            "ecart_moyen_pb": 0.7388533621840024
+          },
+          "1800000": {
+            "n": 13,
+            "mouvement_moyen_pb": 1.855273258089452,
+            "ecart_moyen_pb": 0.7140125199004473
+          },
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": 109.76255030805322,
+            "ecart_moyen_pb": 0.5474746177548809
+          }
+        },
+        "NEUTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 35,
+            "mouvement_moyen_pb": -0.911752791462954,
+            "ecart_moyen_pb": 0.48420504011345095
+          },
+          "900000": {
+            "n": 31,
+            "mouvement_moyen_pb": 18.494607214064995,
+            "ecart_moyen_pb": 0.6903993633796678
+          },
+          "1800000": {
+            "n": 28,
+            "mouvement_moyen_pb": 6.835429469348429,
+            "ecart_moyen_pb": 0.7485570006748877
+          },
+          "3600000": {
+            "n": 8,
+            "mouvement_moyen_pb": 98.89046868623333,
+            "ecart_moyen_pb": 0.33498385208822135
+          }
+        },
+        "NEUTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 11,
+            "mouvement_moyen_pb": 4.087406044855282,
+            "ecart_moyen_pb": 0.668844599981585
+          },
+          "900000": {
+            "n": 11,
+            "mouvement_moyen_pb": 9.383875113245834,
+            "ecart_moyen_pb": 0.5373403356023104
+          },
+          "1800000": {
+            "n": 8,
+            "mouvement_moyen_pb": 78.46314952616461,
+            "ecart_moyen_pb": 0.73563336763286
+          },
+          "3600000": {
+            "n": 5,
+            "mouvement_moyen_pb": 61.483112561361466,
+            "ecart_moyen_pb": 0.7732632074537016
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 11,
+            "mouvement_moyen_pb": 14.113282182925268,
+            "ecart_moyen_pb": 0.9064346108963286
+          },
+          "900000": {
+            "n": 9,
+            "mouvement_moyen_pb": 120.21647960080367,
+            "ecart_moyen_pb": 0.8506083615460781
+          },
+          "1800000": {
+            "n": 9,
+            "mouvement_moyen_pb": 133.4098923042485,
+            "ecart_moyen_pb": 1.075414065162299
+          },
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": 230.00723487182415,
+            "ecart_moyen_pb": 1.1570849972146997
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "ordres": 2321,
+      "comptes": {
+        "ENTREES_MESUREES": 1837,
+        "SORTIE_NON_MESURABLE_1800000": 948,
+        "SORTIE_NON_MESURABLE_3600000": 1048,
+        "SORTIE_NON_MESURABLE_900000": 848,
+        "SORTIE_NON_MESURABLE_300000": 611,
+        "ENTREE_ABSENTE_OU_PERIMEE": 29,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 143,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 31,
+        "MARCHE_SANS_CARNET": 281
+      },
+      "horizons": {
+        "300000": {
+          "n": 1226,
+          "mouvement_moyen_pb": -9.063503030723373,
+          "ecart_moyen_pb": 6.274386455084533
+        },
+        "900000": {
+          "n": 989,
+          "mouvement_moyen_pb": -1.446946235819081,
+          "ecart_moyen_pb": 6.185662568434432
+        },
+        "1800000": {
+          "n": 889,
+          "mouvement_moyen_pb": -7.5672064899885845,
+          "ecart_moyen_pb": 6.852114682136342
+        },
+        "3600000": {
+          "n": 789,
+          "mouvement_moyen_pb": 6.30163083448266,
+          "ecart_moyen_pb": 6.512821107449777
+        }
+      },
+      "par_case": {
+        "NEUTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 143,
+            "mouvement_moyen_pb": -24.2490645449191,
+            "ecart_moyen_pb": 9.480034178790739
+          },
+          "900000": {
+            "n": 116,
+            "mouvement_moyen_pb": -9.984286534978866,
+            "ecart_moyen_pb": 9.746656286081395
+          },
+          "1800000": {
+            "n": 109,
+            "mouvement_moyen_pb": -33.87181572081847,
+            "ecart_moyen_pb": 9.961659447218594
+          },
+          "3600000": {
+            "n": 97,
+            "mouvement_moyen_pb": -32.95155812398019,
+            "ecart_moyen_pb": 10.125633407970309
+          }
+        },
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 227,
+            "mouvement_moyen_pb": -2.063085635620947,
+            "ecart_moyen_pb": 6.925239706282958
+          },
+          "900000": {
+            "n": 188,
+            "mouvement_moyen_pb": 6.044054784391249,
+            "ecart_moyen_pb": 6.852238916850137
+          },
+          "1800000": {
+            "n": 169,
+            "mouvement_moyen_pb": 14.538130728213465,
+            "ecart_moyen_pb": 7.183223495560615
+          },
+          "3600000": {
+            "n": 147,
+            "mouvement_moyen_pb": 18.8607709396277,
+            "ecart_moyen_pb": 7.161052436176912
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 264,
+            "mouvement_moyen_pb": -19.53933029303768,
+            "ecart_moyen_pb": 6.897352436093591
+          },
+          "900000": {
+            "n": 219,
+            "mouvement_moyen_pb": 2.1346938581414294,
+            "ecart_moyen_pb": 6.5033008388653535
+          },
+          "1800000": {
+            "n": 215,
+            "mouvement_moyen_pb": 23.816414309733446,
+            "ecart_moyen_pb": 7.071650696019281
+          },
+          "3600000": {
+            "n": 196,
+            "mouvement_moyen_pb": 41.254272159923445,
+            "ecart_moyen_pb": 6.806067315572662
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 71,
+            "mouvement_moyen_pb": 24.17011729071985,
+            "ecart_moyen_pb": 9.925277348371253
+          },
+          "900000": {
+            "n": 62,
+            "mouvement_moyen_pb": -5.674518394564266,
+            "ecart_moyen_pb": 8.858679894604109
+          },
+          "1800000": {
+            "n": 56,
+            "mouvement_moyen_pb": 2.9780826502713285,
+            "ecart_moyen_pb": 9.228699968039058
+          },
+          "3600000": {
+            "n": 43,
+            "mouvement_moyen_pb": -35.46089119157799,
+            "ecart_moyen_pb": 9.226984562894197
+          }
+        },
+        "CONTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 90,
+            "mouvement_moyen_pb": -73.58754695017116,
+            "ecart_moyen_pb": 8.050860779992322
+          },
+          "900000": {
+            "n": 73,
+            "mouvement_moyen_pb": -67.82267515661104,
+            "ecart_moyen_pb": 8.5338241285537
+          },
+          "1800000": {
+            "n": 66,
+            "mouvement_moyen_pb": -118.76033604927726,
+            "ecart_moyen_pb": 8.778042116988107
+          },
+          "3600000": {
+            "n": 58,
+            "mouvement_moyen_pb": -99.82109907675516,
+            "ecart_moyen_pb": 7.79348959244997
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "300000": {
+            "n": 97,
+            "mouvement_moyen_pb": -17.329849846663528,
+            "ecart_moyen_pb": 9.431948351006339
+          },
+          "900000": {
+            "n": 81,
+            "mouvement_moyen_pb": -50.88477118421413,
+            "ecart_moyen_pb": 8.211511991615009
+          },
+          "1800000": {
+            "n": 78,
+            "mouvement_moyen_pb": -64.85636777009215,
+            "ecart_moyen_pb": 8.552478032538282
+          },
+          "3600000": {
+            "n": 64,
+            "mouvement_moyen_pb": -45.090139260490986,
+            "ecart_moyen_pb": 8.272923978645323
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 123,
+            "mouvement_moyen_pb": 1.3533926951994475,
+            "ecart_moyen_pb": 1.3860762240282616
+          },
+          "900000": {
+            "n": 91,
+            "mouvement_moyen_pb": 93.55064710564925,
+            "ecart_moyen_pb": 1.1582828585146254
+          },
+          "1800000": {
+            "n": 56,
+            "mouvement_moyen_pb": 63.53497131049382,
+            "ecart_moyen_pb": 1.4859830838928034
+          },
+          "3600000": {
+            "n": 47,
+            "mouvement_moyen_pb": 20.351995009900904,
+            "ecart_moyen_pb": 1.320975632468467
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 134,
+            "mouvement_moyen_pb": 33.79692378057522,
+            "ecart_moyen_pb": 1.8970906592743917
+          },
+          "900000": {
+            "n": 96,
+            "mouvement_moyen_pb": 5.06679959656551,
+            "ecart_moyen_pb": 2.00830071253316
+          },
+          "1800000": {
+            "n": 85,
+            "mouvement_moyen_pb": 29.79683962315053,
+            "ecart_moyen_pb": 2.1515269583278034
+          },
+          "3600000": {
+            "n": 84,
+            "mouvement_moyen_pb": 91.68446164779651,
+            "ecart_moyen_pb": 2.176446065984049
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 24,
+            "mouvement_moyen_pb": 50.45268389649649,
+            "ecart_moyen_pb": 1.757967465990247
+          },
+          "900000": {
+            "n": 17,
+            "mouvement_moyen_pb": -32.18672206486178,
+            "ecart_moyen_pb": 1.0978765308179566
+          },
+          "1800000": {
+            "n": 12,
+            "mouvement_moyen_pb": -85.65677128104547,
+            "ecart_moyen_pb": 1.4472738058439703
+          },
+          "3600000": {
+            "n": 11,
+            "mouvement_moyen_pb": 15.834994797492191,
+            "ecart_moyen_pb": 1.2466903968028846
+          }
+        },
+        "CONTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 14,
+            "mouvement_moyen_pb": -7.100923635223956,
+            "ecart_moyen_pb": 0.9705061681682017
+          },
+          "900000": {
+            "n": 10,
+            "mouvement_moyen_pb": -9.873960908155988,
+            "ecart_moyen_pb": 0.6338934175957357
+          },
+          "1800000": {
+            "n": 8,
+            "mouvement_moyen_pb": -31.494585228306523,
+            "ecart_moyen_pb": 0.8036070205077399
+          },
+          "3600000": {
+            "n": 7,
+            "mouvement_moyen_pb": -32.18184382635618,
+            "ecart_moyen_pb": 0.3861835352632662
+          }
+        },
+        "NEUTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 37,
+            "mouvement_moyen_pb": -33.41743477903396,
+            "ecart_moyen_pb": 3.0504136914659252
+          },
+          "900000": {
+            "n": 34,
+            "mouvement_moyen_pb": -23.6970210132138,
+            "ecart_moyen_pb": 3.1679850146921744
+          },
+          "1800000": {
+            "n": 33,
+            "mouvement_moyen_pb": -81.61628524071509,
+            "ecart_moyen_pb": 6.209407497782395
+          },
+          "3600000": {
+            "n": 33,
+            "mouvement_moyen_pb": -33.23704256195299,
+            "ecart_moyen_pb": 3.7201611948771887
+          }
+        },
+        "NEUTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 2,
+            "mouvement_moyen_pb": 0.0,
+            "ecart_moyen_pb": 3.1550809548803262
+          },
+          "900000": {
+            "n": 2,
+            "mouvement_moyen_pb": 0.0,
+            "ecart_moyen_pb": 3.1548152593867087
+          },
+          "1800000": {
+            "n": 2,
+            "mouvement_moyen_pb": 0.0,
+            "ecart_moyen_pb": 6.643352196115815
+          },
+          "3600000": {
+            "n": 2,
+            "mouvement_moyen_pb": 0.0,
+            "ecart_moyen_pb": 3.7130606116819953
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "ordres": 635,
+      "comptes": {
+        "ENTREES_MESUREES": 601,
+        "SORTIE_NON_MESURABLE_3600000": 322,
+        "SORTIE_NON_MESURABLE_1800000": 190,
+        "SORTIE_NON_MESURABLE_300000": 37,
+        "CONNEXION_CHANGEE_AVANT_L_ENTREE": 19,
+        "SORTIE_NON_MESURABLE_900000": 90,
+        "REFERENCE_ABSENTE_OU_PERIMEE": 13,
+        "ENTREE_ABSENTE_OU_PERIMEE": 2,
+        "MARCHE_SANS_CARNET": 0
+      },
+      "horizons": {
+        "300000": {
+          "n": 564,
+          "mouvement_moyen_pb": 0.9715152326550668,
+          "ecart_moyen_pb": 1.6599256597061405
+        },
+        "900000": {
+          "n": 511,
+          "mouvement_moyen_pb": 0.9929983191331294,
+          "ecart_moyen_pb": 1.6586235923731247
+        },
+        "1800000": {
+          "n": 411,
+          "mouvement_moyen_pb": -0.11708306590856102,
+          "ecart_moyen_pb": 1.5129564444240011
+        },
+        "3600000": {
+          "n": 279,
+          "mouvement_moyen_pb": 0.5828838540749229,
+          "ecart_moyen_pb": 1.5229077600791503
+        }
+      },
+      "par_case": {
+        "CONTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 127,
+            "mouvement_moyen_pb": -0.8061805090205723,
+            "ecart_moyen_pb": 1.60058046966805
+          },
+          "900000": {
+            "n": 115,
+            "mouvement_moyen_pb": -1.7138603098295422,
+            "ecart_moyen_pb": 1.5690257485510963
+          },
+          "1800000": {
+            "n": 90,
+            "mouvement_moyen_pb": -0.9819573537502009,
+            "ecart_moyen_pb": 1.4098161622469476
+          },
+          "3600000": {
+            "n": 58,
+            "mouvement_moyen_pb": -7.311690730286672,
+            "ecart_moyen_pb": 1.4635413716086259
+          }
+        },
+        "DANS_LE_SENS/AUTRE/PETIT": {
+          "300000": {
+            "n": 91,
+            "mouvement_moyen_pb": -0.8195889532710985,
+            "ecart_moyen_pb": 1.913332164664008
+          },
+          "900000": {
+            "n": 84,
+            "mouvement_moyen_pb": -2.0467584478400633,
+            "ecart_moyen_pb": 1.9309098072420925
+          },
+          "1800000": {
+            "n": 68,
+            "mouvement_moyen_pb": 3.037250257176472,
+            "ecart_moyen_pb": 1.777646110497995
+          },
+          "3600000": {
+            "n": 41,
+            "mouvement_moyen_pb": 12.071738785183657,
+            "ecart_moyen_pb": 1.790025114432944
+          }
+        },
+        "NEUTRE/AUTRE/PETIT": {
+          "300000": {
+            "n": 92,
+            "mouvement_moyen_pb": -1.5684421231190628,
+            "ecart_moyen_pb": 1.9440247126758172
+          },
+          "900000": {
+            "n": 83,
+            "mouvement_moyen_pb": -0.9787214583163559,
+            "ecart_moyen_pb": 2.0285225845624155
+          },
+          "1800000": {
+            "n": 64,
+            "mouvement_moyen_pb": 5.951314509069869,
+            "ecart_moyen_pb": 1.9601653410352151
+          },
+          "3600000": {
+            "n": 45,
+            "mouvement_moyen_pb": 11.669462774825956,
+            "ecart_moyen_pb": 2.0124317636518145
+          }
+        },
+        "CONTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 47,
+            "mouvement_moyen_pb": 2.264461825838137,
+            "ecart_moyen_pb": 1.7370401791530357
+          },
+          "900000": {
+            "n": 43,
+            "mouvement_moyen_pb": 5.973536650021431,
+            "ecart_moyen_pb": 1.5964344830795423
+          },
+          "1800000": {
+            "n": 35,
+            "mouvement_moyen_pb": 3.13095619224254,
+            "ecart_moyen_pb": 1.4246982772570231
+          },
+          "3600000": {
+            "n": 24,
+            "mouvement_moyen_pb": -13.612042126236608,
+            "ecart_moyen_pb": 1.7478938539810438
+          }
+        },
+        "NEUTRE/AUTRE/GROS": {
+          "300000": {
+            "n": 50,
+            "mouvement_moyen_pb": 9.83517489454586,
+            "ecart_moyen_pb": 3.6983286210936965
+          },
+          "900000": {
+            "n": 43,
+            "mouvement_moyen_pb": 14.857150202211686,
+            "ecart_moyen_pb": 3.8524778409458453
+          },
+          "1800000": {
+            "n": 33,
+            "mouvement_moyen_pb": 5.584676162286628,
+            "ecart_moyen_pb": 3.486346230225424
+          },
+          "3600000": {
+            "n": 24,
+            "mouvement_moyen_pb": 4.779427432503703,
+            "ecart_moyen_pb": 3.223550307237399
+          }
+        },
+        "DANS_LE_SENS/AUTRE/GROS": {
+          "300000": {
+            "n": 40,
+            "mouvement_moyen_pb": 11.912606042245331,
+            "ecart_moyen_pb": 1.9314407710609065
+          },
+          "900000": {
+            "n": 38,
+            "mouvement_moyen_pb": 2.9999222506322263,
+            "ecart_moyen_pb": 1.8327534276373694
+          },
+          "1800000": {
+            "n": 30,
+            "mouvement_moyen_pb": -21.111821112869773,
+            "ecart_moyen_pb": 1.8991682153256777
+          },
+          "3600000": {
+            "n": 19,
+            "mouvement_moyen_pb": -5.084377095941294,
+            "ecart_moyen_pb": 1.9510280196301537
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/GROS": {
+          "300000": {
+            "n": 27,
+            "mouvement_moyen_pb": -1.2380680179063577,
+            "ecart_moyen_pb": 0.292232910128356
+          },
+          "900000": {
+            "n": 23,
+            "mouvement_moyen_pb": -3.722102422854712,
+            "ecart_moyen_pb": 0.3212745015449339
+          },
+          "1800000": {
+            "n": 19,
+            "mouvement_moyen_pb": -6.805479563290784,
+            "ecart_moyen_pb": 0.33959217044966555
+          },
+          "3600000": {
+            "n": 12,
+            "mouvement_moyen_pb": -11.77592878798175,
+            "ecart_moyen_pb": 0.26511495035160465
+          }
+        },
+        "CONTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 35,
+            "mouvement_moyen_pb": -3.5718023411525968,
+            "ecart_moyen_pb": 0.27192710903364986
+          },
+          "900000": {
+            "n": 32,
+            "mouvement_moyen_pb": -4.310873158852289,
+            "ecart_moyen_pb": 0.30608685272195774
+          },
+          "1800000": {
+            "n": 32,
+            "mouvement_moyen_pb": -6.539085342830169,
+            "ecart_moyen_pb": 0.2748464776031439
+          },
+          "3600000": {
+            "n": 26,
+            "mouvement_moyen_pb": -5.0125931013042555,
+            "ecart_moyen_pb": 0.2991943034699059
+          }
+        },
+        "CONTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 17,
+            "mouvement_moyen_pb": 1.1871915630721606,
+            "ecart_moyen_pb": 0.24838226822099121
+          },
+          "900000": {
+            "n": 17,
+            "mouvement_moyen_pb": 8.375897277239808,
+            "ecart_moyen_pb": 0.24320060114741385
+          },
+          "1800000": {
+            "n": 13,
+            "mouvement_moyen_pb": 9.84493466093249,
+            "ecart_moyen_pb": 0.2707917905655163
+          },
+          "3600000": {
+            "n": 9,
+            "mouvement_moyen_pb": 6.93202921729509,
+            "ecart_moyen_pb": 0.23421597808991546
+          }
+        },
+        "DANS_LE_SENS/MAJEUR/PETIT": {
+          "300000": {
+            "n": 20,
+            "mouvement_moyen_pb": -1.0990811681647443,
+            "ecart_moyen_pb": 0.3912942522621853
+          },
+          "900000": {
+            "n": 19,
+            "mouvement_moyen_pb": 2.530917683532495,
+            "ecart_moyen_pb": 0.36169153364495515
+          },
+          "1800000": {
+            "n": 12,
+            "mouvement_moyen_pb": -1.5699386629957426,
+            "ecart_moyen_pb": 0.27743550187339816
+          },
+          "3600000": {
+            "n": 11,
+            "mouvement_moyen_pb": -4.690443116679815,
+            "ecart_moyen_pb": 0.33109171671110366
+          }
+        },
+        "NEUTRE/MAJEUR/PETIT": {
+          "300000": {
+            "n": 5,
+            "mouvement_moyen_pb": -5.3518542813665455,
+            "ecart_moyen_pb": 0.3322607695126857
+          },
+          "900000": {
+            "n": 3,
+            "mouvement_moyen_pb": -21.293687691516098,
+            "ecart_moyen_pb": 0.19800374699224457
+          },
+          "1800000": {
+            "n": 3,
+            "mouvement_moyen_pb": -30.108643840195423,
+            "ecart_moyen_pb": 0.1978625120452523
+          },
+          "3600000": {
+            "n": 2,
+            "mouvement_moyen_pb": -31.598151699237686,
+            "ecart_moyen_pb": 0.20915965158638136
+          }
+        },
+        "NEUTRE/MAJEUR/GROS": {
+          "300000": {
+            "n": 13,
+            "mouvement_moyen_pb": -1.4226422824685518,
+            "ecart_moyen_pb": 0.3868059012537888
+          },
+          "900000": {
+            "n": 11,
+            "mouvement_moyen_pb": 4.083705216316832,
+            "ecart_moyen_pb": 0.34748933514455915
+          },
+          "1800000": {
+            "n": 12,
+            "mouvement_moyen_pb": 9.337551378356325,
+            "ecart_moyen_pb": 0.33598079974199496
+          },
+          "3600000": {
+            "n": 8,
+            "mouvement_moyen_pb": 24.90786760903704,
+            "ecart_moyen_pb": 0.31781386578047827
+          }
+        }
+      }
+    }
+  ]
+}

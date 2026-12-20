@@ -82,7 +82,13 @@ def _observed_book_epoch_rejection(
     *,
     require_proven_identity: bool = False,
 ) -> str | None:
-    connection_ids = [row.get("connection_id") for row in rows]
+    # Un raccord exploratoire conserve l'identité native sous ce champ. La
+    # chaîne calculée ne prouve aucune continuité entre deux sockets.
+    connection_ids = [row.get("connection_id_observee", row.get("connection_id")) for row in rows]
+    if require_proven_identity and any(
+        isinstance(value, str) and value.startswith("chaine:") for value in connection_ids
+    ):
+        return "L2_CONNECTION_IDENTITY_INCOMPLETE"
     if require_proven_identity and any(
         not isinstance(value, str) or not value for value in connection_ids
     ):
@@ -322,7 +328,14 @@ def execute_metaorder(
             return None, "STALE_OR_MISSING_EXIT_BOOK"
         book_binding_method = "CONTINUOUS_CAUSAL_BOOK"
     trio = (reference, entry, exit_book)
-    preuve_requise = require_causal_books and is_certifiable_mode(economic_mode)
+    if is_certifiable_mode(economic_mode) and any(
+        "connection_id_observee" in row or str(row.get("connection_id") or "").startswith("chaine:")
+        for row in trio
+    ):
+        return None, "L2_DERIVED_CONNECTION_NOT_CERTIFIABLE"
+    # Le mode de preuve impose les observations causales même si un appelant
+    # omet le drapeau utilisé pour les explorations.
+    preuve_requise = is_certifiable_mode(economic_mode)
     coin = metaorder.get("coin")
     if preuve_requise and (not isinstance(coin, str) or not coin):
         return None, "OBSERVED_BOOK_MARKET_IDENTITY_INCOMPLETE"
@@ -338,12 +351,12 @@ def execute_metaorder(
     causal_books = all(row.get("causal_observation") is True for row in trio)
     reception_prouvee = all(_strict_positive_timestamp(row.get("received_at_ms")) is not None
                             for row in trio)
-    if require_causal_books and not causal_books:
+    if (require_causal_books or preuve_requise) and not causal_books:
         return None, "NON_CAUSAL_FORWARD_BOOK"
     epoch_rejection = _observed_book_epoch_rejection(
         (reference, entry, exit_book),
         require_proven_identity=(
-            require_causal_books
+            (require_causal_books or preuve_requise)
             and book_binding_method == "CONTINUOUS_CAUSAL_BOOK"
         ),
     )
@@ -798,6 +811,12 @@ def execute_metaorder(
             else None
         ),
         "gross_pnl_usd": gross_pnl,
+        "entry_execution_style": "TAKER",
+        "exit_execution_style": "TAKER",
+        "execution_pricing_policy": (
+            "OBSERVED_OPPOSITE_BOOK_LEVELS_VWAP" if exact_l2_observed else "OBSERVED_OPPOSITE_TOP_ONLY"
+        ),
+        "execution_fee_rate_bps": rate_bps,
         "fees_usd": fees,
         "entry_fee_reserve_usd": entry_fee_reserve_float,
         "entry_fee_reserve_usd_exact_decimal": format(entry_fee_reserve, "f"),

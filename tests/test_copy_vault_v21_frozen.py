@@ -386,6 +386,18 @@ def test_funding_zero_requires_explicit_complete_utc_day_coverage() -> None:
     assert "CALENDAR_PNL_UNMEASURABLE" in result["reasons"]
 
 
+def test_forward_refuse_les_sources_externes_meme_marquees_live() -> None:
+    params = _freeze()["freeze"]["parameters"]
+    result = V21._evaluate_segment(
+        [{"signal_ts_ms": 1_000, "signal_source": "TELECHARGE_RECU_EXTERNE",
+          "signal_time_basis": "LOCAL_RECEIPT", "causal_forward_eligible": True}],
+        {}, segment="forward", start_ms=900, end_ms=None, params=params,
+    )
+    assert result["forward_source_rejections"] == 1
+    assert result["eligible"] is False
+    assert "FORWARD_NON_LOCAL_SOURCE_PRESENT" in result["reasons"]
+
+
 def test_complete_coverage_proves_zero_funding_when_no_positions_execute() -> None:
     params = _freeze()["freeze"]["parameters"]
     result = V21._evaluate_segment(
@@ -1234,7 +1246,7 @@ def test_settle_un_refus_de_capital_avance_aussi_l_horloge_et_ne_vide_pas_le_seg
             "vault": f"vault-{identifiant}", "coin": coin, "direction": 1,
             "signed_reference_depth_imbalance": 0.2, "reference_two_sided_capacity_usd": 1_000.0,
         }
-        for (identifiant, (signal_ms, _e, _s)), coin in zip(plan.items(), ("BTC", "ETH", "SOL"))
+        for (identifiant, (signal_ms, _e, _s)), coin in zip(plan.items(), ("BTC", "ETH", "SOL"), strict=False)
     ]
     trades, _placebos, audit = V21._settle(
         candidates, {"BTC": [], "ETH": [], "SOL": []}, segment="validation", params=params)

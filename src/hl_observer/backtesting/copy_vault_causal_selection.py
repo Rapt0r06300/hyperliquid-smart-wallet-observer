@@ -14,7 +14,11 @@ from hl_observer.backtesting.copy_vault_protocol import (
     canonical_metaorder_id,
     expected_open_direction,
 )
-from hl_observer.collection.forward_poll_fills import is_causal_live_source
+from hl_observer.collection.forward_poll_fills import (
+    is_causal_live_source,
+    is_causal_replay_source,
+    is_local_forward_source,
+)
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _MAX_CONFIRMED_L2_LAG_MS = 30_000
@@ -154,6 +158,7 @@ def _source_evidence_reference(row: Mapping[str, Any], *, event_id: str) -> dict
     )
     forward_allowed = bool(
         causal_live_observation(row)
+        and is_local_forward_source(source)
         and received_at_ms >= event_ts_ms
     )
     return {
@@ -262,6 +267,12 @@ def cluster_metaorders(
             causal_live_observation({**raw, "ts_ms": ts_ms})
             and observed_at_ms is not None
         )
+        causal_replay = bool(
+            is_causal_replay_source(raw.get("source"))
+            and _snapshot_flag(raw) is False
+            and received_at_ms is not None
+            and observed_at_ms is not None and observed_at_ms >= ts_ms
+        )
         canonical.append({
             **dict(raw),
             "event_id": event_id,
@@ -271,6 +282,7 @@ def cluster_metaorders(
             "local_receipt_at_ms": local_receipt_at_ms,
             "reported_observed_at_ms": reported_observed_at_ms,
             "causal_forward_eligible": causal_live,
+            "causal_replay_eligible": causal_replay,
             "direction": direction,
             "action": action,
             "coin": coin,
@@ -297,7 +309,7 @@ def cluster_metaorders(
             continue
         sequences = [row["source_sequence"] for row in tied]
         verified_sequence_order = (
-            all(row["source_sequence_verified"] and seq is not None for row, seq in zip(tied, sequences))
+            all(row["source_sequence_verified"] and seq is not None for row, seq in zip(tied, sequences, strict=True))
             and len(set(sequences)) == len(sequences)
         )
         receipt_times = [row.get("local_receipt_at_ms") for row in tied]
@@ -341,11 +353,13 @@ def cluster_metaorders(
                 "observed_at_ms": row["observed_at_ms"],
                 "signal_ts_ms": (
                     row["local_receipt_at_ms"]
-                    if row["causal_forward_eligible"]
+                    if row["causal_replay_eligible"]
                     else row["ts_ms"]
                 ),
                 "signal_time_basis": (
-                    "LOCAL_RECEIPT"
+                    "EXTERNAL_RECEIPT_WITH_MARGIN"
+                    if row["causal_replay_eligible"] and not is_local_forward_source(row.get("source"))
+                    else "LOCAL_RECEIPT"
                     if row["causal_forward_eligible"]
                     else "EXCHANGE_EVENT_TIME_REPLAY_ONLY"
                 ),
@@ -530,7 +544,7 @@ def select_observed_continuations(
             observed_at_ms = _strict_positive_int(row.get("observed_at_ms"))
             if (
                 row.get("causal_forward_eligible") is not True
-                or not is_causal_live_source(row.get("source"))
+                or not is_local_forward_source(row.get("source"))
                 or event_ts_ms is None
                 or observed_at_ms is None
                 or observed_at_ms < event_ts_ms
@@ -618,7 +632,8 @@ def select_causal_protocol_inputs(
     for row in all_metaorders:
         if (
             row.get("causal_forward_eligible") is not True
-            or not is_causal_live_source(row.get("signal_source"))
+            or not is_local_forward_source(row.get("signal_source"))
+            or row.get("signal_time_basis") != "LOCAL_RECEIPT"
         ):
             continue
         if _strict_positive_int(row.get("signal_ts_ms")) is None:

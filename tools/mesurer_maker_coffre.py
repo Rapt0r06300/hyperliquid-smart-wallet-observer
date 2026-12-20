@@ -30,7 +30,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
+from hl_observer.datasets.flux_compresse import lister_rubans_complets, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
@@ -50,7 +50,7 @@ def lots(dossier: Path) -> dict[str, list[Path]]:
     sortie: dict[str, list[Path]] = defaultdict(list)
     if not dossier.is_dir():
         return sortie
-    for fichier in lister_rubans(dossier):
+    for fichier in lister_rubans_complets(dossier):
         prefixe = fichier.name.split("__", 1)[0]
         sortie[prefixe].append(fichier)
     return sortie

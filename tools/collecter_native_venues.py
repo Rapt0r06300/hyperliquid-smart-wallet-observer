@@ -59,6 +59,16 @@ QUEUE_BATCH_MAX_BYTES = 32 * 1024 * 1024
 WRITE_BATCH_MAX_ITEMS = QUEUE_MAX
 WRITE_BATCH_MAX_BYTES = QUEUE_MAX_BYTES
 MANIFEST_FLUSH_RECORDS = 128
+# 19/12/2026 20:15 — index d'une partition réécrit au plus toutes les 30 s hors fermeture de morceau (même délai
+# que le BBO depuis le 12/12). Mesuré sur Bitget : 330 index de 808 Ko en médiane (273 Mo), réécrits toutes les
+# 128 lignes, ≥ 3,5 Mo/s d'index pour 4,25 Mo/s de données. Lots de données toujours forcés ; une fermeture de
+# morceau réécrit toujours l'index aussitôt (tests/test_tick_dataset_index_espace.py).
+INTERVALLE_MIN_INDEX_S = 30.0
+# 19/12/2026 21:20 — une partition n'est forcée sur le disque qu'à partir de 5 s d'écritures non forcées (et
+# toujours avant son index et sa fermeture). Mesuré sur le BBO : ~45 % du fil des lots à attendre les forçages
+# de ~250 partitions par lot, lots toutes les 1-2 s. Une coupure de courant perd au plus ~5 s ; un arrêt du
+# processus, rien (tests/test_tick_dataset_forcage_espace.py).
+FORCAGE_MIN_S = 5.0
 STREAM_NAME = "native_venues_market_ticks"
 VENUES = ("bybit", "okx", "gate", "bitget")
 DEFAULT_UNIVERSE_REFRESH_S = 900.0
@@ -381,9 +391,11 @@ async def _run(
     writer = PartitionedTickDatasetWriter(
         root / TICK_DATASET_DIR,
         rotate_bytes=max(8 * 1024 * 1024, int(rotate_bytes)),
-        # Each JSONL batch is still fsynced. The mutable partition manifest is
+        # Each JSONL batch is still fsynced (19/12/2026: within FORCAGE_MIN_S, and before any index or seal). The mutable partition manifest is
         # metadata, so update it every 128 records; rotation always seals it.
         flush_every=MANIFEST_FLUSH_RECORDS,
+        manifest_min_interval_s=INTERVALLE_MIN_INDEX_S,
+        forcage_min_s=FORCAGE_MIN_S,
     )
     write_batch_task: asyncio.Task[int] | None = None
     write_batch_started_ns: int | None = None

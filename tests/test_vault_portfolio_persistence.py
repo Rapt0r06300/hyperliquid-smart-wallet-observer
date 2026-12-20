@@ -471,6 +471,56 @@ def test_des_notes_egales_ne_sont_jamais_departagees_par_l_ordre_du_tableau():
     assert P.evaluer_notes(rendements, {0: notes}, config=config, cout_par_periode=couts)[0]["tete_nette"] is None
 
 
+def test_un_resultat_futur_absent_ne_remplace_pas_le_leader_selectionne():
+    config = P.PersistenceConfig(min_vaults_per_date=3, top_fraction=0.34)
+    rendements = np.array([[np.nan, 0.02], [0.50, 0.03], [0.10, -0.01]])
+    notes = {0: np.array([3.0, 2.0, 1.0]), 1: np.array([3.0, 2.0, 1.0])}
+    lignes = P.evaluer_notes(rendements, notes, config=config)
+    assert [ligne["t"] for ligne in lignes] == [1]
+    assert lignes.diagnostics == {"dates_notees": 2, "dates_resultats_incomplets": 1, "resultats_inconnus": 1,
+                                  "dates_tete_incomplete": 1, "resultats_tete_inconnus": 1}
+    resume = P.summarize(lignes, period_days=7, niveau=0.95, config=config)
+    assert resume["couverture_selection"]["dates_resultats_incomplets"] == 1
+
+
+def test_aucune_date_complete_reste_explicitement_non_mesurable():
+    config = P.PersistenceConfig(min_vaults_per_date=2)
+    lignes = P.evaluer_notes(np.array([[np.nan], [0.01]]), {0: np.array([2.0, 1.0])}, config=config)
+    resume = P.summarize(lignes, period_days=7, niveau=0.95, config=config)
+    assert resume["dates"] == 0 and resume["couverture_selection"]["resultats_inconnus"] == 1
+
+
+def test_bootstrap_ne_traverse_pas_les_trous_temporels():
+    dates = np.array([0, 1, 2, 3, 10, 11, 12, 13])
+    longueur, departs = P._blocs_contigus(dates, 4)
+    assert longueur == 4 and departs.tolist() == [0, 4]
+    assert P._blocs_contigus(np.array([0, 2, 4, 6]), 4)[0] == 1
+    with pytest.raises(ValueError):
+        P._blocs_contigus(dates, 0)
+
+
+def test_des_dates_isolees_ne_prouvent_pas_la_persistance():
+    lignes = [{"t": t, "ic": 0.9, "tete": 0.2, "univers": 0.1, "queue": 0.0,
+               "n": 10, "attrition": 0.0, "_rendements": np.array([0.1, 0.2]), "_taille": 1}
+              for t in range(0, 40, 2)]
+    config = P.PersistenceConfig(bootstrap_samples=50, permutation_samples=50)
+    resume = P.summarize(lignes, period_days=7, niveau=0.95, config=config)
+    assert resume["bootstrap_bloc_effectif"] == 1
+    assert P.verdict_persistance(resume, config)["status"] == "MORE_DATA"
+
+
+def test_bootstrap_par_blocs_reagit_a_la_dependance_temporelle():
+    valeurs = np.repeat(np.array([-1.0, 1.0] * 4), 10)
+    dates = np.arange(len(valeurs))
+    iid = P._intervalle(valeurs, dates=dates, niveau=0.95,
+                        config=P.PersistenceConfig(bootstrap_samples=1000, bootstrap_block_periods=1),
+                        rng=np.random.default_rng(7))
+    blocs = P._intervalle(valeurs, dates=dates, niveau=0.95,
+                          config=P.PersistenceConfig(bootstrap_samples=1000, bootstrap_block_periods=4),
+                          rng=np.random.default_rng(7))
+    assert blocs[1] - blocs[0] > iid[1] - iid[0]
+
+
 def test_renommer_les_vaults_ne_change_aucun_resultat():
     """Métamorphique : l'ordre des adresses n'est pas une information. Avec la note v1, renommer les
     vaults changeait le « meilleur quantile » des dates dégénérées."""

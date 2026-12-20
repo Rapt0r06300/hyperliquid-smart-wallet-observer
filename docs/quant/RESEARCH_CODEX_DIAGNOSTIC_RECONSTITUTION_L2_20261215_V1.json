@@ -1,0 +1,78 @@
+{
+  "statut": "DIAGNOSTIC_TRANCHE_EXPLORATOIRE",
+  "preuve_economique": false,
+  "rapport_sha256": "62506fcbb32a3283d47ff26de86432780ba2a4c3389cd73b53d93a2022d4bbf5",
+  "outil_sha256": "0cdab480f9e502f5e15458db2d1651a5155a17d24a0e63f0f81fd470bf117d44",
+  "classificateur_sha256": "c9e54473a7f406511fcae730fc8411d79d68a6a44c41eabfa87a06b2694fdcdb",
+  "recul_ms": 10000,
+  "retard_max_ms": 5000,
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "comptes": {
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 155,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 123,
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 271,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 22
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "comptes": {
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 459,
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 591,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 92,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 155
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "comptes": {
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 211,
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 355,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 86,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 136
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "comptes": {
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 360,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 171,
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 338,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 81
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "comptes": {
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 993,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 810,
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 398,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 121
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "comptes": {
+        "DEUX_REFERENCES_ABSENTES_OU_AMBIGUES": 276,
+        "REFERENCE_ANTERIEURE_ABSENTE_OU_AMBIGUE": 164,
+        "REFERENCE_SIGNAL_ABSENTE_OU_AMBIGUE": 184,
+        "DEUX_REFERENCES_TEMPORELLES_PRESENTES": 14
+      }
+    }
+  ],
+  "limite": "Présence temporelle dans les tranches préparées uniquement, sans preuve de validité ni de disponibilité du brut."
+}

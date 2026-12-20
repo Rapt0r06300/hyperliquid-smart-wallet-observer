@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
+from hl_observer.datasets.porte_ticks import racine_des_ticks, ramener_ticks
 from hl_observer.market_truth import MarketTruthPipeline, ReplayIntent
 from hl_observer.market_truth.truth_chain import TruthChain
 
@@ -98,6 +99,9 @@ def iter_tick_records(
     Une ligne illisible est ignoree SANS masquer le probleme : elle est comptee par
     l'appelant via la difference entre lignes lues et enregistrements rendus.
     """
+    racine = racine_des_ticks(ticks_dir)
+    if racine is not None:  # tache G (audit D P15) : liste complete disque + index en ligne, sinon refus
+        ramener_ticks(racine)
     if not ticks_dir.exists():
         return
     fichiers = _discover_tick_files(ticks_dir)

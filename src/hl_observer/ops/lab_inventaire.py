@@ -201,6 +201,40 @@ def _lisibilite(chemin: Path, fmt: str) -> tuple[bool, str]:
         return False, "ERREUR_%s" % type(exc).__name__
 
 
+def _ramener_les_ticks_atteints(racine: Path, dossiers: tuple[str, ...], profondeur_max: int) -> None:
+    """Audit E (tache M) : le parcours ci-dessous ne voit que le disque. Un fichier de ticks retire apres sa mise en
+    ligne disparaitrait du labo SANS alerte ; on le ramene d'abord par la porte des ticks (qui refuse si elle ne peut
+    pas). Seuls les fichiers que le parcours lirait (extension consommable, profondeur bornee) sont ramenes.
+    Sans index en ligne, ne fait rien."""
+    from hl_observer.datasets.porte_ticks import DOSSIER_DES_TICKS, ramener_ticks
+
+    ticks = DOSSIER_DES_TICKS.parts
+    bases = []
+    for rel in dossiers:
+        parties = Path(str(rel).replace("\\", "/")).parts
+        if tuple(parties[:len(ticks)]) == ticks or tuple(ticks[:len(parties)]) == parties:
+            bases.append(racine / rel)
+    if not bases:
+        return
+    dossier = min((b for b in bases), key=lambda b: len(b.parts))
+    dossier_rel = DOSSIER_DES_TICKS if len(dossier.relative_to(racine).parts) <= len(ticks) \
+        else dossier.relative_to(racine).as_posix()
+
+    def atteint(chemin: Path) -> bool:
+        if chemin.suffix.lower() not in CONSOMMABLES:
+            return False
+        for base in bases:
+            try:
+                prof = len(chemin.parent.relative_to(base).parts)
+            except ValueError:
+                continue
+            if prof <= profondeur_max:
+                return True
+        return False
+
+    ramener_ticks(racine, dossier=dossier_rel, filtre=atteint)
+
+
 def inventorier(racine: str | Path, *, dossiers: tuple[str, ...] = DOSSIERS_CIBLES,
                 max_fichiers: int = 50_000, profondeur_max: int = 8) -> dict[str, Any]:
     """Découvre les fichiers CONSOMMABLES dans les dossiers cibles (récursif borné). Pour chaque : format, taille,
@@ -210,6 +244,7 @@ def inventorier(racine: str | Path, *, dossiers: tuple[str, ...] = DOSSIERS_CIBL
     fichiers: list[dict[str, Any]] = []
     total_octets = 0
     n = 0
+    _ramener_les_ticks_atteints(racine, dossiers, profondeur_max)
     for rel in dossiers:
         base = racine / rel
         if not base.is_dir():

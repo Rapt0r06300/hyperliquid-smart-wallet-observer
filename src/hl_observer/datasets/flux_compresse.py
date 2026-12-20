@@ -193,6 +193,30 @@ def format_de(chemin: Any) -> str:
     return "clair"
 
 
+_REPERE_DU_COFFRE = ("runtime", "coffre_certifie", "local", "shards")
+_REPERE_DES_TICKS = ("runtime", "data", "market_ticks")
+
+
+def _ramener_du_coffre_en_ligne(filename: Any) -> bool:
+    """15/12/2026 : le coffre vit sur GitHub. Un fragment du coffre LOCAL absent du disque mais inscrit à l'index en
+    ligne revient, identique à son empreinte (``coffre_en_ligne.ramener``). Vrai s'il est maintenant sur le disque.
+    Même chose pour un tick (``market_ticks``), cherché dans l'index des ticks (but final de Florent : plus de données
+    brutes sur le PC). Ailleurs, ou inconnu de l'index : rien n'est cherché."""
+    if not isinstance(filename, (str, os.PathLike)):
+        return False
+    chemin = Path(os.fsdecode(filename)).absolute()
+    morceaux = chemin.parts
+    for repere, quel_index in ((_REPERE_DU_COFFRE, "INDEX"), (_REPERE_DES_TICKS, "INDEX_TICKS")):
+        for i in range(len(morceaux) - len(repere)):
+            if morceaux[i:i + len(repere)] == repere:
+                from hl_observer.datasets import coffre_en_ligne
+
+                coffre_en_ligne.ramener(Path(*morceaux[:i]), ["/".join(morceaux[i:])],
+                                        index=getattr(coffre_en_ligne, quel_index))
+                return chemin.is_file()
+    return False
+
+
 def ouvrir_lecture(filename: Any, mode: str = "rb", compresslevel: int = 9, encoding: str | None = None,
                    errors: str | None = None, newline: str | None = None) -> IO[Any]:
     """``gzip.open`` pour la LECTURE (mêmes paramètres, dans le même ordre ; chemin ou fichier déjà ouvert), qui lit
@@ -201,7 +225,12 @@ def ouvrir_lecture(filename: Any, mode: str = "rb", compresslevel: int = 9, enco
     del compresslevel
     if mode not in ("r", "rb", "rt"):
         raise ValueError(f"ouvrir_lecture ne fait que lire : mode {mode!r} refusé")
-    format_ = format_de(filename)
+    try:
+        format_ = format_de(filename)
+    except FileNotFoundError:
+        if not _ramener_du_coffre_en_ligne(filename):
+            raise
+        format_ = format_de(filename)
     deja_ouvert = not isinstance(filename, (str, bytes, os.PathLike))
     if format_ == "gzip":
         brut: IO[bytes] = gzip.open(filename, "rb")  # noqa: SIM115 - la porte RENVOIE le flux ouvert, comme gzip.open
@@ -246,6 +275,34 @@ def lister_rubans(dossier: str | Path, *, recursif: bool = False) -> list[Path]:
         return []
     trouves = dossier.rglob("*") if recursif else dossier.iterdir()
     return sorted(p for p in trouves if est_un_ruban_compresse(p.name) and p.is_file())
+
+
+class CoffreIncomplet(RuntimeError):
+    """Un fragment inscrit en ligne sous ce dossier n'a pas pu revenir identique : la liste serait incomplète."""
+
+
+def lister_rubans_complets(dossier: str | Path) -> list[Path]:
+    """``lister_rubans``, mais complet quand le coffre vit sur GitHub (15/12/2026, audit D de Grok Bot, P4-P11).
+
+    Un fragment du coffre (ou un tick) parti sur GitHub n'est plus sur le disque : le lister seul rendait moins de
+    données sans un mot. Ici, les rubans inscrits en ligne directement sous ce dossier et absents du disque reviennent
+    d'abord, identiques à leur empreinte ; s'il en manque encore un, ``CoffreIncomplet`` (échec fermé). Hors du coffre
+    et des ticks, ou rien d'inscrit : exactement ``lister_rubans``."""
+    chemin = Path(dossier).absolute()
+    morceaux = chemin.parts
+    for repere, quel_index in ((_REPERE_DU_COFFRE, "INDEX"), (_REPERE_DES_TICKS, "INDEX_TICKS")):
+        for i in range(len(morceaux) - len(repere) + 1):
+            if morceaux[i:i + len(repere)] == repere:
+                from hl_observer.datasets import coffre_en_ligne
+
+                racine, index = Path(*morceaux[:i]), getattr(coffre_en_ligne, quel_index)
+                inscrits = [rel for rel in coffre_en_ligne.inscrits_sous(racine, "/".join(morceaux[i:]), index=index)
+                            if est_un_ruban_compresse(rel.rsplit("/", 1)[-1])]
+                manquants = coffre_en_ligne.assurer_presents(racine, inscrits, index=index)
+                if manquants:
+                    raise CoffreIncomplet(f"{len(manquants)} fragment(s) en ligne non revenus : {manquants[:3]}")
+                return lister_rubans(chemin)
+    return lister_rubans(dossier)
 
 
 def _empreinte_du_contenu(chemin: str | Path) -> tuple[str, int, int]:

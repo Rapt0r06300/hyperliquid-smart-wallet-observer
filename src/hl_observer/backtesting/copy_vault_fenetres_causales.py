@@ -41,7 +41,8 @@ def _fenetre_apres_signal() -> int:
     return int(cv.COPY_DELAY_MS) + int(horizon) + int(cv.MAX_TARGET_LAG_MS)
 
 def ancres_utiles(
-    instants: Sequence[int], *, delai_ms: int, horizons_ms: Sequence[int], pas_ms: int
+    instants: Sequence[int], *, delai_ms: int, horizons_ms: Sequence[int], pas_ms: int,
+    retards_avant_signal_ms: Sequence[int] = (),
 ) -> list[int]:
     """Les instants OU un carnet sert vraiment au replay, pour une suite de signaux d'un coin.
 
@@ -64,7 +65,13 @@ def ancres_utiles(
     `pas_ms` quantifie les ancres : deux instants separes de moins d'un pas n'ont pas besoin de
     deux carnets, puisque le meme carnet repond pour les deux. C'est ce qui empeche le budget de
     croitre avec le nombre de signaux voisins.
+
+    Les retards avant signal sont réservés aux études qui les demandent explicitement.
+    Leurs ancres sont exactes pour conserver le dernier carnet reçu avant chaque cible.
     """
+    if any(type(retard) is not int or retard <= 0 for retard in retards_avant_signal_ms):
+        raise ValueError("retard avant signal invalide")
+    retards = set(retards_avant_signal_ms)
     exactes: set[int] = set()
     crans: set[int] = set()
     pas = max(1, int(pas_ms))
@@ -84,6 +91,7 @@ def ancres_utiles(
         # garde tels quels.
         exactes.add(t)
         exactes.add(t + int(delai_ms))
+        exactes.update(t - retard for retard in retards if t > retard)
         # Les sorties, elles, se quantifient sans dommage : leur cible depend de l'horizon cherche
         # ET de l'instant d'entree reel. Conserver les ancres aux deux bornes de retard admissibles
         # permet au budget en aval de ne pas confondre la sortie nominale et la sortie retardee.

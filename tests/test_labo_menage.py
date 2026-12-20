@@ -246,18 +246,137 @@ def test_le_cache_des_telechargements_a_la_demande_part_quand_son_jour_sort_de_l
     marque = _ecrire(base / "trades" / vieux_jour / "03" / "kPEPE.introuvable", b"absent", age_jours=0.1)
     garde = _ecrire(base / "orderbook" / jour_garde / "12" / "ETH.parquet", b"y" * 100, age_jours=40)
     inconnu = _ecrire(base / "autre" / "sans_jour.bin", b"z" * 10, age_jours=40)
+    en_cours = _ecrire(base / "orderbook" / vieux_jour / "12" / "BTC.123-456.tmp", b"en cours", age_jours=0.1)
+    # Mesure AI (16/12/2026) : un cache ne part que s'il est en ligne (dépôt privé, même empreinte) ou admis au coffre.
+    import hashlib
+    index = tmp_path / "runtime" / "donnees_en_ligne" / "EN_LIGNE_TIERS.ndjson"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    index.write_text(json.dumps({"tag": "tiers-t", "piece": "p", "sha256_piece": "0" * 64, "taille_piece": 1,
+                                 "fichiers": [{"chemin": vieux.relative_to(tmp_path).as_posix(),
+                                               "sha256": hashlib.sha256(b"x" * 100).hexdigest(), "octets": 100}]})
+                     + "\n", encoding="utf-8")
     plan = _passer(tmp_path, faire=False)
     assert vieux.exists() and {p["action"] for p in plan["plan"]} == {"RETIRER_TELECHARGEMENT_A_LA_DEMANDE"}
     bilan = _passer(tmp_path, faire=True)
     assert not vieux.exists() and not marque.exists()
     assert garde.exists(), "un jour encore dans la fenêtre reste, même écrit il y a longtemps"
     assert inconnu.exists(), "sans jour lisible dans son chemin, rien n'est retiré"
+    assert en_cours.exists(), "le ménage ne touche jamais une écriture en cours"
     assert bilan["telechargements_retires"] == 2 and bilan["octets_telechargements"] == 106
     registre = [json.loads(x) for x in (tmp_path / LM.REGISTRE).read_text(encoding="utf-8").splitlines()]
     assert {r["action"] for r in registre} == {"RETIRE_TELECHARGEMENT_A_LA_DEMANDE"} and len(registre) == 2
     assert "à la demande" in LM.phrase(bilan)
 
 
+def _recu_telechargement_labo(root: Path, cle: str, contenu: bytes) -> str:
+    import hashlib
+
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import MANIFESTE
+
+    dossier = root / "runtime" / "labo_deux_phases_test" / "phase1" / "t001_test"
+    dossier.mkdir(parents=True)
+    sha = hashlib.sha256(contenu).hexdigest()
+    sidecar = dossier / "PROVENANCE_TELECHARGEMENTS.json"
+    sidecar.write_text(json.dumps({"empreintes": {cle: sha}}), encoding="utf-8")
+    (dossier / MANIFESTE).write_text(json.dumps({
+        "source_du_corpus": "TELECHARGEMENTS",
+        "sha256_provenance_telechargements": hashlib.sha256(sidecar.read_bytes()).hexdigest(),
+    }), encoding="utf-8")
+    return sha
+
+
+def test_cache_labo_non_admis_est_garde_jusqua_au_certificateur(tmp_path: Path) -> None:
+    import datetime as dt
+
+    jour = (dt.datetime.fromtimestamp(MAINTENANT, dt.timezone.utc)
+            - dt.timedelta(days=LM.GARDE_A_LA_DEMANDE_JOURS + 1)).strftime("%Y-%m-%d")
+    cle = f"cryptohftdata/orderbook/{jour}/12/BTC"
+    cache = _ecrire(tmp_path / LM.CACHE_A_LA_DEMANDE / "cryptohftdata" / "orderbook" / jour / "12" / "BTC.parquet",
+                    b"lab download used", age_jours=0.1)
+    _recu_telechargement_labo(tmp_path, cle, cache.read_bytes())
+
+    bilan = _passer(tmp_path, faire=True)
+
+    assert cache.exists()
+    assert bilan["telechargements_proteges"] == 1 and bilan["telechargements_retires"] == 0
+    assert any(p["action"] == "GARDER_JUSQU_AU_CERTIFICATEUR" for p in bilan["plan"])
+    assert "Certificateur" in LM.phrase(bilan)
+
+
+def test_cache_labo_admis_en_externe_peut_etre_retire_hors_fenetre(tmp_path: Path) -> None:
+    import datetime as dt
+
+    import coffre_externe_telechargements as ADM
+    import telecharger_donnees as TD
+
+    jour = (dt.datetime.fromtimestamp(MAINTENANT, dt.timezone.utc)
+            - dt.timedelta(days=LM.GARDE_A_LA_DEMANDE_JOURS + 1)).strftime("%Y-%m-%d")
+    cle = f"cryptohftdata/orderbook/{jour}/12/BTC"
+    contenu = b"lab download already admitted externally"
+    cache = _ecrire(tmp_path / LM.CACHE_A_LA_DEMANDE / "cryptohftdata" / "orderbook" / jour / "12" / "BTC.parquet",
+                    contenu, age_jours=0.1)
+    sha = _recu_telechargement_labo(tmp_path, cle, contenu)
+    rel = f"orderbook/{jour}/12/BTC__{sha[:16]}.parquet"
+    transit = {"source": ADM.SOURCE_LABO, "fichiers": {rel: {"statut": TD.VALIDE, "sha256": sha}}}
+    transit_path = TD.chemin_manifeste(tmp_path, ADM.SOURCE_LABO)
+    transit_path.parent.mkdir(parents=True, exist_ok=True)
+    transit_path.write_text(json.dumps(transit), encoding="utf-8")
+    cible = tmp_path / ADM.COFFRE_EXTERNE / ADM.SOURCE_LABO / rel
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    cible.write_bytes(contenu)
+    st = cible.stat()
+    admission = {"fichiers": {rel: {"sha256": sha, "octets": st.st_size, "mtime_ns": st.st_mtime_ns}}}
+    admission_path = tmp_path / ADM.COFFRE_EXTERNE / ADM.SOURCE_LABO / "ADMISSION.json"
+    admission_path.write_text(json.dumps(admission), encoding="utf-8")
+
+    bilan = _passer(tmp_path, faire=True)
+
+    assert not cache.exists()
+    assert bilan["telechargements_retires"] == 1 and bilan["telechargements_proteges"] == 0
+    assert TD.sha256_fichier(cible) == sha
+
+
 def test_la_garde_du_cache_couvre_la_fenetre_du_moteur() -> None:
     import labo_autonome as pilote
     assert LM.GARDE_A_LA_DEMANDE_JOURS >= pilote.FENETRE_DU_MOTEUR_JOURS + 2
+
+
+def _ramene(root: Path, rel: str, contenu: bytes, *, il_y_a_s: float, maintenant: float) -> None:
+    """15/12/2026 : un fragment du coffre revenu de GitHub (inscrit en ligne et noté dans RAMENES)."""
+    import datetime as dt
+    import hashlib
+
+    from hl_observer.datasets import coffre_en_ligne as CEL
+
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(contenu)
+    sha = hashlib.sha256(contenu).hexdigest()
+    with open(root / CEL.INDEX, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"tag": "coffre-local-x", "piece": "p.tar", "sha256_piece": "0" * 64, "taille_piece": 1,
+                            "fichiers": [{"chemin": rel, "octets": len(contenu), "sha256": sha}]}) + "\n")
+    with open(root / CEL.RAMENES, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"chemin": rel, "tag": "coffre-local-x", "piece": "p.tar", "sha256": sha,
+                            "ramene_le": dt.datetime.fromtimestamp(maintenant - il_y_a_s).astimezone().isoformat()}) + "\n")
+
+
+def test_ce_qui_est_revenu_de_github_repart_quand_le_labo_n_en_a_plus_besoin(tmp_path: Path) -> None:
+    from hl_observer.datasets import coffre_en_ligne as CEL
+
+    (tmp_path / CEL.INDEX).parent.mkdir(parents=True)
+    t = 1_797_000_000.0
+    vieux = "runtime/coffre_certifie/local/shards/bbo/vieux.jsonl.zst"
+    frais = "runtime/coffre_certifie/local/shards/bbo/frais.jsonl.zst"
+    change = "runtime/coffre_certifie/local/shards/bbo/change.jsonl.zst"
+    garde = "runtime/coffre_certifie/local/shards/fills_forward/garde.jsonl.zst"
+    _ramene(tmp_path, vieux, b"V", il_y_a_s=2 * 86400, maintenant=t)
+    _ramene(tmp_path, frais, b"F", il_y_a_s=3600, maintenant=t)
+    _ramene(tmp_path, change, b"C", il_y_a_s=2 * 86400, maintenant=t)
+    _ramene(tmp_path, garde, b"G", il_y_a_s=2 * 86400, maintenant=t)
+    (tmp_path / change).write_bytes(b"modifie")
+    plan = LM.passer(tmp_path, faire=False, maintenant=t)
+    assert [p["fichier"] for p in plan["plan"] if p["action"] == "RENDRE_A_GITHUB"] == [str(tmp_path / vieux)]
+    bilan = LM.passer(tmp_path, faire=True, maintenant=t)
+    assert bilan["rendus_a_github"] == 1 and not (tmp_path / vieux).exists()
+    assert (tmp_path / frais).exists() and (tmp_path / change).exists() and (tmp_path / garde).exists()
+    registre = (tmp_path / LM.REGISTRE).read_text(encoding="utf-8")
+    assert "RENDU_A_GITHUB" in registre and "vieux.jsonl.zst" in registre

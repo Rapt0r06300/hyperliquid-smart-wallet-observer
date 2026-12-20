@@ -19,6 +19,15 @@ CE QU'IL NE FAIT PAS. Il ne promet aucun gain : il cherche, mesure et dit. Il ne
 les jours d'apprentissage n'est « pas encore une preuve », et un candidat ne passe que par son critere ecrit d'avance.
 Il n'envoie aucun ordre, ne lit aucune cle, n'arrete ni les collecteurs ni le certificateur, ne pousse rien.
 
+16/12/2026, Florent : « Finalement le labo doit certifier aussi le labo doit tout faire sauf être le moteur » ; « Il doit
+être entièrement autonome ». Il LANCE donc lui-même le passage complet du Certificateur (au plus toutes les 6 heures,
+discret, jamais deux : ``coffre_a_jour_automatique.certifier_si_du``), comme ses autres services de fond. Retiré le 16/12
+à 07:34 (ancienne règle du 2/12, « je lance le certificateur moi-même ») ; remis à 13:4x, Florent : « comme tu veux ».
+16/12/2026, Florent : « TELECHARGER_TOUT_CRYPTOHFTDATA doit être aussi dans le labo en cas de besoin ! ». Il lance
+donc aussi, EN CAS DE BESOIN, le même travail que ce .cmd (``cryptohftdata_au_besoin.lancer_si_besoin`` : ce qui
+manque seulement, jamais les ~690 Go d'office ; la clé du compte gratuit est lue par le téléchargeur seul).
+Le labo n'envoie aucun ordre et ne touche à aucune clé privée.
+
     python tools/labo_autonome.py            (tourne jusqu'a la fermeture de la fenetre)
     python tools/labo_autonome.py --etat     (dit ou il en est, sans rien lancer)
     Arret propre entre deux etapes : creer runtime/labo_autonome/ARRET.txt
@@ -104,7 +113,13 @@ DELAI_APRES_ABANDON_S = 6 * 3_600.0
 #: 11/12/2026 (revue du chemin du labo) : codes de la phase 1 sous ``--contrat-lanceur`` (``labo_deux_phases.LAB_RETRY_RAM``
 #: et ``LAB_NON_MESURABLE``). Sans ce drapeau elle rend 3 pour TOUT arret : une source du coffre refusee
 #: (SOURCE_COFFRE_INCOMPLETE) passait pour une pause memoire et la preparation repartait sans fin, sans echec compte.
-PHASE_1_REPRISE_MEMOIRE, PHASE_1_NON_MESURABLE = 33, 34
+PHASE_1_REPRISE_MEMOIRE, PHASE_1_NON_MESURABLE, PHASE_1_ATTENTE_SOURCE = 33, 34, 35
+DELAI_ATTENTE_SOURCE_S = 15 * 60.0
+#: 16/12/2026, Florent : « Le laboratoire il est planté ». Le garde avait suspendu la préparation à 06:38 et attendait
+#: 23 Go libres pour la reprendre, ce qui n'arrive jamais (Windows garde, compressée, la mémoire du suspendu) : six
+#: heures figé. Une préparation se reprend tranche par tranche : passé ce délai de pause, le pilote l'arrête et la
+#: relance légère au tour suivant, dans le même dossier, sans compter d'échec. Une pause normale dure une minute (04:48).
+PAUSE_SANS_ISSUE_S = 30 * 60.0
 ERREURS_MAX = 5
 #: Un corpus pese environ 1 Go pour dix jours et rien n'est jamais efface : en dessous, le pilote n'en ecrit pas.
 DISQUE_MIN_GO = 20.0
@@ -112,6 +127,9 @@ PLAN_VALABLE_S = 1_800.0
 #: 15/12/2026 : pendant un calcul lourd (une préparation de corpus dure des jours), le pilote redemande ses services de
 #: fond au plus une fois par cette période ; c'est chaque outil qui sait s'il est dû (téléchargement 6 h, suivi 20 h).
 SERVICES_PENDANT_UN_CALCUL_S = 600.0
+#: 15/12/2026 : « on ne voit pas ce qui se passe en temps réel » : l'avancement du calcul (EN_DIRECT.json), au plus
+#: une ligne par période, et seulement s'il a changé
+EN_DIRECT_TOUTES_LES_S = 30.0
 #: 15/12/2026 : posé dans un dossier de préparation fait sous d'autres règles du pont (marges de réception) : il n'est
 #: plus repris ni complété ; il reste sur le disque, tel quel.
 PERIME_REGLES_DU_PONT = "PERIME_REGLES_DU_PONT.txt"
@@ -224,6 +242,22 @@ def juger_l_exploration(expl: Mapping[str, Any]) -> tuple[bool, str | None]:
     return False, f"{base} ; hypothèse des durées longues : {verdict}"
 
 
+def memoire_requise_pour_explorer(expl: Mapping[str, Any], *, pause_go: float, espace: Path) -> float:
+    """La mémoire libre (Go) qu'il faut pour lancer un lot du moteur. 15/12/2026 : le moteur ne lance un lot que si sa
+    sélection figée (``TAILLE_SELON_LA_MEMOIRE.json`` de l'espace) tient dans ``PART_DE_LA_MEMOIRE_LIBRE`` de la mémoire
+    libre ; le pilote ne demandait que son seuil de pause + le poids du dernier lot. Le 13/12, il a lancé trois lots que
+    le moteur a refusés (pause mémoire), comptés comme trois échecs : la recherche sur le corpus s'est fermée."""
+    requise = float(pause_go) + float(expl.get("poids_go") or expl.get("poids_estime_go") or 2.0)
+    try:
+        choix = json.loads((Path(espace) / "TAILLE_SELON_LA_MEMOIRE.json").read_text(encoding="utf-8"))
+        estimee = float(choix["memoire_estimee_go"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return round(requise, 2)
+    from hl_observer.backtesting.copy_vault_labo_budget import PART_DE_LA_MEMOIRE_LIBRE
+
+    return round(max(requise, estimee / PART_DE_LA_MEMOIRE_LIBRE), 2)
+
+
 def apprendre_du_lot(expl: Mapping[str, Any], *, code: int, stats: Mapping[str, Any] | None,
                      jugement: Mapping[str, Any] | None, duree_s: float, pic_go: float,
                      cerveau: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -261,14 +295,19 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
         return attendre("une poussée GitHub est en cours : je lui laisse la machine et je reprends après")
     if contexte.get("autre_moteur"):
         return attendre("un autre calcul du labo tourne déjà dans une autre fenêtre : je ne le double pas")
-    if etat.get("jugements_en_avant_le") != contexte.get("aujourd_hui"):
-        return {"action": "JUGER_EN_AVANT", "pourquoi": "les juges des tests en avant passent une fois par jour"}
     libre, requise = contexte.get("memoire_libre_go"), contexte.get("memoire_requise_go")
     if libre is not None and requise is not None and libre < requise:
         memoire = attendre(f"la mémoire libre est de {_fr(libre)} Go, il en faut {_fr(requise)} Go pour lancer ce calcul sans "
                            "gêner les collecteurs : j'attends qu'elle revienne")
     else:
         memoire = None
+    if etat.get("jugements_en_avant_le") != contexte.get("aujourd_hui"):
+        # 19/12/2026 : les juges du jour ont pris 74 min le 18/12 avant tout calcul. Un corpus partiel est fait pour
+        # démarrer vite : son PREMIER lot passe avant eux, et ils passent juste après, le même jour.
+        if memoire is None and partiel_a_explorer(etat) and not int((etat.get("exploration") or {}).get("lots") or 0):
+            return {"action": "EXPLORER", "pourquoi": "premier lot sur les jours déjà préparés (corpus partiel) : "
+                                                      "les juges du jour passent juste après"}
+        return {"action": "JUGER_EN_AVANT", "pourquoi": "les juges des tests en avant passent une fois par jour"}
     exploration, preparation = etat.get("exploration"), etat.get("preparation")
     disque = contexte.get("disque_libre_go")
     plein = None
@@ -276,6 +315,13 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
         plein = attendre(f"le disque n'a plus que {_fr(disque)} Go libres : je ne prépare pas de corpus neuf "
                          f"(il en faut {DISQUE_MIN_GO:.0f})")
     if preparation:
+        if partiel_a_explorer(etat):
+            return memoire or {"action": "EXPLORER", "pourquoi": "les jours déjà préparés forment un corpus partiel : "
+                                                                  "je l'explore avant de reprendre la préparation du reste"}
+        reprise_source, maintenant = preparation.get("reessayer_apres"), contexte.get("maintenant")
+        if type(reprise_source) in (int, float) and type(maintenant) in (int, float) and maintenant < reprise_source:
+            return attendre("des fichiers de marché ne sont pas encore disponibles : reprise du même corpus à "
+                            + time.strftime("%H:%M", time.localtime(reprise_source)))
         return plein or memoire or {"action": "PREPARER_CORPUS", "dossier": preparation.get("dossier"),
                                     "pourquoi": "je reprends la préparation du corpus neuf là où elle s'est arrêtée",
                                     **({"source": contexte["source_du_corpus"]} if "source_du_corpus" in contexte else {})}
@@ -340,9 +386,20 @@ def prochaine_action(etat: Mapping[str, Any], contexte: Mapping[str, Any]) -> di
                             "j'attends des jours neufs dans le coffre")
 
 
-def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | None:
+def naissance_du_processus(pid: int) -> float | None:
+    """L'instant de création d'un processus (Windows réutilise les numéros) ; None s'il n'existe plus."""
+    try:
+        return psutil.Process(int(pid)).create_time()
+    except (psutil.Error, ValueError, TypeError):
+        return None
+
+
+def pause_en_cours(lignes: Iterable[str], pids: set[int], *, depuis: float | None = None) -> dict[str, Any] | None:
     """La pause memoire que le garde a posee sur l'un de ``pids`` et qu'il n'a pas encore levee ; ``None`` sinon.
-    ``lignes`` : la fin de son journal. Une ligne illisible (en cours d'ecriture) est ignoree."""
+    ``lignes`` : la fin de son journal. Une ligne illisible (en cours d'ecriture) est ignoree.
+
+    16/12/2026 : ``depuis`` = naissance du calcul. Une pause posée AVANT ne peut pas être la sienne : Windows réutilise
+    les numéros (une pause du 15/12 21:38 sur le n° 8004, jamais levée, a été dite le 16/12 04:13 pour un calcul neuf)."""
     pause: dict[str, Any] | None = None
     for ligne in lignes:
         try:
@@ -353,6 +410,11 @@ def pause_en_cours(lignes: Iterable[str], pids: set[int]) -> dict[str, Any] | No
             continue
         if j.get("raison") == "PAUSE_MEMOIRE_BASSE":
             concerne = bool(pids & {int(p) for p in j.get("en_pause") or [] if isinstance(p, int)})
+            if depuis is not None:
+                try:
+                    concerne = concerne and float(j.get("a")) >= depuis - 1.0
+                except (TypeError, ValueError):
+                    concerne = False
             pause = {"depuis": j.get("a"), "libre_go": j.get("libre_go"), "reprise_a_go": j.get("reprise_a_go")} if concerne else None
         elif j.get("raison") == "REPRISE_MEMOIRE_REVENUE":
             pause = None
@@ -367,6 +429,48 @@ def nouvelle_exploration(corpus: Path, espace: Path, *, plan: Mapping[str, Any] 
             "lots": 0, "essais": 0, "comptes": 0, "positifs": 0, "prometteurs": 0, "meilleur": None, "jours_actifs_max": None,
             "verdict_R": None, "essais_R": None, "ouverte": True, "raison": None, "echecs_de_suite": 0,
             "duree_lot_s": None, "poids_go": None}
+
+
+def partiel_a_explorer(etat: Mapping[str, Any]) -> bool:
+    """19/12/2026 (Florent : « on ne peut pas se permettre d'attendre plusieurs journées avant que le labo démarre ») :
+    vrai si l'exploration ouverte est un corpus PARTIEL de la préparation en cours (``labo_corpus_partiel``). Il passe
+    alors avant elle ; la préparation reprend là où elle s'est arrêtée quand il est fermé."""
+    preparation, exploration = etat.get("preparation"), etat.get("exploration")
+    return bool(isinstance(preparation, Mapping) and isinstance(exploration, Mapping) and exploration.get("ouverte")
+                and exploration.get("corpus_partiel_de")
+                and exploration.get("corpus_partiel_de") == preparation.get("dossier"))
+
+
+def ouvrir_le_corpus_partiel(etat: Mapping[str, Any], dossier: Path, *, plan: Mapping[str, Any], source: str,
+                             revision: str) -> dict[str, Any]:
+    """L'état du pilote avec le corpus partiel ``dossier`` pour exploration. L'exploration précédente va à l'historique ;
+    la préparation reste telle quelle et reprendra là où elle s'est arrêtée."""
+    preparation = etat.get("preparation")
+    if not isinstance(preparation, Mapping) or not preparation.get("dossier"):
+        raise ValueError("aucune préparation en cours : pas de corpus partiel")
+    de = str((plan.get("corpus_partiel") or {}).get("de") or "")
+    if not de or Path(de) != Path(str(preparation["dossier"])):
+        raise ValueError("ce corpus partiel ne vient pas de la préparation en cours")
+    neuf = dict(etat)
+    ancienne = etat.get("exploration")
+    if ancienne:
+        neuf["historique"] = [*list(etat.get("historique") or []), {
+            cle: ancienne.get(cle) for cle in ("du", "au", "corpus", "espace", "lots", "essais", "positifs", "meilleur", "raison")}]
+    expl = nouvelle_exploration(Path(dossier) / "phase1", Path(dossier), plan=plan,
+                                depuis_utc=str(preparation.get("depuis_utc") or ""), source=source)
+    expl.update(corpus_partiel_de=str(preparation["dossier"]), corpus_revision=revision)
+    if preparation.get("regles_du_pont") is not None:
+        expl["regles_du_pont"] = preparation["regles_du_pont"]
+    neuf["exploration"] = expl
+    return neuf
+
+
+def memoire_requise(etat: Mapping[str, Any], *, pause_go: float, pour_explorer: Callable[[], float]) -> float:
+    """La mémoire libre qu'il faut au prochain calcul : celle d'une préparation, ou celle d'un lot du moteur quand il y a
+    une exploration à mener (19/12/2026 : y compris un corpus partiel pendant une préparation)."""
+    if (etat.get("preparation") and not partiel_a_explorer(etat)) or not etat.get("exploration"):
+        return max(pause_go + 1.0, 3.0)          # la preparation s'arrete d'elle-meme sous 2,5 Go libres
+    return pour_explorer()
 
 
 # ====================================================================================== ce que la machine fait
@@ -387,52 +491,72 @@ def lire_le_jugement(espace: Path) -> dict[str, Any] | None:
         return None
 
 
+def _corpus_lisible(dossier: Path) -> tuple[float, Path, dict[str, Any], str, dict[str, tuple[int, int]]] | None:
+    """Un dossier ``labo_deux_phases_*`` dont chaque tranche appartient au plan, AUCUNE manquante ni étrangère (noms
+    seulement, sans relire les rubans) : (fin du plan, corpus, plan, depuis, tranches attendues), sinon None."""
+    from labo_deux_phases import _nom_de_tranche, _tranches_du_plan
+
+    plan, corpus = _lire_json(dossier / "plan_tranches.json"), dossier / "phase1"
+    if not isinstance(plan, dict) or not corpus.is_dir():
+        return None
+    try:
+        bornes = _tranches_du_plan(dossier / "plan_tranches.json")
+        brut = plan.get("tranches") or plan.get("plan") or []
+        if not isinstance(brut, list) or not bornes or len(bornes) != len(brut):
+            return None
+        attendu = {_nom_de_tranche(i, debut, fin): (debut, fin)
+                   for i, (debut, fin) in enumerate(bornes, start=1) if 0 <= debut < fin}
+        if len(attendu) != len(bornes):
+            return None
+        presents = {p.name for p in corpus.iterdir() if p.is_dir()}
+        if presents != set(attendu):
+            return None
+        demande = _lire_json(dossier / "DEMANDE.json") or {}
+        fin = float((plan.get("couverture") or {}).get("dernier_ms") or 0)
+        if not math.isfinite(fin):
+            return None
+        return fin, corpus, plan, str(demande.get("depuis_utc") or ""), attendu
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _rubans_verifies(corpus: Path, attendu: Mapping[str, tuple[int, int]]) -> bool:
+    """Chaque tranche relue contre son manifeste et ses empreintes (le contrôle physique de la phase 2)."""
+    from labo_deux_phases import TranchePreparéeInvalide, verifier_tranche_preparee
+
+    try:
+        for nom, fenetre in attendu.items():
+            verifier_tranche_preparee(corpus / nom, attendue=fenetre, identite=nom)
+    except (OSError, ValueError, TranchePreparéeInvalide):
+        return False
+    return True
+
+
+def corpus_verifie(dossier: Path) -> tuple[Path, dict[str, Any], str] | None:
+    """19/12/2026 : ce seul dossier, s'il est un corpus complet qui passe le contrôle physique ; sinon None."""
+    lu = _corpus_lisible(Path(dossier))
+    if lu is None or not _rubans_verifies(lu[1], lu[4]):
+        return None
+    return lu[1], lu[2], lu[3]
+
+
 def trouver_le_corpus(racine: Path) -> tuple[Path, dict[str, Any], str] | None:
     """Le corpus le plus recent dont chaque tranche appartient au plan et passe la vérification physique."""
-    from labo_deux_phases import (
-        TranchePreparéeInvalide,
-        _nom_de_tranche,
-        _tranches_du_plan,
-        verifier_tranche_preparee,
-    )
-
-    trouves = []
-    for dossier in (Path(racine) / "runtime").glob("labo_deux_phases_*"):
-        plan, corpus = _lire_json(dossier / "plan_tranches.json"), dossier / "phase1"
-        if not isinstance(plan, dict) or not corpus.is_dir():
-            continue
-        try:
-            bornes = _tranches_du_plan(dossier / "plan_tranches.json")
-            brut = plan.get("tranches") or plan.get("plan") or []
-            if not isinstance(brut, list) or not bornes or len(bornes) != len(brut):
-                continue
-            attendu = {_nom_de_tranche(i, debut, fin): (debut, fin)
-                       for i, (debut, fin) in enumerate(bornes, start=1) if 0 <= debut < fin}
-            if len(attendu) != len(bornes):
-                continue
-            presents = {p.name for p in corpus.iterdir() if p.is_dir()}
-            if presents != set(attendu):
-                continue
-            demande = _lire_json(dossier / "DEMANDE.json") or {}
-            fin = float((plan.get("couverture") or {}).get("dernier_ms") or 0)
-            if not math.isfinite(fin):
-                continue
-            trouves.append((fin, corpus, plan, str(demande.get("depuis_utc") or ""), attendu))
-        except (OSError, ValueError, TypeError, AttributeError):
-            continue
+    trouves = [lu for dossier in (Path(racine) / "runtime").glob("labo_deux_phases_*")
+               if (lu := _corpus_lisible(dossier)) is not None]
     for _fin, corpus, plan, depuis, attendu in sorted(trouves, key=lambda t: (t[0], str(t[1])), reverse=True):
-        try:
-            for nom, fenetre in attendu.items():
-                verifier_tranche_preparee(corpus / nom, attendue=fenetre, identite=nom)
-        except (OSError, ValueError, TranchePreparéeInvalide):
-            continue
-        return corpus, plan, depuis
+        if _rubans_verifies(corpus, attendu):
+            return corpus, plan, depuis
     return None
 
 
 def trouver_l_espace(racine: Path, corpus: Path) -> Path:
     """Reprend seulement une campagne liée aux rubans actuels, même si le chemin a changé."""
-    from hl_observer.backtesting.copy_vault_labo_deux_phases import MANIFESTE, _actifs_du_corpus
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import (
+        MANIFESTE,
+        _actifs_du_corpus,
+        provenance_telechargements_du_corpus,
+    )
     from hl_observer.backtesting.copy_vault_local_lab import (
         _source_asset_inventory_error,
         _source_selection_digest,
@@ -440,6 +564,7 @@ def trouver_l_espace(racine: Path, corpus: Path) -> Path:
 
     racine, corpus = Path(racine), Path(corpus)
     actifs, _vides = _actifs_du_corpus(racine, corpus)
+    source, provenance_sha = provenance_telechargements_du_corpus(corpus)
     identites = sorted((a["dataset_id"], a["family"], a["bytes"], a["sha256"]) for a in actifs)
     tranches = sum(1 for p in corpus.iterdir() if p.is_dir())
 
@@ -457,8 +582,10 @@ def trouver_l_espace(racine: Path, corpus: Path) -> Path:
         identites_declarees = sorted((a["dataset_id"], a["family"], a["bytes"], a["sha256"])
                                     for a in declares)
         return (identites_declarees == identites
+                and manifeste.get("source_du_corpus", "COFFRE") == source
+                and manifeste.get("source_provenance_sha256") == provenance_sha
                 and manifeste["selection_digest"] == _source_selection_digest(
-                    manifeste["source_index_sha256"], actifs))
+                    manifeste["source_index_sha256"], actifs, provenance_sha256=provenance_sha))
 
     def journal_lie(chemin: Path, digest: str) -> bool:
         if chemin.is_symlink() or not chemin.is_file():
@@ -566,7 +693,10 @@ class Pilote:
                  menage: Callable[[Path], str | None] | None = None,
                  horloge: Callable[[], float] | None = None,
                  telechargement: Callable[[Path], bool] | None = None,
-                 source_du_corpus: str = COFFRE) -> None:
+                 source_du_corpus: str = COFFRE,
+                 envoi_github: Callable[[Path], bool] | None = None,
+                 certification: Callable[[Path], bool] | None = None,
+                 tout_cryptohftdata: Callable[[Path], bool] | None = None) -> None:
         self.racine = Path(racine).resolve()
         self.dossier = self.racine / DOSSIER
         self.lancer = lancer or (lambda commande, **options: lancer_un_outil(commande, racine=self.racine,
@@ -585,6 +715,15 @@ class Pilote:
         self.menage = menage
         #: Le téléchargement des jours neufs (14/12/2026, ``plan_jours_telecharges.telecharger_si_du``). ``None`` : rien.
         self.telechargement = telechargement
+        #: L'envoi des DONNÉES BRUTES vers GitHub (15/12/2026, ``labo_envoi_github.envoyer_si_du``) : « c'est le laboratoire
+        #: qui doit s'occuper de faire ça ». Copies seulement : mesures et gains du labo restent sur le PC. ``None`` : rien.
+        self.envoi_github = envoi_github
+        #: Le passage complet du Certificateur (16/12/2026, ``coffre_a_jour_automatique.certifier_si_du``) : « le labo
+        #: doit certifier aussi […] il doit être entièrement autonome » (Florent). ``None`` : rien n'est lancé (tests).
+        self.certification = certification
+        #: Le « tout CryptoHFTData » EN CAS DE BESOIN (16/12/2026, ``cryptohftdata_au_besoin.lancer_si_besoin``) : le même
+        #: travail que TELECHARGER_TOUT_CRYPTOHFTDATA.cmd, borné à ce qui manque. ``None`` : rien n'est lancé (tests).
+        self.tout_cryptohftdata = tout_cryptohftdata
         if source_du_corpus not in (COFFRE, TELECHARGEMENTS):
             raise ValueError(f"source du corpus inconnue : {source_du_corpus!r}")
         self.source_du_corpus = source_du_corpus
@@ -593,8 +732,10 @@ class Pilote:
         self._fraicheur: tuple[float, dict[str, str | None]] | None = None
         self._en_cours: tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]] | None = None
         self._pause: dict[str, Any] | None = None
+        self._arrete_en_pause = False
         self._revision_verifiee: tuple[Path, str] | None = None
         self._services_a: float | None = None
+        self._en_direct: tuple[float, str] | None = None
 
     # ---------------------------------------------------------------- l'etat, le journal, le bilan
     def lire_l_etat(self) -> dict[str, Any]:
@@ -621,6 +762,12 @@ class Pilote:
                     identite = (corpus, revision)
                     if revision is not None and identite == self._revision_verifiee \
                             and expl.get("corpus_revision") == revision:
+                        return etat
+                    if (revision is not None and expl.get("corpus_partiel_de")
+                            and expl.get("corpus_revision") == revision and corpus_verifie(corpus.parent) is not None):
+                        # 19/12/2026 : un corpus PARTIEL s'arrête avant sa préparation, il n'est donc jamais « le plus
+                        # récent » de trouver_le_corpus. Il est gardé s'il passe le même contrôle physique.
+                        self._revision_verifiee = identite
                         return etat
                     # Une fois au démarrage, vérification physique de chaque ruban via _etat_initial.
                     # Une réécriture du plan/manifeste réactive ce contrôle pendant la même session.
@@ -696,6 +843,24 @@ class Pilote:
         provisoire.replace(self.dossier / BILAN)
         return texte
 
+    def _montrer_en_direct(self, maintenant: float, pids: set[int]) -> None:
+        """L'avancement du calcul en cours (tranche, fichiers, débit, fin estimée), écrit par le calcul lui-même.
+
+        16/12/2026 : seulement s'il est écrit par le calcul que le pilote attend (``pids`` : lui et ses enfants). Après la
+        relance de 04:13, la fenêtre montrait « tranche 81/264 » du calcul arrêté à 04:12 pendant que passaient les juges."""
+        if self._en_direct is not None and maintenant - self._en_direct[0] < EN_DIRECT_TOUTES_LES_S:
+            return
+        from hl_observer.ops import en_direct
+
+        etat = en_direct.lire(self.racine)
+        if not isinstance(etat, dict) or etat.get("pid") not in pids:
+            return
+        texte = en_direct.ligne(etat, maintenant=maintenant)
+        if texte is None or (self._en_direct is not None and texte == self._en_direct[1]):
+            return
+        self._en_direct = (maintenant, texte)
+        self.dire(texte)
+
     def battement_memoire(self, pid: int) -> None:
         """Appele pendant un calcul lourd : dit, une seule fois, que le garde a mis le labo en pause faute de memoire, puis
         qu'il l'a repris ; le bilan le montre tant que la pause dure. Lecture seule du journal du garde.
@@ -704,9 +869,13 @@ class Pilote:
         ``SERVICES_PENDANT_UN_CALCUL_S``) : une préparation de corpus est UNE étape de plusieurs jours, et ils ne partaient
         qu'entre deux étapes. Le ménage, lourd, reste entre deux étapes."""
         maintenant = self.horloge()
+        pids = {pid, *(p.pid for p in _arbre(pid))}
+        self._montrer_en_direct(maintenant, pids)
         if self._services_a is None or maintenant - self._services_a >= SERVICES_PENDANT_UN_CALCUL_S:
             self._services_a = maintenant
-            for demander in (self._demander_le_suivi_quotidien, self._demander_le_telechargement):
+            for demander in (self._demander_le_suivi_quotidien, self._demander_le_telechargement,
+                             self._demander_l_envoi_github, self._demander_la_certification,
+                             self._demander_le_tout_cryptohftdata):
                 try:
                     demander(pendant="calcul en cours")
                 except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison de taire la pause ni d'arreter
@@ -721,7 +890,11 @@ class Pilote:
                 lignes = flux.read().decode("utf-8", errors="replace").splitlines()
         except OSError:
             lignes = []
-        pause = pause_en_cours(lignes, {pid, *(p.pid for p in _arbre(pid))})
+        pause = pause_en_cours(lignes, pids, depuis=naissance_du_processus(pid))
+        if (pause is not None and not self._arrete_en_pause and self._en_cours is not None
+                and self._en_cours[1].get("action") == "PREPARER_CORPUS"
+                and maintenant - float(pause.get("depuis") or maintenant) >= PAUSE_SANS_ISSUE_S):
+            self._arreter_la_preparation_en_pause(pid, pause, maintenant)
         if (pause is None) == (self._pause is None):
             return
         self._pause = pause
@@ -733,6 +906,21 @@ class Pilote:
         if self._en_cours is not None:
             etat, action, contexte = self._en_cours
             self._bilan(etat, action, {**contexte, "pause_memoire": pause})
+
+    def _arreter_la_preparation_en_pause(self, pid: int, pause: Mapping[str, Any], maintenant: float) -> None:
+        """La préparation en pause depuis ``PAUSE_SANS_ISSUE_S`` est arrêtée (enfants d'abord) ; ``_preparer_corpus`` le
+        lira comme un arrêt pour la mémoire : reprise au tour suivant, dans le même dossier, aucun échec compté."""
+        self._arrete_en_pause = True
+        for processus in reversed(_arbre(pid)):
+            with contextlib.suppress(psutil.Error):
+                processus.kill()
+        minutes = (maintenant - float(pause.get("depuis") or maintenant)) / 60
+        self.dire(f"En pause depuis {minutes:.0f} min sans pouvoir reprendre (il faudrait "
+                  f"{_fr(float(pause.get('reprise_a_go') or 0.0))} Go libres) : j'arrête ce calcul et je le reprends "
+                  "léger au prochain tour, dans le même dossier ; rien de ce qui est fait n'est perdu.")
+        with contextlib.suppress(OSError):
+            self._journal({"action": "PAUSE_SANS_ISSUE", "depuis": pause.get("depuis"), "minutes": round(minutes),
+                           "libre_go": pause.get("libre_go"), "reprise_a_go": pause.get("reprise_a_go")})
 
     def _python(self, outil: str, *arguments: Any) -> list[str]:
         return [sys.executable, "-X", "utf8", "-W", "ignore", str(self.racine / "tools" / outil), *(str(a) for a in arguments)]
@@ -801,10 +989,8 @@ class Pilote:
             contexte["jours_neufs"] = jours_neufs(_lire_json(self._chemin(expl["corpus"]).parent / "plan_tranches.json"),
                                                   self._plan_du_coffre(str(expl.get("depuis_utc") or "")))
         pause, _reprise = garde.seuils_adaptes(psutil.virtual_memory().total / 1e9)
-        if etat.get("preparation") or not expl:
-            requise = max(pause + 1.0, 3.0)          # la preparation s'arrete d'elle-meme sous 2,5 Go libres
-        else:
-            requise = pause + float(expl.get("poids_go") or expl.get("poids_estime_go") or 2.0)
+        requise = memoire_requise(etat, pause_go=pause, pour_explorer=lambda: memoire_requise_pour_explorer(
+            expl, pause_go=pause, espace=self._chemin(expl["espace"])))
         contexte["memoire_requise_go"] = round(requise, 1)
         contexte["memoire_requise_banc_go"] = round(pause + float((etat.get("banc") or {}).get("poids_go") or MEMOIRE_DU_BANC_GO), 1)
         if contexte.get("coffre_en_remplissage"):
@@ -830,7 +1016,14 @@ class Pilote:
                                         corpus.parent / "plan_tranches.json", "--sortie", corpus, "--espace", espace,
                                        "--budget-memoire", "auto", "--resultats", espace / "RESULTATS_PHASE2.jsonl",
                                        "--journal", espace / "phase2.log", "--max-trials", 4 if pivot_train else TAILLE_DU_LOT, "--cerveau",
-                                       *(("--pivot-train",) if pivot_train else ())), lourd=True)
+                                       "--contrat-lanceur", *(("--pivot-train",) if pivot_train else ())), lourd=True)
+        if lot["code"] == PHASE_1_REPRISE_MEMOIRE:
+            # 15/12/2026 : pause mémoire du moteur (sa sélection ne tient pas dans la mémoire libre) : PAS un échec ; le
+            # pilote attend que la mémoire revienne (``memoire_requise_pour_explorer``), le corpus reste ouvert.
+            return {**lot, "pause": "mémoire : le moteur attend qu'elle revienne, ce n'est pas un échec",
+                    "lots": expl.get("lots"), "essais": expl.get("essais"), "positifs": expl.get("positifs"),
+                    "meilleur_usd_par_jour": (expl.get("meilleur") or {}).get("usd_par_jour"),
+                    "verdict_R": expl.get("verdict_R"), "ouverte": expl.get("ouverte"), "raison": expl.get("raison")}
         stats = jugement = cerveau = None
         if lot["code"] == 0:
             self.lancer(self._python("replication_region_essais.py", "--espace", espace), lourd=False,
@@ -1106,8 +1299,16 @@ class Pilote:
                                lourd=True)
         # La preparation s'est arretee d'elle-meme faute de memoire : pas un echec. Tout autre arret (PHASE_1_NON_MESURABLE :
         # source du coffre refusee, plan illisible) en est un : trois, puis le pilote patiente.
+        if self._arrete_en_pause:                   # arrêtée par le pilote après une pause sans issue : idem
+            self._arrete_en_pause = False
+            return {**tranches, "code": PHASE_1_REPRISE_MEMOIRE,
+                    "etape": "tranches (pause mémoire sans issue : reprise au prochain tour)"}
         if tranches["code"] in (3, PHASE_1_REPRISE_MEMOIRE):
             return {**tranches, "etape": "tranches (mémoire : reprise au prochain tour)"}
+        if tranches["code"] == PHASE_1_ATTENTE_SOURCE:
+            preparation["reessayer_apres"] = self.horloge() + DELAI_ATTENTE_SOURCE_S
+            return {**tranches, "etape": "tranches à reprendre : publication CryptoHFTData en attente"}
+        preparation.pop("reessayer_apres", None)
         if tranches["code"] != 0:
             return {**echec("tranches", tranches["code"]), "duree_s": tranches["duree_s"]}
         ancienne = etat.get("exploration")
@@ -1133,6 +1334,25 @@ class Pilote:
             self.dire("Téléchargement des jours neufs lancé en arrière-plan (fills complets des comptes du labo, sans clé).")
             self._journal({"action": "TELECHARGEMENT_LANCE", **note})
 
+    def _demander_l_envoi_github(self, **note: Any) -> None:
+        if self.envoi_github is not None and self.envoi_github(self.racine):
+            self.dire("Envoi des données brutes vers GitHub lancé en arrière-plan (copies du coffre et des ticks ; "
+                      "les mesures et les gains du labo restent sur le PC).")
+            self._journal({"action": "ENVOI_GITHUB_LANCE", **note})
+
+    def _demander_la_certification(self, **note: Any) -> None:
+        if self.certification is not None and self.certification(self.racine):
+            self.dire("Passage complet du Certificateur lancé par le labo en arrière-plan (discret, sans fenêtre) : "
+                      "rattrapage, scellement, catalogue ; l'envoi vers GitHub suit un passage réussi.")
+            self._journal({"action": "CERTIFICATION_LANCEE", **note})
+
+    def _demander_le_tout_cryptohftdata(self, **note: Any) -> None:
+        if self.tout_cryptohftdata is not None and self.tout_cryptohftdata(self.racine):
+            self.dire("CryptoHFTData complet lancé en arrière-plan pour ce qui manque au labo (le travail de "
+                      "TELECHARGER_TOUT_CRYPTOHFTDATA : téléchargement avec la clé du compte gratuit, lue par le "
+                      "téléchargeur seul, puis certification EXTERNE ; sans fenêtre).")
+            self._journal({"action": "TOUT_CRYPTOHFTDATA_LANCE", **note})
+
     def un_tour(self) -> dict[str, Any]:
         self._demander_le_suivi_quotidien()
         if self.menage is not None:
@@ -1141,11 +1361,14 @@ class Pilote:
                 self.dire(fait)
                 self._journal({"action": "MENAGE", "bilan": fait})
         self._demander_le_telechargement()
+        self._demander_l_envoi_github()
+        self._demander_la_certification()
+        self._demander_le_tout_cryptohftdata()
         etat = self.lire_l_etat()
         contexte = self.observer(etat)
         action = prochaine_action(etat, contexte)
         self._bilan(etat, action, contexte)          # dit ce qu'il va faire AVANT de le faire : un lot dure vingt minutes
-        self._en_cours, self._pause = (etat, action, contexte), None
+        self._en_cours, self._pause, self._arrete_en_pause = (etat, action, contexte), None, False
         if action["action"] == "ATTENDRE":
             if action["pourquoi"] != self._attente:
                 self._attente = action["pourquoi"]
@@ -1253,6 +1476,52 @@ def lancer_les_telechargements(racine: Path) -> bool:
         return False
 
 
+def lancer_l_envoi_github(racine: Path) -> bool:
+    """L'envoi des données brutes vers GitHub s'il est dû (au plus toutes les 6 heures, en arrière-plan, jamais pendant une
+    poussée ni en double). Vrai s'il vient de partir. Une panne ici n'arrête jamais la recherche, mais elle est dite."""
+    racine = Path(racine).resolve()
+    if racine != RACINE.resolve():
+        print(f"[{time.strftime('%H:%M:%S')}] Envoi vers GitHub refusé : seule la racine canonique du dépôt est autorisée ",
+              f"({racine}).", flush=True)
+        return False
+    try:
+        import labo_envoi_github
+
+        return bool(labo_envoi_github.envoyer_si_du(racine))
+    except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison d'arrêter la recherche
+        print(f"[{time.strftime('%H:%M:%S')}] L'envoi vers GitHub n'a pas pu partir ({type(erreur).__name__}: {erreur}) : "
+              "la recherche continue, il sera retenté au prochain tour.", flush=True)
+        return False
+
+
+def lancer_la_certification(racine: Path) -> bool:
+    """Le passage complet du Certificateur s'il est dû (au plus toutes les 6 heures, détaché, discret ; jamais deux, jamais
+    pendant une poussée, reporté si la mémoire manque). Vrai s'il vient de partir. Une panne ici n'arrête jamais la
+    recherche, mais elle est dite à l'écran."""
+    try:
+        import coffre_a_jour_automatique
+
+        return bool(coffre_a_jour_automatique.certifier_si_du(Path(racine)))
+    except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison d'arrêter la recherche
+        print(f"[{time.strftime('%H:%M:%S')}] Le passage du Certificateur n'a pas pu partir ({type(erreur).__name__}: "
+              f"{erreur}) : la recherche continue, il sera retenté au prochain tour.", flush=True)
+        return False
+
+
+def lancer_le_tout_cryptohftdata(racine: Path) -> bool:
+    """Le travail de TELECHARGER_TOUT_CRYPTOHFTDATA.cmd s'il y a un besoin (au plus toutes les 6 heures, détaché, sans
+    fenêtre ; jamais deux, jamais pendant le Certificateur ni une poussée). Vrai s'il vient de partir. Une panne ici
+    n'arrête jamais la recherche, mais elle est dite à l'écran."""
+    try:
+        import cryptohftdata_au_besoin
+
+        return bool(cryptohftdata_au_besoin.lancer_si_besoin(Path(racine)))
+    except Exception as erreur:  # noqa: BLE001 - un service rendu, jamais une raison d'arrêter la recherche
+        print(f"[{time.strftime('%H:%M:%S')}] CryptoHFTData (en cas de besoin) n'a pas pu partir "
+              f"({type(erreur).__name__}: {erreur}) : la recherche continue, il sera retenté au prochain tour.", flush=True)
+        return False
+
+
 lire_les_essais_ = lire_les_essais
 lire_le_jugement_ = lire_le_jugement
 
@@ -1273,7 +1542,10 @@ def main(argv: list[str] | None = None) -> int:
                     suivi_quotidien=None if a.etat else lancer_le_suivi_quotidien,
                     menage=None if a.etat else lancer_le_menage,
                     telechargement=None if a.etat else lancer_les_telechargements,
-                    source_du_corpus=TELECHARGEMENTS)
+                    source_du_corpus=TELECHARGEMENTS,
+                    envoi_github=None if a.etat else lancer_l_envoi_github,
+                    certification=None if a.etat else lancer_la_certification,
+                    tout_cryptohftdata=None if a.etat else lancer_le_tout_cryptohftdata)
     if a.etat:
         etat = pilote.lire_l_etat()
         contexte = pilote.observer(etat)

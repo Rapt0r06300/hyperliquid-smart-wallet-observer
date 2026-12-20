@@ -1,0 +1,4644 @@
+{
+  "portee": "PRE_ADMISSION_EXPLORATOIRE",
+  "delai_ms": 60000,
+  "horizon_ms": 120000,
+  "rapport_sha256": "5a97ba68a5fe0a7354647c023aef27423647a03b2f5cbb480a3fe4ffbb847489",
+  "predeclaration_sha256": "571c3f392e2d0cf74ba15660081bc8b6c9f14972fad23e4faed543e0aca060df",
+  "outil_sha256": "0966f1c1cf8d8839161acc5e5f71834f82c01cfb09a8054ecac2f53c6053ae9f",
+  "sources_sha256": {
+    "copy_vault_executable.py": "df6bfb06673c3e5801ca07e4b6418d22ee6ed889fc13e7b8543fe8b81db25ef1",
+    "copy_vault_executable_execution.py": "13f7dcf2c5a95f6c725b7f8eba47fcd619b5e6222cfced3233ebdf9278cb35cb",
+    "copy_vault_book_index.py": "d7fa11cf98da1584d0fee04ec5b1363f2bcbb087bbbb6217065311a3418284d1",
+    "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+    "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+    "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+    "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+    "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+    "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+    "copy_vault_book_loader.py": "052115b67ae33d18838a612e47a6b4ca3b17b955b96b04321143be6840fb6de5",
+    "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+    "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+    "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+    "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+    "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+    "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+    "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+    "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+    "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+  },
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "total": {
+        "EXECUTION_CANDIDATE": 154,
+        "L2_CONNECTION_GAP_CROSSED": 267,
+        "L2_GAP_EPOCH_CROSSED": 35,
+        "STALE_OR_MISSING_ENTRY_BOOK": 35,
+        "STALE_OR_MISSING_EXIT_BOOK": 4,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 76
+      },
+      "par_marche": {
+        "AAVE": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "ADA": {
+          "L2_GAP_EPOCH_CROSSED": 6,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 6
+        },
+        "AERO": {
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "ALGO": {
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ASTER": {
+          "L2_GAP_EPOCH_CROSSED": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "AVAX": {
+          "L2_GAP_EPOCH_CROSSED": 3,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "BCH": {
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "BLUR": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_GAP_EPOCH_CROSSED": 3,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 16,
+          "L2_GAP_EPOCH_CROSSED": 7,
+          "STALE_OR_MISSING_ENTRY_BOOK": 26,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 59
+        },
+        "CC": {
+          "L2_GAP_EPOCH_CROSSED": 3,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "CRV": {
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "DOT": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 15
+        },
+        "ENA": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 36,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "FET": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "FIL": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 9
+        },
+        "HBAR": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "L2_GAP_EPOCH_CROSSED": 2
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 8,
+          "L2_CONNECTION_GAP_CROSSED": 45
+        },
+        "ICP": {
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "JUP": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LDO": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 10
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "LTC": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "MORPHO": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 16,
+          "L2_CONNECTION_GAP_CROSSED": 12
+        },
+        "OP": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "PENDLE": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "PENGU": {
+          "L2_CONNECTION_GAP_CROSSED": 5
+        },
+        "POL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PONS": {
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 23,
+          "L2_GAP_EPOCH_CROSSED": 2
+        },
+        "PURR": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PYTH": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "SEI": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "SKY": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 5,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "SPX": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "TRUMP": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "TRX": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "VIRTUAL": {
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "WIF": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "WLD": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "WLFI": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 27
+        },
+        "XLM": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 14,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "XMR": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 10
+        },
+        "XPL": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 15,
+          "L2_CONNECTION_GAP_CROSSED": 23
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "kBONK": {
+          "L2_CONNECTION_GAP_CROSSED": 8
+        },
+        "kPEPE": {
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "xyz:GOLD": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:INTC": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SKHX": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "xyz:SMSN": {
+          "EXECUTION_CANDIDATE": 1
+        }
+      },
+      "par_heure_utc": {
+        "2026-11-24T09:00Z": {
+          "EXECUTION_CANDIDATE": 64,
+          "L2_CONNECTION_GAP_CROSSED": 193,
+          "L2_GAP_EPOCH_CROSSED": 35,
+          "STALE_OR_MISSING_ENTRY_BOOK": 25,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 21
+        },
+        "2026-11-24T10:00Z": {
+          "EXECUTION_CANDIDATE": 72,
+          "L2_CONNECTION_GAP_CROSSED": 72,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 55
+        },
+        "2026-11-24T11:00Z": {
+          "EXECUTION_CANDIDATE": 18,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_ENTRY_BOOK": 10
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "total": {
+        "EXECUTION_CANDIDATE": 498,
+        "FUNDING_RATES_UNAVAILABLE": 67,
+        "L2_CONNECTION_GAP_CROSSED": 605,
+        "L2_GAP_EPOCH_CROSSED": 39,
+        "NO_OBSERVED_BOOK_FOR_COIN": 30,
+        "STALE_OR_MISSING_ENTRY_BOOK": 17,
+        "STALE_OR_MISSING_EXIT_BOOK": 10,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 31
+      },
+      "par_marche": {
+        "AAVE": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 3
+        },
+        "ADA": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 11,
+          "L2_GAP_EPOCH_CROSSED": 5,
+          "STALE_OR_MISSING_ENTRY_BOOK": 4,
+          "STALE_OR_MISSING_EXIT_BOOK": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ALGO": {
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2
+        },
+        "ANIME": {
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "BLUR": {
+          "EXECUTION_CANDIDATE": 6,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 110,
+          "FUNDING_RATES_UNAVAILABLE": 28,
+          "L2_CONNECTION_GAP_CROSSED": 64,
+          "L2_GAP_EPOCH_CROSSED": 23,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 17
+        },
+        "CAKE": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "CHIP": {
+          "EXECUTION_CANDIDATE": 1,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 7,
+          "FUNDING_RATES_UNAVAILABLE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 25,
+          "L2_GAP_EPOCH_CROSSED": 5,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "DOT": {
+          "EXECUTION_CANDIDATE": 4,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 6
+        },
+        "DYM": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "EIGEN": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "ENA": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 8
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 10,
+          "FUNDING_RATES_UNAVAILABLE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 50
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "FIL": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "GRASS": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "HBAR": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 54,
+          "L2_CONNECTION_GAP_CROSSED": 86
+        },
+        "ICP": {
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 8,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 7
+        },
+        "IO": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "LDO": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "MANTA": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "MET": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 8,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "MORPHO": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 7
+        },
+        "ONDO": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PAXG": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PENDLE": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 7
+        },
+        "PENGU": {
+          "EXECUTION_CANDIDATE": 5,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "POL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PONS": {
+          "EXECUTION_CANDIDATE": 23,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "POPCAT": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 15,
+          "L2_CONNECTION_GAP_CROSSED": 15
+        },
+        "PURR": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "PYTH": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 7
+        },
+        "SKY": {
+          "EXECUTION_CANDIDATE": 3,
+          "FUNDING_RATES_UNAVAILABLE": 5
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 63
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 2,
+          "FUNDING_RATES_UNAVAILABLE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 20
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "TRX": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 12
+        },
+        "VVV": {
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "W": {
+          "EXECUTION_CANDIDATE": 12,
+          "L2_CONNECTION_GAP_CROSSED": 20
+        },
+        "WLD": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "WLFI": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "XLM": {
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "XMR": {
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "XPL": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 13,
+          "FUNDING_RATES_UNAVAILABLE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 21
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 12,
+          "L2_CONNECTION_GAP_CROSSED": 93
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "kPEPE": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 27
+        },
+        "xyz:AAPL": {
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "xyz:AMD": {
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "xyz:ANT": {
+          "L2_GAP_EPOCH_CROSSED": 2,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "xyz:BABA": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:BMNR": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:BOT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:CL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:COIN": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "xyz:COST": {
+          "EXECUTION_CANDIDATE": 3,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "xyz:CRWD": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "xyz:CXMT": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "xyz:DELL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:GOLD": {
+          "EXECUTION_CANDIDATE": 16,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "xyz:HIMS": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:LYTE": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "xyz:META": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "xyz:MSFT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:MU": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "xyz:NBIS": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "xyz:NET": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:NFLX": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "xyz:NVDA": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "xyz:ORCL": {
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "xyz:PALLADIUM": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "xyz:QCOM": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:QNT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 10
+        },
+        "xyz:RDDT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SHAZ": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 20
+        },
+        "xyz:SKHX": {
+          "EXECUTION_CANDIDATE": 14,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "xyz:SKHY": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "xyz:SNXX": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SOXL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SP500": {
+          "EXECUTION_CANDIDATE": 18,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "xyz:SPCX": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "xyz:TSLA": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "xyz:XYZ100": {
+          "EXECUTION_CANDIDATE": 7,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        }
+      },
+      "par_heure_utc": {
+        "2026-11-25T13:00Z": {
+          "EXECUTION_CANDIDATE": 239,
+          "L2_CONNECTION_GAP_CROSSED": 193,
+          "L2_GAP_EPOCH_CROSSED": 34,
+          "NO_OBSERVED_BOOK_FOR_COIN": 6,
+          "STALE_OR_MISSING_ENTRY_BOOK": 8,
+          "STALE_OR_MISSING_EXIT_BOOK": 4,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 25
+        },
+        "2026-11-25T14:00Z": {
+          "EXECUTION_CANDIDATE": 258,
+          "FUNDING_RATES_UNAVAILABLE": 67,
+          "L2_CONNECTION_GAP_CROSSED": 390,
+          "L2_GAP_EPOCH_CROSSED": 5,
+          "NO_OBSERVED_BOOK_FOR_COIN": 24,
+          "STALE_OR_MISSING_ENTRY_BOOK": 9,
+          "STALE_OR_MISSING_EXIT_BOOK": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 6
+        },
+        "2026-11-25T15:00Z": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 22
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "total": {
+        "EXECUTION_CANDIDATE": 694,
+        "FUNDING_RATES_UNAVAILABLE": 22,
+        "L2_CONNECTION_GAP_CROSSED": 38,
+        "L2_GAP_EPOCH_CROSSED": 10,
+        "NON_LOCAL_FORWARD_SOURCE": 1,
+        "STALE_OR_MISSING_ENTRY_BOOK": 11,
+        "STALE_OR_MISSING_EXIT_BOOK": 2,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 10
+      },
+      "par_marche": {
+        "2Z": {
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "AAVE": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "ADA": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "AERO": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "ALGO": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "ALT": {
+          "EXECUTION_CANDIDATE": 4,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "ANIME": {
+          "EXECUTION_CANDIDATE": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "APT": {
+          "EXECUTION_CANDIDATE": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "ATOM": {
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "AVAX": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "BIO": {
+          "STALE_OR_MISSING_ENTRY_BOOK": 4
+        },
+        "BLUR": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "BOME": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 40,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "L2_GAP_EPOCH_CROSSED": 7,
+          "STALE_OR_MISSING_ENTRY_BOOK": 5,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 6
+        },
+        "CHIP": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "CRV": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "DOT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "DYDX": {
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "DYM": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "EIGEN": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "ENA": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 38
+        },
+        "ETHFI": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "FET": {
+          "EXECUTION_CANDIDATE": 14
+        },
+        "FIL": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "GRASS": {
+          "EXECUTION_CANDIDATE": 8
+        },
+        "HBAR": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 155,
+          "FUNDING_RATES_UNAVAILABLE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "INJ": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "IO": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "IOTA": {
+          "EXECUTION_CANDIDATE": 13
+        },
+        "KAITO": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "KAS": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LDO": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "LINEA": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "MELANIA": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "MEME": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "MORPHO": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "MOVE": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 3,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "ONDO": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "OP": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "PENDLE": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PNUT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "POL": {
+          "EXECUTION_CANDIDATE": 18,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PONS": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "POPCAT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "PURR": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "S": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "SAND": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "SEI": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 8
+        },
+        "STABLE": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "STBL": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "STRK": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "STX": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "TIA": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "TRUMP": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "W": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "WIF": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "WLD": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "WLFI": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "XLM": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "XMR": {
+          "EXECUTION_CANDIDATE": 187,
+          "FUNDING_RATES_UNAVAILABLE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 8
+        },
+        "XPL": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 7,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "ZETA": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 10,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "io:CRCL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "io:NBIS": {
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "kPEPE": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "xyz:SNXX": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:UNITREE": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:ZHIPU": {
+          "EXECUTION_CANDIDATE": 2
+        }
+      },
+      "par_heure_utc": {
+        "2026-11-29T14:00Z": {
+          "EXECUTION_CANDIDATE": 60,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-11-29T15:00Z": {
+          "EXECUTION_CANDIDATE": 31,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "L2_GAP_EPOCH_CROSSED": 2
+        },
+        "2026-11-29T16:00Z": {
+          "EXECUTION_CANDIDATE": 30,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "2026-11-29T17:00Z": {
+          "EXECUTION_CANDIDATE": 22,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-11-29T18:00Z": {
+          "EXECUTION_CANDIDATE": 30,
+          "FUNDING_RATES_UNAVAILABLE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-11-29T19:00Z": {
+          "EXECUTION_CANDIDATE": 31,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-11-29T20:00Z": {
+          "EXECUTION_CANDIDATE": 26,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "2026-11-29T21:00Z": {
+          "EXECUTION_CANDIDATE": 80,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "2026-11-29T22:00Z": {
+          "EXECUTION_CANDIDATE": 44,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "2026-11-29T23:00Z": {
+          "EXECUTION_CANDIDATE": 73,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "2026-11-30T00:00Z": {
+          "EXECUTION_CANDIDATE": 54,
+          "FUNDING_RATES_UNAVAILABLE": 5,
+          "L2_CONNECTION_GAP_CROSSED": 6
+        },
+        "2026-11-30T01:00Z": {
+          "EXECUTION_CANDIDATE": 42,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "L2_GAP_EPOCH_CROSSED": 5,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "2026-11-30T02:00Z": {
+          "EXECUTION_CANDIDATE": 37,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 7,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "2026-11-30T03:00Z": {
+          "EXECUTION_CANDIDATE": 43,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 10,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "2026-11-30T04:00Z": {
+          "EXECUTION_CANDIDATE": 29,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2
+        },
+        "2026-11-30T05:00Z": {
+          "EXECUTION_CANDIDATE": 58,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "2026-11-30T06:00Z": {
+          "EXECUTION_CANDIDATE": 4
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "total": {
+        "EXECUTION_CANDIDATE": 792,
+        "FUNDING_RATES_UNAVAILABLE": 17,
+        "L2_CONNECTION_GAP_CROSSED": 85,
+        "L2_GAP_EPOCH_CROSSED": 50,
+        "NON_LOCAL_FORWARD_SOURCE": 2,
+        "NO_OBSERVED_BOOK_FOR_COIN": 4
+      },
+      "par_marche": {
+        "2Z": {
+          "EXECUTION_CANDIDATE": 1,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "AAVE": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "ADA": {
+          "EXECUTION_CANDIDATE": 12,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "AERO": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "ALGO": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "ALT": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "ANIME": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "APT": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "ARB": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "ASTER": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "AVAX": {
+          "EXECUTION_CANDIDATE": 18,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "L2_GAP_EPOCH_CROSSED": 4
+        },
+        "BCH": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "BERA": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "L2_GAP_EPOCH_CROSSED": 4
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 147,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 39,
+          "L2_GAP_EPOCH_CROSSED": 23
+        },
+        "CASHCAT": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "CRV": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "L2_GAP_EPOCH_CROSSED": 6
+        },
+        "DYM": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "EIGEN": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 21,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "ETHFI": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "FET": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "FIL": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "GRASS": {
+          "EXECUTION_CANDIDATE": 7
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 66,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 8
+        },
+        "IO": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "IOTA": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "JUP": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LDO": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "LINEA": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 9
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "MORPHO": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 6,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "ONDO": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "OP": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "PAXG": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PENDLE": {
+          "EXECUTION_CANDIDATE": 12
+        },
+        "PENGU": {
+          "EXECUTION_CANDIDATE": 11
+        },
+        "POL": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "PONS": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 25,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "PURR": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "PYTH": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "SEI": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 17
+        },
+        "STRK": {
+          "EXECUTION_CANDIDATE": 25,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 9,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "TIA": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "TRUMP": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "TRX": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 8,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "USELESS": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "VVV": {
+          "EXECUTION_CANDIDATE": 12,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "W": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "WLD": {
+          "EXECUTION_CANDIDATE": 13
+        },
+        "WLFI": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "XLM": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "XMR": {
+          "EXECUTION_CANDIDATE": 12,
+          "L2_CONNECTION_GAP_CROSSED": 8
+        },
+        "XPL": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 4,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 54,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "ZETA": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 5
+        },
+        "io:AAPL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 3
+        },
+        "io:CRCL": {
+          "EXECUTION_CANDIDATE": 19,
+          "L2_GAP_EPOCH_CROSSED": 4
+        },
+        "io:DRAM": {
+          "EXECUTION_CANDIDATE": 9
+        },
+        "io:EWY": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "io:GOOGL": {
+          "EXECUTION_CANDIDATE": 16
+        },
+        "io:GPRO": {
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "io:INTC": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "io:IONQ": {
+          "EXECUTION_CANDIDATE": 37,
+          "L2_GAP_EPOCH_CROSSED": 5
+        },
+        "io:META": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "io:MU": {
+          "EXECUTION_CANDIDATE": 6,
+          "L2_GAP_EPOCH_CROSSED": 1
+        },
+        "io:NBIS": {
+          "EXECUTION_CANDIDATE": 4,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "io:NVDA": {
+          "EXECUTION_CANDIDATE": 10
+        },
+        "io:SNDK": {
+          "EXECUTION_CANDIDATE": 12
+        },
+        "kPEPE": {
+          "EXECUTION_CANDIDATE": 7
+        },
+        "kSHIB": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "xyz:BOT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SNXX": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SPCX": {
+          "EXECUTION_CANDIDATE": 1
+        }
+      },
+      "par_heure_utc": {
+        "2026-12-03T10:00Z": {
+          "EXECUTION_CANDIDATE": 296,
+          "NON_LOCAL_FORWARD_SOURCE": 2
+        },
+        "2026-12-03T11:00Z": {
+          "EXECUTION_CANDIDATE": 171,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 53,
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "2026-12-03T12:00Z": {
+          "EXECUTION_CANDIDATE": 307,
+          "FUNDING_RATES_UNAVAILABLE": 16,
+          "L2_CONNECTION_GAP_CROSSED": 32,
+          "L2_GAP_EPOCH_CROSSED": 50
+        },
+        "2026-12-03T13:00Z": {
+          "EXECUTION_CANDIDATE": 18
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "total": {
+        "EXECUTION_CANDIDATE": 1462,
+        "FUNDING_RATES_UNAVAILABLE": 14,
+        "L2_CONNECTION_GAP_CROSSED": 325,
+        "NON_LOCAL_FORWARD_SOURCE": 1,
+        "NO_OBSERVED_BOOK_FOR_COIN": 281,
+        "STALE_OR_MISSING_ENTRY_BOOK": 29,
+        "STALE_OR_MISSING_EXIT_BOOK": 67,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 143
+      },
+      "par_marche": {
+        "AAVE": {
+          "EXECUTION_CANDIDATE": 24,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "ADA": {
+          "EXECUTION_CANDIDATE": 17,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "AERO": {
+          "EXECUTION_CANDIDATE": 19,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "ALGO": {
+          "EXECUTION_CANDIDATE": 17,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "ALT": {
+          "EXECUTION_CANDIDATE": 11
+        },
+        "ANIME": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "APE": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 9
+        },
+        "APT": {
+          "EXECUTION_CANDIDATE": 20,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "AR": {
+          "EXECUTION_CANDIDATE": 3,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "ARB": {
+          "EXECUTION_CANDIDATE": 5,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "ASTER": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 10
+        },
+        "ATOM": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "AVAX": {
+          "EXECUTION_CANDIDATE": 14,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "AZTEC": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "BANANA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 3
+        },
+        "BCH": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "BERA": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "BLUR": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 29,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "BOME": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 232,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 36,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 21,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "CAKE": {
+          "EXECUTION_CANDIDATE": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "CASHCAT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 7
+        },
+        "CC": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "CFX": {
+          "EXECUTION_CANDIDATE": 5,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "CHIP": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "CRV": {
+          "EXECUTION_CANDIDATE": 7
+        },
+        "DASH": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 5
+        },
+        "DOT": {
+          "EXECUTION_CANDIDATE": 10,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "DYM": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 2
+        },
+        "EIGEN": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ENA": {
+          "EXECUTION_CANDIDATE": 8,
+          "L2_CONNECTION_GAP_CROSSED": 4
+        },
+        "ENS": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 45,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_ENTRY_BOOK": 4,
+          "STALE_OR_MISSING_EXIT_BOOK": 3
+        },
+        "ETHFI": {
+          "EXECUTION_CANDIDATE": 11,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "FET": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 9
+        },
+        "FIL": {
+          "EXECUTION_CANDIDATE": 17,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "GALA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "GRAM": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 7
+        },
+        "GRASS": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 5
+        },
+        "HBAR": {
+          "EXECUTION_CANDIDATE": 9,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "HEMI": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 78,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 10,
+          "STALE_OR_MISSING_EXIT_BOOK": 3
+        },
+        "ICP": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "IMX": {
+          "EXECUTION_CANDIDATE": 3,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "INJ": {
+          "EXECUTION_CANDIDATE": 10,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 12
+        },
+        "IO": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "IOTA": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "JTO": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "JUP": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "STALE_OR_MISSING_ENTRY_BOOK": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "KAS": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "LDO": {
+          "EXECUTION_CANDIDATE": 8,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "LINEA": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 21,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 6,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 17
+        },
+        "LTC": {
+          "EXECUTION_CANDIDATE": 16,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "MEGA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 8
+        },
+        "MET": {
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 12,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "MORPHO": {
+          "EXECUTION_CANDIDATE": 6,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 53,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_ENTRY_BOOK": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "NEO": {
+          "EXECUTION_CANDIDATE": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "NOT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "ONDO": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "OP": {
+          "EXECUTION_CANDIDATE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ORDI": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "PAXG": {
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "PENDLE": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "PENGU": {
+          "EXECUTION_CANDIDATE": 13,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 5
+        },
+        "POL": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "PONS": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 12
+        },
+        "POPCAT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 28,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_EXIT_BOOK": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "PURR": {
+          "EXECUTION_CANDIDATE": 1,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "PYTH": {
+          "EXECUTION_CANDIDATE": 12,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "RENDER": {
+          "EXECUTION_CANDIDATE": 8,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "RESOLV": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 6
+        },
+        "RUNE": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 6
+        },
+        "S": {
+          "EXECUTION_CANDIDATE": 4,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "SAGA": {
+          "EXECUTION_CANDIDATE": 5,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "SEI": {
+          "EXECUTION_CANDIDATE": 10,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "SKY": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 25,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "SPX": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "STBL": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "STRK": {
+          "EXECUTION_CANDIDATE": 20,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "STX": {
+          "EXECUTION_CANDIDATE": 8,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 30,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "SYRUP": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 25,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "TIA": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "TNSR": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "TRUMP": {
+          "EXECUTION_CANDIDATE": 8,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "TRX": {
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 19,
+          "L2_CONNECTION_GAP_CROSSED": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "USELESS": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 6
+        },
+        "VIRTUAL": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "VVV": {
+          "EXECUTION_CANDIDATE": 20,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "W": {
+          "EXECUTION_CANDIDATE": 13,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "WIF": {
+          "EXECUTION_CANDIDATE": 20,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "WLD": {
+          "EXECUTION_CANDIDATE": 30,
+          "L2_CONNECTION_GAP_CROSSED": 5,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "WLFI": {
+          "EXECUTION_CANDIDATE": 13,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "XLM": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "XMR": {
+          "EXECUTION_CANDIDATE": 16,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "XPL": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 9,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 7
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 16,
+          "L2_CONNECTION_GAP_CROSSED": 6,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 72,
+          "L2_CONNECTION_GAP_CROSSED": 7,
+          "STALE_OR_MISSING_EXIT_BOOK": 8,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ZETA": {
+          "EXECUTION_CANDIDATE": 3,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 42,
+          "L2_CONNECTION_GAP_CROSSED": 9,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "io:AAPL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 3
+        },
+        "io:ANTH": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "io:CRCL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 10
+        },
+        "io:DRAM": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 10
+        },
+        "io:EWY": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "io:GOOGL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "io:INTC": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "io:IONQ": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 8
+        },
+        "io:META": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 6
+        },
+        "io:MU": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 6
+        },
+        "io:NBIS": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 12
+        },
+        "io:NVDA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 13
+        },
+        "io:SNDK": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 10
+        },
+        "io:TCNT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 5
+        },
+        "kBONK": {
+          "EXECUTION_CANDIDATE": 7,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "kLUNC": {
+          "EXECUTION_CANDIDATE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "kPEPE": {
+          "EXECUTION_CANDIDATE": 41,
+          "L2_CONNECTION_GAP_CROSSED": 11,
+          "STALE_OR_MISSING_ENTRY_BOOK": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "kSHIB": {
+          "EXECUTION_CANDIDATE": 3,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "xyz:AAPL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:ANT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:BABA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 7
+        },
+        "xyz:BOT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "xyz:BRENTOIL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:CL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 3
+        },
+        "xyz:COIN": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:GBP": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:GOLD": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 8
+        },
+        "xyz:GOOGL": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 3
+        },
+        "xyz:MRNA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:MSFT": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:MSTR": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:NVDA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 7
+        },
+        "xyz:PLTR": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:SKHX": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 2
+        },
+        "xyz:SNDK": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 1
+        },
+        "xyz:SPCX": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 18
+        },
+        "xyz:TSLA": {
+          "NO_OBSERVED_BOOK_FOR_COIN": 4
+        }
+      },
+      "par_heure_utc": {
+        "2026-12-04T22:00Z": {
+          "EXECUTION_CANDIDATE": 530,
+          "FUNDING_RATES_UNAVAILABLE": 9,
+          "L2_CONNECTION_GAP_CROSSED": 303,
+          "NO_OBSERVED_BOOK_FOR_COIN": 118,
+          "STALE_OR_MISSING_ENTRY_BOOK": 10,
+          "STALE_OR_MISSING_EXIT_BOOK": 40,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 90
+        },
+        "2026-12-04T23:00Z": {
+          "EXECUTION_CANDIDATE": 841,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 22,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "NO_OBSERVED_BOOK_FOR_COIN": 162,
+          "STALE_OR_MISSING_ENTRY_BOOK": 18,
+          "STALE_OR_MISSING_EXIT_BOOK": 26,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 46
+        },
+        "2026-12-05T00:00Z": {
+          "EXECUTION_CANDIDATE": 89,
+          "FUNDING_RATES_UNAVAILABLE": 4,
+          "NO_OBSERVED_BOOK_FOR_COIN": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 7
+        },
+        "2026-12-05T01:00Z": {
+          "EXECUTION_CANDIDATE": 2
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "total": {
+        "EXECUTION_CANDIDATE": 569,
+        "FUNDING_RATES_UNAVAILABLE": 14,
+        "L2_CONNECTION_GAP_CROSSED": 29,
+        "L2_GAP_EPOCH_CROSSED": 1,
+        "NON_LOCAL_FORWARD_SOURCE": 3,
+        "STALE_OR_MISSING_ENTRY_BOOK": 2,
+        "STALE_OR_MISSING_EXIT_BOOK": 7,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 13
+      },
+      "par_marche": {
+        "ADA": {
+          "EXECUTION_CANDIDATE": 11
+        },
+        "AERO": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "APT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "ARB": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "AVAX": {
+          "EXECUTION_CANDIDATE": 19,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "BNB": {
+          "EXECUTION_CANDIDATE": 9
+        },
+        "BTC": {
+          "EXECUTION_CANDIDATE": 59,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 5
+        },
+        "DOGE": {
+          "EXECUTION_CANDIDATE": 7
+        },
+        "DOT": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "DYM": {
+          "EXECUTION_CANDIDATE": 9,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "ENA": {
+          "EXECUTION_CANDIDATE": 6
+        },
+        "ETH": {
+          "EXECUTION_CANDIDATE": 19,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ETHFI": {
+          "EXECUTION_CANDIDATE": 5
+        },
+        "FARTCOIN": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "HYPE": {
+          "EXECUTION_CANDIDATE": 17,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "LINK": {
+          "EXECUTION_CANDIDATE": 16
+        },
+        "LIT": {
+          "EXECUTION_CANDIDATE": 22,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "LTC": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "MON": {
+          "EXECUTION_CANDIDATE": 2,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1
+        },
+        "NEAR": {
+          "EXECUTION_CANDIDATE": 49,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ONDO": {
+          "EXECUTION_CANDIDATE": 16,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "PONS": {
+          "EXECUTION_CANDIDATE": 1,
+          "FUNDING_RATES_UNAVAILABLE": 1
+        },
+        "PUMP": {
+          "EXECUTION_CANDIDATE": 16,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "SOL": {
+          "EXECUTION_CANDIDATE": 24
+        },
+        "STBL": {
+          "EXECUTION_CANDIDATE": 2
+        },
+        "STRK": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "SUI": {
+          "EXECUTION_CANDIDATE": 11,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "TAO": {
+          "EXECUTION_CANDIDATE": 33,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "TRUMP": {
+          "EXECUTION_CANDIDATE": 21,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "UNI": {
+          "EXECUTION_CANDIDATE": 25,
+          "FUNDING_RATES_UNAVAILABLE": 2
+        },
+        "VVV": {
+          "EXECUTION_CANDIDATE": 36,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "XMR": {
+          "EXECUTION_CANDIDATE": 38,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 4,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "XPL": {
+          "EXECUTION_CANDIDATE": 4
+        },
+        "XRP": {
+          "EXECUTION_CANDIDATE": 4,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "ZEC": {
+          "EXECUTION_CANDIDATE": 3
+        },
+        "ZETA": {
+          "EXECUTION_CANDIDATE": 4,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "ZRO": {
+          "EXECUTION_CANDIDATE": 44,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "io:SNDK": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "kPEPE": {
+          "EXECUTION_CANDIDATE": 23,
+          "L2_CONNECTION_GAP_CROSSED": 3
+        },
+        "xyz:CBRS": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:NATGAS": {
+          "EXECUTION_CANDIDATE": 1
+        },
+        "xyz:SKHX": {
+          "EXECUTION_CANDIDATE": 1
+        }
+      },
+      "par_heure_utc": {
+        "2026-12-12T04:00Z": {
+          "EXECUTION_CANDIDATE": 10,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T05:00Z": {
+          "EXECUTION_CANDIDATE": 10
+        },
+        "2026-12-12T06:00Z": {
+          "EXECUTION_CANDIDATE": 14
+        },
+        "2026-12-12T07:00Z": {
+          "EXECUTION_CANDIDATE": 19,
+          "L2_CONNECTION_GAP_CROSSED": 12
+        },
+        "2026-12-12T08:00Z": {
+          "EXECUTION_CANDIDATE": 23,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 4
+        },
+        "2026-12-12T09:00Z": {
+          "EXECUTION_CANDIDATE": 40,
+          "NON_LOCAL_FORWARD_SOURCE": 1
+        },
+        "2026-12-12T10:00Z": {
+          "EXECUTION_CANDIDATE": 12,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T11:00Z": {
+          "EXECUTION_CANDIDATE": 12
+        },
+        "2026-12-12T12:00Z": {
+          "EXECUTION_CANDIDATE": 17,
+          "FUNDING_RATES_UNAVAILABLE": 3
+        },
+        "2026-12-12T13:00Z": {
+          "EXECUTION_CANDIDATE": 28,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T14:00Z": {
+          "EXECUTION_CANDIDATE": 39
+        },
+        "2026-12-12T15:00Z": {
+          "EXECUTION_CANDIDATE": 26
+        },
+        "2026-12-12T16:00Z": {
+          "EXECUTION_CANDIDATE": 20,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T17:00Z": {
+          "EXECUTION_CANDIDATE": 24,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T18:00Z": {
+          "EXECUTION_CANDIDATE": 42,
+          "L2_CONNECTION_GAP_CROSSED": 1
+        },
+        "2026-12-12T19:00Z": {
+          "EXECUTION_CANDIDATE": 33,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-12-12T20:00Z": {
+          "EXECUTION_CANDIDATE": 22,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_GAP_EPOCH_CROSSED": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-12-12T21:00Z": {
+          "EXECUTION_CANDIDATE": 16,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 2
+        },
+        "2026-12-12T22:00Z": {
+          "EXECUTION_CANDIDATE": 10,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "2026-12-12T23:00Z": {
+          "EXECUTION_CANDIDATE": 45,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 1,
+          "NON_LOCAL_FORWARD_SOURCE": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 3
+        },
+        "2026-12-13T00:00Z": {
+          "EXECUTION_CANDIDATE": 19
+        },
+        "2026-12-13T01:00Z": {
+          "EXECUTION_CANDIDATE": 8,
+          "FUNDING_RATES_UNAVAILABLE": 1,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        },
+        "2026-12-13T02:00Z": {
+          "EXECUTION_CANDIDATE": 27,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 4
+        },
+        "2026-12-13T03:00Z": {
+          "EXECUTION_CANDIDATE": 29,
+          "FUNDING_RATES_UNAVAILABLE": 2,
+          "L2_CONNECTION_GAP_CROSSED": 2,
+          "STALE_OR_MISSING_EXIT_BOOK": 1
+        },
+        "2026-12-13T04:00Z": {
+          "EXECUTION_CANDIDATE": 24,
+          "L2_CONNECTION_GAP_CROSSED": 3,
+          "STALE_OR_MISSING_ENTRY_BOOK": 1,
+          "STALE_OR_MISSING_EXIT_BOOK": 1,
+          "STALE_OR_MISSING_REFERENCE_BOOK": 1
+        }
+      }
+    }
+  ],
+  "priorites_historiques": [
+    {
+      "marche": "BTC",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 167,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "HYPE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 152,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ZEC",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 129,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ETH",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 96,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BTC",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 86,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SOL",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 63,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BTC",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 60,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "kPEPE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 45,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "DOGE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 36,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "XMR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 34,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BTC",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 33,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "BTC",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 33,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "WLFI",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 32,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "NEAR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 30,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "SUI",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 28,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "XRP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 27,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "DOT",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 24,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PUMP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 22,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "UNI",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 22,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "W",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 22,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BTC",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 21,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "XLM",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 20,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "xyz:SHAZ",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 20,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ADA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 19,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ZRO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 19,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "FIL",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 18,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "xyz:SPCX",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 18,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "LIT",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 17,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "MORPHO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 15,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BNB",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 13,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ENA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 13,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "io:NVDA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 13,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "AAVE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 12,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ADA",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 12,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "BLUR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 12,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ETH",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 12,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "INJ",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 12,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "PONS",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 12,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:NBIS",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 12,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "DOGE",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 11,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "XPL",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 11,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ASTER",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 10,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "HYPE",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 10,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "LDO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 10,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "LINK",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 10,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PENDLE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 10,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PYTH",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 10,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "VVV",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 10,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "XMR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 10,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "io:CRCL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 10,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:DRAM",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 10,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:SNDK",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 10,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:QNT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 10,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "APE",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 9,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 9,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "FET",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 9,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "STRK",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 9,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "TIA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 9,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "WLD",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 9,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "kBONK",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 9,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ADA",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 8,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ICP",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 8,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "MEGA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 8,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "NEAR",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 8,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "ONDO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 8,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ZEC",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 8,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "io:IONQ",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 8,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:GOLD",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 8,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ALGO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "BLUR",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 7,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "BNB",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "CASHCAT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 7,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "GRAM",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 7,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ICP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 7,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "LIT",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PENGU",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "POL",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "TAO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 7,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "XPL",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 7,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "xyz:BABA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 7,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:NVDA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 7,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ADA",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 6,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "BCH",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "FARTCOIN",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "GRASS",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "LTC",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "MON",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "OP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "RESOLV",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "RUNE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 6,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "STX",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "USELESS",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "WIF",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 6,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "XRP",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 6,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "io:AAPL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:INTC",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:META",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:MU",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 6,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "BOME",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "CHIP",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ETH",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 5,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "HBAR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 5,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "HEMI",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "INJ",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 5,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PENGU",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 5,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "PUMP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 5,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SEI",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 5,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "SKY",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 5,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "SUI",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 5,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "TRUMP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 5,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ZRO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 5,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "io:EWY",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:GOOGL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:IONQ",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 5,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "io:TCNT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 5,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "APT",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 4,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ARB",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 4,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "AZTEC",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 4,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "BIO",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 4,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "DASH",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 4,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "GALA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 4,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "JUP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 4,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "NEAR",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 4,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "PAXG",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 4,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "POL",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 4,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SYRUP",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 4,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "VVV",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 4,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "W",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 4,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "io:CRCL",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 4,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "xyz:TSLA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 4,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "AAVE",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ADA",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ALT",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BANANA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 3,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "BCH",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "BLUR",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "CC",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "DOGE",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 3,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "DYM",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ETH",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ETHFI",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "HYPE",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "IMX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "JUP",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "JUP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ONDO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "PUMP",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "SPX",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "TRUMP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "UNI",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 3,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "VIRTUAL",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "VVV",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "XLM",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ZRO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 3,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "kSHIB",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 3,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "xyz:CL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 3,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:GOOGL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 3,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "AAVE",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "AAVE",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "AAVE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "AERO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ALGO",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "AR",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ARB",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ASTER",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "BNB",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "CAKE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "CC",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "CC",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "CC",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "CFX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "CHIP",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "DOGE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "DOT",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "EIGEN",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "HBAR",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "ICP",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ICP",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "ICP",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "IO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "KAS",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "NOT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "OP",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "PENGU",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "PONS",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "PONS",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "POPCAT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "PUMP",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "PUMP",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "PURR",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "RENDER",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "STRK",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SUI",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "SUI",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "TRX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "UNI",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "VIRTUAL",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "W",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "WIF",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ZEC",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "ZEC",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 2,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "ZRO",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "io:NBIS",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "kLUNC",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "kPEPE",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "kPEPE",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "kPEPE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "xyz:ANT",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 2,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "xyz:ANT",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 2,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "xyz:BOT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:SKHX",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "xyz:SKHX",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 2,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:SP500",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 2,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "2Z",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "2Z",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "AERO",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "AERO",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "AERO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ALGO",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "ALGO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ALGO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ALT",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "ALT",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "ANIME",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "ANIME",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ANIME",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "ANIME",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ANIME",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "APT",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "APT",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "APT",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "AR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "AR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ASTER",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ATOM",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ATOM",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "ATOM",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ATOM",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "AVAX",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "BERA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "BERA",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "BLUR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "BLUR",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "BNB",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "BNB",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "CAKE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "CFX",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "CRV",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "DYDX",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "DYM",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "EIGEN",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ENS",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "ENS",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ETH",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 1,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "ETH",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ETHFI",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "FIL",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "HBAR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "HBAR",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "ICP",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "IMX",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "IMX",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "INJ",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "IOTA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "IOTA",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "JTO",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "JTO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "JTO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "LDO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "LINEA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "LINEA",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "LINK",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "LINK",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "LIT",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 1,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "LIT",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "LTC",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "LTC",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "MET",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "MON",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "MON",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "MON",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "MORPHO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "NEAR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "NEAR",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 1,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "NEO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ONDO",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "ONDO",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "ONDO",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "OP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ORDI",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "PAXG",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PAXG",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "PENDLE",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "POL",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "POL",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "PONS",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "POPCAT",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PURR",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "PURR",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "PURR",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "PYTH",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "PYTH",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "RENDER",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "RUNE",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "RUNE",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "S",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "S",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "S",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SAGA",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "SEI",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "SOL",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "SOL",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "SPX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "STRK",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "STX",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "TAO",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "TAO",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "TIA",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "TNSR",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "TRUMP",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "TRUMP",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 1,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "VIRTUAL",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "VVV",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "WIF",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "WLD",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "WLFI",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "WLFI",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "WLFI",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "XMR",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "XMR",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "XMR",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "XRP",
+      "motif": "NON_LOCAL_FORWARD_SOURCE",
+      "signaux": 1,
+      "action": "Vérifier la provenance locale des signaux forward"
+    },
+    {
+      "marche": "XRP",
+      "motif": "STALE_OR_MISSING_EXIT_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de sortie"
+    },
+    {
+      "marche": "XRP",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ZEC",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "ZETA",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "ZETA",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "io:ANTH",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "io:GPRO",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "io:MU",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "io:NBIS",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "kBONK",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "kBONK",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "kLUNC",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "kSHIB",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "xyz:AAPL",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "xyz:AAPL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:AAPL",
+      "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets d’entrée"
+    },
+    {
+      "marche": "xyz:AMD",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "xyz:ANT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:ANT",
+      "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+      "signaux": 1,
+      "action": "Vérifier la fraîcheur des carnets de référence"
+    },
+    {
+      "marche": "xyz:BRENTOIL",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:COIN",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:COST",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "xyz:COST",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "xyz:GBP",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:GOLD",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "xyz:MRNA",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:MSFT",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:MSTR",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:NFLX",
+      "motif": "L2_CONNECTION_GAP_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+    },
+    {
+      "marche": "xyz:ORCL",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    },
+    {
+      "marche": "xyz:PLTR",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:SKHX",
+      "motif": "L2_GAP_EPOCH_CROSSED",
+      "signaux": 1,
+      "action": "Vérifier les ruptures et la reprise de l’époque L2"
+    },
+    {
+      "marche": "xyz:SNDK",
+      "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+      "signaux": 1,
+      "action": "Vérifier la présence de carnets observés pour ce marché"
+    },
+    {
+      "marche": "xyz:XYZ100",
+      "motif": "FUNDING_RATES_UNAVAILABLE",
+      "signaux": 1,
+      "action": "Vérifier la couverture des règlements et des oracles de funding"
+    }
+  ],
+  "preuve_economique": false
+}

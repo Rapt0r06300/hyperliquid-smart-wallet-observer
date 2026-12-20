@@ -203,8 +203,18 @@ def producteurs_du_certificateur(budget_fin: float, maximum: int | None = MAX_PA
 
         return {"cache": str(banc.construire_le_cache(racine, dire))}
 
+    def meilleur_prix_des_places(racine: Path, dire: Callable[[str], None]) -> dict[str, Any]:
+        # 17/12/2026 (Florent : « il faut que le labo télécharge les ticks ») : le meilleur prix de Binance, Bybit et
+        # Bitget, reconstruit depuis leurs carnets CryptoHFTData compactés ; rangé dans le coffre EXTERNE (dépôt privé).
+        import meilleur_prix_des_places as mp
+
+        bilan = mp.produire(racine, dire=dire, budget_fin=budget_fin, maximum=maximum)
+        dire(f"   meilleur prix des places : {bilan['nouveaux']} jour(s) neuf(s), {bilan['deja_faits']} déjà fait(s)")
+        return {**{k: v for k, v in bilan.items() if k != "refus"}, "refus": bilan["refus"][:20]}
+
     return [("barres de nos fragments", nos_barres), ("historique externe en barres", historique_externe),
-            ("funding horaire", funding), ("cache du banc des hypothèses", cache_du_banc)]
+            ("funding horaire", funding), ("cache du banc des hypothèses", cache_du_banc),
+            ("meilleur prix des places (carnets CryptoHFTData)", meilleur_prix_des_places)]
 
 
 def deposer(racine: Path, *, producteurs: Sequence[tuple[str, Callable[[Path, Callable[[str], None]], Any]]] | None = None,

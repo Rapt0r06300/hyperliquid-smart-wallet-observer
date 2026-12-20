@@ -178,6 +178,7 @@ def carnets_du_coffre(
     familles: Sequence[str] = FAMILLES_DE_CARNETS,
     fenetre_ms: int = MAX_BOOK_AGE_MS,
     instants_par_coin: Mapping[str, Sequence[int]] | None = None,
+    retards_avant_signal_ms: Sequence[int] = (),
     par_ancre: int = 1,
     lire_flux: Any = None,
     lire_lignes: Any = None,   # 14/12/2026 : (coins, debut_ms, fin_ms) -> carnets téléchargés, au lieu du coffre
@@ -197,6 +198,10 @@ def carnets_du_coffre(
     """
     from hl_observer.backtesting import coffre_tranches
 
+    if any(type(retard) is not int or retard <= 0 for retard in retards_avant_signal_ms):
+        raise ValueError("retard avant signal invalide")
+    if retards_avant_signal_ms and instants_par_coin is None:
+        raise ValueError("instants par coin requis pour les retards avant signal")
     coins = sorted(set(coins)) if instants_par_coin is None else sorted(
         {coin for coin in coins if instants_par_coin.get(coin)})
     if not coins:
@@ -232,12 +237,14 @@ def carnets_du_coffre(
                 delai_ms=int(cv.COPY_DELAY_MS),
                 horizons_ms=horizons,
                 pas_ms=pas_ms,
+                retards_avant_signal_ms=retards_avant_signal_ms,
             )
             for coin, instants in instants_par_coin.items() if coin in coins
         }
 
     apres_ms = _fenetre_apres_signal()
-    debut_utile, fin_utile = debut_ms - fenetre_ms, fin_ms + apres_ms
+    recul_max = max(retards_avant_signal_ms, default=0)
+    debut_utile, fin_utile = debut_ms - fenetre_ms - recul_max, fin_ms + apres_ms
     retard_max = int(cv.MAX_TARGET_LAG_MS)
     densite: dict[tuple[str, int, int, str, int], list[tuple[int, int]]] = {}
     trop_denses = 0

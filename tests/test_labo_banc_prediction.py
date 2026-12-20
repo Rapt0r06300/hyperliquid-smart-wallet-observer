@@ -43,6 +43,21 @@ def test_sans_assez_d_histoire_le_banc_ne_conclut_rien() -> None:
     assert rapport["blocs"] == 0 and rapport["meilleure"] is None
 
 
+def test_comparaison_appariee_ne_favorise_pas_les_blocs_absents() -> None:
+    comparaison = B._comparer_rangs({
+        "penchants": {1: 0.3, 2: 0.2},
+        "substitut": {1: 0.1, 3: 0.99},
+    })
+    assert comparaison["blocs_communs"] == 1
+    assert comparaison["meilleure"] == "penchants"
+    assert comparaison["comparaisons_appariees"]["substitut"]["ecart_moyen"] == pytest.approx(-0.2)
+
+
+def test_comparaison_sans_bloc_commun_ou_ex_aequo_s_abstient() -> None:
+    assert B._comparer_rangs({"penchants": {1: 0.3}, "substitut": {2: 0.9}})["meilleure"] is None
+    assert B._comparer_rangs({"penchants": {1: 0.3}, "substitut": {1: 0.3}})["meilleure"] is None
+
+
 def test_les_rangs_moyens_rendent_spearman_invariant_aux_permutations_d_ex_aequo() -> None:
     un = B._correlation_de_rang([0, 0, 1, 1], [0, 1, 2, 3])
     deux = B._correlation_de_rang([0, 0, 1, 1], [1, 0, 3, 2])
@@ -92,9 +107,27 @@ def test_egalite_a_la_frontiere_du_quart_est_partagee_et_non_double_comptee() ->
         [0, 4, 3, 2, 1, -1, -2, -3],
         [10, 9, 9, 9, 8, 7, 6, 5],
     )
-    assert motif_frontiere_cible is None and score_frontiere_cible == pytest.approx(1.0)
+    # Une seule des trois cibles à 9 occupe la deuxième place du quart.
+    assert motif_frontiere_cible is None and score_frontiere_cible == pytest.approx(1 / 3)
     assert B._taux_meilleur_quart([1] * 8, list(range(8))) == (None, "PREDICTIONS_NON_DISCRIMINANTES")
     assert B._taux_meilleur_quart(list(range(8)), [-8] * 8) == (None, "CIBLE_NON_DISCRIMINANTE")
+
+
+def test_fenetre_recente_ne_lit_que_le_prefixe_passe(monkeypatch) -> None:
+    vus = []
+
+    def profil(campagnes, domaines, *, strates):
+        vus.extend(campagnes[0][0])
+        return {"x": [0.0, 1.0]}
+
+    monkeypatch.setattr(B.A, "profil_des_reglages", profil)
+    passe = [{"parameters": {"x": i % 2}, "note": i} for i in range(150)]
+    bloc = [{"parameters": {"x": 1}, "note": -999999}]
+    methode = B._methodes({"x": [0, 1]}, ())["penchants_recents"]
+    assert methode(passe, bloc, 0) == [1.0]
+    assert vus == passe[-B.FENETRE_RECENTE:]
+    bloc[0]["note"] = 999999
+    assert methode(passe, bloc, 0) == [1.0]
 
 
 def test_les_lignes_sans_resultat_sont_comptabilisees_globalement_et_par_bloc() -> None:

@@ -21,6 +21,7 @@ from hl_observer.backtesting.copy_vault_executable import PaperPortfolioLedger
 from hl_observer.backtesting.copy_vault_protocol import (
     MAX_GROSS_EXPOSURE_USD,
     MAX_OPEN_POSITIONS,
+    NOTIONAL_USD,
     RUNTIME_PAPER_MAX_POSITION_USD,
 )
 from hl_observer.backtesting.train_statistics import summarize_train_rows
@@ -36,20 +37,21 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW_REPORT = ROOT / "runtime" / "reports" / "economic_campaigns" / "raw" / "copy_vault.json"
 
 MECHANISM_FEATURES = {
-    "EXIT_HAZARD": "feature_fill_count",
-    "INDEPENDENT_CONSENSUS": "feature_prior_consensus",
-    "BURST_ACCELERATION": "feature_burst_rate_hz",
+    "EXIT_HAZARD": "feature_exit_hazard",
+    "INDEPENDENT_CONSENSUS": "feature_independent_consensus",
+    "BURST_ACCELERATION": "feature_burst_acceleration_hz_per_s",
     "EXECUTION_EFFICIENCY": "feature_execution_efficiency",
     "CAPACITY_SLACK": "feature_signal_capacity_slack",
     "L2_STATE_INTERACTION": "feature_l2_state_quality",
     "DEVIATION_REENTRY": "feature_price_deviation_reentry",
     "CROSS_VENUE_ANTICIPATION": "feature_cross_venue_lead_ms",
-    "TOXICITY_VETO": "feature_prior_vault_mean_net",
+    "TOXICITY_VETO": "feature_adverse_selection",
     "ROTATION_FLOW": "feature_rotation",
-    "REGIME_PERSISTENCE": "feature_prior_vault_mean_net",
-    "NET_EXPOSURE_IMBALANCE": "feature_prior_consensus",
+    "REGIME_PERSISTENCE": "feature_regime_persistence",
+    "NET_EXPOSURE_IMBALANCE": "feature_net_exposure_imbalance",
     "FUNDING_CONTEXT": "feature_funding_context",
 }
+DISABLED_MECHANISMS = frozenset({"CROSS_VENUE_ANTICIPATION"})
 
 _CACHE: tuple[
     tuple[int, int, str],
@@ -94,11 +96,126 @@ def _economic_row_is_valid(row: Mapping[str, Any]) -> bool:
     return accounting is not None
 
 
-def _paper_accounting_values(
-    row: Mapping[str, Any],
-) -> tuple[Decimal, Decimal, Decimal] | None:
-    """Validate replay PnL and exact entry-cost reserve before portfolio replay."""
+def _observed_signal_context(
+    entries: Sequence[Mapping[str, Any]], metaorders: Sequence[Mapping[str, Any]]
+) -> dict[str, dict[str, float | None]]:
+    """Build context from received SAFE signals, including ones never executed.
 
+    Counts describe the observed input tape. They do not prove complete market
+    coverage. An absent lookback or ambiguous identity remains unknown.
+    """
+    from hl_observer.backtesting.copy_vault_causal_selection import (
+        _event_identity,
+        _source_evidence_reference,
+        causal_live_observation,
+    )
+    from hl_observer.backtesting.copy_vault_protocol import (
+        COPYABLE_ENTRY_ACTIONS,
+        canonical_copy_vault_coin,
+        expected_open_direction,
+    )
+    from hl_observer.collection.forward_poll_fills import is_local_forward_source
+
+    targets = []
+    for row in metaorders:
+        ts, identity = row.get("signal_ts_ms"), row.get("metaorder_id")
+        if (row.get("signal_time_basis") == "LOCAL_RECEIPT" and row.get("causal_forward_eligible") is True
+                and type(ts) is int and ts > 0 and isinstance(identity, str) and identity):
+            targets.append((ts, identity, str(row.get("vault") or "").lower(),
+                            canonical_copy_vault_coin(row.get("coin")), row.get("direction"),
+                            row.get("first_event_id")))
+    if not targets:
+        return {}
+    targets.sort(key=lambda t: (t[0], t[1]))
+    lower, upper = targets[0][0] - 3_600_000, targets[-1][0]
+    events: dict[str, tuple[int, str, str, int, bool]] = {}
+    event_catalogs: dict[str, str] = {}
+    event_provenance: dict[str, tuple[Any, ...] | None] = {}
+    for row in entries:
+        direction, vault = row.get("direction"), row.get("vault")
+        coin = canonical_copy_vault_coin(row.get("coin"))
+        if (type(direction) is not int or direction not in (-1, 1) or not isinstance(vault, str)
+                or not vault.strip() or not coin or row.get("action") not in COPYABLE_ENTRY_ACTIONS
+                or expected_open_direction(row) != direction or not is_local_forward_source(row.get("source"))
+                or not causal_live_observation(row)):
+            continue
+        receipt = row.get("received_at_ms")
+        notional = _number(row.get("taille_usd"))
+        if type(receipt) is not int or not lower <= receipt <= upper or notional is None or notional <= 0:
+            continue
+        identity = _event_identity({**row, "taille_usd": notional})
+        evidence = _source_evidence_reference(row, event_id=identity)
+        safe = bool(evidence is not None and evidence.get("quality") == "SAFE"
+                    and evidence.get("forward_evidence_allowed") is True)
+        catalog = str(evidence["source_catalog_sha256"]) if safe else ""
+        event = (receipt, vault.lower(), coin, direction, safe)
+        provenance = (tuple(evidence.get(key) for key in (
+            "dataset_id", "shard_sha256", "raw_frame_sha256", "source_catalog_sha256", "event_ts_ms",
+        )) if evidence is not None else None)
+        if identity in events and (events[identity] != event or event_catalogs[identity] != catalog
+                                   or event_provenance[identity] != provenance):
+            raise RuntimeError("CONTRADICTORY_SIGNAL_CONTEXT_IDENTITY")
+        events[identity] = event
+        event_catalogs[identity] = catalog
+        event_provenance[identity] = provenance
+
+    ordered = sorted((event[0], identity, *event[1:]) for identity, event in events.items())
+    recent: deque[tuple[int, str, str, int, bool]] = deque()
+    counts: dict[tuple[str, int], Counter[str]] = {}
+    uncertain: dict[tuple[str, int], Counter[str]] = {}
+    latest: dict[str, tuple[int, set[str], bool]] = {}
+    seen_catalogs: set[str] = set()
+    result: dict[str, dict[str, float | None]] = {}
+    cursor = 0
+    first_receipt = next((event[0] for event in ordered if event[-1]), None)
+    for ts, identity, vault, coin, direction, first_id in targets:
+        result[identity] = {"feature_prior_consensus": None, "feature_rotation": None}
+        first_event = events.get(first_id) if isinstance(first_id, str) else None
+        if first_event != (ts, vault, coin, direction, True):
+            continue
+        while cursor < len(ordered) and ordered[cursor][0] < ts:
+            at, event_id, other_vault, other_coin, side, safe = ordered[cursor]
+            cursor += 1
+            if safe:
+                seen_catalogs.add(event_catalogs[event_id])
+            recent.append((at, other_vault, other_coin, side, safe))
+            (counts if safe else uncertain).setdefault((other_coin, side), Counter())[other_vault] += 1
+            previous = latest.get(other_vault)
+            if previous is None or previous[0] != at:
+                latest[other_vault] = (at, {other_coin}, safe)
+            else:
+                previous[1].add(other_coin)
+                latest[other_vault] = (at, previous[1], previous[2] and safe)
+        while recent and recent[0][0] < ts - 300_000:
+            _, old_vault, old_coin, old_side, safe = recent.popleft()
+            table = counts if safe else uncertain
+            bucket = table[(old_coin, old_side)]
+            bucket[old_vault] -= 1
+            if not bucket[old_vault]:
+                del bucket[old_vault]
+            if not bucket:
+                del table[(old_coin, old_side)]
+        if seen_catalogs - {event_catalogs[first_id]}:
+            # Never combine generations, and never let a future catalog affect
+            # a decision made before that catalog was observed.
+            continue
+        unknown_others = uncertain.get((coin, direction), {})
+        others = counts.get((coin, direction), {})
+        observed_others = sum(v != vault for v in others)
+        if (first_receipt is not None and first_receipt <= ts - 300_000
+                and observed_others and not any(v != vault for v in unknown_others)):
+            # A positive observation is a lower bound. No observed peer does not
+            # establish a complete, gap-free window with zero peers.
+            result[identity]["feature_prior_consensus"] = float(observed_others)
+        previous = latest.get(vault)
+        if (previous is not None and previous[2] and ts - previous[0] <= 3_600_000
+                and len(previous[1]) == 1):
+            result[identity]["feature_rotation"] = float(coin not in previous[1])
+    return result
+
+
+def _reconciled_trade_values(row: Mapping[str, Any]) -> tuple[Decimal, Decimal] | None:
+    """Check trade-level costs without consulting the final portfolio state."""
     notional = decimal_value(row.get("notional_usd"))
     gross = decimal_value(row.get("gross_pnl_usd"))
     net = decimal_value(row.get("net_pnl_usd"))
@@ -128,6 +245,73 @@ def _paper_accounting_values(
         if reconciled_net is not None
         else None
     )
+    if discrepancy is None or discrepancy.copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE:
+        return None
+    return notional, net
+
+
+def _reconciled_funding_net(row: Mapping[str, Any], net: Decimal) -> Decimal | None:
+    """Require a reconciled funding cashflow, including the hourly boundary check."""
+    entry, exit_ts = row.get("entry_ts_ms"), row.get("exit_ts_ms")
+    if type(entry) is not int or type(exit_ts) is not int or not 0 < entry < exit_ts:
+        return None
+    hour = 3_600_000
+    # Ordering at an exact settlement boundary is not established by ms alone.
+    if entry % hour == 0 or exit_ts % hour == 0:
+        return None
+    crossings = exit_ts // hour - entry // hour
+    if type(row.get("settlement_crossing_count")) is not int or row["settlement_crossing_count"] != crossings:
+        return None
+    carry = decimal_value(row.get("carry_pnl_usd"))
+    carry_exact = decimal_value(row.get("carry_pnl_usd_exact_decimal"))
+    after = decimal_value(row.get("net_after_carry_usd"))
+    after_exact = decimal_value(row.get("net_after_carry_usd_exact_decimal"))
+    status = row.get("carry_status")
+    if (
+        carry is None or carry_exact is None or after is None or after_exact is None
+        or not (
+            (status == "MEASURED_ZERO_NO_SETTLEMENT_CROSSED" and crossings == 0 and carry == carry_exact == 0)
+            or (status == "MEASURED" and crossings == 0 and carry == carry_exact == 0
+                and bool(row.get("carry_provenance")))
+        )
+    ):
+        return None
+    expected = decimal_sum((net, carry_exact))
+    if expected is None:
+        return None
+    for left, right in ((carry, carry_exact), (after, after_exact), (after_exact, expected)):
+        difference = decimal_difference(left, right)
+        if difference is None or difference.copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE:
+            return None
+    return min(after, after_exact, expected)
+
+
+def _closed_result_net(row: Mapping[str, Any]) -> Decimal | None:
+    """Read a closed trade without consulting end-of-campaign portfolio fields."""
+    signal, entry, exit_ts = (row.get(k) for k in ("signal_ts_ms", "entry_ts_ms", "exit_ts_ms"))
+    trade = _reconciled_trade_values(row)
+    if not (
+        all(type(t) is int for t in (signal, entry, exit_ts))
+        and 0 < signal <= entry < exit_ts
+        and isinstance(row.get("trade_id"), str) and row["trade_id"].strip()
+        and row.get("financeable_under_paper_policy") is True
+        and trade is not None
+    ):
+        return None
+    return _reconciled_funding_net(row, trade[1])
+
+
+def _paper_accounting_values(
+    row: Mapping[str, Any],
+) -> tuple[Decimal, Decimal, Decimal] | None:
+    """Validate replay PnL and exact entry-cost reserve before portfolio replay."""
+    trade = _reconciled_trade_values(row)
+    if trade is None:
+        return None
+    notional, execution_net = trade
+    net = _reconciled_funding_net(row, execution_net)
+    if net is None:
+        return None
     reserve = decimal_value(row.get("entry_fee_reserve_usd_exact_decimal"))
     reported_reserve = decimal_value(row.get("entry_fee_reserve_usd"))
     reserve_basis = decimal_value(row.get("entry_fee_reserve_basis_usd_exact_decimal"))
@@ -148,9 +332,7 @@ def _paper_accounting_values(
             context.rounding = ROUND_CEILING
             expected_reserve = reserve_basis * reserve_rate / Decimal(10_000)
     if (
-        discrepancy is None
-        or discrepancy.copy_abs() > USD_RECONCILIATION_ABS_TOLERANCE
-        or reserve is None
+        reserve is None
         or reserve < 0
         or reported_reserve is None
         or reserve_discrepancy is None
@@ -171,7 +353,7 @@ def _paper_accounting_values(
     return notional, net, reserve
 
 
-def _metaorder_feature_index() -> dict[str, dict[str, float | None]]:
+def _metaorder_feature_index() -> dict[str, dict[str, Any]]:
     """Build features available at the first-fill signal, never from later slices."""
 
     from hl_observer.backtesting.copy_vault_causal_selection import cluster_metaorders
@@ -179,7 +361,8 @@ def _metaorder_feature_index() -> dict[str, dict[str, float | None]]:
 
     entries, _audit = pipeline_copie_reel.charger_entrees_alpha_avec_audit(ROOT)
     metaorders, _meta_audit = cluster_metaorders(entries)
-    result: dict[str, dict[str, float]] = {}
+    signal_context = _observed_signal_context(entries, metaorders)
+    result: dict[str, dict[str, Any]] = {}
     for row in metaorders:
         identity = str(row.get("metaorder_id") or "")
         members = [item for item in (row.get("member_events") or []) if isinstance(item, Mapping)]
@@ -213,7 +396,20 @@ def _metaorder_feature_index() -> dict[str, dict[str, float | None]]:
             and first_notional > 0.0
             and first_move is not None
         )
+        refs = row.get("source_evidence_refs") or ()
+        first_ref = next((ref for ref in refs if isinstance(ref, Mapping)
+                          and ref.get("event_id") == first_event_id
+                          and ref.get("quality") == "SAFE"
+                          and ref.get("manifest_verified") is True
+                          and ref.get("replay_compatible") is True
+                          and ref.get("forward_evidence_allowed") is True), None)
         result[identity] = {
+            "_source_catalog_sha256": first_ref.get("source_catalog_sha256") if first_ref else None,
+            "_source_dataset_id": first_ref.get("dataset_id") if first_ref else None,
+            "_source_shard_sha256": first_ref.get("shard_sha256") if first_ref else None,
+            "_source_raw_sha256": first_ref.get("raw_frame_sha256") if first_ref else None,
+            "_first_event_id": first_event_id,
+            "_signal_ts_ms": signal_ts_ms,
             # The canonical campaign emits its decision at the first fill. At that
             # point count is exactly one; burst and acceleration need later fills.
             "feature_fill_count": 1.0 if prefix_is_measurable else None,
@@ -221,8 +417,107 @@ def _metaorder_feature_index() -> dict[str, dict[str, float | None]]:
             "feature_size_acceleration": None,
             "feature_leader_notional_usd": first_notional if prefix_is_measurable else None,
             "feature_move_fraction": first_move if prefix_is_measurable else None,
+            **signal_context.get(identity, {}),
         }
     return result
+
+
+def _bound_metaorder_features(
+    trades: Sequence[Mapping[str, Any]], features: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, float | None]]:
+    """Join features only to the same signal and verified source generation."""
+    bound: dict[str, dict[str, float | None]] = {}
+    for row in trades:
+        identity = row.get("metaorder_id")
+        feature = features.get(identity) if isinstance(identity, str) else None
+        refs = row.get("leader_fill_evidence_refs")
+        if not feature or row.get("leader_fill_evidence_status") != "SAFE_CAUSAL_COMPLETE" or not isinstance(refs, list):
+            continue
+        catalog = feature.get("_source_catalog_sha256")
+        if not isinstance(catalog, str) or len(catalog) != 64 or any(c not in "0123456789abcdef" for c in catalog):
+            continue
+        first_id = feature.get("_first_event_id")
+        signal_ts = feature.get("_signal_ts_ms")
+        dataset = feature.get("_source_dataset_id")
+        shard = feature.get("_source_shard_sha256")
+        raw = feature.get("_source_raw_sha256")
+        if (not isinstance(dataset, str) or not dataset.strip()
+                or any(not isinstance(sha, str) or len(sha) != 64
+                       or any(c not in "0123456789abcdef" for c in sha) for sha in (shard, raw))):
+            continue
+        if (not isinstance(first_id, str) or not first_id or type(signal_ts) is not int or signal_ts <= 0
+                or signal_ts != row.get("signal_ts_ms")):
+            continue
+        if not any(
+            isinstance(ref, Mapping) and ref.get("event_id") == first_id
+            and ref.get("source_catalog_sha256") == catalog and ref.get("dataset_id") == dataset
+            and ref.get("shard_sha256") == shard and ref.get("raw_frame_sha256") == raw
+            and ref.get("quality") == "SAFE"
+            and ref.get("manifest_verified") is True and ref.get("replay_compatible") is True
+            and ref.get("forward_evidence_allowed") is True for ref in refs
+        ):
+            continue
+        bound[identity] = {key: value for key, value in feature.items() if not key.startswith("_")}
+    return bound
+
+
+def _signal_prefix_features(row: Mapping[str, Any]) -> dict[str, float | None]:
+    """Derive prefix features from causal, source-bound replay receipts only.
+
+    A confirmation may contain several fills. Never use the final metaorder
+    count or infer a burst from exchange timestamps when receipts are absent.
+    """
+    empty = {"feature_fill_count": None, "feature_burst_rate_hz": None,
+             "feature_burst_acceleration_hz_per_s": None}
+    signal = row.get("signal_ts_ms")
+    ids = row.get("member_event_ids_at_signal")
+    refs = row.get("leader_fill_evidence_refs")
+    count = row.get("confirmation_fill_count")
+    if (row.get("signal_time_basis") != "LOCAL_RECEIPT"
+            or row.get("causal_forward_eligible") is not True
+            or row.get("leader_fill_evidence_status") != "SAFE_CAUSAL_COMPLETE"
+            or type(signal) is not int or signal <= 0 or type(count) is not int or count <= 0
+            or not isinstance(ids, list) or not isinstance(refs, list)
+            or len(ids) != count or len(refs) != count
+            or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != count):
+        return empty
+    from hl_observer.collection.forward_poll_fills import is_local_forward_source
+
+    seen: set[str] = set()
+    catalogs: set[str] = set()
+    receipts: list[int] = []
+    for ref in refs:
+        if not isinstance(ref, Mapping):
+            return empty
+        event, dataset = ref.get("event_id"), ref.get("dataset_id")
+        exchange, received = ref.get("event_ts_ms"), ref.get("received_at_ms")
+        hashes = (ref.get("source_catalog_sha256"), ref.get("shard_sha256"), ref.get("raw_frame_sha256"))
+        if (not isinstance(event, str) or event not in ids or event in seen
+                or not isinstance(dataset, str) or not dataset.strip()
+                or any(not isinstance(h, str) or len(h) != 64
+                       or any(c not in "0123456789abcdef" for c in h) for h in hashes)
+                or ref.get("quality") != "SAFE" or ref.get("manifest_verified") is not True
+                or ref.get("replay_compatible") is not True or ref.get("forward_evidence_allowed") is not True
+                or not is_local_forward_source(ref.get("source"))
+                or type(exchange) is not int or type(received) is not int
+                or not 0 < exchange <= received <= signal):
+            return empty
+        seen.add(event)
+        catalogs.add(hashes[0])
+        receipts.append(received)
+    if len(catalogs) != 1 or max(receipts) != signal:
+        return empty
+    receipts.sort()
+    span = receipts[-1] - receipts[0]
+    acceleration = None
+    if count >= 3 and all(a < b for a, b in zip(receipts, receipts[1:], strict=False)):
+        first_interval_s = (receipts[1] - receipts[0]) / 1000.0
+        last_interval_s = (receipts[-1] - receipts[-2]) / 1000.0
+        midpoint_distance_s = (receipts[-2] + receipts[-1] - receipts[0] - receipts[1]) / 2000.0
+        acceleration = (1.0 / last_interval_s - 1.0 / first_interval_s) / midpoint_distance_s
+    return {"feature_fill_count": float(count),
+            "feature_burst_rate_hz": (count - 1) * 1000.0 / span if count > 1 and span > 0 else None,
+            "feature_burst_acceleration_hz_per_s": acceleration}
 
 
 def _feature_source_signature() -> tuple[tuple[str, int, int, int, int, int], ...]:
@@ -327,8 +622,6 @@ def _enrich(
         (dict(row) for row in rows),
         key=lambda row: (int(row.get("signal_ts_ms") or 0), str(row.get("trade_id") or "")),
     )
-    recent: deque[dict[str, Any]] = deque()
-    previous_by_vault: dict[str, dict[str, Any] | None] = {}
     closed_net_by_vault: dict[str, float] = {}
     closed_count_by_vault: dict[str, int] = {}
     pending_closed_by_vault: dict[str, list[tuple[int, int, float]]] = {}
@@ -351,30 +644,10 @@ def _enrich(
                 _, _, net_value = heapq.heappop(pending)
                 closed_net_by_vault[active_vault] = closed_net_by_vault.get(active_vault, 0.0) + net_value
                 closed_count_by_vault[active_vault] = closed_count_by_vault.get(active_vault, 0) + 1
-        while recent and signal_ts - int(recent[0].get("signal_ts_ms") or 0) > 300_000:
-            recent.popleft()
         for row in simultaneous:
             vault = str(row.get("vault") or "").lower()
-            coin = str(row.get("coin") or "").upper()
-            direction = int(row.get("direction") or 0)
-            consensus = len(
-                {
-                    str(prior.get("vault") or "").lower()
-                    for prior in recent
-                    if str(prior.get("coin") or "").upper() == coin
-                    and int(prior.get("direction") or 0) == direction
-                    and str(prior.get("vault") or "").lower() != vault
-                }
-            )
-            previous = previous_by_vault.get(vault)
-            rotation = (
-                None
-                if previous is None
-                else 1.0
-                if str(previous.get("coin") or "").upper() != coin
-                and 0 < signal_ts - int(previous.get("signal_ts_ms") or 0) <= 3_600_000
-                else 0.0
-            )
+            signal_features = (metaorder_features or {}).get(str(row.get("metaorder_id") or ""), {})
+            prefix_features = _signal_prefix_features(row)
             prior_count = closed_count_by_vault.get(vault, 0)
             reference_ts = row.get("regime_reference_ts_ms")
             duplicate_reference_ts = row.get("reference_ts_ms")
@@ -392,18 +665,18 @@ def _enrich(
                 if decision_reference_is_verified
                 else None
             )
-            notional = _number(row.get("notional_usd"))
             signal_capacity = (
                 _number(row.get("signal_reference_capacity_usd"))
                 if decision_reference_is_verified
                 else None
             )
+            # Compare with the fixed protocol sizing known before the signal.
+            # A reported fill notional can depend on later execution.
             capacity_slack = (
-                signal_capacity / notional
+                signal_capacity / NOTIONAL_USD
                 if signal_capacity is not None
                 and signal_capacity > 0.0
-                and notional is not None
-                and float(notional) > 0.0
+                and NOTIONAL_USD > 0.0
                 else None
             )
             # Entry latency is measured after the signal. Until a separately
@@ -417,8 +690,22 @@ def _enrich(
             enriched_row = {
                 **row,
                 **dict((metaorder_features or {}).get(str(row.get("metaorder_id") or ""), {})),
-                "feature_prior_consensus": float(consensus),
-                "feature_rotation": rotation,
+                **prefix_features,
+                # Counts of distinct vaults do not prove independence, and past
+                # mean PnL does not measure toxicity or regime persistence. These
+                # mechanisms remain unavailable until their own evidence exists.
+                "feature_exit_hazard": None,
+                "feature_independent_consensus": None,
+                "feature_adverse_selection": None,
+                "feature_regime_persistence": None,
+                "feature_net_exposure_imbalance": None,
+                "feature_price_deviation_reentry": None,
+                "feature_cross_venue_lead_ms": None,
+                "feature_funding_context": None,
+                # Finalized trades are selected using their later execution and
+                # cannot serve as the universe of signals known at decision time.
+                "feature_prior_consensus": signal_features.get("feature_prior_consensus"),
+                "feature_rotation": signal_features.get("feature_rotation"),
                 "feature_prior_vault_mean_net": (
                     closed_net_by_vault[vault] / prior_count if prior_count else None
                 ),
@@ -427,18 +714,10 @@ def _enrich(
                 "feature_l2_state_quality": l2_quality,
             }
             enriched.append(enriched_row)
-        recent.extend(simultaneous)
-        by_vault: dict[str, list[dict[str, Any]]] = {}
         for row in simultaneous:
-            by_vault.setdefault(str(row.get("vault") or "").lower(), []).append(row)
-        for vault, vault_rows in by_vault.items():
-            coins = {str(row.get("coin") or "").upper() for row in vault_rows}
-            previous_by_vault[vault] = (
-                {"coin": next(iter(coins)), "signal_ts_ms": signal_ts}
-                if len(coins) == 1
-                else None
-            )
-        for row in simultaneous:
+            net_after_funding = _closed_result_net(row)
+            if net_after_funding is None:
+                continue
             try:
                 prior_signal_ts = int(row.get("signal_ts_ms") or 0)
                 exit_ts = int(row.get("exit_ts_ms") or 0)
@@ -446,7 +725,7 @@ def _enrich(
                 continue
             if prior_signal_ts <= 0 or exit_ts < prior_signal_ts:
                 continue
-            net_value = _number(row.get("net_pnl_usd"))
+            net_value = _number(net_after_funding)
             if net_value is None:
                 continue
             vault = str(row.get("vault") or "").lower()
@@ -591,14 +870,24 @@ def _load_rows(
     train_bounds_error = _train_row_bounds_error(payload, trades)
     if train_bounds_error is not None:
         raise RuntimeError(train_bounds_error)
+    train_trades = [row for row in trades if str(row.get("walk_forward_segment") or "").strip().lower() == "train"]
     metaorder_ids = {
         str(row.get("metaorder_id")).strip()
-        for row in trades
+        for row in train_trades
         if isinstance(row.get("metaorder_id"), str) and row["metaorder_id"].strip()
     }
-    if trades and metaorder_ids:
+    has_bound_signal = any(
+        row.get("leader_fill_evidence_status") == "SAFE_CAUSAL_COMPLETE"
+        and isinstance(row.get("leader_fill_evidence_refs"), list)
+        and any(isinstance(ref, Mapping) and ref.get("quality") == "SAFE"
+                and ref.get("manifest_verified") is True and ref.get("replay_compatible") is True
+                and ref.get("forward_evidence_allowed") is True
+                for ref in row["leader_fill_evidence_refs"])
+        for row in train_trades
+    )
+    if train_trades and metaorder_ids and has_bound_signal:
         source_signature_before = _feature_source_signature()
-        metaorder_features = _metaorder_feature_index()
+        metaorder_features = _bound_metaorder_features(train_trades, _metaorder_feature_index())
         source_signature_after = _feature_source_signature()
         if source_signature_before != source_signature_after:
             raise RuntimeError("RAW_REPORT_FEATURE_SOURCES_CHANGED_DURING_READ")
@@ -606,7 +895,8 @@ def _load_rows(
     else:
         metaorder_features = {}
         cache_source_signature = None
-    rows = _enrich(trades, metaorder_features=metaorder_features) if trades else []
+    # Held-out outcomes never enter training features or the budget calculation.
+    rows = _enrich(train_trades, metaorder_features=metaorder_features) if train_trades else []
     _CACHE = (stamp, cache_source_signature, rows, identity)
     return rows
 
@@ -694,10 +984,63 @@ def _replay_selected_portfolio(
     return admitted, dict(refusal_counts), refused_ids, ending_equity, None
 
 
+def _validated_fraction(value: object, name: str) -> float:
+    if type(value) not in (int, float):
+        raise ValueError(f"{name} must be a finite number in (0, 1]")
+    number = _number(value)
+    if number is None or not 0 < number <= 1:
+        raise ValueError(f"{name} must be a finite number in (0, 1]")
+    return number
+
+
 def _validated_family_trial_count(value: object) -> int:
     if type(value) is not int or value < 1:
         raise ValueError("family_trial_count must be explicitly declared as a positive integer")
     return value
+
+
+def _causal_feature_selection(
+    rows: Sequence[Mapping[str, Any]], feature: str, fraction: float,
+) -> list[Mapping[str, Any]]:
+    """Estimate the cutoff from previously closed, measurable trades only.
+
+    This remains a TRAIN exploration on the available trade tape. Simultaneous
+    signals share one cutoff, and no later observation changes earlier choices.
+    """
+    ordered = sorted(rows, key=lambda row: (row["signal_ts_ms"], str(row["trade_id"])))
+    pending: list[tuple[int, int, float]] = []
+    lower: list[float] = []  # negative values, largest first
+    upper: list[float] = []  # top fraction, smallest first
+    selected: list[Mapping[str, Any]] = []
+    count = cursor = sequence = 0
+    while cursor < len(ordered):
+        ts = ordered[cursor]["signal_ts_ms"]
+        while pending and pending[0][0] < ts:
+            _, _, value = heapq.heappop(pending)
+            count += 1
+            if not upper or value >= upper[0]:
+                heapq.heappush(upper, value)
+            else:
+                heapq.heappush(lower, -value)
+            target = max(1, math.ceil(count * fraction))
+            while len(upper) > target:
+                heapq.heappush(lower, -heapq.heappop(upper))
+            while len(upper) < target:
+                heapq.heappush(upper, -heapq.heappop(lower))
+        end = cursor + 1
+        while end < len(ordered) and ordered[end]["signal_ts_ms"] == ts:
+            end += 1
+        group = ordered[cursor:end]
+        cutoff = upper[0] if upper else None
+        selected.extend(sorted(
+            (row for row in group if fraction == 1.0 or (cutoff is not None and float(row[feature]) >= cutoff)),
+            key=lambda row: (-float(row[feature]), str(row["trade_id"])),
+        ))
+        for row in group:
+            heapq.heappush(pending, (row["exit_ts_ms"], sequence, float(row[feature])))
+            sequence += 1
+        cursor = end
+    return selected
 
 
 def evaluate_feature_rows(
@@ -711,14 +1054,18 @@ def evaluate_feature_rows(
 
     family_trial_count = _validated_family_trial_count(family_trial_count)
     feature = MECHANISM_FEATURES.get(str(mechanism))
-    train = [dict(row) for row in rows if str(row.get("walk_forward_segment") or "").lower() == "train"]
+    train = [dict(row) for row in rows if str(row.get("walk_forward_segment") or "").strip().lower() == "train"]
     feature_rows = [
         row for row in train if feature and _number(row.get(feature)) is not None
     ]
-    if not feature:
-        reason = "MECHANISM_UNSUPPORTED"
+    if str(mechanism) in DISABLED_MECHANISMS:
+        reason = "MECHANISM_DISABLED_BY_SCOPE"
         verdict = "REJECT"
         available: list[dict[str, Any]] = []
+    elif not feature:
+        reason = "MECHANISM_UNSUPPORTED"
+        verdict = "REJECT"
+        available = []
     elif not train:
         reason = "TRAIN_DATA_UNAVAILABLE"
         verdict = "BLOCKED"
@@ -758,16 +1105,8 @@ def evaluate_feature_rows(
             "pf": None,
             "family_trial_count": family_trial_count,
         }
-    fraction = min(1.0, max(0.05, float(keep_fraction)))
-    keep = max(1, math.ceil(len(available) * fraction))
-    selected = sorted(
-        available,
-        key=lambda row: (
-            -float(row[feature]),
-            int(row.get("signal_ts_ms") or 0),
-            str(row.get("trade_id") or ""),
-        ),
-    )[:keep]
+    fraction = _validated_fraction(keep_fraction, "keep_fraction")
+    selected = _causal_feature_selection(available, feature, fraction)
     feature_selected_ids = [str(row.get("trade_id") or "") for row in selected]
     selected_priority = {
         str(row.get("trade_id") or ""): priority
@@ -805,21 +1144,23 @@ def evaluate_feature_rows(
             "portfolio_rejected_trade_ids": portfolio_refused_ids,
             "portfolio_rejection_reasons": portfolio_refusals,
         }
-    net_values = [float(row["net_pnl_usd"]) for row in selected]
+    # Portfolio admission already checked the same funding reconciliation.
+    # Use the after-funding cashflow for every economic statistic.
+    net_values = [float(_paper_accounting_values(row)[1]) for row in selected]
     gross = sum(float(row["gross_pnl_usd"]) for row in selected)
+    execution_net = sum(float(row["net_pnl_usd"]) for row in selected)
+    funding = sum(float(row["carry_pnl_usd"]) for row in selected)
     costs = gross - sum(net_values)
-    gains = sum(value for value in net_values if value > 0.0)
-    losses = -sum(value for value in net_values if value < 0.0)
-    pf = gains / losses if losses > 0.0 else (999.0 if gains > 0.0 else 0.0)
     equity = drawdown = peak = 0.0
-    for row in sorted(selected, key=lambda item: (int(item["exit_ts_ms"]), str(item["trade_id"]))):
-        value = float(row["net_pnl_usd"])
+    for _row, value in sorted(zip(selected, net_values, strict=True),
+                             key=lambda pair: (int(pair[0]["exit_ts_ms"]), str(pair[0]["trade_id"]))):
         equity += value
         peak = max(peak, equity)
         drawdown = max(drawdown, peak - equity)
+    stats_rows = [dict(row, net_after_carry_usd=value) for row, value in zip(selected, net_values, strict=True)]
     stats = summarize_train_rows(
-        selected,
-        value_key="net_pnl_usd",
+        stats_rows,
+        value_key="net_after_carry_usd",
         timestamp_key="exit_ts_ms",
         trial_count=family_trial_count,
     )
@@ -875,7 +1216,10 @@ def evaluate_feature_rows(
         "daily_net_usd": round(daily_net, 8) if daily_net is not None else None,
         "gross_usd": round(gross, 8),
         "costs_usd": round(costs, 8),
-        "pf": round(pf, 8),
+        "execution_costs_usd": round(gross - execution_net, 8),
+        "funding_pnl_usd": round(funding, 8),
+        "pf": round(stats["profit_factor"], 8) if stats.get("profit_factor") is not None else None,
+        "pf_status": stats.get("profit_factor_status"),
         "max_drawdown_usd": round(drawdown, 8),
         "roi": round(sum(net_values) / sum(float(row["notional_usd"]) for row in selected), 8),
         "largest_vault_share": max(vault_counts.values(), default=0) / len(selected),
@@ -934,6 +1278,8 @@ def evaluate(
             family_trial_count=family_trial_count,
         )
 
+    fraction = _validated_fraction(params.get("keep_fraction", 0.5), "keep_fraction")
+    budget_fraction = _validated_fraction(budget, "budget")
     try:
         rows = _load_rows(
             expected_fingerprint=expected_fingerprint.strip(),
@@ -955,12 +1301,19 @@ def evaluate(
             )
         raise
 
-    ordered = sorted(rows, key=lambda row: int(row.get("signal_ts_ms") or 0))
-    prefix_count = max(1, math.ceil(len(ordered) * min(1.0, max(0.05, float(budget)))))
+    ordered = sorted(
+        (row for row in rows if str(row.get("walk_forward_segment") or "").strip().lower() == "train"),
+        key=lambda row: int(row.get("signal_ts_ms") or 0),
+    )
+    prefix_count = min(len(ordered), math.ceil(len(ordered) * budget_fraction))
+    # A decision-time group is indivisible, even when it crosses the budget.
+    while (0 < prefix_count < len(ordered)
+           and ordered[prefix_count]["signal_ts_ms"] == ordered[prefix_count - 1]["signal_ts_ms"]):
+        prefix_count += 1
     return evaluate_feature_rows(
         ordered[:prefix_count],
         mechanism=str(params.get("mechanism") or ""),
-        keep_fraction=float(params.get("keep_fraction") or 0.5),
+        keep_fraction=fraction,
         family_trial_count=family_trial_count,
     )
 

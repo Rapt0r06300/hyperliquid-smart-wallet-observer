@@ -39,7 +39,8 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
     # 5/12/2026 : étapes 1.1 à 1.3 (externes, quarantaine, preuves) AVANT le scellement ; 2bis (sessions finies mises
     # de côté puis compressées) APRÈS lui.
     outils = ["garde_morcellement.py", "rattrapage_complet.py", "coffre_donnees_externes.py", "reparer_quarantaine.py",
-              "prouver_scellement.py", "certif_publication.py", "sceller_coffre_local.py", "archiver_tapes.py",
+              "prouver_scellement.py", "certif_publication.py", "coffre_externe_telechargements.py",
+              "sceller_coffre_local.py", "archiver_tapes.py",
               "cryptohftdata_compacteur.py", "coffre_zstd.py", "coffre_derives.py", "catalogue_labo.py",
               "conduire_labo_par_tranches.py"]
     rangs = []
@@ -49,7 +50,7 @@ def test_le_certificateur_enchaine_les_cinq_etapes_dans_le_bon_ordre():
         rangs.append(appels[0])
     assert rangs == sorted(rangs), f"ordre des etapes : {dict(zip(outils, rangs, strict=True))}"
     etapes = [line for line in actives if line.startswith("echo === ETAPE ")]
-    assert [e.split("ETAPE ")[1].split(" ")[0] for e in etapes] == ["0", "1/5", "1.1", "1.2", "1.3", "1bis", "2/5", "2bis", "3/5", "3bis", "3ter",
+    assert [e.split("ETAPE ")[1].split(" ")[0] for e in etapes] == ["0", "1/5", "1.1", "1.2", "1.3", "1bis", "1ter", "2/5", "2bis", "3/5", "3bis", "3ter",
                                                                      "4/5", "5/5"]
 
 

@@ -41,6 +41,7 @@ for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
 
 import cases_fines_apres_signal as fines  # noqa: E402
 import derive_apres_signal as base  # noqa: E402
+import jours_avant_de_charger as avant  # noqa: E402
 
 SCHEMA = "hypersmart.derive_longue_apres_signal.v1"
 PRE = "DERIVE_LONGUE_PREENREGISTREMENT.json"
@@ -125,6 +126,11 @@ def jours_de_test_en_avant(lignes: Sequence[Mapping[str, Any]]) -> list[str]:
     return sorted({ligne["jour"] for ligne in lignes if ligne["jour"] >= regle["a_partir_du"]})[:int(regle["au_plus"])]
 
 
+#: Ou tombe l'entree d'une ligne a 8 h, relativement a son signal : [delai ; delai + retard maximal] (voir
+#: ``mesurer_sur_bougies``). Sert au plafond des jours lu dans les manifestes (tache F, 15/12/2026).
+ENTREE_APRES_SIGNAL_MS = (PROTOCOLE_EN_AVANT["delai_de_copie_ms"], PROTOCOLE_EN_AVANT["delai_de_copie_ms"] + PROTOCOLE_EN_AVANT["retard_max_entree_ms"])
+
+
 def trop_tot(lignes: Sequence[Mapping[str, Any]]) -> bool:
     """Vrai tant que le corpus ne porte pas assez de jours posterieurs au gel : on ne mesure pas, on n'ecrit rien."""
     return len(jours_de_test_en_avant(lignes)) < PROTOCOLE_EN_AVANT["jours_de_test_min"]
@@ -138,13 +144,22 @@ def juger_en_avant(net: Mapping[str, Any]) -> str:
 
 def _lignes_a_8_heures(racine: Path, corpus: Path, dire) -> list[dict[str, Any]]:
     """Une ligne par signal mesurable a 8 heures : mouvement dans le sens du leader, net, et mouvement relatif au BTC."""
-    signaux = sorted(base._lire_les_signaux(corpus).values(), key=lambda s: (s[1], s[0]))
+    with avant.ligne_de_vie("lecture des signaux du corpus"):
+        signaux = sorted(base._lire_les_signaux(corpus).values(), key=lambda s: (s[1], s[0]))
     duree_ms = PROTOCOLE_EN_AVANT["duree_s"] * 1000
-    bougies = _lire_les_bougies(racine, {s[0] for s in signaux} | {"BTC"}, min(s[1] for s in signaux) - duree_ms - 1_200_000,
-                                max(s[1] for s in signaux) + duree_ms + 1_200_000, dire)
+    with avant.ligne_de_vie("lecture des bougies de 5 minutes"):
+        bougies = _lire_les_bougies(racine, {s[0] for s in signaux} | {"BTC"}, min(s[1] for s in signaux) - duree_ms - 1_200_000,
+                                    max(s[1] for s in signaux) + duree_ms + 1_200_000, dire)
     cout, vide, btc = PROTOCOLE_EN_AVANT["cout_aller_retour_pb"], Bougies(), bougies.get("BTC", Bougies())
+    with avant.ligne_de_vie("mesure a 8 heures", total=len(signaux)) as vie:
+        return _mesurer_a_8_heures(signaux, bougies, duree_ms, cout, vide, btc, vie)
+
+
+def _mesurer_a_8_heures(signaux, bougies, duree_ms, cout, vide, btc, vie) -> list[dict[str, Any]]:
+    """La boucle de mesure d'avant, a l'identique ; seule ``vie.avancer`` s'y ajoute (tache F, 15/12/2026)."""
     lignes: list[dict[str, Any]] = []
-    for coin, signal_ms, sens, taille, leader, *_reste in signaux:
+    for rang, (coin, signal_ms, sens, taille, leader, *_reste) in enumerate(signaux):
+        vie.avancer(rang)
         mesure = mesurer_sur_bougies(bougies.get(coin, vide), signal_ms, sens, horizons_ms=[duree_ms])
         if "refus" in mesure or mesure["horizons"][duree_ms] is None:
             continue
@@ -241,6 +256,17 @@ def _en_avant(a: argparse.Namespace, espace: Path, corpus: Path) -> int:
         print(f"[DEJA FAIT] {sortie.name} existe : la mesure ne se refait pas.")
         return 0
     duree_ms = PROTOCOLE_EN_AVANT["duree_s"] * 1000
+    # 15/12/2026 (tache F) : AVANT de charger signaux et bougies, un plafond lu dans les manifestes. S'il est sous le
+    # minimum, la reponse d'avant aurait ete TROP TOT : on la donne sans rien charger. Sinon : calcul d'avant.
+    certain = avant.trop_tot_certain(corpus, minimum=PROTOCOLE_EN_AVANT["jours_de_test_min"],
+                                     a_partir_du=PROTOCOLE_EN_AVANT["jours_de_test"]["a_partir_du"],
+                                     au_plus=PROTOCOLE_EN_AVANT["jours_de_test"]["au_plus"],
+                                     entree_apres_signal_ms=ENTREE_APRES_SIGNAL_MS, dire=dire)
+    if certain is not None:
+        print(f"[TROP TOT] au plus {certain['plafond']} jour(s) posterieur(s) au gel dans ce corpus pour "
+              f"{PROTOCOLE_EN_AVANT['jours_de_test_min']} demandes (plafond lu dans les manifestes, rien n'est charge) : "
+              "rien n'est mesure, rien n'est ecrit.")
+        return 3
     lignes = _lignes_a_8_heures(a.root.resolve(), corpus, dire)
     if trop_tot(lignes):
         vus = jours_de_test_en_avant(lignes)

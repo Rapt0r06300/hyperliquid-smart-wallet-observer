@@ -234,6 +234,20 @@ available for a later pass. SAFE-cloud restore evidence remains separate from
 the local certificate and must be rebound by AlinaSync to the active catalog
 before the laboratory admits it.
 
+When a laboratory tranche uses on-demand CryptoHFTData, its final tranche
+manifest binds the SHA-256 of `PROVENANCE_TELECHARGEMENTS.json`. On the next
+manual Certificateur pass, only the direct hourly files named in a valid,
+completed tranche receipt are staged and rehashed into the dedicated external
+source `cryptohftdata_labo_a_la_demande`. A cache file whose bytes no longer
+match the tranche receipt is refused; receipts without a final tranche
+manifest remain pending. These files are admitted to EXTERNE only and never
+promoted to SAFE by this handoff. The handoff does not start certification,
+interrupt the laboratory, or remove its cache. Laboratory housekeeping keeps
+cache files referenced by pending or unreadable tranche receipts; it may retire
+them only after a matching EXTERNE admission receipt exists. SQD fills used by
+the same tranches remain under their existing `sqd_fills` transit manifest and
+are admitted in that same manual pass.
+
 The Copy-Vault SAFE bridge must bind its provenance to the read path actually
 used for each shard, not infer it from the older unpack receipt. Its aggregate
 `source_read_mode` is `JSONL`, `GZIP_STREAM` or `MIXED`; the per-shard mode is
@@ -15360,3 +15374,18 @@ Pour les carnets, `source_evidence_status=STRUCTURALLY_COMPLETE` signifie unique
 ### 2026-12-03 — Verrou interprocessus de l'apprentissage continu
 
 Le lanceur de l'apprentissage continu doit tenir un verrou système exclusif pendant toute sa boucle, afin que deux nouvelles instances ne puissent pas passer simultanément une vérification puis écrire le même PID. Il conserve la compatibilité avec un processus antérieur qui ne tenait qu'un PID dans le fichier : un PID vivant bloque le lancement, un PID dont l'état ne peut pas être vérifié bloque également, et un contenu non vide mal formé est refusé. Un PID clairement mort peut être repris sous le verrou système. Le fichier du verrou n'est pas supprimé à la libération, afin d'éviter qu'un autre processus verrouille un nouvel inode; l'arrêt normal efface uniquement le marqueur appartenant à son PID. Aucune modification du processus déjà actif n'est requise pour sécuriser les démarrages suivants.
+
+### 2026-12-16 — Provenance et causalité des campagnes Copy-Vault
+
+Une campagne issue des téléchargements lie son identité aux empreintes des fichiers préparés et à celles des reçus de provenance de chaque tranche. Une modification de ces reçus interdit la reprise sous l’identité précédente, même si les fichiers préparés sont identiques. Les anciens reçus de téléchargement sans ce lien restent conservés et ne sont pas repris comme preuves.
+
+Les caractéristiques historiques du leader ne peuvent utiliser que les résultats dénoués avant l’instant de décision. Les signaux d’inversion récente, de répétition et d’activité sur un autre actif exigent des renforcements du même vault natif, reçus et clos avant la décision courante, dans leurs fenêtres déclarées. Une observation simultanée ne sert pas de passé. Une absence de renforcement observé reste inconnue sans preuve de couverture. Les signaux de répétition et d’activité sont des hypothèses exploratoires comptées parmi les essais, sans preuve de rentabilité. La taille relative compare le premier fill reçu sans ambiguïté à la médiane des 20 derniers ADD directs du vault, avec au moins cinq observations. Une réception simultanée à la frontière de cette fenêtre, ou un montant antérieur manquant, rend le signal inconnu. Les écarts à la précision du stockage ne permettent pas de trancher la taille relative.
+
+Un écart agrégé sans horodatage demeure exploratoire. Il ne suffit pas à réfuter économiquement une hypothèse. Les candidats et les résultats de recherche restent soumis aux portes de preuve PAPER existantes. Le moteur Fusion recevant seulement votes et BBO refuse le mode candidat figé avec `COPY_VAULT_FROZEN_V21_ENGINE_UNAVAILABLE` tant que les entrées causales et l’exécuteur V21 requis ne sont pas raccordés. Aucun reçu de forward ne doit être fabriqué à partir de cette abstention. Le contrat de gel v2 lie aussi la direction, l’horizon, les prédicats et la date de gel à l’empreinte. Une divergence ou un ancien gel sans ces champs interdit son suivi comme preuve. Un nouveau passage identique conserve la date du premier gel.
+
+
+### 2026-12-16 — Gel, suivi et funding causal
+
+Le contrat de gel v2 lie la politique et la date de gel à son empreinte. Les anciens gels sans cette identité restent conservés et non vérifiables. Le suivi refuse une entrée antérieure à la disponibilité et au délai de réaction, ainsi que les horodatages et prédicats invalides.
+
+Le prédicat de funding utilise uniquement le contexte du collecteur local reçu strictement avant la décision. Les taux historiques restent réservés au calcul des coûts rétrospectifs. Une réception absente, périmée ou contradictoire ne produit aucun signal. Les shards de contexte absents ne sont pas téléchargés automatiquement pour ce signal et rendent inconnue la fenêtre potentiellement affectée. Les règlements horaires contradictoires sont exclus du calcul exploratoire, quel que soit l’ordre des shards. Ces calculs ne constituent pas une preuve économique de rentabilité.

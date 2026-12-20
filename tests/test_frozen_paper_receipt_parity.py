@@ -16,11 +16,13 @@ def _case():
     return parameters, digests, active
 
 
-def _summary(attribution):
+def _summary(attribution, timestamp=1100):
     context = {"copy_vault_frozen_candidate": attribution} if attribution else {}
-    row = {"accepted": True, "evidence_hash": "evidence", "decision_context": context}
+    row = {"accepted": True, "evidence_hash": "evidence", "decision_context": context,
+           "decision_timestamp_ms": timestamp}
     summary = SimpleNamespace(paper_only=True, real_execution=False,
-                              decisions=(SimpleNamespace(decision_context=context),))
+                              decisions=(SimpleNamespace(decision_context=context, evidence_hash="evidence",
+                                                         decision_timestamp_ms=timestamp),))
     summary.as_dict = lambda: {"decisions": [row], "accepted_count": 1}
     return summary
 
@@ -80,7 +82,7 @@ def test_v2_decision_receipt_cannot_prove_unrelated_daily_pnl():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         row = receipt.emit_direct_live_paper_receipt(
-            root, **active, frozen_at_ms=frozen_at, paper_summary=_summary(active),
+            root, **active, frozen_at_ms=frozen_at, paper_summary=_summary(active, now - 1000),
             observation_timestamps_ms=[now - 1000], now_ms=now,
         )
         segment_flags = {"eligible": True, "heldout_evaluated": True, "retuned_on_heldout": False}

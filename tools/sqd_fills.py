@@ -219,6 +219,110 @@ def _un_jour(root: Path, client: httpx.Client, jour: str, adresses: set[str], re
     return {"motifs": motifs, "lignes": n, "comptes_actifs": len(actifs), "hors_jour_ecartes": hors_jour}
 
 
+def _nom_du_jour_valide(rel: str, jour: Any) -> bool:
+    try:
+        date_valide = isinstance(jour, str) and dt.date.fromisoformat(jour).isoformat() == jour
+    except ValueError:
+        return False
+    if not date_valide:
+        return False
+    nom = rel.removeprefix("comptes_du_labo/").removesuffix(".parquet")
+    suffixe = nom.removeprefix(jour + "+")
+    return (rel == f"comptes_du_labo/{nom}.parquet"
+            and (nom == jour or (nom.startswith(jour + "+") and len(suffixe) == 12
+                                 and all(c in "0123456789abcdef" for c in suffixe))))
+
+
+def _verifier_fichiers_du_jour(root: Path, fichiers: dict[str, dict[str, Any]]) -> list[str]:
+    """Les adresses d'un fichier absent ou altéré ne prouvent pas la couverture du jour."""
+    invalides = []
+    for rel, preuve in fichiers.items():
+        if not _nom_du_jour_valide(rel, preuve.get("jour")):
+            invalides.append(rel)
+            continue
+        chemin = Path(root) / TD.DOSSIER / SOURCE / rel
+        try:
+            valide = (chemin.is_file() and type(preuve.get("octets")) is int
+                      and chemin.stat().st_size == preuve["octets"]
+                      and TD.sha256_fichier(chemin) == preuve.get("sha256"))
+        except OSError:
+            valide = False
+        if not valide and not chemin.exists():
+            # Mesure AI (Grok Bot) : retiré du disque, inscrit au dépôt privé sous la même empreinte : couverture
+            # prouvée, rien à « restaurer » au portail SQD (~470 Mo par jour).
+            import presence_en_ligne as PEL
+            valide = PEL.en_ligne(root, TD.DOSSIER / SOURCE / rel, sha256=preuve.get("sha256"),
+                                  octets=preuve.get("octets"))
+        if not valide:
+            invalides.append(rel)
+    return invalides
+
+
+def adresses_pour_restauration(root: Path, rel: str, preuve: dict[str, Any]) -> set[str] | None:
+    """Recette complète connue, sans interroger le portail ni promettre qu'il est disponible."""
+    jour, digest, taille, blocs = (preuve.get(k) for k in ("jour", "sha256", "octets", "blocs"))
+    if (not _nom_du_jour_valide(rel, jour) or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest) or type(taille) is not int or taille <= 0
+            or not isinstance(blocs, list) or len(blocs) != 2 or any(type(b) is not int for b in blocs)
+            or blocs[0] < 0 or blocs[0] > blocs[1]):
+        return None
+    empreinte = preuve.get("adresses_sha256")
+    if (not isinstance(empreinte, str) or len(empreinte) != 64
+            or any(c not in "0123456789abcdef" for c in empreinte)):
+        return None
+    try:
+        adresses = HF._liste_enregistree(root, empreinte, SOURCE)
+    except (OSError, UnicodeError):
+        return None
+    return adresses if adresses and _empreinte(adresses) == empreinte else None
+
+
+def _restaurer_absent(root: Path, client: httpx.Client, rel: str, preuve: dict[str, Any],
+                      compte: dict[str, Any]) -> bool:
+    """Restaure seulement un fichier absent si les octets reproduisent le SHA historique."""
+    adresses = adresses_pour_restauration(root, rel, preuve)
+    if not adresses:
+        return False
+    jour, digest, taille, blocs = (preuve[k] for k in ("jour", "sha256", "octets", "blocs"))
+    cible = Path(root) / TD.DOSSIER / SOURCE / rel
+    if cible.exists() or HF._assez_de_place(root, 2 * 10**9):
+        return False  # Les octets présents restent intacts, même altérés.
+    # Une tentative différente reste disponible pour examen et n'écrase aucun reçu historique.
+    candidat_rel = f"reparations/{digest}.parquet"
+    candidat = Path(root) / TD.DOSSIER / SOURCE / candidat_rel
+    if not candidat.exists():
+        resultat = _un_jour(root, client, jour, set(adresses), candidat_rel, blocs[0], blocs[1], compte)
+        if resultat["motifs"]:
+            return False
+    try:
+        if candidat.stat().st_size != taille or TD.sha256_fichier(candidat) != digest:
+            return False
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        os.link(candidat, cible)  # Création exclusive, sans écrasement si un autre processus a restauré le fichier.
+    except OSError:
+        return False
+    return True
+
+
+def restaurer_jour_catalogue(root: Path, nom: str) -> None:
+    """Repli du labo : fichier attendu (base ou complément), même SHA et même verrou."""
+    rel = f"comptes_du_labo/{nom}.parquet"
+    if not _nom_du_jour_valide(rel, nom.split("+", 1)[0]):
+        return
+    root = Path(root)
+    verrou = root / TD.DOSSIER / "EN_COURS.lock"
+    if TD._prendre_verrou(verrou) is None:
+        return  # Le téléchargeur de fond peut déjà travailler sur le même fichier.
+    try:
+        preuve = TD.manifeste(root, SOURCE)["fichiers"].get(rel)
+        if not isinstance(preuve, dict) or preuve.get("statut") != TD.VALIDE:
+            return
+        with httpx.Client(http2=False) as client:
+            _restaurer_absent(root, client, rel, preuve, {"appels": 0, "octets_recus": 0})
+    finally:
+        verrou.unlink(missing_ok=True)
+
+
 def executer(root: Path, client: httpx.Client, *, adresses: set[str] | None = None, depuis: str = DEBUT,
              aujourdhui: str | None = None) -> dict[str, Any]:
     """Chaque jour ENTIER de ``depuis`` à hier, du plus récent au plus ancien ; reprise exacte au lancement suivant."""
@@ -238,6 +342,20 @@ def executer(root: Path, client: httpx.Client, *, adresses: set[str] | None = No
             jour = jour_en_cours = d.isoformat()
             man = TD.manifeste(root, SOURCE)["fichiers"]
             faits = {rel: m for rel, m in man.items() if m.get("jour") == jour and m.get("statut") == TD.VALIDE}
+            invalides = _verifier_fichiers_du_jour(root, faits)
+            restaures = set()
+            for rel in invalides:
+                if _restaurer_absent(root, client, rel, faits[rel], compte):
+                    restaures.add(rel)
+                    compte["restaures"] = compte.get("restaures", 0) + 1
+                    print(f"    [RESTAURÉ] {rel} : SHA-256 historique confirmé", flush=True)
+            invalides = [rel for rel in invalides if rel not in restaures]
+            if invalides:
+                # Ne pas écraser les octets altérés ni déclarer leurs adresses couvertes.
+                # La restauration doit conserver leur preuve et leur contenu d'origine.
+                compte.setdefault("jours_integrite_bloquee", []).append({"jour": jour, "fichiers": invalides})
+                print(f"    [INTÉGRITÉ] {jour} : fichiers absents ou altérés, jour non compté : {invalides}", flush=True)
+                continue
             couvertes: set[str] = set()
             for m in faits.values():
                 couvertes |= HF._liste_enregistree(root, str(m.get("adresses_sha256")), SOURCE) or set()

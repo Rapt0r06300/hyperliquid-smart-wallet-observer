@@ -29,6 +29,7 @@ import json
 import math
 import random
 import statistics
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -152,6 +153,47 @@ def _matrice_propre(matrice: Sequence[Sequence[float]]) -> tuple[list[list[float
     return lignes, s
 
 
+def _partition_par_rang(n: int, k: int, rang: int) -> tuple[int, ...]:
+    """Retrouve une combinaison dans l'ordre lexicographique sans les matérialiser."""
+    resultat = []
+    debut = 0
+    while k:
+        for valeur in range(debut, n - k + 1):
+            taille = math.comb(n - valeur - 1, k - 1)
+            if rang < taille:
+                resultat.append(valeur)
+                debut = valeur + 1
+                k -= 1
+                break
+            rang -= taille
+        else:
+            raise ValueError("rang de partition hors limites")
+    return tuple(resultat)
+
+
+def _partitions_cscv(n: int, limite: int, graine: int) -> list[tuple[int, ...]]:
+    """Borne la mémoire avant l'échantillonnage, même pour un nombre énorme de combinaisons."""
+    k = n // 2
+    total = math.comb(n, k)
+    if total <= limite:
+        return list(itertools.combinations(range(n), k))
+    rng = random.Random(graine)
+    if total <= sys.maxsize:
+        # Même tirage et même ordre que sample(list(combinations(...)), limite).
+        rangs = rng.sample(range(total), limite)
+    else:
+        # Algorithme de Floyd, uniforme sans remise, y compris au-delà de sys.maxsize.
+        choisis: set[int] = set()
+        rangs = []
+        for borne in range(total - limite, total):
+            rang = rng.randrange(borne + 1)
+            if rang in choisis:
+                rang = borne
+            choisis.add(rang)
+            rangs.append(rang)
+    return [_partition_par_rang(n, k, rang) for rang in rangs]
+
+
 def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PARTITIONS,
              graine: int = 7) -> dict[str, Any]:
     """PBO par CSCV sur une matrice [config][bloc] de performance (plus haut = mieux).
@@ -193,9 +235,7 @@ def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PA
             "real_execution": False,
         }
     blocs = list(range(S))
-    partitions = list(itertools.combinations(blocs, S // 2))
-    if len(partitions) > int(max_partitions):
-        partitions = random.Random(graine).sample(partitions, max_partitions)
+    partitions = _partitions_cscv(S, max_partitions, graine)
     n_surajuste = 0
     lambdas: list[float] = []
     for IS in partitions:
@@ -217,7 +257,10 @@ def pbo_cscv(matrice: Sequence[Sequence[float]], *, max_partitions: int = MAX_PA
         if lam < 0:
             n_surajuste += 1
     pbo = n_surajuste / len(partitions)
+    total_partitions = math.comb(S, S // 2)
     return {"pbo": round(pbo, 4), "n_configs": N, "n_blocs": S, "n_partitions": len(partitions),
+            "n_partitions_total": total_partitions, "partitions_exhaustives": len(partitions) == total_partitions,
+            "graine": graine,
             "lambda_median": round(statistics.median(lambdas), 4),
             "verdict": "SUR_AJUSTE" if pbo >= PBO_SEUIL else "ROBUSTE", "real_execution": False}
 

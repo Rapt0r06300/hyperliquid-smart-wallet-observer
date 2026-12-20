@@ -302,6 +302,42 @@ def reboucher_funding(t: dict[str, Any], root: Path, *, tirer=None, now_ms: int)
     return "COMBLE", len(points)
 
 
+def _tirer_bougies_verifiees(coin: str, intervalle: str, a: int, b: int, *, now_ms: int):
+    """Check native identity and complete OHLCV before the backfill normalizer."""
+    import backfill_candles_vaults as BCV
+    from candle_coverage_dot import HYPERLIQUID_INFO, empreinte_native, valider_page_officielle
+
+    natives = {}
+
+    def poster_verifie(coin_demande, intervalle_demande, debut, fin):
+        page = BCV._post_candles(coin_demande, intervalle_demande, debut, fin)
+        recu_ms = time.time_ns() // 1_000_000
+        if recu_ms < now_ms:
+            raise ValueError("horloge de réception antérieure au début de la requête")
+        valider_page_officielle(page, market=coin_demande, interval=intervalle_demande,
+                                begin_ms=debut, end_ms=fin, as_of_ms=now_ms)
+        for row in page:
+            natives[row["t"]] = {
+                "source_native": row,
+                "source_native_sha256": empreinte_native(row),
+                "source_native_encoding": "CANONICAL_JSON_UTF8_V1",
+                "source_native_endpoint": HYPERLIQUID_INFO,
+                "fetched_at_ms": recu_ms,
+            }
+        return page
+
+    lignes, pleine, erreur = BCV.tirer(coin, intervalle, a, b, poster=poster_verifie, now_ms=now_ms)
+    return [{**ligne, **natives[ligne["t_ms"]]} for ligne in lignes], pleine, erreur
+
+
+def _bougies_historiques(lignes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Historical retrieval is not a live Alina reception.
+    recu_ms = time.time_ns() // 1_000_000
+    return [{**{k: v for k, v in x.items() if k != "recv_ms"}, **PROVENANCE,
+             "fetched_at_ms": x.get("fetched_at_ms", recu_ms),
+             "rattrapage_trou": True} for x in lignes]
+
+
 def reboucher_bougies(t: dict[str, Any], root: Path, *, tirer=None, now_ms: int) -> tuple[str, int]:
     from carte_des_trous import PAS_MS
 
@@ -309,7 +345,7 @@ def reboucher_bougies(t: dict[str, Any], root: Path, *, tirer=None, now_ms: int)
     if tirer is None:
         import backfill_candles_vaults as BCV
 
-        tirer = BCV.tirer
+        tirer = _tirer_bougies_verifiees
     import backfill_candles_vaults as BCV
 
     dernier_clos = (now_ms // pas) * pas - pas
@@ -328,7 +364,7 @@ def reboucher_bougies(t: dict[str, Any], root: Path, *, tirer=None, now_ms: int)
         if diagnostic:
             t["_diagnostic_rattrapage"] = diagnostic
         return statut, 0
-    _ajouter(root / SORTIES_BOUGIES[t["intervalle"]], [{**x, "recv_ms": now_ms, "rattrapage_trou": True} for x in lignes])
+    _ajouter(root / SORTIES_BOUGIES[t["intervalle"]], _bougies_historiques(lignes))
     if tronque:
         t["_diagnostic_rattrapage"] = f"PREFIXE_HORS_PORTEE={len(attendus) - len(accessibles)}"
         return "HORS_PORTEE_PARTIELLE", len(lignes)
@@ -344,7 +380,7 @@ def reboucher_bougies_comptant(t: dict[str, Any], root: Path, *, tirer=None, pai
     if tirer is None:
         import backfill_candles_vaults as BCV
 
-        tirer = BCV.tirer
+        tirer = _tirer_bougies_verifiees
     if paires is None:
         import rattrapage_comptant as RCO
 
@@ -370,7 +406,7 @@ def reboucher_bougies_comptant(t: dict[str, Any], root: Path, *, tirer=None, pai
     contrat = paires.get(t["coin"])
     _ajouter(root / SORTIE_BOUGIES_COMPTANT,
              [{**x, "source": "REST_BACKFILL_COMPTANT_1H", **({"paire_contrat": contrat} if contrat else {}),
-               "marche": "comptant", "recv_ms": now_ms, "rattrapage_trou": True} for x in lignes])
+               "marche": "comptant"} for x in _bougies_historiques(lignes)])
     if tronque:
         t["_diagnostic_rattrapage"] = f"PREFIXE_HORS_PORTEE={len(attendus) - len(accessibles)}"
         return "HORS_PORTEE_PARTIELLE", len(lignes)

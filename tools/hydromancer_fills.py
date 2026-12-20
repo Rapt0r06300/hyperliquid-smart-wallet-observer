@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import presence_en_ligne as PEL
 import telecharger_donnees as TD
 
 SOURCE = "hydromancer_fills"
@@ -55,8 +56,14 @@ def adresses_du_labo(root: Path) -> set[str]:
     for p in [root / "config" / nom for nom in CONFIGS] + [root / "runtime" / "data" / nom for nom in SUIVIS_COLLECTEURS]:
         if p.is_file():
             out |= {a.lower() for a in ADRESSE.findall(p.read_text(encoding="utf-8", errors="replace"))}
-    photos = sorted((root / TD.DOSSIER / "stats_hyperliquid" / "vaults").glob("*.json.gz"))
-    for photo in reversed(photos):
+    # 16/12/2026 (AJ) : la dernière photo retirée du disque mais en ligne est RAMENÉE ; avant, une photo plus vieille
+    # était prise à sa place sans le dire. Inscrite mais pas ramenée : arrêt.
+    dossier = root / TD.DOSSIER / "stats_hyperliquid" / "vaults"
+    noms = {p.name for p in dossier.glob("*.json.gz")} | {n + ".json.gz" for n in PEL.noms_en_ligne(root, dossier,
+                                                                                                    ".json.gz")}
+    for photo in (dossier / nom for nom in sorted(noms, reverse=True)):
+        if not photo.is_file():
+            PEL.ramener_absents(root, [photo])
         try:
             vaults = json.loads(gzip.decompress(photo.read_bytes()))
         except (OSError, ValueError):
@@ -177,8 +184,14 @@ def _nouveaux_actifs(root: Path, fait: dict[str, Any], rel_resume: str, adresses
 
     ancienne = _liste_enregistree(root, str(fait.get("adresses_sha256")), source)
     resume = Path(root) / TD.DOSSIER / source / rel_resume
-    if ancienne is None or not resume.is_file():
+    if ancienne is None:
         return None
+    if not resume.is_file():
+        # 16/12/2026 (AJ) : retiré du disque mais en ligne, il est ramené ; avant, tout le jour était refait
+        # (retéléchargé chez Hydromancer).
+        sha = ((TD.manifeste(root, source).get("fichiers") or {}).get(rel_resume) or {}).get("sha256")
+        if not PEL.present_ou_ramene(root, resume, sha256=sha):
+            return None
     nouveaux = adresses - ancienne
     if not nouveaux:
         return set()

@@ -12,6 +12,11 @@ CE QUE CA NE DIT PAS. C'est le meilleur resultat sur les jours d'APPRENTISSAGE, 
 meilleur de cent essais sans effet parait toujours bon. Une perte est dite comme une perte ; un gain est dit « pas
 encore une preuve ». Rien n'est gele ni promu ici.
 
+CROISSANCE COMPOSEE (20/12/2026, Florent : « une genre de technique de croissance exponentielle avec le pnl, petit a
+petit vers le max »). Les dollars quotidiens du meilleur essai sont aussi rejoues gains reinvestis, mise montee par
+paliers vers le max (``hl_observer.research.croissance_composee``), a cote de la mise fixe. Memes jours
+d'apprentissage, meme reserve : ce n'est pas une preuve.
+
     python tools/meilleure_strategie.py                      (suit la campagne la plus recente)
     python tools/meilleure_strategie.py --espace runtime/labo_adapte_20261202_b --une-fois
 """
@@ -28,10 +33,14 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from hl_observer.research import croissance_composee
+
 RACINE = Path(__file__).resolve().parents[1]
 CAMPAGNES = Path("runtime") / "codex_research" / "copy_vault_continuous_lab"
 #: En dessous, ce n'est pas une strategie mais presque « ne rien faire ». Meme seuil que le juge des durees longues.
 TRADES_MIN = 10
+#: Le capital PAPER du moteur : ses dollars quotidiens sont mesures pour 100 USD.
+CAPITAL_PAPIER_USD = 100.0
 
 
 def _nombre(valeur: Any) -> float | None:
@@ -44,12 +53,21 @@ def _nombre(valeur: Any) -> float | None:
     return nombre if math.isfinite(nombre) else None
 
 
+def _serie(valeur: Any) -> list[float] | None:
+    """Les dollars de chaque jour actif, si la liste est entierement mesurable ; sinon rien."""
+    if not isinstance(valeur, list) or not valeur:
+        return None
+    nombres = [_nombre(x) for x in valeur]
+    return None if any(x is None for x in nombres) else nombres
+
+
 def _fiche(essai: Mapping[str, Any]) -> dict[str, Any]:
     parametres = essai.get("parameters") if isinstance(essai.get("parameters"), Mapping) else {}
     return {"numero": essai.get("trial_number"), "usd_par_jour": _nombre(essai.get("daily_mean_usd_per_active_day")),
             "estimation_prudente": _nombre(essai.get("daily_lcb_usd_per_active_day")),
             "trades": essai.get("closed_trade_count"), "jours": essai.get("active_day_count"),
-            "duree_ms": parametres.get("horizon_ms"), "mise_usd": _nombre(parametres.get("core_notional_usd"))}
+            "duree_ms": parametres.get("horizon_ms"), "mise_usd": _nombre(parametres.get("core_notional_usd")),
+            "pnl_par_jour_usd": _serie(essai.get("daily_net_pnl_usd"))}
 
 
 class _Etat:
@@ -101,8 +119,32 @@ def _essais(nombre: int) -> str:
     return f"{nombre} essai" + ("s" if nombre > 1 else "")
 
 
+def _usd(montant: float) -> str:
+    return f"{montant:.2f}".replace(".", ",") + " $"
+
+
+def _composee(meilleur: Mapping[str, Any]) -> str:
+    """Les memes jours, gains reinvestis et mise montee par paliers vers le max, a cote de la mise fixe."""
+    serie = meilleur.get("pnl_par_jour_usd")
+    if not serie:
+        return ""
+    try:
+        p = croissance_composee.simuler(serie, capital_reference_usd=CAPITAL_PAPIER_USD,
+                                        capital_depart_usd=CAPITAL_PAPIER_USD)
+    except ValueError:
+        return ""
+    return (f" Gains réinvestis, mise montée par paliers : {_usd(CAPITAL_PAPIER_USD)} → {_usd(p.capital_final_usd)} "
+            f"en {p.jours} jours actifs (mise fixe : {_usd(p.capital_mise_fixe_usd)}).")
+
+
 def phrase(resume: Mapping[str, Any]) -> str:
     """La ligne a montrer. Une perte est dite comme une perte ; un gain est dit « pas encore une preuve »."""
+    texte = _phrase(resume)
+    meilleur = resume.get("meilleur")
+    return texte + _composee(meilleur) if isinstance(meilleur, Mapping) and not resume.get("journal_erreur") else texte
+
+
+def _phrase(resume: Mapping[str, Any]) -> str:
     if erreur := resume.get("journal_erreur"):
         return f"Meilleure stratégie : classement suspendu ({erreur})."
     if not resume["essais"]:

@@ -56,7 +56,8 @@ PUR : aucun appel reseau, aucun ordre. Ce module VALIDE, il n'execute rien.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal, DecimalException
+from math import isfinite
 from typing import Any
 
 SOURCE_DOC = "hyperliquid-docs/for-developers/api/{tick-and-lot-size,error-responses}"
@@ -88,6 +89,18 @@ MOTIF_NOTIONNEL_TROP_PETIT = "MinTradeNtl"
 MOTIF_PRIX_INVALIDE = "Tick"
 MOTIF_TAILLE_NULLE_APRES_ARRONDI = "TAILLE_NULLE_APRES_ARRONDI_szDecimals"
 MOTIF_POST_ONLY_AURAIT_CROISE = "BadAloPx"
+MOTIF_PRECISION_INCONNUE = "PRECISION_INVALIDE"
+MOTIF_TAILLE_INVALIDE = "TAILLE_INVALIDE"
+MOTIF_COTATION_INCONNUE = "COTATION_OPPOSEE_INCONNUE"
+
+
+def _positif_fini(valeur: Any) -> bool:
+    if isinstance(valeur, bool):
+        return False
+    try:
+        return isfinite(valeur) and valeur > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,18 +169,33 @@ def valider_ordre(
     achat: bool = True,
 ) -> Verdict:
     """L'ordre serait-il **ACCEPTE** par Hyperliquid ? Sinon, **il n'a jamais existe.**"""
-    p = arrondir_prix(prix, sz_decimals=sz_decimals, spot=spot)
+    maximum = MAX_DECIMALS_SPOT if spot else MAX_DECIMALS_PERP
+    if type(sz_decimals) is not int or not 0 <= sz_decimals <= maximum:
+        return Verdict(False, MOTIF_PRECISION_INCONNUE, detail="szDecimals absent ou hors limites")
+    if not _positif_fini(prix):
+        return Verdict(False, MOTIF_PRIX_INVALIDE, detail="prix non positif ou non fini")
+    if not _positif_fini(taille):
+        return Verdict(False, MOTIF_TAILLE_INVALIDE, detail="taille non positive ou non finie")
+    if post_only and not _positif_fini(meilleur_oppose):
+        return Verdict(False, MOTIF_COTATION_INCONNUE, detail="cotation opposée requise pour un ordre post-only")
+    try:
+        p = arrondir_prix(prix, sz_decimals=sz_decimals, spot=spot)
+    except (DecimalException, OverflowError, ValueError):
+        return Verdict(False, MOTIF_PRIX_INVALIDE, detail="prix non représentable")
     if p is None:
         return Verdict(False, MOTIF_PRIX_INVALIDE, detail="prix <= 0 ou non representable")
 
-    t = arrondir_taille(taille, sz_decimals=sz_decimals)
+    try:
+        t = arrondir_taille(taille, sz_decimals=sz_decimals)
+    except (DecimalException, OverflowError, ValueError):
+        return Verdict(False, MOTIF_TAILLE_INVALIDE, prix_arrondi=p, detail="taille non représentable")
     if t <= 0.0:
         return Verdict(False, MOTIF_TAILLE_NULLE_APRES_ARRONDI, prix_arrondi=p,
                        taille_arrondie=t,
                        detail="szDecimals=%d ecrase la taille a zero. **Le trade n'existe pas.**"
                               % sz_decimals)
 
-    notionnel = p * t
+    notionnel = Decimal(str(p)) * Decimal(str(t))
     if notionnel < NOTIONNEL_MIN_USD:
         return Verdict(False, MOTIF_NOTIONNEL_TROP_PETIT, prix_arrondi=p, taille_arrondie=t,
                        detail="notionnel %.2f $ < %.0f $ (doc : « Order must have minimum value "
@@ -195,7 +223,8 @@ def notre_sizing_passe_le_minimum() -> bool:
 __all__ = [
     "CHIFFRES_SIGNIFICATIFS_MAX", "DATE_LECTURE", "MAX_DECIMALS_PERP", "MAX_DECIMALS_SPOT",
     "MOTIF_NOTIONNEL_TROP_PETIT", "MOTIF_OK", "MOTIF_POST_ONLY_AURAIT_CROISE",
-    "MOTIF_PRIX_INVALIDE", "MOTIF_TAILLE_NULLE_APRES_ARRONDI",
+    "MOTIF_PRIX_INVALIDE", "MOTIF_TAILLE_NULLE_APRES_ARRONDI", "MOTIF_PRECISION_INCONNUE",
+    "MOTIF_TAILLE_INVALIDE", "MOTIF_COTATION_INCONNUE",
     "NOTIONNEL_MIN_USD", "NOTRE_NOTIONNEL_USD", "REJETS_OFFICIELS", "SOURCE_DOC",
     "Verdict", "arrondir_prix", "arrondir_taille", "notre_sizing_passe_le_minimum",
     "valider_ordre",

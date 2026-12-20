@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from hl_observer.backtesting import copy_vault_decouverte as D
+from hl_observer.backtesting.copy_vault_decouverte_causal_features import _temps_numeriques
 from hl_observer.backtesting.copy_vault_scientific_controls import (
     champion_drift_receipt,
     forward_freeze_receipt,
@@ -69,10 +70,39 @@ def _empreinte_contrat_gel(contrat: Mapping[str, Any]) -> str:
     return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
 
 
+def _politique_gel(candidat: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Normalise les paramètres qui déterminent les décisions du candidat."""
+    cellule = candidat.get("id_cellule")
+    direction = candidat.get("direction")
+    horizon = candidat.get("horizon_h")
+    predicats = candidat.get("predicats")
+    if (not isinstance(cellule, str) or not cellule.strip() or direction not in D.DIRECTIONS
+            or type(horizon) is not int or horizon <= 0 or not isinstance(predicats, (list, tuple))):
+        return None
+    normalises = []
+    dimensions = set()
+    for paire in predicats:
+        if not isinstance(paire, (list, tuple)) or len(paire) != 2:
+            return None
+        dimension, valeur = paire
+        if (not isinstance(dimension, str) or not isinstance(valeur, str) or dimension in dimensions
+                or dimension not in D.DIMENSIONS or valeur not in D.DIMENSIONS[dimension][0]):
+            return None
+        dimensions.add(dimension)
+        normalises.append([dimension, valeur])
+    return {"id_cellule": cellule, "direction": direction, "horizon_h": horizon, "predicats": sorted(normalises)}
+
+
+def _contrats_equivalents_hors_date(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Un nouveau passage identique conserve la date du premier gel."""
+    return {k: v for k, v in a.items() if k != "gel_ms"} == {k: v for k, v in b.items() if k != "gel_ms"}
+
+
 def _contrat_gel(challenger: Mapping[str, Any]) -> tuple[str | None, str | None]:
     contrat = challenger.get("identite_gel")
     empreinte = challenger.get("identite_gel_sha256")
-    if not isinstance(contrat, Mapping) or not isinstance(empreinte, str):
+    if (not isinstance(contrat, Mapping) or contrat.get("version") != 2
+            or not isinstance(empreinte, str)):
         return None, "IDENTITE_GEL_NON_VERIFIEE"
     try:
         calculee = _empreinte_contrat_gel(contrat)
@@ -83,8 +113,15 @@ def _contrat_gel(challenger: Mapping[str, Any]) -> tuple[str | None, str | None]
         and contrat.get("reference_ecart_bps") == _mesure_finie_ou_inconnue(challenger.get("reference_ecart_bps"))
         and contrat.get("dsr_au_gel") == _mesure_finie_ou_inconnue(challenger.get("dsr_au_gel"))
     )
+    politique = _politique_gel(challenger)
+    gel_ms = challenger.get("gel_ms")
+    cellule_id = challenger.get("id_cellule")
+    identifiant_valide = (isinstance(cellule_id, str)
+                          and challenger.get("id") in (cellule_id, f"{cellule_id}@gel-{empreinte[:12]}"))
     champs_coherents = (
-        contrat.get("id_cellule") == challenger.get("id_cellule")
+        identifiant_valide and politique is not None and contrat.get("politique") == politique
+        and type(gel_ms) is int and gel_ms > 0 and contrat.get("gel_ms") == gel_ms
+        and contrat.get("id_cellule") == challenger.get("id_cellule")
         and contrat.get("campagne") == challenger.get("campagne")
         and contrat.get("methode_version") == challenger.get("methode_version")
         and contrat.get("palier") == challenger.get("palier")
@@ -191,9 +228,14 @@ def enregistrer_geles(etat: Mapping[str, Any], geles: Sequence[Mapping[str, Any]
     for g in geles:
         identifiant = str(g["id"])
         e = g.get("selection") or g.get("exploration") or {}
+        politique = _politique_gel({**g, "id_cellule": g["id"]})
+        if politique is None or type(gel_ms) is not int or gel_ms <= 0:
+            raise ValueError("Politique ou date de gel invalide")
         contrat = {
-            "version": 1,
+            "version": 2,
             "id_cellule": str(g["id"]),
+            "politique": politique,
+            "gel_ms": gel_ms,
             "campagne": str(campagne),
             "methode_version": int(methode_version),
             "palier": str(palier),
@@ -207,14 +249,16 @@ def enregistrer_geles(etat: Mapping[str, Any], geles: Sequence[Mapping[str, Any]
         precedent = nouvel["challengers"].get(identifiant)
         if isinstance(precedent, Mapping):
             empreinte_precedente, erreur_gel = _contrat_gel(precedent)
-            if not erreur_gel and empreinte_precedente == empreinte_contrat:
+            if (not erreur_gel and empreinte_precedente
+                    and _contrats_equivalents_hors_date(precedent["identite_gel"], contrat)):
                 continue
             # Même cellule sous un autre gel = identité distincte; l'ancien reste archivé.
             identifiant = f"{identifiant}@gel-{empreinte_contrat[:12]}"
             precedent = nouvel["challengers"].get(identifiant)
             if isinstance(precedent, Mapping):
                 empreinte_precedente, erreur_gel = _contrat_gel(precedent)
-                if not erreur_gel and empreinte_precedente == empreinte_contrat:
+                if (not erreur_gel and empreinte_precedente
+                        and _contrats_equivalents_hors_date(precedent["identite_gel"], contrat)):
                     continue
                 raise ValueError("frozen contract digest collision for challenger")
         nouvel["challengers"][identifiant] = {
@@ -253,19 +297,48 @@ def page_hinkley(x: Sequence[float], *, reference: float, ecart: float) -> dict[
 
 def masque_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int,
                     config: D.DecouverteConfig | None = None) -> np.ndarray:
-    """Décisions observées après gel; un agrégat est daté à sa disponibilité, pas à son premier fill."""
-    if not len(table):
-        return np.zeros(0, dtype=bool)
-    h = int(challenger["horizon_h"])
+    """Décisions observées après gel, exécutables après disponibilité et réaction."""
+    refus = np.zeros(len(table), dtype=bool)
     config = config or D.DecouverteConfig()
-    t_decision = D.temps_disponibilite_ms(table, config)
-    suivi = table["entree_suivi"].to_numpy(dtype=np.int64)
-    sortie = table["entree"].to_numpy(dtype=np.int64) + h * D.HEURE_MS
-    valeurs = table[f"net_{challenger['direction']}_{h}h"].to_numpy(dtype=float)
-    direct = D.masque_observation_directe(table, config)
-    return (D.masque_cellule(table, challenger) & (t_decision > int(challenger["gel_ms"])) & (suivi > 0)
-            & (t_decision >= suivi)
-            & (sortie <= int(now_ms)) & np.isfinite(valeurs) & direct)
+    h, gel = challenger.get("horizon_h"), challenger.get("gel_ms")
+    direction = challenger.get("direction")
+    if (not len(table) or type(h) is not int or h not in config.horizons_h or direction not in D.DIRECTIONS
+            or type(gel) is not int or gel <= 0 or type(now_ms) is not int or not 0 < now_ms <= 2**53 - 1
+            or type(config.reaction_ms) is not int or config.reaction_ms < 0):
+        return refus
+    colonne_net = f"net_{direction}_{h}h"
+    requis = {"t0", "entree_suivi", "entree", colonne_net}
+    if not requis.issubset(table.columns):
+        return refus
+    t0, t0_ok = _temps_numeriques(table["t0"])
+    dernier, dernier_ok = _temps_numeriques(table["t_last"]) if "t_last" in table else (t0, t0_ok)
+    positions = np.flatnonzero(t0_ok & dernier_ok & (dernier >= t0))
+    if not positions.size:
+        return refus
+    donnees = table if positions.size == len(table) else table.iloc[positions]
+    predicats = challenger.get("predicats")
+    if not isinstance(predicats, (list, tuple)):
+        return refus
+    dimensions = set()
+    for paire in predicats:
+        if not isinstance(paire, (list, tuple)) or len(paire) != 2:
+            return refus
+        dim, valeur = paire
+        if (not isinstance(dim, str) or not isinstance(valeur, str) or dim in dimensions
+                or dim not in D.DIMENSIONS or valeur not in D.DIMENSIONS[dim][0]
+                or (f"historique_{h}h" if dim == "historique" else dim) not in donnees):
+            return refus
+        dimensions.add(dim)
+    t_decision = D.temps_disponibilite_ms(donnees, config)
+    suivi, suivi_ok = _temps_numeriques(donnees["entree_suivi"])
+    entree, entree_ok = _temps_numeriques(donnees["entree"])
+    valeurs = pd.to_numeric(donnees[colonne_net], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    direct = D.masque_observation_directe(donnees, config)
+    admissibles = (D.masque_cellule(donnees, challenger) & (t_decision > gel) & suivi_ok & entree_ok
+                  & (t_decision >= suivi) & (entree >= t_decision.astype(float) + config.reaction_ms)
+                  & (entree + h * D.HEURE_MS <= now_ms) & np.isfinite(valeurs) & direct)
+    refus[positions] = admissibles
+    return refus
 
 
 def serie_de_suivi(table: pd.DataFrame, challenger: Mapping[str, Any], *, now_ms: int,
@@ -286,10 +359,12 @@ def evaluer(etat: Mapping[str, Any], table: pd.DataFrame, *, now_ms: int,
     nouvel, evenements = _normaliser_etat(etat, ts_ms=now_ms)
     leader_precedent = nouvel.get("research_leader")
     series: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    actifs = [c for c in nouvel["challengers"].values() if c["etat"] in ("GELE", "SUIVI", "CHAMPION")]
-    for c in actifs:
+    actifs = [(cle, c) for cle, c in nouvel["challengers"].items() if c["etat"] in ("GELE", "SUIVI", "CHAMPION")]
+    for cle, c in actifs:
         empreinte_gel, erreur_config = _configuration_gel(c)
         identite_gel, erreur_identite = _contrat_gel(c)
+        if cle != c.get("id"):
+            erreur_identite = "IDENTITE_GEL_CORROMPUE"
         motif = (erreur_config or erreur_identite or
                  ("CONFIGURATION_DIFFERE_DU_GEL" if empreinte_gel != empreinte_configuration_evaluation else None))
         if motif:

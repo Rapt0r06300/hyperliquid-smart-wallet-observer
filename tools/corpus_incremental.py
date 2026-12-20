@@ -129,6 +129,11 @@ def _fusionner_accounting(previous: dict, current: dict) -> dict:
     merged = dict(previous or {})
     for key in cumulative_keys:
         merged[key] = int(previous.get(key, 0) or 0) + int(current.get(key, 0) or 0)
+    # Tâche R : les comptes EN_LIGNE ne se cumulent pas (le catalogue ne les pose qu'au lot final) ; ils sont repris
+    # tels quels depuis le lot COURANT. Absents du lot courant : rien ne change (sortie identique à l'octet).
+    for key in ("n_en_ligne", "octets_en_ligne", "en_ligne_ticks"):
+        if key in current:
+            merged[key] = current[key]
     merged["n_total_detected"] = int(
         current.get("n_total_detected", previous.get("n_total_detected", 0)) or 0
     )

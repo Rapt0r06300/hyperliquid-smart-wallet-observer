@@ -54,7 +54,8 @@ VERROU_CRYPTOHFTDATA = "EN_COURS_cryptohftdata.lock"
 VERROU_GIONUIBK = "EN_COURS_gionuibk.lock"
 #: 13/12 : les longs téléchargements ont chacun leur verrou (job -> fichier) : ils tournent côte à côte et à côté
 #: d'un lancement normal, chacun ne touchant que son manifeste.
-VERROUS_A_PART = {"cryptohftdata": VERROU_CRYPTOHFTDATA, "gionuibk": VERROU_GIONUIBK}
+VERROU_OXARCHIVE = "EN_COURS_oxarchive.lock"
+VERROUS_A_PART = {"cryptohftdata": VERROU_CRYPTOHFTDATA, "gionuibk": VERROU_GIONUIBK, "oxarchive": VERROU_OXARCHIVE}
 #: 13/12 (Florent : « il faut les compresser en amont ») : ce que NOUS écrivons (fills filtrés, positions) sort en
 #: zstd 19, dictionnaire seulement sur les colonnes très répétitives. Mesuré sur un jour de fills Hydromancer :
 #: 87 % de la place du réglage par défaut (zstd 1, dictionnaire partout), relu identique ; SQD : 90 % (niveau 15).
@@ -105,7 +106,7 @@ class EcrivainParquet:
             self.w = pq.ParquetWriter(self.chemin, self.schema, **reglage_parquet(None))
         self.w.close()
 
-    def __enter__(self) -> "EcrivainParquet":
+    def __enter__(self) -> EcrivainParquet:
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -200,14 +201,23 @@ def _ecrire_manifeste(root: Path, source: str, man: dict[str, Any]) -> None:
 
 
 @contextlib.contextmanager
-def lot(root: Path, source: str):
+def lot(root: Path, source: str, *, limite_fichiers: int | None = LOT_MAX,
+        limite_secondes: float | None = LOT_S):
     """Manifeste tenu en mémoire : écrit tous les 500 fichiers ou 30 s, et à la sortie (même sur erreur). Sans lot,
-    chaque fichier réécrivait le manifeste entier : un coût qui grandit comme le carré du nombre de fichiers."""
+    chaque fichier réécrivait le manifeste entier : un coût qui grandit comme le carré du nombre de fichiers.
+
+    Les limites par défaut préservent les lots des téléchargeurs. `None` désactive le flush intermédiaire pour un
+    passage borné qui doit publier un manifeste atomique en une seule fois ; l'écriture finale reste garantie."""
     cle = _cle(root, source)
     if cle in _LOTS:
         yield
         return
-    _LOTS[cle] = {"man": manifeste(root, source), "sales": 0, "t": time.time()}
+    if limite_fichiers is not None and limite_fichiers < 1:
+        raise ValueError("limite_fichiers doit être positive ou None")
+    if limite_secondes is not None and limite_secondes <= 0:
+        raise ValueError("limite_secondes doit être positive ou None")
+    _LOTS[cle] = {"man": manifeste(root, source), "sales": 0, "t": time.time(),
+                  "limite_fichiers": limite_fichiers, "limite_secondes": limite_secondes}
     try:
         yield
     finally:
@@ -251,7 +261,9 @@ def inscrire(root: Path, source: str, rel: str, sha: str, octets: int, meta: dic
         _ecrire_manifeste(root, source, man)
     else:
         e["sales"] += 1
-        if e["sales"] >= LOT_MAX or time.time() - e["t"] > LOT_S:
+        trop_de_fichiers = e["limite_fichiers"] is not None and e["sales"] >= e["limite_fichiers"]
+        trop_long = e["limite_secondes"] is not None and time.time() - e["t"] > e["limite_secondes"]
+        if trop_de_fichiers or trop_long:
             _ecrire_manifeste(root, source, man)
             e["sales"], e["t"] = 0, time.time()
     return m
@@ -268,8 +280,13 @@ def deja_la(root: Path, source: str, jeu: str, nom: str) -> bool:
     m = manifeste(root, source)["fichiers"].get(f"{jeu}/{nom}")
     f = Path(root) / DOSSIER / source / jeu / nom
     if m and m.get("statut") == VALIDE and m.get("a_la_demande") and not f.exists():
-        import donnees_a_la_demande as AD          # 14/12 : rangé hors du disque, il ne revient que si le labo le demande
+        import donnees_a_la_demande as AD  # 14/12 : rangé hors du disque, il ne revient que si le labo le demande
         return not AD.voulu(root, m)
+    # Mesure AI (Grok Bot) : retiré du disque par donnees_vers_releases mais inscrit au dépôt PRIVÉ sous la même
+    # empreinte : déjà là (il revient par coffre_en_ligne.ramener), jamais retéléchargé chez le tiers.
+    if m and m.get("statut") == VALIDE and not f.exists():
+        import presence_en_ligne as PEL
+        return PEL.en_ligne(root, (DOSSIER / source / jeu / nom), sha256=m.get("sha256"), octets=m.get("octets"))
     return bool(m and m.get("statut") == VALIDE and f.is_file() and f.stat().st_size == m.get("octets")
                 and sha256_fichier(f) == m.get("sha256"))
 
@@ -618,18 +635,38 @@ def _prendre_verrou(verrou: Path) -> dict[str, Any] | None:
 
 
 JOBS_CONNUS = ("stats", "contexte", "binance", "chainticks", "hydromancer", "sqd", "bougies", "cryptohftdata", "fills",
-               "fills_entiers", "probioticfarmer", "trades", "positions_api", "positions", "gionuibk")
+               "fills_entiers", "probioticfarmer", "trades", "positions_api", "positions", "gionuibk", "oxarchive")
 #: 14/12/2026 : durée d'un passage des bougies de 5 minutes. Mesuré le 14/12 à 18:37 : ~4,3 coins par minute (l'outil
 #: ménage le débit de l'API), 326 coins -> ~77 min ; un passage doit les faire TOUS (fraîcheur des juges 8 h).
 BUDGET_BOUGIES_S = 5_400
+#: 19/12/2026 (Florent : « plus besoin de collecter, juste télécharger les données et les réparer ») : le funding horaire
+#: et les bougies d'une heure ne sont tenus que par un lanceur de la collecte (``backfill-candles-vaults``, toutes les
+#: 4 h, sous ce bail). Bail expiré = collecte arrêtée : le téléchargement du labo les prend lui-même. Seule l'échéance du
+#: bail est lue.
+BAIL_COLLECTE = Path("runtime") / "data" / "economic_collection_lease.json"
+BUDGET_FUNDING_S = 3_600
 
 
-def commande_des_bougies(root: Path) -> list[str]:
+def collecte_en_direct(root: Path, *, maintenant_ms: int | None = None) -> bool:
+    """Vrai si le bail de la collecte en direct court encore (ses lanceurs tiennent alors funding et bougies 1 h)."""
+    t = int(time.time() * 1000) if maintenant_ms is None else int(maintenant_ms)
+    try:
+        echeance = json.loads((Path(root) / BAIL_COLLECTE).read_text(encoding="utf-8"))["expires_at_ms"]
+        return type(echeance) is int and echeance > t
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def commande_des_bougies(root: Path, *, maintenant_ms: int | None = None) -> list[str]:
     """Le passage des bougies de 5 minutes : le MÊME outil que celles du coffre (``backfill_candles_vaults``, source
     REST_BACKFILL_5M), qui allonge son ruban ``runtime/history/candles_5m.jsonl``. Le coffre est figé depuis le 14/12 :
-    les juges « gros ordres 8 h » lisent ce ruban après sa fin. Lecture publique (``candleSnapshot``), aucune clé."""
-    return [sys.executable, "-X", "utf8", str(RACINE / "tools" / "backfill_candles_vaults.py"), "--root", str(root),
-            "--intervalles", "5m", "--sans-funding", "--budget-s", str(BUDGET_BOUGIES_S)]
+    les juges « gros ordres 8 h » lisent ce ruban après sa fin. Lecture publique (``candleSnapshot``), aucune clé.
+    19/12/2026 : sans collecte en direct, aussi le funding horaire et les bougies d'une heure (``collecte_en_direct``)."""
+    base = [sys.executable, "-X", "utf8", str(RACINE / "tools" / "backfill_candles_vaults.py"), "--root", str(root)]
+    if collecte_en_direct(root, maintenant_ms=maintenant_ms):
+        return [*base, "--intervalles", "5m", "--sans-funding", "--budget-s", str(BUDGET_BOUGIES_S)]
+    return [*base, "--intervalles", "5m,1h", "--budget-s", str(BUDGET_BOUGIES_S),
+            "--budget-funding-s", str(BUDGET_FUNDING_S)]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -787,6 +824,12 @@ def _main(root: Path, a: argparse.Namespace) -> int:
                 return G.lancer(root, client, budget_s=a.max_heures_gionuibk * 3600)
             etape("gionuibk", "Carnets L2 officiels du 28/07 au 28/09/2025 (copie du S3 Hyperliquid, seule source "
                   "gratuite) : extraits, recompressés, relus identiques", gionuibk)
+        if "oxarchive" in a.jobs:       # 16/12/2026 : compte gratuit de Florent ; sans fichier de clé : rien ne part
+            def oxarchive() -> dict[str, Any]:
+                import oxarchive_liquidations as OX
+                return OX.executer(root, client)
+            etape("oxarchive", "0xArchive : liquidations Hyperliquid des 30 derniers jours (jours sans aucune source "
+                  "d'abord), réponses brutes gardées, jour complet = tous ses symboles validés", oxarchive)
     rapport["fin_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     nom = "RAPPORT.json" if any(j not in VERROUS_A_PART for j in a.jobs) else f"RAPPORT_{'_'.join(a.jobs)}.json"
     _ecrire_atomique(root / DOSSIER / nom, json.dumps(rapport, ensure_ascii=False, indent=1, default=dict).encode("utf-8"))

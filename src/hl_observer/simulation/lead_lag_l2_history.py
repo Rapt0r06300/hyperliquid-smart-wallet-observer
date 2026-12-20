@@ -21,6 +21,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from hl_observer.datasets.porte_ticks import ramener_ticks
+
 TICK_DIR = Path("runtime") / "data" / "market_ticks"
 STREAM_NAME = "hyperliquid_market_ticks"
 DEFAULT_MAX_FILES = 96
@@ -64,6 +66,15 @@ def _source_sort_key(path: Path) -> tuple[int, int, int, str, str]:
     return 1, 0, 0, path.name, path.as_posix()
 
 
+def _lisible_par_l2(path: Path, directory: Path, *, start_ms: int | None, end_ms: int | None) -> bool:
+    """Vrai si ``discover_l2_sources`` lirait ce fichier (memes dossiers, meme fenetre) une fois sur le disque."""
+    if path.name == f"{STREAM_NAME}.current.jsonl":
+        return path.parent == directory
+    if path.parent not in (directory, directory / "shards"):
+        return False
+    return _overlaps(_shard_range_ms(path), start_ms=start_ms, end_ms=end_ms)
+
+
 def discover_l2_sources(
     root: str | Path,
     *,
@@ -72,6 +83,9 @@ def discover_l2_sources(
     end_ms: int | None = None,
 ) -> list[Path]:
     directory = Path(root) / TICK_DIR
+    # tache G (audit D P16) : ce que ce lecteur peut lire et que l'index en ligne inscrit revient d'abord, sinon refus.
+    ramener_ticks(Path(root), motifs=(f"{STREAM_NAME}.*.jsonl.gz", f"{STREAM_NAME}.current.jsonl"),
+                  filtre=lambda chemin: _lisible_par_l2(chemin, directory, start_ms=start_ms, end_ms=end_ms))
     current = directory / f"{STREAM_NAME}.current.jsonl"
     current_resolved = current.resolve() if current.is_file() else None
 

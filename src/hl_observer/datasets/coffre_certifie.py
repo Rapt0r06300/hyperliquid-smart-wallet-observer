@@ -20,6 +20,8 @@ flux entier en mémoire.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
@@ -511,11 +513,67 @@ def certifier_trade(record: Any, *, source: str, now_ms: int,
     return out, PASS, ""
 
 
+def _preuve_bougie_historique(record: dict[str, Any], now_ms: int) -> str:
+    """Verify the native envelope before admitting a repaired historical candle."""
+    from hl_observer.collection.candle_backfill import MINUTES_PAR_INTERVALLE
+
+    native = record.get("source_native")
+    interval = record.get("interval")
+    source = record.get("source")
+    if (not isinstance(native, dict) or not isinstance(interval, str) or interval not in MINUTES_PAR_INTERVALLE
+            or source not in (f"REST_BACKFILL_{interval.upper()}",
+                              f"REST_BACKFILL_COMPTANT_{interval.upper()}")
+            or record.get("data_origin") != "EXTERNAL_HISTORICAL"
+            or record.get("causal_observation") is not False
+            or record.get("causal_forward_eligible") is not False
+            or "recv_ms" in record or "received_at_ms" in record
+            or record.get("source_native_endpoint") != "https://api.hyperliquid.xyz/info"
+            or record.get("source_native_encoding") != "CANONICAL_JSON_UTF8_V1"):
+        return "provenance_bougie_historique_invalide"
+    try:
+        encoded = json.dumps(native, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                             separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        return "native_bougie_invalide"
+    if len(encoded) > 65_536 or hashlib.sha256(encoded).hexdigest() != record.get("source_native_sha256"):
+        return "sha_bougie_historique_invalide"
+    start = record.get("t_ms", record.get("open_ts_ms"))
+    fetched = record.get("fetched_at_ms")
+    step = MINUTES_PAR_INTERVALLE[interval] * 60_000
+    if (type(start) is not int or start <= 0 or start % step
+            or type(fetched) is not int or not start + step <= fetched <= now_ms
+            or native.get("s") != record.get("coin") or native.get("i") != interval
+            or type(native.get("t")) is not int or native["t"] != start
+            or type(native.get("T")) is not int or native["T"] != start + step - 1
+            or ("open_ts_ms" in record and record["open_ts_ms"] != start)):
+        return "identite_ou_temps_bougie_historique_invalide"
+    values = []
+    for key, normalized in (("o", "open"), ("h", "high"), ("l", "low"),
+                            ("c", "close"), ("v", "volume")):
+        raw = native.get(key)
+        if len(str(raw)) > 64 or any(len(str(record[k])) > 64 for k in (key, normalized) if k in record):
+            return "valeur_bougie_historique_invalide"
+        number = _nombre_fini(raw)
+        if (number is None
+                or (number == 0 and str(raw).lower().split("e")[0].strip("+-0.") != "")
+                or not any(k in record for k in (key, normalized))
+                or any(_nombre_fini(record[k]) != number for k in (key, normalized) if k in record)):
+            return "valeur_bougie_historique_invalide"
+        values.append(number)
+    o, h, low, c, volume = values
+    if low <= 0 or volume < 0 or not low <= min(o, c) <= max(o, c) <= h:
+        return "ohlcv_bougie_historique_invalide"
+    return ""
+
+
 def certifier_candle(record: Any, *, source: str, now_ms: int,
                      ) -> tuple[dict[str, Any] | None, str, str]:
     """Certifie une bougie OHLCV. Replayable si OHLC cohérents (>0) et ts d'ouverture causal."""
     if not isinstance(record, dict):
         return None, QUARANTAINE, "non_objet"
+    if record.get("rattrapage_trou") is True or "source_native" in record:
+        if motif := _preuve_bougie_historique(record, now_ms):
+            return None, QUARANTAINE, motif
     out: dict[str, Any] = dict(record)
     coin = _canonical_coin(record.get("coin"))
     if not coin:

@@ -17,6 +17,7 @@ compte qui ne répond pas est NOMMÉ dans le manifeste, jamais deviné. Une phot
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import gzip
 import io
@@ -38,6 +39,16 @@ URL = "https://api.hyperliquid.xyz/info"
 POIDS = 2                       # clearinghouseState
 BUDGET_POIDS_MIN = 1200         # par minute et par IP (documentation publique d'Hyperliquid)
 PAUSE_S = 60.0 / (BUDGET_POIDS_MIN / POIDS) * 1.2
+#: 19/12/2026 : le budget de l'IP est PARTAGÉ avec les collecteurs rallumés le 16/12, qui en déclarent ~880 sur 1 200
+#: (``runtime/data/rest_budget.json``, poids réel sur 60 s, ``hl_observer.ops.budget_rest``). La photo prend le RESTE,
+#: moins une marge, jamais moins que le plancher (60 comptes par minute : ~2 h 45 pour 9 848 comptes, 880 + 120 < 1 200),
+#: jamais plus vite que ``PAUSE_S``. Sans budget connu : ``PAUSE_S`` ; budget illisible : le plancher.
+FICHIER_BUDGET = Path("runtime") / "data" / "rest_budget.json"
+SOURCE_BUDGET = "photo_positions_api"
+MARGE_POIDS_MIN = 240.0
+PLANCHER_POIDS_MIN = 120.0
+FRAICHEUR_BUDGET_S = 300.0
+RELIRE_LE_BUDGET_TOUS_LES = 100
 ESSAIS = 4
 #: coupure durable : ~20 s d'essais par compte feraient durer la photo des dizaines d'heures ; arrêt sans rien écrire
 ECHECS_DE_SUITE = 25
@@ -53,6 +64,36 @@ def _lisible(r: Any) -> bool:
                     and isinstance(p["position"].get("szi"), str) for p in r["assetPositions"]))
 
 
+def pause_selon_le_budget(root: Path, *, maintenant_s: float | None = None) -> float:
+    """La pause entre deux requêtes qui laisse aux collecteurs le poids qu'ils déclarent (mesures de moins de 5 min)."""
+    t = time.time() if maintenant_s is None else float(maintenant_s)
+    plancher = 60.0 / (PLANCHER_POIDS_MIN / POIDS)
+    try:
+        budget = json.loads((Path(root) / FICHIER_BUDGET).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return PAUSE_S
+    except (OSError, ValueError):
+        return plancher
+    if not isinstance(budget, dict):
+        return plancher
+    pris, frais = 0.0, False
+    for nom, e in budget.items():
+        if nom == SOURCE_BUDGET or not isinstance(e, dict):
+            continue
+        try:
+            age_s = t - float(e["ts_ms"]) / 1000.0
+            poids = float(e["poids_par_min_moyen"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if -60.0 <= age_s <= FRAICHEUR_BUDGET_S and poids == poids:      # poids == poids : écarte NaN
+            pris += max(0.0, poids)
+            frais = True
+    if not frais:
+        return PAUSE_S
+    libre = max(PLANCHER_POIDS_MIN, BUDGET_POIDS_MIN - pris - MARGE_POIDS_MIN)
+    return max(PAUSE_S, 60.0 / (libre / POIDS))
+
+
 def _deja_fait(root: Path, jour: str) -> bool:
     return any(rel.startswith(f"photos/{jour}/positions_") and m.get("statut") == TD.VALIDE
                for rel, m in TD.manifeste(root, SOURCE)["fichiers"].items())
@@ -60,7 +101,7 @@ def _deja_fait(root: Path, jour: str) -> bool:
 
 def photo(root: Path, adresses: set[str], *, demander: Callable[[str], Any],
           maintenant_ms: Callable[[], int] = lambda: int(time.time() * 1000),
-          dormir: Callable[[float], None] = time.sleep, pause_s: float = PAUSE_S,
+          dormir: Callable[[float], None] = time.sleep, pause_s: float | Callable[[], float] = PAUSE_S,
           afficher: Callable[[str], None] = lambda s: None) -> dict[str, Any]:
     root = Path(root)
     debut = maintenant_ms()
@@ -74,13 +115,17 @@ def photo(root: Path, adresses: set[str], *, demander: Callable[[str], Any],
     suivantes = sorted(adresses)
     dernier = [float("-inf")]
     de_suite = 0
+    lire_la_pause = pause_s if callable(pause_s) else (lambda: float(pause_s))
+    pause = [lire_la_pause()]                    # 19/12/2026 : relue tous les RELIRE_LE_BUDGET_TOUS_LES comptes
 
     def au_rythme() -> None:                     # de début de requête à début de requête : la latence compte
-        attente = dernier[0] + pause_s - maintenant_ms() / 1000
+        attente = dernier[0] + pause[0] - maintenant_ms() / 1000
         if attente > 0:
             dormir(attente)
         dernier[0] = maintenant_ms() / 1000
     for n, adresse in enumerate(suivantes, start=1):
+        if n > 1 and (n - 1) % RELIRE_LE_BUDGET_TOUS_LES == 0:
+            pause[0] = lire_la_pause()
         rep = None
         for essai in range(ESSAIS):
             au_rythme()
@@ -138,11 +183,16 @@ def lancer(root: Path, client: Any, *, afficher: Callable[[str], None] = print) 
                 time.sleep(10)
                 continue
             r.raise_for_status()
+            with contextlib.suppress(Exception):     # le budget commun : ne bloque ni ne lève jamais
+                from hl_observer.ops import budget_rest
+                budget_rest.compter("clearinghouseState", source=SOURCE_BUDGET, root=Path(root))
             return r.json()
         raise RuntimeError("429 répétés")
     adresses = HF.adresses_du_labo(root)
-    afficher(f"  {len(adresses)} comptes, ~{len(adresses) * PAUSE_S / 60:.0f} min au rythme permis par l'API")
-    return photo(root, adresses, demander=demander, afficher=afficher)
+    pause = pause_selon_le_budget(root)
+    afficher(f"  {len(adresses)} comptes, ~{len(adresses) * pause / 60:.0f} min au rythme laissé par les collecteurs "
+             f"(budget de l'API partagé, relu tous les {RELIRE_LE_BUDGET_TOUS_LES} comptes)")
+    return photo(root, adresses, demander=demander, afficher=afficher, pause_s=lambda: pause_selon_le_budget(root))
 
 
 def main(argv: list[str] | None = None) -> int:

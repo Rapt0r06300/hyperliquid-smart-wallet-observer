@@ -122,7 +122,10 @@ def reconcilier_un_fill(fill: Mapping[str, Any], carnets_du_coin: Sequence[Mappi
 
     reference = _dernier_dans(carnets_du_coin, signal_ms - int(lag_max_ms), signal_ms)
     entree = _premier_a_partir_de(carnets_du_coin, signal_ms + int(delai_ms))
-    sortie = _premier_a_partir_de(carnets_du_coin, signal_ms + int(delai_ms) + horizon)
+    # Le moteur mesure l'horizon depuis l'entrée réellement observée. Une entrée
+    # retardée décale donc aussi la sortie recherchée.
+    cible_sortie = (int(entree["ts_ms"]) if entree is not None else signal_ms + int(delai_ms)) + horizon
+    sortie = _premier_a_partir_de(carnets_du_coin, cible_sortie)
 
     motifs: list[str] = []
     if reference is None:
@@ -134,7 +137,7 @@ def reconcilier_un_fill(fill: Mapping[str, Any], carnets_du_coin: Sequence[Mappi
 
     if entree is not None and int(entree.get("ts_ms")) - (signal_ms + int(delai_ms)) > int(lag_max_ms):
         motifs.append(ENTREE_TROP_TARD)
-    if sortie is not None and int(sortie.get("ts_ms")) - (signal_ms + int(delai_ms) + horizon) > int(lag_max_ms):
+    if sortie is not None and int(sortie.get("ts_ms")) - cible_sortie > int(lag_max_ms):
         motifs.append(SORTIE_TROP_TARD)
     if entree is not None and sortie is not None and int(sortie.get("ts_ms")) <= int(entree.get("ts_ms")):
         motifs.append(SORTIE_NON_POSTERIEURE)

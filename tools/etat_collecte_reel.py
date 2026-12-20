@@ -62,14 +62,39 @@ RUBANS_SURVEILLES = (
 AGE_RUBAN_PERIME_S = 5 * 3600.0
 
 
-def validite_du_bail(etat: dict, *, maintenant_ms: int | None = None) -> dict:
+#: Le VRAI bail, que le superviseur prolonge (`renew_bounded_collection_lease`).
+FICHIER_DU_BAIL = "runtime/data/economic_collection_lease.json"
+
+
+def bail_en_cours(racine: Path) -> dict | None:
+    """Le bail tel que le superviseur le prolonge, SANS son jeton (le secret des workers).
+
+    16/12/2026 : `economic_collection_pids.json` n'en garde que la copie du demarrage ;
+    `--status` criait BAIL_EXPIRE depuis 1129 s pendant que les 19 workers collectaient.
+    Illisible ou absent : None, et l'etat retombe sur sa copie comme avant."""
+    try:
+        lu = json.loads((Path(racine) / FICHIER_DU_BAIL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(lu, dict):
+        return None
+    return {k: lu[k] for k in ("lease_id", "issued_at_ms", "expires_at_ms") if k in lu}
+
+
+def validite_du_bail(etat: dict, *, maintenant_ms: int | None = None,
+                     bail_en_cours: dict | None = None) -> dict:
     """Le bail est-il encore valide ? Lu sous `lease.expires_at_ms`, PAS `lease_valid`.
 
     `lease_valid` appartient a un AUTRE schema (`bounded_collection`) : le chercher ici
     rendait `?` pour toujours, donc << je ne sais pas >> affiche comme un etat normal.
+    `bail_en_cours` (le fichier que le superviseur prolonge) prime sur la copie de l'etat,
+    seulement s'il porte le MEME `lease_id`.
     """
     ms = int(time.time() * 1000) if maintenant_ms is None else int(maintenant_ms)
     bail = etat.get("lease")
+    if (isinstance(bail, dict) and isinstance(bail_en_cours, dict) and bail.get("lease_id")
+            and bail_en_cours.get("lease_id") == bail.get("lease_id")):
+        bail = bail_en_cours
     if not isinstance(bail, dict):
         return {"valide": None, "motif": "BAIL_ABSENT", "reste_s": None, "lease_id": None}
     expire = bail.get("expires_at_ms")
@@ -242,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     identifies = balayage.pids_collecteurs_a_tuer(
         [(x["pid"], x["cmdline"]) for x in processus],
         self_pid=os.getpid(), racine=str(racine))
-    bail = validite_du_bail(etat)
+    bail = validite_du_bail(etat, bail_en_cours=bail_en_cours(racine))
     workers = workers_reellement_vivants(etat, processus=processus, racine=str(racine))
     rubans = fraicheur_des_rubans(racine)
     verdict = verdict_global(bail=bail, workers=workers, rubans=rubans,

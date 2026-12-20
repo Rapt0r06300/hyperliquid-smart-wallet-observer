@@ -132,8 +132,11 @@ def test_followup_accepts_the_ledgers_reject_and_no_go_more_data_verdicts():
     assert report["ineligible_terminal"] == 0
 
 
-def test_blocked_record_with_experiment_reference_is_not_written_as_empty_evidence():
-    from hl_observer.research.process_memory import process_memory_followup
+def test_blocked_record_preserves_attempts_without_economic_evidence():
+    from hl_observer.research.process_memory import (
+        bind_process_memory_to_source,
+        process_memory_followup,
+    )
 
     source = _ledger_record(
         stage="BLOCKED",
@@ -143,9 +146,47 @@ def test_blocked_record_with_experiment_reference_is_not_written_as_empty_eviden
 
     report = process_memory_followup([source], [])
 
-    assert report["eligible_unbound"] == 0
-    assert report["ineligible_terminal"] == 1
-    assert report["examples"][0]["reason"] == "BLOCKED_SOURCE_HAS_EXPERIMENT_IDS"
+    assert report["eligible_unbound"] == 1
+    payload = _learn_payload(source, outcome="BLOCKED")
+    payload["source_attempt_ids"] = payload["source_experiment_ids"]
+    payload["source_experiment_ids"] = []
+    bound = bind_process_memory_to_source(source, payload)
+    assert bound["source_attempt_ids"] == ["daily-certification"]
+    assert bound["source_experiment_ids"] == []
+    assert bound["evidence_count"] == 0
+    assert process_memory_followup([source], [bound])["eligible_bound"] == 1
+    effect = candidate_memory_effect(
+        {"family": "copy_vault", "mechanism_signature": bound["mechanism_signature"],
+         "context": bound["context"]},
+        [bound],
+    )
+    assert effect["veto"] is False and effect["boost"] == 0
+    altered = {**bound, "source_attempt_ids": ["other-attempt"]}
+    assert process_memory_followup([source], [altered])["stale_bindings"] == 1
+    payload["source_attempt_ids"] = ["invented"]
+    with pytest.raises(ProcessMemoryValidationError, match="source_attempt_ids must exactly match"):
+        bind_process_memory_to_source(source, payload)
+
+
+def test_blocked_attempts_cannot_supply_days_or_economic_evidence():
+    from hl_observer.research.process_memory import bind_process_memory_to_source
+
+    source = _ledger_record(
+        stage="BLOCKED", verdict="MORE_DATA", experiment_ids=["attempt-1"]
+    )
+    payload = _learn_payload(source, outcome="BLOCKED")
+    payload["source_attempt_ids"] = ["attempt-1"]
+    with pytest.raises(ProcessMemoryValidationError, match="zero experiment evidence"):
+        bind_process_memory_to_source(source, payload)
+    payload["source_experiment_ids"] = []
+    payload["process_memory"]["evidence_count"] = 1
+    with pytest.raises(ProcessMemoryValidationError, match="evidence_count"):
+        bind_process_memory_to_source(source, payload)
+    with_days = _ledger_record(
+        stage="BLOCKED", verdict="MORE_DATA", experiment_ids=["attempt-1"], days=["2026-12-01"]
+    )
+    with pytest.raises(ProcessMemoryValidationError, match="not eligible"):
+        bind_process_memory_to_source(with_days, payload)
 
 
 def test_insufficient_sample_is_not_negative_learning():

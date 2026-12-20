@@ -119,6 +119,9 @@ class BinanceDepthOrchestrator:
     def publier(self, depth: int = 10) -> dict[str, Any]:
         """Publication CANONIQUE : carnet + timestamps + sequence + quality. DESYNC ⇒ non exploitable."""
         snap = self.book.snapshot(depth)
+        # 19/12/2026 : « exploitable » vient de l'image qu'on vient de prendre (même carnet, même instant) au lieu
+        # de reparcourir deux fois chaque côté (tests/test_binance_depth_book_rapide.py).
+        exploitable = snap["exploitable"]
         snap.update({
             "schema_version": SCHEMA_VERSION,
             "exchange_ts_ms": self.exchange_ts_ms,
@@ -126,8 +129,8 @@ class BinanceDepthOrchestrator:
             "receive_mono_ns": self.receive_mono_ns,
             "connection_id": self.connection_id,
             "sequence": self.book.last_update_id,
-            "quality": "EXPLOITABLE" if self.book.exploitable() else "DESYNC",
-            "needs_resnapshot": self.besoin_resnapshot(),
+            "quality": "EXPLOITABLE" if exploitable else "DESYNC",
+            "needs_resnapshot": self.needs_snapshot or not exploitable,
             "resync_count": self.resync_count,
             "gap_count": self.gap_count,
             "buffer_overflow_count": self.buffer_overflow_count,

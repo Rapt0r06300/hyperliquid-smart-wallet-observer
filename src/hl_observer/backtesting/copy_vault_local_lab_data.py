@@ -27,6 +27,7 @@ from hl_observer.backtesting.copy_vault_local_lab import (
     math,
     os,
 )
+from hl_observer.datasets.presence_en_ligne import VueEnLigne
 
 
 def _number(value: object) -> float:
@@ -85,6 +86,10 @@ def _copy_vault_auxiliary_inventory(
     counts: dict[str, Counter[str]] = {}
     recovery = Path(recovery_root)
     usable_root = recovery / "usable" / "shards"
+    # tache H : racine du depot seulement si recovery_root est bien <racine>/runtime/recovery/full.
+    vue = (VueEnLigne(recovery.parents[2]) if recovery.parts[-3:] == ("runtime", "recovery", "full")
+           else None)
+    en_ligne_actif = vue is not None and vue.active
     for row in rows:
         family = str(row.get("family") or "")
         if (
@@ -116,6 +121,8 @@ def _copy_vault_auxiliary_inventory(
         try:
             if io_path.is_file() and path.resolve().is_relative_to(usable_root.resolve()):
                 family_counts["local_files_present_unverified"] += 1
+            elif en_ligne_actif and vue.compte(path, sha256=row.get("sha256"), octets=row.get("bytes")):
+                family_counts["local_files_online"] += 1
             else:
                 family_counts["local_files_missing"] += 1
         except OSError:
@@ -126,6 +133,7 @@ def _copy_vault_auxiliary_inventory(
             "local_files_present_unverified": values["local_files_present_unverified"],
             "local_files_missing": values["local_files_missing"],
             "local_files_unsafe": values["local_files_unsafe"],
+            **({"local_files_online": values["local_files_online"]} if en_ligne_actif else {}),
         }
         for family, values in sorted(counts.items())
     }

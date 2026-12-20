@@ -537,6 +537,55 @@ def test_fills_hydromancer_adresses_du_labo_lues_dans_la_config_en_minuscules(tm
 
 # --------------------------------------------------------------------------- admission au coffre par le Certificateur
 
+def _tranche_labo_prete(root: Path, *, nom: str = "t001_1797350400000_1797354000000") -> tuple[dict[str, Path], dict[str, str]]:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from hl_observer.backtesting.copy_vault_labo_deux_phases import (
+        FICHIER_CARNETS,
+        FICHIER_METAORDRES,
+        FORMAT_VERSION,
+        MANIFESTE,
+    )
+    from hl_observer.backtesting.lecteur_telechargements import CACHE
+
+    dossier = root / "runtime" / "labo_deux_phases_20261215_200026" / "phase1" / nom
+    dossier.mkdir(parents=True)
+    fingerprints: dict[str, str] = {"sqd/2026-12-15.parquet": "a" * 64}
+    caches: dict[str, Path] = {}
+    for type_ in ("trades", "orderbook"):
+        cle = f"cryptohftdata/{type_}/2026-12-15/17/BTC"
+        cache = root / CACHE / type_ / "2026-12-15" / "17" / "BTC.parquet"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table({"symbol": ["BTC"], "price": [100.0]}), cache)
+        fingerprints[cle] = hashlib.sha256(cache.read_bytes()).hexdigest()
+        caches[cle] = cache
+
+    meta = dossier / FICHIER_METAORDRES
+    carnets = dossier / FICHIER_CARNETS
+    meta.write_bytes(b'{"metaorder_id":"m1"}\n')
+    carnets.write_bytes(b'{"coin":"BTC","carnets":[]}\n')
+    provenance = {
+        "schema": "hypersmart.tranche_telechargee.v2",
+        "tranche": [1_797_350_400_000, 1_797_354_000_000],
+        "fills": "SQD", "carnets": "CryptoHFTData",
+        "regles_du_pont": {"version": "test-v1"},
+        "audit_lecteur": {"jours_sans_fills": []}, "audit_fills": {}, "audit_carnets": {},
+        "empreintes": fingerprints,
+    }
+    sidecar = dossier / "PROVENANCE_TELECHARGEMENTS.json"
+    sidecar.write_text(json.dumps(provenance, ensure_ascii=False), encoding="utf-8")
+    manifeste = {
+        "format_version": FORMAT_VERSION, "identite": nom,
+        "tranche_debut_ms": 1_797_350_400_000, "tranche_fin_ms": 1_797_354_000_000,
+        "source_du_corpus": "TELECHARGEMENTS", "metaordres": 1, "lignes_carnets": 1,
+        "sha256_metaordres": hashlib.sha256(meta.read_bytes()).hexdigest(),
+        "sha256_carnets": hashlib.sha256(carnets.read_bytes()).hexdigest(),
+        "sha256_provenance_telechargements": hashlib.sha256(sidecar.read_bytes()).hexdigest(),
+    }
+    (dossier / MANIFESTE).write_text(json.dumps(manifeste, ensure_ascii=False), encoding="utf-8")
+    return {"dossier": dossier, "sidecar": sidecar}, caches
+
 def test_admission_verifie_l_empreinte_lie_au_coffre_et_inscrit_le_tiroir_externe_sans_effacer_les_autres(tmp_path):
     TD.verser(tmp_path, "stats_hyperliquid", "vaults", f"{JOUR}.json.gz", gzip.compress(b"[1]"), {"lignes": 1})
     TD.verser(tmp_path, "stats_hyperliquid", "vaults", "2026-12-11.json.gz", b"x", {"motifs": ["vide"]})
@@ -561,6 +610,128 @@ def test_admission_refuse_un_fichier_modifie_apres_son_telechargement(tmp_path):
     r = ADM.admettre(tmp_path)
     assert r["contexte_marche"]["REFUSE"] == 1 and r["contexte_marche"]["ADMIS"] == 0
     assert not (tmp_path / ADM.COFFRE_EXTERNE / "contexte_marche" / "peur_cupidite" / f"{JOUR}.json.gz").exists()
+
+
+def test_certificateur_reprend_les_fichiers_lus_dans_les_recus_sha_lies_et_admet_en_externe(tmp_path):
+    import os
+
+    _preuves, caches = _tranche_labo_prete(tmp_path)
+    bilan = ADM.admettre(tmp_path, sources={ADM.SOURCE_LABO})
+    entree = bilan[ADM.SOURCE_LABO]
+
+    assert entree["TRANCHES_LUES"] == 1 and entree["REFERENCES_DIRECTES"] == 2
+    assert entree["FICHIERS_STAGES"] == 2 and entree["ERREURS_PROVENANCE"] == 0
+    manifeste = TD.manifeste(tmp_path, ADM.SOURCE_LABO)
+    assert len(manifeste["fichiers"]) == 2
+    for cle, cache in caches.items():
+        sha = hashlib.sha256(cache.read_bytes()).hexdigest()
+        type_, jour, heure, symbole = cle.split("/")[1:]
+        prefixe = f"{type_}/{jour}/{heure}/{symbole}__"
+        rel, preuve = next((rel, m) for rel, m in manifeste["fichiers"].items()
+                           if rel.startswith(prefixe) and m["sha256"] == sha)
+        assert preuve["statut"] == TD.VALIDE and preuve["palier"] == "EXTERNE_UNIQUEMENT"
+        assert preuve["recu_tranche"]["sha256_provenance"]
+        transit = tmp_path / TD.DOSSIER / ADM.SOURCE_LABO / rel
+        assert os.path.samefile(transit, cache)
+        coffre = ADM.chemin(tmp_path, ADM.SOURCE_LABO, rel)
+        assert TD.sha256_fichier(coffre) == sha
+
+    assert ADM.admettre(tmp_path, sources={ADM.SOURCE_LABO})[ADM.SOURCE_LABO]["DEJA_ADMIS"] == 2
+    index = json.loads((tmp_path / ADM.INDEX_EXTERNE).read_text(encoding="utf-8"))
+    assert index["palier"] == "EXTERNE" and index["jamais_safe"] is True
+    assert ADM.SOURCE_LABO in index["sources"]
+
+
+def test_recu_labo_dont_le_sha_sidecar_ne_correspond_pas_n_est_pas_admis(tmp_path):
+    preuves, _caches = _tranche_labo_prete(tmp_path)
+    preuves["sidecar"].write_text('{"empreintes":{}}', encoding="utf-8")
+
+    bilan = ADM.admettre(tmp_path, sources={ADM.SOURCE_LABO})[ADM.SOURCE_LABO]
+
+    assert bilan["ERREURS_PROVENANCE"] == 1
+    assert any("SHA_PROVENANCE_NON_LIE_AU_MANIFESTE" in e["motif"] for e in bilan["ERREURS_DETAIL"])
+    assert not TD.chemin_manifeste(tmp_path, ADM.SOURCE_LABO).exists()
+    assert not (tmp_path / ADM.COFFRE_EXTERNE / ADM.SOURCE_LABO).exists()
+
+
+def test_fichier_cache_modifie_apres_la_tranche_est_refuse_avant_le_transit(tmp_path):
+    _preuves, caches = _tranche_labo_prete(tmp_path)
+    cle, cache = next((cle, chemin) for cle, chemin in caches.items() if "/trades/" in cle)
+    cache.write_bytes(b"modifie apres la tranche")
+
+    resultat = ADM.stager_tranches_labo(tmp_path)
+
+    assert any(e["cle"] == cle and "SHA_CACHE_DIFFERENT_DU_RECU_TRANCHE" in e["motif"]
+               for e in resultat["erreurs"])
+    manifeste = TD.manifeste(tmp_path, ADM.SOURCE_LABO)
+    assert not any(rel.startswith("trades/") for rel in manifeste["fichiers"])
+
+
+def test_erreurs_de_provenance_comptabilisees_sans_liste_sans_borne(tmp_path):
+    preuves, _caches = _tranche_labo_prete(tmp_path)
+    provenance = json.loads(preuves["sidecar"].read_text(encoding="utf-8"))
+    for i in range(125):
+        provenance["empreintes"][f"cryptohftdata/orderbook/2026-12-15/17/MISSING{i}"] = f"{i:064x}"
+    preuves["sidecar"].write_text(json.dumps(provenance, ensure_ascii=False), encoding="utf-8")
+    manifeste_path = preuves["dossier"] / "MANIFESTE.json"
+    manifeste = json.loads(manifeste_path.read_text(encoding="utf-8"))
+    manifeste["sha256_provenance_telechargements"] = hashlib.sha256(preuves["sidecar"].read_bytes()).hexdigest()
+    manifeste_path.write_text(json.dumps(manifeste, ensure_ascii=False), encoding="utf-8")
+
+    resultat = ADM.stager_tranches_labo(tmp_path)
+
+    assert resultat["erreurs_total"] == 125
+    assert len(resultat["erreurs"]) == ADM.MAX_ERREURS_DETAIL_LABO
+
+
+def test_recu_labo_sans_manifeste_est_signale_en_attente_sans_lire_ni_admettre(tmp_path):
+    dossier = tmp_path / "runtime" / "labo_deux_phases_run" / "phase1" / "t002_1_2"
+    dossier.mkdir(parents=True)
+    (dossier / "PROVENANCE_TELECHARGEMENTS.json").write_text("{}", encoding="utf-8")
+
+    bilan = ADM.admettre(tmp_path, sources={ADM.SOURCE_LABO})[ADM.SOURCE_LABO]
+
+    assert bilan["RECUS_EN_COURS"] == 1
+    assert bilan["TRANCHES_LUES"] == 0 and bilan["ERREURS_PROVENANCE"] == 0
+    assert not TD.chemin_manifeste(tmp_path, ADM.SOURCE_LABO).exists()
+
+
+def test_manifest_transit_labo_corrompu_est_preserve_et_bloque_sans_reinitialisation(tmp_path):
+    _tranche_labo_prete(tmp_path)
+    chemin = TD.chemin_manifeste(tmp_path, ADM.SOURCE_LABO)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_bytes(b"not-json")
+
+    resultat = ADM.stager_tranches_labo(tmp_path)
+
+    assert resultat["erreurs"]
+    assert chemin.read_bytes() == b"not-json"
+
+
+def test_lot_de_reprise_peut_ecrire_un_seul_manifeste_sans_flush_intermediaire(tmp_path, monkeypatch):
+    ecritures: list[Path] = []
+    vraie = TD._ecrire_atomique
+
+    def compter(cible, octets):
+        if cible.name == "MANIFESTE.json":
+            ecritures.append(cible)
+        vraie(cible, octets)
+
+    monkeypatch.setattr(TD, "_ecrire_atomique", compter)
+    with TD.lot(tmp_path, "reprise", limite_fichiers=None, limite_secondes=None):
+        for i in range(TD.LOT_MAX + 1):
+            TD.inscrire(tmp_path, "reprise", f"jeu/{i}.bin", f"{i:064x}", i, {})
+
+    assert len(ecritures) == 1
+
+
+def test_certificateur_appelle_l_admission_des_recus_labo_avant_le_scellage():
+    commande = (RACINE / "Certificateur Coffre Fort.cmd").read_text(encoding="utf-8", errors="replace")
+    appel = commande.index("tools\\coffre_externe_telechargements.py")
+    scellage = commande.index("tools\\sceller_coffre_local.py\" --root")
+    assert "--source cryptohftdata_labo_a_la_demande --source sqd_fills" in commande[appel:appel + 500]
+    assert appel < scellage
+    assert "--plan" in commande[:appel]
 
 
 def test_le_compacteur_cryptohftdata_ne_supprime_plus_les_autres_sources_du_tiroir_externe(tmp_path):
@@ -634,6 +805,6 @@ def test_chaque_source_telechargee_est_decrite_au_coffre_avec_son_lecteur():
     # au tiroir EXTERNE, chaque source dit ce qu'elle est (jamais un simple nom technique) et comment la lire
     sources = {"hydromancer", "hydromancer_fills", "hydromancer_fills_entiers", "stats_hyperliquid", "contexte_marche",
                "binance_vision", "chainticks", "probioticfarmer", "probioticfarmer_fills", "sqd_fills",
-               "cryptohftdata_sans_cle", "positions_depuis_fills"}
+               "cryptohftdata_sans_cle", "cryptohftdata_labo_a_la_demande", "positions_depuis_fills"}
     assert sources <= set(ADM.DESCRIPTIONS)
     assert ".csv.lz4" in ADM.LECTEUR

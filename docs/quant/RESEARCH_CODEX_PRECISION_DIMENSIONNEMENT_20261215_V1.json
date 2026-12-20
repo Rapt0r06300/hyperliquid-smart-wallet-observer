@@ -1,0 +1,5236 @@
+{
+  "portee": "SCREENING_EXPLORATOIRE_PRECISION_ACTUELLE_NON_HISTORIQUE",
+  "preuve_economique": false,
+  "precision_sha256": "fd5509f13b795eaf3b7646e324b9a4bed1c1e21ecee55082fb54a7f6dd648c35",
+  "rapport_precision": {
+    "base_absente": false,
+    "lots_certifies": 101,
+    "lots_lus": 101,
+    "lots_refuses": {},
+    "releves": 724,
+    "releves_refuses": {},
+    "marches_contradictoires": {},
+    "marches": 37
+  },
+  "dimensionnement_sha256": "0628a8edbab6141e1711eae9a480dfd48d93e86445e6869b855f05b8710592ad",
+  "predeclaration_sha256": "ed473a2e1d7c11d480605f8f6bad77dc6f8af0e18f7db0232a78e812dc84ff0f",
+  "outil_sha256": "031e079661c9575d1877b770dd642b430397d258848bc1ca3c5ac2bef7130359",
+  "sources_replay": {
+    "copy_vault_executable.py": "df6bfb06673c3e5801ca07e4b6418d22ee6ed889fc13e7b8543fe8b81db25ef1",
+    "copy_vault_executable_execution.py": "13f7dcf2c5a95f6c725b7f8eba47fcd619b5e6222cfced3233ebdf9278cb35cb",
+    "copy_vault_book_index.py": "d7fa11cf98da1584d0fee04ec5b1363f2bcbb087bbbb6217065311a3418284d1",
+    "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+    "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+    "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+    "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+    "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+    "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+    "copy_vault_book_loader.py": "052115b67ae33d18838a612e47a6b4ca3b17b955b96b04321143be6840fb6de5",
+    "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+    "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+    "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+    "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+    "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+    "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+    "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+    "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+    "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+  },
+  "sources_precision": {
+    "datasets/sz_decimals_certifies.py": "bc1c0aa1966506622ee8e44a19b00cc1641516a5ffb8affdf9f8cdbc864a463d",
+    "market/execution_constraints.py": "8188d2e982674ce0581dcdefa99eefc2989c14fbe4f83553b974d7882f898001",
+    "fees/hyperliquid_fees.py": "9a2175740664025f7218a3fb5c1f77f4aba74cc3d05fd752cf6deba79a174b37"
+  },
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 69,
+            "SCREENING_PASSE": 85
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 1
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 3
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 1
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 4
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 8
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 2
+            },
+            "LIT": {
+              "SCREENING_PASSE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 16
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 5
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SUI": {
+              "SCREENING_PASSE": 1
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 1
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "UNI": {
+              "SCREENING_PASSE": 1
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 9
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 15
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 2
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:INTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:SMSN": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 69,
+            "SCREENING_PASSE": 85
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 1
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 3
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 1
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 4
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 8
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 2
+            },
+            "LIT": {
+              "SCREENING_PASSE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 16
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 5
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SUI": {
+              "SCREENING_PASSE": 1
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 1
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "UNI": {
+              "SCREENING_PASSE": 1
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 9
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 15
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 2
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:INTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:SMSN": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 69,
+            "SCREENING_PASSE": 85
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 1
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 3
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 1
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 4
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 8
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 2
+            },
+            "LIT": {
+              "SCREENING_PASSE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 16
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 5
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SUI": {
+              "SCREENING_PASSE": 1
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 1
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "UNI": {
+              "SCREENING_PASSE": 1
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 9
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 15
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 2
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:INTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:SMSN": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 69,
+            "SCREENING_PASSE": 85
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 1
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 3
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 1
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 4
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 8
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 2
+            },
+            "LIT": {
+              "SCREENING_PASSE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 16
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 5
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SUI": {
+              "SCREENING_PASSE": 1
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 1
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "UNI": {
+              "SCREENING_PASSE": 1
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 9
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 15
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 2
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:INTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:SMSN": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 211,
+            "SCREENING_PASSE": 287
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 1
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 6
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 110
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ENA": {
+              "SCREENING_PASSE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 10
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 54
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 21
+            },
+            "MANTA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MET": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 8
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 2
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 15
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 3
+            },
+            "SOL": {
+              "SCREENING_PASSE": 9
+            },
+            "SUI": {
+              "SCREENING_PASSE": 2
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "UNI": {
+              "SCREENING_PASSE": 9
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "XPL": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 13
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 12
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 7
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 3
+            },
+            "xyz:BABA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BMNR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:CL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:COIN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:COST": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:CRWD": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:CXMT": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:DELL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "xyz:HIMS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:LYTE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:MSFT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NBIS": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NFLX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NVDA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "xyz:PALLADIUM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:QCOM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:RDDT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "xyz:SKHY": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SOXL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SP500": {
+              "PRECISION_NON_PROUVEE": 18
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:TSLA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:XYZ100": {
+              "PRECISION_NON_PROUVEE": 7
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 211,
+            "SCREENING_PASSE": 287
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 1
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 6
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 110
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ENA": {
+              "SCREENING_PASSE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 10
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 54
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 21
+            },
+            "MANTA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MET": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 8
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 2
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 15
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 3
+            },
+            "SOL": {
+              "SCREENING_PASSE": 9
+            },
+            "SUI": {
+              "SCREENING_PASSE": 2
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "UNI": {
+              "SCREENING_PASSE": 9
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "XPL": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 13
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 12
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 7
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 3
+            },
+            "xyz:BABA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BMNR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:CL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:COIN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:COST": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:CRWD": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:CXMT": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:DELL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "xyz:HIMS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:LYTE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:MSFT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NBIS": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NFLX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NVDA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "xyz:PALLADIUM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:QCOM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:RDDT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "xyz:SKHY": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SOXL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SP500": {
+              "PRECISION_NON_PROUVEE": 18
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:TSLA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:XYZ100": {
+              "PRECISION_NON_PROUVEE": 7
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 211,
+            "SCREENING_PASSE": 287
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 1
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 6
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 110
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ENA": {
+              "SCREENING_PASSE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 10
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 54
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 21
+            },
+            "MANTA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MET": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 8
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 2
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 15
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 3
+            },
+            "SOL": {
+              "SCREENING_PASSE": 9
+            },
+            "SUI": {
+              "SCREENING_PASSE": 2
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "UNI": {
+              "SCREENING_PASSE": 9
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "XPL": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 13
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 12
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 7
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 3
+            },
+            "xyz:BABA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BMNR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:CL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:COIN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:COST": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:CRWD": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:CXMT": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:DELL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "xyz:HIMS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:LYTE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:MSFT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NBIS": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NFLX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NVDA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "xyz:PALLADIUM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:QCOM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:RDDT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "xyz:SKHY": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SOXL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SP500": {
+              "PRECISION_NON_PROUVEE": 18
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:TSLA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:XYZ100": {
+              "PRECISION_NON_PROUVEE": 7
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 211,
+            "SCREENING_PASSE": 287
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 1
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 6
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 110
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ENA": {
+              "SCREENING_PASSE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 10
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 54
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 21
+            },
+            "MANTA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MET": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "MON": {
+              "SCREENING_PASSE": 8
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 2
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 2
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 23
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 15
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SKY": {
+              "SCREENING_PASSE": 3
+            },
+            "SOL": {
+              "SCREENING_PASSE": 9
+            },
+            "SUI": {
+              "SCREENING_PASSE": 2
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "UNI": {
+              "SCREENING_PASSE": 9
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "XPL": {
+              "SCREENING_PASSE": 2
+            },
+            "XRP": {
+              "SCREENING_PASSE": 13
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 12
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 7
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 3
+            },
+            "xyz:BABA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BMNR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:CL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:COIN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:COST": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:CRWD": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:CXMT": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:DELL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:GOLD": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "xyz:HIMS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:LYTE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:MSFT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NBIS": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "xyz:NET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NFLX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NVDA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "xyz:PALLADIUM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:QCOM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:RDDT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "xyz:SKHY": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SOXL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SP500": {
+              "PRECISION_NON_PROUVEE": 18
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:TSLA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "xyz:XYZ100": {
+              "PRECISION_NON_PROUVEE": 7
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 149,
+            "SCREENING_PASSE": 545
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 6
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 1
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 9
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BOME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 40
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 4
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ENA": {
+              "SCREENING_PASSE": 3
+            },
+            "ETH": {
+              "SCREENING_PASSE": 38
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 155
+            },
+            "INJ": {
+              "SCREENING_PASSE": 3
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "KAITO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "KAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 4
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 4
+            },
+            "MELANIA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MEME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 3
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "MOVE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 3
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 4
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PNUT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "POL": {
+              "SCREENING_PASSE": 18
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "POPCAT": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SAND": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 8
+            },
+            "STABLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "STBL": {
+              "SCREENING_PASSE": 4
+            },
+            "STRK": {
+              "SCREENING_PASSE": 2
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "SUI": {
+              "SCREENING_PASSE": 4
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 6
+            },
+            "UNI": {
+              "SCREENING_PASSE": 3
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 5
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "XMR": {
+              "SCREENING_PASSE": 187
+            },
+            "XPL": {
+              "SCREENING_PASSE": 3
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 7
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 10
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 4
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:UNITREE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:ZHIPU": {
+              "PRECISION_NON_PROUVEE": 2
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 149,
+            "SCREENING_PASSE": 545
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 6
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 1
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 9
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BOME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 40
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 4
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ENA": {
+              "SCREENING_PASSE": 3
+            },
+            "ETH": {
+              "SCREENING_PASSE": 38
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 155
+            },
+            "INJ": {
+              "SCREENING_PASSE": 3
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "KAITO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "KAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 4
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 4
+            },
+            "MELANIA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MEME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 3
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "MOVE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 3
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 4
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PNUT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "POL": {
+              "SCREENING_PASSE": 18
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "POPCAT": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SAND": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 8
+            },
+            "STABLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "STBL": {
+              "SCREENING_PASSE": 4
+            },
+            "STRK": {
+              "SCREENING_PASSE": 2
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "SUI": {
+              "SCREENING_PASSE": 4
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 6
+            },
+            "UNI": {
+              "SCREENING_PASSE": 3
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 5
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "XMR": {
+              "SCREENING_PASSE": 187
+            },
+            "XPL": {
+              "SCREENING_PASSE": 3
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 7
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 10
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 4
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:UNITREE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:ZHIPU": {
+              "PRECISION_NON_PROUVEE": 2
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 149,
+            "SCREENING_PASSE": 545
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 6
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 1
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 9
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BOME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 40
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 4
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ENA": {
+              "SCREENING_PASSE": 3
+            },
+            "ETH": {
+              "SCREENING_PASSE": 38
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 155
+            },
+            "INJ": {
+              "SCREENING_PASSE": 3
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "KAITO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "KAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 4
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 4
+            },
+            "MELANIA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MEME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 3
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "MOVE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 3
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 4
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PNUT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "POL": {
+              "SCREENING_PASSE": 18
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "POPCAT": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SAND": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 8
+            },
+            "STABLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "STBL": {
+              "SCREENING_PASSE": 4
+            },
+            "STRK": {
+              "SCREENING_PASSE": 2
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "SUI": {
+              "SCREENING_PASSE": 4
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 6
+            },
+            "UNI": {
+              "SCREENING_PASSE": 3
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 5
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "XMR": {
+              "SCREENING_PASSE": 187
+            },
+            "XPL": {
+              "SCREENING_PASSE": 3
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 7
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 10
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 4
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:UNITREE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:ZHIPU": {
+              "PRECISION_NON_PROUVEE": 2
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 149,
+            "SCREENING_PASSE": 545
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 6
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 1
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 9
+            },
+            "BNB": {
+              "SCREENING_PASSE": 1
+            },
+            "BOME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "BTC": {
+              "SCREENING_PASSE": 40
+            },
+            "CHIP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 4
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ENA": {
+              "SCREENING_PASSE": 3
+            },
+            "ETH": {
+              "SCREENING_PASSE": 38
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 14
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 155
+            },
+            "INJ": {
+              "SCREENING_PASSE": 3
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "KAITO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "KAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 4
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "LINK": {
+              "SCREENING_PASSE": 1
+            },
+            "LIT": {
+              "SCREENING_PASSE": 4
+            },
+            "MELANIA": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MEME": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 3
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "MOVE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 3
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 4
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PNUT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "POL": {
+              "SCREENING_PASSE": 18
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "POPCAT": {
+              "SCREENING_PASSE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SAND": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 8
+            },
+            "STABLE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "STBL": {
+              "SCREENING_PASSE": 4
+            },
+            "STRK": {
+              "SCREENING_PASSE": 2
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "SUI": {
+              "SCREENING_PASSE": 4
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 6
+            },
+            "UNI": {
+              "SCREENING_PASSE": 3
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 5
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "XMR": {
+              "SCREENING_PASSE": 187
+            },
+            "XPL": {
+              "SCREENING_PASSE": 3
+            },
+            "XRP": {
+              "SCREENING_PASSE": 2
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 7
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 10
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 4
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:UNITREE": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:ZHIPU": {
+              "PRECISION_NON_PROUVEE": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 306,
+            "SCREENING_PASSE": 486
+          },
+          "par_marche": {
+            "2Z": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AAVE": {
+              "SCREENING_PASSE": 5
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ASTER": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 18
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BNB": {
+              "SCREENING_PASSE": 21
+            },
+            "BTC": {
+              "SCREENING_PASSE": 147
+            },
+            "CASHCAT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 21
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 66
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "LINK": {
+              "SCREENING_PASSE": 9
+            },
+            "LIT": {
+              "SCREENING_PASSE": 3
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 3
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PAXG": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 17
+            },
+            "STRK": {
+              "SCREENING_PASSE": 25
+            },
+            "SUI": {
+              "SCREENING_PASSE": 9
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 4
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "UNI": {
+              "SCREENING_PASSE": 8
+            },
+            "USELESS": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 7
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "XMR": {
+              "SCREENING_PASSE": 12
+            },
+            "XPL": {
+              "SCREENING_PASSE": 5
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 54
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 9
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "io:DRAM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "io:EWY": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "io:GOOGL": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "io:IONQ": {
+              "PRECISION_NON_PROUVEE": 37
+            },
+            "io:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "io:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "io:NBIS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "io:NVDA": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 7
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 306,
+            "SCREENING_PASSE": 486
+          },
+          "par_marche": {
+            "2Z": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AAVE": {
+              "SCREENING_PASSE": 5
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ASTER": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 18
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BNB": {
+              "SCREENING_PASSE": 21
+            },
+            "BTC": {
+              "SCREENING_PASSE": 147
+            },
+            "CASHCAT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 21
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 66
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "LINK": {
+              "SCREENING_PASSE": 9
+            },
+            "LIT": {
+              "SCREENING_PASSE": 3
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 3
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PAXG": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 17
+            },
+            "STRK": {
+              "SCREENING_PASSE": 25
+            },
+            "SUI": {
+              "SCREENING_PASSE": 9
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 4
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "UNI": {
+              "SCREENING_PASSE": 8
+            },
+            "USELESS": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 7
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "XMR": {
+              "SCREENING_PASSE": 12
+            },
+            "XPL": {
+              "SCREENING_PASSE": 5
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 54
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 9
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "io:DRAM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "io:EWY": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "io:GOOGL": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "io:IONQ": {
+              "PRECISION_NON_PROUVEE": 37
+            },
+            "io:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "io:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "io:NBIS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "io:NVDA": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 7
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 306,
+            "SCREENING_PASSE": 486
+          },
+          "par_marche": {
+            "2Z": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AAVE": {
+              "SCREENING_PASSE": 5
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ASTER": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 18
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BNB": {
+              "SCREENING_PASSE": 21
+            },
+            "BTC": {
+              "SCREENING_PASSE": 147
+            },
+            "CASHCAT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 21
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 66
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "LINK": {
+              "SCREENING_PASSE": 9
+            },
+            "LIT": {
+              "SCREENING_PASSE": 3
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 3
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PAXG": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 17
+            },
+            "STRK": {
+              "SCREENING_PASSE": 25
+            },
+            "SUI": {
+              "SCREENING_PASSE": 9
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 4
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "UNI": {
+              "SCREENING_PASSE": 8
+            },
+            "USELESS": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 7
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "XMR": {
+              "SCREENING_PASSE": 12
+            },
+            "XPL": {
+              "SCREENING_PASSE": 5
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 54
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 9
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "io:DRAM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "io:EWY": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "io:GOOGL": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "io:IONQ": {
+              "PRECISION_NON_PROUVEE": 37
+            },
+            "io:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "io:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "io:NBIS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "io:NVDA": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 7
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 306,
+            "SCREENING_PASSE": 486
+          },
+          "par_marche": {
+            "2Z": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "AAVE": {
+              "SCREENING_PASSE": 5
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ASTER": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 18
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "BNB": {
+              "SCREENING_PASSE": 21
+            },
+            "BTC": {
+              "SCREENING_PASSE": 147
+            },
+            "CASHCAT": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ETH": {
+              "SCREENING_PASSE": 21
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 2
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "FET": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 66
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "LDO": {
+              "SCREENING_PASSE": 1
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "LINK": {
+              "SCREENING_PASSE": 9
+            },
+            "LIT": {
+              "SCREENING_PASSE": 3
+            },
+            "MON": {
+              "SCREENING_PASSE": 1
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 3
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "PAXG": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "POL": {
+              "SCREENING_PASSE": 1
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "SOL": {
+              "SCREENING_PASSE": 17
+            },
+            "STRK": {
+              "SCREENING_PASSE": 25
+            },
+            "SUI": {
+              "SCREENING_PASSE": 9
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 4
+            },
+            "TRX": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "UNI": {
+              "SCREENING_PASSE": 8
+            },
+            "USELESS": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 7
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "XMR": {
+              "SCREENING_PASSE": 12
+            },
+            "XPL": {
+              "SCREENING_PASSE": 5
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 54
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 9
+            },
+            "io:CRCL": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "io:DRAM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "io:EWY": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "io:GOOGL": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "io:IONQ": {
+              "PRECISION_NON_PROUVEE": 37
+            },
+            "io:META": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "io:MU": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "io:NBIS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "io:NVDA": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 7
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "xyz:BOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SNXX": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SPCX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 520,
+            "SCREENING_PASSE": 942
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 24
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "AR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "ATOM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 14
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 7
+            },
+            "BNB": {
+              "SCREENING_PASSE": 29
+            },
+            "BTC": {
+              "SCREENING_PASSE": 232
+            },
+            "CAKE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CFX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 8
+            },
+            "ENS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 45
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 11
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 21
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 78
+            },
+            "IMX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "INJ": {
+              "SCREENING_PASSE": 10
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JTO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LDO": {
+              "SCREENING_PASSE": 8
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LINK": {
+              "SCREENING_PASSE": 21
+            },
+            "LIT": {
+              "SCREENING_PASSE": 6
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "MON": {
+              "SCREENING_PASSE": 12
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 53
+            },
+            "NEO": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 13
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "POL": {
+              "SCREENING_PASSE": 13
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 28
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "RENDER": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "RUNE": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SAGA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "SKY": {
+              "SCREENING_PASSE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 25
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 20
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "SUI": {
+              "SCREENING_PASSE": 30
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 8
+            },
+            "UNI": {
+              "SCREENING_PASSE": 19
+            },
+            "VIRTUAL": {
+              "SCREENING_PASSE": 2
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 30
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 13
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 16
+            },
+            "XPL": {
+              "SCREENING_PASSE": 21
+            },
+            "XRP": {
+              "SCREENING_PASSE": 16
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 72
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 42
+            },
+            "kBONK": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "kLUNC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 41
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 3
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 520,
+            "SCREENING_PASSE": 942
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 24
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "AR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "ATOM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 14
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 7
+            },
+            "BNB": {
+              "SCREENING_PASSE": 29
+            },
+            "BTC": {
+              "SCREENING_PASSE": 232
+            },
+            "CAKE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CFX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 8
+            },
+            "ENS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 45
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 11
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 21
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 78
+            },
+            "IMX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "INJ": {
+              "SCREENING_PASSE": 10
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JTO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LDO": {
+              "SCREENING_PASSE": 8
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LINK": {
+              "SCREENING_PASSE": 21
+            },
+            "LIT": {
+              "SCREENING_PASSE": 6
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "MON": {
+              "SCREENING_PASSE": 12
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 53
+            },
+            "NEO": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 13
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "POL": {
+              "SCREENING_PASSE": 13
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 28
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "RENDER": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "RUNE": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SAGA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "SKY": {
+              "SCREENING_PASSE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 25
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 20
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "SUI": {
+              "SCREENING_PASSE": 30
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 8
+            },
+            "UNI": {
+              "SCREENING_PASSE": 19
+            },
+            "VIRTUAL": {
+              "SCREENING_PASSE": 2
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 30
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 13
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 16
+            },
+            "XPL": {
+              "SCREENING_PASSE": 21
+            },
+            "XRP": {
+              "SCREENING_PASSE": 16
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 72
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 42
+            },
+            "kBONK": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "kLUNC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 41
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 3
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 520,
+            "SCREENING_PASSE": 942
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 24
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "AR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "ATOM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 14
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 7
+            },
+            "BNB": {
+              "SCREENING_PASSE": 29
+            },
+            "BTC": {
+              "SCREENING_PASSE": 232
+            },
+            "CAKE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CFX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 8
+            },
+            "ENS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 45
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 11
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 21
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 78
+            },
+            "IMX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "INJ": {
+              "SCREENING_PASSE": 10
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JTO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LDO": {
+              "SCREENING_PASSE": 8
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LINK": {
+              "SCREENING_PASSE": 21
+            },
+            "LIT": {
+              "SCREENING_PASSE": 6
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "MON": {
+              "SCREENING_PASSE": 12
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 53
+            },
+            "NEO": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 13
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "POL": {
+              "SCREENING_PASSE": 13
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 28
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "RENDER": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "RUNE": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SAGA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "SKY": {
+              "SCREENING_PASSE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 25
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 20
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "SUI": {
+              "SCREENING_PASSE": 30
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 8
+            },
+            "UNI": {
+              "SCREENING_PASSE": 19
+            },
+            "VIRTUAL": {
+              "SCREENING_PASSE": 2
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 30
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 13
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 16
+            },
+            "XPL": {
+              "SCREENING_PASSE": 21
+            },
+            "XRP": {
+              "SCREENING_PASSE": 16
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 72
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 42
+            },
+            "kBONK": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "kLUNC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 41
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 3
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 520,
+            "SCREENING_PASSE": 942
+          },
+          "par_marche": {
+            "AAVE": {
+              "SCREENING_PASSE": 24
+            },
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 19
+            },
+            "ALGO": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "ALT": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "ANIME": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "AR": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "ATOM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 14
+            },
+            "BCH": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BERA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "BLUR": {
+              "SCREENING_PASSE": 7
+            },
+            "BNB": {
+              "SCREENING_PASSE": 29
+            },
+            "BTC": {
+              "SCREENING_PASSE": 232
+            },
+            "CAKE": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "CFX": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "CRV": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 21
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "EIGEN": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ENA": {
+              "SCREENING_PASSE": 8
+            },
+            "ENS": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ETH": {
+              "SCREENING_PASSE": 45
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 11
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "FIL": {
+              "PRECISION_NON_PROUVEE": 17
+            },
+            "GRASS": {
+              "PRECISION_NON_PROUVEE": 21
+            },
+            "HBAR": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 78
+            },
+            "IMX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "INJ": {
+              "SCREENING_PASSE": 10
+            },
+            "IO": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "IOTA": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JTO": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "JUP": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LDO": {
+              "SCREENING_PASSE": 8
+            },
+            "LINEA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "LINK": {
+              "SCREENING_PASSE": 21
+            },
+            "LIT": {
+              "SCREENING_PASSE": 6
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "MON": {
+              "SCREENING_PASSE": 12
+            },
+            "MORPHO": {
+              "PRECISION_NON_PROUVEE": 6
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 53
+            },
+            "NEO": {
+              "SCREENING_PASSE": 6
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 13
+            },
+            "OP": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "PENDLE": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "PENGU": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "POL": {
+              "SCREENING_PASSE": 13
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 28
+            },
+            "PURR": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PYTH": {
+              "PRECISION_NON_PROUVEE": 12
+            },
+            "RENDER": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "RUNE": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "S": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "SAGA": {
+              "PRECISION_NON_PROUVEE": 5
+            },
+            "SEI": {
+              "PRECISION_NON_PROUVEE": 10
+            },
+            "SKY": {
+              "SCREENING_PASSE": 4
+            },
+            "SOL": {
+              "SCREENING_PASSE": 25
+            },
+            "SPX": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 20
+            },
+            "STX": {
+              "PRECISION_NON_PROUVEE": 8
+            },
+            "SUI": {
+              "SCREENING_PASSE": 30
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 25
+            },
+            "TIA": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 8
+            },
+            "UNI": {
+              "SCREENING_PASSE": 19
+            },
+            "VIRTUAL": {
+              "SCREENING_PASSE": 2
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "W": {
+              "PRECISION_NON_PROUVEE": 13
+            },
+            "WIF": {
+              "PRECISION_NON_PROUVEE": 20
+            },
+            "WLD": {
+              "PRECISION_NON_PROUVEE": 30
+            },
+            "WLFI": {
+              "SCREENING_PASSE": 13
+            },
+            "XLM": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "XMR": {
+              "SCREENING_PASSE": 16
+            },
+            "XPL": {
+              "SCREENING_PASSE": 21
+            },
+            "XRP": {
+              "SCREENING_PASSE": 16
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 72
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 42
+            },
+            "kBONK": {
+              "PRECISION_NON_PROUVEE": 7
+            },
+            "kLUNC": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 41
+            },
+            "kSHIB": {
+              "PRECISION_NON_PROUVEE": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "mesures": {
+        "24": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 123,
+            "SCREENING_PASSE": 446
+          },
+          "par_marche": {
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 19
+            },
+            "BNB": {
+              "SCREENING_PASSE": 9
+            },
+            "BTC": {
+              "SCREENING_PASSE": 59
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ENA": {
+              "SCREENING_PASSE": 6
+            },
+            "ETH": {
+              "SCREENING_PASSE": 19
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 5
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 17
+            },
+            "LINK": {
+              "SCREENING_PASSE": 16
+            },
+            "LIT": {
+              "SCREENING_PASSE": 22
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 49
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 16
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "SOL": {
+              "SCREENING_PASSE": 24
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 1
+            },
+            "SUI": {
+              "SCREENING_PASSE": 11
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 33
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 21
+            },
+            "UNI": {
+              "SCREENING_PASSE": 25
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 36
+            },
+            "XMR": {
+              "SCREENING_PASSE": 38
+            },
+            "XPL": {
+              "SCREENING_PASSE": 4
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 3
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 44
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 23
+            },
+            "xyz:CBRS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NATGAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "40": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 123,
+            "SCREENING_PASSE": 446
+          },
+          "par_marche": {
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 19
+            },
+            "BNB": {
+              "SCREENING_PASSE": 9
+            },
+            "BTC": {
+              "SCREENING_PASSE": 59
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ENA": {
+              "SCREENING_PASSE": 6
+            },
+            "ETH": {
+              "SCREENING_PASSE": 19
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 5
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 17
+            },
+            "LINK": {
+              "SCREENING_PASSE": 16
+            },
+            "LIT": {
+              "SCREENING_PASSE": 22
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 49
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 16
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "SOL": {
+              "SCREENING_PASSE": 24
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 1
+            },
+            "SUI": {
+              "SCREENING_PASSE": 11
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 33
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 21
+            },
+            "UNI": {
+              "SCREENING_PASSE": 25
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 36
+            },
+            "XMR": {
+              "SCREENING_PASSE": 38
+            },
+            "XPL": {
+              "SCREENING_PASSE": 4
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 3
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 44
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 23
+            },
+            "xyz:CBRS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NATGAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "49": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 123,
+            "SCREENING_PASSE": 446
+          },
+          "par_marche": {
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 19
+            },
+            "BNB": {
+              "SCREENING_PASSE": 9
+            },
+            "BTC": {
+              "SCREENING_PASSE": 59
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ENA": {
+              "SCREENING_PASSE": 6
+            },
+            "ETH": {
+              "SCREENING_PASSE": 19
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 5
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 17
+            },
+            "LINK": {
+              "SCREENING_PASSE": 16
+            },
+            "LIT": {
+              "SCREENING_PASSE": 22
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 49
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 16
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "SOL": {
+              "SCREENING_PASSE": 24
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 1
+            },
+            "SUI": {
+              "SCREENING_PASSE": 11
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 33
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 21
+            },
+            "UNI": {
+              "SCREENING_PASSE": 25
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 36
+            },
+            "XMR": {
+              "SCREENING_PASSE": 38
+            },
+            "XPL": {
+              "SCREENING_PASSE": 4
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 3
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 44
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 23
+            },
+            "xyz:CBRS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NATGAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        },
+        "50": {
+          "total": {
+            "PRECISION_NON_PROUVEE": 123,
+            "SCREENING_PASSE": 446
+          },
+          "par_marche": {
+            "ADA": {
+              "PRECISION_NON_PROUVEE": 11
+            },
+            "AERO": {
+              "PRECISION_NON_PROUVEE": 2
+            },
+            "APT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "ARB": {
+              "PRECISION_NON_PROUVEE": 3
+            },
+            "AVAX": {
+              "SCREENING_PASSE": 19
+            },
+            "BNB": {
+              "SCREENING_PASSE": 9
+            },
+            "BTC": {
+              "SCREENING_PASSE": 59
+            },
+            "DOGE": {
+              "SCREENING_PASSE": 7
+            },
+            "DOT": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "DYM": {
+              "PRECISION_NON_PROUVEE": 9
+            },
+            "ENA": {
+              "SCREENING_PASSE": 6
+            },
+            "ETH": {
+              "SCREENING_PASSE": 19
+            },
+            "ETHFI": {
+              "SCREENING_PASSE": 5
+            },
+            "FARTCOIN": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "HYPE": {
+              "SCREENING_PASSE": 17
+            },
+            "LINK": {
+              "SCREENING_PASSE": 16
+            },
+            "LIT": {
+              "SCREENING_PASSE": 22
+            },
+            "LTC": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "MON": {
+              "SCREENING_PASSE": 2
+            },
+            "NEAR": {
+              "SCREENING_PASSE": 49
+            },
+            "ONDO": {
+              "SCREENING_PASSE": 16
+            },
+            "PONS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "PUMP": {
+              "PRECISION_NON_PROUVEE": 16
+            },
+            "SOL": {
+              "SCREENING_PASSE": 24
+            },
+            "STBL": {
+              "SCREENING_PASSE": 2
+            },
+            "STRK": {
+              "SCREENING_PASSE": 1
+            },
+            "SUI": {
+              "SCREENING_PASSE": 11
+            },
+            "TAO": {
+              "PRECISION_NON_PROUVEE": 33
+            },
+            "TRUMP": {
+              "SCREENING_PASSE": 21
+            },
+            "UNI": {
+              "SCREENING_PASSE": 25
+            },
+            "VVV": {
+              "PRECISION_NON_PROUVEE": 36
+            },
+            "XMR": {
+              "SCREENING_PASSE": 38
+            },
+            "XPL": {
+              "SCREENING_PASSE": 4
+            },
+            "XRP": {
+              "SCREENING_PASSE": 4
+            },
+            "ZEC": {
+              "SCREENING_PASSE": 3
+            },
+            "ZETA": {
+              "PRECISION_NON_PROUVEE": 4
+            },
+            "ZRO": {
+              "SCREENING_PASSE": 44
+            },
+            "io:SNDK": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "kPEPE": {
+              "SCREENING_PASSE": 23
+            },
+            "xyz:CBRS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:NATGAS": {
+              "PRECISION_NON_PROUVEE": 1
+            },
+            "xyz:SKHX": {
+              "PRECISION_NON_PROUVEE": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

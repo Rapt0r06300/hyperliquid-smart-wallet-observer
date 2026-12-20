@@ -80,17 +80,26 @@ from hl_observer.backtesting.copy_vault_position_derivee import (  # noqa: E402
     fusionner_positions,
     positions_depuis_les_fills,
 )
+from hl_observer.ops.compression_transparente import compresser_tranche  # noqa: E402
 
 #: En dessous, la phase 1 s'arrete entre deux tranches plutot que d'etouffer la machine.
 #: Une tranche non preparee se rattrape au prochain lancement ; un collecteur tue, non.
 RAM_LIBRE_MINIMALE_GO = 2.5
+#: 16/12/2026 : au-delà de cette part de la mémoire du PC, le calcul s'arrête ENTRE deux tranches (même code que le manque
+#: de mémoire : le pilote le relance léger dans le même dossier, rien n'est perdu). Il grossissait d'une tranche à
+#: l'autre (14 Go à 04:48, 19,8 Go à 06:38, 24,6 Go privés) sans le voir : seule la mémoire LIBRE était regardée. Le
+#: garde l'a suspendu à 06:38 et attendait 23 Go libres pour le reprendre, ce qui n'arrive jamais : labo figé six heures.
+PART_DU_PC_MAX = 0.30
 LAB_RETRY_RAM = 33
 LAB_NON_MESURABLE = 34
+LAB_RETRY_SOURCE = 35
 
 
 def _code_arret_preparation(motif: str | None, *, contrat_lanceur: bool) -> int:
     if motif == "RAM_INSUFFISANTE":
         return LAB_RETRY_RAM if contrat_lanceur else 3
+    if motif == "SOURCE_TELECHARGEMENTS_EN_ATTENTE":
+        return LAB_RETRY_SOURCE if contrat_lanceur else 3
     return LAB_NON_MESURABLE if contrat_lanceur else 3
 
 
@@ -105,6 +114,17 @@ def _memoire_libre_go() -> float | None:
     except ImportError:
         return None
     return psutil.virtual_memory().available / 1e9
+
+
+def _poids_du_calcul_go() -> tuple[float, float] | None:
+    """(mémoire privée de CE calcul, mémoire totale du PC), en Go ; None si elle ne se lit pas."""
+    try:
+        import psutil
+
+        infos = psutil.Process().memory_info()
+        return float(getattr(infos, "private", 0) or infos.rss) / 1e9, psutil.virtual_memory().total / 1e9
+    except Exception:  # noqa: BLE001 - sans mesure, on garde la seule règle de la mémoire libre
+        return None
 
 
 def _lire_json_strict(chemin: Path) -> Any:
@@ -241,6 +261,26 @@ def dossier_du_rejeu(root: Path, *, neuf: bool = False, depuis_utc: str = "", ma
     return dossier
 
 
+def _texte_debut_tranche(index: int, dernier_rang: int, nom: str, etat: dict[str, Any], *, maintenant: float) -> str:
+    """La ligne du journal au début d'une tranche. 16/12/2026 : la fin estimée dit le JOUR si ce n'est pas aujourd'hui."""
+    from hl_observer.ops.en_direct import moment_de_fin
+
+    fin_estimee = etat.get("fin_estimee")
+    return (f"   [{index}/{dernier_rang}] {nom} — reconstruction ({time.strftime('%H:%M:%S', time.localtime(maintenant))}"
+            + (f", ~{etat['duree_tranche_s']} s par tranche, fin estimée "
+               f"{moment_de_fin(float(fin_estimee), maintenant=maintenant)}" if fin_estimee else "") + ")")
+
+
+def _texte_audit_telechargements(tranche: dict[str, Any], cumul: dict[str, Any]) -> str:
+    """Affiche côte à côte le delta de cette tranche et les totaux depuis le démarrage du lecteur."""
+    tranche_fichiers = json.dumps(tranche.get("fichiers", {}), ensure_ascii=False, sort_keys=True)
+    tranche_fills = json.dumps(tranche.get("fills", {}), ensure_ascii=False, sort_keys=True)
+    cumul_fichiers = json.dumps(cumul.get("fichiers", {}), ensure_ascii=False, sort_keys=True)
+    cumul_fills = json.dumps(cumul.get("fills", {}), ensure_ascii=False, sort_keys=True)
+    return (f"        [TELECHARGEMENTS] tranche : fichiers {tranche_fichiers} ; fills {tranche_fills}"
+            f" | cumul depuis le démarrage : fichiers {cumul_fichiers} ; fills {cumul_fills}")
+
+
 def _nom_de_tranche(index: int, debut: int, fin: int) -> str:
     """Le nom du dossier d'une tranche : son rang dans le plan et ses deux bornes. UN plan, UN jeu de noms."""
     return f"t{index:03d}_{debut}_{fin}"
@@ -298,15 +338,111 @@ def _refus_source(nom: str, audit: dict[str, Any]) -> str | None:
     return f"SOURCE_COFFRE_INCOMPLETE {nom}: {json.dumps(refus, ensure_ascii=False)}"
 
 
-def tranche_reprenable(dossier: Path, bornes: tuple[int, int], nom: str) -> bool:
+def _catalogue_sqd_optionnel(workspace: Path) -> dict[str, Any] | None:
+    from hl_observer.backtesting.lecteur_telechargements import lire_catalogue_sqd
+
+    try:
+        return lire_catalogue_sqd(workspace)
+    except FileNotFoundError:
+        return None
+
+
+def _lire_photo_sqd(chemin: Path) -> dict[str, Any]:
+    with chemin.open(encoding="utf-8") as flux:
+        photo = json.load(flux)
+    fichiers = photo.get("fichiers") if isinstance(photo, dict) else None
+    if not isinstance(fichiers, dict):
+        raise ValueError(f"photo du catalogue SQD illisible : {chemin}")
+    return fichiers
+
+
+def _debut_du_corpus(sortie: Path) -> Any:
+    """Première trace d'un corpus déjà commencé : son plan, ou sa plus ancienne tranche finie (la plus ancienne des deux)."""
+    from datetime import datetime, timezone
+
+    traces = [p.stat().st_mtime for p in [sortie.parent / "plan_tranches.json"] if p.is_file()]
+    traces += [(d / MANIFESTE).stat().st_mtime for d in sortie.iterdir() if (d / MANIFESTE).is_file()]
+    return datetime.fromtimestamp(min(traces), timezone.utc)
+
+
+def photo_sqd_du_corpus(workspace: Path, sortie: Path) -> dict[str, Any] | None:
+    """17/12/2026 : la photo du catalogue SQD de ce corpus (`lecteur_telechargements.PHOTO_SQD`, à côté de `sortie`).
+
+    Prise une fois, au début de sa phase 1, puis relue telle quelle : les compléments arrivés ensuite (chaque nouveau
+    compte suivi, ajouté à TOUS les jours passés) ne périment plus le corpus ; ils iront au suivant. Un corpus déjà
+    commencé sans photo (avant le 17/12/2026) la date de sa première trace : ses principaux, et ses seuls compléments
+    arrivés avant. Jamais écrasée : deux fenêtres (`--rangs`) gardent la même."""
+    import os
+    from datetime import datetime, timezone
+
+    from hl_observer.backtesting.lecteur_telechargements import PHOTO_SQD, photo_du_catalogue_sqd
+
+    chemin = sortie.parent / PHOTO_SQD
+    if chemin.is_file():
+        return _lire_photo_sqd(chemin)
+    vivant = _catalogue_sqd_optionnel(workspace)
+    if vivant is None:
+        return None
+    commence = sortie.is_dir() and any((d / MANIFESTE).is_file() for d in sortie.iterdir())
+    limite = _debut_du_corpus(sortie) if commence else None
+    contenu = {"schema": "hypersmart.photo_sqd_du_corpus.v1", "prise_le": datetime.now(timezone.utc).isoformat(),
+               "complements_jusqu_a": limite.isoformat() if limite is not None else None,
+               "fichiers": photo_du_catalogue_sqd(vivant, complements_jusqu_a=limite)}
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = chemin.with_name(f"{chemin.name}.{os.getpid()}.provisoire")
+    provisoire.write_text(json.dumps(contenu, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+    try:
+        os.link(provisoire, chemin)
+    except FileExistsError:
+        pass                                   # l'autre fenêtre l'a prise la première : c'est la sienne qui compte
+    except OSError:
+        if not chemin.exists():
+            os.rename(provisoire, chemin)
+    finally:
+        provisoire.unlink(missing_ok=True)
+    return _lire_photo_sqd(chemin)
+
+
+def _catalogue_sqd_du_corpus(workspace: Path, sortie: Path) -> dict[str, Any] | None:
+    """Phase 2 : la photo du corpus si sa phase 1 en a pris une ; sinon (corpus fait avant le 17/12/2026) le vivant."""
+    from hl_observer.backtesting.lecteur_telechargements import PHOTO_SQD
+
+    chemin = sortie.parent / PHOTO_SQD
+    return _lire_photo_sqd(chemin) if chemin.is_file() else _catalogue_sqd_optionnel(workspace)
+
+
+def _verifier_actualite_sqd(dossier: Path, bornes: tuple[int, int], catalogue: dict[str, Any]) -> None:
+    from hl_observer.backtesting.lecteur_telechargements import verifier_sqd_actuel
+
+    try:
+        provenance = json.loads((dossier / PROVENANCE_TELECHARGEMENTS).read_text(encoding="utf-8"))
+        verifier_sqd_actuel(catalogue, bornes, provenance["empreintes"])
+    except (OSError, ValueError, TypeError, KeyError) as erreur:
+        raise TranchePreparéeInvalide(f"{dossier.name}: {erreur}") from erreur
+
+
+def tranche_reprenable(dossier: Path, bornes: tuple[int, int], nom: str, *, source_attendue: str | None = None,
+                       catalogue_sqd: dict[str, Any] | None = None) -> bool:
     """Vrai si la tranche deja preparee peut etre reprise telle quelle : manifeste, rubans, bornes, identite ET regle de
     position d'aujourd'hui (10/12/2026). Sinon elle est reconstruite : un corpus ne melange jamais deux regles."""
     if not (dossier / MANIFESTE).exists():
         return False
     try:
-        verifier_tranche_preparee(dossier, attendue=bornes, identite=nom, regle_position=REGLE_POSITION_AVANT)
+        verifier_tranche_preparee(dossier, attendue=bornes, identite=nom, regle_position=REGLE_POSITION_AVANT,
+                                 source_attendue=source_attendue)
+        if source_attendue == "TELECHARGEMENTS":
+            from hl_observer.backtesting.copy_vault_telechargements_vers_labo import REGLES_DU_PONT
+
+            provenance = json.loads((dossier / PROVENANCE_TELECHARGEMENTS).read_text(encoding="utf-8"))
+            if provenance["regles_du_pont"] != REGLES_DU_PONT:
+                raise TranchePreparéeInvalide(f"{nom}: règles du pont modifiées")
+            if catalogue_sqd is not None:
+                _verifier_actualite_sqd(dossier, bornes, catalogue_sqd)
     except TranchePreparéeInvalide as erreur:
         print(f"   [A REPRENDRE] {erreur}", flush=True)
+        if (dossier / PROVENANCE_TELECHARGEMENTS).exists() or source_attendue == "TELECHARGEMENTS":
+            print(f"   [PROVENANCE ANTERIEURE] gardee dans {mettre_de_cote(dossier)} ; reconstruite", flush=True)
+            return False
         try:
             regle = _manifeste_de_tranche(dossier / MANIFESTE).get("regle_position_avant")
         except (OSError, ValueError, AttributeError, TranchePreparéeInvalide):
@@ -349,6 +485,7 @@ def phase_1(
     sautees = 0
     arret: str | None = None
     motif_arret: str | None = None
+    tranches_en_attente: list[str] = []
 
     lecteur = None
     if index_carnets and not sans_carnets:
@@ -357,11 +494,29 @@ def phase_1(
         print("[INDEX] Carnets book_l2 : option experimentale active.", flush=True)
 
     dernier_rang = premier_rang + len(tranches) - 1
+    # 15/12/2026 : « on ne voit pas ce qui se passe en temps réel » : où en est la préparation, lu par la fenêtre du pilote
+    from hl_observer.backtesting.lecteur_telechargements import SourceTelechargeeEnAttente
+    from hl_observer.ops.en_direct import Suivi
+
+    def mettre_en_attente(nom: str, raison: str) -> None:
+        tranches_en_attente.append(nom)
+        print(f"   [À REPRENDRE] {nom} : {raison}", flush=True)
+
+    suivi = Suivi(workspace, quoi="Préparation du corpus", total=dernier_rang)
+    if lecteur_telechargements is not None and hasattr(lecteur_telechargements, "progres"):
+        lecteur_telechargements.progres = suivi.fichiers
+    # 17/12/2026 : la photo du catalogue SQD de CE corpus, pour reprendre ses tranches et pour les lire (jamais le vivant)
+    catalogue_sqd = photo_sqd_du_corpus(workspace, sortie) if lecteur_telechargements is not None else None
+    if catalogue_sqd is not None and hasattr(lecteur_telechargements, "catalogue_sqd_fige"):
+        lecteur_telechargements.catalogue_sqd_fige = catalogue_sqd
     for index, (debut, fin) in enumerate(tranches, start=premier_rang):
         nom = _nom_de_tranche(index, debut, fin)
         dossier = sortie / nom
         marque = dossier / MARQUE_SANS_CARNETS
-        if reprendre and marque.exists() == sans_carnets and tranche_reprenable(dossier, (debut, fin), nom):
+        source_attendue = "TELECHARGEMENTS" if lecteur_telechargements is not None else "COFFRE"
+        if reprendre and marque.exists() == sans_carnets and tranche_reprenable(dossier, (debut, fin), nom,
+                                                                               source_attendue=source_attendue,
+                                                                               catalogue_sqd=catalogue_sqd):
             sautees += 1
             continue
 
@@ -372,8 +527,22 @@ def phase_1(
             arret = f"RAM_INSUFFISANTE ({libre:.1f} Go libres < {RAM_LIBRE_MINIMALE_GO})"
             print(f"   [ARRET] {arret} — {dernier_rang - index + 1} tranche(s) restante(s)")
             break
+        poids = _poids_du_calcul_go() if faits else None      # au moins une tranche par lancement : il avance toujours
+        if poids is not None and poids[0] > PART_DU_PC_MAX * poids[1]:
+            motif_arret = "RAM_INSUFFISANTE"
+            arret = (f"CALCUL_TROP_LOURD ({poids[0]:.1f} Go pour ce calcul > {PART_DU_PC_MAX:.0%} des "
+                     f"{poids[1]:.0f} Go du PC)")
+            print(f"   [ARRET] {arret} — je m'arrête entre deux tranches pour repartir léger ; rien n'est perdu, "
+                  f"{dernier_rang - index + 1} tranche(s) restante(s) reprises au prochain lancement", flush=True)
+            break
 
-        print(f"   [{index}/{dernier_rang}] {nom} — reconstruction", flush=True)
+        audit_lecteur_debut = (
+            lecteur_telechargements.instantane_audit()
+            if lecteur_telechargements is not None
+            else None
+        )
+        suivi.tranche(index, nom)
+        print(_texte_debut_tranche(index, dernier_rang, nom, suivi.etat, maintenant=time.time()), flush=True)
         if lecteur_telechargements is not None:
             # 14/12/2026 : jours TÉLÉCHARGÉS. Chaque fill porte sa position de départ (`startPosition` de la
             # plateforme), donc OPEN/ADD se lisent sur le fill lui-même : aucune position à reconstruire.
@@ -400,10 +569,18 @@ def phase_1(
                       f"observation(s) sur {audit_derivees['couples_vault_coin']} couple(s) "
                       f"-> {avant_fusion} puis {len(positions)} couple(s) apres fusion", flush=True)
         if lecteur_telechargements is not None:
-            lecteur_telechargements.prendre_les_empreintes()      # 15/12/2026 : les empreintes de CETTE tranche seulement
-        entrees, fills_audit = fills_du_coffre(
-            workspace, debut_ms=debut, fin_ms=fin, positions=positions or None,
-            **({"lire_lignes": lecteur_telechargements.lignes_fills} if lecteur_telechargements is not None else {}))
+            suivi.appeler(
+                "Vérification SHA-256 des fichiers téléchargés",
+                lecteur_telechargements.prendre_les_empreintes,
+            )  # empreintes de cette tranche seulement, sans interrompre leur validation
+        try:
+            entrees, fills_audit = suivi.appeler(
+                "Lecture et reconstruction des fills", fills_du_coffre,
+                workspace, debut_ms=debut, fin_ms=fin, positions=positions or None,
+                **({"lire_lignes": lecteur_telechargements.lignes_fills} if lecteur_telechargements is not None else {}))
+        except SourceTelechargeeEnAttente as erreur:
+            mettre_en_attente(nom, str(erreur))
+            continue
         if arret := _refus_source("transactions", fills_audit):
             motif_arret = "SOURCE_COFFRE_INCOMPLETE"
             print(f"   [ARRET] {arret}", flush=True)
@@ -423,8 +600,9 @@ def phase_1(
             print(f"        actions : {fills_audit.get('actions')}", flush=True)
         # Les CLOSE ont deja servi a reconstruire les positions et restent dans le bilan des fills.
         # Le moteur ne les groupe jamais en entrees ; son audit de groupement n'est pas utilise ici.
-        metaordres, _meta_audit = cv.cluster_metaorders(
-            row for row in entrees if row.get("action") != "CLOSE")
+        metaordres, _meta_audit = suivi.appeler(
+            "Construction des métaordres", cv.cluster_metaorders,
+            (row for row in entrees if row.get("action") != "CLOSE"))
         del entrees
         gc.collect()
         # D'ABORD, NE GARDER QUE CE QUE LA POLITIQUE SAIT COPIER. Voir
@@ -462,12 +640,18 @@ def phase_1(
             carnets, carnets_audit = {}, {"status": "SANS_CARNETS", "lignes_lues": 0, "carnets_gardes": 0,
                                           "coins_avec_carnets": 0}
         else:
-            carnets, carnets_audit = carnets_du_coffre(
-                workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
-                instants_par_coin=instants,
-                **({"lire_flux": lecteur.flux} if lecteur is not None else {}),
-                **({"lire_lignes": lambda c, a, b, _i=instants: lecteur_telechargements.lignes_carnets(
-                    c, a, b, instants_par_coin=_i)} if lecteur_telechargements is not None else {}))
+            try:
+                carnets, carnets_audit = suivi.appeler(
+                    "Lecture et reconstruction des carnets", carnets_du_coffre,
+                    workspace, coins=sorted(instants), debut_ms=debut, fin_ms=fin,
+                    instants_par_coin=instants,
+                    **({"lire_flux": lecteur.flux} if lecteur is not None else {}),
+                    **({"lire_lignes": lambda c, a, b, _i=instants: lecteur_telechargements.lignes_carnets(
+                        c, a, b, instants_par_coin=_i)} if lecteur_telechargements is not None else {}))
+            except SourceTelechargeeEnAttente as erreur:
+                mettre_en_attente(nom, str(erreur))
+                del metaordres
+                continue
         if arret := _refus_source("carnets", carnets_audit):
             motif_arret = "SOURCE_COFFRE_INCOMPLETE"
             print(f"   [ARRET] {arret}", flush=True)
@@ -488,24 +672,40 @@ def phase_1(
                 "schema": "hypersmart.tranche_sans_carnets.v1", "tranche": [debut, fin],
                 "pourquoi": "signaux seuls, pour les juges en avant ; aucun carnet L2 lu : le moteur refuse ce corpus",
                 "ecrit_a": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, ensure_ascii=False) + "\n", encoding="utf-8")
-        manifeste = preparer_tranche(
-            metaordres=metaordres, carnets=carnets, sortie=dossier,
-            tranche=(debut, fin), identite=nom)
+        provenance = None
         if lecteur_telechargements is not None:
             from hl_observer.backtesting.copy_vault_telechargements_vers_labo import REGLES_DU_PONT
 
-            # La provenance DITE à côté du manifeste (qui garde son format) : d'où viennent fills et carnets.
-            (dossier / PROVENANCE_TELECHARGEMENTS).write_text(json.dumps({
-                "schema": "hypersmart.tranche_telechargee.v1", "tranche": [debut, fin],
-                "fills": "SQD Portal (comptes du labo), réception = trade vu par CryptoHFTData + marge",
-                "carnets": "CryptoHFTData l2Book, réception observée + marge",
-                "audit_lecteur": lecteur_telechargements.audit, "audit_fills": fills_audit,
-                # 15/12/2026 (contre-audit de Grok Bot, n° 7) : sha256 de chaque fichier lu, et les règles du pont.
-                "empreintes": lecteur_telechargements.prendre_les_empreintes(),
-                "regles_du_pont": dict(REGLES_DU_PONT),
-                "audit_carnets": carnets_audit}, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
-            print(f"        [TELECHARGEMENTS] fichiers {lecteur_telechargements.audit['fichiers']} ; fills écartés "
-                  f"{lecteur_telechargements.audit['fills']}", flush=True)
+            if audit_lecteur_debut is None:
+                raise RuntimeError("snapshot d'audit lecteur absent pour une tranche téléchargée")
+            audit_lecteur_tranche = lecteur_telechargements.audit_depuis(audit_lecteur_debut)
+            empreintes_lecteur = suivi.appeler(
+                "Vérification SHA-256 des fichiers téléchargés",
+                lecteur_telechargements.prendre_les_empreintes,
+            )
+            from hl_observer.backtesting.copy_vault_labo_deux_phases import heures_pas_encore_publiees
+
+            if en_attente := heures_pas_encore_publiees(audit_lecteur_tranche):
+                mettre_en_attente(nom, f"{en_attente} fichier(s) CryptoHFTData pas encore publié(s).")
+                del metaordres, carnets
+                continue
+            # Les entrées sont vérifiées avant de publier le manifeste de tranche.
+            provenance = {"fills": "SQD Portal, réception CryptoHFTData + marge",
+                          "carnets": "CryptoHFTData l2Book, réception observée + marge",
+                          "audit_lecteur": audit_lecteur_tranche, "audit_fills": fills_audit,
+                          "empreintes": empreintes_lecteur,
+                          "regles_du_pont": dict(REGLES_DU_PONT), "audit_carnets": carnets_audit}
+            print(_texte_audit_telechargements(audit_lecteur_tranche, lecteur_telechargements.audit), flush=True)
+        manifeste = suivi.appeler(
+            "Écriture et vérification de la tranche", preparer_tranche,
+            metaordres=metaordres, carnets=carnets, sortie=dossier,
+            tranche=(debut, fin), identite=nom, provenance_telechargements=provenance)
+        # 19/12/2026 (« C'est trop lent ») : la tranche naît compressée, sans perte (compression transparente de Windows,
+        # revérifiée contre son manifeste) : un corpus neuf se relit environ six fois plus vite.
+        compression = suivi.appeler("Compression sans perte de la tranche", compresser_tranche, dossier, manifeste)
+        if compression["compresses"]:
+            print(f"        compression sans perte : {compression['taille'] / 2**20:.0f} Mo -> "
+                  f"{compression['sur_disque'] / 2**20:.0f} Mo sur le disque, contenu vérifié", flush=True)
         if not sans_carnets:
             (dossier / MARQUE_SANS_CARNETS).unlink(missing_ok=True)
         audit = manifeste["audit_carnets"]
@@ -536,12 +736,17 @@ def phase_1(
         del metaordres, carnets
         gc.collect()
 
+    if tranches_en_attente and arret is None:
+        motif_arret = "SOURCE_TELECHARGEMENTS_EN_ATTENTE"
+        arret = f"{len(tranches_en_attente)} tranche(s) à reprendre (source en attente, première : {tranches_en_attente[0]})"
+
     # Le denominateur honnete est le nombre de lignes LUES au coffre : c'est ce que la phase 1 a
     # traverse. `carnets_vus` ne compte que ce qui avait deja passe le filtre en flux.
     lues = sum(int(m.get("audit_coffre", {}).get("lignes_lues") or 0) for m in faits)
     gardes = sum(m["audit_carnets"]["carnets_gardes"] for m in faits)
     if lecteur is not None:
         print(f"[INDEX] {dict(lecteur.stats)}", flush=True)
+    suivi.fin(f"arrêt : {arret}" if arret else f"terminée : {len(faits)} préparée(s), {sautees} déjà faite(s)")
     return {
         "tranches_du_plan": len(tranches),
         "tranches_preparees": len(faits),
@@ -555,28 +760,67 @@ def phase_1(
     }
 
 
-def lecteur_des_telechargements(workspace: Path) -> Any:
-    """Le lecteur des jours téléchargés ; le site est lu SANS clé, au rythme permis.
+#: 15/12/2026 : Florent autorise le LABO (le programme, jamais une personne) à lire sa clé CryptoHFTData au moment de
+#: télécharger. Elle reste en mémoire dans `collecter_cryptohftdata.Acces` : jamais affichée, écrite ni mise dans une adresse.
+CLE_CRYPTOHFTDATA = Path.home() / ".alina_secrets" / "cryptohftdata_cle.txt"
+#: avec le compte, ~100 fichiers/s mesurés le 1/12 à 96 en parallèle ; le régulateur freine seul si le site sature
+PARALLELES_AVEC_COMPTE = 64
+
+
+def lecteur_des_telechargements(workspace: Path, *, fichier_cle: Path | None = None,
+                                fabriquer_acces: Any = None) -> Any:
+    """Le lecteur des jours téléchargés. Sans `fichier_cle` : le site est lu SANS clé, au rythme permis (60 par minute).
+    Avec (15/12/2026, accord de Florent) : lu avec son compte, `PARALLELES_AVEC_COMPTE` fichiers à la fois. Une clé
+    refusée est dite en clair (sans jamais l'afficher) et le labo continue sans compte.
 
     Comptes lus = EXACTEMENT ceux que le téléchargement SQD a demandés (`hydromancer_fills.adresses_du_labo` : config,
     comptes des collecteurs, tous les vaults de la dernière photo). Pas les seuls 56 vaults suivis : le 25/11/2026 à 12 h,
     le coffre portait des fills de 140 comptes, et le corpus téléchargé ne doit en perdre aucun.
     """
-    from hl_observer.backtesting.lecteur_telechargements import LecteurTelechargements
+    import httpx
+
+    from hl_observer.backtesting.lecteur_telechargements import (
+        LecteurTelechargements,
+        SourceTelechargeeEnAttente,
+    )
 
     sys.path.insert(0, str(RACINE / "tools"))
     from cryptohftdata_reseau import ClientCHD, Regulateur
     from hydromancer_fills import adresses_du_labo
+    from sqd_fills import RefusPortail, Sature, restaurer_jour_catalogue
+
+    def restaurer_sqd(nom: str) -> None:
+        try:
+            restaurer_jour_catalogue(Path(workspace), nom)
+        except (RefusPortail, Sature, httpx.TransportError) as erreur:
+            raise SourceTelechargeeEnAttente(f"SQD {nom} indisponible ({type(erreur).__name__})") from erreur
 
     vaults = adresses_du_labo(workspace)
     if not vaults:
         raise SystemExit("[REFUS] aucun compte du labo (config/, runtime/data/, photo des vaults) : rien a lire")
+    if fichier_cle is not None and Path(fichier_cle).is_file():
+        if fabriquer_acces is None:
+            from collecter_cryptohftdata import Acces as fabriquer_acces
+        try:
+            acces = fabriquer_acces(Path(fichier_cle))
+            acces.entetes()                       # un jeton tout de suite : une clé refusée se voit avant la 1re tranche
+        except (Exception, SystemExit) as erreur:  # noqa: BLE001 - jamais le texte de l'erreur : il pourrait citer la clé
+            print(f"[COMPTE] la clé CryptoHFTData n'a pas pu servir ({type(erreur).__name__}) : je lis sans compte, "
+                  "60 fichiers par minute.", flush=True)
+        else:
+            client = ClientCHD(acces, regulateur=Regulateur(depart=16, maximum=PARALLELES_AVEC_COMPTE),
+                               journal=Path(workspace) / "runtime" / "labo_autonome" / "erreurs_cryptohftdata.ndjson")
+            print(f"[COMPTE] CryptoHFTData lu avec le compte de Florent : jusqu'à {PARALLELES_AVEC_COMPTE} fichiers "
+                  "en parallèle.", flush=True)
+            return LecteurTelechargements(workspace, vaults=vaults, lire_chd=client.lire, pause_s=0.0,
+                                          restaurer_sqd=restaurer_sqd, paralleles=PARALLELES_AVEC_COMPTE)
     from cryptohftdata_rythme import au_rythme_commun
 
     client = ClientCHD(None, regulateur=Regulateur(depart=1, maximum=1, minimum=1))
     # 14/12/2026 : rythme COMMUN avec le téléchargement des prix de marque (détaché, toutes les 6 h), au lieu d'une pause
     # propre au pont : chacun à son rythme, ils doublaient la limite publique du site (60 fichiers par minute).
-    return LecteurTelechargements(workspace, vaults=vaults, lire_chd=au_rythme_commun(client.lire, workspace), pause_s=0.0)
+    return LecteurTelechargements(workspace, vaults=vaults, lire_chd=au_rythme_commun(client.lire, workspace),
+                                  restaurer_sqd=restaurer_sqd, pause_s=0.0)
 
 
 def lire_les_indices_choisis(fichier: Path | None) -> list[int]:
@@ -661,6 +905,25 @@ def conclusion_du_cerveau(workspace: Path, espace: Path) -> dict[str, Any]:
         print(f"[REFUS] conclusion du cerveau impossible ({type(erreur).__name__}: {erreur}) : les essais restent "
               "dans leur journal et seront repris avant tout nouveau lot.", flush=True)
         raise LotCerveauIncomplet("conclusion du lot impossible") from erreur
+
+
+def planifier_en_le_disant(planifier: Any) -> Any:
+    """19/12/2026 (« C'est trop lent ») : chaque essai de taille relit tout le corpus (deux passages) sans rien écrire ;
+    la fenêtre du labo n'a montré que sa ligne de lancement pendant plus de trois heures. Il se dit avant et après."""
+    essais = [0]
+
+    def planifier_dit(minimum: Any) -> Any:
+        essais[0] += 1
+        quoi = ("tous les ordres des leaders" if minimum is None
+                else f"ordres de leaders d'au moins {float(minimum):,.0f} USD".replace(",", " "))
+        print(f"[TAILLE] essai {essais[0]} : {quoi} ; relecture du corpus pour compter, rien n'est chargé", flush=True)
+        plan = planifier(minimum)
+        if isinstance(plan, dict):
+            print(f"[TAILLE] essai {essais[0]} : {plan.get('metaordres')} metaordres, {plan.get('carnets')} carnets",
+                  flush=True)
+        return plan
+
+    return planifier_dit
 
 
 def phase_2(
@@ -870,7 +1133,7 @@ def _conduire(args: argparse.Namespace) -> int:
                         min_notionnel=args.min_notionnel, premier_rang=premier_rang,
                         **({"sans_carnets": True} if args.sans_carnets else {}),
                         **({"index_carnets": True} if getattr(args, "index_carnets", False) else {}),
-                        **({"lecteur_telechargements": lecteur_des_telechargements(workspace)}
+                        **({"lecteur_telechargements": lecteur_des_telechargements(workspace, fichier_cle=CLE_CRYPTOHFTDATA)}
                            if getattr(args, "telechargements", False) else {}))
         allegement = bilan["allegement"]
         print(f"=== PHASE 1 terminee : {bilan['tranches_preparees']} preparee(s), "
@@ -907,8 +1170,16 @@ def _conduire(args: argparse.Namespace) -> int:
                 if set(attendues) != presentes:
                     raise ValueError(f"absentes={sorted(set(attendues) - presentes)[:4]}; "
                                      f"etrangeres={sorted(presentes - set(attendues))[:4]}")
+                catalogue_sqd = None
+                catalogue_consulte = False
                 for nom, fenetre in attendues.items():
-                    verifier_tranche_preparee(sortie / nom, attendue=fenetre, identite=nom)
+                    manifeste = verifier_tranche_preparee(sortie / nom, attendue=fenetre, identite=nom)
+                    if manifeste.get("source_du_corpus") == "TELECHARGEMENTS":
+                        if not catalogue_consulte:
+                            catalogue_sqd = _catalogue_sqd_du_corpus(workspace, sortie)
+                            catalogue_consulte = True
+                        if catalogue_sqd is not None:
+                            _verifier_actualite_sqd(sortie / nom, fenetre, catalogue_sqd)
         except (OSError, ValueError, TypeError, TranchePreparéeInvalide) as erreur:
             print(f"[REFUS] CORPUS_INCOMPLET: {erreur}", flush=True)
             return LAB_NON_MESURABLE if args.contrat_lanceur else 2
@@ -932,7 +1203,8 @@ def _conduire(args: argparse.Namespace) -> int:
             try:
                 args.min_notionnel = taille_selon_la_memoire(
                     espace, args.budget_memoire, memoire_libre=mediane_de_la_memoire_libre,
-                    planifier=planifier_sur(sortie, max_leaders=args.max_leaders),
+                    planifier=planifier_en_le_disant(planifier_sur(
+                        sortie, max_leaders=args.max_leaders, dire=lambda m: print(f"        {m}", flush=True))),
                     corpus=sortie, max_leaders=args.max_leaders)
             except BudgetLaboInsuffisant as exc:
                 print(f"[PAUSE MEMOIRE] {exc}", flush=True)

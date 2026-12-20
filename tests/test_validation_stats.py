@@ -36,9 +36,57 @@ def test_stationary_bootstrap_refuse_un_compte_et_des_retours_invalides():
 
 
 def test_mcs_garde_les_equivalents_elimine_les_pires():
-    pertes = {"bon": [1.0] * 10, "bon2": [1.01] * 10, "nul": [50.0] * 10}
-    r = model_confidence_set(pertes, alpha=0.1)
-    assert "nul" in r["elimines"] and "bon" in r["mcs"] and r["meilleur"] == "bon"
+    pertes = {
+        "bon": [1.0, 1.2, 0.9, 1.1, 0.8] * 4,
+        "bon2": [1.02, 1.19, 0.91, 1.08, 0.81] * 4,
+        "nul": [49.0, 52.0, 48.0, 51.0, 50.0] * 4,
+    }
+    pertes = {nom: valeurs * 3 for nom, valeurs in pertes.items()}
+    r = model_confidence_set(pertes, alpha=0.1, n_bootstrap=199, p=1.0)
+    assert r["status"] == "COMPUTED"
+    assert "nul" in r["elimines"] and "bon" in r["mcs"]
+    assert r == model_confidence_set(pertes, alpha=0.1, n_bootstrap=199, p=1.0)
+
+
+def test_mcs_ne_tranche_pas_sans_variance_estimable_ou_alignement():
+    for pertes in ({"a": [1.0] * 8, "b": [2.0] * 8},
+                   {"a": [1, 2, 3, 4], "b": [1, 2, 3]},
+                   {"a": [1, 2, 3, float("nan")], "b": [1, 2, 3, 4]}):
+        resultat = model_confidence_set(pertes)
+        assert resultat["status"] == "UNMEASURABLE"
+        assert resultat["elimines"] == []
+
+
+def test_mcs_identical_models_are_retained():
+    pertes = {"a": [1, 2, 3, 4, 5] * 8, "b": [1, 2, 3, 4, 5] * 8}
+    resultat = model_confidence_set(pertes, n_bootstrap=99, p=1.0)
+    assert resultat["status"] == "COMPUTED"
+    assert resultat["mcs"] == ["a", "b"]
+    assert resultat["tests"][0]["p_value"] == 1.0
+    assert resultat["meilleur"] is None
+
+
+def test_mcs_ne_designe_pas_de_gagnant_sans_comparaison_estimable():
+    constant = model_confidence_set({"a": [1.0] * 400, "b": [2.0] * 400}, n_bootstrap=99)
+    seul = model_confidence_set({"a": [1.0, 2.0, 3.0, 4.0]}, n_bootstrap=99)
+    assert constant["status"] == "UNMEASURABLE" and constant["meilleur"] is None
+    assert constant["meilleur_observe"] == "a"
+    assert seul["meilleur"] is None and seul["meilleur_observe"] == "a"
+
+
+def test_mcs_refuse_les_series_aux_trop_rares_blocs_attendus():
+    resultat = model_confidence_set({"a": list(range(64)), "b": list(range(1, 65))}, p=0.1)
+    assert resultat["status"] == "UNMEASURABLE"
+    assert resultat["reason"] == "INSUFFICIENT_EXPECTED_BOOTSTRAP_BLOCKS"
+    assert resultat["elimines"] == [] and resultat["meilleur"] is None
+    assert resultat["promotion_eligible"] is False
+
+
+def test_mcs_respecte_le_budget_sans_supprimer_de_modeles():
+    resultat = model_confidence_set({"a": [1, 2, 3, 4], "b": [3, 1, 5, 2]}, max_work=1)
+    assert resultat["status"] == "UNMEASURABLE"
+    assert resultat["reason"] == "RESOURCE_BUDGET_EXCEEDED"
+    assert resultat["mcs"] == ["a", "b"]
 
 
 def test_alpha_spending_somme_a_alpha():
@@ -69,16 +117,52 @@ def test_intervalle_conforme_refuse_un_residu_non_fini_ou_booleen():
 
 
 def test_conforme_couvre_la_cible():
-    residus = [0.1, -0.2, 0.3, -0.4, 0.5, -0.05, 0.15]
+    residus = [0.1, -0.2, 0.3, -0.4, 0.5, -0.05, 0.15, 0.12, -0.11]
     r = intervalle_conforme(residus, alpha=0.1)
+    assert r["status"] == "FINITE_UNDER_EXCHANGEABILITY"
     couverts = sum(1 for e in residus if abs(e) <= r["demi_largeur"])
     assert couverts / len(residus) >= 0.9 - 1e-9
 
 
+def test_conforme_avec_trop_peu_de_calibration_ne_fabrique_pas_de_borne():
+    for residus in ([], [0.1] * 7, [0.1] * 8):
+        resultat = intervalle_conforme(residus, alpha=0.1)
+        assert resultat["demi_largeur"] is None
+        assert resultat["status"] == "UNBOUNDED_INSUFFICIENT_CALIBRATION"
+
+
+def test_conforme_couvre_neuf_des_dix_rangs_echangeables():
+    valeurs = list(range(10))
+    couverts = 0
+    for i, futur in enumerate(valeurs):
+        resultat = intervalle_conforme(valeurs[:i] + valeurs[i + 1:], alpha=0.1)
+        couverts += futur <= resultat["demi_largeur"]
+    assert couverts == 9
+
+
+def test_pbo_conserve_et_refuse_une_tentative_non_objet():
+    resultat = pbo_all_attempts([None, {"attempt_id": "a", "performance_by_block": [1, 2, 3, 4]}])
+    assert resultat["status"] == "UNMEASURABLE"
+    assert resultat["n_attempts_total"] == 2
+    assert resultat["invalid_attempt_ids"] == ["<row:0>"]
+
+
+def test_pbo_refuse_des_blocs_de_dates_differentes():
+    attempts = [
+        {"attempt_id": "a", "performance_by_block": [1, 2, 3, 4], "block_ids": [1, 2, 3, 4]},
+        {"attempt_id": "b", "performance_by_block": [4, 3, 2, 1], "block_ids": [4, 3, 2, 1]},
+    ]
+    assert pbo_all_attempts(attempts)["status"] == "UNMEASURABLE"
+    attempts[1]["block_ids"] = [1, 2, 3, 4]
+    assert pbo_all_attempts(attempts)["block_alignment_verified"] is True
+    del attempts[1]["block_ids"]
+    assert pbo_all_attempts(attempts)["status"] == "UNMEASURABLE"
+
+
 def test_pbo_compte_toutes_les_tentatives_et_reste_deterministe():
     attempts = [
-        {"attempt_id": "a", "performance_by_block": [2, 2, 2, 2]},
-        {"attempt_id": "b", "performance_by_block": [1, 1, 1, 1]},
+        {"attempt_id": "a", "performance_by_block": [2, 2, 2, 2], "block_ids": [1, 2, 3, 4]},
+        {"attempt_id": "b", "performance_by_block": [1, 1, 1, 1], "block_ids": [1, 2, 3, 4]},
     ]
     result = pbo_all_attempts(attempts)
     assert result["status"] == "PROVEN"

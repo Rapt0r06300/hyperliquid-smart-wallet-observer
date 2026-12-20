@@ -30,20 +30,28 @@ def _correlation_rows(value: object) -> tuple[dict[tuple[str, str], float], bool
         if not isinstance(row, Mapping):
             valid = False
             continue
+        if not isinstance(row.get("left"), str) or not isinstance(row.get("right"), str):
+            valid = False
+            continue
         left = _wallet(row.get("left"))
         right = _wallet(row.get("right"))
+        raw_score = row.get("correlation")
+        if isinstance(raw_score, (bool, str, bytes)):
+            valid = False
+            continue
         try:
-            score = float(row.get("correlation"))
+            score = float(raw_score)
         except (TypeError, ValueError, OverflowError):
             valid = False
             continue
-        if not isfinite(score):
+        if not isfinite(score) or not -1 <= score <= 1:
             valid = False
             continue
-        if not left or not right:
+        pair = tuple(sorted((left, right)))
+        if not left or not right or left == right or pair in correlations:
             valid = False
             continue
-        correlations[(left, right)] = score
+        correlations[pair] = score
     return correlations, valid
 
 
@@ -52,10 +60,17 @@ def _cohort_rows(value: object) -> tuple[list[Mapping[str, Any]], bool]:
         return [], False
     rows: list[Mapping[str, Any]] = []
     valid = True
+    vus: set[str] = set()
     for row in value:
-        if not isinstance(row, Mapping):
+        if (not isinstance(row, Mapping) or not isinstance(row.get("wallet"), str)
+                or not _wallet(row["wallet"]) or type(row.get("liquide")) is not bool):
             valid = False
             continue
+        wallet = _wallet(row["wallet"])
+        if wallet in vus:
+            valid = False
+            continue
+        vus.add(wallet)
         rows.append(row)
     return rows, valid
 
@@ -145,6 +160,28 @@ def evaluate_copy_vault_vnext_integrity(copy_raw: Mapping[str, Any] | None) -> d
     cohort, cohort_valid = _cohort_rows(payload.get("cohort"))
     entity_groups = payload.get("entity_groups")
     normalized_entity_groups = entity_groups if isinstance(entity_groups, Mapping) else {}
+    universe = (
+        {_wallet(w) for w in complete_universe if isinstance(w, str) and _wallet(w)}
+        if _is_sequence(complete_universe) else set()
+    )
+    universe_valid = (_is_sequence(complete_universe) and len(complete_universe) == len(universe)
+                      and all(isinstance(w, str) and _wallet(w) for w in complete_universe))
+    groups: dict[str, str] = {}
+    groups_valid = isinstance(entity_groups, Mapping)
+    for wallet, group in normalized_entity_groups.items():
+        key = _wallet(wallet)
+        if (not isinstance(wallet, str) or not key or not isinstance(group, str)
+                or not group.strip() or key in groups):
+            groups_valid = False
+            continue
+        groups[key] = group.strip()
+    groups_complete = groups_valid and universe_valid and bool(universe) and universe <= set(groups)
+    # Une déclaration de couverture ne remplace pas les paires effectivement fournies.
+    correlations_complete = (
+        payload.get("correlations_complete") is True and correlations_valid and universe_valid and bool(universe)
+        and len(correlations) == len(universe) * (len(universe) - 1) // 2
+        and all(left in universe and right in universe for left, right in correlations)
+    )
 
     evidence = evaluate_copy_vault_universe_integrity(
         complete_universe=complete_universe if _is_sequence(complete_universe) else (),
@@ -163,8 +200,12 @@ def evaluate_copy_vault_vnext_integrity(copy_raw: Mapping[str, Any] | None) -> d
         reasons.append("UNIVERSE_INTEGRITY_INPUT_MISSING")
     if payload.get("universe_complete") is not True:
         reasons.append("UNIVERSE_COMPLETENESS_UNPROVEN")
-    if payload.get("correlations_complete") is not True:
+    if not universe_valid:
+        reasons.append("UNIVERSE_EVIDENCE_INVALID")
+    if not correlations_complete:
         reasons.append("CORRELATION_COVERAGE_UNPROVEN")
+    if not groups_complete:
+        reasons.append("ENTITY_GROUP_COVERAGE_UNPROVEN")
     if not correlations_valid:
         reasons.append("CORRELATION_EVIDENCE_INVALID")
     if not cohort_valid:
@@ -177,7 +218,8 @@ def evaluate_copy_vault_vnext_integrity(copy_raw: Mapping[str, Any] | None) -> d
         "reasons": reasons,
         "input_present": isinstance(raw, Mapping),
         "universe_complete": payload.get("universe_complete") is True,
-        "correlations_complete": payload.get("correlations_complete") is True,
+        "correlations_complete": correlations_complete,
+        "entity_normalization_proven": groups_complete and evidence.get("entity_normalization_proven") is True,
         "behavioral_fingerprint": behavioral,
         "paper_read_only": True,
         "real_execution": False,

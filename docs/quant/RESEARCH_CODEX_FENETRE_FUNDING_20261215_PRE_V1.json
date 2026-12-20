@@ -1,0 +1,49 @@
+{
+  "schema": "copy_vault.funding_window.pre.v1",
+  "sources": {
+    "portefeuille": {
+      "ablation": {
+        "etude": {
+          "replay": {
+            "copy_vault_executable.py": "dfbbe5146cc08541bfbadb548e6cd87ecf1f46e2e52eb24b103d8966bb2d122e",
+            "copy_vault_executable_execution.py": "f86b8331d89ae4e68acd97df3061e3850429ac1b5d9f58a9100ab76695e25e94",
+            "copy_vault_book_index.py": "85d175143170ab488b1d8f6c3127a669b1621f27fe64705f14f8a95987e99214",
+            "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+            "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+            "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+            "copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9",
+            "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+            "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+            "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+            "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+            "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+            "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+            "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+            "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+            "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+            "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+            "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+            "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+          },
+          "outil": "2668380e791ad51312ab359f6fcffe0d657080d6923a0835ea246580bf5dba22",
+          "sondage": "49972bbb6e2bce3c0aa593d4245f12e251482152110695c9e22d1161e3ee8536"
+        },
+        "outil": "db7a6dd67ca452c066c029743e0b8e678c2eef1a70a0e6724f501182dccd13e2"
+      },
+      "outil": "4b693361d13e52372b686509367f621243009f861af00c0e418c6add5b16c31e",
+      "dependances": {
+        "tools/codex_portefeuille_delai.py": "98660f39b2f0d17adedf338f6fb72f99b7611978afd5520b4e9f78c8296fc85a",
+        "src/hl_observer/backtesting/copy_vault_replay_coverage.py": "46b2c3751507926761bea303cafffb03ed4d2361cdea278372c7364c060690f9"
+      }
+    },
+    "outil": "b2e347c20a62d1244ca2506b260259171d0e7d9c2b8ef8a11c9055549e3d4538",
+    "calendrier": "969f920cc96dbd097a64dc0200839f0d26ec633b358169e5f00fdd35b51aecd7"
+  },
+  "reference_sha256": "05d3de61e99ac4a40fb596c12491808d83b9a1e50fb5f336902082b882099b48",
+  "delai_ms": 250,
+  "horizon_ms": 120000,
+  "max_target_lag_ms": 30000,
+  "hypothese": "Éviter causalement les signaux dont la fenêtre maximale peut traverser un règlement réduit les refus funding.",
+  "regle": "Refuser si le prochain règlement horaire est inférieur ou égal au signal + délai + horizon + deux retards maximaux.",
+  "limites": "Analyse adaptative sur les mêmes six tranches. Comparer les portefeuilles complets et conserver les censures. Aucun taux oracle supposé."
+}

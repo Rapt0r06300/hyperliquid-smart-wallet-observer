@@ -39,6 +39,7 @@ for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
 
+from hl_observer.collection.forward_poll_fills import is_local_forward_source  # noqa: E402
 from hl_observer.normalization.l2_book import normalize_l2_levels, validate_l2_book_sides  # noqa: E402
 
 SCHEMA = "hypersmart.derive_apres_signal.v1"
@@ -64,9 +65,12 @@ PROTOCOLE: dict[str, Any] = {
 
 
 def _nombre(valeur: Any) -> float:
-    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)) or not math.isfinite(valeur):
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
         return math.nan
-    return float(valeur)
+    try:
+        return float(valeur) if math.isfinite(valeur) else math.nan
+    except OverflowError:
+        return math.nan
 
 
 def _penche(carnet: Mapping[str, Any]) -> float:
@@ -106,7 +110,13 @@ class CarnetsCompacts:
         self.connexion.append(self._identites.setdefault(carnet.get("connection_id"), len(self._identites)))
         epoque = carnet.get("l2_gap_epoch")
         self.epoque.append(epoque if type(epoque) is int else -1)
-        self.causal.append(1 if carnet.get("causal_observation") is True else 0)
+        reception = carnet.get("received_at_ms")
+        exchange = carnet.get("exchange_ts_ms")
+        connexion = carnet.get("connection_id")
+        preuve = (carnet.get("causal_observation") is True and type(reception) is int
+                  and reception == carnet["ts_ms"] and type(exchange) is int and 0 < exchange <= reception
+                  and isinstance(connexion, str) and bool(connexion) and type(epoque) is int and epoque >= 0)
+        self.causal.append(1 if preuve else 0)
 
     def trier(self) -> None:
         ordre = sorted(range(len(self.ts)), key=self.ts.__getitem__)        # stable : l'ordre de lecture departage
@@ -138,6 +148,8 @@ def mesurer_un_signal(carnets: CarnetsCompacts, signal_ms: int, direction: int, 
         return {"refus": "ENTREE_ABSENTE_OU_PERIMEE"}
     if carnets.connexion[j] != carnets.connexion[i] or carnets.epoque[j] != carnets.epoque[i]:
         return {"refus": "CONNEXION_CHANGEE_AVANT_L_ENTREE"}
+    if not carnets.causal[j]:
+        return {"refus": "ENTREE_NON_CAUSALE"}
     milieu_entree = carnets.milieu(j)
     if milieu_entree is None:
         return {"refus": "ENTREE_ILLISIBLE"}
@@ -148,7 +160,8 @@ def mesurer_un_signal(carnets: CarnetsCompacts, signal_ms: int, direction: int, 
         k = bisect.bisect_left(carnets.ts, sortie)
         milieu_sortie = None
         if (k < len(carnets) and carnets.ts[k] - sortie <= retard_cible_ms
-                and carnets.connexion[k] == carnets.connexion[j] and carnets.epoque[k] == carnets.epoque[j]):
+                and carnets.connexion[k] == carnets.connexion[j] and carnets.epoque[k] == carnets.epoque[j]
+                and carnets.causal[k]):
             milieu_sortie = carnets.milieu(k)
         if milieu_sortie is None:
             horizons[int(horizon)] = None
@@ -165,8 +178,10 @@ def mesurer_un_signal(carnets: CarnetsCompacts, signal_ms: int, direction: int, 
 def case_de(penche: float, coin: str, notionnel_usd: float) -> tuple[str, str, str]:
     seuil = PROTOCOLE["seuil_penche"]
     sens = "DANS_LE_SENS" if penche >= seuil else "CONTRE" if penche <= -seuil else "NEUTRE"
-    return (sens, "MAJEUR" if coin in PROTOCOLE["majeurs"] else "AUTRE",
-            "GROS" if notionnel_usd >= PROTOCOLE["seuil_notionnel_usd"] else "PETIT")
+    taille = _nombre(notionnel_usd)
+    classe = ("TAILLE_INCONNUE" if not math.isfinite(taille) or taille <= 0 else
+              "GROS" if taille >= PROTOCOLE["seuil_notionnel_usd"] else "PETIT")
+    return sens, "MAJEUR" if coin in PROTOCOLE["majeurs"] else "AUTRE", classe
 
 
 def grappes(lignes: Sequence[Mapping[str, Any]], *, horizon_ms: int) -> tuple[list[float], list[float]]:
@@ -221,14 +236,15 @@ def _jour(ms: int) -> str:
 
 
 def taille_au_signal(ordre: Mapping[str, Any]) -> float:
-    """Les dollars deja executes par le leader a l'instant du signal. Le champ ``leader_notional_usd_at_signal`` quand
-    le corpus le porte ; sinon sa reconstruction exacte : le cumul du PREMIER evenement membre observe a cet instant
-    (identique au champ sur 17 333 metaordres sur 17 333, verifie le 2/12/2026). NaN si rien ne le dit."""
+    """Montant connu au signal, ou cumul d'un membre à réception locale prouvée. NaN si inconnu."""
     if "leader_notional_usd_at_signal" in ordre:
         return _nombre(ordre.get("leader_notional_usd_at_signal"))
     signal = ordre.get("signal_ts_ms")
     for membre in ordre.get("member_events") or ():
-        if isinstance(membre, Mapping) and membre.get("observed_at_ms") == signal:
+        if (isinstance(membre, Mapping) and type(signal) is int and signal > 0
+                and membre.get("causal_forward_eligible") is True and is_local_forward_source(membre.get("source"))
+                and type(membre.get("local_receipt_at_ms")) is int and membre["local_receipt_at_ms"] == signal
+                and type(membre.get("ts_ms")) is int and 0 < membre["ts_ms"] <= signal):
             return _nombre(membre.get("cumulative_leader_notional_usd"))
     return math.nan
 
@@ -241,10 +257,22 @@ def _lire_les_signaux(corpus: Path) -> dict[str, tuple[str, int, int, float, str
     signaux: dict[str, tuple[str, int, int, float, str, str]] = {}
 
     def voir_signal(ordre: Mapping[str, Any]) -> bool:
-        if ordre.get("causal_forward_eligible") is True and ordre.get("direction") in (-1, 1):
-            signaux.setdefault(str(ordre["metaorder_id"]), (
+        if (ordre.get("causal_forward_eligible") is True and is_local_forward_source(ordre.get("signal_source"))
+                and ordre.get("signal_time_basis") == "LOCAL_RECEIPT"
+                and type(ordre.get("direction")) is int and ordre["direction"] in (-1, 1)
+                and type(ordre.get("signal_ts_ms")) is int and ordre["signal_ts_ms"] > 0):
+            identite = str(ordre["metaorder_id"])
+            signal = (
                 str(ordre["coin"]), int(ordre["signal_ts_ms"]), int(ordre["direction"]),
-                taille_au_signal(ordre), str(ordre.get("vault") or ""), str(ordre.get("signal_source") or "")))
+                taille_au_signal(ordre), str(ordre.get("vault") or ""), str(ordre.get("signal_source") or ""))
+            if identite in signaux:
+                precedent = signaux[identite]
+                if precedent[:3] != signal[:3] or precedent[4:] != signal[4:] or not (
+                    precedent[3] == signal[3] or math.isnan(precedent[3]) and math.isnan(signal[3])
+                ):
+                    raise ValueError("identité de signal contradictoire")
+            else:
+                signaux[identite] = signal
         return False
 
     charger_tranches_preparees(corpus, garder=voir_signal, sans_carnets=True)
@@ -303,7 +331,9 @@ def _mesurer_tout(signaux, compacts, horizons_s: Sequence[int] | None = None,
             continue
         refus["MESURE"] += 1
         delais.append(mesure["delai_pb"])
-        case = case_de(mesure["penche"], coin, notionnel if not math.isnan(notionnel) else 0.0)
+        case = case_de(mesure["penche"], coin, notionnel)
+        if case[2] == "TAILLE_INCONNUE":
+            refus["TAILLE_INCONNUE"] += 1
         for horizon, sortie in mesure["horizons"].items():
             if sortie is None:
                 refus[f"SORTIE_ABSENTE_{horizon // 1000}S"] += 1
@@ -311,7 +341,8 @@ def _mesurer_tout(signaux, compacts, horizons_s: Sequence[int] | None = None,
             cout = sortie["ecart_pb"] + frais
             lignes[horizon].append({
                 "coin": coin, "vault": leader, "entree_ms": mesure["entree_ms"], "jour": _jour(mesure["entree_ms"]),
-                "case": case, "signal_ms": signal_ms, "sens": direction, "notionnel_usd": notionnel,
+                "case": case, "signal_ms": signal_ms, "sens": direction,
+                "notionnel_usd": notionnel if math.isfinite(_nombre(notionnel)) and notionnel > 0 else None,
                 "source": reste[0] if reste else "", "delai_pb": mesure["delai_pb"],
                 "demi_ecart_entree_pb": mesure["demi_ecart_entree_pb"],
                 "mouvement_pb": sortie["mouvement_pb"], "ecart_pb": sortie["ecart_pb"],
@@ -387,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     for horizon_ms, du_horizon in lignes.items():
         cases: dict[str, Any] = {"TOUS": _resumer(du_horizon, horizon_ms)}
-        for case in sorted({ligne["case"] for ligne in du_horizon}):
+        for case in sorted({ligne["case"] for ligne in du_horizon if ligne["case"][2] != "TAILLE_INCONNUE"}):
             cases["/".join(case)] = _resumer([ligne for ligne in du_horizon if ligne["case"] == case], horizon_ms)
         resultat["horizons"][str(horizon_ms // 1000)] = cases
         for nom, resume in cases.items():

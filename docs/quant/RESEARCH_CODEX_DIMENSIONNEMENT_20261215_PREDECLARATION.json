@@ -1,0 +1,12 @@
+{
+  "statut": "EXPLORATOIRE_PREDECLARATION_AVANT_REPLAY_DIMENSIONNEMENT",
+  "hypothese": "Des positions moins grandes peuvent réduire les refus de capital et mieux répartir les 100 USD, au prix d'un notionnel plus faible par signal.",
+  "population": "Les six tranches du témoin V4, avec sélection de carnets canonique inchangée.",
+  "delai_ms": 60000,
+  "horizon_ms": 120000,
+  "capital_usd": 100,
+  "notionnels_usd": [24, 40, 49, 50],
+  "justification": "24 USD laisse une réserve pour quatre positions à capital initial ; 40 et 49 testent deux positions avec marge ; 50 est le témoin courant. Les coûts et pertes peuvent réduire ces capacités.",
+  "critere": "Comparer les comptes et la couverture intégrale par tranche. Aucun classement économique si la couverture est non prouvée. Aucune activation automatique.",
+  "limites": ["Les mêmes données ont déjà été explorées.", "Les minimums et arrondis doivent être prouvés avant toute validation économique.", "Aucune preuve OOS ou forward ne découle de cet essai."]
+}

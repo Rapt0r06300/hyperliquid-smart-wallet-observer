@@ -1,0 +1,11 @@
+{
+  "statut": "EXPLORATOIRE_PREDECLARATION_AVANT_REPLAY_PORTEFEUILLE",
+  "hypothese": "Suivre la connexion et l'époque visibles à la référence peut réduire les refus de continuité sans sélection fondée sur la sortie.",
+  "population": "Les six tranches du rapport de couverture V4, sans sélection après observation du PnL.",
+  "delai_ms": 60000,
+  "horizon_ms": 120000,
+  "capital_usd": 100,
+  "comparaisons": ["replay historique V4", "abstention à zéro position"],
+  "critere": "Comptabilité et couverture intégrales exigées avant toute interprétation du PnL ; aucune promotion sur ces données déjà explorées.",
+  "limites": ["Les refus et la censure restent visibles.", "Aucune preuve OOS ou forward ne peut être tirée de cette expérience."]
+}

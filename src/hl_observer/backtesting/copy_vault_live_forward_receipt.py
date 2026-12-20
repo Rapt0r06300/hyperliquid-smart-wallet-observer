@@ -76,6 +76,7 @@ def _paper_summary_evidence_digest(paper_summary: FusionPaperEngineSummary) -> t
         canonical_decisions.append({
             "accepted": accepted,
             "candidate_attribution": (row.get("decision_context") or {}).get("copy_vault_frozen_candidate"),
+            "decision_timestamp_ms": row.get("decision_timestamp_ms"),
             "evidence_hash": ev_hash,
             "equity_usdt": row.get("equity_usdt"),
             "drawdown_usdt": row.get("drawdown_usdt"),
@@ -97,6 +98,34 @@ def _paper_summary_evidence_digest(paper_summary: FusionPaperEngineSummary) -> t
         len(canonical_decisions),
         accepted_count,
     )
+
+
+def _paper_decision_events(paper_summary: FusionPaperEngineSummary) -> list[dict[str, Any]]:
+    """Use engine decision timestamps and identities, never a caller's invented history."""
+    decisions = getattr(paper_summary, "decisions", None)
+    rows = paper_summary.as_dict().get("decisions")
+    if not isinstance(decisions, (tuple, list)) or not isinstance(rows, list) or not decisions:
+        raise ValueError("LIVE_FORWARD_PAPER_DECISIONS_REQUIRED")
+    if len(decisions) != len(rows):
+        raise ValueError("LIVE_FORWARD_PAPER_DECISION_COUNT_MISMATCH")
+    events: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for decision, row in zip(decisions, rows, strict=True):
+        event_id = getattr(decision, "evidence_hash", None)
+        timestamp = getattr(decision, "decision_timestamp_ms", None)
+        if (
+            not isinstance(row, Mapping)
+            or not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 512
+            or not _is_strict_int(timestamp) or timestamp <= 0
+            or row.get("evidence_hash") != event_id
+            or row.get("decision_timestamp_ms") != timestamp
+        ):
+            raise ValueError("LIVE_FORWARD_PAPER_DECISION_EVENT_INVALID")
+        if event_id in seen:
+            raise ValueError("LIVE_FORWARD_OBSERVATION_EVENT_IDS_DUPLICATED")
+        seen.add(event_id)
+        events.append({"event_id": event_id, "observed_at_ms": timestamp})
+    return events
 
 
 def _load_verified_ledger_entries_unlocked(ledger_path: Path) -> list[dict[str, Any]]:
@@ -301,8 +330,11 @@ def _receipt_observation_identity(receipt: Mapping[str, Any]) -> str | None:
 
 
 def _legacy_receipt_observation_identity(receipt: Mapping[str, Any]) -> str | None:
-    """Coarse identity used only to prevent v2 observations being reissued as v3."""
-    if receipt.get("schema_version") != _LIVE_FORWARD_LEGACY_RECEIPT_SCHEMA:
+    """Conservatively identify old observation windows, which cannot prove v4 binding."""
+    if receipt.get("schema_version") not in {
+        _LIVE_FORWARD_LEGACY_RECEIPT_SCHEMA,
+        "hypersmart.copy_vault_live_forward_receipt.v3",
+    }:
         return None
     identity_fields = (
         "candidate_id",
@@ -310,7 +342,6 @@ def _legacy_receipt_observation_identity(receipt: Mapping[str, Any]) -> str | No
         "first_observed_at_ms",
         "last_observed_at_ms",
         "observation_count",
-        "paper_ledger_evidence_sha256",
         *_REQUIRED_DIGEST_FIELDS,
     )
     identity = {field: receipt.get(field) for field in identity_fields}
@@ -382,11 +413,7 @@ def emit_direct_live_paper_receipt(
     obs_list = list(observation_timestamps_ms)
     if not obs_list or not all(_is_strict_int(ts) and ts > 0 for ts in obs_list):
         raise ValueError("LIVE_FORWARD_OBSERVATIONS_INVALID")
-    if observation_event_ids is None:
-        if len(set(obs_list)) != len(obs_list):
-            raise ValueError("LIVE_FORWARD_OBSERVATIONS_DUPLICATED")
-        event_ids = [f"timestamp:{timestamp}" for timestamp in obs_list]
-    else:
+    if observation_event_ids is not None:
         event_ids = list(observation_event_ids)
         if len(event_ids) != len(obs_list) or any(
             not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 512
@@ -405,9 +432,13 @@ def emit_direct_live_paper_receipt(
     paper_evidence_sha, decision_count, accepted_count = _paper_summary_evidence_digest(
         paper_summary
     )
+    decision_events = _paper_decision_events(paper_summary)
+    if obs_list != [event["observed_at_ms"] for event in decision_events]:
+        raise ValueError("LIVE_FORWARD_OBSERVATIONS_NOT_BOUND_TO_PAPER_DECISIONS")
+    if observation_event_ids is not None and event_ids != [event["event_id"] for event in decision_events]:
+        raise ValueError("LIVE_FORWARD_OBSERVATION_IDS_NOT_BOUND_TO_PAPER_DECISIONS")
     observation_events = sorted(
-        ({"event_id": event_id, "observed_at_ms": timestamp}
-         for event_id, timestamp in zip(event_ids, obs_list, strict=True)),
+        decision_events,
         key=lambda item: (item["observed_at_ms"], item["event_id"]),
     )
 
@@ -431,6 +462,7 @@ def emit_direct_live_paper_receipt(
         "observation_instant_count": len({row["observed_at_ms"] for row in observation_events}),
         "observation_timestamps_sha256": _canonical_sha256(sorted(obs_list)),
         "observation_events_sha256": _canonical_sha256(observation_events),
+        "observation_events": observation_events,
         "ttl_ms": ttl_ms,
         "expires_at_ms": last_obs + ttl_ms,
         "paper_ledger_evidence_sha256": paper_evidence_sha,
@@ -457,14 +489,12 @@ def emit_direct_live_paper_receipt(
         if observation_identity is not None:
             for existing_entry in existing:
                 previous_receipt = existing_entry.get("receipt")
-                if (
-                    isinstance(previous_receipt, Mapping)
-                    and (
-                        _receipt_observation_identity(previous_receipt) == observation_identity
-                        or _legacy_receipt_observation_identity(previous_receipt)
-                        == legacy_observation_identity
-                    )
-                ):
+                if not isinstance(previous_receipt, Mapping):
+                    continue
+                if _legacy_receipt_observation_identity(previous_receipt) == legacy_observation_identity:
+                    # Preserve the old record without presenting it as newly verified.
+                    raise ValueError("LIVE_FORWARD_LEGACY_OBSERVATION_ALREADY_RECORDED")
+                if _receipt_observation_identity(previous_receipt) == observation_identity:
                     # Idempotent replay returns the original expiry. It never refreshes
                     # freshness or adds another copy of the same observation.
                     return dict(previous_receipt)
@@ -560,6 +590,30 @@ def verify_direct_live_paper_receipt(
         ):
             return False
         if event_count != obs_count or instant_count > event_count:
+            return False
+        events = receipt.get("observation_events")
+        if not isinstance(events, list) or len(events) != event_count:
+            return False
+        if any(
+            not isinstance(event, Mapping)
+            or set(event) != {"event_id", "observed_at_ms"}
+            or not isinstance(event.get("event_id"), str)
+            or not event["event_id"].strip() or len(event["event_id"]) > 512
+            or not _is_strict_int(event.get("observed_at_ms"))
+            or event["observed_at_ms"] <= 0
+            for event in events
+        ):
+            return False
+        times = [event["observed_at_ms"] for event in events]
+        if (
+            len({event["event_id"] for event in events}) != event_count
+            or event_count != receipt["paper_decision_count"]
+            or events != sorted(events, key=lambda event: (event["observed_at_ms"], event["event_id"]))
+            or min(times) != first_obs or max(times) != last_obs
+            or len(set(times)) != instant_count
+            or _canonical_sha256(sorted(times)) != receipt["observation_timestamps_sha256"]
+            or _canonical_sha256(events) != receipt["observation_events_sha256"]
+        ):
             return False
         if not (first_obs > frozen_at and last_obs >= first_obs):
             return False
@@ -667,6 +721,12 @@ def maybe_emit_direct_live_paper_receipt_for_runtime(
         or any(not isinstance(event_id, str) or not event_id.strip() for event_id in event_ids)
         or len(set(event_ids)) != len(event_ids)
     ):
+        return None
+    try:
+        events = _paper_decision_events(paper_summary)
+    except (TypeError, ValueError):
+        return None
+    if any(event["observed_at_ms"] != observed_at_ms for event in events):
         return None
     active = dict(binding) if isinstance(binding, Mapping) else load_active_forward_candidate_binding(root)
     if not active or not _runtime_candidate_matches(paper_summary, active):

@@ -158,8 +158,11 @@ def test_l_entree_ne_precede_jamais_l_observation():
     assert float(memes["brut_bps"].iloc[0]) == pytest.approx(float(cible["brut_bps"]))
     # observé 20 minutes plus tard : on entre plus tard et on capte moins de la dérive
     lents = fills.assign(obs=fills["obs"] + 20 * 60_000)
-    tard = _etude(lents, panel)["primary"]["brut"]["moyenne_bps"]
-    assert tard < _etude(fills, panel)["primary"]["brut"]["moyenne_bps"] - 1.0
+    evenements_tardifs = E.build_events(lents, {}, CONFIG)
+    assert not evenements_tardifs["post"].any()
+    tard, _ = E.event_returns(evenements_tardifs, panel, ECARTS, horizon_h=4, bar_ms=BAR, config=CONFIG)
+    normal, _ = E.event_returns(evenements, panel, ECARTS, horizon_h=4, bar_ms=BAR, config=CONFIG)
+    assert tard["brut_bps"].mean() < normal["brut_bps"].mean() - 1.0
 
 
 def test_panneau_prix_exact_ne_reprend_pas_une_cloture_precedente():

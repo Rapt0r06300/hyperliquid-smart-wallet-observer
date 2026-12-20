@@ -842,12 +842,14 @@ def test_causal_protocol_inputs_rejects_ambiguous_timestamps() -> None:
                 "coin": "BTC",
                 "causal_forward_eligible": True,
                 "signal_source": "LIVE_WS",
+                "signal_time_basis": "LOCAL_RECEIPT",
                 "signal_ts_ms": 1_000,
             },
             {
                 "coin": "ETH",
                 "causal_forward_eligible": True,
                 "signal_source": "LIVE_WS",
+                "signal_time_basis": "LOCAL_RECEIPT",
                 "signal_ts_ms": 1_000.5,
             },
         ],
@@ -1909,6 +1911,28 @@ def test_executeur_certifiable_lie_frais_et_raisons_zero_canoniques() -> None:
     )
 
 
+@pytest.mark.parametrize("mode", [
+    EconomicRunMode.CERTIFIABLE, EconomicRunMode.OOS,
+    EconomicRunMode.FORWARD, EconomicRunMode.PROMOTION,
+])
+def test_preuve_economique_refuse_les_carnets_raccordes(mode: EconomicRunMode) -> None:
+    from hl_observer.backtesting.copy_vault_raccords_l2 import raccorder_les_connexions
+
+    metaorder = cluster_metaorders([_entry("raccord", 1_000, action="OPEN")])[0][0]
+    identifier = metaorder["metaorder_id"]
+    books = [
+        _checkpoint_book(identifier, "REFERENCE", 1_000, 1_000, line=1),
+        _checkpoint_book(identifier, "ENTRY", 61_000, 61_000, line=2),
+        _checkpoint_book(identifier, "EXIT_300000", 361_000, 361_000, line=3),
+    ]
+    raccordes, _ = raccorder_les_connexions({"BTC": books})
+    trade, reason = execute_metaorder(
+        metaorder, raccordes["BTC"], horizon_ms=300_000, economic_mode=mode,
+    )
+    assert trade is None
+    assert reason == "L2_DERIVED_CONNECTION_NOT_CERTIFIABLE"
+
+
 @pytest.mark.parametrize(
     ("stage_index", "received_at_ms", "expected_reason"),
     [
@@ -2124,6 +2148,12 @@ def test_long_and_short_use_marketable_prices_and_reconcile_costs() -> None:
         assert trade["paper_read_only"] is True and trade["real_execution"] is False
 
 
+def _ajouter_preuve_causale_aux_carnets(books: list[dict]) -> None:
+    for row in books:
+        row.update(causal_observation=True, received_at_ms=row["ts_ms"],
+                   connection_id="fixture-native", l2_gap_epoch=0)
+
+
 def test_certifiable_walks_each_l2_side_and_receipts_observed_slippage() -> None:
     books = [
         _book(1_000, 99.0, 101.0, line=1),
@@ -2138,6 +2168,7 @@ def test_certifiable_walks_each_l2_side_and_receipts_observed_slippage() -> None
             "asks5": [[111.0, 0.5], [113.0, 2.0]],
         },
     ]
+    _ajouter_preuve_causale_aux_carnets(books)
     metaorder = cluster_metaorders([_entry("walk", 1_000)])[0][0]
 
     trade, reason = execute_metaorder(
@@ -2188,6 +2219,7 @@ def test_certifiable_refuses_missing_or_insufficient_exact_l2_depth() -> None:
         {key: value for key, value in _book(61_000, 100.0, 102.0).items() if key not in {"bids5", "asks5"}},
         {key: value for key, value in _book(361_000, 109.0, 111.0).items() if key not in {"bids5", "asks5"}},
     ]
+    _ajouter_preuve_causale_aux_carnets(missing_levels)
     trade, reason = execute_metaorder(
         metaorder,
         missing_levels,
@@ -2204,6 +2236,7 @@ def test_certifiable_refuses_missing_or_insufficient_exact_l2_depth() -> None:
             "bids5": [[109.0, 0.1]],
         },
     ]
+    _ajouter_preuve_causale_aux_carnets(insufficient_exit)
     trade, reason = execute_metaorder(
         metaorder,
         insufficient_exit,
@@ -2211,6 +2244,26 @@ def test_certifiable_refuses_missing_or_insufficient_exact_l2_depth() -> None:
         economic_mode=EconomicRunMode.CERTIFIABLE,
     )
     assert trade is None and reason == "INSUFFICIENT_OBSERVED_EXIT_DEPTH"
+
+
+@pytest.mark.parametrize("missing, expected", [
+    ("received_at_ms", "MISSING_REFERENCE_RECEIVE_TIME"),
+    ("causal_observation", "NON_CAUSAL_FORWARD_BOOK"),
+    ("connection_id", "L2_CONNECTION_IDENTITY_INCOMPLETE"),
+    ("l2_gap_epoch", "L2_GAP_EPOCH_IDENTITY_INCOMPLETE"),
+])
+def test_mode_certifiable_ne_peut_pas_desactiver_la_preuve_causale(
+    missing: str, expected: str,
+) -> None:
+    metaorder = cluster_metaorders([_entry("causal-required", 1_000)])[0][0]
+    books = [_book(1_000, 99, 101), _book(61_000, 100, 102), _book(361_000, 109, 111)]
+    _ajouter_preuve_causale_aux_carnets(books)
+    books[0].pop(missing)
+    trade, reason = execute_metaorder(
+        metaorder, books, horizon_ms=300_000, economic_mode=EconomicRunMode.CERTIFIABLE,
+        require_causal_books=False,
+    )
+    assert trade is None and reason == expected
 
 
 def test_capacity_and_duplicate_trade_guards_fail_closed() -> None:

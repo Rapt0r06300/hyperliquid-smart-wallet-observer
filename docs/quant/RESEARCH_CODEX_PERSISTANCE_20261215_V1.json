@@ -1,0 +1,163 @@
+{
+  "scope": "LOCAL_EXPLORATOIRE_NOT_SAFE_NOT_ECONOMIC_PROOF",
+  "identity": {
+    "code_head": "d2ecbe25f00872287012fac79b33827c90bd432a",
+    "source_sha256": {
+      "copy_vault_copiability.py": "0399b85574e33debe9fc5e1155e6db02d6f1a938e08d8ee2cc084d363362b359",
+      "etude_copiabilite.py": "d2cb5d47c37fc86239e61ee00df81bcd1e6bedcca528f534657674517868e665",
+      "copy_vault_persistence.py": "9bf88d4ac0d4aeaa8f309dc8ff0f89be58a4ad3226f014bae3786a83d027d4c6",
+      "copy_vault_leader_model.py": "b65f586e851efd7d83ab6ac7022ff1ff9a9076c64fee69bba9bc2b4123599096"
+    },
+    "corpus_sha256": "e1a32db2aac9fac58e89a7401b69dfde1b75b488dcd4d8070a3aef36505ad190",
+    "corpus_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+    "corpus_shards": {
+      "vault_portfolio": 504
+    },
+    "config_sha256": "24ed6353dcde36cc2c96e28f048de28e0f24a861b5ad62e7bfb2a0b2eb99b212",
+    "price_source": "persistance|vault_portfolio",
+    "experiment_id": "ad2edc1127fe732383b21b98"
+  },
+  "elapsed_seconds": 67.3,
+  "integrity_excluded_shards": [],
+  "inputs": {
+    "vaults_avec_courbe": 3338,
+    "periodes_7j": 183,
+    "vaults_mesurables_7j": 1389,
+    "periodes_1j": 64,
+    "vaults_mesurables_1j": 247,
+    "periodes_30j": 43,
+    "vaults_mesurables_30j": 1026,
+    "vaults_rotation_connue": 2648,
+    "rotation_mediane_par_jour": 0.0
+  },
+  "config": {
+    "period_days": [
+      7,
+      1,
+      30
+    ],
+    "formation_periods": [
+      8,
+      4,
+      12
+    ],
+    "scores": [
+      "moyenne_bayes",
+      "moyenne",
+      "sharpe"
+    ],
+    "min_capital_usd": 10000.0,
+    "min_vaults_per_date": 10,
+    "min_dates": 12,
+    "top_fraction": 0.2,
+    "stale_fraction": 0.25,
+    "cost_bps_per_notional": 6.0,
+    "slow_turnover_per_day": 0.5,
+    "bootstrap_samples": 2000,
+    "bootstrap_block_periods": 4,
+    "permutation_samples": 2000,
+    "confidence": 0.95,
+    "negligible_ic": 0.05,
+    "dates_for_rejection": 40,
+    "capital_usd": 100.0,
+    "seed": 20261111
+  },
+  "primary": {
+    "dates": 5,
+    "couverture_selection": {
+      "dates_notees": 91,
+      "dates_resultats_incomplets": 86,
+      "resultats_inconnus": 445,
+      "dates_tete_incomplete": 28,
+      "resultats_tete_inconnus": 42
+    },
+    "bootstrap_bloc_effectif": 1,
+    "dates_ic_indefini": 0,
+    "dates_note_degeneree": 0,
+    "vaults_median_par_date": 91.0,
+    "attrition_moyenne": 0.0,
+    "ic_moyen": -0.07184286100926339,
+    "ic_intervalle": [
+      -0.13982949023471106,
+      0.014820688385747934
+    ],
+    "ic_autocorrelation_1": null,
+    "part_dates_ic_positif": 0.2,
+    "exces_tete_bps_jour": -29.46991778530478,
+    "exces_tete_intervalle_bps_jour": [
+      -131.53235215597152,
+      77.30721995551633
+    ],
+    "ecart_tete_queue_bps_jour": -10.658492319160278,
+    "tete_bps_jour": 2.998932384665213,
+    "univers_bps_jour": 32.46885016997,
+    "p_placebo_exces_tete": 0.847576211894053,
+    "niveau_intervalle": 0.9982142857142857,
+    "tete_nette_bps_jour": null
+  },
+  "verdicts": [
+    {
+      "hypothesis": "copy_vault_leader_skill_persistence",
+      "evidence_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+      "economically_proven": false,
+      "status": "MORE_DATA",
+      "reason": "5 dates mesurables ; il en faut au moins 12"
+    },
+    {
+      "hypothesis": "copy_vault_leader_selection_model",
+      "evidence_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+      "economically_proven": false,
+      "status": "MORE_DATA",
+      "reason": "0 dates notées ; il en faut au moins 12"
+    }
+  ],
+  "leader_model": {
+    "config": {
+      "period_days": 7,
+      "ridge_lambda": 10.0,
+      "min_train_dates": 20,
+      "min_history_periods": 4,
+      "n_configurations_totales": 28
+    },
+    "summary": {
+      "dates": 0,
+      "couverture_selection": {
+        "dates_notees": 75,
+        "dates_resultats_incomplets": 75,
+        "resultats_inconnus": 530,
+        "dates_tete_incomplete": 39,
+        "resultats_tete_inconnus": 61
+      }
+    },
+    "coefficients_moyens": {
+      "rendement_1": -0.0011505948162978772,
+      "rendement_4": -0.0030552982890297404,
+      "rendement_12": 0.010302519026495465,
+      "volatilite_12": -0.040856280111819646,
+      "repli": 0.017474066864277285,
+      "anciennete": 0.03034387136365318,
+      "taille": 0.009210068740230174,
+      "flux_4": -0.02162010932086162
+    },
+    "stabilite_du_signe": {
+      "rendement_1": 0.5866666666666667,
+      "rendement_4": 0.49333333333333335,
+      "rendement_12": 0.6266666666666667,
+      "volatilite_12": 1.0,
+      "repli": 0.8133333333333334,
+      "anciennete": 1.0,
+      "taille": 0.8533333333333334,
+      "flux_4": 1.0
+    },
+    "vaults": 1389,
+    "periodes": 190,
+    "verdict": {
+      "hypothesis": "copy_vault_leader_selection_model",
+      "evidence_tier": "LOCAL_RETROSPECTIVE_PORTFOLIO_CURVES",
+      "economically_proven": false,
+      "status": "MORE_DATA",
+      "reason": "0 dates notées ; il en faut au moins 12"
+    }
+  },
+  "economically_proven": false
+}

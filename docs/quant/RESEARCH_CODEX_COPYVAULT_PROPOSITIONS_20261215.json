@@ -1,0 +1,806 @@
+{
+  "statut": "PROPOSITIONS_NON_TESTEES_NON_ENREGISTREES",
+  "historique_copy_vault": 65,
+  "propositions": [
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-persistance",
+      "created_at_utc": "2026-12-15T15:15:49.298242Z",
+      "hypothesis_id": "CV-CODEX-20261215-persistance",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une persistance récente du markout net du leader peut distinguer le talent durable.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Estimer sur les seules sorties connues avant le signal.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une persistance récente du markout net du leader peut distinguer le talent durable.",
+      "falsification_test": "Comparer aux leaders sans filtre sur les mêmes jours futurs.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 1.0
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-deterioration",
+      "created_at_utc": "2026-12-15T15:15:49.301014Z",
+      "hypothesis_id": "CV-CODEX-20261215-deterioration",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une dégradation récente du markout net peut annoncer la fin du signal du leader.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Comparer fenêtres récente et ancienne closes avant la décision.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une dégradation récente du markout net peut annoncer la fin du signal du leader.",
+      "falsification_test": "Rejeter si suspendre la copie ne réduit pas les pertes nettes face au témoin.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-retard",
+      "created_at_utc": "2026-12-15T15:15:49.303739Z",
+      "hypothesis_id": "CV-CODEX-20261215-retard",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Un signal dont le prix a déjà évolué pendant la réception peut être moins copiable.",
+      "data_surfaces": [
+        "bbo",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Mesurer le déplacement entre événement et réception observée.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Un signal dont le prix a déjà évolué pendant la réception peut être moins copiable.",
+      "falsification_test": "Comparer le filtre à la copie immédiate admissible après réception, à coûts identiques.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.545455
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-profondeur",
+      "created_at_utc": "2026-12-15T15:15:49.306512Z",
+      "hypothesis_id": "CV-CODEX-20261215-profondeur",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une profondeur insuffisante au prix disponible peut absorber l'avantage du leader.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Estimer le coût à taille PAPER sur le carnet disponible à décision.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une profondeur insuffisante au prix disponible peut absorber l'avantage du leader.",
+      "falsification_test": "Rejeter si le filtre ne dépasse pas le témoin après coûts sur jours inédits.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-pression",
+      "created_at_utc": "2026-12-15T15:15:49.309395Z",
+      "hypothesis_id": "CV-CODEX-20261215-pression",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Le flux de carnet récent peut distinguer confirmation et épuisement d'une ouverture copiée.",
+      "data_surfaces": [
+        "l2_events",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Calculer le déséquilibre des événements de carnet avant décision.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Le flux de carnet récent peut distinguer confirmation et épuisement d'une ouverture copiée.",
+      "falsification_test": "Comparer à la même politique sans pression et à des signaux décalés placebo.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.545455
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-file",
+      "created_at_utc": "2026-12-15T15:15:49.312316Z",
+      "hypothesis_id": "CV-CODEX-20261215-file",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Un déséquilibre de file peut expliquer une réaction différente après une ouverture du leader.",
+      "data_surfaces": [
+        "bbo_sizes",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Mesurer les tailles au meilleur bid et ask avant décision.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Un déséquilibre de file peut expliquer une réaction différente après une ouverture du leader.",
+      "falsification_test": "Rejeter si le gain net incrémental disparaît hors échantillon.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.545455
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-convergence",
+      "created_at_utc": "2026-12-15T15:15:49.315223Z",
+      "hypothesis_id": "CV-CODEX-20261215-convergence",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Des ouvertures concordantes de leaders peu corrélés peuvent mieux informer la copie.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "leader_identity",
+        "received_at"
+      ],
+      "temporal_operator": "Compter les leaders distincts reçus dans une fenêtre passée.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Des ouvertures concordantes de leaders peu corrélés peuvent mieux informer la copie.",
+      "falsification_test": "Comparer à un seul leader et à un consensus corrigé des corrélations.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-redondance",
+      "created_at_utc": "2026-12-15T15:15:49.318147Z",
+      "hypothesis_id": "CV-CODEX-20261215-redondance",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Des leaders historiquement synchronisés peuvent surestimer le consensus apparent.",
+      "data_surfaces": [
+        "leader_fills",
+        "leader_identity",
+        "received_at"
+      ],
+      "temporal_operator": "Estimer les corrélations sur TRAIN et geler les groupes.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Des leaders historiquement synchronisés peuvent surestimer le consensus apparent.",
+      "falsification_test": "Comparer le vote par groupe au vote brut à exposition identique.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-renforcement",
+      "created_at_utc": "2026-12-15T15:15:49.321100Z",
+      "hypothesis_id": "CV-CODEX-20261215-renforcement",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Un renforcement progressif peut contenir plus d'information qu'une ouverture isolée.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "positions",
+        "received_at"
+      ],
+      "temporal_operator": "Agréger uniquement les fills déjà reçus avant le seuil.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Un renforcement progressif peut contenir plus d'information qu'une ouverture isolée.",
+      "falsification_test": "Comparer aux ouvertures isolées en tenant compte des coûts et du nombre de signaux.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-reduction",
+      "created_at_utc": "2026-12-15T15:15:49.324080Z",
+      "hypothesis_id": "CV-CODEX-20261215-reduction",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une réduction observée du leader peut fournir une meilleure règle de sortie.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "positions",
+        "received_at"
+      ],
+      "temporal_operator": "Déclencher la sortie PAPER après réception de la réduction.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une réduction observée du leader peut fournir une meilleure règle de sortie.",
+      "falsification_test": "Comparer à une sortie temporelle gelée avec carnet de sortie disponible.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-reaction",
+      "created_at_utc": "2026-12-15T15:15:49.327070Z",
+      "hypothesis_id": "CV-CODEX-20261215-reaction",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une réaction déjà forte du marché peut épuiser le signal d'ouverture.",
+      "data_surfaces": [
+        "bbo",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Mesurer le mouvement causal jusqu'à la réception du signal.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une réaction déjà forte du marché peut épuiser le signal d'ouverture.",
+      "falsification_test": "Comparer au filtre absent sur jours inédits avec latence identique.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-spread",
+      "created_at_utc": "2026-12-15T15:15:49.330205Z",
+      "hypothesis_id": "CV-CODEX-20261215-spread",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Un spread élevé à réception peut annuler le gain brut de certaines copies.",
+      "data_surfaces": [
+        "bbo",
+        "fees",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Mesurer le spread et les frais observables à décision.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Un spread élevé à réception peut annuler le gain brut de certaines copies.",
+      "falsification_test": "Comparer le PnL net du filtre au témoin et à l'abstention.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-volatilite",
+      "created_at_utc": "2026-12-15T15:15:49.333252Z",
+      "hypothesis_id": "CV-CODEX-20261215-volatilite",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "La volatilité passée peut modifier la durée utile d'un signal de leader.",
+      "data_surfaces": [
+        "bbo",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Estimer la volatilité sur une fenêtre strictement passée.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "La volatilité passée peut modifier la durée utile d'un signal de leader.",
+      "falsification_test": "Comparer les durées gelées par régime à une durée fixe après coûts.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-taille_relative",
+      "created_at_utc": "2026-12-15T15:15:49.336311Z",
+      "hypothesis_id": "CV-CODEX-20261215-taille_relative",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une décision importante relativement aux habitudes du leader peut être plus informative.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "leader_identity",
+        "received_at"
+      ],
+      "temporal_operator": "Comparer le montant reçu à la distribution passée du leader.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une décision importante relativement aux habitudes du leader peut être plus informative.",
+      "falsification_test": "Comparer au signal sans taille relative avec les mêmes limites de capital.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-actif",
+      "created_at_utc": "2026-12-15T15:15:49.339413Z",
+      "hypothesis_id": "CV-CODEX-20261215-actif",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Un leader peut être copiable sur certains actifs seulement.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "leader_identity",
+        "received_at"
+      ],
+      "temporal_operator": "Estimer par couple leader-actif sur TRAIN avec support minimal.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Un leader peut être copiable sur certains actifs seulement.",
+      "falsification_test": "Comparer au score global du leader sur des jours et actifs tenus à l'écart.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-financement",
+      "created_at_utc": "2026-12-15T15:15:49.342549Z",
+      "hypothesis_id": "CV-CODEX-20261215-financement",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Le coût de financement observé peut rendre une copie longue non rentable.",
+      "data_surfaces": [
+        "funding_settlements",
+        "l2",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Utiliser le taux connu à décision et comptabiliser les règlements.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Le coût de financement observé peut rendre une copie longue non rentable.",
+      "falsification_test": "Comparer les décisions de copie avec et sans coût de financement, puis juger le net complet.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-capacite",
+      "created_at_utc": "2026-12-15T15:15:49.345726Z",
+      "hypothesis_id": "CV-CODEX-20261215-capacite",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Des signaux simultanés peuvent se disputer le capital disponible de 100 USD.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "portfolio_ledger",
+        "received_at"
+      ],
+      "temporal_operator": "Classer les signaux concurrents avec score appris sur TRAIN.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Des signaux simultanés peuvent se disputer le capital disponible de 100 USD.",
+      "falsification_test": "Comparer au premier signal admissible, à capital, frais et exposition identiques.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.477273
+    },
+    {
+      "schema_version": 1,
+      "record_id": "R-CV-CODEX-20261215-fraicheur",
+      "created_at_utc": "2026-12-15T15:15:49.348888Z",
+      "hypothesis_id": "CV-CODEX-20261215-fraicheur",
+      "family": "copy_vault",
+      "parent_hypothesis_id": null,
+      "stage": "DISCOVERY",
+      "mechanism": "Une série de petits fills récents peut différer d'un seul fill de même montant.",
+      "data_surfaces": [
+        "l2",
+        "leader_fills",
+        "received_at"
+      ],
+      "temporal_operator": "Comparer le nombre de fills déjà reçus à montant total identique.",
+      "conditioning": [
+        "leader event",
+        "PAPER 100 USD x1"
+      ],
+      "prediction_target": "PnL net du portefeuille Copy-Vault après tous coûts sur jours inédits",
+      "execution_translation": "Replay PAPER causal sur L2, limites de capital et coûts complets",
+      "change_class": "NEW_MECHANISM",
+      "rationale": "Une série de petits fills récents peut différer d'un seul fill de même montant.",
+      "falsification_test": "Rejeter si le gain net ne se répète pas après contrôle de la durée d'agrégation.",
+      "source_refs": [
+        "https://arxiv.org/abs/1011.6402",
+        "https://arxiv.org/abs/1512.03492",
+        "https://www.andrew.cmu.edu/user/nicolasc/publications/Kawai-CHI24.pdf"
+      ],
+      "experiment_ids": [],
+      "scientific_signatures": [],
+      "trial_count": 0,
+      "verdict": "PROPOSED_NOT_TESTED",
+      "economic_progress": {
+        "headroom_proven": false
+      },
+      "notes": "Sources conceptuelles uniquement. Données physiques et éligibilité à vérifier.",
+      "baseline": false,
+      "base_sha": null,
+      "controller_action": null,
+      "retest_context_signature": null,
+      "retest_data_signature": null,
+      "nouveaute_structurelle": 0.409091
+    }
+  ]
+}

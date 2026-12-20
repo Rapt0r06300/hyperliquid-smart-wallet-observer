@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -269,6 +270,55 @@ def test_context_reports_semantic_candidates_filtered_before_llm_for_exact_head(
     status.write_text(json.dumps(malformed_status), encoding="utf-8")
     malformed = build_research_context(tmp_path, family="copy_vault")
     assert malformed["semantic_discovery"]["available"] is False
+    status.write_text(original_status, encoding="utf-8")
+    shortlist.write_text(original_shortlist, encoding="utf-8")
+
+    corpus = tmp_path / "corpus" / "t001"
+    corpus.mkdir(parents=True)
+    ordres = [{"signal_ts_ms": 100, "causal_forward_eligible": True, "signal_time_basis": "LOCAL_RECEIPT",
+               "signal_source": "LIVE_POLL", "first_event_id": f"e{i}", "member_events": [
+                   {"event_id": f"e{i}", "source": "LIVE_POLL", "causal_forward_eligible": True,
+                    "ts_ms": 90, "local_receipt_at_ms": 100}]} for i in range(2)]
+    livre = {"coin": "BTC", "ts_ms": 100, "received_at_ms": 100, "exchange_ts_ms": 90,
+             "causal_observation": True, "data_origin": "REAL_OBSERVED", "source": "HYPERLIQUID_L2_WS",
+             "connection_id": "c1", "l2_gap_epoch": 0, "bid": 99, "ask": 101,
+             "bids5": [[99, 2]], "asks5": [[101, 2]]}
+    contenus = {"metaordres.jsonl": "".join(json.dumps(o) + "\n" for o in ordres),
+                "carnets.jsonl": json.dumps({"coin": "BTC", "carnets": [livre] * 3}) + "\n"}
+    hashes = {}
+    for filename, key in (("metaordres.jsonl", "sha256_metaordres"), ("carnets.jsonl", "sha256_carnets")):
+        content = contenus[filename].encode("utf-8")
+        (corpus / filename).write_bytes(content)
+        hashes[key] = hashlib.sha256(content).hexdigest()
+    (corpus / "MANIFESTE.json").write_text(json.dumps({"format_version": 1, **hashes}), encoding="utf-8")
+    reference = tmp_path / "reference.json"
+    reference.write_text(json.dumps({"tranches": [{"tranche": "t001", **hashes}]}), encoding="utf-8")
+    sample = {
+        "scope": "LOCAL_EXPLORATORY_SAMPLE", "safe_certified": False, "replay_coverage_proven": False,
+        "checked_surfaces": ["user-fills", "hl-bbo"], "observed_counts": {"user-fills": 2, "hl-bbo": 3},
+        "reference_sha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
+        "source_binding": {"reference": "reference.json", "root": "corpus"},
+        "tranches": [{"tranche": "t001", **hashes}],
+    }
+    checked_shortlist = json.loads(original_shortlist)
+    checked_shortlist["exploratory_sample"] = sample
+    checked_shortlist["shortlist"][0].update({
+        "data_availability_status": "OBSERVED_IN_EXPLORATORY_SAMPLE",
+        "data_feasibility_basis": "VERIFIED_LOCAL_SAMPLE_SCHEDULING_ONLY", "sample_observations": 2,
+    })
+    shortlist.write_text(json.dumps(checked_shortlist), encoding="utf-8")
+    checked_status = json.loads(original_status)
+    checked_family = checked_status["families"]["copy_vault"]
+    checked_family.update({
+        "data_availability_status": "EXPLORATORY_SAMPLE_CHECKED", "exploratory_sample": sample,
+        "shortlist_output": fingerprint_semantic_inputs(tmp_path, {"shortlist": shortlist})["shortlist"],
+    })
+    status.write_text(json.dumps(checked_status), encoding="utf-8")
+    checked = build_research_context(tmp_path, family="copy_vault")["semantic_discovery"]
+    assert checked["available"] is True and checked["certifying"] is False
+    assert checked["shortlist_preview"][0]["sample_observations"] == 2
+    (corpus / "carnets.jsonl").write_bytes(b"corrompu")
+    assert build_research_context(tmp_path, family="copy_vault")["semantic_discovery"]["available"] is False
     status.write_text(original_status, encoding="utf-8")
     shortlist.write_text(original_shortlist, encoding="utf-8")
 

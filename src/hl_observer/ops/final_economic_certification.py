@@ -8,14 +8,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hl_observer.collection.forward_poll_fills import is_causal_live_source
+from hl_observer.collection.forward_poll_fills import is_local_forward_source
 from hl_observer.economics.numeric import (
     USD_RECONCILIATION_ABS_TOLERANCE,
     decimal_difference,
     decimal_sum,
     decimal_value,
 )
-
 from hl_observer.economics.proof_binding import audit_economic_contract_receipt
 from hl_observer.simulation.economic_objective import (
     CANONICAL_FAMILIES,
@@ -214,9 +213,10 @@ def _raw_campaign_proof_audit(
 
             raw_decision = trade.get("source_decision_ts_ms")
             signal = trade.get("signal_ts_ms")
-            if raw_decision is not None and signal is not None:
-                if type(raw_decision) is not int or type(signal) is not int or raw_decision != signal:
-                    reasons.append(f"{segment_name.upper()}_DECISION_TIME_CONFLICT")
+            if raw_decision is not None and signal is not None and (
+                type(raw_decision) is not int or type(signal) is not int or raw_decision != signal
+            ):
+                reasons.append(f"{segment_name.upper()}_DECISION_TIME_CONFLICT")
             decision_ms = _exact_timestamp(
                 raw_decision if raw_decision is not None else signal
             )
@@ -241,7 +241,7 @@ def _raw_campaign_proof_audit(
             if segment_name == "forward" and not (
                 trade.get("causal_forward_eligible") is True
                 and trade.get("signal_time_basis") == "LOCAL_RECEIPT"
-                and is_causal_live_source(trade.get("signal_source"))
+                and is_local_forward_source(trade.get("signal_source"))
                 and decision_ms is not None
                 and trade.get("source_decision_ts_ms") == decision_ms
             ):

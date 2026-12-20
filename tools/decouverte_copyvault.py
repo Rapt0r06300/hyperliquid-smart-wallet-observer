@@ -71,13 +71,13 @@ HYPOTHESES_DECLAREES = (
      "pourquoi": "mecanisme recurrent des campagnes 2 et 3 : le leader qui va CONTRE la tendance 24 h du coin "
                  "(+18,8 bps par decision en selection, +32,2 post-entree, 38 leaders) ; non prouve (PBO > 0,5)"},
 )
-COST_MODEL = "taker4.5+demi_ecart_mesure_ou_8+glissement1+funding_porte.v1"
+COST_MODEL = "taker4.5+demi_ecart_global_non_horodate_ou_8+glissement1+funding_porte.v2"
 EXEC_MODEL = "aggregate_gap_plus_observation_delay_exploratory|explicit_aggregate_close_receipt_for_validation|reaction_60s|bougie_1h.v4"
 #: Sources de la table de decisions : un challenger gele sur d'autres sources est perime puis re-gele (garde).
 # 30/11/2026 : v5 -- la cloture d'une decision est OBSERVEE par un releve REST complet qui couvre [dernier fill,
 # dernier fill + gap] (fenetres ecrites par le collecteur depuis le 29/11) ; sans releve couvrant, rien ne change.
-SOURCES_VERSION = ("sources-v5:aggregate_gap_close_estimate|explicit_close_receipt_required|operateurs|"
-                   "direct_fill_observation|observed_close_from_poll_window")
+SOURCES_VERSION = ("sources-v9:aggregate_gap_close_estimate|explicit_close_receipt_required|operateurs|"
+                   "direct_fill_observation|observed_close_from_poll_window|history_asof_decision|direct_recent_vault_adds|first_observed_fill_relative_size|received_asset_ctx_funding")
 TABLE_CACHE_SCHEMA = "copy-vault-decision-table.v2"
 N_GROUPES = 4                                   # vaults traites par groupes : ~1 Go au lieu de 6 a 11
 
@@ -160,11 +160,15 @@ def _version_pyarrow() -> str | None:
 
 
 def _identite_table_cache(materiel: dict[str, list[str]], entrees: dict[str, int],
-                          config: D.DecouverteConfig, ecarts_mesures: bool) -> dict[str, Any]:
+                          config: D.DecouverteConfig, ecarts_mesures: bool,
+                          exclusions_contextes: list[dict[str, Any]] | None = None,
+                          bornes_contextes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Dépendances scientifiques et runtime qui peuvent modifier les lignes de la table dérivée."""
     return {
         "schema": TABLE_CACHE_SCHEMA,
         "shards_sha256": materiel,
+        "exclusions_contextes": exclusions_contextes or [],
+        "bornes_contextes": bornes_contextes or [],
         "entrees_suivi": entrees,
         "configuration": config.as_dict(),
         "sources": SOURCES_VERSION,
@@ -449,15 +453,99 @@ def decisions_des_sources(root: Path, shards: dict[str, list[dict[str, Any]]], e
     return dec, infos
 
 
+def _reconcilier_funding(flux, coins: set[str], debut_h: int, fin_h: int):
+    """Un règlement par heure UTC. Une contradiction rend cette heure inconnue.
+
+    Le lecteur canonique du funding réalisé rattache un timestamp à l'heure la plus
+    proche. Le choix du premier shard serait dépendant de l'ordre de lecture.
+    """
+    heures: dict[tuple[str, int], float | None] = {}
+    rejets = {"instants_invalides": 0, "taux_invalides": 0, "doublons": 0, "contradictions": 0}
+    for coin, ts, taux in flux:
+        if coin not in coins:
+            continue
+        if type(ts) is not int or not 0 < ts <= 2**53 - 1:
+            rejets["instants_invalides"] += 1
+            continue
+        heure = (ts + D.HEURE_MS // 2) // D.HEURE_MS
+        if not debut_h <= heure <= fin_h:
+            continue
+        try:
+            valeur = float(taux) if isinstance(taux, (int, float)) and not isinstance(taux, bool) else None
+        except OverflowError:
+            valeur = None
+        if valeur is None or not math.isfinite(valeur) or abs(valeur) >= 1:
+            rejets["taux_invalides"] += 1
+            valeur = None
+        cle = (coin, heure)
+        if cle in heures:
+            rejets["doublons"] += 1
+            if heures[cle] != valeur:
+                rejets["contradictions"] += 1
+                heures[cle] = None
+        else:
+            heures[cle] = valeur
+    return {cle: taux for cle, taux in heures.items() if taux is not None}, rejets
+
+
+def _contextes_pertinents(shards: list[dict[str, Any]], decisions: np.ndarray, fraicheur_ms: int):
+    """Évite de décompresser les tranches dont les bornes excluent toute décision."""
+    if not len(decisions):
+        return []
+    if type(fraicheur_ms) is not int or not 0 <= fraicheur_ms <= 2**53 - 1:
+        return []
+    debut, fin = int(decisions.min()) - fraicheur_ms, int(decisions.max())
+    retenus = []
+    for shard in shards:
+        bas, haut = shard.get("ts_min_ms"), shard.get("ts_max_ms")
+        bornes_valides = type(bas) is int and type(haut) is int and 0 < bas <= haut <= 2**53 - 1
+        if not bornes_valides or (haut >= debut and bas < fin):
+            retenus.append(shard)
+    return retenus
+
+
+def _lire_contextes_funding(shards: list[dict[str, Any]]):
+    """Lit les shards locaux dont select_shards a vérifié le SHA-256."""
+    if not shards:
+        return
+    dernier, lus = time.monotonic(), 0
+    print(f"[contexte funding] 0/{len(shards)} shards à lire", flush=True)
+    for position, shard in enumerate(shards, 1):
+        with ouvrir_lecture(shard["path"], "rt", encoding="utf-8") as handle:
+            for numero, ligne in enumerate(handle, 1):
+                try:
+                    record = json.loads(ligne)
+                except ValueError as erreur:
+                    raise ValueError(f"Contexte funding illisible : {shard['shard']} ligne {numero}") from erreur
+                if not isinstance(record, dict):
+                    raise ValueError(f"Contexte funding non objet : {shard['shard']} ligne {numero}")
+                lus += 1
+                if numero % 4096 == 0 and time.monotonic() - dernier >= 30:
+                    print(f"[contexte funding] shard {position}/{len(shards)} · {lus:,} lignes lues", flush=True)
+                    dernier = time.monotonic()
+                yield record
+        if time.monotonic() - dernier >= 30:
+            print(f"[contexte funding] {position}/{len(shards)} shards lus · {lus:,} lignes", flush=True)
+            dernier = time.monotonic()
+    print(f"[contexte funding] terminé : {len(shards)}/{len(shards)} shards · {lus:,} lignes", flush=True)
+
+
 def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: bool = True) -> tuple[pd.DataFrame, dict[str, Any]]:
     wanted = {"fills_backfill": "vault_episodes", "fills_forward": "vault_fills", "candle": "candles_1h",
               "funding_history": ""}
     if ecarts_mesures:
         wanted.update({"book_l2": "", "bbo": "", "micro_bbo": ""})
     shards, exclus = E.select_shards(root, wanted)
+    # Le signal ne peut venir que du collecteur local avec réception observée.
+    # Les vastes historiques externes et les shards absents ne sont pas téléchargés pour ce signal.
+    contextes_shards, exclus_contextes = E.select_shards(
+        root, {"asset_ctx": "asset_ctx_tape"}, telecharger_absents=False)
+    shards.update(contextes_shards)
     entrees = entrees_suivi(root)
     materiel = {fam: sorted(s["sha256"] for s in shards[fam]) for fam in sorted(shards)}
-    identite_cache = _identite_table_cache(materiel, entrees, config, ecarts_mesures)
+    bornes_contextes = [{k: s.get(k) for k in ("shard", "ts_min_ms", "ts_max_ms")} for s in shards["asset_ctx"]]
+    identite_cache = _identite_table_cache(materiel, entrees, config, ecarts_mesures, exclus_contextes,
+                                          bornes_contextes)
     cle = hashlib.sha256(json.dumps(identite_cache, ensure_ascii=False, sort_keys=True,
                                     separators=(",", ":")).encode("utf-8")).hexdigest()[:24]
     meta = {"cle": cle, "shards": {f: len(v) for f, v in shards.items()}, "exclus_integrite": len(exclus),
@@ -475,21 +563,32 @@ def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: 
     etapes: dict[str, float] = {}
     try:
         dec, infos = decisions_des_sources(root, shards, entrees, config=config)
+        if not len(dec):
+            return pd.DataFrame(), {**meta, "raison": "aucune décision admissible dans les sources",
+                                    "rejets": infos.get("rejets", {})}
         t = time.time()
         print("[decouverte] prix 1 h, funding et ecarts mesures, puis enrichissement des decisions...", flush=True)
         panel = build_candle_panel(bougies_1h(shards["candle"]), interval_ms=D.HEURE_MS)
         coins = set(dec["coin"].unique()) if len(dec) else set()
         debut_h = int(dec["t0"].min()) // D.HEURE_MS - 48 if len(dec) else 0
-        funding: dict[tuple[str, int], float] = {}
-        for coin, ts, taux in E.load_funding(shards["funding_history"], cache_dir=root / E.CACHE_DIR):
-            if coin in coins and isinstance(ts, int) and ts // D.HEURE_MS >= debut_h:
-                funding.setdefault((coin, ts // D.HEURE_MS), float(taux))
+        fin_h = int(panel.ts[-1]) // D.HEURE_MS + max(config.horizons_h, default=0) if len(panel.ts) else debut_h
+        funding, rejets_funding = _reconcilier_funding(
+            E.load_funding(shards["funding_history"], cache_dir=root / E.CACHE_DIR), coins, debut_h, fin_h)
         demi = E.load_half_spreads(E.spread_shards(shards), cache_dir=root / E.CACHE_DIR) if ecarts_mesures else {}
         etapes["prix_funding_ecarts_s"] = round(time.time() - t, 1)
         _garde_ram()
         t = time.time()
-        table, rejets_e = D.enrichir(dec, panel, bar_ms=D.HEURE_MS, funding=funding, demi_ecarts=demi, config=config)
+        # Une sélection incomplète ne permet pas de prouver quel contexte était le plus récent.
+        decisions_ms = D.temps_disponibilite_ms(dec, config)
+        contextes_utiles = _contextes_pertinents(shards["asset_ctx"], decisions_ms, config.fraicheur_contexte_funding_ms)
+        contextes = _lire_contextes_funding(contextes_utiles)
+        lacunes = [(e.get("ts_min_ms"), e.get("ts_max_ms")) for e in exclus_contextes]
+        table, rejets_e = D.enrichir(dec, panel, bar_ms=D.HEURE_MS, funding=funding, demi_ecarts=demi,
+                                    config=config, contextes_funding=contextes, lacunes_contextes_funding=lacunes)
         del dec
+        if not len(table):
+            return pd.DataFrame(), {**meta, "raison": "aucune décision avec prix admissible",
+                                    "rejets": {**infos.get("rejets", {}), **rejets_e}}
         table = D.attribuer_populations(table, coupure_ms=None, config=config)
         etapes["enrichir_s"] = round(time.time() - t, 1)
     except MemoryError as erreur:
@@ -507,7 +606,8 @@ def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: 
     apres = ((t_disponible >= (coupure or 0) + config.embargo_ms) & (suivi > 0) & (t_disponible >= suivi)
              if coupure else np.zeros(len(table), dtype=bool))
     extra = {"rejets": {**infos["rejets"], **rejets_e}, "coupure_ms": coupure,
-             "couts": "MESURES (carnets du coffre)" if ecarts_mesures else "PAR DEFAUT (8 bps) : aucune refutation",
+             "couts": ("ECARTS PAR ACTIF NON HORODATES, défaut 8 bps si absent : exploratoire" if ecarts_mesures
+                       else "PAR DEFAUT (8 bps) : aucune refutation"),
              "donnees_jusqu_a_ms": int(t0.max()) if len(table) else None,
              "vaults": infos["vaults"], "operateurs": infos["operateurs"], "decisions_toutes": int(len(table)),
              "decisions_sans_aucun_net": int((~mesurable).sum()),
@@ -515,7 +615,12 @@ def construire_table(root: Path, *, config: D.DecouverteConfig, ecarts_mesures: 
              "post_entree_observees_en_direct": int((apres & direct).sum()),
              "post_entree_agregats_sans_cloture_observee": int((apres & fills_directs & ~direct).sum()),
              "seuil_volatilite_bps": seuil_vol, "coins_avec_ecart_mesure": len(demi),
-             "heures_de_funding": len(funding), "bougies_1h_heures": int(len(panel.ts)),
+             "heures_de_funding": len(funding), "rejets_funding": rejets_funding,
+             "contextes_funding_shards": len(shards["asset_ctx"]),
+             "contextes_funding_selection_complete": not bool(exclus_contextes),
+             "exclusions_contextes_funding": len(exclus_contextes),
+             "contextes_funding_utilisables": bool((table["funding"] != "inconnu").any()),
+             "bougies_1h_heures": int(len(panel.ts)),
              "shards_de_fills": infos["shards_de_fills"], "etapes": {**etapes, "decisions_s": infos["secondes_decisions"]}}
     table = table.loc[mesurable].reset_index(drop=True)
     extra["decisions_mesurables"] = int(len(table))
@@ -743,11 +848,12 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
     gel_ms = int(time.time() * 1000)
     etat = CC.perimer_challengers(etat, sources=SOURCES_VERSION, ts_ms=gel_ms)
     etat = CC.enregistrer_geles(etat, rapport["geles"], gel_ms=gel_ms, campagne=run_id,
-                                methode_version=methode.version, sources=SOURCES_VERSION)
+                                methode_version=methode.version, sources=SOURCES_VERSION, config=config)
     actifs = sum(1 for c in etat["challengers"].values() if c["etat"] in ("GELE", "SUIVI", "CHAMPION"))
     place = max(0, 20 - actifs)                       # au plus 20 suivis actifs : la correction BH reste lisible
     etat = CC.enregistrer_geles(etat, rapport.get("surveillance", [])[:place], gel_ms=gel_ms, campagne=run_id,
-                                methode_version=methode.version, palier="SURVEILLANCE", sources=SOURCES_VERSION)
+                                methode_version=methode.version, palier="SURVEILLANCE", sources=SOURCES_VERSION,
+                                config=config)
     par_id = {r["id"]: r for r in rapport["resultats"]}
     declarees = []
     for h in HYPOTHESES_DECLAREES:
@@ -756,7 +862,7 @@ def faire_campagne(root: Path, table: pd.DataFrame, meta: dict[str, Any], *, con
         declarees.append({**c, "predicats": [list(p) for p in c["predicats"]], "selection": mesure.get("selection", {}),
                           "dsr": mesure.get("dsr")})
     etat = CC.enregistrer_geles(etat, declarees, gel_ms=gel_ms, campagne=run_id, methode_version=methode.version,
-                                palier="HYPOTHESE_DECLAREE", sources=SOURCES_VERSION)
+                                palier="HYPOTHESE_DECLAREE", sources=SOURCES_VERSION, config=config)
     _ecrire_json(root / ETAT_DIR / "CHAMPION_CHALLENGER.json", etat)
     out = root / RAPPORTS / run_id
     _ecrire_json(out / "resultat.json", E._jsonable(resultat))

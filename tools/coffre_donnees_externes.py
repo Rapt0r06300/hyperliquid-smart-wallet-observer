@@ -383,6 +383,10 @@ def groupes_admis(recoupement: dict[str, dict]) -> dict[str, set[str]]:
 
 # --------------------------------------------------------------------------- ce que le coffre a déjà (Alina)
 
+class CoffreIllisible(RuntimeError):
+    """Un fragment d'Alina inscrit au coffre ne se relit pas (absent et pas revenu de GitHub, ou abîmé)."""
+
+
 def deja_au_coffre(root: Path, depuis_ms: int) -> dict[str, Any]:
     """Clés des données d'ALINA déjà au coffre (jamais celles d'une source externe) et premières observations."""
     index = _lire(root / INDEX) or {"shards": []}
@@ -403,8 +407,11 @@ def deja_au_coffre(root: Path, depuis_ms: int) -> dict[str, Any]:
                         yield json.loads(ligne)
                     except ValueError:
                         continue
-        except OSError:
-            return
+        except OSError as exc:
+            # 15/12/2026 - audit D de Grok Bot, P14. Avant : sauté sans un mot ; ses clés manquaient, et les données
+            # externes de ces heures étaient versées EN DOUBLE. Le coffre vit sur GitHub : `ouvrir_lecture` ramène un
+            # fragment parti ; s'il ne revient pas, rien n'est versé (échec fermé, le Certificateur continue).
+            raise CoffreIllisible(f"fragment du coffre illisible : {s.get('shard')} ({exc}) ; rien n'est versé") from exc
 
     for s in alina:
         fam = s.get("famille")
@@ -695,7 +702,13 @@ def main(argv: list[str] | None = None) -> int:
               flush=True)
 
     print(f"ETAPE 3/4 - Versement (depuis {a.depuis}) là où le coffre n'a rien d'Alina", flush=True)
-    coffre = deja_au_coffre(root, depuis_ms)
+    try:
+        coffre = deja_au_coffre(root, depuis_ms)
+    except CoffreIllisible as exc:
+        print(f"  REFUS : {exc}", flush=True)
+        print("  Les données d'Alina déjà au coffre ne sont pas toutes lisibles : verser maintenant ferait des doublons."
+              " Rien n'est versé ; le prochain passage réessaiera.", flush=True)
+        return 3
     etat = _lire(root / ETAT) or {}
     bilans = []
     for src in sources:

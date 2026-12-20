@@ -21,7 +21,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from hl_observer.backtesting.copy_vault_book_index import liste_des_carnets
+from hl_observer.backtesting.copy_vault_book_index import figer_carnets, liste_des_carnets
 from hl_observer.backtesting.copy_vault_executable import execute_metaorder
 from hl_observer.backtesting.copy_vault_protocol import NOTIONAL_USD
 
@@ -103,8 +103,12 @@ def etude_latence(
     if len(set(delais)) != len(delais):
         raise ValueError("delais_ms ne peut pas contenir de doublons")
 
+    # Une seule photographie partagée par tous les délais de cette étude.
+    coins = {str(meta.get("coin")) for meta in metaorders}
+    livres_figes = {coin: figer_carnets(liste_des_carnets(books_by_coin[coin]))
+                    for coin in coins if coin in books_by_coin}
     mesures = [
-        _rejouer_a_un_delai(metaorders, books_by_coin, horizon_ms=horizon_ms, copy_delay_ms=delai)
+        _rejouer_a_un_delai(metaorders, livres_figes, horizon_ms=horizon_ms, copy_delay_ms=delai)
         for delai in delais
     ]
     mesurables = [d for d in mesures if d["net_bps_par_decision"] is not None]

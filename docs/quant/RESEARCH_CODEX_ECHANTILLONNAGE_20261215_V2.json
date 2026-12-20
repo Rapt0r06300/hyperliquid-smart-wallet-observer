@@ -1,0 +1,155 @@
+{
+  "portee": "SYNTHETIQUE_PREDICTIF_NON_ECONOMIQUE",
+  "n_train": 767,
+  "n_futur": 96,
+  "limite": 384,
+  "mesures": {
+    "periodique": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.018466123927811565,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    },
+    "derive": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.26438951392881205,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    },
+    "sans_signal": {
+      "regulier_existant": {
+        "statut": "REFUSED",
+        "raison": "DIVERSITE_PROJETEE_INSUFFISANTE"
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 0.6383004628914734,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 16,
+          "repetitions": 368,
+          "axes_actifs": 2,
+          "niveaux_distincts_par_axe": {
+            "a": 2,
+            "b": 8
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    }
+  },
+  "code_sha256": "fe1bf084b0435f1ee1484ab55ef792f8af918afbb6cf4b6ed291f40e8219870b",
+  "substitut_sha256": "0cfa26166a799fc154a16972257928597a90d485dbd19b4b8e55d7c9d6b943ef",
+  "historique_exploratoire": {
+    "identite": {
+      "sha256": "b88f41a16b6234663a26089a4d51c40c7db932871d36f53f5fe0d473c3356e58",
+      "lignes_lues": 681,
+      "refusees": 73,
+      "normalisation": "PREFIXE_TRAIN_SEULEMENT"
+    },
+    "n_train": 512,
+    "n_futur": 96,
+    "mesures": {
+      "regulier_existant": {
+        "statut": "MESURE",
+        "mae_futur": 3.7378233480556964,
+        "support": {
+          "notes_valides": 512,
+          "reglages_projetes_uniques": 384,
+          "repetitions": 0,
+          "axes_actifs": 17,
+          "niveaux_distincts_par_axe": {
+            "core_notional_usd": 7,
+            "minimum_leader_fill_notional_usd": 24,
+            "signed_depth_imbalance_minimum": 13,
+            "stop_loss_bps": 32,
+            "take_profit_bps": 52,
+            "horizon_ms": 7,
+            "vault_daily_limit": 3,
+            "coin_daily_limit": 3,
+            "max_open_positions": 3,
+            "daily_loss_cap_usd": 4,
+            "vol_target_move_frac": 4,
+            "overshoot_seuil_bps": 4,
+            "max_coin_trade_share": 3,
+            "max_vault_trade_share": 3,
+            "max_top_positive_share": 3,
+            "reference_lag_ms": 4,
+            "leader_min_prior_closed_pnl_usd": 4
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 512,
+          "echantillonnage": "TEMPOREL_REGULIER"
+        }
+      },
+      "stratifie_candidat": {
+        "statut": "MESURE",
+        "mae_futur": 3.557908991717586,
+        "support": {
+          "notes_valides": 384,
+          "reglages_projetes_uniques": 384,
+          "repetitions": 0,
+          "axes_actifs": 17,
+          "niveaux_distincts_par_axe": {
+            "core_notional_usd": 7,
+            "minimum_leader_fill_notional_usd": 24,
+            "signed_depth_imbalance_minimum": 13,
+            "stop_loss_bps": 32,
+            "take_profit_bps": 52,
+            "horizon_ms": 7,
+            "vault_daily_limit": 3,
+            "coin_daily_limit": 3,
+            "max_open_positions": 3,
+            "daily_loss_cap_usd": 4,
+            "vol_target_move_frac": 4,
+            "overshoot_seuil_bps": 4,
+            "max_coin_trade_share": 3,
+            "max_vault_trade_share": 3,
+            "max_top_positive_share": 3,
+            "reference_lag_ms": 4,
+            "leader_min_prior_closed_pnl_usd": 4
+          },
+          "notes_utilisees": 384,
+          "notes_disponibles": 384,
+          "echantillonnage": "COMPLET"
+        }
+      }
+    }
+  }
+}

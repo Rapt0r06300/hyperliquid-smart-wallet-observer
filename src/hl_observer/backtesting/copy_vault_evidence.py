@@ -11,6 +11,7 @@ from contextlib import suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from hl_observer.collection.forward_poll_fills import is_local_forward_source
 from hl_observer.economics.numeric import decimal_value
 
 CORRECTION_CYCLE_BUNDLE_SCHEMA = "hypersmart.copy_vault_correction_cycle_bundle.v2"
@@ -475,7 +476,10 @@ def temporal_evidence(evaluation: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(evaluation.get("trades"), Mapping) else []
     )
     causal_forward = bool(forward_trades) and all(
-        row.get("causal_forward_eligible") is True for row in forward_trades
+        row.get("causal_forward_eligible") is True
+        and is_local_forward_source(row.get("signal_source"))
+        and row.get("signal_time_basis") == "LOCAL_RECEIPT"
+        for row in forward_trades
     )
     no_lookahead = evaluation.get("causal_observation_required_all_segments") is True
     purged = evaluation.get("temporal_purge_verified") is True

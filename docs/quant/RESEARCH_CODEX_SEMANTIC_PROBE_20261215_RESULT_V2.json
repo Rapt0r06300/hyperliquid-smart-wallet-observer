@@ -1,0 +1,239 @@
+{
+  "schema": "alina.copyvault.semantic_probe_comparison.v1",
+  "head": "d2ecbe25f00872287012fac79b33827c90bd432a",
+  "status": "EXPLORATOIRE_SCHEDULING_ONLY",
+  "economic_verdict": "MORE_DATA",
+  "economic_pnl_usd": null,
+  "certifying": false,
+  "inputs": {
+    "runtime/codex_research/SEMANTIC_CONTROL_20261215_V2.json": "759d4c6fe55db2970f41a3626e9ef95dff35088de825683d5967e5a363743e70",
+    "runtime/codex_research/SEMANTIC_PROBE_20261215_V2.json": "6f101c05567a1978e01bb6195ce1734bcc33b9075d05cdc879a540b321e03845"
+  },
+  "source_inputs": {
+    "active_scope": {
+      "path": "src/hl_observer/strategies/active_scope.py",
+      "sha256": "ec39cccf5ad413f4d1490a4485675945ee35086fac6a4c8053bf99bfcda89b40",
+      "size_bytes": 12634,
+      "status": "VERIFIED"
+    },
+    "catalog": {
+      "path": ".agents/skills/alina-quant-research/references/semantic-catalog-v32.json",
+      "sha256": "f130640fae5d6faedaab2bca6f0832fa858f0009f9a9e429541555e112a534d1",
+      "size_bytes": 2951,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_book_index.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_book_index.py",
+      "sha256": "85d175143170ab488b1d8f6c3127a669b1621f27fe64705f14f8a95987e99214",
+      "size_bytes": 16498,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_book_loader.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_book_loader.py",
+      "sha256": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+      "size_bytes": 39934,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_causal_selection.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_causal_selection.py",
+      "sha256": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+      "size_bytes": 34008,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_evidence.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_evidence.py",
+      "sha256": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+      "size_bytes": 24051,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_executable.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_executable.py",
+      "sha256": "dfbbe5146cc08541bfbadb548e6cd87ecf1f46e2e52eb24b103d8966bb2d122e",
+      "size_bytes": 59880,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_executable_execution.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_executable_execution.py",
+      "sha256": "f86b8331d89ae4e68acd97df3061e3850429ac1b5d9f58a9100ab76695e25e94",
+      "size_bytes": 39480,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_execution_math.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_execution_math.py",
+      "sha256": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+      "size_bytes": 6034,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_funding_fields.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_funding_fields.py",
+      "sha256": "2538701f6c32a257d707c0fb3129c7da5ec2ce1de9e527004fe84bc77d6c4e38",
+      "size_bytes": 2524,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_funding_realise.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_funding_realise.py",
+      "sha256": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+      "size_bytes": 35033,
+      "status": "VERIFIED"
+    },
+    "episode_probe_backtesting/copy_vault_protocol.py": {
+      "path": "src/hl_observer/backtesting/copy_vault_protocol.py",
+      "sha256": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+      "size_bytes": 12694,
+      "status": "VERIFIED"
+    },
+    "episode_probe_config/frais_venues.py": {
+      "path": "src/hl_observer/config/frais_venues.py",
+      "sha256": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+      "size_bytes": 13127,
+      "status": "VERIFIED"
+    },
+    "episode_probe_contrat_paper.py": {
+      "path": "src/hl_observer/contrat_paper.py",
+      "sha256": "7d7eede16ca4d5d6e91475b8d65e7b240035313271b9db69e44d7244f808e58e",
+      "size_bytes": 2811,
+      "status": "VERIFIED"
+    },
+    "episode_probe_economics/assumptions.py": {
+      "path": "src/hl_observer/economics/assumptions.py",
+      "sha256": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+      "size_bytes": 18625,
+      "status": "VERIFIED"
+    },
+    "episode_probe_economics/families.py": {
+      "path": "src/hl_observer/economics/families.py",
+      "sha256": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+      "size_bytes": 19079,
+      "status": "VERIFIED"
+    },
+    "episode_probe_economics/numeric.py": {
+      "path": "src/hl_observer/economics/numeric.py",
+      "sha256": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+      "size_bytes": 3845,
+      "status": "VERIFIED"
+    },
+    "episode_probe_economics/proof_binding.py": {
+      "path": "src/hl_observer/economics/proof_binding.py",
+      "sha256": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+      "size_bytes": 17024,
+      "status": "VERIFIED"
+    },
+    "episode_probe_funding/funding_times.py": {
+      "path": "src/hl_observer/funding/funding_times.py",
+      "sha256": "969f920cc96dbd097a64dc0200839f0d26ec633b358169e5f00fdd35b51aecd7",
+      "size_bytes": 296,
+      "status": "VERIFIED"
+    },
+    "episode_probe_instrument_identity.py": {
+      "path": "src/hl_observer/instrument_identity.py",
+      "sha256": "b59e77a61c7d33d3f901983c1da7f6e34be187eedda6ccee413f222eb06dd7aa",
+      "size_bytes": 364,
+      "status": "VERIFIED"
+    },
+    "historical_process_memory": {
+      "path": "docs/quant/HISTORICAL_EXPERIMENT_MEMORY.jsonl",
+      "sha256": "b4fe48dfe22a9cb49a4e6b98b674320c4f2e8adf3a47502a6e88b7892c4539d8",
+      "size_bytes": 4598,
+      "status": "VERIFIED"
+    },
+    "hypothesis_ledger": {
+      "path": "runtime/codex_research/HYPOTHESIS_LEDGER.jsonl",
+      "sha256": "05fc1ac491381ce989305d9d74b01184e96d968d5fef69ac88ec8e7b60b14c61",
+      "size_bytes": 330370,
+      "status": "VERIFIED"
+    },
+    "hypothesis_ledger_code": {
+      "path": "src/hl_observer/research/hypothesis_ledger.py",
+      "sha256": "149d1d8e1c140a9a56ce0374051043207fd2778c7ffd5aa09e8dff55f8dd78b5",
+      "size_bytes": 23940,
+      "status": "VERIFIED"
+    },
+    "measured_laws_code": {
+      "path": "src/hl_observer/research/lois_mesurees.py",
+      "sha256": "15ecc2de3bbae203c15556de19a02c4e2efd21deed691b6dccd0703e0554378c",
+      "size_bytes": 62470,
+      "status": "VERIFIED"
+    },
+    "process_memory_code": {
+      "path": "src/hl_observer/research/process_memory.py",
+      "sha256": "1a38f2fb5111f8cac94673f3caa477eeda61ac9061f3483b5f8727f03b99fc40",
+      "size_bytes": 35899,
+      "status": "VERIFIED"
+    },
+    "research_context_code": {
+      "path": "src/hl_observer/research/research_context.py",
+      "sha256": "12755c2a14c8743a01b50f1f2ff6c1f49aeb8f81e1669dfe30eb308f89d9c4b4",
+      "size_bytes": 24290,
+      "status": "VERIFIED"
+    },
+    "runtime_process_memory": {
+      "path": "runtime/codex_research/PROCESS_MEMORY.jsonl",
+      "sha256": null,
+      "size_bytes": null,
+      "status": "MISSING"
+    },
+    "sample_fill_source": {
+      "path": "src/hl_observer/collection/forward_poll_fills.py",
+      "sha256": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+      "size_bytes": 24531,
+      "status": "VERIFIED"
+    },
+    "sample_l2_validation": {
+      "path": "src/hl_observer/normalization/l2_book.py",
+      "sha256": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+      "size_bytes": 2768,
+      "status": "VERIFIED"
+    },
+    "sample_manifest_validation": {
+      "path": "src/hl_observer/backtesting/copy_vault_labo_deux_phases.py",
+      "sha256": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+      "size_bytes": 43386,
+      "status": "VERIFIED"
+    },
+    "semantic_availability": {
+      "path": "src/hl_observer/research/semantic_availability.py",
+      "sha256": "61177687593142cdd558c0729b9b8c407ec61e81cd404bd913a5b15d61ec899b",
+      "size_bytes": 15524,
+      "status": "VERIFIED"
+    },
+    "semantic_cli": {
+      "path": "tools/codex_semantic_discovery.py",
+      "sha256": "287b27beeb11119f2b2aeff9ac18721afd6ec2ebab318ab8f9933125fd9c0cf2",
+      "size_bytes": 10507,
+      "status": "VERIFIED"
+    },
+    "semantic_engine": {
+      "path": "src/hl_observer/research/semantic_discovery.py",
+      "sha256": "bf91c0312e3b788ae57a03224944cb6277609f36ed1a1c2e387ae38a75f7d05e",
+      "size_bytes": 21975,
+      "status": "VERIFIED"
+    }
+  },
+  "reference_sha256": "24ff142b624ff99eae9ec2c9716ef02e32770a80dd3cebf950c9833863fb24a0",
+  "observed_counts": {
+    "hl-bbo": 105043,
+    "user-fills": 6559
+  },
+  "replay_admission": {
+    "immediate": 4135,
+    "lag-250ms": 4086
+  },
+  "shortlist_comparison": {
+    "control": 12,
+    "probe": 12,
+    "shared": 6,
+    "changed": 6,
+    "probe_candidates_with_applicable_episode_evidence": 2,
+    "distinct_causal_archetypes": 7
+  },
+  "validation": {
+    "targeted_tests_passed": 33,
+    "ruff": "PASS",
+    "context_source_binding": "PASS"
+  },
+  "limitations": [
+    "Six tranches exploratoires locales. Les épisodes admis ne constituent pas un portefeuille réconcilié.",
+    "Les comptes user-fills portent sur des métaordres observés, hl-bbo sur des instantanés L2.",
+    "Aucune amélioration de PnL ni promotion démontrée."
+  ]
+}

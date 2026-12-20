@@ -13,7 +13,7 @@ from decimal import Decimal
 import pytest
 
 from hl_observer.backtesting import copy_vault_telechargements_vers_labo as TL
-from hl_observer.collection.forward_poll_fills import is_causal_live_source
+from hl_observer.collection.forward_poll_fills import is_causal_replay_source, is_local_forward_source
 
 NS = 1_000_000
 T0 = 1_795_608_000_000  # 25/11/2026 12:00 UTC
@@ -52,7 +52,8 @@ def test_un_fill_vu_par_le_collecteur_devient_une_ligne_du_coffre():
     assert ligne["start_position"] == 0.02 and ligne["dir"] == "Open Long"
     assert ligne["source"] == TL.SOURCE_FILL and ligne["is_snapshot"] is False and ligne["isSnapshot"] is False
     assert ligne["data_origin"] == "REAL_OBSERVED_EXTERNAL"
-    assert is_causal_live_source(ligne["source"])
+    assert is_causal_replay_source(ligne["source"])
+    assert not is_local_forward_source(ligne["source"])
 
 
 def test_une_vente_a_le_signe_negatif():

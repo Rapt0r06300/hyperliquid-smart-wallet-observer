@@ -151,3 +151,56 @@ def test_une_borne_en_dessous_reste_faisable_et_est_dite():
 def test_sans_marche_commun_pour_controler_les_bornes_ne_sont_pas_retenues():
     table, controle = S.table_de_precision({}, {"PENDLE": 0})
     assert table == {} and controle["bornes_retenues"] is False
+
+
+def test_une_reponse_future_ne_contamine_pas_la_precision_passee(tmp_path: Path):
+    ancienne, future = _ligne("BTC", 5), _ligne("BTC", 4)
+    ancienne["received_ts_ms"], future["received_ts_ms"] = 100, 201
+    _magasin(tmp_path, [("BTC", [ancienne, future], "OK", 1)])
+    table, rapport = S.lire(tmp_path, disponible_avant_ms=200)
+    assert table == {"BTC": 5}
+    assert rapport["releves_refuses"] == {"RECEPTION_POSTERIEURE_AU_CUTOFF": 1}
+    assert S.lire(tmp_path)[0] == {}
+    assert S.lire(tmp_path, disponible_avant_ms=201)[0] == {}
+
+
+def test_reception_et_provenance_non_prouvees_exclues_du_cutoff(tmp_path: Path):
+    sans_reception, mauvaise_source = _ligne("BTC", 5), _ligne("ETH", 4)
+    sans_reception.pop("received_ts_ms")
+    mauvaise_source["received_ts_ms"] = 100
+    mauvaise_source["provenance"] = dict(PROVENANCE, network="testnet")
+    _magasin(tmp_path, [("BTC", [sans_reception], "OK", 1), ("ETH", [mauvaise_source], "OK", 1)])
+    table, rapport = S.lire(tmp_path, disponible_avant_ms=100)
+    assert table == {}
+    assert rapport["releves_refuses"] == {"RECEPTION_NON_PROUVEE": 1, "PROVENANCE_CAUSALE_NON_CONFORME": 1}
+
+
+def test_cutoff_invalide_refuse(tmp_path: Path):
+    import pytest
+
+    for valeur in (True, 0, -1, 1.5):
+        with pytest.raises(ValueError, match="cutoff"):
+            S.lire(tmp_path, disponible_avant_ms=valeur)
+
+
+def test_historique_respecte_reception_et_contradictions(tmp_path: Path):
+    a, b, c = _ligne("BTC", 5), _ligne("BTC", 5), _ligne("BTC", 4)
+    a["received_ts_ms"], b["received_ts_ms"], c["received_ts_ms"] = 100, 150, 200
+    _magasin(tmp_path, [("BTC", [c, a, b, a], "OK", 1)])
+    historique, _ = S.lire_historique(tmp_path)
+    assert historique == {"BTC": ((100, 5), (150, 5), (200, 4))}
+    assert S.precision_a(historique, "BTC", 99) is None
+    assert S.precision_a(historique, "BTC", 100) == 5
+    assert S.precision_a(historique, "BTC", 199) == 5
+    assert S.precision_a(historique, "BTC", 200) is None
+    assert S.precision_a(historique, "ETH", 200) is None
+    assert S.precision_a(historique, "BTC", True) is None
+
+
+def test_resume_malforme_est_refuse_sans_interrompre_la_lecture(tmp_path: Path):
+    mauvais = _ligne("BTC", 5)
+    mauvais["parsed_summary"] = [5]
+    _magasin(tmp_path, [("BTC", [mauvais], "OK", 1), ("ETH", [_ligne("ETH", 4)], "OK", 1)])
+    table, rapport = S.lire_historique(tmp_path)
+    assert table == {"ETH": ((1_795_576_731_174, 4),)}
+    assert rapport["releves_refuses"] == {"RESUME_DIFFERENT_DE_LA_REPONSE": 1}

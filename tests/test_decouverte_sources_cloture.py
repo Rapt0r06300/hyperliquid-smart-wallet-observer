@@ -102,3 +102,9 @@ def test_l_entree_simulee_attend_la_cloture_observee_plus_la_reaction():
     assert int(table.iloc[0]["t_available"]) == cloture
     assert int(table.iloc[0]["entree"]) >= cloture + 60_000
     assert bool(D.masque_observation_directe(table)[0])
+
+def test_fusion_refuse_une_fenetre_incomplete():
+    import pytest
+
+    with pytest.raises(ValueError):
+        S.fusionner_fenetres([{V: (np.array([T, T + 1]), np.array([T + GAP]))}])

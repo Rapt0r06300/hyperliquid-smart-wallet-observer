@@ -30,6 +30,7 @@ from hl_observer.backtesting.copy_vault_v21_frozen import (
     parameter_hash,
     summarize_complete_utc_days,
 )
+from hl_observer.collection.forward_poll_fills import is_local_forward_source
 
 
 def _settle(
@@ -677,8 +678,26 @@ def _evaluate_segment(
     # #5 — fenêtre causale (lag) cherchable : absente des params (v21 incumbent)
     # -> constante gelée -> comportement strictement identique.
     _reference_lag_ms = int(params.get("reference_lag_ms", FROZEN_MAX_REFERENCE_LAG_MS))
+    # Une date postérieure au gel peut aussi provenir d'un téléchargement.
+    # Ne jamais la présenter comme une observation locale faite en direct.
+    forward_source_rejections = 0
+    segment_metaorders = metaorders
+    if segment == "forward":
+        segment_metaorders = []
+        for row in metaorders:
+            signal_ms = _core._strict_positive_int(row.get("signal_ts_ms"))
+            if signal_ms is not None and signal_ms >= start_ms and (
+                end_ms is None or signal_ms <= end_ms
+            ) and not (
+                row.get("causal_forward_eligible") is True
+                and is_local_forward_source(row.get("signal_source"))
+                and row.get("signal_time_basis") == "LOCAL_RECEIPT"
+            ):
+                forward_source_rejections += 1
+                continue
+            segment_metaorders.append(row)
     candidates, candidate_audit = _core._segment_candidates(
-        metaorders,
+        segment_metaorders,
         books_by_coin,
         start_ms=start_ms,
         end_ms=end_ms,
@@ -758,6 +777,8 @@ def _evaluate_segment(
         "ESTIMATE_ONLY" if funding_estimate_only else "SETTLED_OR_NO_CROSSING"
     )
     reasons = list(assessment["reasons"])
+    if forward_source_rejections:
+        reasons.append("FORWARD_NON_LOCAL_SOURCE_PRESENT")
     def _has_financeability_receipt(trade: Mapping[str, Any]) -> bool:
         exact_equity = cv.decimal_value(
             trade.get("paper_portfolio_final_equity_usd_exact_decimal")
@@ -883,6 +904,7 @@ def _evaluate_segment(
         "end_ms": int(end_ms) if end_ms is not None else None,
         "candidate_count": len(candidates),
         "candidate_audit": candidate_audit,
+        "forward_source_rejections": forward_source_rejections,
         "replay_audit": replay_audit,
         "portfolio_financeability_ok": portfolio_financeability_ok,
         "paper_final_equity_reconciled": final_equity_reconciled,

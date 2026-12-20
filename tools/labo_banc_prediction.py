@@ -29,6 +29,7 @@ from hl_observer.backtesting import copy_vault_labo_substitut as S  # noqa: E402
 
 SORTIE = Path("runtime") / "reports" / "labo_ia" / "BANC_PREDICTION.json"
 MESURES_MIN_PAR_BLOC = 12
+FENETRE_RECENTE = 96  # Essais antérieurs, fixés avant la comparaison.
 
 
 def _nombre_fini(valeur: Any) -> bool:
@@ -85,7 +86,12 @@ def _taux_meilleur_quart(prevu: Sequence[float], vrai: Sequence[float]) -> tuple
         return None, "PREDICTIONS_NON_DISCRIMINANTES"
     nombre = max(1, math.ceil(len(vrai) * 0.25))
     seuil_cible = sorted(cibles, reverse=True)[nombre - 1]
-    meilleur = [v >= seuil_cible for v in cibles]
+    # Une égalité à la frontière de la cible partage aussi les places. Compter
+    # tous les ex æquo comme gagnants gonflerait le score et sa référence aléatoire.
+    au_dessus = sum(v > seuil_cible for v in cibles)
+    a_la_frontiere = sum(v == seuil_cible for v in cibles)
+    part_cible = (nombre - au_dessus) / a_la_frontiere
+    meilleur = [1.0 if v > seuil_cible else part_cible if v == seuil_cible else 0.0 for v in cibles]
 
     poids = [0.0] * len(predictions)
     reste = float(nombre)
@@ -101,7 +107,7 @@ def _taux_meilleur_quart(prevu: Sequence[float], vrai: Sequence[float]) -> tuple
             poids[i] = part
         reste -= part * len(groupe)
         debut = fin
-    score = sum(p * int(b) for p, b in zip(poids, meilleur, strict=True)) / nombre
+    score = sum(p * b for p, b in zip(poids, meilleur, strict=True)) / nombre
     return (score, None) if math.isfinite(score) else (None, "SCORE_NON_FINI")
 
 
@@ -114,7 +120,12 @@ def _methodes(domaines: Mapping[str, Sequence[Any]], strates: Sequence[str]):
         profil = A.profil_des_reglages([(passe, 1.0)], domaines, strates=strates)
         return [A.noter({n: e["parameters"][n] for n in domaines}, profil, domaines) for e in bloc]
 
-    return {"hasard": hasard, "penchants": penchants}
+    def penchants_recents(passe, bloc, _graine):
+        # Même modèle additif, ajusté sur une fenêtre passée fixe pour tester une dérive.
+        profil = A.profil_des_reglages([(passe[-FENETRE_RECENTE:], 1.0)], domaines, strates=strates)
+        return [A.noter({n: e["parameters"][n] for n in domaines}, profil, domaines) for e in bloc]
+
+    return {"hasard": hasard, "penchants": penchants, "penchants_recents": penchants_recents}
 
 
 def _preparer_bloc_causal(passe: Sequence[Mapping[str, Any]], bloc: Sequence[Mapping[str, Any]],
@@ -132,6 +143,31 @@ def _resumer(valeurs: Sequence[float | None]) -> tuple[float | None, float | Non
         return None, None
     erreur = statistics.stdev(finis) / math.sqrt(len(finis)) if len(finis) > 1 else None
     return round(statistics.mean(finis), 4), round(erreur, 4) if erreur is not None else None
+
+
+def _comparer_rangs(rangs: Mapping[str, Mapping[int, float]], reference: str = "penchants") -> dict[str, Any]:
+    """Compare les méthodes sur les mêmes blocs, sans transformer une absence en score."""
+    disponibles = {nom: blocs for nom, blocs in rangs.items() if blocs}
+    communs = sorted(set.intersection(*(set(b) for b in disponibles.values()))) if disponibles else []
+    moyennes = {nom: statistics.mean(blocs[i] for i in communs) if communs else None
+                for nom, blocs in disponibles.items()}
+    meilleurs = []
+    if communs:
+        maximum = max(moyennes.values())
+        meilleurs = [nom for nom, valeur in moyennes.items()
+                     if math.isclose(valeur, maximum, rel_tol=0.0, abs_tol=1e-12)]
+    base = rangs.get(reference, {})
+    paires = {}
+    for nom, blocs in rangs.items():
+        partages = sorted(set(base) & set(blocs))
+        ecarts = [blocs[i] - base[i] for i in partages]
+        paires[nom] = {"blocs_communs": len(partages),
+                       "ecart_moyen": statistics.mean(ecarts) if ecarts else None}
+    return {"portee": "DESCRIPTIF_NON_PROBANT", "blocs_communs": len(communs),
+            "moyennes_sur_blocs_communs": moyennes, "reference": reference,
+            "comparaisons_appariees": paires,
+            "methodes_sans_rang": [nom for nom, blocs in rangs.items() if not blocs],
+            "meilleure": meilleurs[0] if len(meilleurs) == 1 and len(disponibles) >= 2 else None}
 
 
 def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence[Any]], *, strates: Sequence[str] = (),
@@ -197,6 +233,7 @@ def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence
         nom: {"rang": [], "quart": [], "blocs_predits": 0, "refus": Counter(), "par_bloc": []}
         for nom in noms_methodes
     }
+    rangs_par_bloc: dict[str, dict[int, float]] = {nom: {} for nom in noms_methodes}
     couvertures_blocs: list[dict[str, Any]] = []
     blocs_non_discriminants = 0
     blocs_mesurables = 0
@@ -269,7 +306,7 @@ def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence
                 motifs[nom] = f"PREDICTION_INDISPONIBLE:{type(exc).__name__}"
 
         modele = S.Substitut(domaines)
-        if modele.ajuster(passe):
+        if modele.ajuster(S.essais_a_mise_egale(passe, strates)):
             try:
                 prevues, _incertitudes = modele.prevoir([ligne["parameters"] for ligne in bloc_a_prevoir])
                 if len(prevues) != len(vrai) or not np.isfinite(prevues).all():
@@ -295,6 +332,7 @@ def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence
             quart, motif_quart = _taux_meilleur_quart(prevu, vrai)
             if rang is not None:
                 resultats[nom]["rang"].append(rang)
+                rangs_par_bloc[nom][index] = rang
             else:
                 resultats[nom]["refus"]["RANG_NON_MESURABLE"] += 1
             if quart is not None:
@@ -311,7 +349,8 @@ def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence
         rang_moyen, erreur_type = _resumer(donnees["rang"])
         quart_moyen, _ = _resumer(donnees["quart"])
         methodes_rapport[nom] = {
-            "role": "REPLI_ADDITIF" if nom == "penchants" else "MODELE_GAUSSIEN" if nom == "substitut" else "TEMOIN_ALEATOIRE",
+            "role": {"penchants": "REPLI_ADDITIF", "penchants_recents": "ADDITIF_FENETRE_RECENTE",
+                     "substitut": "MODELE_GAUSSIEN", "hasard": "TEMOIN_ALEATOIRE"}[nom],
             "rang_moyen": rang_moyen,
             "erreur_type": erreur_type,
             "meilleur_quart_juste": quart_moyen,
@@ -322,16 +361,17 @@ def evaluer(essais: Sequence[Mapping[str, Any]], domaines: Mapping[str, Sequence
             "par_bloc": donnees["par_bloc"],
         }
 
-    candidats = [nom for nom, mesure in methodes_rapport.items() if mesure["rang_moyen"] is not None]
-    meilleure = max(candidats, key=lambda nom: methodes_rapport[nom]["rang_moyen"]) if candidats else None
+    comparaison = _comparer_rangs(rangs_par_bloc)
     rapport: dict[str, Any] = {
         "blocs": len(couvertures_blocs),
         "bloc": bloc,
         "essais": len(essais),
         "cible": "note_a_mise_egale" if strates else "note",
         "normalisation_cible": "FACTEURS_AJUSTES_SUR_LE_PREFIXE_SEULEMENT",
+        "fenetre_additive_recente": FENETRE_RECENTE,
         "methodes": methodes_rapport,
-        "meilleure": meilleure,
+        "meilleure": comparaison["meilleure"],
+        "comparaison_rang_appariee": comparaison,
         "couverture": {
             "planifies": len(essais),
             "ordonnes": len(ordonnees),

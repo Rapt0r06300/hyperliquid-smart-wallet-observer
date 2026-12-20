@@ -31,8 +31,10 @@ def _sha(label: str) -> str:
 
 def _fake_paper_summary(
     *, paper_only: bool = True, real_execution: bool = False, attribution: dict | None = None,
+    timestamps: list[int] | None = None, event_ids: list[str] | None = None,
 ) -> FusionPaperEngineSummary:
-    decision = PaperDecisionResult(
+    timestamps = timestamps if timestamps is not None else [100]
+    decisions = tuple(PaperDecisionResult(
         accepted=True,
         risk_decision=None,
         trade=None,
@@ -43,12 +45,13 @@ def _fake_paper_summary(
         unrealized_pnl_usdt=0.0,
         drawdown_usdt=0.0,
         reason_codes=("OK",),
-        evidence_hash=_sha("paper-decision-evidence-1"),
+        evidence_hash=event_ids[index] if event_ids is not None else _sha(f"paper-decision-{index}-{ts}"),
         decision_context={"copy_vault_frozen_candidate": attribution} if attribution else {},
-    )
+        decision_timestamp_ms=ts,
+    ) for index, ts in enumerate(timestamps))
     return FusionPaperEngineSummary(
-        decisions=(decision,),
-        accepted_count=1,
+        decisions=decisions,
+        accepted_count=len(decisions),
         equity_usdt=100.0,
         drawdown_usdt=0.0,
         paper_only=paper_only,
@@ -145,7 +148,7 @@ def test_authoritative_observation_alone_does_not_promote_champion(
         source_asset_inventory_sha256=inventory_sha,
         source_catalog_sha256=catalog_sha,
         frozen_at_ms=frozen_at_ms,
-        paper_summary=_fake_paper_summary(attribution={
+        paper_summary=_fake_paper_summary(timestamps=[obs_ts], attribution={
             "candidate_id": "cand-live-1", "parameters_sha256": params_sha,
             "engine_source_sha256": engine_sha, "campaign_config_sha256": config_sha,
             "selection_digest": selection_digest, "source_asset_inventory_sha256": inventory_sha,
@@ -271,7 +274,7 @@ def test_fusion_adapter_emits_authoritative_direct_live_paper_receipt(
     # The stub proves that the decision carries the requested policy; production must not infer it.
     monkeypatch.setattr(
         "hl_observer.paper_trading.fusion_paper_engine_adapter.run_copy_votes_through_paper_engine",
-        lambda *args, **kwargs: _fake_paper_summary(attribution={
+        lambda *args, **kwargs: _fake_paper_summary(timestamps=[obs_ts], attribution={
             "candidate_id": "cand-adapter-1", "parameters_sha256":  _sha("p1"),
             "engine_source_sha256": _sha("e1"), "campaign_config_sha256": _sha("c1"),
             "selection_digest": _sha("s1"), "source_asset_inventory_sha256": _sha("i1"),
@@ -382,7 +385,7 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
             source_asset_inventory_sha256=inventory_sha,
             source_catalog_sha256=catalog_sha,
             frozen_at_ms=now_ms - 10_000,
-            paper_summary=_fake_paper_summary(),
+        paper_summary=_fake_paper_summary(timestamps=[now_ms - 10_000]),
             observation_timestamps_ms=[now_ms - 10_000],
             now_ms=now_ms,
         )
@@ -399,7 +402,7 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
             source_asset_inventory_sha256=inventory_sha,
             source_catalog_sha256=catalog_sha,
             frozen_at_ms=now_ms - 10_000,
-            paper_summary=_fake_paper_summary(),
+        paper_summary=_fake_paper_summary(timestamps=[now_ms + 5_000]),
             observation_timestamps_ms=[now_ms + 5_000],
             now_ms=now_ms,
         )
@@ -432,7 +435,7 @@ def test_tampered_ledger_expired_and_pre_freeze_rejected(tmp_path: Path) -> None
         source_asset_inventory_sha256=inventory_sha,
         source_catalog_sha256=catalog_sha,
         frozen_at_ms=now_ms - 20_000,
-        paper_summary=_fake_paper_summary(attribution={
+        paper_summary=_fake_paper_summary(timestamps=[now_ms - 5_000], attribution={
             "candidate_id": "cand-exp", "parameters_sha256": params_sha,
             "engine_source_sha256": engine_sha, "campaign_config_sha256": config_sha,
             "selection_digest": selection_digest, "source_asset_inventory_sha256": inventory_sha,
@@ -603,7 +606,9 @@ def _emit_small_receipt(
         candidate_id=candidate_id,
         **digests,
         frozen_at_ms=frozen_at_ms,
-        paper_summary=_fake_paper_summary(attribution=attribution),
+        paper_summary=_fake_paper_summary(
+            attribution=attribution, timestamps=observed_at_ms, event_ids=observation_event_ids,
+        ),
         observation_timestamps_ms=observed_at_ms,
         observation_event_ids=observation_event_ids,
         ttl_ms=ttl_ms,
@@ -658,14 +663,15 @@ def test_roadmap_d512_reemission_cannot_extend_observation_freshness(
     assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=121) is False
 
 
-def test_roadmap_d512_legacy_v2_observation_cannot_be_reissued_as_fresh_v3(
-    tmp_path: Path,
+@pytest.mark.parametrize("legacy_version", ["v2", "v3"])
+def test_legacy_observation_cannot_be_reissued_or_returned_as_verified(
+    tmp_path: Path, legacy_version: str,
 ) -> None:
     original = _emit_small_receipt(
         tmp_path, now_ms=105, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
     )
     legacy = dict(original)
-    legacy["schema_version"] = "hypersmart.copy_vault_live_forward_receipt.v2"
+    legacy["schema_version"] = f"hypersmart.copy_vault_live_forward_receipt.{legacy_version}"
     legacy["expires_at_ms"] = 120
     legacy.pop("observation_timestamps_sha256")
     legacy.pop("observation_events_sha256")
@@ -690,19 +696,29 @@ def test_roadmap_d512_legacy_v2_observation_cannot_be_reissued_as_fresh_v3(
         encoding="utf-8",
     )
 
-    repeated = _emit_small_receipt(
-        tmp_path, now_ms=120, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+    payload = _proven_candidate_payload(
+        candidate_id="cand-roadmap", params={"min_consensus_wallets": 2},
+        params_sha=local_lab.parameter_hash({"min_consensus_wallets": 2}),
+        engine_sha=_sha("roadmap-engine"), config_sha=_sha("roadmap-config"),
+        selection_digest=_sha("roadmap-selection"), inventory_sha=_sha("roadmap-inventory"),
+        catalog_sha=_sha("roadmap-catalog"), receipt=legacy,
     )
-    assert repeated == legacy
+    assert not verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=110)
+
+    with pytest.raises(ValueError, match="LIVE_FORWARD_LEGACY_OBSERVATION_ALREADY_RECORDED"):
+        _emit_small_receipt(
+            tmp_path, now_ms=120, observed_at_ms=[100], frozen_at_ms=90, ttl_ms=15
+        )
     assert len(ledger_path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_roadmap_d513_observation_set_is_bound_and_duplicate_times_fail_closed(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ValueError, match="LIVE_FORWARD_OBSERVATIONS_DUPLICATED"):
+    with pytest.raises(ValueError, match="LIVE_FORWARD_OBSERVATION_EVENT_IDS_DUPLICATED"):
         _emit_small_receipt(
-            tmp_path, now_ms=105, observed_at_ms=[100, 100], frozen_at_ms=90
+            tmp_path, now_ms=105, observed_at_ms=[100, 100],
+            observation_event_ids=["same-event", "same-event"], frozen_at_ms=90,
         )
     first = _emit_small_receipt(
         tmp_path, now_ms=106, observed_at_ms=[100, 102, 104], frozen_at_ms=90
@@ -734,6 +750,72 @@ def test_roadmap_d513_observation_set_is_bound_and_duplicate_times_fail_closed(
             observation_event_ids=["same-event", "same-event"],
             frozen_at_ms=90,
         )
+
+
+def test_forward_rejects_invented_history_and_relabelled_events(tmp_path: Path) -> None:
+    digests = {name: _sha(name) for name in live_receipt._REQUIRED_DIGEST_FIELDS}
+    attribution = {"candidate_id": "cand", **digests}
+    common = dict(
+        candidate_id="cand", **digests, frozen_at_ms=90,
+        paper_summary=_fake_paper_summary(attribution=attribution, timestamps=[100]), now_ms=110,
+    )
+    for timestamps in ([100, 102, 104], [104]):
+        with pytest.raises(ValueError, match="OBSERVATIONS_NOT_BOUND_TO_PAPER_DECISIONS"):
+            emit_direct_live_paper_receipt(tmp_path, **common, observation_timestamps_ms=timestamps)
+    with pytest.raises(ValueError, match="IDS_NOT_BOUND_TO_PAPER_DECISIONS"):
+        emit_direct_live_paper_receipt(
+            tmp_path, **common, observation_timestamps_ms=[100], observation_event_ids=["invented"],
+        )
+    assert not tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH).exists()
+
+
+def test_forward_rejects_unstamped_decision_and_runtime_returns_none(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    digests = {name: _sha(name) for name in live_receipt._REQUIRED_DIGEST_FIELDS}
+    binding = {"candidate_id": "cand", **digests, "frozen_at_ms": 90}
+    summary = _fake_paper_summary(attribution=binding, timestamps=[100])
+    summary = replace(summary, decisions=(replace(summary.decisions[0], decision_timestamp_ms=None),))
+    with pytest.raises(ValueError, match="PAPER_DECISION_EVENT_INVALID"):
+        emit_direct_live_paper_receipt(
+            tmp_path, **binding, paper_summary=summary, observation_timestamps_ms=[100], now_ms=110,
+        )
+    assert live_receipt.maybe_emit_direct_live_paper_receipt_for_runtime(
+        tmp_path, paper_summary=summary, observed_at_ms=100, binding=binding, now_ms=110,
+    ) is None
+    assert not tmp_path.joinpath(*LIVE_FORWARD_LEDGER_RELPATH).exists()
+
+
+def test_paper_decision_evidence_changes_with_decision_time() -> None:
+    from types import SimpleNamespace
+
+    from hl_observer.paper_trading.paper_engine import PaperEngine
+
+    engine = PaperEngine()
+    risk = SimpleNamespace(decision="REJECT")
+    first = engine._result(False, risk, None, None, {}, ["REFUSED"], timestamp_ms=100)
+    second = engine._result(False, risk, None, None, {}, ["REFUSED"], timestamp_ms=101)
+    assert first.decision_timestamp_ms == 100
+    assert second.decision_timestamp_ms == 101
+    assert first.evidence_hash != second.evidence_hash
+
+
+def test_forward_rejects_inconsistent_event_manifest(tmp_path: Path) -> None:
+    receipt = _emit_small_receipt(tmp_path, now_ms=105, observed_at_ms=[100])
+    payload = _proven_candidate_payload(
+        candidate_id="cand-roadmap", params={"min_consensus_wallets": 2},
+        params_sha=local_lab.parameter_hash({"min_consensus_wallets": 2}),
+        engine_sha=_sha("roadmap-engine"), config_sha=_sha("roadmap-config"),
+        selection_digest=_sha("roadmap-selection"), inventory_sha=_sha("roadmap-inventory"),
+        catalog_sha=_sha("roadmap-catalog"), receipt=receipt,
+    )
+    assert verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=105)
+    forged = dict(receipt, observation_events=[{"event_id": "other", "observed_at_ms": 100}])
+    forged.pop("receipt_sha256")
+    forged["receipt_sha256"] = live_receipt._canonical_sha256(forged)
+    payload["forward_observation_receipt"] = forged
+    payload["forward"]["receipt_sha256"] = forged["receipt_sha256"]
+    assert not verify_direct_live_paper_receipt(payload, root=tmp_path, now_ms=105)
 
 
 def test_roadmap_d514_d515_decision_totals_and_boolean_types_are_strict() -> None:
@@ -779,7 +861,7 @@ def test_runtime_receipt_counts_decision_events_separately_from_instants(
         "source_catalog_sha256": _sha("runtime-catalog"),
     }
     binding = {"candidate_id": "cand-runtime-events", **digests}
-    summary = _fake_paper_summary(attribution=binding)
+    summary = _fake_paper_summary(attribution=binding, timestamps=[now_ms - 2_000])
     receipt = maybe_emit_direct_live_paper_receipt_for_runtime(
         tmp_path,
         paper_summary=summary,

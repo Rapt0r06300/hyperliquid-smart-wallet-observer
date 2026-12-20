@@ -46,3 +46,30 @@ def test_un_outil_leger_garde_sa_priorite_disque(tmp_path):
     machine.lancer_un_outil([sys.executable, "-c", SONDE], lourd=False, sortie=sortie, racine=tmp_path, periode_s=0.2)
 
     assert sortie.read_text(encoding="utf-8").split() == [str(psutil.IOPRIO_NORMAL)] * 2
+
+
+class _FauxProcessus:
+    def __init__(self, nom: str, priorite: int) -> None:
+        self.nom, self.priorite = nom, priorite
+
+    def name(self) -> str:
+        return self.nom
+
+    def ionice(self, valeur: int | None = None) -> int:
+        if valeur is not None:
+            self.priorite = valeur
+        return self.priorite
+
+
+@pytest.mark.skipif(os.name != "nt", reason="priorité disque Windows")
+def test_la_compression_d_une_tranche_garde_sa_priorite_disque_normale():
+    """19/12/2026 : Windows compresse une tranche (``compact``) avec la priorité disque de ``compact`` ; en très basse,
+    elle restait bloquée plus de deux minutes derrière les collecteurs, en normale elle prend 7 s (0 tick jeté) : ses
+    écritures font un sixième du ruban. Le reste de l'arbre du labo cède toujours le disque."""
+    calcul = _FauxProcessus("python.exe", psutil.IOPRIO_NORMAL)
+    compression = _FauxProcessus("compact.exe", psutil.IOPRIO_NORMAL)
+
+    machine._ceder_le_disque([calcul, compression])
+
+    assert calcul.priorite == psutil.IOPRIO_VERYLOW
+    assert compression.priorite == psutil.IOPRIO_NORMAL

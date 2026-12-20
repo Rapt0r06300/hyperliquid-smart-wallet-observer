@@ -159,7 +159,9 @@ def test_le_calcul_par_vault_rend_exactement_le_calcul_en_bloc(tmp_path):
     assert res["leader_grouping"]["baseline_unique_signatures"] >= 440
     assert len(res["leader_grouping"]["unit_map_sha256"]) == 64
     # le monde exerce bien chaque cas : jumeaux fusionnés, rafales, direct et reconstruit, rejets, hors fenêtre
-    assert unites["0xc2"] == "0xc1" and unites["0xc3"] == "0xc3"
+    # 16/12/2026 : 0xc3 n'existe qu'APRÈS le gel, la carte gelée ne le connaît donc pas (signatures futures sans effet) ;
+    # il reste sa propre unité dans les événements, sans être fusionné avec 0xc1 malgré des signatures identiques.
+    assert unites["0xc2"] == "0xc1" and "0xc3" not in unites and (attendu["unit"] == "0xc3").any()
     assert len(attendu) > 300 and (attendu["n_fills"] > 1).any()
     assert attendu["post"].any() and not attendu["post"].all()
     assert {"snapshot_non_causal", "prix_ou_taille_invalide", "direction_non_directionnelle",

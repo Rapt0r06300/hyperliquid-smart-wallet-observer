@@ -1,0 +1,61 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-reconstitution-palier",
+  "sources": {
+    "replay": {
+      "copy_vault_executable.py": "dfbbe5146cc08541bfbadb548e6cd87ecf1f46e2e52eb24b103d8966bb2d122e",
+      "copy_vault_executable_execution.py": "f86b8331d89ae4e68acd97df3061e3850429ac1b5d9f58a9100ab76695e25e94",
+      "copy_vault_book_index.py": "85d175143170ab488b1d8f6c3127a669b1621f27fe64705f14f8a95987e99214",
+      "copy_vault_funding_realise.py": "aa62b94d343044ae465365e73ec84245ec2b047b2000111ed32969392a6e53b1",
+      "copy_vault_protocol.py": "8b9a798bd33e9772855c71f880e6086d0f44c4127c6ec156b75934f016a36054",
+      "copy_vault_labo_deux_phases.py": "820bd3151e84bbb9629f503d1e473ec8b590da4344d0666f630bc9e3009db889",
+      "copy_vault_replay_coverage.py": "b96a0e9da557e94947e765ad26753b5c82e720a72127be7c59ce7629e033b68a",
+      "copy_vault_evidence.py": "4561a27e36431d31fb27123c49006c976bb4d1d46cd8e8e7bc972cce7e9e1e57",
+      "copy_vault_execution_math.py": "b5ddf2eace7cf74a995ff61bba59eca4fa6ad0e58a84dc32e22352fc51ba3803",
+      "copy_vault_book_loader.py": "4001a8e362b307ef110219fad1b5127f29420de882402099ee13452fada0b3f8",
+      "copy_vault_causal_selection.py": "f4b691625bbe15e67b925d4792e625572d8405a2b9d89c7040df9820b797424f",
+      "collection/forward_poll_fills.py": "b58a8bdedad25349f0c63cd9daa0e545c4b9d65bf0d74ac8857b9610d0803870",
+      "economics/assumptions.py": "cdd46397b5c3e0af4e420fc9f90e2e53d69468b9f4a35af83b1cb35c05077233",
+      "economics/families.py": "c8dcec7766a7a95af4bb50ea92f3a1f0ef4184c0542224e51c7c4f0769cbd51c",
+      "economics/numeric.py": "0968748f77c7fba10f7d5427d9d0d22e21514aa7b0f7676fe7c4488d28baa729",
+      "economics/proof_binding.py": "8df99146283a2ce8dd3feab243eb9f8cac4ae74a17b485c9f2f1c7a937ff5353",
+      "config/frais_venues.py": "9e15597e97201ca7b8ae42f6aca2a1487f22a1e0e71d1c169284fce70d4a9257",
+      "normalization/l2_book.py": "73a53829f984ea237a5f5ef3d6bc895c56ed9e431366a445fce5a017f116f451",
+      "simulation/economic_objective.py": "774fe9815b4bb9ee3d72530a93d402fa4fab00f3da82be2454990fa5aaac9102"
+    },
+    "outils": {
+      "tools/codex_etude_reconstitution_palier.py": "6af6a9d6f1ad91d97c4dba2d3d43ea07dd7e306f53a567d32a225ae4f0ad5daf",
+      "tools/codex_etude_reconstitution_l2.py": "c9e54473a7f406511fcae730fc8411d79d68a6a44c41eabfa87a06b2694fdcdb",
+      "tools/codex_portefeuille_delai.py": "98660f39b2f0d17adedf338f6fb72f99b7611978afd5520b4e9f78c8296fc85a",
+      "src/hl_observer/research/semantic_availability.py": "61177687593142cdd558c0729b9b8c407ec61e81cd404bd913a5b15d61ec899b"
+    }
+  },
+  "parametres": {
+    "recul_ms": 10000,
+    "retard_max_ms": 5000,
+    "seuil": 0.1,
+    "delai_ms": 250,
+    "horizon_ms": 120000
+  },
+  "tranches": [
+    {
+      "tranche": "t016_1795532400000_1795539599999",
+      "sha256_metaordres": "dc08508e63b61e0d7b590591d8cca005adb8d26a0be0c560a6aa57705e4523a3",
+      "sha256_carnets": "b4817b942715c66677a927bfe5f89790015424f89498f31b3cd5fcac9d4d4beb"
+    },
+    {
+      "tranche": "t064_1796475600000_1796497199999",
+      "sha256_metaordres": "e6a31351cb54dab2d2eab4d86e190c7752aa67e56fd3b239a3fb5b324270ce06",
+      "sha256_carnets": "56a3fa4c482791eaf5b3eb38b6c3cccd72c02bd180c986b1157d40652b9a9c02"
+    }
+  ],
+  "hypothese": "La reconstitution au meilleur prix opposé inchangé pourrait distinguer les signaux copiables.",
+  "regle": "Variation (taille récente - ancienne) / (taille récente + ancienne) >= 0.1 à prix opposé identique, sur la même connexion et époque.",
+  "comparaison": "Témoin de tous les signaux au même prix contre filtre de reconstitution, portefeuille PAPER canonique, 100 USD.",
+  "invalidation": "Aucune promotion sans coûts complets et OOS indépendant. Les tailles affichées ne révèlent pas les ordres individuels.",
+  "sources_scientifiques": [
+    "https://arxiv.org/abs/1708.02715",
+    "https://doi.org/10.1088/1742-5468/aa7a3e",
+    "https://onlinelibrary.wiley.com/doi/full/10.1111/jfir.12229"
+  ]
+}

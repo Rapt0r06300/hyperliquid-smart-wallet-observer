@@ -163,3 +163,44 @@ def test_un_bail_INDETERMINE_est_signale_et_pas_pris_pour_valide():
         rubans=[{"ruban": "a", "age_s": 10, "etat": "FRAIS"}],
         identifies_par_commande=0)
     assert any("BAIL_INDETERMINE" in a for a in verdict["alertes"])
+
+
+# ------------------------------------------- le bail PROLONGE (16/12/2026 17:58)
+# Le superviseur prolonge le bail toutes les deux minutes dans SON fichier
+# (`economic_collection_lease.json`, `renew_bounded_collection_lease`), meme `lease_id`.
+# `economic_collection_pids.json` n'en garde que la copie du DEMARRAGE. Lire la copie faisait
+# crier « BAIL_EXPIRE depuis 1129 s » a `--status` alors que les 19 workers collectaient
+# et que le vrai bail avait encore 111 s devant lui.
+def test_le_bail_PROLONGE_par_le_superviseur_se_lit_dans_son_propre_fichier():
+    etat = {"lease": {"lease_id": "lease-a", "issued_at_ms": MAINTENANT_MS - 1_329_000,
+                      "expires_at_ms": MAINTENANT_MS - 1_209_000}}
+    prolonge = {"lease_id": "lease-a", "issued_at_ms": MAINTENANT_MS - 1_329_000,
+                "expires_at_ms": MAINTENANT_MS + 111_000}
+    verdict = E.validite_du_bail(etat, maintenant_ms=MAINTENANT_MS, bail_en_cours=prolonge)
+    assert verdict["valide"] is True
+    assert verdict["motif"] == "VALIDE"
+    assert verdict["reste_s"] == 111.0
+    assert verdict["lease_id"] == "lease-a"
+
+
+def test_le_fichier_de_bail_d_une_AUTRE_campagne_ne_valide_pas_celle_ci():
+    """Un autre `lease_id` = une autre campagne : il ne dit rien de celle de l'etat."""
+    etat = {"lease": {"lease_id": "lease-a", "expires_at_ms": MAINTENANT_MS - 60_000}}
+    autre = {"lease_id": "lease-b", "expires_at_ms": MAINTENANT_MS + 111_000}
+    verdict = E.validite_du_bail(etat, maintenant_ms=MAINTENANT_MS, bail_en_cours=autre)
+    assert verdict["valide"] is False
+    assert verdict["lease_id"] == "lease-a"
+
+
+def test_le_fichier_du_bail_se_lit_sans_jamais_rendre_son_jeton(tmp_path):
+    """Le jeton est le secret qui fait tourner les workers : il ne sort jamais de l'outil."""
+    assert E.bail_en_cours(tmp_path) is None
+    chemin = tmp_path / "runtime" / "data" / "economic_collection_lease.json"
+    chemin.parent.mkdir(parents=True)
+    chemin.write_text("pas du json", encoding="utf-8")
+    assert E.bail_en_cours(tmp_path) is None
+    chemin.write_text('{"lease_id": "lease-a", "token": "SECRET-123", "issued_at_ms": 1,'
+                      ' "expires_at_ms": 2}', encoding="utf-8")
+    lu = E.bail_en_cours(tmp_path)
+    assert lu == {"lease_id": "lease-a", "issued_at_ms": 1, "expires_at_ms": 2}
+    assert "SECRET-123" not in repr(lu)

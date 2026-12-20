@@ -42,6 +42,7 @@ from hl_observer.datasets.coffre_certifie import (
     sniffer_famille,  # noqa: F401 — API legacy
 )
 from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, est_un_ruban_compresse
+from hl_observer.datasets.presence_en_ligne import VueEnLigne
 from hl_observer.datasets.recensement_alinasync_audit import (
     INDEX_COFFRE,
     _auditer_catalogue_safe,  # noqa: F401 — appelée via ce module par recensement_parallele (5/12/2026)
@@ -173,6 +174,7 @@ def _auditer_magasins_physiques(
     """Enumerate every physical file in known data stores and reconcile the LOCAL shard index."""
     erreurs = 0
     dernier_signal = time.monotonic()
+    vue_en_ligne = VueEnLigne(root)  # tache H
     for rel, info in magasins.items():
         base = root / rel
         inventaire = {"statut": "PARCOURS_PHYSIQUE_COMPLET", "dossiers": 0, "fichiers": 0,
@@ -190,6 +192,7 @@ def _auditer_magasins_physiques(
         unpacked_hash_mismatches = 0
         unpacked_hash_errors = 0
         unpacked_hash_verified = 0
+        unpacked_online: set[str] = set()  # tache H
         safe_gzip_shards = 0
         safe_gzip_bytes = 0
         safe_gzip_partials = 0
@@ -272,8 +275,13 @@ def _auditer_magasins_physiques(
                                                             proof_path.name[:-len(".alina.json")]
                                                         )
                                                         paired_io = _windows_io_path(paired_jsonl)
-                                                        paired_stat = os.stat(paired_io, follow_symlinks=False)
-                                                        if stat.S_ISLNK(paired_stat.st_mode) or not stat.S_ISREG(
+                                                        # tache H : .jsonl retire du disque, en ligne avec le SHA et la taille de sa preuve = en ligne.
+                                                        en_ligne = vue_en_ligne.compte(paired_jsonl, sha256=proof["jsonl_sha256"],
+                                                                                       octets=proof["jsonl_bytes"])
+                                                        paired_stat = None if en_ligne else os.stat(paired_io, follow_symlinks=False)
+                                                        if en_ligne:
+                                                            unpacked_online.add(unpack_relative[:-len(".alina.json")])
+                                                        elif stat.S_ISLNK(paired_stat.st_mode) or not stat.S_ISREG(
                                                             paired_stat.st_mode
                                                         ):
                                                             unpacked_invalid_proofs += 1
@@ -337,7 +345,7 @@ def _auditer_magasins_physiques(
                 "jsonl_octets": unpacked_jsonl_bytes,
                 "preuves_fichiers": len(unpacked_proofs),
                 "jsonl_sans_preuve": len(unpacked_jsonl - unpacked_proofs),
-                "preuves_sans_jsonl": len(unpacked_proofs - unpacked_jsonl),
+                "preuves_sans_jsonl": len(unpacked_proofs - unpacked_jsonl - unpacked_online),
                 "fichiers_partiels": unpacked_partials,
                 "preuves_invalides": unpacked_invalid_proofs,
                 "jsonl_octets_incoherents": unpacked_size_mismatches,
@@ -345,6 +353,8 @@ def _auditer_magasins_physiques(
                 "jsonl_sha_erreurs": unpacked_hash_errors,
                 "jsonl_sha_verifies": unpacked_hash_verified,
                 "jsonl_sha_rehash_demande": bool(verifier_sha),
+                **({"jsonl_en_ligne": len(unpacked_online), **vue_en_ligne.champs_raison()}
+                   if vue_en_ligne.active else {}),
             }
             erreurs += (unpacked_invalid_proofs + unpacked_size_mismatches
                         + unpacked_hash_mismatches + unpacked_hash_errors)

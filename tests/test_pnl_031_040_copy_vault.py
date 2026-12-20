@@ -81,11 +81,13 @@ def test_pnl033_thousand_same_millisecond_fills_preserve_native_identity() -> No
 def test_pnl034_two_books_available_at_exact_cutoff_are_admitted() -> None:
     bids, asks = _levels()
     first = {
-        "ts_ms": 2_000, "bid": 99.0, "ask": 101.0,
+        "ts_ms": 2_000, "received_at_ms": 2_000, "exchange_ts_ms": 1_999,
+        "causal_observation": True, "bid": 99.0, "ask": 101.0,
         "bids5": bids, "asks5": asks,
     }
     second = {
-        "ts_ms": 2_000, "bid": 98.0, "ask": 102.0,
+        "ts_ms": 2_000, "received_at_ms": 2_000, "exchange_ts_ms": 1_999,
+        "causal_observation": True, "bid": 98.0, "ask": 102.0,
         "bids5": [[98.0, 10.0]], "asks5": [[102.0, 10.0]],
     }
 

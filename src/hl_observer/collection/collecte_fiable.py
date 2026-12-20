@@ -24,6 +24,7 @@ import re
 import tempfile
 import time
 import urllib.error
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -45,16 +46,20 @@ class CacheDedup:
 
     def __init__(self, maximum: int = 100_000) -> None:
         self.maximum = int(maximum)
-        self._vus: dict[str, None] = {}
+        # 19/12/2026 — OrderedDict : la plus vieille clé sort en une opération (``popitem(last=False)``). L'ancien
+        # ``list(self._vus)[...]`` recopiait les 100 000 clés à chaque clé neuve une fois le cache plein : 5 % du
+        # calcul du BBO vivant sur cette seule ligne. Mêmes réponses, mêmes clés gardées dans le même ordre
+        # (tests/test_collecte_fiable_cache_rapide.py, contre l'ancien code gardé mot pour mot).
+        self._vus: OrderedDict[str, None] = OrderedDict()
 
     def neuf(self, cle: str) -> bool:
         """True si la clé est nouvelle (et l'enregistre). False si déjà vue."""
-        if cle in self._vus:
+        vus = self._vus
+        if cle in vus:
             return False
-        self._vus[cle] = None
-        if len(self._vus) > self.maximum:
-            for vieux in list(self._vus)[: len(self._vus) - self.maximum]:
-                self._vus.pop(vieux, None)
+        vus[cle] = None
+        while vus and len(vus) > self.maximum:
+            vus.popitem(last=False)
         return True
 
     def filtrer(self, enrs: Iterable[dict], champs: Sequence[str]) -> list[dict]:

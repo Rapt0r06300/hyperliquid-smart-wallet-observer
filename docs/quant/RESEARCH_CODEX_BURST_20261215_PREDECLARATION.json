@@ -1,0 +1,14 @@
+{
+  "schema": "alina.copyvault.exploratory_predeclaration.v1",
+  "hypothesis_id": "CV-CODEX-20261215-burst-observed",
+  "family": "copy_vault",
+  "mechanism": "Plusieurs fills natifs distincts déjà reçus dans la seconde précédant le signal peuvent indiquer une pression persistante. Comparer les signaux à un fill et à au moins deux fills observables au témoin commun.",
+  "tranche_indices_zero_based": [10, 22, 34, 46, 58, 68],
+  "lookback_ms": 1000,
+  "minimum_distinct_fills": 2,
+  "delay_ms": 60000,
+  "holding_ms_after_entry": 120000,
+  "sources": ["https://doi.org/10.1007/s42521-019-00007-w", "https://arxiv.org/abs/1407.3390"],
+  "invalidation": "Ne compter que les identités natives déjà reçues au signal. Refuser les horloges ou identités manquantes. Les résultats restent exploratoires et les épisodes censurés ne prouvent aucun PnL.",
+  "scope": "Tranches historiques locales, délai simulé et capital PAPER canonique. Aucun réglage après lecture des résultats, aucune promotion."
+}

@@ -1,7 +1,98 @@
 @echo off
 setlocal enableextensions enabledelayedexpansion
+if /I "%~1"=="--coffre-github" goto :coffre_github
+if /I "%~1"=="--leaders-coffre-github" goto :leaders_coffre_github
+if /I "%~1"=="--funding-mois-coffre-github" goto :funding_mois_coffre_github
+if /I "%~1"=="--funding-coffre-github" goto :funding_coffre_github
+if /I "%~1"=="--secours-coffre-github" goto :secours_coffre_github
+if /I "%~1"=="--ticks-coffre-github" goto :ticks_coffre_github
+if /I "%~1"=="--vague-coffre-github" goto :vague_coffre_github
+if /I "%~1"=="--profondeur-coffre-github" goto :profondeur_coffre_github
+if /I "%~1"=="--bougies-coffre-github" goto :bougies_coffre_github
+if /I "%~1"=="--lot-campagne-coffre-github" goto :lot_campagne_coffre_github
+if /I "%~1"=="--initialiser-coffre-github" goto :initialiser_coffre_github
+if /I "%~1"=="--reprise-coffre-github" goto :reprise_coffre_github
+if /I "%~1"=="--plan-coffre-github" goto :plan_coffre_github
+if /I "%~1"=="--carnets-cibles" goto :carnets_cibles
+if /I "%~1"=="--preparer-archive-locale" goto :preparer_archive_locale
+if /I "%~1"=="--migrer-ticks-prive-pilote" goto :migrer_ticks_prive_pilote
+if /I "%~1"=="--migrer-ticks-prive-lot" goto :migrer_ticks_prive_lot
+goto :rattrapage_original
+:migrer_ticks_prive_lot
+"%~dp0tools\python\python.exe" -B "%~dp0tools\migrer_ticks_prive_dot.py" --lot 24
+exit /b %errorlevel%
+:migrer_ticks_prive_pilote
+"%~dp0tools\python\python.exe" -B "%~dp0tools\migrer_ticks_prive_dot.py"
+exit /b %errorlevel%
+:preparer_archive_locale
+"%~dp0tools\python\python.exe" -B "%~dp0tools\preparer_archive_privee_dot.py"
+exit /b %errorlevel%
+:carnets_cibles
+if /I "%~2"=="--telecharger" goto :carnets_cibles_telecharger
+if /I "%~2"=="--reapparier" goto :carnets_cibles_reapparier
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_carnets_cibles_dot.py"
+exit /b %errorlevel%
+:carnets_cibles_reapparier
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_carnets_cibles_dot.py" --reapparier "%~dp0runtime\diagnostics\corpus-open-add-20261128-00-dot.ndjson" "%~dp0runtime\diagnostics\corpus-open-add-20261128-00-dot.receipt.json" "%~dp0runtime\labo_deux_phases_20261215_200026\phase1\t061_1795824000000_1795831199999"
+exit /b %errorlevel%
+:carnets_cibles_telecharger
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_carnets_cibles_dot.py" --telecharger
+exit /b %errorlevel%
+:plan_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --plan
+exit /b %errorlevel%
+:coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py"
+exit /b %errorlevel%
+:reprise_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --reprise
+exit /b %errorlevel%
+:initialiser_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --initialiser
+exit /b %errorlevel%
+:lot_campagne_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --lot-campagne
+exit /b %errorlevel%
+:bougies_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --bougies
+exit /b %errorlevel%
+:profondeur_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --profondeur
+exit /b %errorlevel%
+:vague_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --vague
+exit /b %errorlevel%
+:ticks_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --ticks
+exit /b %errorlevel%
+:secours_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --secours
+exit /b %errorlevel%
+:funding_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --funding
+exit /b %errorlevel%
+:funding_mois_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --funding-mois
+exit /b %errorlevel%
+:leaders_coffre_github
+"%~dp0tools\python\python.exe" -B "%~dp0tools\rattrapage_coffre_github.py" --leaders
+exit /b %errorlevel%
+:rattrapage_original
 chcp 65001 >nul
 title ALINA SMART FLOW - RATTRAPAGE (VOIE RAPIDE DU LABO)
+rem ===================================================================================
+rem  18/12/2026 - TOUT REPARER, TOUT RECUPERER, TOUT ENVOYER AU DEPOT PRIVE
+rem  Florent : « RATTRAPAGE.cmd doit tout reparer tout recuperer et tout envoyer sur le prive pour le labo ».
+rem  Le double-clic fait les 9 etapes du labo ci-dessous (inchangees : le labo n'attend rien de plus), PUIS :
+rem    10/11 reparations : quarantaine (lignes ecartees a tort) et preuves de scellement (lignes absentes du coffre),
+rem          puis scellement de ce qu'elles rendent ; magasins et catalogue du labo remis a jour. Elles etaient
+rem          remises au passage complet du Certificateur (PERIME ci-dessous) ; la quarantaine a pris 9 h les
+rem          12-13/12/2026, d'ou leur place APRES le labo.
+rem    11/11 envoi au depot PRIVE GitHub (tools\labo_envoi_github.py, le meme envoi que le labo) : coffre scelle,
+rem          telechargements des tiers, nos ticks. Chaque piece est verifiee par son empreinte ; rien ne part vers le
+rem          depot public ; le retrait du disque n'a lieu que si une autorisation ecrite le permet, apres relecture
+rem          d'un echantillon. Code 4 = un envoi tourne deja : il envoie ces memes donnees.
+rem  Reste au passage complet du Certificateur : recensement de tout le projet, archives, archivage, compression.
 rem ===================================================================================
 rem  13/12/2026 - VOIE RAPIDE DU LABO
 rem  Florent : « il faudrait que tu trouves une solution pour rattrapage cmd, Il faut vraiment que ce
@@ -130,10 +221,14 @@ set "RC_LABO=0"
 set "RC_RESTE=0"
 set "RC_DERIVES=0"
 set "RC_CAT=0"
+set "RC_REPAR=0"
+set "RC_REPAR_SCEL=0"
+set "RC_ENVOI=0"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" START preflight "voie-rapide-du-labo" ""
 echo.
 echo === RATTRAPAGE - VOIE RAPIDE DU LABO - PAPER / LECTURE SEULE ===
 echo   Je rattrape tout ce que les sources peuvent rendre, puis je scelle d'abord ce que le labo lit.
+echo   Ensuite je repare la quarantaine et les preuves, et j'envoie tout au depot PRIVE GitHub, verifie.
 echo   Aucun ordre, aucune cle, aucune signature. Le reste attend le passage complet du Certificateur.
 echo.
 
@@ -157,14 +252,14 @@ if /I not "%CV_NO_OPEN%"=="1" (
   if exist "%CV_ROOT%SUIVI_COFFRE.cmd" start "" cmd /c ""%CV_ROOT%SUIVI_COFFRE.cmd" --suivre-le-passage"
 )
 
-echo === 1/9 : rubans de collecte - refaits d'un seul tenant s'ils sont trop morceles ===
+echo === 1/11 : rubans de collecte - refaits d'un seul tenant s'ils sont trop morceles ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\garde_morcellement.py" --root "%CV_ROOT%." --reparer
 set "RC_X=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT morcellement "garde_morcellement.py" "!RC_X!"
 if not "!RC_X!"=="0" echo [AVERTISSEMENT] Garde du morcellement : code !RC_X! - on continue.
 echo.
 
-echo === 2/9 : je scelle TOUT DE SUITE ce que les collecteurs ont deja pour le labo ===
+echo === 2/11 : je scelle TOUT DE SUITE ce que les collecteurs ont deja pour le labo ===
 echo   Le labo n'attend pas les heures de rattrapage reseau pour repartir sur ses donnees.
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." --famille "!LABO_D_ABORD!"
 set "RC_X=!ERRORLEVEL!"
@@ -172,7 +267,7 @@ call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-deja-colle
 if not "!RC_X!"=="0" echo [AVERTISSEMENT] Premier scellement : code !RC_X! - je rattrape quand meme, puis je rescelle.
 echo.
 
-echo === 3/9 : rattrapage complet, jusqu'au bout - sources publiques, lecture seule ===
+echo === 3/11 : rattrapage complet, jusqu'au bout - sources publiques, lecture seule ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\rattrapage_complet.py" --root "%CV_ROOT%." --jusqu-au-bout --sans-scellement --appel-par-certificateur
 set "RC_RATT=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT rattrapage "rattrapage_complet.py" "!RC_RATT!"
@@ -187,14 +282,14 @@ if "!RC_RATT!"=="130" (
 )
 echo.
 
-echo === 4/9 : sources externes gratuites ===
+echo === 4/11 : sources externes gratuites ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_donnees_externes.py" --racine "%CV_ROOT%." --sans-scellement --appel-par-certificateur
 set "RC_X=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT donnees-externes "coffre_donnees_externes.py" "!RC_X!"
 if not "!RC_X!"=="0" echo [AVERTISSEMENT] Sources externes : code !RC_X! - on continue.
 echo.
 
-echo === 5/9 : je scelle D'ABORD les familles que le labo lit - avec ce que le rattrapage a rendu ===
+echo === 5/11 : je scelle D'ABORD les familles que le labo lit - avec ce que le rattrapage a rendu ===
 echo   !LABO_D_ABORD!
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%." --famille "!LABO_D_ABORD!"
 set "RC_LABO=!ERRORLEVEL!"
@@ -207,14 +302,14 @@ echo [OK] Scelleur termine sans erreur pour les familles du labo. Si une autre c
 echo      il l'a ecrit juste au-dessus : c'est elle qui scelle ces donnees.
 echo.
 
-echo === 6/9 : je scelle le reste de la collecte - dossiers de collecte seulement, pas tout le projet ===
+echo === 6/11 : je scelle le reste de la collecte - dossiers de collecte seulement, pas tout le projet ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%."
 set "RC_RESTE=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-reste "sceller_coffre_local.py" "!RC_RESTE!"
 if not "!RC_RESTE!"=="0" echo [ARRET] Scellement du reste de la collecte : code !RC_RESTE!.
 echo.
 
-echo === 7/9 : telechargements et historique externe ===
+echo === 7/11 : telechargements et historique externe ===
 rem 14/12/2026 - Florent : « tu me confirmes que rattrapage telecharge toutes les donnees manquantes ? ». Jusque-la
 rem   NON : ce lanceur n'admettait que ce que TELECHARGER_DONNEES.cmd avait DEJA telecharge. Il telecharge maintenant
 rem   lui-meme (tools\telecharger_donnees.py, tous les jobs, budgets par defaut : fills SQD et Hydromancer,
@@ -248,7 +343,7 @@ if not "!RC_X!"=="0" echo [AVERTISSEMENT] Admission des telechargements : code !
 echo.
 
 if not "!RC_RESTE!"=="0" goto :catalogue_rapide
-echo === 8/9 : magasins du labo - cotations, flux, contextes, evenements ===
+echo === 8/11 : magasins du labo - cotations, flux, contextes, evenements ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --jusqu-au-bout
 set "RC_DERIVES=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT derives "coffre_derives.py" "!RC_DERIVES!"
@@ -256,28 +351,96 @@ if not "!RC_DERIVES!"=="0" echo [AVERTISSEMENT] Magasins du labo : code !RC_DERI
 echo.
 
 :catalogue_rapide
-echo === 9/9 : catalogue du labo - ce qui est au coffre, pour le labo ===
+echo === 9/11 : catalogue du labo - ce qui est au coffre, pour le labo ===
 "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
 set "RC_CAT=!ERRORLEVEL!"
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT catalogue "catalogue_labo.py" "!RC_CAT!"
 if not "!RC_CAT!"=="0" echo [ERREUR] Catalogue du labo : code !RC_CAT!.
 echo.
 
+rem 18/12/2026 - Florent : « RATTRAPAGE.cmd doit tout reparer tout recuperer et tout envoyer sur le prive pour le
+rem labo ». Les reparations du passage complet (etapes 1.2 et 1.3 du Certificateur) se font ici, APRES le labo : la
+rem quarantaine a pris 9 h les 12-13/12. Elles preparent sans sceller ; le scelleur scelle juste apres, puis les
+rem magasins et le catalogue du labo sont remis a jour. Si un scellement a echoue plus haut, ce qu'elles rendent
+rem attend en transit le prochain passage. Jamais bloquantes : une anomalie est dite, le passage continue.
+echo === 10/11 : reparations - quarantaine et preuves de scellement, puis scellement de ce qu'elles rendent ===
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\reparer_quarantaine.py" --racine "%CV_ROOT%." --sans-scellement
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT quarantaine "reparer_quarantaine.py" "!RC_X!"
+if not "!RC_X!"=="0" (
+  echo [AVERTISSEMENT] Quarantaine : code !RC_X! - detail ci-dessus ; on continue.
+  set "RC_REPAR=!RC_X!"
+)
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\prouver_scellement.py" --racine "%CV_ROOT%." --sans-scellement
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT preuves "prouver_scellement.py" "!RC_X!"
+if not "!RC_X!"=="0" (
+  echo [AVERTISSEMENT] Preuves de scellement : code !RC_X! - detail ci-dessus ; on continue.
+  set "RC_REPAR=!RC_X!"
+)
+if not "!RC_LABO!"=="0" goto :reparations_en_transit
+if not "!RC_RESTE!"=="0" goto :reparations_en_transit
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\sceller_coffre_local.py" --root "%CV_ROOT%."
+set "RC_REPAR_SCEL=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT scellement-reparations "sceller_coffre_local.py" "!RC_REPAR_SCEL!"
+if not "!RC_REPAR_SCEL!"=="0" (
+  echo [ARRET] Scellement de ce que les reparations ont rendu : code !RC_REPAR_SCEL!.
+  goto :envoi_prive
+)
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_derives.py" --root "%CV_ROOT%." --jusqu-au-bout
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT derives-reparations "coffre_derives.py" "!RC_X!"
+if not "!RC_X!"=="0" (
+  echo [AVERTISSEMENT] Magasins du labo apres les reparations : code !RC_X!.
+  set "RC_DERIVES=!RC_X!"
+)
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\catalogue_labo.py" --root "%CV_ROOT%."
+set "RC_X=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT catalogue-reparations "catalogue_labo.py" "!RC_X!"
+if not "!RC_X!"=="0" (
+  echo [ERREUR] Catalogue du labo apres les reparations : code !RC_X!.
+  set "RC_CAT=!RC_X!"
+)
+goto :envoi_prive
+
+:reparations_en_transit
+echo [ARRET] Un scellement a echoue plus haut : ce que les reparations ont rendu attend en transit le prochain passage.
+
+:envoi_prive
+echo.
+echo === 11/11 : envoi au depot PRIVE GitHub - coffre, telechargements des tiers, nos ticks ===
+echo   Le meme envoi que le labo : chaque piece est verifiee par son empreinte, rien ne part vers le depot public.
+echo   Retrait du disque seulement si une autorisation ecrite le permet, apres relecture d'un echantillon.
+"%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\labo_envoi_github.py" --racine "%CV_ROOT%."
+set "RC_ENVOI=!ERRORLEVEL!"
+call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" RESULT envoi-depot-prive "labo_envoi_github.py" "!RC_ENVOI!"
+if "!RC_ENVOI!"=="4" (
+  echo [DEJA EN COURS] Un envoi vers GitHub tourne deja : il envoie ces memes donnees au depot prive.
+  set "RC_ENVOI=0"
+) else if not "!RC_ENVOI!"=="0" (
+  echo [AVERTISSEMENT] Envoi au depot prive : code !RC_ENVOI! - detail ci-dessus ; le prochain envoi reprend.
+)
+echo.
+
 set "RC=0"
+if not "!RC_ENVOI!"=="0" set "RC=!RC_ENVOI!"
+if not "!RC_REPAR!"=="0" set "RC=!RC_REPAR!"
 if not "!RC_TEL!"=="0" set "RC=!RC_TEL!"
 if not "!RC_RATT!"=="0" set "RC=!RC_RATT!"
 if not "!RC_DERIVES!"=="0" set "RC=!RC_DERIVES!"
 if not "!RC_CAT!"=="0" set "RC=!RC_CAT!"
+if not "!RC_REPAR_SCEL!"=="0" set "RC=!RC_REPAR_SCEL!"
 if not "!RC_RESTE!"=="0" set "RC=!RC_RESTE!"
 if not "!RC_LABO!"=="0" set "RC=!RC_LABO!"
 if "!RC!"=="0" (
-  echo [OK] Termine : tout ce que les sources rendent est rattrape, et les donnees du labo sont scellees au coffre.
+  echo [OK] Termine : tout ce que les sources rendent est rattrape et repare, les donnees du labo sont scellees
+  echo      au coffre, et ce qui manquait en ligne est envoye au depot prive GitHub, chaque piece verifiee.
 ) else (
   echo [INCOMPLET] Code !RC! : le detail est dans les etapes ci-dessus. Ce qui a ete scelle reste valide ;
   echo             relancer reprend la ou on s'est arrete.
 )
-echo   Reste pour le passage complet du Certificateur : quarantaine, preuves, recensement de tout le projet,
-echo   archives, archivage et compression. Rien n'y est perdu, c'est seulement remis a plus tard.
+echo   Reste pour le passage complet du Certificateur : recensement de tout le projet, archives, archivage et
+echo   compression. Rien n'y est perdu, c'est seulement remis a plus tard.
 call "%CV_ROOT%tools\launcher_log.cmd" "RATTRAPAGE" EXIT completion "voie-rapide-du-labo" "!RC!"
 
 :fin_rapide_sortie
@@ -314,6 +477,9 @@ echo Usage : RATTRAPAGE.cmd [--complet] [--plan] [--court] [--long]
 echo   (defaut)  13/12/2026 : VOIE RAPIDE DU LABO - rattrapage complet, puis scellement des familles du labo
 echo             d'abord, puis du reste de la collecte, magasins et catalogue du labo. Quarantaine, preuves,
 echo             recensement, archivage et compression : au passage complet du Certificateur.
+echo             18/12/2026 : quarantaine et preuves PERIMEES ci-dessus - le double-clic REPARE aussi
+echo             ^(quarantaine, preuves^), scelle ce qui est repare, remet le labo a jour, puis ENVOIE tout
+echo             au depot PRIVE GitHub ^(coffre, telechargements, nos ticks ; empreintes verifiees^).
 echo             14/12/2026 : l'etape 7 TELECHARGE aussi ^(TELECHARGER_DONNEES : fills SQD et Hydromancer,
 echo             CryptoHFTData, gionuibk, positions...^), puis fait entrer au coffre ce qui est verifie.
 echo   Les options ci-dessous renvoient au Certificateur Coffre Fort.cmd entier, comme avant :

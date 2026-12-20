@@ -54,6 +54,23 @@ def _index(tmp_path: Path, shards: list[dict[str, Any]]) -> Path:
     return chemin
 
 
+def test_lecture_avec_recul_explicitement_demande(tmp_path: Path) -> None:
+    bornes = []
+
+    def lire_lignes(coins, debut_ms, fin_ms):
+        bornes.append((debut_ms, fin_ms))
+        return iter([{"coin": "BTC", "ts_ms": 40_000, **_cotation()}])
+
+    commun = dict(coins=["BTC"], debut_ms=100_000, fin_ms=100_000, fenetre_ms=5_000,
+                  instants_par_coin={"BTC": [100_000]}, lire_lignes=lire_lignes)
+    sans_recul, _ = deux_phases.carnets_du_coffre(tmp_path, **commun)
+    avec_recul, _ = deux_phases.carnets_du_coffre(
+        tmp_path, retards_avant_signal_ms=[60_000], **commun)
+    assert not sans_recul
+    assert [r["ts_ms"] for r in avec_recul["BTC"]] == [40_000]
+    assert bornes[1][0] == bornes[0][0] - 60_000
+
+
 def test_un_coffre_absent_est_dit_et_non_confondu_avec_un_corpus_vide(tmp_path: Path) -> None:
     """« COFFRE_ABSENT » et « aucun carnet » doivent être deux réponses distinctes.
 

@@ -82,6 +82,11 @@ TICK_QUEUE_MAX_BYTES = 768 * 1024 * 1024  # borne mémoire estimée, en plus du 
 # 12/12/2026 : index de partition réécrit au plus toutes les 30 s (et à chaque fermeture de morceau) ; à 5 s,
 # les fils d'écriture restaient bloqués à ouvrir ces index (123 partitions, 42 Mo) et le BBO jetait ~1/3 de ses lignes.
 INTERVALLE_INDEX_PARTITION_S = 30.0
+# 19/12/2026 21:20 — une partition n'est forcée sur le disque qu'à partir de 5 s d'écritures non forcées (et
+# toujours avant son index et sa fermeture). Mesuré sur le BBO : ~45 % du fil des lots à attendre les forçages
+# de ~250 partitions par lot, lots toutes les 1-2 s. Une coupure de courant perd au plus ~5 s ; un arrêt du
+# processus, rien (tests/test_tick_dataset_forcage_espace.py).
+FORCAGE_MIN_S = 5.0
 # 13/12/2026 : un lot brut prend TOUTE la file. Chaque lot paie un fsync par partition touchée quelle que soit sa
 # taille ; plafonné à 5 000 lignes / 32 Mio estimés (~4 300 lignes), l'écrivain ne suivait plus sur disque lent
 # (minutes à 33-80 % jetées). Même correction que le collecteur natif le 11/12 ; mémoire bornée par la file.
@@ -718,6 +723,7 @@ async def _boucle(
         root / TICK_DATASET_DIR,
         flush_every=100_000,
         manifest_interval_s=INTERVALLE_INDEX_PARTITION_S,
+        forcage_min_s=FORCAGE_MIN_S,
     )
     # Canonical event ledger is a disk audit trail only — replays and backtests
     # never read it back. It is disabled by default to avoid a multi-GB file;

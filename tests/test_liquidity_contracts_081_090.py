@@ -58,7 +58,8 @@ def test_088_measures_adverse_selection() -> None:
 
 
 def test_089_rejects_crossed_or_incomplete_l2() -> None:
-    row = {"ts_ms": 1_000, "bid": 100.0, "ask": 101.0, "bids5": [[100.0, 1.0]], "asks5": [[101.0, 1.0]]}
+    row = {"ts_ms": 1_000, "received_at_ms": 1_000, "exchange_ts_ms": 999, "causal_observation": True,
+           "bid": 100.0, "ask": 101.0, "bids5": [[100.0, 1.0]], "asks5": [[101.0, 1.0]]}
     assert validate_complete_causal_l2(row, as_of_ms=1_000)["status"] == "PROVEN"
     assert validate_complete_causal_l2({**row, "ask": 99.0}, as_of_ms=1_000)["status"] == "REJECTED"
 

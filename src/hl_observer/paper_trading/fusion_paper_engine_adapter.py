@@ -55,6 +55,7 @@ class FusionPaperEngineSummary:
                     "drawdown_usdt": item.drawdown_usdt,
                     "reason_codes": list(item.reason_codes),
                     "evidence_hash": item.evidence_hash,
+                    "decision_timestamp_ms": item.decision_timestamp_ms,
                     "decision_context": dict(item.decision_context),
                 }
                 for item in self.decisions
@@ -734,7 +735,7 @@ def run_copy_votes_and_emit_forward_receipt(
     timestamps = (
         observation_timestamps_ms
         if observation_timestamps_ms is not None
-        else (int(observed_at_ms),)
+        else (int(observed_at_ms),) * len(summary.decisions)
     )
     receipt = emit_direct_live_paper_receipt(
         root,

@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import Iterable
 
+from hl_observer.datasets.porte_ticks import ramener_si_ticks, ramener_ticks
+
 LOGGER = logging.getLogger(__name__)
 
 DATASET_PROVENANCE = Path("runtime") / "reports" / "datasets" / "SELECTION_PROVENANCE.json"
@@ -192,6 +194,10 @@ def load_family_source_paths(root: str | Path, family: str) -> list[Path]:
             groups = payload.get("groups", {}) if isinstance(payload, dict) else {}
             group = groups.get(family, {}) if isinstance(groups, dict) else {}
             files = group.get("files", []) if isinstance(group, dict) else []
+            # tache G (audit D P18) : un tick du manifeste mis en ligne revient avant le test is_file(), sinon refus.
+            ramener_si_ticks(resolved, [str(item.get("path")) for item in files
+                                        if isinstance(item, dict) and item.get("path")],
+                             strict_unlisted=dataset_workspace)
             result: list[Path] = []
             stale_live_manifest = False
             manifest_mtime_ns = manifest.stat().st_mtime_ns
@@ -234,7 +240,7 @@ def load_family_source_paths(root: str | Path, family: str) -> list[Path]:
                     for directory in watched_directories
                 )
 
-            if result and not stale_live_manifest:
+            if not stale_live_manifest and (result or dataset_workspace):
                 return sorted(set(result), key=lambda item: item.as_posix().casefold())
             if stale_live_manifest:
                 LOGGER.info(
@@ -247,6 +253,10 @@ def load_family_source_paths(root: str | Path, family: str) -> list[Path]:
                 family,
                 type(exc).__name__,
             )
+    # Sans manifeste fiable (ou après détection d'un manifeste live périmé), la découverte représente la famille
+    # entière : on peut alors restaurer son index complet. Un manifeste de dataset, lui, borne la sélection ci-dessus.
+    if family == "market_ticks":
+        ramener_ticks(resolved)
     return discover_family_sources(resolved).get(family, [])
 
 

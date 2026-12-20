@@ -57,6 +57,8 @@ JUGE v7 (27/11, causalite des agregats) : une decision multi-fills n'est disponi
 fill agrege. Les predicats, le split de validation et le suivi utilisent ``t_available``; le backfill sans timestamp
 de reception estime sa disponibilite depuis ``t_last`` et reste exclu de toute preuve directe. Un marqueur direct
 manquant ou non booleen est refuse.
+JUGE v9 (15/12) : la variance historique du Sharpe journalier n'est plus plafonnee par celle de la campagne.
+Une entree non finie ou une variance non representable est refusee avant le calcul du DSR.
 JUGE v8 (28/11, finalite et horodatages) : ``t_available`` ne peut preceder le dernier horodatage de reception.
 L'entree exploratoire d'un agregat attend la fenetre ``gap_ms`` et le retard conservateur. Un reçu de fills directs
 ne prouve pas que l'agregat est clos : la validation exige ``aggregation_closed_at_ms`` observe et concordant;
@@ -105,7 +107,7 @@ SCHEMA = "hypersmart.copy_vault_decouverte.v1"
 HYPOTHESE = "copy_vault_discovery_engine"
 FAMILLE = "copy_vault_decouverte"
 EVIDENCE_TIER = "LOCAL_LEADER_FILLS_OBSERVED_LIVE_AND_BACKFILL_EXPLORATORY"
-JUGE_VERSION = "2026-11-28.v8"
+JUGE_VERSION = "2026-12-16.v11"
 
 #: Seuils que NI la recherche de methode NI une campagne ne peuvent affaiblir.
 GARDE_FOUS: dict[str, float] = {"dsr_min": 0.95, "pbo_max": 0.5, "explo_min_jours": 20, "min_unites": 3,
@@ -124,6 +126,12 @@ DIMENSIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "session": (("asie", "europe", "us"), "heure UTC de la decision : liquidite et participants differents"),
     "agressif": (("oui", "non"), "le leader a paye l'ecart pour entrer tout de suite (fill « crossed ») : urgence, "
                                  "information ; connu seulement pour les fills des collecteurs"),
+    "taille_premier_fill_relative": (("oui", "non"), "premier fill reçu supérieur à la médiane des ADD "
+                                     "précédents du même vault"),
+    "repetition_recente": (("oui",), "ADD de même sens du même vault et actif dans la fenêtre observée"),
+    "activite_autre_actif": (("oui",), "ADD sur un autre actif du même vault dans la fenêtre observée"),
+    "inversion_recente": (("oui",), "ADD opposé du même vault et du même actif observé avant la "
+                          "décision dans les 30 dernières minutes : changement possible de conviction"),
 }
 
 
@@ -346,7 +354,11 @@ def generer_cellules(methode: Methode, config: DecouverteConfig, *, memoire: Map
             for c in [_cellule(direction, h, ())] + [_cellule(direction, h, (p,)) for p in predicats_disponibles()]:
                 cellules[c["id"]] = c
             for a, b in itertools.combinations(croises, 2):
-                if a[0] != b[0]:
+                # L'inversion est définie uniquement pour ADD. Le croisement avec action est redondant ou vide.
+                if a[0] != b[0] and not (
+                    "action" in (a[0], b[0]) and
+                    ({a[0], b[0]} & {"inversion_recente", "repetition_recente", "activite_autre_actif", "taille_premier_fill_relative"})
+                ):
                     c = _cellule(direction, h, (a, b))
                     cellules[c["id"]] = c
     return sorted(cellules.values(), key=lambda c: (c["direction"], c["horizon_h"], len(c["predicats"]), c["id"]))
@@ -370,9 +382,11 @@ def masque_cellule(table: pd.DataFrame, cellule: Mapping[str, Any], cache: dict 
 # =========================================================================== campagne
 
 def _part_couts_mesures(table: pd.DataFrame, masque: np.ndarray) -> float:
-    if "ecart_mesure" not in table.columns or not masque.any():
+    # Un écart fourni sans horodatage reste exploratoire, même s'il a été mesuré quelque part.
+    if "cout_statut" not in table.columns or not masque.any():
         return 0.0
-    return float(table["ecart_mesure"].to_numpy(dtype=bool)[masque].mean())
+    prouve = table["cout_statut"].eq("observe_causal").to_numpy(dtype=bool)
+    return float(prouve[masque].mean())
 
 
 def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], methode: Methode,
@@ -466,15 +480,25 @@ def juger_campagne(table: pd.DataFrame, cellules: Sequence[Mapping[str, Any]], m
                       for g, v in par_groupe.items()}
     else:
         var_groupe = {g: float(np.var(v, ddof=1)) if len(v) >= 2 else 0.0 for g, v in par_groupe.items()}
-    anterieurs = [float(s) for s in sharpes_anterieurs
-                  if isinstance(s, (int, float)) and not isinstance(s, bool) and math.isfinite(s)]
-    var_anterieurs = float(np.var(anterieurs, ddof=1)) if len(anterieurs) >= 2 else 0.0
+    anterieurs = []
+    for s in sharpes_anterieurs:
+        try:
+            if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s):
+                raise ValueError("sharpes_anterieurs doit contenir des nombres finis")
+            anterieurs.append(float(s))
+        except OverflowError as erreur:
+            raise ValueError("sharpes_anterieurs hors limites") from erreur
+    with np.errstate(over="ignore", invalid="ignore"):
+        var_anterieurs = float(np.var(anterieurs, ddof=1)) if len(anterieurs) >= 2 else 0.0
+    if not math.isfinite(var_anterieurs):
+        raise ValueError("variance de sharpes_anterieurs non finie")
     for r in resultats:
         e, d = r.get("statistique", r["selection"]), None
         if e.get("n_jours", 0) >= 2 and math.isfinite(e.get("sharpe_jour", float("nan"))):
             var_sr = max(var_groupe.get((r["direction"], int(r["horizon_h"])), 0.0), 1.0 / (e["n_jours"] - 1.0))
-            if var_anterieurs > var_sr:
-                var_sr = min(var_anterieurs, 4.0 * var_sr)          # l'histoire ne peut que durcir, sans exploser
+            # Ne pas plafonner la dispersion observée de l'historique à la
+            # dispersion courante : cela abaisserait le seuil de sélection.
+            var_sr = max(var_sr, var_anterieurs)
             d = deflated_sharpe(e["sharpe_jour"], n_trials=n_essais, var_sr_trials=var_sr, n_obs=e["n_jours"],
                                 skew=e["asymetrie"], kurt=e["kurtosis"])
             r["var_sr_utilisee"] = var_sr

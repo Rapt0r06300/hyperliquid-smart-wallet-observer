@@ -144,6 +144,45 @@ def test_malformed_cohort_and_nonfinite_correlation_fail_closed(monkeypatch) -> 
     assert "CORRELATION_EVIDENCE_INVALID" in evidence["reasons"]
 
 
+def test_correlations_declarees_completes_exigent_une_couverture_reelle() -> None:
+    for correlations in (
+        [],
+        [{"left": "A", "right": "A", "correlation": 0.2}],
+        [{"left": "A", "right": "B", "correlation": 1.5}],
+        [{"left": "A", "right": "B", "correlation": True}],
+        [{"left": "A", "right": "B", "correlation": 0.2},
+         {"left": "B", "right": "A", "correlation": 0.3}],
+        [{"left": "A", "right": "C", "correlation": 0.2}],
+    ):
+        raw = _valid_raw()
+        raw["universe_integrity"]["correlations"] = correlations  # type: ignore[index]
+        evidence = module.evaluate_copy_vault_vnext_integrity(raw)
+        assert evidence["eligible"] is False
+        assert "CORRELATION_COVERAGE_UNPROVEN" in evidence["reasons"]
+
+
+def test_groupes_absents_ne_prouvent_pas_l_independance_des_wallets() -> None:
+    raw = _valid_raw()
+    raw["universe_integrity"]["entity_groups"] = {"A": "entity-a"}  # type: ignore[index]
+    evidence = module.evaluate_copy_vault_vnext_integrity(raw)
+    assert evidence["eligible"] is False
+    assert "ENTITY_GROUP_COVERAGE_UNPROVEN" in evidence["reasons"]
+
+
+def test_univers_et_cohorte_ne_peuvent_pas_doubler_une_liquidation() -> None:
+    raw = _valid_raw()
+    raw["universe_integrity"]["complete_universe"] = ["A", "a", "B"]  # type: ignore[index]
+    evidence = module.evaluate_copy_vault_vnext_integrity(raw)
+    assert evidence["eligible"] is False and "UNIVERSE_EVIDENCE_INVALID" in evidence["reasons"]
+    raw = _valid_raw()
+    raw["universe_integrity"]["cohort"] = [  # type: ignore[index]
+        {"wallet": "A", "liquide": "false"}, {"wallet": "B", "liquide": True},
+        {"wallet": "B", "liquide": True},
+    ]
+    evidence = module.evaluate_copy_vault_vnext_integrity(raw)
+    assert evidence["eligible"] is False and "COHORT_EVIDENCE_INVALID" in evidence["reasons"]
+
+
 def test_behaviorally_related_wallets_require_same_declared_entity() -> None:
     raw = _valid_raw()
     raw["universe_integrity"]["behavioral_fingerprint"] = {  # type: ignore[index]

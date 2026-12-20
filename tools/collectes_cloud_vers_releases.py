@@ -28,8 +28,10 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -52,7 +54,10 @@ def tag_pour(workflow: str, cree: str) -> str:
 
 
 def nom_de_piece(workflow: str, run_id: Any, artefact: str) -> str:
-    return f"{workflow}__{run_id}__{artefact}.zip"
+    nom = f"{workflow}__{run_id}__{artefact}.zip"
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", nom):
+        raise PieceRefusee("nom de pièce interdit")
+    return nom
 
 
 def _sha256(chemin: Path) -> str:
@@ -85,16 +90,24 @@ def archiver(gh: Any, workflows: tuple[str, ...] | list[str], *, depuis: str, do
                     continue
                 bilan["vus"] += 1
                 tag, nom = tag_pour(workflow, run["cree"]), nom_de_piece(workflow, run["id"], art["name"])
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", str(art.get("digest") or "")):
+                    bilan["refuses"] += 1
+                    bilan["problemes"].append({"piece": nom, "raison": "EMPREINTE_SOURCE_ABSENTE_OU_INVALIDE"})
+                    continue
                 if tag not in pieces_par_tag:
                     pieces_par_tag[tag] = gh.pieces(tag)
                 deja = (pieces_par_tag[tag] or {}).get(nom)
                 if deja and deja.get("digest") == art.get("digest"):
                     bilan["deja"] += 1
                     continue
+                if deja is not None:
+                    bilan["problemes"].append({"piece": nom, "raison": "CONFLIT_PIECE_DISTANTE_PRESERVEE"})
+                    continue
                 bilan["a_archiver"] += 1
                 if not faire:
                     continue
-                chemin = dossier / nom
+                temporaire = tempfile.TemporaryDirectory(dir=dossier)
+                chemin = Path(temporaire.name) / nom
                 if pause_s:
                     dormir(pause_s)
                 try:
@@ -122,39 +135,94 @@ def archiver(gh: Any, workflows: tuple[str, ...] | list[str], *, depuis: str, do
                     if REFUS_DE_RYTHME.search(str(exc)):
                         bilan["arrete"] = f"GitHub refuse pour le rythme : {exc}"[:300]
                 finally:
-                    if chemin.exists():
-                        chemin.unlink()
+                    temporaire.cleanup()
     return bilan
 
 
 def rapatrier(gh: Any, tag: str, nom: str, dossier: Path) -> Path:
     """Télécharge une pièce archivée et la rend seulement si elle a l'empreinte que GitHub publie pour elle."""
     attendu = ((gh.pieces(tag) or {}).get(nom) or {}).get("digest")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", nom) or nom in (".", ".."):
+        raise PieceRefusee("nom de pièce interdit")
     dossier = Path(dossier)
     dossier.mkdir(parents=True, exist_ok=True)
     chemin = dossier / nom
-    gh.telecharger_piece(tag, nom, chemin)
-    if not attendu or _sha256(chemin) != attendu:
-        chemin.unlink(missing_ok=True)
-        raise PieceRefusee(f"{tag}/{nom} : empreinte différente de celle publiée par GitHub")
+    if not attendu:
+        raise PieceRefusee(f"{tag}/{nom} : empreinte distante absente")
+    if chemin.exists() or chemin.is_symlink():
+        if chemin.is_symlink() or not chemin.is_file() or _sha256(chemin) != attendu:
+            raise PieceRefusee(f"{tag}/{nom} : fichier local différent, conservé")
+        return chemin
+    with tempfile.TemporaryDirectory(dir=dossier) as temporaire:
+        source = Path(temporaire) / nom
+        gh.telecharger_piece(tag, nom, source)
+        if _sha256(source) != attendu:
+            raise PieceRefusee(f"{tag}/{nom} : empreinte différente de celle publiée par GitHub")
+        os.link(source, chemin)  # création exclusive, même si un autre lecteur arrive entre-temps
     return chemin
 
 
-def _deballer(zip_: Path, cible: Path) -> None:
-    """Déballe le zip dans ``cible`` (via un dossier « .partiel » puis renommage) ; refuse tout nom qui sortirait du
-    dossier."""
+def _membres_surs(archive: Any) -> dict[str, Any]:
+    """Valide les noms avant toute extraction ou comparaison du cache."""
+    from pathlib import PurePosixPath
+
+    fichiers = {}
+    noms = set()
+    for membre in archive.infolist():
+        nom = membre.filename.rstrip("/")
+        parties = PurePosixPath(nom).parts
+        if (not parties or nom.startswith("/") or "\\" in nom or ":" in nom
+                or any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in nom.split("/"))
+                or stat.S_ISLNK(membre.external_attr >> 16) or nom.casefold() in noms):
+            raise PieceRefusee(f"nom ou type de membre interdit : {membre.filename}")
+        noms.add(nom.casefold())
+        if not membre.is_dir():
+            fichiers[nom] = membre
+    return fichiers
+
+
+def _verifier_deballage(zip_: Path, cible: Path) -> None:
+    """Compare les octets du cache à l'archive dont le SHA a déjà été vérifié."""
     import zipfile
 
-    partiel = cible.with_name(cible.name + ".partiel")
     with zipfile.ZipFile(zip_) as z:
-        base = partiel.resolve()
-        for membre in z.infolist():
-            dest = (partiel / membre.filename).resolve()
-            if dest != base and base not in dest.parents:
-                raise PieceRefusee(f"{zip_.name} : « {membre.filename} » sortirait de son dossier")
-        shutil.rmtree(partiel, ignore_errors=True)        # reste d'une reprise interrompue, à nous
+        attendus = _membres_surs(z)
+        if cible.is_symlink() or getattr(cible, "is_junction", lambda: False)() or not cible.is_dir():
+            raise PieceRefusee("cache absent ou lié à un autre dossier")
+        trouves = set()
+        for dossier, dirs, noms in os.walk(cible, followlinks=False):
+            for nom in dirs + noms:
+                chemin = Path(dossier) / nom
+                if chemin.is_symlink() or getattr(chemin, "is_junction", lambda: False)():
+                    raise PieceRefusee("lien interdit dans le cache")
+            for nom in noms:
+                chemin = Path(dossier) / nom
+                relatif = chemin.relative_to(cible).as_posix()
+                if relatif not in attendus or not chemin.is_file():
+                    raise PieceRefusee(f"fichier inattendu dans le cache : {relatif}")
+                membre = attendus[relatif]
+                if chemin.stat().st_size != membre.file_size:
+                    raise PieceRefusee(f"taille différente dans le cache : {relatif}")
+                with chemin.open("rb") as local, z.open(membre) as source:
+                    for bloc in iter(lambda: source.read(1 << 20), b""):
+                        if local.read(len(bloc)) != bloc:
+                            raise PieceRefusee(f"octets différents dans le cache : {relatif}")
+                trouves.add(relatif)
+        if trouves != set(attendus):
+            raise PieceRefusee("fichiers manquants dans le cache")
+
+
+def _deballer(zip_: Path, cible: Path) -> None:
+    """Déballe dans un dossier temporaire propre à cet appel, sans effacer un cache existant."""
+    import zipfile
+
+    with zipfile.ZipFile(zip_) as z, tempfile.TemporaryDirectory(dir=cible.parent) as temporaire:
+        _membres_surs(z)
+        partiel = Path(temporaire) / "contenu"
         z.extractall(partiel)
-    os.replace(partiel, cible)
+        if cible.exists() or cible.is_symlink():
+            raise PieceRefusee("cache déjà présent pendant le déballage")
+        os.rename(partiel, cible)
 
 
 def rapatrier_fenetre(gh: Any, workflow: str, *, depuis: str, dossier: Path,
@@ -181,30 +249,38 @@ def rapatrier_fenetre(gh: Any, workflow: str, *, depuis: str, dossier: Path,
         for art in sorted({n[len(prefixe):-len(".zip")] for n in archivees} | set(vivants)):
             nom = nom_de_piece(workflow, run["id"], art)
             cible = dossier / nom[:-len(".zip")]
-            if cible.is_dir():
-                bilan["deja"] += 1
-                bilan["dossiers"].append(cible)
-                continue
-            zip_ = dossier / nom
             try:
-                if nom in archivees:
-                    gh.telecharger_piece(tag, nom, zip_)
-                    attendu = archivees[nom].get("digest")
-                else:
-                    gh.telecharger_artefact(vivants[art]["id"], zip_)
-                    attendu = vivants[art].get("digest")
-                if not attendu or _sha256(zip_) != attendu:
-                    raise PieceRefusee(f"{nom} : empreinte différente de celle publiée par GitHub")
-                _deballer(zip_, cible)
-                bilan["dossiers"].append(cible)
+                with tempfile.TemporaryDirectory(dir=dossier) as temporaire:
+                    zip_ = Path(temporaire) / nom
+                    if nom in archivees:
+                        attendu = archivees[nom].get("digest")
+                        if not attendu:
+                            raise PieceRefusee(f"{nom} : empreinte distante absente")
+                        gh.telecharger_piece(tag, nom, zip_)
+                    else:
+                        attendu = vivants[art].get("digest")
+                        if not attendu:
+                            raise PieceRefusee(f"{nom} : empreinte distante absente")
+                        gh.telecharger_artefact(vivants[art]["id"], zip_)
+                    if _sha256(zip_) != attendu:
+                        raise PieceRefusee(f"{nom} : empreinte différente de celle publiée par GitHub")
+                    if cible.exists() or cible.is_symlink():
+                        _verifier_deballage(zip_, cible)
+                        bilan["deja"] += 1
+                    else:
+                        _deballer(zip_, cible)
+                    bilan["dossiers"].append(cible)
             except Exception as exc:  # noqa: BLE001 — une pièce refusée ne bloque pas les autres
                 bilan["refuses"].append({"piece": nom, "raison": str(exc)[:300]})
                 if REFUS_DE_RYTHME.search(str(exc)):
                     bilan["arrete"] = f"GitHub refuse pour le rythme : {exc}"[:300]
                     return bilan
-            finally:
-                zip_.unlink(missing_ok=True)
     return bilan
+
+
+#: 20/12/2026 06:05 : chaque « gh » (réseau seulement, ≈ 3 % d'un cœur) part en priorité sous-normale. Mesure : processeur
+#: à 99 %, un téléchargement en priorité basse tirait 0,1 à 0,4 Mo/s, en sous-normale 2,4 Mo/s. Les calculs restent bas.
+PRIORITE_GH = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
 
 
 class GitHubParGh:
@@ -216,7 +292,7 @@ class GitHubParGh:
 
     def _api(self, chemin: str, *, paginer: bool = False) -> Any:
         args = [self.gh, "api"] + (["--paginate", "--slurp"] if paginer else []) + [chemin]
-        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", creationflags=PRIORITE_GH)
         if r.returncode != 0:
             if "Not Found" in r.stderr or "HTTP 404" in r.stderr:
                 return None
@@ -236,7 +312,7 @@ class GitHubParGh:
     def telecharger_artefact(self, artefact_id: Any, chemin: Path) -> None:
         with open(chemin, "wb") as f:
             r = subprocess.run([self.gh, "api", f"repos/{self.depot}/actions/artifacts/{artefact_id}/zip"], stdout=f,
-                               stderr=subprocess.PIPE)
+                               stderr=subprocess.PIPE, creationflags=PRIORITE_GH)
         if r.returncode != 0:
             raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:300])
 
@@ -250,21 +326,42 @@ class GitHubParGh:
 
     def creer_release(self, tag: str, titre: str, notes: str) -> None:
         r = subprocess.run([self.gh, "release", "create", tag, "--repo", self.depot, "--title", titre, "--notes", notes,
-                            "--latest=false"], capture_output=True, text=True, encoding="utf-8")
+                            "--latest=false"], capture_output=True, text=True, encoding="utf-8",
+                           creationflags=PRIORITE_GH)
         if r.returncode != 0 and "already exists" not in r.stderr:
             raise RuntimeError(r.stderr.strip()[:300])
 
     def envoyer(self, tag: str, chemin: Path) -> None:
-        r = subprocess.run([self.gh, "release", "upload", tag, str(chemin), "--repo", self.depot, "--clobber"],
-                           capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([self.gh, "release", "upload", tag, str(chemin), "--repo", self.depot],
+                           capture_output=True, text=True, encoding="utf-8", creationflags=PRIORITE_GH)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip()[:300])
+
+    def renommer_piece(self, identifiant: int, nom: str) -> None:
+        """Renomme un asset existant sans supprimer ses octets."""
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", nom) or nom in (".", ".."):
+            raise PieceRefusee("nom de pièce interdit")
+        r = subprocess.run([self.gh, "api", "--method", "PATCH",
+                            f"repos/{self.depot}/releases/assets/{int(identifiant)}", "-f", f"name={nom}"],
+                           capture_output=True, text=True, encoding="utf-8", creationflags=PRIORITE_GH)
         if r.returncode != 0:
             raise RuntimeError(r.stderr.strip()[:300])
 
     def telecharger_piece(self, tag: str, nom: str, chemin: Path) -> None:
-        r = subprocess.run([self.gh, "release", "download", tag, "--repo", self.depot, "--pattern", nom, "--dir",
-                            str(chemin.parent), "--clobber"], capture_output=True, text=True, encoding="utf-8")
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr.strip()[:300])
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", nom) or nom in (".", ".."):
+            raise PieceRefusee("nom de pièce interdit")
+        chemin = Path(chemin)
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=chemin.parent) as temporaire:
+            r = subprocess.run([self.gh, "release", "download", tag, "--repo", self.depot, "--pattern", nom,
+                                "--dir", temporaire], capture_output=True, text=True, encoding="utf-8",
+                               creationflags=PRIORITE_GH)
+            if r.returncode != 0:
+                raise RuntimeError(r.stderr.strip()[:300])
+            source = Path(temporaire) / nom
+            if not source.is_file():
+                raise RuntimeError("pièce téléchargée introuvable")
+            os.link(source, chemin)
 
 
 def main(argv: list[str] | None = None) -> int:

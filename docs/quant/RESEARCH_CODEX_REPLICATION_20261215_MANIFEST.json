@@ -1,0 +1,49 @@
+{
+  "schema": "alina.codex.replication_echantillonnage.v1",
+  "n_train": 512,
+  "n_futur": 96,
+  "taille_max": 15728640,
+  "journaux": [
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/22763c9cf095da92c18b0719510f9a1a0b781e033aab85dfda2a34bd7c5ab1a6/TRIALS.jsonl",
+      "octets": 3123283,
+      "sha256": "b3a1bba44591f673fc9fec25e6aae3507066c6cb122bbe4e0cc4138300202d5e"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/297901767ceed2c6e3208396d90ad8f31d773fd33072f2a8672fc3259cd73848/TRIALS.jsonl",
+      "octets": 11840982,
+      "sha256": "d50fd17ad6323212e68eaab9a834e5e84a46470ec696e8b4180dcdbb11ebe19a"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/67cb8a319cda3496032645e78943aa910885bfecf6f4d981f46b4bf87165ddc9/TRIALS.jsonl",
+      "octets": 6956725,
+      "sha256": "b88f41a16b6234663a26089a4d51c40c7db932871d36f53f5fe0d473c3356e58"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/7eafcf34edbd274bd93da3befcb011ff4a7f8b5aa0f4cd2b56186416c7631b86/TRIALS.jsonl",
+      "octets": 2522837,
+      "sha256": "de346c0aaa27023388b5ff47801c15e41fa23eca58e10bdcd715a30bdc679eed"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/85f89262c6f176c823f1dff99b0653c1091f03750dc60dcbfbbd5977aaeaeb82/TRIALS.jsonl",
+      "octets": 3828253,
+      "sha256": "2835f83c0aed7faf55cec3869f38ce4a55bca990dd95479bd439c65c0aa4b6ab"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/add32cbe7e784ce6cf3c0b9e78d49f2c0e3dd83ec8fd8081466041aa7403262b/TRIALS.jsonl",
+      "octets": 2205000,
+      "sha256": "37a62e14e2fe26d012cd262680037943b62d2d8a01bcc4bcfbe8a7dded03b732"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/ec2efbbade7e4e7f2dfc75eefa0798ece18d9201a071c8430df131947ba0979e/TRIALS.jsonl",
+      "octets": 621643,
+      "sha256": "3fa31a799b7f4b6ea42236afb60e619e24c11e85c6bd4a352f5dd9f708630f27"
+    },
+    {
+      "path": "runtime/codex_research/copy_vault_continuous_lab/f120ab7eb74e443dcff8d8e37e5bbdd9b1594e05b7299553e6434ff6e753c7d8/TRIALS.jsonl",
+      "octets": 838500,
+      "sha256": "e37eafcc25ec75a79c257ace4dcd1f86fdd67f88cb15713403fbecf403cf84ae"
+    }
+  ],
+  "limite": "Sélection par taille, historique exploratoire potentiellement corrélé."
+}

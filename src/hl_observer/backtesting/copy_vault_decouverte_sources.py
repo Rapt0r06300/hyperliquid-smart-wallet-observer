@@ -231,7 +231,7 @@ def fusionner_fenetres(morceaux: Iterable[Mapping[str, tuple[np.ndarray, np.ndar
     par_vault: dict[str, set[tuple[int, int]]] = {}
     for m in morceaux:
         for v, (debut, fin) in m.items():
-            par_vault.setdefault(str(v).lower(), set()).update(zip(debut.tolist(), fin.tolist()))
+            par_vault.setdefault(str(v).lower(), set()).update(zip(debut.tolist(), fin.tolist(), strict=True))
     return {v: _trier(s) for v, s in par_vault.items()}
 
 
@@ -271,7 +271,7 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
     ``fenetres`` (vault -> debuts, fins des releves REST complets) : produit la cloture observee de chaque decision."""
     config = config or D.DecouverteConfig()
     rejets: dict[str, int] = {}
-    sortie = [*D.COLONNES_DECISIONS, "obs", "crossed", "observe_en_direct", "aggregation_closed_at_ms"]
+    sortie = [*D.COLONNES_DECISIONS, "vault", "premier_fill_usd", "obs", "crossed", "observe_en_direct", "aggregation_closed_at_ms"]
     if not colonnes or not len(colonnes.get("t", ())):
         return pd.DataFrame(columns=sortie), rejets
     u, tid = colonnes.pop("unit").astype(np.int64), colonnes.pop("tid")
@@ -313,6 +313,13 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
     obs_direct = obs_valide & ((obs - t) <= MAX_DELAI_OBSERVATION_DIRECTE_MS)
     direct_group = np.bincount(ident, weights=obs_direct.astype(np.int64)) == n_fills
     obs_groupe = np.where(obs_complet, obs_max, -1).astype(np.int64)
+    # Premier fill reçu sans ambiguïté. Plusieurs fills à la même réception ne sont pas ordonnés.
+    obs_min = np.minimum.reduceat(np.where(obs_valide, obs, np.iinfo(np.int64).max), p)
+    premier_recu = obs_valide & (obs == obs_min[ident])
+    n_premiers = np.bincount(ident, weights=premier_recu.astype(np.int64))
+    montant_premier = np.bincount(ident, weights=np.where(premier_recu, usd, 0.0))
+    montant_premier[~obs_complet | (n_premiers != 1)] = np.nan
+    del obs_min, premier_recu, n_premiers
     # La valeur finale d'un groupe n'est pas connue au dernier fill : une autre occurrence peut encore
     # rejoindre le même groupe pendant gap_ms. Cette échéance reste une estimation exploratoire;
     # seule une clôture effectivement observée peut autoriser la validation directe.
@@ -331,9 +338,10 @@ def decisions_depuis_colonnes(colonnes: dict[str, np.ndarray], codes: Codes, *, 
     croise = crossed[p].astype(float)
     croise[croise < 0] = np.nan
     dec = pd.DataFrame({
-        "unit": vaults[u[p]], "coin": noms_coins[coin[p]], "signe": signe[p].astype(int),
+        "unit": vaults[u[p]], "vault": vaults[u[p]], "coin": noms_coins[coin[p]], "signe": signe[p].astype(int),
         "action": np.array(D.ACTIONS, dtype=object)[action[p]], "t0": t[p], "t_last": t_last,
         "t_available": t_available, "notional": np.bincount(ident, weights=usd), "n_fills": n_fills,
+        "premier_fill_usd": montant_premier,
         "obs": obs_groupe, "crossed": croise, "observe_en_direct": direct_group,
         "aggregation_closed_at_ms": cloture,
     })

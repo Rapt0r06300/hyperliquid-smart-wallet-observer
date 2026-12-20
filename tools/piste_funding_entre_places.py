@@ -45,7 +45,7 @@ RACINE = Path(__file__).resolve().parents[1]
 if str(RACINE / "src") not in sys.path:
     sys.path.insert(0, str(RACINE / "src"))
 
-from hl_observer.datasets.flux_compresse import ouvrir_lecture  # noqa: E402
+from hl_observer.datasets.flux_compresse import lister_rubans_complets, ouvrir_lecture  # noqa: E402
 
 FAMILLE = Path("runtime") / "coffre_certifie" / "local" / "shards" / "venue_dispersion"
 PREMIER_JOUR, DERNIER_JOUR = "2026-11-10", "2026-12-07"
@@ -65,6 +65,9 @@ def _fini(x: object) -> bool:
 def lire(racine: Path):
     """Les relevés du coffre, sans doublon (même seconde, même pièce)."""
     vus: set[tuple[int, str]] = set()
+    # 15/12/2026 - audit D de Grok Bot, P9 : les fragments partis sur GitHub reviennent d'abord ; s'il en manque un,
+    # la piste refuse (CoffreIncomplet) au lieu de mesurer moins. La liste lue reste celle d'avant (clair compris).
+    lister_rubans_complets(racine / FAMILLE)
     for fichier in sorted((racine / FAMILLE).iterdir()):
         if not fichier.is_file() or ".jsonl" not in fichier.name:
             continue

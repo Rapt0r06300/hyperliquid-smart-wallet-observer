@@ -29,6 +29,62 @@ def _index_vide():
     INDEX.oublier_les_index()
 
 
+def test_mutation_hors_sondes_invalide_les_horodatages():
+    rows = _carnets(1_000)
+    ancien = INDEX.index_des_carnets(rows)
+    assert ancien.horodatages_exacts()[500] == BASE + 500_000
+    rows[500]["ts_ms"] = BASE + 9_000_000
+    nouveau = INDEX.index_des_carnets(rows)
+    assert nouveau is not ancien
+    assert nouveau.horodatages_exacts()[500] == rows[500]["ts_ms"]
+    assert nouveau.horodatages_de_reference() is None
+
+
+def test_recherche_revalide_un_index_conserve_par_appelant():
+    rows = _carnets(1_000)
+    index = INDEX.index_des_carnets(rows)
+    index.horodatages_exacts()
+    rows[500]["ts_ms"] += 500
+    row, age = INDEX._last_at_or_before(rows, BASE + 500_000, 1_000, index)
+    assert row is rows[499] and age == 1_000
+    row, retard = INDEX._first_at_or_after(rows, BASE + 500_000, 500, index)
+    assert row is rows[500] and retard == 500
+
+
+def test_photographie_isole_les_champs_indexes_et_interdit_les_mutations():
+    rows = _carnets(1_000)
+    figes = INDEX.figer_carnets(rows)
+    index = INDEX.index_des_carnets(figes)
+    assert index.horodatages_exacts()[500] == BASE + 500_000
+    rows[500]["ts_ms"] = BASE + 9_000_000
+    assert figes[500]["ts_ms"] == BASE + 500_000
+    assert INDEX.index_des_carnets(figes) is index
+    assert INDEX.index_des_carnets(index.continus()[0]) is INDEX.index_des_carnets(index.continus()[0])
+    with pytest.raises(TypeError):
+        figes[500]["ts_ms"] = 1
+    with pytest.raises(TypeError):
+        figes.append({})
+
+
+def test_champ_index_non_scalaire_ne_peut_pas_rester_en_cache():
+    rows = _carnets(1_000)
+    rows[500]["checkpoint_id"] = []
+    ancien = INDEX.index_des_carnets(rows)
+    rows[500]["checkpoint_id"].append("m:ENTRY")
+    assert INDEX.index_des_carnets(rows) is not ancien
+    with pytest.raises(ValueError, match="non scalaire"):
+        INDEX.figer_carnets(rows)
+
+
+def test_replay_refuse_les_champs_index_invalides_sans_planter():
+    rows = _carnets(1_000)
+    rows[500]["checkpoint_id"] = []
+    trades, audit = cv.replay_metaorders(_metaordres(2), {"BTC": rows}, horizon_ms=60_000,
+                                        require_causal_observation=True)
+    assert trades == []
+    assert audit["INVALID_OBSERVED_BOOK"] == 2
+
+
 def _book(ts, bid=100.0, *, line=1, causal=True):
     ask = bid + 2.0
     row = {"coin": "BTC", "ts_ms": ts, "bid": bid, "ask": ask, "capacity_usd": 1_000.0,
@@ -189,7 +245,8 @@ def test_le_replay_n_indexe_qu_une_fois_par_marche_et_rend_les_memes_trades(monk
     # construit une seule fois et des resultats identiques, pas le nombre de trades. Le placebo (sens inverse) n'a
     # plus forcement le meme nombre de trades : l'admission depend du capital restant, donc du chemin des gains.
     assert audit["metaorders_considered"] == 300 and len(trades) >= 50 and len(placebo) > 0
-    assert constructions == [20_000, 20_000]                          # la liste, puis ses carnets continus
+    # Chaque replay possède sa photographie, puis son index de carnets continus.
+    assert constructions == [20_000, 20_000, 20_000, 20_000]
     # mêmes trades sans aucune mémorisation (chaque appel recalcule tout, comme le moteur d'origine)
     monkeypatch.setattr(INDEX, "SEUIL_INDEX", 10**9)
     INDEX.oublier_les_index()

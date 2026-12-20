@@ -154,6 +154,32 @@ def attendre_sous_bail(secondes: float, *, valide, dormir=time.sleep, horloge=ti
     return None
 
 
+def bail_illisible_tolere(motif: str, fichier_du_bail: Path, expire_ms: object, *,
+                          maintenant_ms: int | None = None) -> bool:
+    """16/12/2026 19:02 : le natif, sain depuis 17:37, a ete arrete sur UNE lecture ratee du bail, au moment ou la
+    memoire manquait ; la relance a coute un trou sur les 4 places et ~89 000 ticks bitget jetes. Illisible n'est pas
+    revoque : vrai seulement si le fichier est TOUJOURS LA (l'arret volontaire le supprime : arret immediat) et si la
+    DERNIERE lecture valide promettait encore du temps. Jamais au-dela de cette echeance (toujours ferme a l'echec)."""
+    if motif != "COLLECTOR_LEASE_UNREADABLE" or type(expire_ms) is not int:
+        return False
+    maintenant = int(time.time() * 1000) if maintenant_ms is None else int(maintenant_ms)
+    if maintenant >= expire_ms:
+        return False
+    try:
+        return Path(fichier_du_bail).resolve().is_file()
+    except OSError:
+        return False
+
+
+def _pourquoi_illisible(fichier_du_bail: Path) -> str:
+    """Diagnostic d'une lecture ratee : le TYPE d'erreur seulement (jamais le contenu : il porte le jeton)."""
+    try:
+        Path(fichier_du_bail).resolve().read_bytes()
+    except OSError as exc:
+        return f"{type(exc).__name__} winerror={getattr(exc, 'winerror', None)}"
+    return "relu sans erreur juste apres"
+
+
 def _next_restart_backoff(
     previous_s: float,
     returncode: int | None,
@@ -250,6 +276,7 @@ def run(
                 "[pass] lease=%s expires_at_ms=%s\n"
                 % (payload.get("lease_id"), payload.get("expires_at_ms"))
             )
+            echeance_valide_ms = payload.get("expires_at_ms")
             # `-u` : sortie NON BUFFERISEE. Mesure du 13/11 pendant la campagne de 6 jours :
             # 5 collecteurs PARFAITEMENT VIVANTS avaient un journal fige depuis 140 a 248 minutes,
             # parce que Python bufferise par blocs des que stdout n'est pas un terminal. La
@@ -285,9 +312,24 @@ def run(
             output_pump.start()
             try:
                 next_heartbeat = started_at + _HEARTBEAT_INTERVAL_S
+                tolere = False
                 while child.poll() is None:
-                    valid, reason, _ = validate_lease(lease_file, lease_token, root)
-                    if not valid:
+                    valid, reason, relu = validate_lease(lease_file, lease_token, root)
+                    if valid:
+                        if isinstance(relu, dict):
+                            echeance_valide_ms = relu.get("expires_at_ms")
+                        if tolere:
+                            output.write_text("[bail-relu] le bail se relit de nouveau : le collecteur continue\n")
+                            tolere = False
+                    elif bail_illisible_tolere(reason, lease_file, echeance_valide_ms):
+                        if not tolere:
+                            reste_s = (echeance_valide_ms - time.time() * 1000) / 1000
+                            output.write_text(
+                                f"[bail-illisible-tolere] {reason} ({_pourquoi_illisible(lease_file)}) : fichier "
+                                f"present, la derniere lecture valide court encore {reste_s:.0f} s ; relu chaque "
+                                "seconde, arret a cette echeance\n")
+                            tolere = True
+                    else:
                         output.write_text(f"[bounded-stop-worker] {reason}\n")
                         _stop_child(child)
                         return 0

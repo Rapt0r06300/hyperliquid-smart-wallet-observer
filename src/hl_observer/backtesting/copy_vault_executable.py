@@ -18,6 +18,7 @@ from hl_observer.backtesting.copy_vault_book_index import (
 from hl_observer.backtesting.copy_vault_book_index import (
     _strict_positive_timestamp as _strict_positive_timestamp,
 )
+from hl_observer.backtesting.copy_vault_book_index import figer_carnets
 from hl_observer.backtesting.copy_vault_book_index import (
     index_des_carnets as index_des_carnets,
 )
@@ -67,6 +68,7 @@ from hl_observer.backtesting.copy_vault_protocol import (
     expected_open_direction,
     protocol_signature,
 )
+from hl_observer.collection.forward_poll_fills import is_local_forward_source
 from hl_observer.economics.assumptions import (
     CostComponentReceipt as CostComponentReceipt,
 )
@@ -407,6 +409,7 @@ def replay_metaorders(
     books_by_coin: Mapping[str, list[dict[str, Any]]],
     *, horizon_ms: int, start_ms: int | None = None, end_ms: int | None = None,
     direction_multiplier: int = 1, require_causal_observation: bool = False,
+    require_local_forward_source: bool = False,
     economic_mode: EconomicRunMode | str = EconomicRunMode.EXPLORATORY,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     counters: dict[str, int] = {
@@ -422,6 +425,9 @@ def replay_metaorders(
     trades: list[dict[str, Any]] = []
     seen: set[str] = set()
     candidates: list[tuple[int, dict[str, Any]]] = []
+    # Une copie superficielle fige les champs indexés pour toute la passe.
+    # Les marchés sans signal ne sont jamais copiés.
+    livres_figes: dict[str, list[dict[str, Any]] | None] = {}
     for metaorder in sorted(metaorders, key=lambda row: int(row["signal_ts_ms"])):
         signal_ms = int(metaorder["signal_ts_ms"])
         if start_ms is not None and signal_ms < int(start_ms):
@@ -429,11 +435,26 @@ def replay_metaorders(
         if end_ms is not None and signal_ms > int(end_ms):
             continue
         counters["metaorders_considered"] += 1
+        if require_local_forward_source and not (
+            is_local_forward_source(metaorder.get("signal_source"))
+            and metaorder.get("signal_time_basis") == "LOCAL_RECEIPT"
+        ):
+            counters["NON_LOCAL_FORWARD_SOURCE"] = counters.get("NON_LOCAL_FORWARD_SOURCE", 0) + 1
+            continue
         if require_causal_observation and metaorder.get("causal_forward_eligible") is not True:
             counters["NON_CAUSAL_FORWARD_SIGNAL"] = counters.get("NON_CAUSAL_FORWARD_SIGNAL", 0) + 1
             continue
+        coin = str(metaorder["coin"])
+        if coin not in livres_figes:
+            try:
+                livres_figes[coin] = figer_carnets(liste_des_carnets(books_by_coin.get(coin, [])))
+            except (TypeError, ValueError):
+                livres_figes[coin] = None
+        if livres_figes[coin] is None:
+            counters["INVALID_OBSERVED_BOOK"] = counters.get("INVALID_OBSERVED_BOOK", 0) + 1
+            continue
         trade, reason = execute_metaorder(
-            metaorder, liste_des_carnets(books_by_coin.get(str(metaorder["coin"]), [])),
+            metaorder, livres_figes[coin] or [],
             horizon_ms=int(horizon_ms), direction_multiplier=direction_multiplier,
             require_causal_books=require_causal_observation,
             economic_mode=economic_mode,
@@ -1254,6 +1275,7 @@ def evaluate_frozen(
         trades, diagnostics = replay_metaorders(
             metaorders, books_by_coin, horizon_ms=horizon, start_ms=start_ms, end_ms=end_ms,
             require_causal_observation=causal_all_segments or name == "forward",
+            require_local_forward_source=name == "forward",
             economic_mode=economic_mode,
         )
         result["segments"][name] = {"summary": summarize(trades), "diagnostics": diagnostics}

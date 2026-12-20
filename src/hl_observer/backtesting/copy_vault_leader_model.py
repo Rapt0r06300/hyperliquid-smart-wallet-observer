@@ -36,6 +36,7 @@ from hl_observer.backtesting.copy_vault_persistence import (
     evaluer_notes,
     period_returns,
     summarize,
+    valeurs_debut_periodes,
 )
 
 H_LEADER_MODEL = "copy_vault_leader_selection_model"
@@ -73,17 +74,22 @@ def build_panel(
     config = config or PersistenceConfig()
     par_vault = {vault: period_returns(curve, period_days=period_days, config=config)
                  for vault, curve in sorted(curves.items())}
-    periodes = sorted({k for cellules in par_vault.values() for k in cellules})
+    observees = {k for cellules in par_vault.values() for k in cellules}
+    # Une période sans aucun rendement reste un trou sur la grille temporelle.
+    periodes = list(range(min(observees), max(observees) + 1)) if observees else []
     vaults = [vault for vault, cellules in par_vault.items() if cellules]
     forme = (len(vaults), len(periodes))
     panel = {"vaults": vaults, "periodes": periodes,
              "ret": np.full(forme, np.nan), "valeur_debut": np.full(forme, np.nan), "flux": np.full(forme, np.nan)}
     colonne = {k: j for j, k in enumerate(periodes)}
     for i, vault in enumerate(vaults):
+        # La valeur connue au début ne dépend pas de la disponibilité du PnL
+        # à la fin de la période que l'on souhaite justement prédire.
+        panel["valeur_debut"][i] = valeurs_debut_periodes(
+            curves[vault], periodes, period_days=period_days, config=config)
         for k, cellule in par_vault[vault].items():
             j = colonne[k]
             panel["ret"][i, j] = cellule["ret"]
-            panel["valeur_debut"][i, j] = cellule["valeur_debut"]
             panel["flux"][i, j] = cellule["flux_ratio"]
     return panel
 
@@ -101,7 +107,11 @@ def features_at(panel: Mapping[str, Any], t: int, *, min_history: int = 4) -> tu
         return X, np.zeros(n, dtype=bool)
     passe = ret[:, :t]
     recents = passe[:, t - min_history:t]
-    notables = ~np.isnan(recents).any(axis=1) & ~np.isnan(valeur[:, t]) & (valeur[:, t] > 0)
+    flux_recents = flux[:, t - min_history:t]
+    # Un flux inconnu ne vaut pas zéro. Un modèle utilisant cette caractéristique
+    # ne peut noter un vault dont la fenêtre de flux est incomplète.
+    notables = (np.isfinite(recents).all(axis=1) & np.isfinite(flux_recents).all(axis=1)
+                & np.isfinite(valeur[:, t]) & (valeur[:, t] > 0))
     # même univers que l'étude de persistance : un vault sans aucune variation récente n'a rien à copier
     with np.errstate(invalid="ignore"):
         notables &= np.where(notables, recents.std(axis=1, ddof=1), 0.0) > SEUIL_ACTIVITE
@@ -112,7 +122,6 @@ def features_at(panel: Mapping[str, Any], t: int, *, min_history: int = 4) -> tu
         ecart_12 = np.where(connus_12 >= 6, np.nanstd(np.where(connus_12[:, None] >= 6, douze, 0.0), axis=1), np.nan)
     cumul = np.nancumsum(np.where(np.isnan(passe), 0.0, passe), axis=1)
     sommet = np.maximum.accumulate(cumul, axis=1)
-    flux_recents = flux[:, t - min_history:t]
     X[:, 0] = passe[:, t - 1]
     X[:, 1] = recents.mean(axis=1)
     X[:, 2] = np.where(np.isnan(moyenne_12), X[:, 1], moyenne_12)      # historique court : repli sur 4 périodes
@@ -120,7 +129,8 @@ def features_at(panel: Mapping[str, Any], t: int, *, min_history: int = 4) -> tu
     X[:, 4] = cumul[:, -1] - sommet[:, -1]
     X[:, 5] = (~np.isnan(passe)).sum(axis=1)
     X[:, 6] = np.log10(np.where(valeur[:, t] > 0, valeur[:, t], np.nan))
-    X[:, 7] = np.where(np.isnan(flux_recents).any(axis=1), 0.0, flux_recents.sum(axis=1))
+    X[:, 7] = flux_recents.sum(axis=1)
+    notables &= np.isfinite(X).all(axis=1)
     X[~notables] = np.nan
     return X, notables
 
@@ -181,6 +191,8 @@ def verdict_modele(resume: Mapping[str, Any], persistence: PersistenceConfig | N
     if dates < persistence.min_dates or resume.get("ic_intervalle") is None:
         return {**base, "status": "MORE_DATA",
                 "reason": f"{dates} dates notées ; il en faut au moins {persistence.min_dates}"}
+    if resume.get("bootstrap_bloc_effectif", 1) < 2:
+        return {**base, "status": "MORE_DATA", "reason": "dates contiguës insuffisantes pour le bootstrap par blocs"}
     ic_bas, ic_haut = resume["ic_intervalle"]
     ex_bas, ex_haut = resume["exces_tete_intervalle_bps_jour"]
     net = resume.get("tete_nette_intervalle_bps_jour")

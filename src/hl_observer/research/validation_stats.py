@@ -129,7 +129,8 @@ def pbo_all_attempts(
     """Calculate CSCV PBO while preserving the exact count of all attempts.
 
     Every attempt must provide a unique identifier and a complete sequence of
-    net performance values under ``performance_by_block``. Invalid or failed
+    net performance values under ``performance_by_block`` and matching explicit
+    ``block_ids``. Invalid or failed
     attempts remain counted in ``n_attempts_total`` but make PBO unmeasurable;
     they are never silently dropped or replaced with zeros. This is a
     PAPER/read-only analysis of already observed values and cannot promote a
@@ -163,7 +164,14 @@ def pbo_all_attempts(
     seen_ids: set[str] = set()
     invalid: list[str] = []
     expected_blocks: int | None = None
+    reference_block_ids: tuple[Any, ...] | None = None
+    block_ids_present: bool | None = None
     for position, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            identifiant = f"<row:{position}>"
+            base["attempt_ids"].append(identifiant)
+            invalid.append(identifiant)
+            continue
         attempt_id = row.get("attempt_id")
         attempt_key = str(attempt_id) if attempt_id is not None else f"<row:{position}>"
         base["attempt_ids"].append(attempt_key)
@@ -196,6 +204,27 @@ def pbo_all_attempts(
                     valid = False
                 if valid:
                     matrices.append(numeric)
+        if valid:
+            block_ids = row.get("block_ids")
+            present = block_ids is not None
+            if block_ids_present is None:
+                block_ids_present = present
+            elif present != block_ids_present:
+                valid = False
+            if present:
+                if isinstance(block_ids, (str, bytes)) or not isinstance(block_ids, Sequence):
+                    valid = False
+                else:
+                    ids = tuple(block_ids)
+                    if (len(ids) != len(numeric) or any(type(v) not in (str, int) or v == "" for v in ids)
+                            or len(set(ids)) != len(ids)):
+                        valid = False
+                    elif reference_block_ids is None:
+                        reference_block_ids = ids
+                    elif ids != reference_block_ids:
+                        valid = False
+            if not valid:
+                matrices.pop()
         if not valid:
             invalid.append(attempt_key)
 
@@ -208,11 +237,19 @@ def pbo_all_attempts(
     if len(matrices) < 2 or (expected_blocks or 0) < 4 or (expected_blocks or 0) % 2:
         base["reason"] = "matrice_insuffisante_pour_cscv"
         return base
+    if block_ids_present is not True:
+        base["reason"] = "identites_blocs_absentes"
+        base["block_alignment_verified"] = False
+        return base
     result = pbo_cscv(matrices, max_partitions=max_partitions, graine=seed)
     base.update(
         pbo=result.get("pbo"),
         n_blocks=int(result.get("n_blocs") or 0),
         n_partitions=int(result.get("n_partitions") or 0),
+        n_partitions_total=result.get("n_partitions_total"),
+        partitions_exhaustives=result.get("partitions_exhaustives"),
+        graine=result.get("graine"),
+        block_alignment_verified=block_ids_present is True,
         status="PROVEN" if result.get("pbo") is not None else "UNMEASURABLE",
         verdict=result.get("verdict", "INSUFFISANT"),
         reason=None if result.get("pbo") is not None else result.get("verdict"),
@@ -276,26 +313,131 @@ def stationary_bootstrap(x: Sequence[float], *, p: float = 0.1, n: int = 1000, s
     return out
 
 
-def model_confidence_set(pertes_par_modele: Mapping[str, Sequence[float]], *, alpha: float = 0.1) -> dict:
-    """Model Confidence Set (version deterministe simplifiee) : elimine iterativement le PIRE modele
-    tant que l'ecart pire-meilleur depasse un seuil relatif, jusqu'a un ensemble d'EQUIVALENCE."""
-    noms = list(pertes_par_modele.keys())
-    if not noms:
-        return {"mcs": [], "elimines": [], "meilleur": None}
-    moy = {k: (sum(v) / len(v) if v else float("inf")) for k, v in pertes_par_modele.items()}
-    survivants = list(noms)
-    elimines: list = []
-    while len(survivants) > 1:
-        worst = max(survivants, key=lambda k: moy[k])
-        pertes = [moy[k] for k in survivants]
-        etendue = max(pertes) - min(pertes)
-        moyenne = sum(pertes) / len(pertes)
-        if moyenne <= 0 or etendue <= alpha * abs(moyenne):
+MIN_EXPECTED_MCS_BLOCKS = 30
+
+
+def model_confidence_set(
+    pertes_par_modele: Mapping[str, Sequence[float]], *, alpha: float = 0.1,
+    n_bootstrap: int = 999, p: float = 0.1, seed: int = 7, max_work: int = 50_000_000,
+) -> dict:
+    """Sequential range MCS with joint stationary bootstrap of aligned losses.
+
+    Based on Hansen, Lunde and Nason (2011). The caller must align observations
+    in time and choose a suitable block length (mean length 1/p). Degenerate
+    nonzero loss differences cannot be studentized and leave the set unfiltered.
+    `meilleur_observe` is descriptive. `meilleur` requires a single survivor
+    after comparison and never establishes positive economic performance.
+    The minimum expected number of bootstrap blocks is a conservative screening
+    rule, not a guarantee of calibration. Stationarity and block length still
+    need validation for the series being studied.
+    """
+    alpha = _validated_alpha(alpha)
+    if type(n_bootstrap) is not int or n_bootstrap < 99 or type(seed) is not int:
+        raise ValueError("n_bootstrap must be >= 99 and seed must be an integer")
+    if type(max_work) is not int or max_work < 1:
+        raise ValueError("max_work must be a positive integer")
+    if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 < p <= 1:
+        raise ValueError("p must be in (0, 1]")
+    if not isinstance(pertes_par_modele, Mapping) or any(
+        not isinstance(name, str) or not name for name in pertes_par_modele
+    ):
+        raise ValueError("model names must be non-empty strings")
+    names = sorted(pertes_par_modele)
+    base = {"mcs": names, "elimines": [], "meilleur": None, "meilleur_observe": None, "status": "UNMEASURABLE",
+            "method": "RANGE_STATIONARY_BOOTSTRAP", "tests": [], "real_execution": False,
+            "promotion_eligible": False, "inference_assumptions": "STATIONARITY_AND_BLOCK_LENGTH_REQUIRED"}
+    if not names:
+        return base
+    losses = []
+    for name in names:
+        values = pertes_par_modele[name]
+        if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
+            return base
+        try:
+            if any(isinstance(v, (bool, str, bytes)) for v in values):
+                return base
+            numeric = [float(v) for v in values]
+        except (TypeError, ValueError, OverflowError):
+            return base
+        if not all(math.isfinite(v) for v in numeric):
+            return base
+        losses.append(numeric)
+    n = len(losses[0])
+    if n < 4 or any(len(row) != n for row in losses):
+        return base
+    # Upper bound for joint resampling and repeated pairwise range tests.
+    estimated_work = n_bootstrap * (n * len(names) + len(names) ** 3)
+    if estimated_work > max_work:
+        return {**base, "reason": "RESOURCE_BUDGET_EXCEEDED", "estimated_work": estimated_work}
+    # Scale the entire panel together to avoid overflow without changing t-statistics.
+    scale = max(abs(value) for row in losses for value in row) or 1.0
+    losses = [[value / scale for value in row] for row in losses]
+    means = [math.fsum(row) / n for row in losses]
+    base["meilleur_observe"] = names[min(range(len(names)), key=lambda i: means[i])]
+    if len(names) == 1:
+        return {**base, "reason": "NO_COMPARATOR", "n_observations": n}
+    # A short series with long blocks gives too few resampled segments for
+    # reliable inference. This is a screening bound, not an independence test.
+    expected_blocks = 1 + (n - 1) * p
+    base["expected_bootstrap_blocks"] = expected_blocks
+    if expected_blocks < MIN_EXPECTED_MCS_BLOCKS:
+        return {**base, "reason": "INSUFFICIENT_EXPECTED_BOOTSTRAP_BLOCKS", "n_observations": n}
+    rng = random.Random(seed)
+    errors = []
+    for _ in range(n_bootstrap):
+        indices = []
+        index = rng.randrange(n)
+        for t in range(n):
+            if t and rng.random() < p:
+                index = rng.randrange(n)
+            indices.append(index)
+            index = (index + 1) % n
+        errors.append([math.fsum(row[t] for t in indices) / n - mean
+                       for row, mean in zip(losses, means, strict=True)])
+    pairs = {}
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            differences = [a - b for a, b in zip(losses[i], losses[j], strict=True)]
+            mean = math.fsum(differences) / n
+            if min(differences) == max(differences):
+                if mean != 0:
+                    return {**base, "reason": "DEGENERATE_NONZERO_LOSS_DIFFERENCE"}
+                pairs[i, j] = (0.0, 0.0)
+                continue
+            boot = [row[i] - row[j] for row in errors]
+            center = math.fsum(boot) / n_bootstrap
+            se = math.sqrt(math.fsum((v - center) ** 2 for v in boot) / (n_bootstrap - 1))
+            if not math.isfinite(se) or se <= 0:
+                return {**base, "reason": "UNESTIMABLE_STANDARD_ERROR"}
+            pairs[i, j] = (mean, se)
+    survivors = list(range(len(names)))
+    eliminated = []
+    tests = []
+    while len(survivors) > 1:
+        active = [(i, j, *pairs[i, j]) for i in survivors for j in survivors if i < j]
+        scores = {i: 0.0 for i in survivors}
+        observed = 0.0
+        for i, j, mean, se in active:
+            t = mean / se if se else 0.0
+            observed = max(observed, abs(t))
+            scores[i] = max(scores[i], t)
+            scores[j] = max(scores[j], -t)
+        exceed = 0
+        for error in errors:
+            simulated = max((abs(error[i] - error[j]) / se if se else 0.0
+                             for i, j, _, se in active), default=0.0)
+            exceed += simulated >= observed
+        p_value = (1 + exceed) / (n_bootstrap + 1)
+        tests.append({"models": [names[i] for i in survivors], "p_value": p_value})
+        if p_value >= alpha:
             break
-        survivants.remove(worst)
-        elimines.append(worst)
-    return {"mcs": sorted(survivants, key=lambda k: moy[k]), "elimines": elimines,
-            "meilleur": min(noms, key=lambda k: moy[k])}
+        worst = max(survivors, key=lambda i: scores[i])
+        survivors.remove(worst)
+        eliminated.append(names[worst])
+    return {**base, "mcs": [names[i] for i in survivors], "elimines": eliminated,
+            "meilleur": names[survivors[0]] if len(survivors) == 1 else None,
+            "status": "COMPUTED", "tests": tests, "n_observations": n,
+            "n_bootstrap": n_bootstrap, "restart_probability": p, "seed": seed}
 
 
 def alpha_spending(n_looks: int, *, alpha: float = 0.05, methode: str = "pocock") -> list[float]:
@@ -314,8 +456,11 @@ def alpha_spending(n_looks: int, *, alpha: float = 0.05, methode: str = "pocock"
 
 
 def intervalle_conforme(residus_calibration: Sequence[float], *, alpha: float = 0.1) -> dict:
-    """Prediction CONFORME split : le quantile (1-alpha) des |residus| de calibration donne une
-    demi-largeur a couverture marginale >= 1-alpha, SANS hypothese de distribution."""
+    """Split conformal under exchangeability of calibration and future scores.
+
+    The augmented quantile can be infinite when calibration is too small. Represent
+    that case explicitly with None so it cannot be mistaken for a finite bound.
+    """
     alpha = _validated_alpha(alpha)
     residual_values: list[float] = []
     try:
@@ -330,7 +475,12 @@ def intervalle_conforme(residus_calibration: Sequence[float], *, alpha: float = 
         raise ValueError("calibration residuals must be finite numeric values") from exc
     r = sorted(residual_values)
     if not r:
-        return {"demi_largeur": None, "couverture_cible": 1 - alpha, "n_calibration": 0}
+        return {"demi_largeur": None, "couverture_cible": 1 - alpha, "n_calibration": 0,
+                "status": "UNBOUNDED_INSUFFICIENT_CALIBRATION"}
     n = len(r)
-    k = min(n, max(1, math.ceil((n + 1) * (1 - alpha))))
-    return {"demi_largeur": r[k - 1], "couverture_cible": 1 - alpha, "n_calibration": n}
+    k = math.ceil((n + 1) * (1 - alpha))
+    if k > n:
+        return {"demi_largeur": None, "couverture_cible": 1 - alpha, "n_calibration": n,
+                "status": "UNBOUNDED_INSUFFICIENT_CALIBRATION"}
+    return {"demi_largeur": r[k - 1], "couverture_cible": 1 - alpha, "n_calibration": n,
+            "status": "FINITE_UNDER_EXCHANGEABILITY"}

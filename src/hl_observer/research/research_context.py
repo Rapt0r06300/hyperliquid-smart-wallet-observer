@@ -29,6 +29,12 @@ DEFAULT_SEMANTIC_CATALOG = Path(
 )
 SEMANTIC_CODE_INPUTS = {
     "semantic_engine": Path("src/hl_observer/research/semantic_discovery.py"),
+    "semantic_availability": Path("src/hl_observer/research/semantic_availability.py"),
+    "sample_fill_source": Path("src/hl_observer/collection/forward_poll_fills.py"),
+    "sample_l2_validation": Path("src/hl_observer/normalization/l2_book.py"),
+    "sample_manifest_validation": Path("src/hl_observer/backtesting/copy_vault_labo_deux_phases.py"),
+    "sample_external_bridge": Path("src/hl_observer/backtesting/copy_vault_telechargements_vers_labo.py"),
+    "sample_book_validation": Path("src/hl_observer/backtesting/copy_vault_carnet_validation.py"),
     "semantic_cli": Path("tools/codex_semantic_discovery.py"),
     "active_scope": Path("src/hl_observer/strategies/active_scope.py"),
     "hypothesis_ledger_code": Path("src/hl_observer/research/hypothesis_ledger.py"),
@@ -36,6 +42,31 @@ SEMANTIC_CODE_INPUTS = {
     "measured_laws_code": Path("src/hl_observer/research/lois_mesurees.py"),
     "research_context_code": Path("src/hl_observer/research/research_context.py"),
 }
+# Le sondage facultatif exécute ces règles de prix, de coût et de causalité.
+# Une modification locale doit invalider la sélection même sans nouveau commit.
+_REPLAY_SOURCES = (
+    "backtesting/copy_vault_executable.py",
+    "backtesting/copy_vault_executable_execution.py",
+    "backtesting/copy_vault_book_index.py",
+    "backtesting/copy_vault_book_loader.py",
+    "backtesting/copy_vault_causal_selection.py",
+    "backtesting/copy_vault_execution_math.py",
+    "backtesting/copy_vault_funding_realise.py",
+    "backtesting/copy_vault_funding_fields.py",
+    "backtesting/copy_vault_protocol.py",
+    "backtesting/copy_vault_evidence.py",
+    "economics/assumptions.py",
+    "economics/families.py",
+    "economics/numeric.py",
+    "economics/proof_binding.py",
+    "config/frais_venues.py",
+    "contrat_paper.py",
+    "instrument_identity.py",
+    "funding/funding_times.py",
+)
+SEMANTIC_CODE_INPUTS.update({
+    f"episode_probe_{path}": Path("src/hl_observer") / path for path in _REPLAY_SOURCES
+})
 SEMANTIC_REQUIRED_SOURCE_INPUTS = frozenset({"catalog", *SEMANTIC_CODE_INPUTS})
 _FINGERPRINT_CHUNK_BYTES = 1024 * 1024
 _DATA_HINTS = (
@@ -267,7 +298,7 @@ def _semantic_status(
     # A valid hypothesis shortlist is not evidence that its required market
     # data exists, is physically present, or has passed certification.
     if (
-        family_payload.get("data_availability_status") != "NOT_CHECKED"
+        family_payload.get("data_availability_status") not in ("NOT_CHECKED", "EXPLORATORY_SAMPLE_CHECKED")
         or family_payload.get("physical_data_verified") is not False
         or family_payload.get("certifying") is not False
     ):
@@ -347,15 +378,51 @@ def _semantic_status(
     ):
         return empty
 
+    availability_status = family_payload["data_availability_status"]
+    sample = family_payload.get("exploratory_sample")
+    if shortlist_payload.get("exploratory_sample") != sample:
+        return empty
+    if availability_status == "EXPLORATORY_SAMPLE_CHECKED":
+        if not isinstance(sample, dict):
+            return empty
+        try:
+            from hl_observer.research.semantic_availability import verifier_liaison_sondage
+
+            verifier_liaison_sondage(repo_root, sample)
+        except (OSError, ValueError, TypeError, RuntimeError, ImportError):
+            return empty
+    elif sample is not None:
+        return empty
+
     preview: list[dict[str, Any]] = []
     for candidate in candidates:
         if (
             not isinstance(candidate, dict)
             or candidate.get("family") != family
-            or candidate.get("data_availability_status") != "NOT_CHECKED"
             or candidate.get("physical_data_verified") is not False
-            or candidate.get("data_feasibility_basis") != "CATALOG_PRIOR_UNVERIFIED"
         ):
+            return empty
+        surface = str(candidate.get("data_surface", "")).casefold()
+        count = sample["observed_counts"].get(surface) if sample is not None else None
+        externe = sample is not None and sample.get("scope") == "EXTERNAL_EXPLORATORY_SAMPLE"
+        expected_status = ("NOT_CHECKED" if count is None else "NOT_OBSERVED_IN_SAMPLE" if not count else
+                           "OBSERVED_IN_EXTERNAL_EXPLORATORY_SAMPLE" if externe else "OBSERVED_IN_EXPLORATORY_SAMPLE")
+        expected_basis = ("CATALOG_PRIOR_UNVERIFIED" if count is None else
+                          "VERIFIED_EXTERNAL_SAMPLE_SCHEDULING_ONLY" if externe else "VERIFIED_LOCAL_SAMPLE_SCHEDULING_ONLY")
+        if (candidate.get("data_availability_status") != expected_status
+                or candidate.get("data_feasibility_basis") != expected_basis
+                or candidate.get("sample_observations") != count
+                or (count is not None and type(candidate.get("sample_observations")) is not int)):
+            return empty
+        expected_episode = None
+        if sample is not None and sample.get("replay_feasibility") is not None:
+            from hl_observer.research.semantic_availability import signal_rejouabilite
+
+            try:
+                expected_episode = signal_rejouabilite(sample["replay_feasibility"], candidate)
+            except (ValueError, TypeError):
+                return empty
+        if candidate.get("episode_feasibility") != expected_episode:
             return empty
         if any(
             not isinstance(candidate.get(field), str)
@@ -397,8 +464,10 @@ def _semantic_status(
             preview.append(
                 {
                     **{field: candidate[field] for field in _SEMANTIC_SHORTLIST_FIELDS},
-                    "data_availability_status": "NOT_CHECKED",
+                    "data_availability_status": expected_status,
                     "physical_data_verified": False,
+                    **({"sample_observations": count} if count is not None else {}),
+                    **({"episode_feasibility": expected_episode} if expected_episode is not None else {}),
                     "prior_measured_law_memory": law_memory,
                 }
             )
@@ -411,7 +480,8 @@ def _semantic_status(
         "shortlist_items_total": values["shortlisted"],
         "shortlist_items_included": len(preview),
         "shortlist_preview_truncated": values["shortlisted"] > len(preview),
-        "data_availability_status": "NOT_CHECKED",
+        "data_availability_status": availability_status,
+        "sample_counts_independently_verified": False,
         "physical_data_verified": False,
         "certifying": False,
         **values,

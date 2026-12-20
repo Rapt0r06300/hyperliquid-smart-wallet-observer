@@ -1,0 +1,33 @@
+{
+  "statut": "PREDECLARATION_EXPLORATOIRE_APRES_HISTORIQUE",
+  "enregistre_utc": "2026-12-15T19:41:19.658969+00:00",
+  "parametres": {
+    "delai_ms": 60000,
+    "horizon_ms": 900000,
+    "seuil_penche": 0.2,
+    "seuil_usd": 100,
+    "marches": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "HYPE"
+    ],
+    "eviter_reglement_possible": true
+  },
+  "identite_etude": {
+    "sha256": "afa633c1a42160c46e795060f9e123529f7c2dc19ab0d042cf847af8bd34dea6",
+    "nombre_fichiers": 2268,
+    "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+    "schema": "alina.etude_sources.v1"
+  },
+  "origine_sha256": "0b86fb2434ce1a93e7f1bb82f818e2f7f522f695ff0169dfd7b0e795b0f55c1f",
+  "hypothese": "Un signal ADD aligné sur le déséquilibre L2, avec sortie à 15 minutes et sans règlement horaire possible, pourrait rester positif après coûts.",
+  "limites": [
+    "Le choix suit des explorations historiques.",
+    "Pas de promotion ni de conclusion avant une évaluation indépendante sur une fenêtre gelée.",
+    "Les délais maximaux de carnet sont inclus dans la fenêtre horaire.",
+    "Comparaison à la copie ADD sans filtre L2 ou taille, avec la même contrainte horaire, et à aucun trade."
+  ],
+  "fenetre_debut_inclus": "2026-12-16T00:00:00Z",
+  "fenetre_fin_exclue": "2027-02-14T00:00:00Z"
+}

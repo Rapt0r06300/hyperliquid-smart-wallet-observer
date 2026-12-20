@@ -25,7 +25,9 @@ from typing import Any
 from hl_observer.realtime.event_identity import canonicalize_frame
 from hl_observer.realtime.feed_quality_primitives import (
     _normalise_levels,
-    _percentile,
+    _percentile,  # noqa: F401 (relu par fq._percentile : tests/test_coverage_closure_feed_quality_deep.py)
+    _percentile_trie,
+    _trier,
     stable_event_id,
 )
 
@@ -537,7 +539,9 @@ class FeedQualityGate:
         if self.mode is not FeedMode.EVENT_STREAM and (not self._bids or not self._asks):
             readiness_reasons.append("BBO_UNAVAILABLE")
 
-        score = self._score()
+        # 19/12/2026 : chaque série triée UNE fois pour tous ses centiles et le score (8 tris auparavant).
+        latences, gigues, trous = _trier(self._latencies), _trier(self._jitters), _trier(self._gap_durations)
+        score = self._score(latences, gigues)
         if score < self.config.min_score:
             readiness_reasons.append("FEED_QUALITY_SCORE_TOO_LOW")
         reasons = tuple(dict.fromkeys((*self._last_reasons, *readiness_reasons)))
@@ -590,14 +594,14 @@ class FeedQualityGate:
             last_ts_ms=self._last_exchange_ts_ms,
             latest_age_ms=latest_age,
             heartbeat_age_ms=heartbeat_age,
-            latency_p50_ms=_percentile(tuple(self._latencies), 0.50),
-            latency_p95_ms=_percentile(tuple(self._latencies), 0.95),
-            latency_p99_ms=_percentile(tuple(self._latencies), 0.99),
-            jitter_p95_ms=_percentile(tuple(self._jitters), 0.95),
+            latency_p50_ms=_percentile_trie(latences, 0.50),
+            latency_p95_ms=_percentile_trie(latences, 0.95),
+            latency_p99_ms=_percentile_trie(latences, 0.99),
+            jitter_p95_ms=_percentile_trie(gigues, 0.95),
             jitter_ema_ms=self._jitter_ema,
             gap_duration_ms=round(sum(self._gap_durations), 3),
-            gap_p50_ms=_percentile(tuple(self._gap_durations), 0.50),
-            gap_p95_ms=_percentile(tuple(self._gap_durations), 0.95),
+            gap_p50_ms=_percentile_trie(trous, 0.50),
+            gap_p95_ms=_percentile_trie(trous, 0.95),
             gap_max_ms=max(self._gap_durations, default=None),
             stale_rate=ratio(self.stale_events),
             duplicate_rate=ratio(self.duplicates),
@@ -851,7 +855,16 @@ class FeedQualityGate:
     def _record_reason(self, reason: str) -> None:
         self._reason_counts[str(reason)] += 1
 
-    def _score(self) -> float:
+    def _score(
+        self,
+        latences_triees: list[float] | None = None,
+        gigues_triees: list[float] | None = None,
+    ) -> float:
+        """Les séries déjà triées par ``snapshot`` peuvent être passées (19/12/2026) ; sinon triées ici."""
+        if latences_triees is None:
+            latences_triees = _trier(self._latencies)
+        if gigues_triees is None:
+            gigues_triees = _trier(self._jitters)
         denominator = max(1, self.total_events)
         score = 100.0
         score -= 30.0 * self.stale_events / denominator
@@ -861,10 +874,10 @@ class FeedQualityGate:
         score -= 20.0 * (self.invalid_bbo + self.crossed_books) / denominator
         score -= 18.0 * self.outliers / denominator
 
-        latency_p95 = _percentile(tuple(self._latencies), 0.95)
+        latency_p95 = _percentile_trie(latences_triees, 0.95)
         if latency_p95 is not None and self.config.max_latency_ms > 0:
             score -= min(12.0, 12.0 * latency_p95 / self.config.max_latency_ms)
-        jitter_p95 = _percentile(tuple(self._jitters), 0.95)
+        jitter_p95 = _percentile_trie(gigues_triees, 0.95)
         if jitter_p95 is not None and self.config.max_jitter_ms > 0:
             score -= min(10.0, 10.0 * jitter_p95 / self.config.max_jitter_ms)
         score -= min(8.0, self.reconnects * 0.5)

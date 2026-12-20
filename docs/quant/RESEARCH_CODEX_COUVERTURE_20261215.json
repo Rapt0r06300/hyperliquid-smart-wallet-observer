@@ -1,0 +1,532 @@
+{
+  "portee": "compteurs historiques uniquement, aucune preuve de rentabilité",
+  "rapports": [
+    {
+      "fichier": "docs\\quant\\RESEARCH_CODEX_PORTEFEUILLE_DELai_20261215_V2.json",
+      "sha256": "4c3a6e0de5c89cb40eac7c8bc36cbae0c28dd36a6a0b386d931894d7eefaab1f",
+      "statuts": {
+        "UNPROVEN": 18
+      },
+      "occurrences_motifs": {
+        "L2_CONNECTION_GAP_CROSSED": 18,
+        "STALE_OR_MISSING_EXIT_BOOK": 15,
+        "L2_GAP_EPOCH_CROSSED": 15,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 15,
+        "STALE_OR_MISSING_ENTRY_BOOK": 15,
+        "NO_OBSERVED_BOOK_FOR_COIN": 9,
+        "FUNDING_RATES_UNAVAILABLE": 15,
+        "NON_LOCAL_FORWARD_SOURCE": 12
+      },
+      "lignes": [
+        {
+          "tranche": "t013_1795510800000_1795517999999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 267,
+            "STALE_OR_MISSING_EXIT_BOOK": 4,
+            "L2_GAP_EPOCH_CROSSED": 35,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 76,
+            "STALE_OR_MISSING_ENTRY_BOOK": 35
+          }
+        },
+        {
+          "tranche": "t013_1795510800000_1795517999999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 271,
+            "STALE_OR_MISSING_EXIT_BOOK": 3,
+            "L2_GAP_EPOCH_CROSSED": 35,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 76,
+            "STALE_OR_MISSING_ENTRY_BOOK": 36
+          }
+        },
+        {
+          "tranche": "t013_1795510800000_1795517999999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 278,
+            "STALE_OR_MISSING_ENTRY_BOOK": 36,
+            "L2_GAP_EPOCH_CROSSED": 34,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 76,
+            "STALE_OR_MISSING_EXIT_BOOK": 2
+          }
+        },
+        {
+          "tranche": "t025_1795611600000_1795618799999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 605,
+            "L2_GAP_EPOCH_CROSSED": 39,
+            "STALE_OR_MISSING_ENTRY_BOOK": 17,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 31,
+            "NO_OBSERVED_BOOK_FOR_COIN": 30,
+            "STALE_OR_MISSING_EXIT_BOOK": 10,
+            "FUNDING_RATES_UNAVAILABLE": 67
+          }
+        },
+        {
+          "tranche": "t025_1795611600000_1795618799999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 593,
+            "L2_GAP_EPOCH_CROSSED": 35,
+            "STALE_OR_MISSING_ENTRY_BOOK": 19,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 31,
+            "NO_OBSERVED_BOOK_FOR_COIN": 30,
+            "STALE_OR_MISSING_EXIT_BOOK": 10,
+            "FUNDING_RATES_UNAVAILABLE": 67
+          }
+        },
+        {
+          "tranche": "t025_1795611600000_1795618799999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 654,
+            "STALE_OR_MISSING_ENTRY_BOOK": 24,
+            "L2_GAP_EPOCH_CROSSED": 31,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 31,
+            "NO_OBSERVED_BOOK_FOR_COIN": 30,
+            "STALE_OR_MISSING_EXIT_BOOK": 11,
+            "FUNDING_RATES_UNAVAILABLE": 67
+          }
+        },
+        {
+          "tranche": "t037_1795960800000_1796018399999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 38,
+            "FUNDING_RATES_UNAVAILABLE": 22,
+            "L2_GAP_EPOCH_CROSSED": 10,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 10,
+            "STALE_OR_MISSING_EXIT_BOOK": 2,
+            "STALE_OR_MISSING_ENTRY_BOOK": 11,
+            "NON_LOCAL_FORWARD_SOURCE": 1
+          }
+        },
+        {
+          "tranche": "t037_1795960800000_1796018399999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 41,
+            "FUNDING_RATES_UNAVAILABLE": 20,
+            "L2_GAP_EPOCH_CROSSED": 8,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 10,
+            "STALE_OR_MISSING_EXIT_BOOK": 4,
+            "STALE_OR_MISSING_ENTRY_BOOK": 12,
+            "NON_LOCAL_FORWARD_SOURCE": 1
+          }
+        },
+        {
+          "tranche": "t037_1795960800000_1796018399999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 48,
+            "FUNDING_RATES_UNAVAILABLE": 22,
+            "L2_GAP_EPOCH_CROSSED": 11,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 10,
+            "STALE_OR_MISSING_ENTRY_BOOK": 10,
+            "NON_LOCAL_FORWARD_SOURCE": 1,
+            "STALE_OR_MISSING_EXIT_BOOK": 3
+          }
+        },
+        {
+          "tranche": "t049_1796292000000_1796302799999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "NON_LOCAL_FORWARD_SOURCE": 2,
+            "L2_CONNECTION_GAP_CROSSED": 85,
+            "NO_OBSERVED_BOOK_FOR_COIN": 4,
+            "FUNDING_RATES_UNAVAILABLE": 17,
+            "L2_GAP_EPOCH_CROSSED": 50
+          }
+        },
+        {
+          "tranche": "t049_1796292000000_1796302799999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "NON_LOCAL_FORWARD_SOURCE": 2,
+            "L2_CONNECTION_GAP_CROSSED": 84,
+            "NO_OBSERVED_BOOK_FOR_COIN": 4,
+            "FUNDING_RATES_UNAVAILABLE": 17,
+            "L2_GAP_EPOCH_CROSSED": 50
+          }
+        },
+        {
+          "tranche": "t049_1796292000000_1796302799999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "NON_LOCAL_FORWARD_SOURCE": 2,
+            "L2_CONNECTION_GAP_CROSSED": 72,
+            "NO_OBSERVED_BOOK_FOR_COIN": 4,
+            "FUNDING_RATES_UNAVAILABLE": 17,
+            "L2_GAP_EPOCH_CROSSED": 68
+          }
+        },
+        {
+          "tranche": "t061_1796421600000_1796432399999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_REFERENCE_BOOK": 143,
+            "NO_OBSERVED_BOOK_FOR_COIN": 281,
+            "L2_CONNECTION_GAP_CROSSED": 325,
+            "STALE_OR_MISSING_EXIT_BOOK": 67,
+            "STALE_OR_MISSING_ENTRY_BOOK": 29,
+            "FUNDING_RATES_UNAVAILABLE": 14,
+            "NON_LOCAL_FORWARD_SOURCE": 1
+          }
+        },
+        {
+          "tranche": "t061_1796421600000_1796432399999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_REFERENCE_BOOK": 143,
+            "NO_OBSERVED_BOOK_FOR_COIN": 281,
+            "L2_CONNECTION_GAP_CROSSED": 299,
+            "STALE_OR_MISSING_EXIT_BOOK": 62,
+            "STALE_OR_MISSING_ENTRY_BOOK": 158,
+            "FUNDING_RATES_UNAVAILABLE": 11,
+            "NON_LOCAL_FORWARD_SOURCE": 1
+          }
+        },
+        {
+          "tranche": "t061_1796421600000_1796432399999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_REFERENCE_BOOK": 143,
+            "NO_OBSERVED_BOOK_FOR_COIN": 281,
+            "L2_CONNECTION_GAP_CROSSED": 344,
+            "STALE_OR_MISSING_ENTRY_BOOK": 322,
+            "STALE_OR_MISSING_EXIT_BOOK": 30,
+            "FUNDING_RATES_UNAVAILABLE": 12,
+            "NON_LOCAL_FORWARD_SOURCE": 1
+          }
+        },
+        {
+          "tranche": "t075_1797048000000_1797137999999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 29,
+            "STALE_OR_MISSING_EXIT_BOOK": 7,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 14,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 13,
+            "L2_GAP_EPOCH_CROSSED": 1
+          }
+        },
+        {
+          "tranche": "t075_1797048000000_1797137999999",
+          "delai_ms": 65000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 26,
+            "STALE_OR_MISSING_EXIT_BOOK": 5,
+            "STALE_OR_MISSING_ENTRY_BOOK": 3,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 15,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 13,
+            "L2_GAP_EPOCH_CROSSED": 1
+          }
+        },
+        {
+          "tranche": "t075_1797048000000_1797137999999",
+          "delai_ms": 75000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 38,
+            "STALE_OR_MISSING_EXIT_BOOK": 4,
+            "STALE_OR_MISSING_ENTRY_BOOK": 6,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 16,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 13,
+            "L2_GAP_EPOCH_CROSSED": 1
+          }
+        }
+      ]
+    },
+    {
+      "fichier": "docs\\quant\\RESEARCH_CODEX_SPREAD_20261215_V2.json",
+      "sha256": "e4ec2731f5f7d9a25e6df8020692f0c7b8c141103a96e44fd526ce18ccf0c603",
+      "statuts": {
+        "UNPROVEN": 18
+      },
+      "occurrences_motifs": {
+        "L2_CONNECTION_GAP_CROSSED": 18,
+        "STALE_OR_MISSING_REFERENCE_BOOK": 5,
+        "FUNDING_RATES_UNAVAILABLE": 18,
+        "L2_GAP_EPOCH_CROSSED": 10,
+        "NO_OBSERVED_BOOK_FOR_COIN": 4,
+        "NON_LOCAL_FORWARD_SOURCE": 15,
+        "STALE_OR_MISSING_EXIT_BOOK": 8,
+        "STALE_OR_MISSING_ENTRY_BOOK": 9
+      },
+      "lignes": [
+        {
+          "tranche": "t015_1795525200000_1795532399999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 316,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 15,
+            "FUNDING_RATES_UNAVAILABLE": 10
+          }
+        },
+        {
+          "tranche": "t015_1795525200000_1795532399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 229,
+            "FUNDING_RATES_UNAVAILABLE": 10
+          }
+        },
+        {
+          "tranche": "t015_1795525200000_1795532399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 299,
+            "FUNDING_RATES_UNAVAILABLE": 10
+          }
+        },
+        {
+          "tranche": "t027_1795622400000_1795629599999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 671,
+            "L2_GAP_EPOCH_CROSSED": 1,
+            "NO_OBSERVED_BOOK_FOR_COIN": 3,
+            "NON_LOCAL_FORWARD_SOURCE": 1,
+            "FUNDING_RATES_UNAVAILABLE": 42
+          }
+        },
+        {
+          "tranche": "t027_1795622400000_1795629599999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 451,
+            "NON_LOCAL_FORWARD_SOURCE": 1,
+            "FUNDING_RATES_UNAVAILABLE": 32
+          }
+        },
+        {
+          "tranche": "t027_1795622400000_1795629599999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 609,
+            "NON_LOCAL_FORWARD_SOURCE": 1,
+            "FUNDING_RATES_UNAVAILABLE": 38
+          }
+        },
+        {
+          "tranche": "t039_1796076000000_1796126399999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_REFERENCE_BOOK": 28,
+            "L2_GAP_EPOCH_CROSSED": 28,
+            "STALE_OR_MISSING_EXIT_BOOK": 8,
+            "STALE_OR_MISSING_ENTRY_BOOK": 14,
+            "L2_CONNECTION_GAP_CROSSED": 110,
+            "FUNDING_RATES_UNAVAILABLE": 42,
+            "NON_LOCAL_FORWARD_SOURCE": 3
+          }
+        },
+        {
+          "tranche": "t039_1796076000000_1796126399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_GAP_EPOCH_CROSSED": 12,
+            "STALE_OR_MISSING_EXIT_BOOK": 4,
+            "L2_CONNECTION_GAP_CROSSED": 68,
+            "FUNDING_RATES_UNAVAILABLE": 30,
+            "STALE_OR_MISSING_ENTRY_BOOK": 8,
+            "NON_LOCAL_FORWARD_SOURCE": 3
+          }
+        },
+        {
+          "tranche": "t039_1796076000000_1796126399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_GAP_EPOCH_CROSSED": 25,
+            "STALE_OR_MISSING_EXIT_BOOK": 8,
+            "STALE_OR_MISSING_ENTRY_BOOK": 14,
+            "L2_CONNECTION_GAP_CROSSED": 99,
+            "FUNDING_RATES_UNAVAILABLE": 41,
+            "NON_LOCAL_FORWARD_SOURCE": 3
+          }
+        },
+        {
+          "tranche": "t051_1796313600000_1796324399999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 62,
+            "NO_OBSERVED_BOOK_FOR_COIN": 3,
+            "L2_GAP_EPOCH_CROSSED": 7,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 1,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 106
+          }
+        },
+        {
+          "tranche": "t051_1796313600000_1796324399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 49,
+            "L2_GAP_EPOCH_CROSSED": 1,
+            "NON_LOCAL_FORWARD_SOURCE": 2,
+            "FUNDING_RATES_UNAVAILABLE": 79
+          }
+        },
+        {
+          "tranche": "t051_1796313600000_1796324399999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "L2_CONNECTION_GAP_CROSSED": 58,
+            "L2_GAP_EPOCH_CROSSED": 6,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 93
+          }
+        },
+        {
+          "tranche": "t063_1796454000000_1796475599999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "NO_OBSERVED_BOOK_FOR_COIN": 210,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 183,
+            "NON_LOCAL_FORWARD_SOURCE": 3,
+            "FUNDING_RATES_UNAVAILABLE": 125,
+            "L2_GAP_EPOCH_CROSSED": 3,
+            "STALE_OR_MISSING_EXIT_BOOK": 9,
+            "STALE_OR_MISSING_ENTRY_BOOK": 3,
+            "L2_CONNECTION_GAP_CROSSED": 18
+          }
+        },
+        {
+          "tranche": "t063_1796454000000_1796475599999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "FUNDING_RATES_UNAVAILABLE": 38,
+            "L2_GAP_EPOCH_CROSSED": 3,
+            "STALE_OR_MISSING_EXIT_BOOK": 6,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "NON_LOCAL_FORWARD_SOURCE": 1,
+            "L2_CONNECTION_GAP_CROSSED": 7
+          }
+        },
+        {
+          "tranche": "t063_1796454000000_1796475599999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "FUNDING_RATES_UNAVAILABLE": 91,
+            "L2_GAP_EPOCH_CROSSED": 3,
+            "STALE_OR_MISSING_EXIT_BOOK": 9,
+            "NON_LOCAL_FORWARD_SOURCE": 2,
+            "STALE_OR_MISSING_ENTRY_BOOK": 3,
+            "L2_CONNECTION_GAP_CROSSED": 18
+          }
+        },
+        {
+          "tranche": "t071_1796616000000_1796698799999",
+          "delai_ms": 60000,
+          "spread_max_bps": null,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "NO_OBSERVED_BOOK_FOR_COIN": 64,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 147,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "FUNDING_RATES_UNAVAILABLE": 23,
+            "STALE_OR_MISSING_EXIT_BOOK": 1,
+            "L2_CONNECTION_GAP_CROSSED": 23,
+            "NON_LOCAL_FORWARD_SOURCE": 6
+          }
+        },
+        {
+          "tranche": "t071_1796616000000_1796698799999",
+          "delai_ms": 60000,
+          "spread_max_bps": 2,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "FUNDING_RATES_UNAVAILABLE": 22,
+            "L2_CONNECTION_GAP_CROSSED": 16,
+            "NON_LOCAL_FORWARD_SOURCE": 4
+          }
+        },
+        {
+          "tranche": "t071_1796616000000_1796698799999",
+          "delai_ms": 60000,
+          "spread_max_bps": 10,
+          "status": "UNPROVEN",
+          "unresolved": {
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "FUNDING_RATES_UNAVAILABLE": 22,
+            "STALE_OR_MISSING_EXIT_BOOK": 1,
+            "L2_CONNECTION_GAP_CROSSED": 19,
+            "NON_LOCAL_FORWARD_SOURCE": 4
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -55,8 +55,8 @@ def test_eco161_rejects_temporal_overlap_and_accepts_disjoint_split() -> None:
 def test_eco162_pbo_counts_all_attempts() -> None:
     result = pbo_all_attempts(
         [
-            {"attempt_id": "a", "performance_by_block": [1.0, 1.0, 1.0, 1.0]},
-            {"attempt_id": "b", "performance_by_block": [0.5, 0.5, 0.5, 0.5]},
+            {"attempt_id": "a", "performance_by_block": [1.0, 1.0, 1.0, 1.0], "block_ids": [1, 2, 3, 4]},
+            {"attempt_id": "b", "performance_by_block": [0.5, 0.5, 0.5, 0.5], "block_ids": [1, 2, 3, 4]},
         ]
     )
     assert result["status"] == "PROVEN"

@@ -151,6 +151,18 @@ def test_les_parts_meritees_se_mesurent_sur_la_confirmation_a_univers_egal() -> 
     assert defaut == O.PARTS_PAR_DEFAUT, "trop peu de mesures pour juger : parts par défaut"
 
 
+def test_les_parts_refusent_les_confirmations_non_finies_ou_booleennes() -> None:
+    def mesure(source, valeur):
+        return {"source": source, "hypothese": {"univers": "crypto"},
+                "bilan": {"confirmation": {"net_moyen_pb": valeur}}}
+
+    mesures = ([mesure("suite", -5.0) for _ in range(25)]
+               + [mesure("ia", v) for v in [float("nan"), float("inf"), True] * 10])
+    parts, texte = O.parts_meritees(mesures)
+    assert parts["ia"] == O.PARTS_PAR_DEFAUT["ia"]
+    assert "ia : trop tôt" in texte
+
+
 def test_le_cache_emporte_le_funding_et_la_prime_et_une_tenue_d_un_jour_se_mesure(tmp_path: Path) -> None:
     """4/12/2026 : familles lentes. Le funding prévu et la prime viennent du magasin ``etat_asset_ctx`` (cryptos)."""
     _marche_qui_continue(tmp_path, jours=8)

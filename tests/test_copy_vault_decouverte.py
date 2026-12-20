@@ -60,7 +60,7 @@ def test_enrichir_entre_apres_l_observation_et_paie_le_funding():
     cout = 2 * (D.DecouverteConfig().taker_bps + 1.0 + 1.0)
     assert r["net_suivre_4h"] == pytest.approx(-cout - 4 * 1e-4 * 1e4)  # long, funding positif : il paie 4 heures
     assert r["net_contrer_4h"] == pytest.approx(-cout + 4 * 1e-4 * 1e4)
-    assert r["funding"] == "paie" and r["tendance"] == "stable"
+    assert r["funding"] == "inconnu" and r["tendance"] == "stable"
     assert r["mouvement_24h_entree_bps"] == pytest.approx(1_000.0)
 
 
@@ -212,7 +212,7 @@ def test_funding_nul_observe_est_neutre_et_distinct_d_un_funding_absent():
     funding = {("BTC", T0 // H + 2): 0.0}
     out, _ = D.enrichir(dec, panel, bar_ms=H, funding=funding, demi_ecarts={"BTC": 1.0},
                         config=D.DecouverteConfig(horizons_h=(4,)))
-    assert out["funding"].tolist() == ["neutre", "inconnu"]
+    assert out["funding"].tolist() == ["inconnu", "inconnu"]
     assert out["funding_statut_pre_entree"].tolist() == ["observe", "absent"]
     assert out.loc[0, "funding_heure_pre_entree"] == T0 // H + 2
     assert out.loc[0, "funding_taux_pre_entree"] == 0.0
@@ -242,12 +242,13 @@ def test_dimensions_recherche_exposent_les_classes_neutres():
     n_categories = sum(len(values) for values, _ in D.DIMENSIONS.values())
     assert len(cellules) == 2 * len(config.horizons_h) * (1 + n_categories)
     assert len(cellules) - 2 * len(config.horizons_h) * (1 + n_categories - 2) == 16
-    assert D.DecouverteConfig().as_dict()["causal_features_version"] == "copy-vault-causal-features.v3"
+    assert D.DecouverteConfig().as_dict()["causal_features_version"] == "copy-vault-causal-features.v7"
 
 
 def _table_brute(rows):
     df = pd.DataFrame(rows, columns=["unit", "coin", "signe", "t0", "notional"])
-    df["entree"] = df["t0"]
+    config = D.DecouverteConfig()
+    df["entree"] = df["t0"] + config.gap_ms + config.retard_observation_ms + config.reaction_ms
     df["net_suivre_4h"] = 1.0
     return df
 
@@ -297,9 +298,11 @@ def _table(seed=0, n_units=8, n_jours=80, par_jour=6, plantee=None, delta=0.0):
     df["entree_suivi"] = (20_000 + 55) * J
     df["observe_en_direct"] = True  # fixture synthetique explicitement marquee; une provenance absente reste exclue.
     df["mouvement_24h_bps"] = rng.normal(0, 100, n)
+    nouvelles = {"inversion_recente", "repetition_recente", "activite_autre_actif", "taille_premier_fill_relative"}
+    rng_nouvelles = np.random.default_rng(seed + 100_000)
     for dim, (valeurs, _) in D.DIMENSIONS.items():
         if dim != "historique":
-            df[dim] = rng.choice(valeurs, n)
+            df[dim] = (rng_nouvelles if dim in nouvelles else rng).choice(valeurs, n)
     for h in D.DecouverteConfig().horizons_h:
         df[f"historique_{h}h"] = rng.choice(["gagnant", "perdant"], n)
     out = D.attribuer_populations(df, coupure_ms=None)
@@ -513,7 +516,12 @@ def test_jamais_refutee_sur_des_couts_supposes():
     cellules = D.generer_cellules(D.Methode(profondeur=1), D.DecouverteConfig())
     suppose = D.juger_campagne(table, cellules, D.Methode(profondeur=1), D.DecouverteConfig())
     assert not any(r["statut"] == "REFUTEE" for r in suppose["resultats"])
-    mesure = D.juger_campagne(table.assign(ecart_mesure=True), cellules, D.Methode(profondeur=1), D.DecouverteConfig())
+    non_horodate = D.juger_campagne(table.assign(ecart_mesure=True, cout_statut="mesure_fournie_non_horodatee"),
+                                   cellules, D.Methode(profondeur=1), D.DecouverteConfig())
+    assert not any(r["statut"] == "REFUTEE" for r in non_horodate["resultats"])
+    # Statut causal simulé pour tester uniquement la porte de jugement.
+    mesure = D.juger_campagne(table.assign(cout_statut="observe_causal"), cellules, D.Methode(profondeur=1),
+                             D.DecouverteConfig())
     assert any(r["statut"] == "REFUTEE" and r["direction"] == "suivre" for r in mesure["resultats"])
 
 
@@ -609,6 +617,27 @@ def test_essais_effectifs_ne_reduit_jamais_les_essais_historiques(monkeypatch):
 def test_nombre_essais_historique_invalide_est_refuse(essais_anterieurs):
     with pytest.raises(ValueError, match="essais_anterieurs"):
         D.juger_campagne(_table(seed=14), [], D.Methode(), essais_anterieurs=essais_anterieurs, rapide=True)
+
+
+def test_dsr_ne_plafonne_pas_la_variance_historique():
+    cfg = D.DecouverteConfig(horizons_h=(4,))
+    cellules = [D._cellule("suivre", 4, ()), D._cellule("suivre", 4, (("consensus", "accompagne"),))]
+    methode = D.Methode(profondeur=1)
+    table = _table(seed=13)
+    courant = D.juger_campagne(table, cellules, methode, cfg, rapide=True)
+    historique = D.juger_campagne(table, cellules, methode, cfg, essais_anterieurs=3,
+                                  sharpes_anterieurs=[-10.0, 0.0, 10.0], rapide=True)
+    mesures = [r for r in historique["resultats"] if "var_sr_utilisee" in r]
+    assert mesures
+    assert all(r["var_sr_utilisee"] >= 100.0 for r in mesures)
+    reference = {r["id"]: r["dsr"] for r in courant["resultats"]}
+    assert all(r["dsr"] <= reference[r["id"]] for r in mesures if r["dsr"] is not None)
+
+
+@pytest.mark.parametrize("valeur", [float("nan"), float("inf"), True, "1", 10 ** 400])
+def test_dsr_refuse_un_sharpe_historique_invalide(valeur):
+    with pytest.raises(ValueError, match="sharpes_anterieurs"):
+        D.juger_campagne(_table(seed=14), [], D.Methode(), sharpes_anterieurs=[valeur], rapide=True)
 
 
 
@@ -977,7 +1006,11 @@ def test_un_monde_nul_ne_gele_rien_meme_en_selection_sur_la_preuve():
     cfg = D.DecouverteConfig()
     cellules = D.generer_cellules(D.Methode(), cfg)
     for seed in (31, 32, 33):
-        r = D.juger_campagne(_table_preuve_precise(seed), cellules, D.Methode(selection_preuve=True, essais_effectifs=True),
+        table = _table_preuve_precise(seed)
+        # Une cellule observée sur deux jours rend sa série incomplète sur le calendrier commun.
+        table["inversion_recente"] = "inconnue"
+        table.loc[table["jour"] == table["jour"].min(), "inversion_recente"] = "oui"
+        r = D.juger_campagne(table, cellules, D.Methode(selection_preuve=True, essais_effectifs=True),
                              cfg, rapide=True)
         assert r["selection_sur_la_preuve"] is True and r["geles"] == []
         assert r["essais_effectifs_li_ji"] is None              # séries clairsemées : multiplicité brute, pas d'imputation

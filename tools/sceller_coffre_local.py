@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from hl_observer.datasets import coffre_en_ligne
 from hl_observer.datasets.estimation_reste import EstimateurReste
 from hl_observer.datasets.flux_compresse import SUFFIXES_RUBANS, lister_rubans, ouvrir_lecture
 from hl_observer.ops import remplacement_patient
@@ -820,13 +821,20 @@ def _precharger_identites_fenetre(coffre: Path, source: Path, famille: str, deja
             if entree["shard"] not in shards_connus:
                 shards.append(_entree_d_index(batch_id, entree))
                 shards_connus.add(entree["shard"])
-    n = 0
+    voulus = []
     for s in shards:
         if not isinstance(s, dict) or s.get("famille") != famille or s.get("shard") in faits:
             continue
         a, b = s.get("ts_min_ms"), s.get("ts_max_ms")
         if isinstance(a, int) and isinstance(b, int) and (b < debut_ms - 3_600_000 or a > fin_ms + 3_600_000):
             continue
+        voulus.append(s)
+    # 15/12/2026 : le coffre vit sur GitHub. Un fragment de la période parti du disque revient d'abord ; s'il ne peut
+    # pas revenir identique, RIEN n'est déposé (avant : sauté sans un mot, donc ses lignes étaient redéposées).
+    if coffre_en_ligne.assurer_presents(coffre.parents[1], [str(s.get("shard") or "") for s in voulus]):
+        return None
+    n = 0
+    for s in voulus:
         faits.add(s.get("shard"))
         try:
             with ouvrir_lecture(coffre.parents[1] / s["shard"], "rb") as g:
@@ -1407,10 +1415,18 @@ def verifier_lot(racine: Path, fichiers: list[dict[str, Any]]) -> list[str]:
 def _precharger_identites(
     coffre: Path, lots: list[str], source: Path, famille: str,
     deja_vus: "EnsembleDIdentites | set",
-) -> int:
+) -> int | None:
     """Identités déjà déposées pour ce ruban dans ``lots`` -> ``deja_vus`` (aucun doublon à la reprise)."""
     nu = source.name.replace(".gz", "").replace(".jsonl", "")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
     noms = {nu, _base_shard(source, coffre.parents[1])}
+    # 15/12/2026 : le coffre vit sur GitHub. Les fragments de ces lots partis du disque reviennent d'abord ; un
+    # fragment inscrit en ligne qui ne revient pas identique bloque le dépôt (None) au lieu d'être sauté.
+    racine = coffre.parents[1]
+    base_rel = (coffre / "local" / "shards" / famille).relative_to(racine).as_posix()
+    en_ligne = [f"{base_rel}/{lot}__{base}{suffixe}" for lot in lots for base in sorted(noms) for suffixe in SUFFIXES_RUBANS]
+    connus = set(coffre_en_ligne.lire_index(racine))
+    if coffre_en_ligne.assurer_presents(racine, [rel for rel in en_ligne if rel in connus]):
+        return None
     charges = 0
     for lot in lots:
         for base in sorted(noms):
@@ -1433,7 +1449,7 @@ def _precharger_identites(
 
 def _precharger_identites_du_ruban(
     coffre: Path, source: Path, famille: str, deja_vus: "EnsembleDIdentites | set", deja_faits: set,
-) -> int:
+) -> int | None:
     """Identités de TOUS les lots déjà déposés pour ce ruban, tous lots confondus (une fois par passage).
 
     Sert quand c'est l'IDENTITÉ qui a été corrigée : le lot d'origine d'une session archivée n'est
@@ -1441,9 +1457,15 @@ def _precharger_identites_du_ruban(
     nu = source.name.replace(".gz", "").replace(".jsonl", "")  # zstd-ok: SOURCE (ruban ou archive de session), jamais convertie en zstd
     if (famille, nu) in deja_faits:
         return 0
+    dossier = coffre / "local" / "shards" / famille
+    # 15/12/2026 : le coffre vit sur GitHub. Les lots de ce ruban partis du disque reviennent d'abord ; s'il en
+    # manque encore un, rien n'est déposé et le ruban sera relu au prochain essai (None).
+    racine = coffre.parents[1]
+    if coffre_en_ligne.assurer_presents(racine, coffre_en_ligne.inscrits_sous(
+            racine, dossier.relative_to(racine).as_posix(), f"*__{nu}*")):
+        return None
     deja_faits.add((famille, nu))
     charges = 0
-    dossier = coffre / "local" / "shards" / famille
     # 4/12/2026 : gzip ET zstd (un fragment converti par l'étape zstd garde son tronc) ; même ordre qu'avant.
     for shard in (p for p in lister_rubans(dossier) if fnmatch.fnmatch(p.name, f"*__{nu}*")):
         reste = shard.name.split("__", 1)[1][len(nu):]
@@ -1528,6 +1550,9 @@ def _verifier_magasin_ticks(root: Path, coffre: Path, budget_s: float, log) -> d
               f"a ce passage ; {etat}.")
     _log(log, f"   [ticks] rubans encore en cours d'ecriture (non immuables) : {resume['rubans_en_cours']:,} "
               f"({resume['octets_en_cours'] / 1e9:.2f} Go) - verifiables a leur rotation.")
+    if resume.get("shards_en_ligne"):  # tache H
+        _log(log, f"   [ticks] {resume['shards_en_ligne']:,} shard(s) retire(s) du disque et en ligne a l'identique "
+                  f"({resume['octets_en_ligne'] / 1e9:.2f} Go) : comptes en ligne, pas absents.")
     if resume["anomalies"]:
         _log(log, f"   [INTEGRITE-TICKS] {resume['anomalies']} shard(s) du magasin ne correspondent pas a leur "
                   f"manifeste (liste dans MARKET_TICKS_INDEX.json).")
@@ -1540,6 +1565,7 @@ def _verifier_magasin_ticks(root: Path, coffre: Path, budget_s: float, log) -> d
             "shards_verifies": resume["shards_verifies"], "octets_verifies": resume["octets_verifies"],
             "anomalies": resume["anomalies"], "complet": resume["complet"],
             "rubans_en_cours": resume["rubans_en_cours"],
+            **{k: resume[k] for k in ("shards_en_ligne", "octets_en_ligne") if k in resume},  # tache H
         }
         _ecrire_json_atomique(index_path, index)
     return resume
@@ -2182,11 +2208,21 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                         # (tous lots) est precharge, et seules les lignes que l'ancienne identite
                         # confondait avec une autre sont deposees.
                         connues = _precharger_identites_du_ruban(coffre, source, famille, deja_vus, rubans_precharges)
+                        if connues is None:
+                            _log(log, "        [!] un lot de ce ruban est en ligne mais n'a pas pu revenir identique "
+                                      "de GitHub : je ne depose RIEN ; il reste a prouver.")
+                            faits_octets += taille
+                            continue
                         rattrapage = True
                         _log(log, f"        rattrapage d'identite (regle v{version}) : {connues:,} ligne(s) deja au "
                                   f"coffre prechargee(s) ; seules les lignes confondues a tort sont deposees.")
                     elif lots:
                         connues = _precharger_identites(coffre, lots, source, famille, deja_vus)
+                        if connues is None:
+                            _log(log, "        [!] un lot ayant scelle ce fichier est en ligne mais n'a pas pu revenir "
+                                      "identique de GitHub : je ne depose RIEN ; il reste a prouver.")
+                            faits_octets += taille
+                            continue
                         _log(log, f"        regle de certification mise a jour (v{version}) : je reprends ce "
                                   f"fichier ; {connues:,} ligne(s) deja au coffre ne seront pas dupliquees.")
                     elif "archive" in source.parts:
@@ -2216,8 +2252,9 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                         entrees_en_cours=entrees_manifeste, batch_id=batch_id,
                     )
                     if connues is None:
-                        _log(log, "        [!] archive a prouver sans aucun horodatage lisible : je ne depose RIEN "
-                                  "(sinon elle entrerait en entier) ; elle reste a prouver.")
+                        _log(log, "        [!] archive a prouver sans aucun horodatage lisible, ou fragment du coffre "
+                                  "de sa periode introuvable (ni disque ni GitHub) : je ne depose RIEN ; elle reste "
+                                  "a prouver.")
                         faits_octets += taille
                         continue
                     _log(log, f"        rotation d'un ruban deja scelle, prefixe non reconnu : {connues:,} identite(s) "
@@ -2530,6 +2567,18 @@ def _passage(argv: list[str] | None, a_fermer: list[Callable[[], None]]) -> int:
                 if n:
                     _log(log, f"     {verdict:<22} {n:>6,} fichier(s)")
         code_final = _finaliser_certification(root, anomalies, recensement_final, total.resume(), log)
+        if code_final == 0:
+            # 15/12/2026, Florent : « il faut le remplir de données via le certificateur ». Après un passage réussi,
+            # l'envoi des données brutes vers GitHub part en arrière-plan (copies vérifiées ; rien n'est retiré ici).
+            try:
+                import labo_envoi_github
+
+                phrase = labo_envoi_github.envoyer_apres_le_certificateur(root)
+            except Exception as erreur:  # noqa: BLE001 - l'envoi est un service : le passage reste réussi
+                phrase = (f"Envoi vers GitHub non lancé ({type(erreur).__name__}: {erreur}) : le labo le relancera "
+                          "à son prochain passage.")
+            if phrase:
+                _log(log, f"  {phrase}")
     return code_final
 
 
@@ -2623,6 +2672,8 @@ def _lignes_deja_a_l_index(
             raise ValueError(f"chemin de shard actif invalide dans LOCAL_INDEX: {relatif!r}")
         chemin = root / chemin
         sha_attendu = str(s.get("sha256") or "").lower()
+        if not chemin.is_file():                      # 15/12/2026 : parti sur GitHub -> revient d'abord
+            coffre_en_ligne.assurer_presents(root, [relatif.replace("\\", "/")])
         if not chemin.is_file() or len(sha_attendu) != 64 or _sha256_fichier(chemin) != sha_attendu:
             raise ValueError(f"shard actif absent ou SHA incohérent, comparaison refusée: {relatif}")
 

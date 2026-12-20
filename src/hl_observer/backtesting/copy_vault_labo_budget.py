@@ -198,11 +198,20 @@ def taille_selon_la_memoire(espace: Path, demande: str, *, planifier: Any, memoi
 
 def planifier_sur(corpus: str | Path, *, max_leaders: int | None = None,
                   dire: Any = None) -> Callable[[float | None], dict[str, Any]]:
-    """Le planificateur d'un corpus prepare : pour un notionnel minimum, ce que la phase 2 chargerait, sans le charger."""
-    from hl_observer.backtesting.copy_vault_labo_deux_phases import entrees_de_phase_2
+    """Le planificateur d'un corpus prepare : pour un notionnel minimum, ce que la phase 2 chargerait, sans le charger.
+
+    19/12/2026 — au premier appel, les plans de TOUTE l'echelle sont faits en un seul passage
+    (``copy_vault_labo_plans``) : la recherche par moities ne relit plus le corpus a chaque seuil. Un seuil hors
+    echelle coute un passage de plus. Meme plan que ``entrees_de_phase_2(plan_seulement=True)`` (tests).
+    """
+    from hl_observer.backtesting.copy_vault_labo_plans import plans_de_tous_les_seuils
+
+    faits: dict[float | None, dict[str, Any]] = {}
 
     def planifier(min_notionnel_leader: float | None) -> dict[str, Any]:
-        return entrees_de_phase_2(corpus, max_leaders=max_leaders, min_notionnel_leader=min_notionnel_leader,
-                                  plan_seulement=True, dire=dire)[2]["plan"]
+        if min_notionnel_leader not in faits:
+            a_faire = [s for s in (*ECHELLE_DU_NOTIONNEL_MIN, min_notionnel_leader) if s not in faits]
+            faits.update(plans_de_tous_les_seuils(corpus, a_faire, max_leaders=max_leaders, dire=dire))
+        return dict(faits[min_notionnel_leader])
 
     return planifier

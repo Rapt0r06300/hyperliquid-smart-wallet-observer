@@ -54,6 +54,8 @@ def test_fusion_paper_engine_adapter_uses_existing_paper_engine(monkeypatch):
     )
     assert result.accepted_count == 1
     assert result.decisions[0].accepted is True
+    assert result.decisions[0].decision_timestamp_ms == 1000
+    assert result.as_dict()["decisions"][0]["decision_timestamp_ms"] == 1000
     assert result.decisions[0].trade is not None
     assert result.paper_only is True
     assert result.real_execution is False

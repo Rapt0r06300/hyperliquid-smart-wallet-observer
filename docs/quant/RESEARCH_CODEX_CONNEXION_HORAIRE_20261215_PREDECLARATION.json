@@ -1,0 +1,18 @@
+{
+  "statut": "EXPLORATOIRE_APRES_HISTORIQUE",
+  "enregistre_utc": "2026-12-15T19:47:20.853328+00:00",
+  "identite_etude": {
+    "sha256": "23dc95d9c0a5c05702bbf521015e3f652a1c7c266207c8b12f0576882b2cf089",
+    "nombre_fichiers": 2270,
+    "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+    "schema": "alina.etude_sources.v1"
+  },
+  "reference_sha256": "cdbfccb92d22822c78563d0e233e24dcd5d3f1ebe1c2e790f135ae366d93fbfc",
+  "hypothese_sha256": "cd0c309a0c1b1a164eceb29887c892e4b34fdb5f4e234cd5a62541575163928d",
+  "motif": "Comparer la sélection standard à la connexion et époque observées au signal, sur le même univers et sans sélectionner de sortie future.",
+  "limites": [
+    "Résultats historiques exploratoires, après observation des refus.",
+    "Même taille PAPER et même horizon, coûts et gardes inchangés.",
+    "Aucun classement économique si la couverture est incomplète."
+  ]
+}

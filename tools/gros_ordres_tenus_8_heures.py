@@ -38,6 +38,7 @@ for _chemin in (RACINE / "src", RACINE / "tools", RACINE):
 
 import derive_apres_signal as base  # noqa: E402
 import derive_longue_apres_signal as longue  # noqa: E402
+import jours_avant_de_charger as avant  # noqa: E402
 
 SCHEMA = "hypersmart.gros_ordres_tenus_8_heures.v1"
 AVANT = longue.PROTOCOLE_EN_AVANT
@@ -350,6 +351,15 @@ def _second_regard(a: argparse.Namespace, espace: Path, corpus: Path) -> int:
     if sortie.exists():
         print(f"[DEJA FAIT] {sortie.name} existe : la mesure ne se refait pas.")
         return 0
+    regle = PROTOCOLE_SECOND_REGARD["jours_de_test"]
+    certain = avant.trop_tot_certain(corpus, minimum=regle["exactement"], a_partir_du=regle["a_partir_du"],
+                                     au_plus=regle["exactement"], entree_apres_signal_ms=longue.ENTREE_APRES_SIGNAL_MS,
+                                     dire=lambda message: print(f"  {message}", flush=True))
+    if certain is not None:   # 15/12/2026 (tache F) : TROP TOT certain, sans charger signaux ni bougies
+        print(f"[TROP TOT] au plus {certain['plafond']} jour(s) posterieur(s) au gel dans ce corpus pour "
+              f"{regle['exactement']} demandes (plafond lu dans les manifestes, rien n'est charge) : "
+              "rien n'est mesure, rien n'est ecrit.")
+        return 3
     lignes = longue._lignes_a_8_heures(a.root.resolve(), corpus, lambda message: print(f"  {message}", flush=True))
     if trop_tot_pour_le_second_regard(lignes):
         print(f"[TROP TOT] {len(jours_du_second_regard(lignes))} jour(s) posterieur(s) au gel dans ce corpus pour "

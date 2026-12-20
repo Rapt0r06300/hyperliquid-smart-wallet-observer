@@ -45,7 +45,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from hl_observer.datasets.flux_compresse import lister_rubans, ouvrir_lecture
+from hl_observer.datasets.flux_compresse import lister_rubans_complets, ouvrir_lecture
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
@@ -90,7 +90,7 @@ UNIVERS_DU_GEL = 90
 
 def charger_funding(dossier: Path) -> dict[str, dict[int, float]]:
     par_coin: dict[str, dict[int, float]] = defaultdict(dict)
-    for fichier in lister_rubans(dossier) if dossier.is_dir() else ():
+    for fichier in lister_rubans_complets(dossier) if dossier.is_dir() else ():
         try:
             with ouvrir_lecture(fichier, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:
@@ -113,7 +113,7 @@ def charger_prix(dossier: Path) -> dict[str, dict[int, float]]:
     """Clotures HORAIRES uniquement : melanger des pas differents ferait coexister deux
     definitions de « la cloture de cette heure »."""
     par_coin: dict[str, dict[int, float]] = defaultdict(dict)
-    for fichier in lister_rubans(dossier) if dossier.is_dir() else ():
+    for fichier in lister_rubans_complets(dossier) if dossier.is_dir() else ():
         try:
             with ouvrir_lecture(fichier, "rt", encoding="utf-8", errors="replace") as flux:
                 for ligne in flux:

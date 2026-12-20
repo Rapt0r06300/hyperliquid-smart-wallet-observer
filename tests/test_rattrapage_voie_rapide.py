@@ -7,6 +7,12 @@ Mesuré sur le passage complet lancé le 12/12/2026 à 14:19 : rattrapage 8 h 04
 570 lignes TWAP), preuves 28 min, puis scellement de tout le projet (~5 h pour 83 Go) : les données du labo attendaient
 ~20 h. Par défaut, le lanceur ne fait plus que ce qui amène des données au labo ; le reste est REMIS au passage complet du
 Certificateur (jamais sauté), et `--complet` garde l'ancien comportement.
+
+18/12/2026 — Florent : « RATTRAPAGE.cmd doit tout réparer tout récupérer et tout envoyer sur le privé pour le labo ».
+« la quarantaine et les preuves sont REMISES au passage complet » est PÉRIMÉ : le double-clic les fait aussi, APRÈS les
+9 étapes du labo (qui ne les attend pas : la quarantaine a pris 9 h les 12-13/12), scelle ce qu'elles rendent, remet à
+jour les magasins et le catalogue du labo, puis ENVOIE au dépôt PRIVÉ GitHub (``labo_envoi_github.py`` : coffre,
+téléchargements des tiers, nos ticks ; empreintes vérifiées ; retrait seulement sur autorisation écrite).
 """
 from __future__ import annotations
 
@@ -19,7 +25,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parents[1]
-RATTRAPAGE = RACINE / "RATTRAPAGE.cmd"
+RATTRAPAGE = Path(os.environ.get("RATTRAPAGE_CMD") or RACINE / "RATTRAPAGE.cmd")   # une copie, pour l'essai avant pose
 
 # 14/12/2026 (Florent : « tu me confirmes que rattrapage télécharge toutes les données manquantes ? ») : NON jusque-là,
 # il n'admettait que ce que TELECHARGER_DONNEES.cmd avait DÉJÀ téléchargé. L'étape 7 télécharge maintenant elle-même
@@ -28,8 +34,14 @@ RATTRAPAGE = RACINE / "RATTRAPAGE.cmd"
 ORDRE = ["coffre_a_jour_automatique.py", "garde_morcellement.py", "sceller_coffre_local.py", "rattrapage_complet.py", "coffre_donnees_externes.py",
          "sceller_coffre_local.py", "sceller_coffre_local.py", "telecharger_donnees.py", "cryptohftdata_compacteur.py",
          "coffre_externe_telechargements.py", "coffre_derives.py", "catalogue_labo.py"]
-REMIS_AU_PASSAGE_COMPLET = ("reparer_quarantaine.py", "prouver_scellement.py", "archiver_tapes.py", "coffre_zstd.py",
-                            "certif_publication.py")
+# 18/12/2026 : puis réparer (quarantaine, preuves), sceller ce qu'elles rendent, remettre à jour les magasins et le
+# catalogue du labo, et tout envoyer au dépôt PRIVÉ.
+LABO_D_ABORD = list(ORDRE)
+REPARER_PUIS_ENVOYER = ["reparer_quarantaine.py", "prouver_scellement.py", "sceller_coffre_local.py", "coffre_derives.py",
+                        "catalogue_labo.py", "labo_envoi_github.py"]
+ORDRE = LABO_D_ABORD + REPARER_PUIS_ENVOYER
+# PÉRIMÉ le 18/12/2026 pour reparer_quarantaine.py et prouver_scellement.py (faits par le double-clic, après le labo)
+REMIS_AU_PASSAGE_COMPLET = ("archiver_tapes.py", "coffre_zstd.py", "certif_publication.py")
 
 
 def _lancer(tmp_path: Path, *options: str, codes: dict[str, int] | None = None) -> tuple[subprocess.CompletedProcess,
@@ -88,6 +100,15 @@ def test_par_defaut_la_voie_rapide_rattrape_puis_scelle_d_abord_le_labo_sans_les
     assert "--jusqu-au-bout" in appels[10], "les magasins du labo sont mis à jour en entier"
     assert not {a[0] for a in appels} & set(REMIS_AU_PASSAGE_COMPLET)
     assert "[OK]" in r.stdout and "passage complet" in r.stdout, "il dit ce qui reste pour le passage complet"
+    # 18/12/2026 : réparer, sceller ce qui est réparé, remettre le labo à jour, puis tout envoyer au dépôt PRIVÉ
+    quarantaine, preuves, scellement, derives, catalogue, envoi = appels[len(LABO_D_ABORD):]
+    racine = str(tmp_path) + os.sep + "."
+    for reparation in (quarantaine, preuves):
+        assert reparation[1:] == ["--racine", racine, "--sans-scellement"], "elles préparent, le scelleur scelle"
+    assert scellement[1:] == ["--root", racine], "tout ce que les réparations ont rendu, sans rangement"
+    assert "--jusqu-au-bout" in derives and catalogue[1:] == ["--root", racine], "le labo voit ce qui est réparé"
+    assert envoi[1:] == ["--racine", racine], "le même envoi que le labo : coffre, téléchargements, nos ticks"
+    assert "depot prive" in r.stdout.lower(), "il dit où partent les données"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
@@ -134,8 +155,47 @@ def test_un_scellement_du_labo_en_echec_arrete_les_scellements_et_rend_son_code(
     assert noms.count("sceller_coffre_local.py") == 2, "après un échec, on ne scelle pas le reste"
     assert "rattrapage_complet.py" in noms, "un premier scellement en échec n'empêche pas de rattraper"
     assert "coffre_derives.py" not in noms, "pas de magasins dérivés d'un coffre mal scellé"
-    assert noms[-1] == "catalogue_labo.py", "le catalogue dit toujours au labo ce qui est au coffre"
+    # 18/12/2026 : « noms[-1] == catalogue_labo.py » PÉRIMÉ : après le catalogue, les réparations préparent (sans
+    # sceller : le scelleur vient d'échouer), puis ce qui est déjà scellé part quand même au dépôt privé.
+    assert "catalogue_labo.py" in noms, "le catalogue dit toujours au labo ce qui est au coffre"
+    assert noms[noms.index("catalogue_labo.py"):] == ["catalogue_labo.py", "reparer_quarantaine.py",
+                                                       "prouver_scellement.py", "labo_envoi_github.py"]
     assert r.returncode == 5 and "[INCOMPLET]" in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_un_envoi_deja_en_cours_ailleurs_n_est_pas_une_erreur(tmp_path):
+    # code 4 = le labo (ou une autre fenêtre) envoie déjà vers GitHub : il envoie ces mêmes données au dépôt privé
+    r, appels = _lancer(tmp_path, codes={"labo_envoi_github.py": 4})
+    assert [a[0] for a in appels] == ORDRE
+    assert r.returncode == 0 and "[OK] Termine" in r.stdout and "[DEJA EN COURS]" in r.stdout, r.stdout[-1500:]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_un_envoi_en_echec_n_est_jamais_annonce_ok(tmp_path):
+    r, appels = _lancer(tmp_path, codes={"labo_envoi_github.py": 1})
+    assert [a[0] for a in appels] == ORDRE
+    assert r.returncode == 1 and "[INCOMPLET]" in r.stdout and "[OK] Termine" not in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+@pytest.mark.parametrize("reparation", ["reparer_quarantaine.py", "prouver_scellement.py"])
+def test_une_reparation_en_echec_n_empeche_ni_de_sceller_ni_d_envoyer_mais_n_est_jamais_annoncee_ok(tmp_path,
+                                                                                                    reparation):
+    r, appels = _lancer(tmp_path, codes={reparation: 6})
+    assert [a[0] for a in appels] == ORDRE, "l'autre réparation, le scellement et l'envoi continuent"
+    assert r.returncode == 6 and "[INCOMPLET]" in r.stdout and "[OK] Termine" not in r.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
+def test_le_labo_n_attend_jamais_les_reparations(tmp_path):
+    """La quarantaine a pris 9 h les 12-13/12 : tout ce que le labo lit (scellements, téléchargements, magasins,
+    catalogue) est fait AVANT."""
+    r, appels = _lancer(tmp_path)
+    noms = [a[0] for a in appels]
+    assert noms.index("reparer_quarantaine.py") > noms.index("catalogue_labo.py") > noms.index("coffre_derives.py")
+    assert noms.index("reparer_quarantaine.py") > noms.index("coffre_externe_telechargements.py")
+    assert noms[-1] == "labo_envoi_github.py", "l'envoi en dernier : il emporte aussi ce qui vient d'être réparé"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="lanceur Windows")
@@ -159,4 +219,5 @@ def test_la_voie_rapide_ouvre_la_fenetre_de_suivi_comme_le_certificateur_apres_l
     ouverture = next(i for i, ligne in enumerate(lignes) if 'SUIVI_COFFRE.cmd" --suivre-le-passage' in ligne
                      and i > controle)
     assert 'if /I not "%CV_NO_OPEN%"=="1"' in " ".join(lignes[controle:ouverture])
-    assert ouverture < next(i for i, ligne in enumerate(lignes) if "=== 1/9" in ligne)
+    # 18/12/2026 : « === 1/9 » est devenu « === 1/11 » (réparations et envoi au dépôt privé ajoutés)
+    assert ouverture < next(i for i, ligne in enumerate(lignes) if "=== 1/11" in ligne)

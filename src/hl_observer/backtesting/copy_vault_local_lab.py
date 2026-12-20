@@ -1491,12 +1491,16 @@ def _source_asset_inventory_sha256(assets: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _source_selection_digest(
-    source_index_sha256: str, assets: Sequence[Mapping[str, Any]]
+    source_index_sha256: str, assets: Sequence[Mapping[str, Any]], *,
+    provenance_sha256: str | None = None,
 ) -> str:
     material = source_index_sha256 + "\n" + "\n".join(
         f"{asset['dataset_id']}\0{asset['sha256']}"
         for asset in sorted(assets, key=lambda row: str(row.get("dataset_id") or ""))
     )
+    if provenance_sha256 is not None:
+        # Version distincte pour les téléchargements. Les anciens reçus du coffre restent lisibles.
+        material = f"TELECHARGEMENTS.v1\n{provenance_sha256}\n{material}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -1537,7 +1541,17 @@ def _source_asset_inventory_error(manifest: Mapping[str, Any]) -> str | None:
     source_index_sha = str(manifest.get("source_index_sha256") or "").lower()
     if len(source_index_sha) != 64 or any(char not in "0123456789abcdef" for char in source_index_sha):
         return "SAFE_SOURCE_INDEX_SHA256_INVALID"
-    expected_selection = _source_selection_digest(source_index_sha, assets)
+    provenance_sha = manifest.get("source_provenance_sha256")
+    source = manifest.get("source_du_corpus", "COFFRE")
+    if not isinstance(source, str) or source not in {"COFFRE", "TELECHARGEMENTS"}:
+        return "SAFE_SOURCE_KIND_INVALID"
+    if source == "TELECHARGEMENTS":
+        if (not isinstance(provenance_sha, str) or len(provenance_sha) != 64
+                or any(char not in "0123456789abcdef" for char in provenance_sha)):
+            return "SAFE_DOWNLOAD_PROVENANCE_SHA256_INVALID"
+    elif provenance_sha is not None:
+        return "SAFE_SOURCE_KIND_INVALID"
+    expected_selection = _source_selection_digest(source_index_sha, assets, provenance_sha256=provenance_sha)
     if str(manifest.get("selection_digest") or "").lower() != expected_selection:
         return "SAFE_SELECTION_DIGEST_DOES_NOT_BIND_SOURCE_INVENTORY"
     return None

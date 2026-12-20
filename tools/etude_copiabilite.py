@@ -201,6 +201,7 @@ def _jsonable(value: Any) -> Any:
 def select_shards(
     root: Path, wanted: dict[str, str] | None = None, *,
     coins: list[str] | None = None, debut_ms: int | None = None, fin_ms: int | None = None,
+    telecharger_absents: bool = True,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     """Shards du coffre LOCAL utilisables : présents ET de SHA-256 identique à l'index.
 
@@ -249,19 +250,45 @@ def select_shards(
                     "shard": f"<{family}>", "reason": "hors_fenetre_ou_hors_coins",
                     "ecartes_temps": tri["ecartes_temps"], "ecartes_coin": tri["ecartes_coin"],
                 })
-    a_verifier: list[tuple[str, dict[str, Any], Path]] = []
-    for entry in index.get("shards", []):
+    def _exclure(entry: dict[str, Any], raison: str) -> None:
+        detail = {"shard": entry["shard"], "reason": raison}
+        if not telecharger_absents:
+            # Les bornes permettent de limiter l'incertitude à la fenêtre affectée.
+            detail.update({"ts_min_ms": entry.get("ts_min_ms"), "ts_max_ms": entry.get("ts_max_ms")})
+        excluded.append(detail)
+
+    def _voulu(entry: dict[str, Any]) -> bool:
         family = entry.get("famille")
         if family not in wanted or wanted[family] not in str(entry.get("shard")):
+            return False
+        return family not in retenus_bornes or str(entry.get("shard")) in retenus_bornes[family]
+
+    # 15/12/2026 (audit D de Grok Bot, D1) : un shard parti sur GitHub n'est plus sur le disque ; il sortait en
+    # « fichier_absent » et l'étude mesurait moins. Ceux qui sont inscrits en ligne reviennent d'abord, identiques à leur
+    # empreinte ; s'il en manque encore un, CoffreIncomplet arrête l'étude. Jamais mis en ligne : « fichier_absent »,
+    # comme avant (et rien n'est lu en ligne tant que tout est sur le disque).
+    absents = [str(e["shard"]) for e in index.get("shards", []) if _voulu(e) and not (root / str(e["shard"])).is_file()
+               and (root / str(e["shard"])).resolve().is_relative_to(coffre_root)]
+    if absents and telecharger_absents:
+        from hl_observer.datasets import coffre_en_ligne
+        from hl_observer.datasets.flux_compresse import CoffreIncomplet
+
+        inscrits = coffre_en_ligne.lire_index(root)
+        a_ramener = [s for s in absents if s.replace("\\", "/") in inscrits]
+        manquants = coffre_en_ligne.assurer_presents(root, a_ramener) if a_ramener else []
+        if manquants:
+            raise CoffreIncomplet(f"{len(manquants)} shard(s) du coffre en ligne non revenus : {manquants[:3]}")
+    a_verifier: list[tuple[str, dict[str, Any], Path]] = []
+    for entry in index.get("shards", []):
+        if not _voulu(entry):
             continue
-        if family in retenus_bornes and str(entry.get("shard")) not in retenus_bornes[family]:
-            continue
+        family = entry.get("famille")
         path = root / str(entry["shard"])
         if not path.resolve().is_relative_to(coffre_root) or path.is_symlink():
-            excluded.append({"shard": entry["shard"], "reason": "chemin_hors_coffre_local"})
+            _exclure(entry, "chemin_hors_coffre_local")
             continue
         if not path.is_file():
-            excluded.append({"shard": entry["shard"], "reason": "fichier_absent"})
+            _exclure(entry, "fichier_absent")
             continue
         a_verifier.append((family, entry, path))
     # 24/11/2026 : le SHA-256 de chaque shard reste vérifié À L'OCTET, mais en parallèle (hashlib libère le GIL) :
@@ -270,11 +297,14 @@ def select_shards(
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         empreintes = list(pool.map(lambda item: _sha256_file(item[2]), a_verifier))
-    for (family, entry, path), actual in zip(a_verifier, empreintes):
+    for (family, entry, path), actual in zip(a_verifier, empreintes, strict=True):
         if actual != entry.get("sha256"):
-            excluded.append({"shard": entry["shard"], "reason": "sha256_different_de_l_index"})
+            _exclure(entry, "sha256_different_de_l_index")
             continue
-        selected[family].append({"path": str(path), "sha256": actual, "shard": entry["shard"]})
+        resultat = {"path": str(path), "sha256": actual, "shard": entry["shard"]}
+        if not telecharger_absents:
+            resultat.update({"ts_min_ms": entry.get("ts_min_ms"), "ts_max_ms": entry.get("ts_max_ms")})
+        selected[family].append(resultat)
     for family in selected:
         selected[family].sort(key=lambda item: item["shard"])
     return selected, excluded
@@ -563,8 +593,8 @@ def _evenements_par_vault(lots_observes, lots_reconstruits, debut_ms, fin_ms, la
                 avant_gel = (frame["time"] < debut_ms) & (frame["obs"] <= debut_ms)
                 if bool(avant_gel.any()):
                     historique, _ = cop.prepare_fills(frame.loc[avant_gel], config_copie)
-                    retard = historique["obs"].to_numpy(dtype=np.int64) - historique["time"].to_numpy(dtype=np.int64)
-                    historique_sybil.ajouter(historique.loc[retard <= evenements.MAX_DELAI_OBSERVATION_DIRECTE_MS])
+                    directs = evenements.observations_directes(historique["obs"], historique["time"])
+                    historique_sybil.ajouter(historique.loc[directs])
             dans = (frame["time"] >= debut_ms) & (frame["time"] <= fin_ms)
             deversoir.ajouter(famille, filtrer_observations_entre_bornes(frame, dans))
             del frame
@@ -3180,7 +3210,10 @@ def run_persistance(root: Path, *, write: bool = True) -> dict[str, Any]:
                 "reason": "aucune courbe de portefeuille au coffre : une passe des collecteurs (collecter_vaults) "
                           "puis le Certificateur suffisent, l'historique publié par vaultDetails est rattrapé d'un coup"}
     identity = experiment_identity(root, shards, config, "persistance|vault_portfolio")
-    identity["source_sha256"]["copy_vault_persistence.py"] = _sha256_file(Path(persistence.__file__))
+    identity = inclure_sources_dans_identite(identity, {
+        "copy_vault_persistence.py": _sha256_file(Path(persistence.__file__)),
+        "copy_vault_leader_model.py": _sha256_file(Path(leader_model.__file__)),
+    })
     identity["corpus_tier"] = persistence.EVIDENCE_TIER
     lignes = list(load_snapshots(shards["vault_portfolio"]))
     curves = fusionner_points(lignes)
@@ -3196,7 +3229,6 @@ def run_persistance(root: Path, *, write: bool = True) -> dict[str, Any]:
     modele = _jsonable(leader_model.run_leader_model_study(curves, turnover_per_day=rotation, persistence=config))
     report["leader_model"] = modele
     report["verdicts"].append(modele["verdict"])
-    identity["source_sha256"]["copy_vault_leader_model.py"] = _sha256_file(Path(leader_model.__file__))
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-persistance"
     result = {
         "run_id": run_id, "identity": identity, "integrity_excluded_shards": excluded,

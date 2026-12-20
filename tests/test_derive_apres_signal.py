@@ -25,7 +25,8 @@ SIGNAL = 10_000_000
 def _carnet(ts: int, milieu: float, *, ecart: float = 0.02, connexion: str = "c1", bids_usd: float = 100.0,
             asks_usd: float = 100.0, causal: bool = True, epoque: int = 0) -> dict:
     bid, ask = milieu - ecart / 2, milieu + ecart / 2
-    return {"ts_ms": ts, "bid": bid, "ask": ask, "connection_id": connexion, "causal_observation": causal,
+    return {"ts_ms": ts, "received_at_ms": ts, "exchange_ts_ms": ts - 1,
+            "bid": bid, "ask": ask, "connection_id": connexion, "causal_observation": causal,
             "l2_gap_epoch": epoque, "bids5": [[bid, bids_usd / bid]], "asks5": [[ask, asks_usd / ask]]}
 
 
@@ -144,9 +145,12 @@ def test_la_taille_au_signal_se_reconstruit_quand_le_corpus_ne_la_porte_pas() ->
     reconstruit a l'identique : c'est le cumul du PREMIER evenement membre observe a l'instant du signal (verifie le
     2/12/2026 sur le corpus neuf : 17 333 metaordres sur 17 333). Les evenements recus plus tard ne comptent pas."""
     membres = [
-        {"observed_at_ms": 1_000, "cumulative_leader_notional_usd": 12_500.0},
-        {"observed_at_ms": 1_000, "cumulative_leader_notional_usd": 30_000.0},      # meme lot : le premier fait foi
-        {"observed_at_ms": 9_000, "cumulative_leader_notional_usd": 80_000.0},      # recu apres le signal
+        {"observed_at_ms": 1_000, "local_receipt_at_ms": 1_000, "ts_ms": 900, "source": "LIVE_WS",
+         "causal_forward_eligible": True, "cumulative_leader_notional_usd": 12_500.0},
+        {"observed_at_ms": 1_000, "local_receipt_at_ms": 1_000, "ts_ms": 950, "source": "LIVE_WS",
+         "causal_forward_eligible": True, "cumulative_leader_notional_usd": 30_000.0},
+        {"observed_at_ms": 9_000, "local_receipt_at_ms": 9_000, "ts_ms": 8_000, "source": "LIVE_WS",
+         "causal_forward_eligible": True, "cumulative_leader_notional_usd": 80_000.0},
     ]
     assert outil.taille_au_signal({"signal_ts_ms": 1_000, "member_events": membres}) == 12_500.0
     assert outil.taille_au_signal({"signal_ts_ms": 1_000, "member_events": membres,
@@ -154,3 +158,36 @@ def test_la_taille_au_signal_se_reconstruit_quand_le_corpus_ne_la_porte_pas() ->
     import math
     assert math.isnan(outil.taille_au_signal({"signal_ts_ms": 5_000, "member_events": membres})), "aucun membre a cet instant"
     assert math.isnan(outil.taille_au_signal({"signal_ts_ms": 1_000}))
+    assert math.isnan(outil.taille_au_signal({"signal_ts_ms": 1_000, "member_events": [
+        {"observed_at_ms": 1_000, "cumulative_leader_notional_usd": 12_500.0}]}))
+
+
+def test_entree_et_sortie_non_causales_ne_sont_pas_mesurees() -> None:
+    entree = SIGNAL + 60_000
+    sortie = entree + 300_000
+    reference = _carnet(SIGNAL - 1_000, 100)
+    mauvais = _coin([reference, _carnet(entree, 100, causal=False), _carnet(sortie, 101)])
+    assert outil.mesurer_un_signal(mauvais, SIGNAL, 1, horizons_ms=[300_000]) == {"refus": "ENTREE_NON_CAUSALE"}
+    mauvais = _coin([reference, _carnet(entree, 100), _carnet(sortie, 101, causal=False)])
+    assert outil.mesurer_un_signal(mauvais, SIGNAL, 1, horizons_ms=[300_000])["horizons"][300_000] is None
+
+
+def test_reception_et_identite_manquantes_ferment_la_reference() -> None:
+    for champ in ("received_at_ms", "exchange_ts_ms", "connection_id", "l2_gap_epoch"):
+        reference = _carnet(SIGNAL - 1_000, 100)
+        reference.pop(champ)
+        resultat = outil.mesurer_un_signal(_coin([reference, _carnet(SIGNAL + 60_000, 100)]),
+                                          SIGNAL, 1, horizons_ms=[300_000])
+        assert resultat == {"refus": "REFERENCE_NON_CAUSALE"}
+
+
+def test_taille_inconnue_ne_devient_pas_un_petit_signal() -> None:
+    for taille in (float("nan"), float("inf"), 0, -1, None):
+        assert outil.case_de(0.25, "BTC", taille)[2] == "TAILLE_INCONNUE"
+    carnets = _coin([_carnet(SIGNAL - 1_000, 100), _carnet(SIGNAL + 60_000, 100),
+                     _carnet(SIGNAL + 360_000, 101)])
+    lignes, comptes, _ = outil._mesurer_tout([("BTC", SIGNAL, 1, float("nan"), "leader")],
+                                            {"BTC": carnets}, horizons_s=[300])
+    assert comptes["TAILLE_INCONNUE"] == 1
+    assert lignes[300_000][0]["case"][2] == "TAILLE_INCONNUE"
+    assert lignes[300_000][0]["notionnel_usd"] is None

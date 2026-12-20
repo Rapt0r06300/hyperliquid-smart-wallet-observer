@@ -1,0 +1,1772 @@
+{
+  "portee": "BESOINS_DONNEES_EXPLORATOIRES",
+  "preuve_economique": false,
+  "reference_sha256": "f72ed0b5e1d13a4a51edd3f588c1ecbe7164df3ecad1f25a1e303a0f182196c2",
+  "identite_etude": {
+    "sha256": "fea744aa74296e1b7a8b1ddff0d5b38d25ebf4f3d76888af53a72731e13dc0c9",
+    "nombre_fichiers": 2269,
+    "python": "3.14.2 (tags/v3.14.2:df79316, Dec  5 2025, 17:18:21) [MSC v.1944 64 bit (AMD64)]",
+    "schema": "alina.etude_sources.v1"
+  },
+  "priorites": {
+    "candidat": {
+      "standard": [
+        {
+          "marche": "BTC",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 114,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 54,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 25,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "SOL",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 20,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "L2_GAP_EPOCH_CROSSED",
+          "signaux": 14,
+          "action": "Vérifier les ruptures et la reprise de l’époque L2"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 14,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 5,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 1,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "SOL",
+          "motif": "L2_GAP_EPOCH_CROSSED",
+          "signaux": 1,
+          "action": "Vérifier les ruptures et la reprise de l’époque L2"
+        }
+      ],
+      "connexion_reference": [
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 87,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 24,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 21,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 12,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "SOL",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 9,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 2,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 2,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        }
+      ]
+    },
+    "temoin": {
+      "standard": [
+        {
+          "marche": "BTC",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 282,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 175,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 87,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "L2_GAP_EPOCH_CROSSED",
+          "signaux": 55,
+          "action": "Vérifier les ruptures et la reprise de l’époque L2"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+          "signaux": 55,
+          "action": "Vérifier la fraîcheur des carnets de référence"
+        },
+        {
+          "marche": "SOL",
+          "motif": "L2_CONNECTION_GAP_CROSSED",
+          "signaux": 51,
+          "action": "Vérifier la continuité des connexions entre référence, entrée et sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 33,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 13,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 4,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 1,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+          "signaux": 1,
+          "action": "Vérifier la fraîcheur des carnets de référence"
+        },
+        {
+          "marche": "SOL",
+          "motif": "L2_GAP_EPOCH_CROSSED",
+          "signaux": 1,
+          "action": "Vérifier les ruptures et la reprise de l’époque L2"
+        },
+        {
+          "marche": "SOL",
+          "motif": "STALE_OR_MISSING_REFERENCE_BOOK",
+          "signaux": 1,
+          "action": "Vérifier la fraîcheur des carnets de référence"
+        }
+      ],
+      "connexion_reference": [
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 186,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 71,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 56,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "BTC",
+          "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+          "signaux": 55,
+          "action": "Vérifier la présence de carnets observés pour ce marché"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 44,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "SOL",
+          "motif": "STALE_OR_MISSING_EXIT_BOOK",
+          "signaux": 18,
+          "action": "Vérifier la fraîcheur des carnets de sortie"
+        },
+        {
+          "marche": "ETH",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 5,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "HYPE",
+          "motif": "STALE_OR_MISSING_ENTRY_BOOK",
+          "signaux": 5,
+          "action": "Vérifier la fraîcheur des carnets d’entrée"
+        },
+        {
+          "marche": "ETH",
+          "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+          "signaux": 1,
+          "action": "Vérifier la présence de carnets observés pour ce marché"
+        },
+        {
+          "marche": "SOL",
+          "motif": "NO_OBSERVED_BOOK_FOR_COIN",
+          "signaux": 1,
+          "action": "Vérifier la présence de carnets observés pour ce marché"
+        }
+      ]
+    }
+  },
+  "tranches": [
+    {
+      "tranche": "t013_1795510800000_1795517999999",
+      "sha256_metaordres": "2a5a8fa5897e668089e3db59fcf3e023d011ed9ddba8d5ca8792e874054340a4",
+      "sha256_carnets": "3fdddac01478062745e9b740c7e9ab52d0760bbd67d8249f91c229c7d90a0496",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 60,
+        "HORS_PERIMETRE": 360,
+        "PENCHE_INSUFFISANT": 51,
+        "REFERENCE_ABSENTE": 22,
+        "RETENU": 49,
+        "TAILLE_INSUFFISANTE": 29
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 4,
+            "L2_CONNECTION_GAP_CROSSED": 29,
+            "L2_GAP_EPOCH_CROSSED": 1,
+            "STALE_OR_MISSING_ENTRY_BOOK": 11,
+            "STALE_OR_MISSING_EXIT_BOOK": 4
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "L2_CONNECTION_GAP_CROSSED": 11,
+              "STALE_OR_MISSING_ENTRY_BOOK": 11,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_CONNECTION_GAP_CROSSED": 7
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 2,
+              "L2_CONNECTION_GAP_CROSSED": 11
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_GAP_EPOCH_CROSSED": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-24T09:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_CONNECTION_GAP_CROSSED": 25,
+              "L2_GAP_EPOCH_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-11-24T10:00Z": {
+              "EXECUTION_CANDIDATE": 3,
+              "L2_CONNECTION_GAP_CROSSED": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-11-24T11:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 6
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 13,
+            "STALE_OR_MISSING_ENTRY_BOOK": 13,
+            "STALE_OR_MISSING_EXIT_BOOK": 23
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "STALE_OR_MISSING_ENTRY_BOOK": 13,
+              "STALE_OR_MISSING_EXIT_BOOK": 13
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 5
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 9,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-24T09:00Z": {
+              "EXECUTION_CANDIDATE": 7,
+              "STALE_OR_MISSING_ENTRY_BOOK": 7,
+              "STALE_OR_MISSING_EXIT_BOOK": 20
+            },
+            "2026-11-24T10:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-11-24T11:00Z": {
+              "STALE_OR_MISSING_ENTRY_BOOK": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 9,
+            "L2_CONNECTION_GAP_CROSSED": 74,
+            "L2_GAP_EPOCH_CROSSED": 1,
+            "STALE_OR_MISSING_ENTRY_BOOK": 27,
+            "STALE_OR_MISSING_EXIT_BOOK": 10,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 30
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "L2_CONNECTION_GAP_CROSSED": 16,
+              "STALE_OR_MISSING_ENTRY_BOOK": 26,
+              "STALE_OR_MISSING_EXIT_BOOK": 10,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 30
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 2,
+              "L2_CONNECTION_GAP_CROSSED": 22,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 5,
+              "L2_CONNECTION_GAP_CROSSED": 34
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 2,
+              "L2_CONNECTION_GAP_CROSSED": 2,
+              "L2_GAP_EPOCH_CROSSED": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-24T09:00Z": {
+              "EXECUTION_CANDIDATE": 5,
+              "L2_CONNECTION_GAP_CROSSED": 54,
+              "L2_GAP_EPOCH_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 18,
+              "STALE_OR_MISSING_EXIT_BOOK": 7,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "2026-11-24T10:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "L2_CONNECTION_GAP_CROSSED": 16,
+              "STALE_OR_MISSING_EXIT_BOOK": 3,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 29
+            },
+            "2026-11-24T11:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 9
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 39,
+            "NO_OBSERVED_BOOK_FOR_COIN": 30,
+            "STALE_OR_MISSING_ENTRY_BOOK": 34,
+            "STALE_OR_MISSING_EXIT_BOOK": 48
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "NO_OBSERVED_BOOK_FOR_COIN": 30,
+              "STALE_OR_MISSING_ENTRY_BOOK": 33,
+              "STALE_OR_MISSING_EXIT_BOOK": 19
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 12,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 12
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 25,
+              "STALE_OR_MISSING_EXIT_BOOK": 14
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-24T09:00Z": {
+              "EXECUTION_CANDIDATE": 19,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 25,
+              "STALE_OR_MISSING_EXIT_BOOK": 41
+            },
+            "2026-11-24T10:00Z": {
+              "EXECUTION_CANDIDATE": 20,
+              "NO_OBSERVED_BOOK_FOR_COIN": 29,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-11-24T11:00Z": {
+              "STALE_OR_MISSING_ENTRY_BOOK": 9,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t025_1795611600000_1795618799999",
+      "sha256_metaordres": "36c5ccd65fd08204daaa92bcc2f06a7251db033a4dedc13cc451b260512cf837",
+      "sha256_carnets": "98fb41f8e3f8fc5c21eb9e3d143c75bcd9153811faad1055dcbb3aa6358fbf25",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 165,
+        "HORS_PERIMETRE": 774,
+        "PENCHE_INSUFFISANT": 160,
+        "REFERENCE_ABSENTE": 12,
+        "RETENU": 109,
+        "TAILLE_INSUFFISANTE": 77
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 16,
+            "L2_CONNECTION_GAP_CROSSED": 89,
+            "L2_GAP_EPOCH_CROSSED": 4
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 2,
+              "L2_CONNECTION_GAP_CROSSED": 39,
+              "L2_GAP_EPOCH_CROSSED": 4
+            },
+            "ETH": {
+              "L2_CONNECTION_GAP_CROSSED": 11
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 11,
+              "L2_CONNECTION_GAP_CROSSED": 22
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 3,
+              "L2_CONNECTION_GAP_CROSSED": 17
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-25T13:00Z": {
+              "EXECUTION_CANDIDATE": 7,
+              "L2_CONNECTION_GAP_CROSSED": 37,
+              "L2_GAP_EPOCH_CROSSED": 4
+            },
+            "2026-11-25T14:00Z": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 48
+            },
+            "2026-11-25T15:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 4
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 87,
+            "STALE_OR_MISSING_ENTRY_BOOK": 5,
+            "STALE_OR_MISSING_EXIT_BOOK": 17
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 32,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 9
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 10,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 30,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 15,
+              "STALE_OR_MISSING_EXIT_BOOK": 5
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-25T13:00Z": {
+              "EXECUTION_CANDIDATE": 29,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 14
+            },
+            "2026-11-25T14:00Z": {
+              "EXECUTION_CANDIDATE": 56,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-11-25T15:00Z": {
+              "EXECUTION_CANDIDATE": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 38,
+            "L2_CONNECTION_GAP_CROSSED": 280,
+            "L2_GAP_EPOCH_CROSSED": 23,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 17
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 114,
+              "L2_GAP_EPOCH_CROSSED": 23,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 17
+            },
+            "ETH": {
+              "L2_CONNECTION_GAP_CROSSED": 39
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 20,
+              "L2_CONNECTION_GAP_CROSSED": 88
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 39
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-25T13:00Z": {
+              "EXECUTION_CANDIDATE": 20,
+              "L2_CONNECTION_GAP_CROSSED": 98,
+              "L2_GAP_EPOCH_CROSSED": 23,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 17
+            },
+            "2026-11-25T14:00Z": {
+              "EXECUTION_CANDIDATE": 18,
+              "L2_CONNECTION_GAP_CROSSED": 172
+            },
+            "2026-11-25T15:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 10
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 284,
+            "NO_OBSERVED_BOOK_FOR_COIN": 17,
+            "STALE_OR_MISSING_ENTRY_BOOK": 24,
+            "STALE_OR_MISSING_EXIT_BOOK": 33
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 107,
+              "NO_OBSERVED_BOOK_FOR_COIN": 17,
+              "STALE_OR_MISSING_ENTRY_BOOK": 23,
+              "STALE_OR_MISSING_EXIT_BOOK": 16
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 31,
+              "STALE_OR_MISSING_EXIT_BOOK": 8
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 105,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 41,
+              "STALE_OR_MISSING_EXIT_BOOK": 7
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-25T13:00Z": {
+              "EXECUTION_CANDIDATE": 94,
+              "NO_OBSERVED_BOOK_FOR_COIN": 17,
+              "STALE_OR_MISSING_ENTRY_BOOK": 24,
+              "STALE_OR_MISSING_EXIT_BOOK": 23
+            },
+            "2026-11-25T14:00Z": {
+              "EXECUTION_CANDIDATE": 183,
+              "STALE_OR_MISSING_EXIT_BOOK": 7
+            },
+            "2026-11-25T15:00Z": {
+              "EXECUTION_CANDIDATE": 7,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t037_1795960800000_1796018399999",
+      "sha256_metaordres": "f71cdac6cad55e46e50f5abe8803ed6e1f8d836a4297167be0947cfe0b88e130",
+      "sha256_carnets": "a442b6e856aee2967879a672898dc6c7dfc50a29a31fe78727d66d361e8e7783",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 59,
+        "HORS_PERIMETRE": 512,
+        "PENCHE_INSUFFISANT": 128,
+        "REFERENCE_ABSENTE": 4,
+        "RETENU": 48,
+        "TAILLE_INSUFFISANTE": 37
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 38,
+            "L2_CONNECTION_GAP_CROSSED": 7,
+            "L2_GAP_EPOCH_CROSSED": 1,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 6,
+              "L2_CONNECTION_GAP_CROSSED": 3,
+              "L2_GAP_EPOCH_CROSSED": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 9
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 22,
+              "L2_CONNECTION_GAP_CROSSED": 4
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-29T14:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T15:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-11-29T16:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T17:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T18:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "2026-11-29T19:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T21:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "2026-11-29T22:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T23:00Z": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "2026-11-30T00:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 3
+            },
+            "2026-11-30T01:00Z": {
+              "L2_GAP_EPOCH_CROSSED": 1
+            },
+            "2026-11-30T02:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "2026-11-30T04:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "2026-11-30T05:00Z": {
+              "EXECUTION_CANDIDATE": 8
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 38,
+            "STALE_OR_MISSING_ENTRY_BOOK": 4,
+            "STALE_OR_MISSING_EXIT_BOOK": 6
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 9
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 22,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-29T14:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T15:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-11-29T16:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T17:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T18:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-11-29T19:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T21:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-11-29T22:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-11-29T23:00Z": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "2026-11-30T00:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-11-30T01:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-11-30T02:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-11-30T04:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "2026-11-30T05:00Z": {
+              "EXECUTION_CANDIDATE": 8
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 177,
+            "L2_CONNECTION_GAP_CROSSED": 24,
+            "L2_GAP_EPOCH_CROSSED": 6,
+            "STALE_OR_MISSING_ENTRY_BOOK": 5,
+            "STALE_OR_MISSING_EXIT_BOOK": 1,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 4
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 22,
+              "L2_CONNECTION_GAP_CROSSED": 8,
+              "L2_GAP_EPOCH_CROSSED": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 33,
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 115,
+              "L2_CONNECTION_GAP_CROSSED": 14
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 7
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-29T14:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-11-29T15:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "L2_CONNECTION_GAP_CROSSED": 2,
+              "L2_GAP_EPOCH_CROSSED": 2
+            },
+            "2026-11-29T16:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T17:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "2026-11-29T18:00Z": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 1,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "2026-11-29T19:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T20:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T21:00Z": {
+              "EXECUTION_CANDIDATE": 16,
+              "L2_CONNECTION_GAP_CROSSED": 6
+            },
+            "2026-11-29T22:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-11-29T23:00Z": {
+              "EXECUTION_CANDIDATE": 24
+            },
+            "2026-11-30T00:00Z": {
+              "EXECUTION_CANDIDATE": 14,
+              "L2_CONNECTION_GAP_CROSSED": 6,
+              "L2_GAP_EPOCH_CROSSED": 1
+            },
+            "2026-11-30T01:00Z": {
+              "EXECUTION_CANDIDATE": 13,
+              "L2_GAP_EPOCH_CROSSED": 3
+            },
+            "2026-11-30T02:00Z": {
+              "EXECUTION_CANDIDATE": 10,
+              "L2_CONNECTION_GAP_CROSSED": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 3
+            },
+            "2026-11-30T03:00Z": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 3,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 2
+            },
+            "2026-11-30T04:00Z": {
+              "EXECUTION_CANDIDATE": 13,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "2026-11-30T05:00Z": {
+              "EXECUTION_CANDIDATE": 13
+            },
+            "2026-11-30T06:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 3
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 177,
+            "NO_OBSERVED_BOOK_FOR_COIN": 4,
+            "STALE_OR_MISSING_ENTRY_BOOK": 10,
+            "STALE_OR_MISSING_EXIT_BOOK": 26
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 22,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 9,
+              "STALE_OR_MISSING_EXIT_BOOK": 11
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 33,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 115,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 13
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 7
+            }
+          },
+          "par_heure_utc": {
+            "2026-11-29T14:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-11-29T15:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "2026-11-29T16:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T17:00Z": {
+              "EXECUTION_CANDIDATE": 4,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-11-29T18:00Z": {
+              "EXECUTION_CANDIDATE": 9,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-11-29T19:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T20:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-11-29T21:00Z": {
+              "EXECUTION_CANDIDATE": 16,
+              "STALE_OR_MISSING_EXIT_BOOK": 6
+            },
+            "2026-11-29T22:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-11-29T23:00Z": {
+              "EXECUTION_CANDIDATE": 24
+            },
+            "2026-11-30T00:00Z": {
+              "EXECUTION_CANDIDATE": 14,
+              "STALE_OR_MISSING_EXIT_BOOK": 7
+            },
+            "2026-11-30T01:00Z": {
+              "EXECUTION_CANDIDATE": 13,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-11-30T02:00Z": {
+              "EXECUTION_CANDIDATE": 10,
+              "STALE_OR_MISSING_ENTRY_BOOK": 6
+            },
+            "2026-11-30T03:00Z": {
+              "EXECUTION_CANDIDATE": 9,
+              "NO_OBSERVED_BOOK_FOR_COIN": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-11-30T04:00Z": {
+              "EXECUTION_CANDIDATE": 13,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2
+            },
+            "2026-11-30T05:00Z": {
+              "EXECUTION_CANDIDATE": 13
+            },
+            "2026-11-30T06:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t049_1796292000000_1796302799999",
+      "sha256_metaordres": "75aef301a8f156928495b969f0aa612834f95d36844a3ea5afca59f983ff7d40",
+      "sha256_carnets": "7d7917a509974fd2fd56490df181279146aeed8e2a85d53747026e8f21dae3c0",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 88,
+        "HORS_PERIMETRE": 624,
+        "PENCHE_INSUFFISANT": 128,
+        "RETENU": 80,
+        "TAILLE_INSUFFISANTE": 30
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 48,
+            "L2_CONNECTION_GAP_CROSSED": 23,
+            "L2_GAP_EPOCH_CROSSED": 9
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 25,
+              "L2_CONNECTION_GAP_CROSSED": 15,
+              "L2_GAP_EPOCH_CROSSED": 9
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 7,
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 13,
+              "L2_CONNECTION_GAP_CROSSED": 7
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-03T10:00Z": {
+              "EXECUTION_CANDIDATE": 26,
+              "L2_CONNECTION_GAP_CROSSED": 5
+            },
+            "2026-12-03T11:00Z": {
+              "EXECUTION_CANDIDATE": 11,
+              "L2_CONNECTION_GAP_CROSSED": 8
+            },
+            "2026-12-03T12:00Z": {
+              "EXECUTION_CANDIDATE": 11,
+              "L2_CONNECTION_GAP_CROSSED": 8,
+              "L2_GAP_EPOCH_CROSSED": 9
+            },
+            "2026-12-03T13:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 2
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 59,
+            "STALE_OR_MISSING_ENTRY_BOOK": 1,
+            "STALE_OR_MISSING_EXIT_BOOK": 20
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 31,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 17
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 7,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 18,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-03T10:00Z": {
+              "EXECUTION_CANDIDATE": 31
+            },
+            "2026-12-03T11:00Z": {
+              "EXECUTION_CANDIDATE": 17,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-03T12:00Z": {
+              "EXECUTION_CANDIDATE": 11,
+              "STALE_OR_MISSING_EXIT_BOOK": 17
+            },
+            "2026-12-03T13:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 145,
+            "L2_CONNECTION_GAP_CROSSED": 67,
+            "L2_GAP_EPOCH_CROSSED": 26
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 79,
+              "L2_CONNECTION_GAP_CROSSED": 43,
+              "L2_GAP_EPOCH_CROSSED": 26
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 11,
+              "L2_CONNECTION_GAP_CROSSED": 5
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 43,
+              "L2_CONNECTION_GAP_CROSSED": 16
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 12,
+              "L2_CONNECTION_GAP_CROSSED": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-03T10:00Z": {
+              "EXECUTION_CANDIDATE": 79,
+              "L2_CONNECTION_GAP_CROSSED": 15
+            },
+            "2026-12-03T11:00Z": {
+              "EXECUTION_CANDIDATE": 37,
+              "L2_CONNECTION_GAP_CROSSED": 23
+            },
+            "2026-12-03T12:00Z": {
+              "EXECUTION_CANDIDATE": 28,
+              "L2_CONNECTION_GAP_CROSSED": 25,
+              "L2_GAP_EPOCH_CROSSED": 26
+            },
+            "2026-12-03T13:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_CONNECTION_GAP_CROSSED": 4
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 182,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2,
+            "STALE_OR_MISSING_EXIT_BOOK": 54
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 104,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 43
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 12,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 52,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 6
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 14,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-03T10:00Z": {
+              "EXECUTION_CANDIDATE": 94
+            },
+            "2026-12-03T11:00Z": {
+              "EXECUTION_CANDIDATE": 58,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-03T12:00Z": {
+              "EXECUTION_CANDIDATE": 29,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 49
+            },
+            "2026-12-03T13:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t061_1796421600000_1796432399999",
+      "sha256_metaordres": "ac3c4c850814af55e3e16e8855781d00759385c18658814c8be7b037bd7bea2e",
+      "sha256_carnets": "95d366961a294e3c4e6b544d20f96bad85314fe4964e04af881116fd8b1023f3",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 156,
+        "HORS_PERIMETRE": 1848,
+        "PENCHE_INSUFFISANT": 154,
+        "REFERENCE_ABSENTE": 5,
+        "RETENU": 117,
+        "TAILLE_INSUFFISANTE": 42
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 54,
+            "L2_CONNECTION_GAP_CROSSED": 61,
+            "STALE_OR_MISSING_ENTRY_BOOK": 2
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 23,
+              "L2_CONNECTION_GAP_CROSSED": 44,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 8,
+              "L2_CONNECTION_GAP_CROSSED": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 23,
+              "L2_CONNECTION_GAP_CROSSED": 8
+            },
+            "SOL": {
+              "L2_CONNECTION_GAP_CROSSED": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-04T22:00Z": {
+              "EXECUTION_CANDIDATE": 7,
+              "L2_CONNECTION_GAP_CROSSED": 55,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-12-04T23:00Z": {
+              "EXECUTION_CANDIDATE": 40,
+              "L2_CONNECTION_GAP_CROSSED": 6,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-12-05T00:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-12-05T01:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 54,
+            "STALE_OR_MISSING_ENTRY_BOOK": 5,
+            "STALE_OR_MISSING_EXIT_BOOK": 58
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 23,
+              "STALE_OR_MISSING_ENTRY_BOOK": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 42
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 8,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 5
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 23,
+              "STALE_OR_MISSING_EXIT_BOOK": 8
+            },
+            "SOL": {
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-04T22:00Z": {
+              "EXECUTION_CANDIDATE": 7,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 54
+            },
+            "2026-12-04T23:00Z": {
+              "EXECUTION_CANDIDATE": 40,
+              "STALE_OR_MISSING_ENTRY_BOOK": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "2026-12-05T00:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-12-05T01:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 178,
+            "L2_CONNECTION_GAP_CROSSED": 130,
+            "STALE_OR_MISSING_ENTRY_BOOK": 5,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 5
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 106,
+              "L2_CONNECTION_GAP_CROSSED": 91,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 20,
+              "L2_CONNECTION_GAP_CROSSED": 15,
+              "STALE_OR_MISSING_ENTRY_BOOK": 3
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 43,
+              "L2_CONNECTION_GAP_CROSSED": 20
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 9,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-04T22:00Z": {
+              "EXECUTION_CANDIDATE": 43,
+              "L2_CONNECTION_GAP_CROSSED": 118,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1
+            },
+            "2026-12-04T23:00Z": {
+              "EXECUTION_CANDIDATE": 116,
+              "L2_CONNECTION_GAP_CROSSED": 12,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 4
+            },
+            "2026-12-05T00:00Z": {
+              "EXECUTION_CANDIDATE": 18,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "2026-12-05T01:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 178,
+            "NO_OBSERVED_BOOK_FOR_COIN": 5,
+            "STALE_OR_MISSING_ENTRY_BOOK": 10,
+            "STALE_OR_MISSING_EXIT_BOOK": 125
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 106,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 88
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 20,
+              "STALE_OR_MISSING_ENTRY_BOOK": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 14
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 43,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 19
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 9,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-04T22:00Z": {
+              "EXECUTION_CANDIDATE": 43,
+              "STALE_OR_MISSING_ENTRY_BOOK": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 117
+            },
+            "2026-12-04T23:00Z": {
+              "EXECUTION_CANDIDATE": 116,
+              "NO_OBSERVED_BOOK_FOR_COIN": 4,
+              "STALE_OR_MISSING_ENTRY_BOOK": 8,
+              "STALE_OR_MISSING_EXIT_BOOK": 8
+            },
+            "2026-12-05T00:00Z": {
+              "EXECUTION_CANDIDATE": 18,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1
+            },
+            "2026-12-05T01:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tranche": "t075_1797048000000_1797137999999",
+      "sha256_metaordres": "662e3a9dad7901e2b03d8a28349b07c496c9a9a4442f2c2f1e3a4b8f3ddde50c",
+      "sha256_carnets": "cd01fe89f1be619e9b279b35895d16596a576f03325248b21f99533d643055a9",
+      "decisions": {
+        "FENETRE_REGLEMENT_EXCLUE": 17,
+        "HORS_PERIMETRE": 507,
+        "PENCHE_INSUFFISANT": 46,
+        "REFERENCE_ABSENTE": 1,
+        "RETENU": 28,
+        "TAILLE_INSUFFISANTE": 39
+      },
+      "candidat": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 23,
+            "L2_CONNECTION_GAP_CROSSED": 4,
+            "STALE_OR_MISSING_EXIT_BOOK": 1
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 12,
+              "L2_CONNECTION_GAP_CROSSED": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 3,
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 4
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-12T04:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "2026-12-12T06:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T07:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "2026-12-12T08:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T09:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T11:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T12:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T14:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T18:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T19:00Z": {
+              "EXECUTION_CANDIDATE": 2,
+              "L2_CONNECTION_GAP_CROSSED": 1
+            },
+            "2026-12-12T20:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T23:00Z": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "2026-12-13T00:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 23,
+            "STALE_OR_MISSING_EXIT_BOOK": 5
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 12,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 3,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 4
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-12T04:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T06:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T07:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-12-12T08:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T09:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T11:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T12:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T14:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T18:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T19:00Z": {
+              "EXECUTION_CANDIDATE": 2,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T20:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T23:00Z": {
+              "EXECUTION_CANDIDATE": 4
+            },
+            "2026-12-13T00:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            }
+          }
+        }
+      },
+      "temoin": {
+        "standard": {
+          "total": {
+            "EXECUTION_CANDIDATE": 90,
+            "L2_CONNECTION_GAP_CROSSED": 20,
+            "STALE_OR_MISSING_EXIT_BOOK": 3,
+            "STALE_OR_MISSING_REFERENCE_BOOK": 1
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 42,
+              "L2_CONNECTION_GAP_CROSSED": 10,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 14,
+              "L2_CONNECTION_GAP_CROSSED": 4,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 13,
+              "L2_CONNECTION_GAP_CROSSED": 3
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 21,
+              "L2_CONNECTION_GAP_CROSSED": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-12T04:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "L2_CONNECTION_GAP_CROSSED": 3
+            },
+            "2026-12-12T05:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T06:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T07:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 9
+            },
+            "2026-12-12T08:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-12-12T09:00Z": {
+              "EXECUTION_CANDIDATE": 10,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T11:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T12:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T13:00Z": {
+              "EXECUTION_CANDIDATE": 5,
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "2026-12-12T14:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-12-12T15:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T17:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T18:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T19:00Z": {
+              "EXECUTION_CANDIDATE": 5,
+              "L2_CONNECTION_GAP_CROSSED": 4
+            },
+            "2026-12-12T20:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T21:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T22:00Z": {
+              "L2_CONNECTION_GAP_CROSSED": 2
+            },
+            "2026-12-12T23:00Z": {
+              "EXECUTION_CANDIDATE": 11,
+              "STALE_OR_MISSING_EXIT_BOOK": 1,
+              "STALE_OR_MISSING_REFERENCE_BOOK": 1
+            },
+            "2026-12-13T00:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-13T03:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            }
+          }
+        },
+        "connexion_reference": {
+          "total": {
+            "EXECUTION_CANDIDATE": 94,
+            "NO_OBSERVED_BOOK_FOR_COIN": 1,
+            "STALE_OR_MISSING_ENTRY_BOOK": 1,
+            "STALE_OR_MISSING_EXIT_BOOK": 18
+          },
+          "transitions_de_continuite": {},
+          "par_marche": {
+            "BTC": {
+              "EXECUTION_CANDIDATE": 45,
+              "STALE_OR_MISSING_EXIT_BOOK": 9
+            },
+            "ETH": {
+              "EXECUTION_CANDIDATE": 15,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 4
+            },
+            "HYPE": {
+              "EXECUTION_CANDIDATE": 13,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "SOL": {
+              "EXECUTION_CANDIDATE": 21,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            }
+          },
+          "par_heure_utc": {
+            "2026-12-12T04:00Z": {
+              "EXECUTION_CANDIDATE": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-12-12T05:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T06:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T07:00Z": {
+              "EXECUTION_CANDIDATE": 3,
+              "STALE_OR_MISSING_ENTRY_BOOK": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 5
+            },
+            "2026-12-12T08:00Z": {
+              "EXECUTION_CANDIDATE": 6
+            },
+            "2026-12-12T09:00Z": {
+              "EXECUTION_CANDIDATE": 10,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T11:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T12:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            },
+            "2026-12-12T13:00Z": {
+              "EXECUTION_CANDIDATE": 5,
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-12-12T14:00Z": {
+              "EXECUTION_CANDIDATE": 15
+            },
+            "2026-12-12T15:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T17:00Z": {
+              "EXECUTION_CANDIDATE": 2
+            },
+            "2026-12-12T18:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-12T19:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 3
+            },
+            "2026-12-12T20:00Z": {
+              "EXECUTION_CANDIDATE": 6,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-12T21:00Z": {
+              "EXECUTION_CANDIDATE": 1
+            },
+            "2026-12-12T22:00Z": {
+              "STALE_OR_MISSING_EXIT_BOOK": 2
+            },
+            "2026-12-12T23:00Z": {
+              "EXECUTION_CANDIDATE": 11,
+              "NO_OBSERVED_BOOK_FOR_COIN": 1,
+              "STALE_OR_MISSING_EXIT_BOOK": 1
+            },
+            "2026-12-13T00:00Z": {
+              "EXECUTION_CANDIDATE": 5
+            },
+            "2026-12-13T03:00Z": {
+              "EXECUTION_CANDIDATE": 3
+            }
+          }
+        }
+      }
+    }
+  ],
+  "limites": [
+    "Les refus indiquent des besoins d'investigation historiques.",
+    "Aucune modification de collecteur ni estimation de gain économique."
+  ]
+}

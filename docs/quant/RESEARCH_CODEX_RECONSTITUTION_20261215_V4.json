@@ -1,0 +1,134 @@
+{
+  "selection": "trois premieres tranches par nom, paramètres 60 s / 60 s / 30 s fixés pour tenir compte de la cadence des carnets",
+  "invalidation": "V3 invalide : indentation empêchant le chargement des carnets. V4 ajoute un test d’intégration de chargement multi-marché.",
+  "resultats": [
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t001_1795305600000_1795431599999",
+      "sha256_metaordres": "52296472b4ef6da7577c00ecf40c06f957d34c5a758d71b7e23349aca0ae63f2",
+      "sha256_carnets": "8fd647f0010f3808c29de7f85b8ee0fed0fc113e41660f3ebabf62a7ebb43c40",
+      "code_sha256": "db81a03d9270104a7ff35bef1b8e30fb3f7645f6963f66076d4c6beb02a249dc",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 908,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 200,
+        "RECUPERATION_AU_MOINS_MOITIE": 49,
+        "REFERENCE_PERIMEE": 168,
+        "RECUPERATION_MOINS_MOITIE": 47,
+        "AUCUNE_DEPLETION_OBSERVEE": 19,
+        "LACUNE_DANS_LA_FENETRE": 129,
+        "CONNEXION_OU_GAP": 296
+      },
+      "markout_milieu_pb": {
+        "RECUPERATION_AU_MOINS_MOITIE": {
+          "n": 49,
+          "moyenne": 0.29626044021174747,
+          "mediane": 0.615271026884745
+        },
+        "RECUPERATION_MOINS_MOITIE": {
+          "n": 47,
+          "moyenne": 1.6249779775248248,
+          "mediane": 0.7800464127616369
+        }
+      },
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    },
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t002_1795431600000_1795438799999",
+      "sha256_metaordres": "60e8f153cd1f1299b5888f277bc5ce3d70f217b6414f629a3a86d6898c250ab2",
+      "sha256_carnets": "089db8ac65c5ab0f1246e1ea8ae36105597c650dc6ea216e4191a324897e1e94",
+      "code_sha256": "db81a03d9270104a7ff35bef1b8e30fb3f7645f6963f66076d4c6beb02a249dc",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 422,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 108,
+        "AUCUNE_DEPLETION_OBSERVEE": 10,
+        "CONNEXION_OU_GAP": 113,
+        "REFERENCE_PERIMEE": 44,
+        "LACUNE_DANS_LA_FENETRE": 93,
+        "SIGNAL_NON_OBSERVE": 1,
+        "RECUPERATION_AU_MOINS_MOITIE": 29,
+        "RECUPERATION_MOINS_MOITIE": 24
+      },
+      "markout_milieu_pb": {
+        "RECUPERATION_AU_MOINS_MOITIE": {
+          "n": 29,
+          "moyenne": 1.6589190703361336,
+          "mediane": 3.44589937973927
+        },
+        "RECUPERATION_MOINS_MOITIE": {
+          "n": 24,
+          "moyenne": -0.20581420644584977,
+          "mediane": -1.3365313694718717
+        }
+      },
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    },
+    {
+      "schema": "alina.etude_reconstitution.v1",
+      "statut": "EXPLORATOIRE_LOCAL",
+      "tranche": "t003_1795438800000_1795442399999",
+      "sha256_metaordres": "a6f5551cb70444023ca4319cd441ad01b31df8d799a3780d145adadbfaf31619",
+      "sha256_carnets": "2bdd721758f45a0ef582c821ddf188373e9aa57ea21b5f03975ecb22d0e63849",
+      "code_sha256": "db81a03d9270104a7ff35bef1b8e30fb3f7645f6963f66076d4c6beb02a249dc",
+      "parametres": {
+        "fenetre_ms": 60000,
+        "horizon_ms": 60000,
+        "retard_max_ms": 30000,
+        "fraction_recuperation": 0.5
+      },
+      "ordres": 427,
+      "comptes": {
+        "COUVERTURE_INSUFFISANTE": 124,
+        "CONNEXION_OU_GAP": 134,
+        "LACUNE_DANS_LA_FENETRE": 27,
+        "RECUPERATION_MOINS_MOITIE": 30,
+        "RECUPERATION_AU_MOINS_MOITIE": 18,
+        "REFERENCE_PERIMEE": 80,
+        "AUCUNE_DEPLETION_OBSERVEE": 11,
+        "SORTIE_TROP_TARDIVE": 3
+      },
+      "markout_milieu_pb": {
+        "RECUPERATION_MOINS_MOITIE": {
+          "n": 30,
+          "moyenne": -18.666765132335005,
+          "mediane": -4.650345089985963
+        },
+        "RECUPERATION_AU_MOINS_MOITIE": {
+          "n": 18,
+          "moyenne": -42.79177800999259,
+          "mediane": -34.29824897668743
+        }
+      },
+      "limites": [
+        "Tranche locale historique, provenance SAFE non établie.",
+        "Markout au milieu, sans frais, funding ni latence d'exécution.",
+        "Épisodes possiblement dépendants et sélectionnés par disponibilité des carnets.",
+        "Aucune preuve économique ni promotion."
+      ]
+    }
+  ]
+}

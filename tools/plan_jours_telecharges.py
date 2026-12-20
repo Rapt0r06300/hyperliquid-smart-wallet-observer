@@ -47,15 +47,42 @@ AGE_MIN_H = 6.0
 
 
 def jours_valides(root: Path) -> list[str]:
-    """Les jours dont le fichier de fills SQD est VALIDÉ au manifeste et présent sur le disque, triés."""
+    """Jours validés dont le chemin, la date et la taille correspondent au manifeste.
+
+    Le SHA-256 des octets est contrôlé à la lecture par le pont du labo. Ce plan
+    ne constitue pas à lui seul une preuve d'intégrité du contenu.
+    """
     import telecharger_donnees as TD
 
     dossier = Path(root) / TD.DOSSIER / SOURCE_SQD
     jours = []
     for rel, m in (TD.manifeste(root, SOURCE_SQD).get("fichiers") or {}).items():
-        if (rel.startswith(PREFIXE) and rel.count("/") == 1 and m.get("statut") == TD.VALIDE
-                and m.get("jour") and (dossier / rel).is_file()):
-            jours.append(str(m["jour"]))
+        if not isinstance(m, dict) or m.get("statut") != TD.VALIDE:
+            continue
+        jour, taille, digest = m.get("jour"), m.get("octets"), m.get("sha256")
+        if not isinstance(jour, str) or rel != f"{PREFIXE}{jour}.parquet":
+            continue
+        try:
+            date = dt.date.fromisoformat(jour)
+            if date.isoformat() != jour or type(taille) is not int or taille <= 0:
+                continue
+            if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                continue
+            chemin = dossier / rel
+            if chemin.is_file() and chemin.stat().st_size == taille:
+                jours.append(jour)
+            elif not chemin.exists():
+                # Mesure AI (Grok Bot) : un jour retiré du disque mais inscrit au dépôt privé (même empreinte, même
+                # taille) reste dans le plan : le pont le ramène avant de le lire (et s'arrête s'il n'y arrive pas).
+                # Sans cela, le plan s'arrêtait au jour retiré et le labo testait une fenêtre coupée sans le dire.
+                import presence_en_ligne as PEL
+                from sqd_fills import adresses_pour_restauration
+
+                if (PEL.en_ligne(root, TD.DOSSIER / SOURCE_SQD / rel, sha256=digest, octets=taille)
+                        or adresses_pour_restauration(Path(root), rel, m)):
+                    jours.append(jour)
+        except (ValueError, OSError):
+            continue
     return sorted(set(jours))
 
 
@@ -127,7 +154,11 @@ def telecharger_si_du(root: Path, *, popen: Any = None, maintenant: float | None
     with (root / JOURNAL).open("ab") as sortie:
         (popen or subprocess.Popen)([sys.executable, "-X", "utf8", str(RACINE / "tools" / "telecharger_donnees.py"),
                                      "--racine", str(root),
-                                     "--jobs", "sqd", "bougies", "cryptohftdata", "--types-chd", "mark_price"], stdout=sortie, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     # 19/12/2026 : + réparation des positions (photo du jour, puis fills entre
+                                     # deux photos) et des liquidations (0xArchive) : arrêtées au 16/11 et au 14/12
+                                     "--jobs", "sqd", "bougies", "cryptohftdata", "positions_api", "positions",
+                                     "oxarchive", "--types-chd", "mark_price"],
+                                    stdout=sortie, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     creationflags=drapeaux, cwd=str(root))
     (root / LANCEMENT).parent.mkdir(parents=True, exist_ok=True)
     (root / LANCEMENT).write_text(json.dumps({"ts": t}), encoding="utf-8")

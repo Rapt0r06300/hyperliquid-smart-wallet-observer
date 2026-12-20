@@ -151,6 +151,24 @@ def test_le_telechargeur_ne_retelecharge_jamais_un_jour_compacte(tmp_path):
     assert [j for _, _, j, _ in plan] == ["2026-11-28"]
 
 
+def test_le_telechargeur_ne_retelecharge_jamais_un_jour_compacte_parti_au_depot_prive(tmp_path, monkeypatch):
+    """17/12/2026 : une fois envoye au depot prive puis retire du PC (« pas de donnees a la fin sauf sur github »), un
+    jour compacte n'est plus sur le disque ; il reste fait (il revient par coffre_en_ligne.ramener) : jamais redemande."""
+    import presence_en_ligne as PEL
+
+    vus = []
+
+    def en_ligne(root, dossier, suffixe):
+        vus.append((Path(root), Path(dossier), suffixe))
+        return {JOUR} if Path(dossier) == Path(root) / M.CERTIFIE / MARCHE / TYPE and suffixe == ".parquet" else set()
+
+    monkeypatch.setattr(PEL, "noms_en_ligne", en_ligne)
+    cat = {MARCHE: {TYPE: ["BTC"]}}
+    plan = X.plan_des_jours(cat, {f"{MARCHE}|BTC": ["2026-11-28", JOUR]}, X.dt.date(2026, 11, 28),
+                            X.dt.date(2026, 11, 29), tmp_path / M.BRUT)
+    assert [j for _, _, j, _ in plan] == ["2026-11-28"] and vus and vus[0][0] == tmp_path
+
+
 def test_les_horodatages_sont_ramenes_en_millisecondes():
     ms = 1_795_000_000_123
     assert list(M.en_millisecondes([ms // 1000, ms, ms * 1000, ms * 1_000_000])) == [ms // 1000 * 1000, ms, ms, ms]

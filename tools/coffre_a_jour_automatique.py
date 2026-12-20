@@ -21,6 +21,10 @@ CE QUE FAIT CET OUTIL, lancé par une tâche planifiée Windows (toutes les 6 h,
 
 Le Certificateur reste le maître des données : cet outil ne lit ni n'écrit le coffre, il choisit seulement le MOMENT.
 ``--installer`` / ``--retirer`` / ``--etat`` : la tâche planifiée ``\\Alina\\Coffre a jour``.
+
+16/12/2026 : c'est le LABO qui certifie (Florent : « le labo doit tout faire sauf être le moteur », « Il doit être
+entièrement autonome »). Le pilote du labo demande le passage par ``certifier_si_du`` ; la tâche planifiée, désactivée
+le 14/12, le reste (un seul déclencheur).
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -297,6 +302,83 @@ def passage(racine: Path, *, processus: Sequence[tuple[str, str]] | None = None,
                                                etat_rel=etat_rel, journaux_rel=journaux_rel)
     _ecrire_etat(racine, etat, etat_rel)
     return etat
+
+
+# --- Optional legacy launcher helper; the autonomous lab does not call it -------------------------------
+# The operator-triggered Certificateur is canonical. Keep this helper for compatibility with existing disabled-task
+# installations; it is not wired into the laboratory or the manual Certificateur launcher.
+LANCEMENT_PAR_LE_LABO = Path("runtime") / "labo_autonome" / "CERTIFICATION_LANCEE.json"
+JOURNAL_DU_LABO = JOURNAUX / "demandes_du_labo.log"
+#: options de cet outil qui ne lancent AUCUN passage (simples contrôles ou réglage de la tâche)
+_OPTIONS_SANS_PASSAGE = ("--en-cours", "--etat", "--installer", "--retirer")
+_BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+
+
+def gardien_en_cours(processus: Iterable[tuple[str, str]]) -> bool:
+    """Vrai si cet outil garde déjà un passage (demandé par le labo ou par l'ancienne tâche planifiée). Un simple
+    contrôle (``--en-cours``, ``--etat``…) ou un terminal qui cite le nom n'en est pas un."""
+    for nom, ligne in processus:
+        if not (nom or "").lower().startswith("python"):
+            continue
+        mots = [m.strip('"').replace("\\", "/").rsplit("/", 1)[-1].lower() for m in (ligne or "").split()]
+        if "coffre_a_jour_automatique.py" in mots and not any(option in mots for option in _OPTIONS_SANS_PASSAGE):
+            return True
+    return False
+
+
+def _poussee_en_cours() -> bool:
+    from labo_autonome_machine import _processus, classer_les_processus
+
+    return bool(classer_les_processus(_processus(), les_miens=set())["poussee_en_cours"])
+
+
+def certifier_si_du(racine: Path, *, popen: Callable[..., Any] | None = None, maintenant: float | None = None,
+                    processus: Callable[[], Iterable[tuple[str, str]]] | None = None,
+                    memoire_disponible_o: int | None = None, poussee: Callable[[], bool] | None = None,
+                    seuil_o: int = SEUIL_MEMOIRE_O, heures: int = HEURES_PAR_DEFAUT) -> bool:
+    """Lance le passage complet (détaché, sans fenêtre, gardé discret par ``passage``) s'il est dû. Vrai s'il vient de
+    partir. Jamais deux passages, jamais pendant une poussée GitHub. Le témoin n'est écrit qu'APRÈS un lancement réussi :
+    un lancement raté, ou une mémoire qui manque, se réessaie au tour suivant au lieu d'attendre 6 heures."""
+    racine = Path(racine)
+    t = time.time() if maintenant is None else float(maintenant)
+    try:
+        dernier = float(json.loads((racine / LANCEMENT_PAR_LE_LABO).read_text(encoding="utf-8"))["ts"])
+    except (OSError, ValueError, KeyError, TypeError):
+        dernier = None
+    if dernier is not None and t - dernier < heures * 3600:
+        return False
+    if (poussee or _poussee_en_cours)():
+        return False
+    vus = list((processus or _processus_du_systeme)())
+    if certificateur_en_cours(vus) or gardien_en_cours(vus):
+        return False
+    # Ne pas certifier pendant qu'une phase du labo lit les téléchargements, qu'une archive
+    # CryptoHFTData est en cours, ou qu'un envoi lit/copier les mêmes données.
+    import cryptohftdata_au_besoin as telechargements
+    import labo_envoi_github as envoi
+
+    if telechargements.telechargement_en_cours(vus):
+        return False
+    if envoi.envoi_en_cours([{"nom": nom, "commande": ligne} for nom, ligne in vus], racine):
+        return False
+    memoire = int(psutil.virtual_memory().available if memoire_disponible_o is None else memoire_disponible_o)
+    if memoire < int(seuil_o):
+        return False
+    _lancer_pour_le_labo(racine, popen, t)
+    return True
+
+
+def _lancer_pour_le_labo(racine: Path, popen: Callable[..., Any] | None, t: float) -> None:
+    journal = racine / JOURNAL_DU_LABO
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    with journal.open("ab") as sortie:
+        (popen or subprocess.Popen)(
+            [sys.executable, "-X", "utf8", "-I", str(RACINE / "tools" / "coffre_a_jour_automatique.py"),
+             "--root", str(racine)],
+            stdout=sortie, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=str(racine),
+            creationflags=_CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP | _BELOW_NORMAL_PRIORITY_CLASS)
+    (racine / LANCEMENT_PAR_LE_LABO).parent.mkdir(parents=True, exist_ok=True)
+    (racine / LANCEMENT_PAR_LE_LABO).write_text(json.dumps({"ts": t}), encoding="utf-8")
 
 
 # --- tâche planifiée --------------------------------------------------------------------------------------------------

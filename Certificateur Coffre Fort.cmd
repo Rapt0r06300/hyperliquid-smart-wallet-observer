@@ -97,7 +97,7 @@ if defined PUBLIER (
 echo   PAPER / LECTURE SEULE sur les marches : requetes publiques candleSnapshot et fundingHistory. L'etape 1bis publie
 echo   le CODE sur GitHub ^(jamais de force, reset ni suppression^) et telecharge le SAFE ^(AlinaSync^). Aucun ordre.
 echo   Ordre : 0 rubans de collecte - 1 completer jusqu'au bout - 1.1 donnees externes gratuites - 1.2 quarantaine - 1.3 preuves de scellement
-echo           - 1bis publier le code puis AlinaSync - 2 certifier et sceller - 2bis sessions finies compressees - 3 CryptoHFTData
+echo           - 1bis publier le code puis AlinaSync - 1ter reçus du labo et SQD vers EXTERNE - 2 certifier et sceller - 2bis sessions finies compressees - 3 CryptoHFTData
 echo           - 3bis zstd du coffre - 3ter donnees derivees - 4 catalogue du labo - 5 plan du labo - bilan, puis ARRET ^(aucune boucle^)
 echo.
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" START preflight "certification-request" ""
@@ -240,6 +240,20 @@ if defined PUBLIER if exist "%CV_ROOT%tools\certif_publication.py" if exist "%CV
     set "RC_PUB=REMIS"
     set "RC_ALINA=REMIS"
   )
+  echo.
+)
+rem --- ETAPE 1ter : les donnees lues par les tranches du labo. Le sidecar n'est admis que si le manifeste de tranche
+rem     le lie par SHA-256 et si le validateur de provenance de la phase 2 l'accepte. Les fichiers CryptoHFTData sont
+rem     groupes en une publication atomique ; la source SQD existante est admise depuis son transit propre. Chaque
+rem     fichier est re-hache avant admission EXTERNE ; jamais SAFE. Les tranches sans manifeste restent en attente.
+rem     Aucun lancement automatique du Certificateur.
+set "RC_LABO_TRANSIT=saute"
+if exist "%CV_ROOT%tools\coffre_externe_telechargements.py" (
+  echo === ETAPE 1ter : reçus de tranches du labo - admission des fichiers lus en EXTERNE ===
+  "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\coffre_externe_telechargements.py" --racine "%CV_ROOT%." --source cryptohftdata_labo_a_la_demande --source sqd_fills
+  set "RC_LABO_TRANSIT=!ERRORLEVEL!"
+  call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" RESULT labo-transit "coffre_externe_telechargements.py" "!RC_LABO_TRANSIT!"
+  if not "!RC_LABO_TRANSIT!"=="0" echo [INCOMPLET] Un reçu ou fichier du labo n'a pas été admis ; voir les lignes LABO/CERTIFICATEUR ci-dessus. Les autres étapes continuent sans le promouvoir.
   echo.
 )
 echo === ETAPE 2/5 : certifier et sceller ===
@@ -396,11 +410,12 @@ if not defined RC_DERIVES set "RC_DERIVES=saute"
 if not defined RC_CAT set "RC_CAT=saute"
 if not defined RC_PLAN set "RC_PLAN=saute"
 if not defined RC_EXTERNES set "RC_EXTERNES=saute"
+if not defined RC_LABO_TRANSIT set "RC_LABO_TRANSIT=saute"
 if not defined RC_QUARANTAINE set "RC_QUARANTAINE=saute"
 if not defined RC_PREUVES set "RC_PREUVES=saute"
 if not defined RC_ARCHIVE set "RC_ARCHIVE=saute"
 if not defined RC_EXT set "RC_EXT=saute"
-if exist "%CV_ROOT%tools\bilan_certificateur.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\bilan_certificateur.py" --root "%CV_ROOT%." --codes "garde=!RC_GARDE! rattrapage=!RC_RATT! externes=!RC_EXTERNES! quarantaine=!RC_QUARANTAINE! preuves=!RC_PREUVES! publication=!RC_PUB! alinasync=!RC_ALINA! scellement=!RC_SCELLAGE! archives=!RC_ARCHIVE! cryptohftdata=!RC_EXT! zstd=!RC_ZSTD! derives=!RC_DERIVES! catalogue=!RC_CAT! plan=!RC_PLAN!"
+if exist "%CV_ROOT%tools\bilan_certificateur.py" "%CV_PYTHON%" %CV_PY_ARGS% "%CV_ROOT%tools\bilan_certificateur.py" --root "%CV_ROOT%." --codes "garde=!RC_GARDE! rattrapage=!RC_RATT! externes=!RC_EXTERNES! labo_transit=!RC_LABO_TRANSIT! quarantaine=!RC_QUARANTAINE! preuves=!RC_PREUVES! publication=!RC_PUB! alinasync=!RC_ALINA! scellement=!RC_SCELLAGE! archives=!RC_ARCHIVE! cryptohftdata=!RC_EXT! zstd=!RC_ZSTD! derives=!RC_DERIVES! catalogue=!RC_CAT! plan=!RC_PLAN!"
 if not defined CV_NO_PAUSE (
   echo.
   echo Appuie sur une touche pour fermer cette fenetre.
@@ -431,7 +446,7 @@ echo   Pilote carnets : definir CV_CARNETS_JOUR_UTC ^(AAAA-MM-JJ^) et CV_CARNETS
 echo   Avec --plan : les heures sont affichees sans telechargement ; les archives ne prouvent pas la continuite.
 echo   --sans-publication  ne publie pas le code et ne lance pas AlinaSync ^(le recu AlinaSync actuel est garde^)
 echo   --rattrapage-long, --rattrapage-tres-long   PERIMES depuis le 5/12/2026 : le rattrapage va toujours jusqu'au bout
-echo   Une passe : 0 rubans, 1 completer, 1.1 externes gratuites, 1.2 quarantaine, 1.3 preuves, 1bis publication + AlinaSync,
+echo   Une passe : 0 rubans, 1 completer, 1.1 externes gratuites, 1.2 quarantaine, 1.3 preuves, 1bis publication + AlinaSync, 1ter reçus du labo + SQD,
 echo   2 sceller, 2bis sessions finies compressees, 3 CryptoHFTData, 3bis zstd, 3ter derives, 4 catalogue, 5 plan, bilan, ARRET.
 echo   --plan              AFFICHE ce qui manque et ce que ca couterait, puis s'arrete (0 requete)
 call "%CV_ROOT%tools\launcher_log.cmd" "Certificateur Coffre Fort" EXIT help "usage-returned" "0"

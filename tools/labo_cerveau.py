@@ -48,6 +48,7 @@ if str(RACINE / "src") not in sys.path:
     sys.path.insert(0, str(RACINE / "src"))
 
 import labo_cerveau_textes as textes  # noqa: E402
+import labo_rapport_experimental as rapport_experimental  # noqa: E402
 import labo_ia_locale as ia  # noqa: E402
 import replication_region_essais as juge  # noqa: E402
 
@@ -209,7 +210,8 @@ def voisins_des_gels(geles: Sequence[tuple[str, Mapping[str, Any]]],
 #: ECHELLE EGALE, et ces reglages ne sont ni une lecon ni un reglage soumis a l'IA.
 REGLAGES_D_ECHELLE = ("vol_target_move_frac",)
 _GARDES = ("sequence_index", "trial_number", "parameters", "daily_mean_usd_per_active_day",
-           "daily_lcb_usd_per_active_day", "closed_trade_count", "active_day_count")
+           "daily_lcb_usd_per_active_day", "closed_trade_count", "active_day_count", "data_complete",
+           "status", "train_reasons", "gross_train_usd_per_active_day")
 
 
 # ====================================================================================== lire et ecrire
@@ -295,23 +297,49 @@ def poids_du_passe(essais_notes: int) -> float:
     return 0.0 if essais_notes <= 0 else min(POIDS_DU_PASSE_MAX, EQUIVALENT_DU_PASSE / essais_notes)
 
 
+def _sha256_fichier(chemin: Path) -> str:
+    """Empreinte du contenu physique, sans charger le journal en mémoire."""
+    h = hashlib.sha256()
+    with chemin.open("rb") as flux:
+        for bloc in iter(lambda: flux.read(1024 * 1024), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
+def _empreinte_extrait(cle: Mapping[str, Any], essais: Sequence[Mapping[str, Any]]) -> str:
+    donnees = json.dumps({"cle": cle, "essais": essais}, sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(donnees).hexdigest()
+
+
 def _passe_en_cache(racine: Path, journal: Path, noms: frozenset[str]) -> list[dict[str, Any]]:
-    """Les essais d'une campagne passee, reduits a (reglages, note). Une campagne close ne change plus : son extrait
-    est garde, et relu tant que le journal a la meme taille et la meme date. Au plus 5 000 essais, pris regulierement."""
-    cache = Path(racine) / CACHE_DU_PASSE / f"{journal.parent.name[:16]}.json"
-    etat = journal.stat()
-    cle = {"octets": etat.st_size, "modifie_ns": etat.st_mtime_ns, "noms": sorted(noms)}
+    """Réutilise un extrait uniquement si le journal, le lecteur et l'extrait sont inchangés."""
+    identite = hashlib.sha256(journal.parent.name.encode("utf-8")).hexdigest()
+    cache = Path(racine) / CACHE_DU_PASSE / f"{identite}.json"
+    cle = {
+        "schema": 2,
+        "journal": journal.parent.name,
+        "sha256": _sha256_fichier(journal),
+        "lecteur_sha256": _sha256_fichier(Path(__file__)),
+        "notes_sha256": _sha256_fichier(Path(apprenant.__file__)),
+        "noms": sorted(noms),
+    }
     connu = _lire_json(cache)
     if isinstance(connu, dict) and connu.get("cle") == cle and isinstance(connu.get("essais"), list):
-        return connu["essais"]
+        try:
+            if connu.get("extrait_sha256") == _empreinte_extrait(cle, connu["essais"]):
+                return connu["essais"]
+        except (TypeError, ValueError):
+            pass
     essais: list[dict[str, Any]] = []
+    etat = journal.stat()
     with journal.open("r", encoding="utf-8") as flux:
         premiere = flux.readline()
         try:
             reglages = json.loads(premiere).get("parameters") or {}
         except (ValueError, AttributeError):
             reglages = {}
-        if noms <= set(reglages):                    # memes reglages qu'aujourd'hui ; sinon la campagne n'apprend rien ici
+        if noms <= set(reglages):
             pas = max(1, math.ceil(etat.st_size / max(1, len(premiere.encode("utf-8"))) / ESSAIS_DU_PASSE_MAX))
             flux.seek(0)
             for numero, ligne in enumerate(flux):
@@ -323,7 +351,10 @@ def _passe_en_cache(racine: Path, journal: Path, noms: frozenset[str]) -> list[d
                                    "note": apprenant.pb_par_trade(essai)})
                 except (ValueError, KeyError, TypeError):
                     continue
-    _ecrire_json(cache, {"cle": cle, "campagne": journal.parent.name, "essais": essais})
+    if _sha256_fichier(journal) != cle["sha256"]:
+        raise ValueError("journal de campagne modifié pendant la lecture du cache")
+    _ecrire_json(cache, {"cle": cle, "campagne": journal.parent.name, "essais": essais,
+                         "extrait_sha256": _empreinte_extrait(cle, essais)})
     return essais
 
 
@@ -531,7 +562,7 @@ def _bilan_comparaison(comparaison, joues):
         i in recus and isinstance(recus[i].get("parameters"), Mapping)
         and apprenant.cle_des_reglages(recus[i]["parameters"]) == apprenant.cle_des_reglages(attendus)
         and type(recus[i].get("note")) in (float, int) and abs(recus[i]["note"]) < math.inf
-        for i, attendus in zip(indices, reglages)
+        for i, attendus in zip(indices, reglages, strict=True)
     )
     return {**comparaison, "etat": "MESUREE_TRAIN" if complet else "NON_MESURABLE",
             "notes_pb": [recus[i]["note"] for i in indices] if complet else []}
@@ -588,7 +619,7 @@ def composer_le_lot(*, essais: Sequence[Mapping[str, Any]], passe: Sequence[tupl
         bras = _bras_apparies(points, propositions[:4], facteurs, pris) if parts.get("ia", 0) >= 4 else []
         comparaison = {"etat": "PLANIFIEE" if bras else "NON_PLANIFIEE", "facteurs": facteurs,
                        "indices": [i for i, _ in bras], "reglages": [r for _, r in bras]}
-        for proposition, (indice, _reglages) in zip(propositions[:4], bras):
+        for proposition, (indice, _reglages) in zip(propositions[:4], bras, strict=False):
             pris.add(indice)
             choix.append({"indice": indice, "source": "ia", "note": None, "proposition": proposition,
                           "correspondance": "exacte", "ecarts": 0})
@@ -656,6 +687,7 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
                          historique: Sequence[Mapping[str, Any]], combien: int, graine: int,
                          meilleurs: Sequence[Mapping[str, Any]] = (), notes: Sequence[str] = (),
                          reglage: Mapping[str, Any] | None = None,
+                         rapport_train: Mapping[str, Any] | None = None,
                          dire: Callable[[str], None] = print) -> dict[str, Any]:
     """Allume l'IA locale, lui demande ``combien`` propositions, l'eteint. Tout echec rend un etat, jamais une erreur."""
     debut = time.time()
@@ -675,16 +707,24 @@ def proposer_avec_ollama(*, lecons: Mapping[str, Any], noms: Sequence[str], doma
         facon = {**REGLAGE_PAR_DEFAUT, **dict(reglage or {})}
         modele = ia.modele_pour(lieu)                 # 4/12/2026 : qwen3:14b si la carte a la place (choix de Florent)
         vide["modele"] = modele
-        reponse = ia.demander(textes.consigne_pour_l_ia(lecons, noms, domaines, historique, combien=combien, meilleurs=meilleurs,
-                                                        notes=notes, style=facon["style"]),
-                              textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"]),
+        notes = [*notes, rapport_experimental.instructions(rapport_train)] if rapport_train else notes
+        consigne = textes.consigne_pour_l_ia(lecons, noms, domaines, historique, combien=combien, meilleurs=meilleurs,
+                                             notes=notes, style=facon["style"])
+        schema = textes.schema_des_propositions(noms, domaines, combien=combien, style=facon["style"])
+        if rapport_train:
+            schema = rapport_experimental.contraindre(schema, rapport_train)
+        reponse = ia.demander(consigne, schema,
                               reflexion=bool(facon["reflexion"]), temperature=float(facon["temperature"]), graine=graine, delai_s=600.0,
                               modele=modele, contexte=ia.contexte_pour(modele), **sur_le_processeur)
     if reponse is None:
         return {**vide, "etat": "MUETTE", "duree_s": round(time.time() - debut, 1)}
+    if rapport_train and not rapport_experimental.reponse_valide(reponse, rapport_train):
+        dire("   IA locale : proposition refusée, le rapport TRAIN n'est pas exploité de manière vérifiable.")
+        return {**vide, "etat": "RAPPORT_NON_EXPLOITE", "duree_s": round(time.time() - debut, 1)}
     valides, refusees = propositions_valides(reponse, noms, domaines)
+    lecture = ({k: reponse[k] for k in ("rapport_id", "fait_id", "hypothese", "falsification")} if rapport_train else None)
     return {"etat": "OK", "propositions": valides, "refusees": refusees, "idee": str(reponse.get("idee") or "")[:300],
-            "modele": vide["modele"], "lieu": lieu, "duree_s": round(time.time() - debut, 1)}
+            "modele": vide["modele"], "lieu": lieu, "duree_s": round(time.time() - debut, 1), "lecture_rapport": lecture}
 
 
 def lecon_de_l_ia(*, verdicts: Sequence[Mapping[str, Any]], meilleurs: Sequence[Mapping[str, Any]],
@@ -853,6 +893,34 @@ def _retour_train(memoire: Mapping[str, Any], campagne: str) -> tuple[str | None
             pivot)
 
 
+def _fichier_rapport(espace: Path, lot: int) -> Path:
+    return espace / "rapports_experimentaux" / f"lot_{lot:06d}.json"
+
+
+def _rapport_precedent(espace, campagne, registre, conclus, essais, *, ecrire):
+    if not conclus:
+        return None
+    numero = max(conclus)
+    bilan = _lire_etat_dict(espace / BILAN, nom="bilan du cerveau")
+    if bilan.get("lot") != numero or bilan.get("campagne") != campagne[:16]:
+        return None
+    precedent = next((x for x in registre if x.get("lot") == numero), {})
+    joues = _essais_plannifies(precedent.get("choix") or [], essais)
+    if joues is None:
+        return None
+    ia_precedente = bilan.get("ia") or {}
+    rapport = rapport_experimental.produire(campagne, numero, joues, ia_precedente.get("comparaison"),
+                                             (ia_precedente.get("lecture_rapport") or {}).get("hypothese"))
+    chemin = _fichier_rapport(espace, numero)
+    lu = _lire_json(chemin)
+    if rapport_experimental.verifie(lu, campagne, numero) and lu == rapport:
+        return lu
+    # Ancien lot ou rapport abîmé : les reçus exacts du moteur restent la référence.
+    if ecrire:
+        _ecrire_json(chemin, rapport)
+    return rapport
+
+
 def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: Mapping[str, Sequence[Any]] | None = None,
              tirage: Callable[[int], Mapping[str, Any] | None] | None = None,
              proposer: Callable[..., dict[str, Any]] | None = None, dire: Callable[[str], None] = print,
@@ -911,6 +979,7 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
         reponse = {"etat": "NON_DEMANDEE" if sans_ia else "PAS_ENCORE_DE_LECONS", "propositions": [], "refusees": 0, "idee": "", "duree_s": 0.0}
     else:
         historique = [p for p in ((memoire.get("ia") or {}).get("propositions") or [])][-20:]
+        rapport_train = _rapport_precedent(espace, campagne.name, registre, conclus, essais, ecrire=ecrire)
         reglage_utilise = reglage_de_l_ia(racine)
         retour_train, pivot_conseille = _retour_train(memoire, campagne.name)
         contexte_ia = {
@@ -922,6 +991,7 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
             "graine": lot,
             "meilleurs": meilleurs_essais(essais, noms, domaines),
             "reglage": dict(reglage_utilise),
+            **({"rapport_train": rapport_train} if rapport_train else {}),
             "notes": ([retour_train] if retour_train else [])
                      + [str(note.get("lecon")) for note in ((memoire.get("ia") or {}).get("lecons") or [])
                       if note.get("lecon")][-3:]
@@ -929,7 +999,12 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
                         for note in ((memoire.get("ia") or {}).get("lecons_rejetees") or [])[-2:]],
         }
         try:
-            reponse = (proposer or proposer_avec_ollama)(**contexte_ia)
+            if conclus and rapport_train is None:
+                reponse = {"etat": "RAPPORT_NON_DISPONIBLE", "propositions": [], "refusees": 0,
+                           "idee": "", "duree_s": 0.0, "modele": None}
+                dire("   IA locale : dernier lot sans rapport TRAIN exploitable ; repli déterministe.")
+            else:
+                reponse = (proposer or proposer_avec_ollama)(**contexte_ia)
         except Exception as exc:  # noqa: BLE001 - les pannes du modèle n'annulent pas les sources déterministes
             reponse = {"etat": "ERREUR", "erreur": type(exc).__name__, "propositions": [], "refusees": 0,
                        "idee": "", "duree_s": 0.0, "modele": None}
@@ -951,11 +1026,12 @@ def _preparer_sous_verrou(racine: Path, espace: Path, *, taille: int, domaines: 
                            resultats_des_sources=memoire.get("sources") or {}, exclus_du_jugement=exclus,
                            propositions_ia=valides, graine=lot,
                            voisins_geles=[] if pivot_train else voisins_des_gels(reglages_geles(racine), domaines))
-    appel_effectue = reponse.get("etat") not in {"NON_DEMANDEE", "PAS_ENCORE_DE_LECONS", "PAS_DE_PLACE", "ABSENTE"}
+    appel_effectue = reponse.get("etat") not in {"NON_DEMANDEE", "PAS_ENCORE_DE_LECONS", "PAS_DE_PLACE", "ABSENTE", "RAPPORT_NON_DISPONIBLE"}
     plan.update(schema=SCHEMA, lot=lot, repris=False, taille=4 if pivot_train else int(taille), campagne=campagne.name[:16],
                 ecrit_le=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 ia={**plan["ia"], "etat": reponse.get("etat"), "erreur": reponse.get("erreur"),
                     "idee": reponse.get("idee") or "", "refusees": refus,
+                    **({"lecture_rapport": reponse["lecture_rapport"]} if reponse.get("lecture_rapport") else {}),
                     "contraires": contraires, "reglage": reglage_utilise if appel_effectue else None,
                     "duree_s": reponse.get("duree_s"), "modele": reponse.get("modele") if appel_effectue else None, "reglages": list(noms)})
     if quartet_filtre:
@@ -1240,6 +1316,10 @@ def _conclure_sous_verrou(racine: Path, espace: Path, *, domaines: Mapping[str, 
             "bilan": {**bilan, "lots_conclus": [*conclus, numero], "conclusion_id": cle_lot},
         },
     }
+    # Le rapport reste avec les reçus locaux et seulement un lot conclu peut le transmettre.
+    rapport = rapport_experimental.produire(campagne.name, numero, joues, preuve_ia.get("comparaison"),
+                                             (preuve_ia.get("lecture_rapport") or {}).get("hypothese"))
+    _ecrire_json(_fichier_rapport(espace, numero), rapport)
     # Un seul fichier atomique engage à la fois les chiffres et le reçu de reprise.
     _ecrire_json(racine / MEMOIRE, memoire)
     _projeter_conclusion(racine, espace, cle_lot, recus[cle_lot]["projection"])

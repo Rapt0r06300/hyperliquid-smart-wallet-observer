@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from hl_observer.backtesting import copy_vault_raccords_l2 as R
+from hl_observer.backtesting.copy_vault_executable_execution import _observed_book_epoch_rejection
 from hl_observer.backtesting.copy_vault_protocol import MAX_TARGET_LAG_MS
 
 
@@ -29,6 +28,23 @@ def test_un_trou_court_entre_deux_connexions_est_franchi_et_compte() -> None:
     assert [c["connection_id_observee"] for c in carnets["BTC"]] == ["A", "A", "B", "B"]   # l'origine est gardée
     assert audit["raccords_franchis"] == 1 and audit["raccords_refuses"] == 0
     assert audit["trou_franchi_median_ms"] == 2_840
+    assert audit["usage"] == "EXPLORATORY_ONLY"
+
+
+def test_le_raccord_ne_masque_pas_une_rupture_native_au_replay() -> None:
+    rows = [{**_c(1_000, "A"), "l2_gap_epoch": 0},
+            {**_c(2_000, "B"), "l2_gap_epoch": 0},
+            {**_c(3_000, "B"), "l2_gap_epoch": 0}]
+    raccordes, _ = R.raccorder_les_connexions({"BTC": rows})
+    trio = tuple(raccordes["BTC"])
+    assert len({row["connection_id"] for row in trio}) == 1
+    assert _observed_book_epoch_rejection(trio, require_proven_identity=True) == (
+        "L2_CONNECTION_GAP_CROSSED"
+    )
+    trio[0]["connection_id_observee"] = None
+    assert _observed_book_epoch_rejection(trio, require_proven_identity=True) == (
+        "L2_CONNECTION_IDENTITY_INCOMPLETE"
+    )
 
 
 def test_un_trou_long_reste_une_rupture_meme_d_une_milliseconde_de_trop() -> None:

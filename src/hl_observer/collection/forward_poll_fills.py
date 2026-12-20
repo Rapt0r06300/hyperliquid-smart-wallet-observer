@@ -352,15 +352,18 @@ def class_interval_s(base_s: float, recent_fill_count: int, cadence: str | None)
 
 
 def is_causal_live_source(source: object) -> bool:
-    """Un fill est causal « live » s'il vient du WS ou du poll forward discipliné.
+    """Sources dont la réception peut servir à la relecture causale historique."""
+    return isinstance(source, str) and source in {"LIVE_WS", LIVE_POLL_SOURCE, TELECHARGE_RECU_EXTERNE_SOURCE}
 
-    Point unique de vérité partagé par les portes causales du pipeline, pour que
-    ``LIVE_POLL`` soit traité exactement comme ``LIVE_WS`` — ni plus, ni moins.
-    14/12/2026 : ``TELECHARGE_RECU_EXTERNE`` aussi — fill téléchargé dont l'heure de
-    réception est celle, OBSERVÉE, d'un collecteur en direct externe (même tid) plus une
-    marge au-delà du p99 de notre propre retard mesuré ; jamais une heure estimée.
-    """
-    return source in {"LIVE_WS", LIVE_POLL_SOURCE, TELECHARGE_RECU_EXTERNE_SOURCE}
+
+def is_causal_replay_source(source: object) -> bool:
+    """Sources avec réception utilisable pour un rejeu historique, après validation des horloges."""
+    return is_causal_live_source(source)
+
+
+def is_local_forward_source(source: object) -> bool:
+    """Seules les réceptions du bot en direct peuvent établir une preuve forward locale."""
+    return isinstance(source, str) and source in {"LIVE_WS", LIVE_POLL_SOURCE}
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +542,8 @@ __all__ = [
     "shard_leaders",
     "adaptive_interval_s",
     "is_causal_live_source",
+    "is_causal_replay_source",
+    "is_local_forward_source",
     "TokenBucket",
     "prioritize_leaders",
     "LeaderCooldown",

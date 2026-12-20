@@ -46,6 +46,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pool-size", type=int, default=2000)
     parser.add_argument("--shortlist", type=int, default=12)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--tranche-reference", type=Path, help="Rapport de référence des tranches exploratoires")
+    parser.add_argument("--tranche-root", type=Path, help="Dossier des tranches exploratoires préparées")
+    parser.add_argument("--replay-feasibility", action="store_true",
+                        help="Sonder les épisodes PAPER à 0 et 250 ms pour planifier les recherches")
+    parser.add_argument("--observed-surfaces-only", action="store_true",
+                        help="Limiter cette passe aux surfaces observees dans le sondage fourni")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     parser.add_argument("--process-memory", type=Path, default=DEFAULT_PROCESS_MEMORY)
@@ -107,8 +113,36 @@ def _load_aggregate_status(path: Path, head: str) -> dict[str, dict]:
     return output
 
 
+def _observed_surface_plans(plans: list[dict], availability: dict | None) -> list[dict]:
+    """Filter scheduling by observed surface, never by assumed event feasibility."""
+    if not isinstance(availability, dict) or availability.get("scope") not in {
+        "LOCAL_EXPLORATORY_SAMPLE", "EXTERNAL_EXPLORATORY_SAMPLE"
+    }:
+        raise ValueError("a verified exploratory sample is required")
+    checked = availability.get("checked_surfaces")
+    counts = availability.get("observed_counts")
+    if (not isinstance(checked, list) or not all(isinstance(s, str) and s for s in checked)
+            or not isinstance(counts, dict)):
+        raise ValueError("invalid exploratory surface counts")
+    observed = set()
+    for surface in checked:
+        count = counts.get(surface)
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid exploratory surface count")
+        if count:
+            observed.add(surface.casefold())
+    return [plan for plan in plans if isinstance(plan.get("data_surface"), str)
+            and plan["data_surface"].casefold() in observed]
+
+
 def main() -> int:
     args = _parser().parse_args()
+    if bool(args.tranche_reference) != bool(args.tranche_root) or (
+        (args.replay_feasibility or args.observed_surfaces_only) and not args.tranche_reference
+    ):
+        print(json.dumps({"status": "BLOCKED", "error": "tranche-reference et tranche-root requis ensemble"}),
+              file=sys.stderr)
+        return 2
     try:
         family = require_active_strategy(args.family)
         input_paths = semantic_input_paths(
@@ -124,16 +158,34 @@ def main() -> int:
         ledger = load_records(args.ledger)
         historical = load_process_records(args.historical_process_memory)
         runtime = load_process_records(args.process_memory)
+        availability = None
+        if args.tranche_reference and args.tranche_root:
+            from hl_observer.research.semantic_availability import sonder_tranches
+
+            availability = sonder_tranches(args.tranche_root, args.tranche_reference,
+                                           rejouabilite=args.replay_feasibility)
+            if (args.tranche_reference.resolve().is_relative_to(REPO_ROOT)
+                    and args.tranche_root.resolve().is_relative_to(REPO_ROOT)):
+                availability["source_binding"] = {
+                    "reference": args.tranche_reference.resolve().relative_to(REPO_ROOT).as_posix(),
+                    "root": args.tranche_root.resolve().relative_to(REPO_ROOT).as_posix(),
+                }
+            # Un échantillon externe reste utilisable au CLI, sans aperçu vérifié.
         source_inputs_after = fingerprint_semantic_inputs(REPO_ROOT, input_paths)
         if source_inputs_before != source_inputs_after:
             raise ValueError("discovery inputs changed while the candidate pool was being built")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:
         print(json.dumps({"status": "BLOCKED", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
     if args.retest_evidence:
         plans = [{**plan, "retest_evidence": list(args.retest_evidence)} for plan in plans]
     process = combine_process_records(historical, runtime)
-    ranked = rank_semantic_plans(plans, ledger, process, args.shortlist)
+    try:
+        scheduling_plans = _observed_surface_plans(plans, availability) if args.observed_surfaces_only else plans
+    except ValueError as exc:
+        print(json.dumps({"status": "BLOCKED", "error": str(exc)}), file=sys.stderr)
+        return 2
+    ranked = rank_semantic_plans(scheduling_plans, ledger, process, args.shortlist, data_availability=availability)
     filtered = max(0, len(plans) - len(ranked))
     try:
         source_inputs_final = fingerprint_semantic_inputs(REPO_ROOT, input_paths)
@@ -158,15 +210,27 @@ def main() -> int:
         "shortlist_limit": args.shortlist,
         "seed": args.seed,
         "source_inputs": source_inputs_after,
-        "data_availability_status": "NOT_CHECKED",
+        "data_availability_status": "EXPLORATORY_SAMPLE_CHECKED" if availability else "NOT_CHECKED",
+        "exploratory_sample": availability,
         "physical_data_verified": False,
-        "data_feasibility_basis": "CATALOG_PRIOR_UNVERIFIED",
+        "data_feasibility_basis": (
+            "EXTERNAL_EXPLORATORY_SAMPLE_SCHEDULING_ONLY"
+            if availability and availability.get("scope") == "EXTERNAL_EXPLORATORY_SAMPLE"
+            else "LOCAL_EXPLORATORY_SAMPLE_SCHEDULING_ONLY" if availability else "CATALOG_PRIOR_UNVERIFIED"
+        ),
         "retest_evidence_status": (
             "UNVERIFIED_ASSERTION" if args.retest_evidence else "NONE"
         ),
         "network_io": False,
         "certifying": False,
     }
+    if args.observed_surfaces_only:
+        family_status["surface_filter"] = {
+            "policy": "OBSERVED_SURFACES_ONLY_SCHEDULING",
+            "eligible_plans": len(scheduling_plans),
+            "excluded_plans": len(plans) - len(scheduling_plans),
+            "limitations": "Surface observations do not prove event coverage or economic feasibility.",
+        }
     payload = {
         "schema_version": 2,
         "head": head,

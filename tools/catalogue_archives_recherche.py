@@ -151,6 +151,64 @@ def apercu_rapide(root: str | Path, *, dossiers=DOSSIERS, max_fichiers: int = 40
     return {"n_sources": n, "octets_total": octets, "par_format": par_format, "borne": max_fichiers}
 
 
+INDEX_TICKS_EN_LIGNE = "runtime/donnees_en_ligne/EN_LIGNE_TICKS.ndjson"   # tâche M2bis
+MODULE_COFFRE_EN_LIGNE = "hl_observer.datasets.coffre_en_ligne"
+
+
+def _ticks_en_ligne(root: Path, rundir: Path, dossiers, *, module=None) -> tuple[list[dict], dict | None]:
+    """Tâche M2bis : ticks inscrits dans EN_LIGNE_TICKS.ndjson et ABSENTS du disque -> entrées statut EN_LIGNE, taille
+    et sha256 tirés de l'index. Rien n'est ramené, aucun réseau : seul l'index local est lu (coffre_en_ligne.lire_index).
+    Index absent : ([], None), le catalogue reste identique à l'ancien. Module absent ou lecture en erreur : aucune
+    entrée ajoutée, la raison est rendue (fail-closed, jamais de chiffre deviné). Un chemin présent sur le disque n'est
+    jamais ajouté : le parcours du disque garde la main."""
+    if not (root / INDEX_TICKS_EN_LIGNE).is_file():
+        return [], None
+    bilan = {"index": INDEX_TICKS_EN_LIGNE, "inscrits": 0, "ajoutes": 0, "octets_ajoutes": 0, "deja_sur_disque": 0,
+             "hors_perimetre": 0, "fiche_invalide": 0, "raison": None}
+    if module is None:
+        try:
+            import importlib
+            module = importlib.import_module(MODULE_COFFRE_EN_LIGNE)
+        except ImportError as exc:
+            bilan["raison"] = "MODULE_COFFRE_EN_LIGNE_ABSENT: %s" % type(exc).__name__
+            return [], bilan
+    try:
+        table = dict(module.lire_index(root, getattr(module, "INDEX_TICKS", Path(INDEX_TICKS_EN_LIGNE))))
+    except Exception as exc:  # noqa: BLE001  (une lecture douteuse ne vaut rien)
+        bilan["raison"] = "LECTURE_INDEX_EN_LIGNE_EN_ERREUR: %s" % type(exc).__name__
+        return [], bilan
+    prefixes = tuple(str(dd).replace("\\", "/").strip("/") + "/" for dd in dossiers)
+    entrees, vus = [], set()
+    for brut in sorted(table, key=str):
+        bilan["inscrits"] += 1
+        rel = str(brut).replace("\\", "/")
+        while rel.startswith("./"):
+            rel = rel[2:]
+        parts = rel.split("/")
+        chemin = root.joinpath(*parts)
+        if (not rel or rel.startswith("/") or ":" in parts[0] or ".." in parts or "" in parts or rel in vus
+                or not rel.startswith(prefixes) or Path(rel).suffix.lower() not in EXTS or str(rundir) in str(chemin)):
+            bilan["hors_perimetre"] += 1
+            continue
+        vus.add(rel)
+        if chemin.exists() or chemin.is_symlink():
+            bilan["deja_sur_disque"] += 1
+            continue
+        info = table[brut]
+        lire = getattr(info, "get", None)
+        sha = lire("sha256") if callable(lire) else None
+        octets = lire("octets") if callable(lire) else None
+        if (not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha)
+                or type(octets) is not int or octets < 0):
+            bilan["fiche_invalide"] += 1
+            continue
+        entrees.append({"chemin": str(Path(*parts)), "octets": octets, "sha256": sha,
+                        "format": Path(rel).suffix.lower().lstrip("."), "statut": "EN_LIGNE", "vivant": False})
+        bilan["ajoutes"] += 1
+        bilan["octets_ajoutes"] += octets
+    return entrees, bilan
+
+
 def cataloguer(root: str | Path, rundir: str | Path, *, dossiers=DOSSIERS, max_fichiers: int = 4000) -> dict:
     """Catalogue toutes les archives sous `dossiers`. N'ouvre en profondeur QUE les .jsonl (bornés).
     Écrit DATA_CATALOG.json/csv + DATA_QUALITY.md sous rundir/catalogue/. Rend le résumé."""
@@ -188,9 +246,16 @@ def cataloguer(root: str | Path, rundir: str | Path, *, dossiers=DOSSIERS, max_f
                           "coins": q["coins"], "nan_inf": q["nan_inf"], "crossed_book": q["crossed_book"],
                           "exchange_ts": q["exchange_ts"], "local_ts": q["local_ts"], "troncature": q["troncature"]})
             entrees.append(e)
+    # tâche M2bis : ticks en ligne absents du disque, ajoutés APRÈS le parcours du disque (inchangé)
+    entrees_en_ligne, en_ligne = _ticks_en_ligne(root, rundir, dossiers)
+    for e in entrees_en_ligne:
+        par_statut["EN_LIGNE"] = par_statut.get("EN_LIGNE", 0) + 1
+        entrees.append(e)
     resume = {"n_sources": len(entrees), "par_statut": par_statut,
               "octets_total": sum(e["octets"] for e in entrees),
               "coins_uniques": sorted({c for e in entrees for c in e.get("coins", [])})}
+    if en_ligne is not None:
+        resume["en_ligne_ticks"] = en_ligne
     (cat / "DATA_CATALOG.json").write_text(json.dumps({"resume": resume, "sources": entrees},
                                                       ensure_ascii=False, indent=1), encoding="utf-8")
     # CSV
@@ -209,6 +274,9 @@ def cataloguer(root: str | Path, rundir: str | Path, *, dossiers=DOSSIERS, max_f
           "Statuts : " + ", ".join("%s=%d" % (k, v) for k, v in par_statut.items() if v) + "\n",
           "| source | format | statut | lignes | doublons | crossed | ts_min | ts_max |",
           "|---|---|---|---:|---:|---:|---:|---:|"]
+    if en_ligne is not None:
+        md.insert(3, "Ticks en ligne (non ramenés) : %d ajouté(s) sur %d inscrit(s)%s\n" % (
+            en_ligne["ajoutes"], en_ligne["inscrits"], (" · " + en_ligne["raison"]) if en_ligne["raison"] else ""))
     for e in entrees[:200]:
         md.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
             e["chemin"], e["format"], e["statut"], e.get("lignes", "—"), e.get("doublons", "—"),
@@ -216,6 +284,30 @@ def cataloguer(root: str | Path, rundir: str | Path, *, dossiers=DOSSIERS, max_f
     md.append("\n> Aucune source supprimée. ZIP imbriqués / bases actives catalogués (métadonnées), jamais ouverts en aveugle.\n")
     (cat / "DATA_QUALITY.md").write_text("\n".join(md), encoding="utf-8")
     return resume
+
+
+def _ticks_en_ligne_complet(root: Path, rundir: Path, dossiers, *, fin_lot: int, total: int,
+                            arrete: bool) -> tuple[list[dict], dict | None]:
+    """Tâche M2ter : les ticks inscrits en ligne et ABSENTS du disque, pour la SEULE comptabilité de
+    ``cataloguer_complet`` (statut EN_LIGNE). Jamais dans ``sources`` ni dans ``source_plan`` : ni ``COR.construire``
+    ni l'empreinte du corpus ne les voient. Comptés une fois, au lot qui termine le plan (``fin_lot >= total``) et
+    seulement si le passage n'a pas été arrêté ; sinon ([], None) et la sortie reste celle d'avant. Index absent :
+    ([], None), idem. Même filtre anti auto-ingestion que le parcours du disque (``continuous``, ``overnight``)."""
+    if arrete or fin_lot < total:
+        return [], None
+    entrees, bilan = _ticks_en_ligne(root, rundir, dossiers)
+    if bilan is None:
+        return [], None
+    gardees = []
+    for e in entrees:
+        parts = Path(e["chemin"]).parts
+        if "continuous" in parts or any("overnight" in part for part in parts):
+            bilan["ajoutes"] -= 1
+            bilan["octets_ajoutes"] -= e["octets"]
+            bilan["hors_perimetre"] += 1
+            continue
+        gardees.append(dict(e, events=0, sha256_integral=False, prefix_hash=None, sha256_source="index_en_ligne"))
+    return gardees, bilan
 
 
 def cataloguer_complet(
@@ -407,10 +499,21 @@ def cataloguer_complet(
            "source_offset": source_offset, "next_source_offset": fin_lot,
            "n_deferred": max(0, total_candidats - fin_lot),
            "bootstrap_complete": bool(fin_lot >= total_candidats)}
+    # tâche M2ter : ticks en ligne absents du disque -> comptabilité SEULE (jamais sources ni source_plan)
+    en_ligne_entrees, en_ligne = _ticks_en_ligne_complet(
+        root, rundir, dossiers, fin_lot=fin_lot, total=total_candidats,
+        arrete=stop_event is not None and stop_event.is_set())
+    catalogue_complet = {"accounting": acc, "sources": entrees}
+    if en_ligne is not None:
+        acc["n_en_ligne"] = en_ligne["ajoutes"]
+        acc["octets_en_ligne"] = en_ligne["octets_ajoutes"]
+        acc["en_ligne_ticks"] = en_ligne
+        catalogue_complet["en_ligne"] = en_ligne_entrees
     (rundir / "catalogue" / "DATA_CATALOG_COMPLET.json").write_text(
-        json.dumps({"accounting": acc, "sources": entrees}, ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps(catalogue_complet, ensure_ascii=False, indent=1), encoding="utf-8")
     _ecrire_csv(rundir / "results" / "data_source_accounting.csv",
-                ["chemin", "format", "statut", "octets", "events", "sha256_integral", "vivant"], entrees)
+                ["chemin", "format", "statut", "octets", "events", "sha256_integral", "vivant"],
+                entrees + en_ligne_entrees)
     _ecrire_csv(rundir / "results" / "data_source_exclusions.csv", ["chemin", "raison"], exclusions)
     source_plan = []
     for p in candidats:

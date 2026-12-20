@@ -254,6 +254,15 @@ def test_hypothese_declaree_inscrite_une_fois_et_suivie(tmp_path):
     assert len(declarees) == len(T.HYPOTHESES_DECLAREES) and declarees[0]["etat"] in ("GELE", "SUIVI")
 
 
+def test_gel_reprend_la_configuration_effective_de_la_campagne(tmp_path):
+    config = D.DecouverteConfig(horizons_h=(24,), fenetre_inversion_ms=120_000)
+    T.faire_campagne(tmp_path, pd.DataFrame(), {"cle": "fixture", "shards_detail": {}}, config=config, write=True)
+    etat = json.loads((tmp_path / T.ETAT_DIR / "CHAMPION_CHALLENGER.json").read_text(encoding="utf-8"))
+    (declaree,) = (c for c in etat["challengers"].values() if c.get("palier") == "HYPOTHESE_DECLAREE")
+    assert declaree["configuration_gel"]["horizons_h"] == [24]
+    assert declaree["configuration_gel"]["fenetre_inversion_ms"] == 120_000
+
+
 def test_la_boucle_du_labo_relance_le_moteur_seulement_quand_il_faut(tmp_path):
     sys.path.insert(0, str(RACINE / "tools"))
     import alina_quant_lab_console as LAB
@@ -450,3 +459,116 @@ def test_le_chien_de_garde_coupe_si_la_memoire_manque_mais_jamais_pendant_une_ec
         time.sleep(0.15)
         assert sorties == []                                      # il attend la fin de l'ecriture
     assert fini.wait(2.0) and sorties == [0]                      # puis il coupe, code 0 (le labo continue)
+
+
+def test_contexte_funding_du_coffre_est_lu_et_lie_au_cache(tmp_path):
+    _faux_coffre(tmp_path, jours=45)
+    index_path = tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    t0 = J0 * J + 2 * H
+    contexte = {"coin": "BTC", "ts_ms": t0 - 1000, "received_at_ms": t0 - 500,
+               "funding": 0.0002, "source": "metaAndAssetCtxs", "read_only": True, "real_execution": False}
+    shard = _shard(tmp_path, "asset_ctx", "a__asset_ctx_tape.jsonl.gz", [contexte])
+    index["shards"].append(shard)
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    config = D.DecouverteConfig()
+    table, meta = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+    lignes = table[(table["coin"] == "BTC") & (table["t0"] == t0)]
+    assert len(lignes) and (lignes["funding"] != "inconnu").all()
+    assert (lignes["funding_taux_contexte"] == 0.0002).all()
+    assert meta["contextes_funding_utilisables"] and meta["contextes_funding_shards"] == 1
+    # Une révision change le SHA et interdit de réutiliser la table précédente.
+    shard2 = _shard(tmp_path, "asset_ctx", "a__asset_ctx_tape.jsonl.gz", [{**contexte, "funding": -0.0003}])
+    index["shards"][-1] = shard2
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    revisee, nouvelle_meta = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+    assert nouvelle_meta["cle"] != meta["cle"] and nouvelle_meta["cache"] == "CALCULE"
+    assert (revisee.loc[(revisee["coin"] == "BTC") & (revisee["t0"] == t0), "funding_taux_contexte"] == -0.0003).all()
+    # Une corruption empêche d'utiliser un sous-ensemble comme contexte complet.
+    (tmp_path / shard2["shard"]).write_bytes(b"corrompu")
+    degradee, meta_degradee = T.construire_table(tmp_path, config=config, ecarts_mesures=False)
+    assert not meta_degradee["contextes_funding_utilisables"]
+    assert (degradee["funding"] == "inconnu").all()
+
+
+def test_lecture_contexte_funding_refuse_un_shard_illisible(tmp_path):
+    chemin = tmp_path / "ctx.jsonl.gz"
+    with gzip.open(chemin, "wt", encoding="utf-8") as handle:
+        handle.write('{"coin":"BTC"}\n{invalide\n')
+    with pytest.raises(ValueError, match="ligne 2"):
+        list(T._lire_contextes_funding([{"path": str(chemin), "shard": "ctx"}]))
+
+
+def test_reglements_funding_contradictoires_ne_depend_ent_pas_de_l_ordre():
+    heure = J0 * J
+    flux = [("BTC", heure - 5, 0.0001), ("BTC", heure + 5, 0.0001),
+            ("BTC", heure + H, 0.0002), ("BTC", heure + H + 10, -0.0002),
+            ("BTC", heure + 2 * H, 0.0), ("BTC", heure + 3 * H, float("nan")),
+            ("BTC", heure + 3 * H, 0.001), ("BTC", 2**62, 0.2)]
+    attendu = {("BTC", heure // H): 0.0001, ("BTC", heure // H + 2): 0.0}
+    a, compteurs = T._reconcilier_funding(flux, {"BTC"}, heure // H, heure // H + 3)
+    b, _ = T._reconcilier_funding(reversed(flux), {"BTC"}, heure // H, heure // H + 3)
+    assert a == b == attendu
+    assert compteurs["contradictions"] == 2 and compteurs["taux_invalides"] == 1
+
+
+def test_contexte_funding_absent_ne_declenche_pas_de_telechargement(tmp_path, monkeypatch):
+    from hl_observer.datasets import coffre_en_ligne
+
+    _faux_coffre(tmp_path, jours=45)
+    index_path = tmp_path / "runtime/coffre_certifie/LOCAL_INDEX.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    shard = _shard(tmp_path, "asset_ctx", "a__asset_ctx_tape.jsonl.gz", [])
+    index["shards"].append(shard)
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / shard["shard"]).unlink()  # uniquement le shard de la fixture
+
+    def interdit(*args, **kwargs):
+        pytest.fail("un contexte absent ne doit pas être téléchargé automatiquement")
+
+    monkeypatch.setattr(coffre_en_ligne, "lire_index", interdit)
+    monkeypatch.setattr(coffre_en_ligne, "assurer_presents", interdit)
+    table, meta = T.construire_table(tmp_path, config=D.DecouverteConfig(), ecarts_mesures=False)
+    assert not meta["contextes_funding_selection_complete"]
+    assert meta["exclusions_contextes_funding"] == 1
+    assert (table["funding"] == "inconnu").all()
+
+
+def test_contextes_funding_bornes_inconnues_et_fenetres():
+    lots = [{"shard": "ancien", "ts_min_ms": 10, "ts_max_ms": 19},
+            {"shard": "utile", "ts_min_ms": 80, "ts_max_ms": 100},
+            {"shard": "futur", "ts_min_ms": 110, "ts_max_ms": 120},
+            {"shard": "inconnu", "ts_min_ms": None, "ts_max_ms": None}]
+    assert [s["shard"] for s in T._contextes_pertinents(lots, np.array([100, 110]), 30)] == ["utile", "inconnu"]
+    assert T._contextes_pertinents(lots, np.array([], dtype=np.int64), 30) == []
+
+
+def test_table_sans_decisions_reste_non_mesurable_sans_ecriture(tmp_path, monkeypatch):
+    _faux_coffre(tmp_path, jours=45)
+    monkeypatch.setattr(T, "decisions_des_sources", lambda *a, **k: (pd.DataFrame(), {"rejets": {"illisible": 7}}))
+
+    def interdit(*a, **k):
+        pytest.fail("les prix ne doivent pas être lus sans décision")
+
+    monkeypatch.setattr(T, "bougies_1h", interdit)
+    table, meta = T.construire_table(tmp_path, config=D.DecouverteConfig(), ecarts_mesures=False)
+    assert table.empty and meta["rejets"] == {"illisible": 7}
+    assert "aucune décision" in meta["raison"]
+    assert not list((tmp_path / T.CACHE_DIR).glob("table_*.parquet"))
+
+
+def test_table_sans_prix_ne_fabrique_pas_de_population(tmp_path, monkeypatch):
+    _faux_coffre(tmp_path, jours=45)
+    monkeypatch.setattr(D, "enrichir", lambda *a, **k: (pd.DataFrame(), {"coin_sans_prix": 2}))
+    table, meta = T.construire_table(tmp_path, config=D.DecouverteConfig(), ecarts_mesures=False)
+    assert table.empty and meta["rejets"]["coin_sans_prix"] == 2
+    assert "prix" in meta["raison"]
+    assert not list((tmp_path / T.CACHE_DIR).glob("table_*.parquet"))
+
+
+def test_lecture_contexte_funding_affiche_sa_progression(tmp_path, capsys):
+    shard = _shard(tmp_path, "asset_ctx", "a__asset_ctx_tape.jsonl.gz", [{"coin": "BTC"}])
+    lignes = list(T._lire_contextes_funding([{"path": str(tmp_path / shard["shard"]), "shard": shard["shard"]}]))
+    sortie = capsys.readouterr().out
+    assert lignes == [{"coin": "BTC"}]
+    assert "0/1" in sortie and "1/1" in sortie

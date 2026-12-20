@@ -18,6 +18,8 @@ from hl_observer.backtesting import copy_vault_labo_apprenant as A
 
 #: Sous ce seuil, le cerveau conserve son sélecteur additif.
 NOTES_MIN = 30
+#: Borne du noyau dense, dont la mémoire croît au carré et le calcul au cube.
+NOTES_MAX = 384
 #: Assez de points distincts pour apprendre une surface locale; les répétitions servent à estimer le bruit seulement.
 CONFIGURATIONS_UNIQUES_MIN = 6
 LONGUEURS = (0.5, 1.0, 2.0, 4.0)
@@ -154,6 +156,16 @@ class Substitut:
             self._refuser("NOTES_VALIDES_INSUFFISANTES")
             return False
 
+        # Les observations restent dans le journal. Le modèle dense utilise un
+        # échantillon temporel déterministe, réparti sur tout le préfixe reçu.
+        total_disponible = len(lus)
+        if total_disponible > NOTES_MAX:
+            indices = [i * (total_disponible - 1) // (NOTES_MAX - 1) for i in range(NOTES_MAX)]
+            lus = [lus[i] for i in indices]
+        self.support["notes_utilisees"] = len(lus)
+        self.support["notes_disponibles"] = total_disponible
+        self.support["echantillonnage"] = "TEMPOREL_REGULIER" if total_disponible > NOTES_MAX else "COMPLET"
+
         x = self.vecteurs([reglages for reglages, _ in lus])
         uniques = {tuple(float(v) for v in ligne) for ligne in x}
         actifs = sum(bool(np.any(x[:, i] != x[0, i])) for i in range(x.shape[1]))
@@ -209,7 +221,8 @@ class Substitut:
                 vraisemblance, longueur, bruit, triangle, alpha = meilleur
                 self._triangle, self._alpha, self._x = triangle, alpha, x
                 self._moyenne, self._echelle = moyenne, echelle
-                self.reglage = {"notes": float(len(y)), "longueur": longueur, "bruit": bruit,
+                self.reglage = {"notes": float(len(y)), "notes_disponibles": float(total_disponible),
+                                "longueur": longueur, "bruit": bruit,
                                 "vraisemblance": round(vraisemblance, 3),
                                 "configurations_uniques": float(len(uniques)), "axes_actifs": float(actifs)}
                 self.motif_refus = None

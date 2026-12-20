@@ -77,7 +77,8 @@ def test_un_carnet_du_FUTUR_est_rejete_et_non_corrige():
     """La frontière qui empêche de lire l'avenir pour décider du passé."""
     from hl_observer.backtesting.copy_vault_carnet_validation import validate_complete_causal_l2
 
-    carnet = {"ts_ms": 2_000, "bid": 99.0, "ask": 101.0,
+    carnet = {"ts_ms": 2_000, "received_at_ms": 2_000, "exchange_ts_ms": 1_999,
+              "causal_observation": True, "bid": 99.0, "ask": 101.0,
               "bids5": [[99.0, 10.0]], "asks5": [[101.0, 10.0]]}
     assert validate_complete_causal_l2(carnet, as_of_ms=1_000)["status"] == "REJECTED"
     assert validate_complete_causal_l2(carnet, as_of_ms=2_000)["status"] == "PROVEN"
@@ -121,7 +122,8 @@ def test_une_coupure_INVALIDE_rend_UNMEASURABLE_jamais_PROVEN(coupure):
 def test_le_recu_d_acces_au_futur_porte_toujours_sa_trace():
     from hl_observer.backtesting.copy_vault_carnet_validation import future_book_access_receipt
 
-    carnet = {"ts_ms": 1_000, "bid": 99.0, "ask": 101.0,
+    carnet = {"ts_ms": 1_000, "received_at_ms": 1_000, "exchange_ts_ms": 999,
+              "causal_observation": True, "bid": 99.0, "ask": 101.0,
               "bids5": [[99.0, 10.0]], "asks5": [[101.0, 10.0]]}
     recu = future_book_access_receipt(carnet, as_of_ms=1_000)
     assert recu["verdict"] == "PROVEN"

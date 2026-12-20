@@ -21,6 +21,16 @@ The local engine should:
 
 The ranking is research scheduling only. It cannot certify PnL.
 
+For a bounded local sample, pass `--tranche-reference` and `--tranche-root`
+to the discovery CLI. The reference binds the selected tranche hashes. Add
+`--replay-feasibility` to measure individual 120-second Copy-Vault episodes
+at 0 and 250 ms for the matching leader-add, depth-aware plans. This is a
+scheduling signal only. It does not establish SAFE admission, complete
+portfolio coverage, or net profitability. The resume context checks the
+reference and physical tranche hashes again. Reported sample counts are not
+independently recomputed there. External samples without a repository-local
+binding are not accepted by the resume context.
+
 ## Model realization
 
 The LLM spends reasoning only on the shortlist: refine causal story, check identifiability, define falsification, choose cheap tournament tests, then dispatch local computation. Avoid a model turn between trials that can be predefined.
