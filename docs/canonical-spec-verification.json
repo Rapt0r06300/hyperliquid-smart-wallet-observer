@@ -1,46 +1,46 @@
 {
-  "dataset_v2_head": "25c59e20f41550b624a417504a11169f29e3e15a",
-  "generated_at_utc": "2026-12-20T05:56:35.993745Z",
+  "dataset_v2_head": "b3bab3d76fbcc7f2f1db9fdd3181be71879aaae8",
+  "generated_at_utc": "2026-12-20T10:19:21.568729Z",
   "groups": [
     {
       "name": "dataset_control",
-      "output_sha256": "ecab0789009cbcdfcbf199c5a8d179696e90eb359c02e7c61f061a344c8a8c52",
-      "output_tail": "........................................................................ [ 83%]\n..............                                                           [100%]\n86 passed in 3.57s\n",
+      "output_sha256": "e728bd4f7f155c1cf44929a34b3b9296efea36a2ace6b76156194e01d0120da7",
+      "output_tail": "........................................................................ [ 83%]\n..............                                                           [100%]\n86 passed in 6.36s\n",
       "returncode": 0,
       "status": "PASS"
     },
     {
       "name": "dataset_data_and_recovery",
-      "output_sha256": "6b6ac9000b9fc7bff65250ffcf9231c0ccdce654b17f09f4556c274fc1620823",
-      "output_tail": "........................................................................ [ 57%]\n......................................................                   [100%]\n126 passed in 3.27s\n",
+      "output_sha256": "9fb861b97e3e6a5920fc3666bb17fbf67454af849e4aea086ea0ba23fba1b808",
+      "output_tail": "........................................................................ [ 57%]\n......................................................                   [100%]\n126 passed in 5.48s\n",
       "returncode": 0,
       "status": "PASS"
     },
     {
       "name": "main_certification_and_replay_policy",
-      "output_sha256": "d76e25d12c07f1545f9736918ecd99e3f23b51dcc43e650f7eda350e677e8259",
-      "output_tail": "........................................................................ [ 51%]\n.....................................................................    [100%]\n141 passed in 3.48s\n",
+      "output_sha256": "faa31b73f582e4472f14c7d48c3a290695367b934496c2a52f4bdc543ebbd3d8",
+      "output_tail": "........................................................................ [ 51%]\n.....................................................................    [100%]\n141 passed in 6.65s\n",
       "returncode": 0,
       "status": "PASS"
     },
     {
       "name": "main_control_and_closure",
-      "output_sha256": "728329000b9d0aaa73d0805f3cfe7f4eabaf5976378011f720cdb5232567d7cc",
-      "output_tail": "..........................                                               [100%]\n26 passed in 1.37s\n",
+      "output_sha256": "eabda31d9d732363e93a15ce584882fb17f22aa00d5a3cadaba36b292425912a",
+      "output_tail": "..........................                                               [100%]\n26 passed in 2.65s\n",
       "returncode": 0,
       "status": "PASS"
     },
     {
       "name": "main_module_wiring",
-      "output_sha256": "e55be61bad9fe2cdd1acbe7cab3a1401e959a831c19fd9d4855fcd2c546f1076",
-      "output_tail": "........................................................................ [ 76%]\n......................                                                   [100%]\n94 passed in 8.87s\n",
+      "output_sha256": "160ea6b76d55a171a1dc5dcf70f4744e5f564535b201f779420b3a37712124d3",
+      "output_tail": "........................................................................ [ 76%]\n......................                                                   [100%]\n94 passed in 10.76s\n",
       "returncode": 0,
       "status": "PASS"
     },
     {
       "name": "main_parity_and_economics",
-      "output_sha256": "c2823142c667910d2ca82e24d858fd22904398676e3e8249f6db2130a8abe890",
-      "output_tail": "..............................................................           [100%]\n=============================== warnings summary ===============================\n../../../../..<hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py:1\n  <hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <workspace>/src/hl_observer/ui/app.py:102: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    @app.on_event(\"startup\")\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/applications.py:5037: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    return self.router.on_event(event_type)  # ty: ignore[deprecated]\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <workspace>/src/hl_observer/ui/app.py:106: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    @app.on_event(\"shutdown\")\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n62 passed, 5 warnings in 4.18s\n",
+      "output_sha256": "de8f8d7c4a331e0df91f8a28924178a0eabdf5299bbfd85fae3d7de5d33d65a8",
+      "output_tail": "..............................................................           [100%]\n=============================== warnings summary ===============================\n../../../../..<hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py:1\n  <hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <workspace>/src/hl_observer/ui/app.py:102: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    @app.on_event(\"startup\")\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <hostedtoolcache>/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/applications.py:5037: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    return self.router.on_event(event_type)  # ty: ignore[deprecated]\n\ntests/test_economic_family_scoreboard.py::test_scoreboards_are_reachable_from_the_read_only_runtime\n  <workspace>/src/hl_observer/ui/app.py:106: DeprecationWarning: \n          on_event is deprecated, use lifespan dependencies instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).\n          \n    @app.on_event(\"shutdown\")\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n62 passed, 5 warnings in 7.24s\n",
       "returncode": 0,
       "status": "PASS"
     },
@@ -52,17 +52,17 @@
       "status": "PASS"
     }
   ],
-  "main_alina_head": "25c59e20f41550b624a417504a11169f29e3e15a",
+  "main_alina_head": "b3bab3d76fbcc7f2f1db9fdd3181be71879aaae8",
   "paper_only": true,
   "python_version": "3.12.16",
   "read_only": true,
   "real_execution": false,
-  "receipt_digest": "bfe6162df97225e292510bb91f41ba98198a367720a94c3c6857735a65e7d061",
+  "receipt_digest": "ffe5584c175fd229cb51307973ce289cf0dc20ec5941ab4af5edc84754c500ae",
   "runner_architecture": "x86_64",
   "runner_os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
   "schema": "alina.canonical_spec_verification.v1",
   "self_hosted_used": false,
   "status": "PASS",
   "workflow_run_attempt": "1",
-  "workflow_run_id": "50587362911"
+  "workflow_run_id": "50610856544"
 }
