@@ -1,0 +1,62 @@
+{
+  "analysis_stage": null,
+  "attempts": 0,
+  "campaign_id": "market-e8-2-2026122403-v7",
+  "checkpoint_lineage": [],
+  "chunk_index": 0,
+  "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+  "code_sha": "d076ba0f9b162f46cb518bbf0f7250e70a5098e6",
+  "collection_cutoff_at_utc": null,
+  "completed_units": {},
+  "config_sha256": "26863a14f0d2dd439ba43f2f22bf8e3230cb49d604b51eb1cab11b60b57f52fd",
+  "consecutive_failures": 0,
+  "created_at": "2026-12-24T03:24:19.117172+00:00",
+  "creation_phase": "COLLECT",
+  "cursor": {
+    "duration_s": 4200,
+    "market_shard_count": 16,
+    "market_shard_index": 2,
+    "max_coins": 0,
+    "plan_file": "catalog/market_collection_plans/e8/2026122403/shard-02.json",
+    "plan_sha256": "4fedd698fc24fa835147c9ed13a91f5ee96bf8fe6e3fa8b1cd24dc73051f07fb",
+    "require_all_native_venues": true,
+    "rotate_mb": 64,
+    "selected_coin_count": 53,
+    "universe_digest": "19abbf8bf71a7fcea677d411393bd65de843b92ac8ca19255904cf8da41198e4",
+    "universe_mode": "native_discovery_full"
+  },
+  "dataset_generation": "V2_FRESH",
+  "dataset_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
+  "dataset_selection_id": null,
+  "expires_at": "2026-12-31T03:24:19.117172+00:00",
+  "history": [
+    {
+      "event": "operator_request",
+      "request_id": "867683cb3364809801cc1ca4b2028333b805257062249941185bc8ead53cac39"
+    }
+  ],
+  "kind": "market_collection",
+  "lease": null,
+  "limits": {
+    "max_attempts": 12,
+    "max_chunks": 24,
+    "max_consecutive_failures": 4,
+    "max_no_progress": 3,
+    "max_wall_clock_s": 86400
+  },
+  "next_due_at": null,
+  "no_progress_count": 0,
+  "operator_request_id": "867683cb3364809801cc1ca4b2028333b805257062249941185bc8ead53cac39",
+  "outputs": [],
+  "paper_only": true,
+  "phase_epoch": 8,
+  "read_only": true,
+  "real_execution": false,
+  "schema_version": "alina.resumable_campaign.v2",
+  "source_collection_epoch": null,
+  "status": "PENDING",
+  "status_reason": "created",
+  "terminal_evidence_digest": null,
+  "updated_at": "2026-12-24T03:24:19.117196Z",
+  "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
+}
