@@ -1,11 +1,11 @@
 {
   "analysis_stage": null,
-  "attempts": 146,
+  "attempts": 147,
   "campaign_id": "market-e8-13-2026110401-v7",
   "checkpoint_lineage": [],
   "chunk_index": 0,
   "code_repo": "Rapt0r06300/hyperliquid-smart-wallet-observer",
-  "code_sha": "13bd35f04b265faad5b428817633a65da164750e",
+  "code_sha": "7e8f9b28a96f34439a67831d71405360f333d69e",
   "collection_cutoff_at_utc": null,
   "completed_units": {},
   "config_sha256": "57b496a14e51ded75b40bf647e474edb6c60c4d24df4bf7d0e43fdbb12c0d6d7",
@@ -1381,6 +1381,15 @@
       "prior_code_sha": "ad1d42745213d7c6774c549335a0b75121acb831",
       "prior_status": "PENDING",
       "prior_status_reason": "refresh_collect_after_code_fix"
+    },
+    {
+      "archived_manifest": "catalog/campaign-history/market-e8-13-2026110401-v7.pending.13bd35f04b26.03eafd9d103faef45095637749e3c04c1e336f8f21ece4345aa038114fd85b41.json",
+      "archived_manifest_sha256": "03eafd9d103faef45095637749e3c04c1e336f8f21ece4345aa038114fd85b41",
+      "at": "2026-12-30T16:11:48.907137Z",
+      "event": "refresh_collect_after_code_fix",
+      "prior_code_sha": "13bd35f04b265faad5b428817633a65da164750e",
+      "prior_status": "PENDING",
+      "prior_status_reason": "refresh_collect_after_code_fix"
     }
   ],
   "kind": "market_collection",
@@ -1406,6 +1415,6 @@
   "status_reason": "refresh_collect_after_code_fix",
   "stuck_reason": "OWNER_RUN_COMPLETED_WITH_ACTIVE_LEASE",
   "terminal_evidence_digest": null,
-  "updated_at": "2026-12-30T07:57:23.137250Z",
+  "updated_at": "2026-12-30T16:11:48.907153Z",
   "work_plan_sha256": "431e51039c9f4a8d041f96df51cbb0ad997a96a13ebacf8fec45ddeabced854b"
 }
