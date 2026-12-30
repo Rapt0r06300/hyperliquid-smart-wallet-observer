@@ -107,12 +107,12 @@
   },
   "campaign_status_counts": {
     "COMPLETE": 2604,
-    "FAILED": 494,
-    "PARTIAL": 2900,
+    "FAILED": 495,
+    "PARTIAL": 2916,
     "PENDING": 74,
     "UNAVAILABLE": 822
   },
-  "collection_campaign_count": 6894,
+  "collection_campaign_count": 6911,
   "dataset_generation": "V2_FRESH",
   "indexed_dataset": {
     "global_unique_coverage_complete": false,
@@ -143,7 +143,7 @@
     "units_missing_compact_metrics": 3,
     "units_trade_count_coverage_incomplete": 0
   },
-  "latest_checkpoint_at_utc": "2026-12-29T20:45:55.347342Z",
+  "latest_checkpoint_at_utc": "2026-12-30T02:24:01.628509Z",
   "paper_only": true,
   "quality_reasons": [
     "COLLECTION_METRICS_INCOMPLETE",
@@ -168,7 +168,7 @@
     "known_excluded_shards": 0,
     "reason_counts_may_overlap": true,
     "status": "INCOMPLETE",
-    "units_observed": 5996,
+    "units_observed": 6013,
     "units_reported": 46,
     "zero_viable_units": 48
   },
